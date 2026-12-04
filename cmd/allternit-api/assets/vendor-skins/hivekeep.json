@@ -1,0 +1,16 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "",
+  "composerLeft": "+",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "How can I help you?",
+  "avatar": "dot",
+  "sources": [
+    "refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette.",
+    "hivekeep desktop skin. SOURCE: refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette."
+  ]
+}

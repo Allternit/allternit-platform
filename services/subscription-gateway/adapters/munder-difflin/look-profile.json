@@ -1,0 +1,47 @@
+{
+  "vendorId": "munder-difflin",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#c9972a",
+    "accentForeground": "#fdf6dc",
+    "surface": "#fdf6dc",
+    "surfaceMuted": "#f3e9c2",
+    "border": "#2a2630",
+    "orb": "#c9972a",
+    "text": "#2a2630",
+    "textMuted": "#7a7060",
+    "surfaceDark": "#1b1628",
+    "textDark": "#f4ecd0",
+    "accentDark": "#e0b030",
+    "borderDark": "#4a3f66"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "composer_placeholder": "ask me"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Munder Difflin",
+  "laneBadge": "Local",
+  "skin": "munder-difflin",
+  "sources": [
+    "refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles.",
+    "munder-difflin desktop skin. SOURCE: refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles."
+  ]
+}

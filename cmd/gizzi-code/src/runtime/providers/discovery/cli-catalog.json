@@ -4703,7 +4703,11 @@
         "via": "agents-md"
       },
       "liveUi": {
-        "argv": ["openclaw", "gateway", "run"],
+        "argv": [
+          "openclaw",
+          "gateway",
+          "run"
+        ],
         "port": 18789,
         "health": "/",
         "label": "OpenClaw Control UI"
@@ -4806,6 +4810,25 @@
             "err": "#cf222e",
             "ac": "#e60000",
             "ac2": "#007f71"
+          },
+          "skin": {
+            "id": "openclaw",
+            "header": "stack",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "vars": {
+              "--sk-quiet": "#8a8a8e"
+            },
+            "sources": [
+              "refs/openclaw/appstore-1..2.jpg (iOS, dark). Seen: near-black #1b1b1b page, plain agent text (no bubble), grey rounded card for tool output, round dark-grey header buttons, centered round M avatar + name pill, dark-grey pill composer with + / mic / red round waveform button. INFERRED: user bubble (not in any shot), light palette (look-pack #fff / #f4f4f5), approval row.",
+              "openclaw desktop skin. SOURCE: refs/openclaw/appstore-1..2.jpg (iOS, dark). Seen: near-black #1b1b1b page, plain agent text (no bubble), grey rounded card for tool output, round dark-grey header buttons, centered round M avatar + name pill, dark-grey pill composer with + / mic / red round waveform button. INFERRED: user bubble (not in any shot), light palette (look-pack #fff / #f4f4f5), approval row."
+            ]
           }
         }
       },
@@ -5119,7 +5142,25 @@
               "round black send button"
             ]
           },
-          "note": "Source is the Hermes Desktop beta preview on the vendor home page: light, painted wallpaper behind the window (not drawn). Dark values are neutral."
+          "note": "Source is the Hermes Desktop beta preview on the vendor home page: light, painted wallpaper behind the window (not drawn). Dark values are neutral.",
+          "skin": {
+            "id": "hermes",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [
+              "🎙︎"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}…",
+            "sources": [
+              "refs/hermes/desktop-preview.png (Hermes Desktop beta preview, light). Seen: white bordered rectangular user message boxes (~4px radius), plain agent text with bold lead-ins, grey 'Run Command' tool line, blue uppercase section labels, white composer with + / mic / black round send. INFERRED: dark palette (look-pack #0d1117), approval + task rows.",
+              "hermes desktop skin. SOURCE: refs/hermes/desktop-preview.png (Hermes Desktop beta preview, light). Seen: white bordered rectangular user message boxes (~4px radius), plain agent text with bold lead-ins, grey 'Run Command' tool line, blue uppercase section labels, white composer with + / mic / black round send. INFERRED: dark palette (look-pack #0d1117), approval + task rows."
+            ]
+          }
         }
       },
       "docs": "https://pypi.org/project/hermes-agent/"
@@ -8874,33 +8915,153 @@
       "category": "personal",
       "tool": null,
       "adapter": {
-        "kind": "unsupported"
+        "kind": "gateway"
       },
       "brains": "any",
       "access": [],
       "plans": [],
-      "more": true,
+      "more": false,
       "systemLayer": {
         "via": "none"
       },
       "connect": {
-        "kind": "launch",
+        "kind": "gateway",
         "launch": {
           "web": "https://grok.com/product/bot"
         },
-        "note": "Grok Bot runs on its own cloud computer and cannot be driven from Allternit yet; open it to use it."
+        "note": "Grok Bot runs in the Grok Bot desktop app on this computer."
       },
       "desktopApp": {
         "has": true,
         "name": "Grok Bot desktop app",
         "source": "https://grok.com/product/bot",
-        "checked": "2026-12-03",
-        "note": "no look: no public screenshot (page image is brand art, demo video returns 403)"
+        "checked": "2026-12-03"
       },
       "look": {
-        "default": "launch"
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#191919",
+          "fg": "#f5f5f5",
+          "mu": "rgba(245,245,245,.66)",
+          "ac": "#71aeff",
+          "ac2": "#71aeff",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask Grok Bot",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Grok Bot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1c1c1c",
+            "mu": "rgba(28,28,28,.68)",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#1680f3",
+            "ac2": "#1680f3"
+          },
+          "skin": {
+            "id": "grok-bot",
+            "header": "left",
+            "newRule": true,
+            "stamp": "",
+            "stampTop": "Today 2:24 PM",
+            "stepStatus": "Done",
+            "composerLeft": "+",
+            "composerRight": [
+              "◉"
+            ],
+            "send": "↑",
+            "placeholder": "Ask {name}",
+            "sources": [
+              "Real tokens from Grok Bot.app renderer CSS; stamp/NEW/composer/steps from allternit-ai look-packs/grok-bot",
+              "Grok Bot (xAI) desktop app skin. SOURCE: tokens read from /Applications/Grok Bot.app renderer CSS (index-*.css): light --sand-* block (pane #fff, text #1c1c1c, user bubble #1c1c1c/#fff, agent bubble #1c1c1c0f, bubble radius 18px, prose 15px/22px, bubble padding 7px 12px, user max 80%), dark --cursor-pane #191919, --cursor-base #f5f5f5, fonts XVF / XVF Mono. INFERRED (no source): dark user-bubble fill (inverted primary), composer pill + approval pill buttons + tool rows + NEW/time rules (those come from allternit-ai look-packs/grok-bot/index.tsx, not from the app capture)."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official",
+            "fighter",
+            "originals/pip-gray"
+          ],
+          "official": {
+            "icon": "grok-bot"
+          }
+        }
       },
-      "docs": "https://grok.com/product/bot"
+      "docs": "https://grok.com/product/bot",
+      "gateway": {
+        "pack": "xai",
+        "agentNoun": "bot",
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Grok Bot plugins: live gate, not checked."
+        },
+        "profiles": [
+          {
+            "id": "xai-browser",
+            "adapterId": "grok-bot",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "cdp",
+            "input": true,
+            "guarantee": "best_effort"
+          }
+        ]
+      }
     },
     {
       "id": "muse",
@@ -8909,33 +9070,171 @@
       "category": "personal",
       "tool": null,
       "adapter": {
-        "kind": "unsupported"
+        "kind": "gateway"
       },
       "brains": "any",
       "access": [],
       "plans": [],
-      "more": true,
+      "more": false,
       "systemLayer": {
         "via": "none"
       },
       "connect": {
-        "kind": "launch",
+        "kind": "gateway",
         "launch": {
           "web": "https://ai.meta.com/muse/"
         },
-        "note": "Muse is Meta's personal agent and cannot be driven from Allternit yet; open it to use it."
+        "note": "Muse is Meta's personal agent. The browser lane is built in a later step; until then Muse is reached over WhatsApp."
       },
       "desktopApp": {
         "has": true,
         "name": "Muse Mac app",
         "source": "https://ai.meta.com/muse/download/",
-        "checked": "2026-12-03",
-        "note": "no look: no public screenshot (only the app icon on a gradient)"
+        "checked": "2026-12-03"
       },
       "look": {
-        "default": "launch"
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#17181a",
+          "fg": "#eceff1",
+          "mu": "#a2abb1",
+          "ac": "#5b9bff",
+          "ac2": "#5b9bff",
+          "ok": "#6cc08b",
+          "err": "#ff8a80",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Muse",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1c2b33",
+            "mu": "#68737a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#1668e8",
+            "ac2": "#1668e8"
+          },
+          "skin": {
+            "id": "meta-muse",
+            "header": "stack",
+            "newRule": true,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message",
+            "sources": [
+              "Real: 4 App Store shots + official renders in refs/meta-muse. Dark inferred.",
+              "Meta Muse skin. SOURCE (real): 4 App Store shots refs/meta-muse/appstore-1..4 + official renders chat-mobile-mac.jpg / goals-ideas.jpg (iOS, light): white page fading to pale blue at the bottom, round hamburger button left, centred beige Muse avatar with a white \"Muse\" pill under it, grey bot bubble ~#e8e8ea radius ~24px, pale blue user bubble ~#cfe4fb, slate text ~#1c2b33, Checkout approval card: white radius ~26px, soft shadow, grey \"Deny\" pill left + filled blue gradient \"Allow\" pill right, composer pill (white, \"+\", \"Message\", mic). INFERRED: dark mode (no dark shot): neutral graphite. Font: Meta's own sans is not bundled; system sans used (the real face is a Helvetica-like grotesque). GAPS: approval labels stay Approve/Deny (adapter words; real says Deny/Allow); order preview image + payment row have no runtime data; avatar is drawn approx."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official",
+            "fighter"
+          ],
+          "official": {
+            "icon": "meta-muse"
+          }
+        }
       },
-      "docs": "https://ai.meta.com/muse/"
+      "docs": "https://ai.meta.com/muse/",
+      "gateway": {
+        "pack": "meta",
+        "agentNoun": "agent",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "profiles": [
+          {
+            "id": "meta-web",
+            "adapterId": "meta-muse-web",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort",
+            "adapterPending": true
+          },
+          {
+            "id": "meta-whatsapp",
+            "adapterId": "whatsapp",
+            "authType": "channel_oauth",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      }
     },
     {
       "id": "claude-duet",
@@ -8944,21 +9243,21 @@
       "category": "personal",
       "tool": null,
       "adapter": {
-        "kind": "unsupported"
+        "kind": "gateway"
       },
       "brains": "any",
       "access": [],
       "plans": [],
-      "more": true,
+      "more": false,
       "systemLayer": {
         "via": "none"
       },
       "connect": {
-        "kind": "launch",
+        "kind": "gateway",
         "launch": {
-          "web": "https://claude.com/product/claude-duet"
+          "web": "https://claude.ai/duet"
         },
-        "note": "Claude Duet is a proactive agent in claude.ai and the mobile apps; it cannot be driven from Allternit yet."
+        "note": "Claude Duet runs in claude.ai; Allternit drives your signed-in browser."
       },
       "desktopApp": {
         "has": "unverified",
@@ -8966,9 +9265,138 @@
         "note": "Desktop app not confirmed; no app screenshot on the product page."
       },
       "look": {
-        "default": "launch"
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#262624",
+          "fg": "#faf9f5",
+          "mu": "#c2c0b6",
+          "ac": "#d97757",
+          "ac2": "#d97757",
+          "ok": "#6cc08b",
+          "err": "#e57373",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Claude Duet",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Claude Duet",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#faf9f5",
+            "fg": "#141413",
+            "mu": "#73726c",
+            "ok": "#2d7a3e",
+            "err": "#b33a3a",
+            "ac": "#d97757",
+            "ac2": "#d97757"
+          },
+          "skin": {
+            "id": "claude-duet",
+            "header": "stack",
+            "newRule": true,
+            "stamp": "Session",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "wave",
+            "placeholder": "Message {name}",
+            "sources": [
+              "Real: 4 App Store shots refs/claude-duet + Claude.app tokens. Dark inferred from Claude.app dark tokens. 12-04: squiggle session separator per the owner.",
+              "Claude Duet skin. SOURCE (real): 4 App Store shots refs/claude-duet/appstore-1..4 (iOS, light): cream page #f9f8f5, peach user bubble (sampled ~#f7bca8), grey bot bubble ~#e9e7e4 radius ~20px, composer pill (white, \"+\", mic, black round waveform button), approval card white with soft shadow + pill \"Not now\" (outline) / \"Order\" (black), centered round clay-mark avatar + round menu button at left. Tokens (real, Claude.app): refs/claude-duet/tokens.md - clay #d97757, ink #141413, cream #faf9f5, dark #262624/#faf9f5. INFERRED: dark mode = Claude.app dark tokens (no Duet dark shot). Font: Anthropic Sans is proprietary and not bundled; system sans used. GAPS: approval labels stay Approve/Deny (adapter words, real says Not now/Order); channel chips (\"Milk suppliers\") and quick-reply chips have no runtime data; 3-tab bar (Chat/Tasks/Make) is not in the card (view switch is a different thing). Mark is drawn approximately."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official",
+            "clawd-crew/clawd",
+            "fighter",
+            "duet-carry/coda"
+          ],
+          "official": {
+            "icon": "claude-duet"
+          }
+        }
       },
-      "docs": "https://claude.com/product/claude-duet"
+      "docs": "https://claude.com/product/claude-duet",
+      "gateway": {
+        "pack": "claude-duet",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "claude_code_mcp_add",
+          "status": "unverified",
+          "note": "Duet does not see claude.ai account connectors; it uses the tools of the computer it works on. Add the Allternit server to that computer's Claude Code (claude mcp add)."
+        },
+        "profiles": [
+          {
+            "id": "claude-duet-browser",
+            "adapterId": "claude-duet-subscription",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort",
+            "verified": "2026-12-04"
+          }
+        ]
+      }
     },
     {
       "id": "gemini-spark",
@@ -8977,21 +9405,21 @@
       "category": "personal",
       "tool": null,
       "adapter": {
-        "kind": "unsupported"
+        "kind": "gateway"
       },
       "brains": "any",
       "access": [],
       "plans": [],
-      "more": true,
+      "more": false,
       "systemLayer": {
         "via": "none"
       },
       "connect": {
-        "kind": "launch",
+        "kind": "gateway",
         "launch": {
           "web": "https://gemini.google/overview/productivity/"
         },
-        "note": "Gemini Spark cannot be driven from Allternit yet; open Gemini to use it. Launch link unverified: the Spark page redirects here."
+        "note": "Not checked live: no Spark account. Launch link unverified: the Spark page redirects to the generic Gemini page."
       },
       "desktopApp": {
         "has": "unverified",
@@ -8999,9 +9427,135 @@
         "note": "Mac app reported by press (TechCrunch, 2026-07-01); the vendor Spark page redirects to the generic Gemini page, so not confirmed. No look: no public screenshot."
       },
       "look": {
-        "default": "launch"
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#e3e3e3",
+          "mu": "#9aa0a6",
+          "ac": "#8ab4f8",
+          "ac2": "#8ab4f8",
+          "ok": "#81c995",
+          "err": "#f28b82",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask Gemini",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Gemini Spark",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1f1f1f",
+            "mu": "#5f6368",
+            "ok": "#188038",
+            "err": "#d93025",
+            "ac": "#0b57d0",
+            "ac2": "#0b57d0"
+          },
+          "skin": {
+            "id": "gemini-spark",
+            "header": "left",
+            "newRule": true,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "wave",
+            "placeholder": "Ask Gemini",
+            "sources": [
+              "Real: Google Gemini iOS App Store shots (dark) in refs/gemini-spark. Light inferred. Spark has no shot of its own.",
+              "Gemini Spark skin (Spark lives inside the Google Gemini app). SOURCE (real): Google Gemini iOS App Store shots refs/gemini-spark/appstore-1..4 (iOS, DARK): black page, round hamburger button + \"Gemini Flash\" with chevron at top-left, user messages in dark-grey rounded bubbles (~#1e1f20, radius ~24px) right-aligned, assistant text with NO bubble in near-white, feedback row (thumbs, redo, more) + \"Gemini is AI and can make mistakes.\" caption, composer pill ~#1a1a1c with \"+\", \"Ask Gemini\", mic and a round blue (~#2745d1) waveform button. Blue accent ~#8ab4f8 on dark. INFERRED: the light theme (the shots are dark only): white page, user bubble #e9eef6, accent #0b57d0, black glyphs, from Google's public Material look. Spark has no screenshot of its own; this is the Gemini app look. FONT: Google Sans is not free to bundle; system sans (SF/Roboto-like) used instead. GAPS: approval card has no Gemini source (styled as a Gemini dark card, inferred); thumbs/redo row and AI-disclaimer are not drawn (no runtime data)."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official",
+            "fighter"
+          ],
+          "official": {
+            "icon": "gemini-spark"
+          }
+        }
       },
-      "docs": "https://gemini.google/overview/productivity/"
+      "docs": "https://gemini.google/overview/productivity/",
+      "gateway": {
+        "pack": "gemini-spark",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "profiles": [
+          {
+            "id": "gemini-spark-browser",
+            "adapterId": "gemini-spark-subscription",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort"
+          }
+        ]
+      }
     },
     {
       "id": "dots",
@@ -9010,21 +9564,21 @@
       "category": "personal",
       "tool": null,
       "adapter": {
-        "kind": "unsupported"
+        "kind": "gateway"
       },
       "brains": "any",
       "access": [],
       "plans": [],
-      "more": true,
+      "more": false,
       "systemLayer": {
         "via": "none"
       },
       "connect": {
-        "kind": "launch",
+        "kind": "gateway",
         "launch": {
-          "web": "https://openai.com/index/introducing-dots/"
+          "web": "https://chatgpt.com/dots"
         },
-        "note": "dots lives inside the ChatGPT app and cannot be driven from Allternit yet; open it to use it."
+        "note": "dots live inside ChatGPT; Allternit drives your signed-in browser or the ChatGPT desktop app."
       },
       "desktopApp": {
         "has": true,
@@ -9136,10 +9690,83 @@
               "assistant bubbles light grey, user bubble solid blue"
             ]
           },
-          "note": "Source is the vendor launch art: the ChatGPT desktop app with dots (light, rounded grey bubbles, blue user bubble, side browser pane). Mascot overlays are vendor art and not drawn. Dark values are neutral."
+          "note": "Source is the vendor launch art: the ChatGPT desktop app with dots (light, rounded grey bubbles, blue user bubble, side browser pane). Mascot overlays are vendor art and not drawn. Dark values are neutral.",
+          "skin": {
+            "id": "chatgpt-dots",
+            "header": "stack",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Send a message",
+            "vars": {
+              "--dot": "#b8d648",
+              "--dot-fg": "#1a1a1a",
+              "--ac": "#6f8a14",
+              "--ac2": "#6f8a14"
+            },
+            "sources": [
+              "OpenAI Introducing-dots screenshots; dot colour sampled from the lime dot's user bubble",
+              "ChatGPT dots (OpenAI) skin. 12-04: checked against the live dots web page (a signed-in account, local only): user bubble = the dot's colour (sky blue #1aacf8 by default, lime here from OpenAI's public shot), dark palette now real. dot colour lime #b8d648 sampled from the Todd dot shot. SOURCE: OpenAI's own \"Introducing dots\" product screenshots (refs/dots/carousel-*.png), light only: white page, bot turns = light grey rounded bubbles (#f3f3f3), user turns = bubble in the dot's chosen colour (blue #4165e8 / lime #b8d648 in the shots), pill composer \"Send a message\" with + at left, mic, round send arrow in a tint of the dot colour, dot character at the top with its name. ChatGPT's own font (Soehne) is licensed and not on this Mac: system sans is used, the screenshots are SF-like. Dark page #171717 sampled from a real ChatGPT desktop window (local only); dark bubble colours INFERRED (look pack #2f2f2f / #ececec, no dark chat shot), approval \"Ask first\" card, step rows. The dot drawn here is a flat blob with eyes, not OpenAI's fuzzy 3D dot art."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official",
+            "fighter",
+            "dot-friends/nimbus"
+          ],
+          "official": {
+            "icon": "chatgpt-dots"
+          }
         }
       },
-      "docs": "https://openai.com/index/introducing-dots/"
+      "docs": "https://openai.com/index/introducing-dots/",
+      "gateway": {
+        "pack": "openai",
+        "agentNoun": "agent",
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "developer_mode",
+          "status": "unverified",
+          "note": "A dot sees ChatGPT's built-in apps. A custom connector is unconfirmed (live gate, 12-04)."
+        },
+        "profiles": [
+          {
+            "id": "openai-browser",
+            "adapterId": "chatgpt-dots",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort",
+            "verified": "2026-12-04"
+          },
+          {
+            "id": "openai-desktop",
+            "adapterId": "chatgpt-dots",
+            "authType": "desktop_session",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "degraded"
+          }
+        ]
+      }
     },
     {
       "id": "manus",
@@ -9264,7 +9891,15 @@
               "suggestion chips: Develop apps, Design, More"
             ]
           },
-          "note": "Source is a marketing frame of the Manus desktop new-task screen (light, serif heading, dotted background). Only the new-task screen is shown. Dark values are neutral."
+          "note": "Source is a marketing frame of the Manus desktop new-task screen (light, serif heading, dotted background). Only the new-task screen is shown. Dark values are neutral.",
+          "skin": {
+            "id": "manus",
+            "header": "left",
+            "sources": [
+              "Real: refs/manus/appstore-1.jpg (iOS) + b.png. Launch only. Dark inferred.",
+              "Manus skin (launch-only card: connect/launch panel + preview, no chat). SOURCE (real): iOS App Store shot refs/manus/appstore-1.jpg: light-grey page ~#f6f6f5, \"manus\" serif wordmark with a hand mark, bold sans headline, white rounded composer card, and the colour feature chips (Automation, App Builder, Docs, Slides, Video Editor, Game Dev, Website, Wide Research, Remote Control) tilted at the bottom. Preview = refs/manus/b.png. The chips are drawn here from that shot as an inline SVG (labels + colours copied, tilt approximate). The hand mark is NOT drawn (no clean source), so the wordmark stands alone. FONT: Manus serif is proprietary; ui-serif / Iowan Old Style / Georgia used. Dark mode INFERRED (no dark shot)."
+            ]
+          }
         }
       },
       "docs": "https://manus.im/"
@@ -9385,10 +10020,4101 @@
               "row of open-app thumbnails with app icons (Notes, Slack, Finder, Messages)"
             ]
           },
-          "note": "Source shows only the launcher bar (frosted glass over a dark green wallpaper, app thumbnails below), not a chat window. Dark values are the wallpaper tone, light values the bar."
+          "note": "Source shows only the launcher bar (frosted glass over a dark green wallpaper, app thumbnails below), not a chat window. Dark values are the wallpaper tone, light values the bar.",
+          "skin": {
+            "id": "perplexity-computer",
+            "header": "left",
+            "sources": [
+              "Real: refs/perplexity-computer/app-control-desktop.jpg. Launch only. Dark glass in both themes.",
+              "Perplexity Computer skin (launch-only card: launch panel + preview, no chat). SOURCE (real): refs/perplexity-computer/app-control-desktop.jpg (Perplexity marketing frame of the desktop launcher): dark olive-green blurred wallpaper, frosted glass panel (radius ~40px, 1px light edge), light grey \"Start a task...\" pill with a laptop-face glyph left, \"+\" right, glass icon row below, white sans text. The glyph is redrawn approximately (laptop with two eyes). INFERRED: the card is the same dark glass in light and dark themes (the app is shown on a wallpaper only). FONT: Perplexity's FK Grotesk is not free; system sans used. GAP: no chat/approval source, so none is skinned."
+            ]
+          }
         }
       },
       "docs": "https://www.perplexity.ai/personal-computer"
+    },
+    {
+      "id": "claude-managed-agents",
+      "name": "Claude Managed Agents",
+      "vendor": "Anthropic",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://docs.claude.com/"
+        },
+        "note": "Developer lane: an Anthropic API key with Managed Agents."
+      },
+      "gateway": {
+        "pack": "anthropic",
+        "agentNoun": "agent",
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "anthropic-key",
+            "adapterId": "claude-managed-agents",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "exact"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#262624",
+          "fg": "#ece9e0",
+          "mu": "#9c9a92",
+          "ac": "#d97757",
+          "ac2": "#d97757",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Claude Managed Agents",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Claude Managed Agents",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#faf9f5",
+            "fg": "#1f1e1d",
+            "mu": "#73726c",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#d97757",
+            "ac2": "#d97757"
+          },
+          "skin": {
+            "id": "claude-managed-agents",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "+",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "BRAND ONLY: Claude / Anthropic console look (cream #faf9f5, clay #d97757, warm charcoal dark). No public screenshot of the Console agent UI fetched; layout is the generic Claude chat shape (peach user bubble, plain bot text), taken from refs/claude-duet notes.",
+              "claude-managed-agents desktop skin. SOURCE: BRAND ONLY: Claude / Anthropic console look (cream #faf9f5, clay #d97757, warm charcoal dark). No public screenshot of the Console agent UI fetched; layout is the generic Claude chat shape (peach user bubble, plain bot text), taken from refs/claude-duet notes."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "claude-managed-agents"
+          }
+        }
+      },
+      "docs": "https://docs.claude.com/"
+    },
+    {
+      "id": "openmausbot",
+      "name": "OpenMausBot",
+      "vendor": "OpenMaus",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/milind-soni/OpenMausBot"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "openmausbot",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "openmausbot-paired",
+            "adapterId": "openmausbot",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#090909",
+          "fg": "#f2f2f2",
+          "mu": "#8e8e93",
+          "ac": "#18b896",
+          "ac2": "#18b896",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message OpenMausBot",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "OpenMausBot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#141414",
+            "mu": "#6d6d72",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#13a98b",
+            "ac2": "#13a98b"
+          },
+          "skin": {
+            "id": "openmausbot",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "Wed 12 Aug 2:21",
+            "stepStatus": "",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette.",
+              "openmausbot desktop skin. SOURCE: refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "openmausbot"
+          }
+        }
+      },
+      "docs": "https://github.com/milind-soni/OpenMausBot"
+    },
+    {
+      "id": "codync",
+      "name": "Codync",
+      "vendor": "Codync",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/leepokai/Codync"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "codync",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "codync-host",
+            "adapterId": "codync",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Codync",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Codync",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "codync"
+          }
+        }
+      },
+      "docs": "https://github.com/leepokai/Codync"
+    },
+    {
+      "id": "hivekeep",
+      "name": "Hivekeep",
+      "vendor": "Hivekeep",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/MarlBurroW/hivekeep/blob/main/external-api.md"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "hivekeep",
+        "agentNoun": "agent",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "hivekeep-client",
+            "adapterId": "hivekeep",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#0a0612",
+          "fg": "#ece8f6",
+          "mu": "#8f88a6",
+          "ac": "#b072f6",
+          "ac2": "#b072f6",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "How can I help you?",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Hivekeep",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#f6f3fc",
+            "fg": "#1c1630",
+            "mu": "#6f6788",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#8a4fe8",
+            "ac2": "#8a4fe8"
+          },
+          "skin": {
+            "id": "hivekeep",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "How can I help you?",
+            "avatar": "dot",
+            "sources": [
+              "refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette.",
+              "hivekeep desktop skin. SOURCE: refs/hivekeep/chat-briefing.png (dark): purple-black page, violet user bubble (large radius, small corner), bordered dark bot bubble, round art avatar beside agent, tool rows with green check, rounded composer with violet round send. INFERRED: light palette."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "hivekeep"
+          }
+        }
+      },
+      "docs": "https://github.com/MarlBurroW/hivekeep/blob/main/external-api.md"
+    },
+    {
+      "id": "invisible-dots",
+      "name": "Invisible Dots",
+      "vendor": "Invisible Dots",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/feder-cr/invisible_dots"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "invisible-dots",
+        "agentNoun": "Dot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "invisible-dots-api",
+            "adapterId": "invisible-dots",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#101116",
+          "fg": "#f3f4f6",
+          "mu": "#9aa0ab",
+          "ac": "#d3d6dd",
+          "ac2": "#d3d6dd",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Invisible Dots",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Invisible Dots",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#16181f",
+            "mu": "#6b6f7a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#20222b",
+            "ac2": "#20222b"
+          },
+          "skin": {
+            "id": "invisible-dots",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "BRAND ONLY: refs/invisible-dots/light.png (README hero frame): white page, wordmark 'invisible_dots' bold near-black, three-dot mark (two #20222b, one #d3d6dd). No app UI shot.",
+              "invisible-dots desktop skin. SOURCE: BRAND ONLY: refs/invisible-dots/light.png (README hero frame): white page, wordmark 'invisible_dots' bold near-black, three-dot mark (two #20222b, one #d3d6dd). No app UI shot."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "invisible-dots"
+          }
+        }
+      },
+      "docs": "https://github.com/feder-cr/invisible_dots"
+    },
+    {
+      "id": "opendots-copilotkit",
+      "name": "OpenDots (CopilotKit)",
+      "vendor": "CopilotKit",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/CopilotKit/OpenDots"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "opendots-copilotkit",
+        "agentNoun": "Dot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "opendots-copilotkit-owner",
+            "adapterId": "opendots-copilotkit",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#14151a",
+          "fg": "#eceef5",
+          "mu": "#8b90a0",
+          "ac": "#8d8df0",
+          "ac2": "#8d8df0",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask anything",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "OpenDots (CopilotKit)",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1f2430",
+            "mu": "#6b7280",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#6b6bdc",
+            "ac2": "#6b6bdc"
+          },
+          "skin": {
+            "id": "opendots-copilotkit",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Ask anything",
+            "avatar": "dot",
+            "sources": [
+              "refs/opendots-copilotkit/now.png: OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette.",
+              "opendots-copilotkit desktop skin. SOURCE: refs/opendots-copilotkit/now.png: OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "opendots-copilotkit"
+          }
+        }
+      },
+      "docs": "https://github.com/CopilotKit/OpenDots"
+    },
+    {
+      "id": "ds-bot",
+      "name": "DS Bot",
+      "vendor": "DeepSeek",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/Fei2411/DeepSeek-Bot"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "ds-bot",
+        "agentNoun": "Bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "ds-bot-dsh",
+            "adapterId": "ds-bot",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message DS Bot",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "DS Bot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "ds-bot"
+          }
+        }
+      },
+      "docs": "https://github.com/Fei2411/DeepSeek-Bot"
+    },
+    {
+      "id": "openmuse-copilotkit",
+      "name": "OpenMuse (CopilotKit)",
+      "vendor": "CopilotKit",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/CopilotKit/openmuse"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "openmuse-copilotkit",
+        "agentNoun": "Muse",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "openmuse-copilotkit-access",
+            "adapterId": "openmuse-copilotkit",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#14151a",
+          "fg": "#eceef5",
+          "mu": "#8b90a0",
+          "ac": "#8d8df0",
+          "ac2": "#8d8df0",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask anything",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "OpenMuse (CopilotKit)",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1f2430",
+            "mu": "#6b7280",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#6b6bdc",
+            "ac2": "#6b6bdc"
+          },
+          "skin": {
+            "id": "openmuse-copilotkit",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Ask anything",
+            "avatar": "dot",
+            "sources": [
+              "refs/openmuse-copilotkit/now.png (OpenMuse is a skin of the same OpenBot app): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette.",
+              "openmuse-copilotkit desktop skin. SOURCE: refs/openmuse-copilotkit/now.png (OpenMuse is a skin of the same OpenBot app): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "openmuse-copilotkit"
+          }
+        }
+      },
+      "docs": "https://github.com/CopilotKit/openmuse"
+    },
+    {
+      "id": "ag-ui",
+      "name": "AG-UI agent",
+      "vendor": "AG-UI",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://docs.ag-ui.com"
+        },
+        "note": "Any agent that speaks the AG-UI protocol."
+      },
+      "gateway": {
+        "pack": "ag-ui",
+        "agentNoun": "agent",
+        "agents": "many",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "ag-ui-endpoint",
+            "adapterId": "ag-ui",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message AG-UI agent",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "AG-UI agent",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "ag-ui"
+          }
+        }
+      },
+      "docs": "https://docs.ag-ui.com"
+    },
+    {
+      "id": "openbot-nightly",
+      "name": "OpenBot Nightly",
+      "vendor": "Nightly Labs",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/nightly-labs/OpenBot"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "openbot-nightly",
+        "agentNoun": "Bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "openbot-nightly-team",
+            "adapterId": "openbot-nightly",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message OpenBot Nightly",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "OpenBot Nightly",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "openbot-nightly"
+          }
+        }
+      },
+      "docs": "https://github.com/nightly-labs/OpenBot"
+    },
+    {
+      "id": "rakazo",
+      "name": "Rakazo",
+      "vendor": "Rakazo",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/elie222/rakazo"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "rakazo",
+        "agentNoun": "Bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "rakazo-session",
+            "adapterId": "rakazo",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#232323",
+          "fg": "#f2f2f2",
+          "mu": "#9a9a9f",
+          "ac": "#3d9bff",
+          "ac2": "#3d9bff",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Rakazo",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Rakazo",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1c1c1c",
+            "mu": "#6b6b70",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#1a84ff",
+            "ac2": "#1a84ff"
+          },
+          "skin": {
+            "id": "rakazo",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer).",
+              "rakazo desktop skin. SOURCE: refs/rakazo/pages.png (+mobile.png, groups.png): dark #232323 pane, centered pill chrome, white text, rounded cards with 1px border, blue accent (#1a84ff), green success banner. Chat bubble/composer shapes INFERRED from chrome (pill input with + and round up-arrow seen in the page footer)."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "rakazo"
+          }
+        }
+      },
+      "docs": "https://github.com/elie222/rakazo"
+    },
+    {
+      "id": "frockbot",
+      "name": "FrockBot",
+      "vendor": "FrockBot",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://frockbot.com/open/"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "frockbot",
+        "agentNoun": "Bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "frockbot-deployment-admin",
+            "adapterId": "frockbot",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#1e1c28",
+          "fg": "#ffffff",
+          "mu": "#a19dB2",
+          "ac": "#ff5c91",
+          "ac2": "#ff5c91",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Say what you need",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "FrockBot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#fdf9fb",
+            "fg": "#1e1c28",
+            "mu": "#6e6a7c",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#e8366d",
+            "ac2": "#e8366d"
+          },
+          "skin": {
+            "id": "frockbot",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Say what you need",
+            "sources": [
+              "BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot.",
+              "frockbot desktop skin. SOURCE: BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "frockbot"
+          }
+        }
+      },
+      "docs": "https://frockbot.com/open/"
+    },
+    {
+      "id": "sidemates",
+      "name": "Sidemates",
+      "vendor": "Sidemates",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/PrisacariuRobert/sidemates"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "sidemates",
+        "agentNoun": "teammate",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "sidemates-access",
+            "adapterId": "sidemates",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#1d1d1f",
+          "fg": "#f5f5f7",
+          "mu": "#98989d",
+          "ac": "#8b7df0",
+          "ac2": "#8b7df0",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Sidemates",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Sidemates",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1d1d1f",
+            "mu": "#6e6e73",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#6757d9",
+            "ac2": "#6757d9"
+          },
+          "skin": {
+            "id": "sidemates",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "BRAND ONLY: README badges only (macOS app, status beta, colours #1d1f #1d1d1f ink and #6757d9 violet). No UI shot.",
+              "sidemates desktop skin. SOURCE: BRAND ONLY: README badges only (macOS app, status beta, colours #1d1f #1d1d1f ink and #6757d9 violet). No UI shot."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "sidemates"
+          }
+        }
+      },
+      "docs": "https://github.com/PrisacariuRobert/sidemates"
+    },
+    {
+      "id": "nanomuse",
+      "name": "nanoMuse",
+      "vendor": "nanoMuse",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/nano-muse/nanoMuse"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "nanomuse",
+        "agentNoun": "agent",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "nanomuse-serve",
+            "adapterId": "nanomuse",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message nanoMuse",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "nanoMuse",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "nanomuse"
+          }
+        }
+      },
+      "docs": "https://github.com/nano-muse/nanoMuse"
+    },
+    {
+      "id": "vellum-assistant",
+      "name": "Vellum Assistant",
+      "vendor": "Vellum",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/vellum-ai/vellum-assistant"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "vellum-assistant",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "vellum-assistant-pair",
+            "adapterId": "vellum-assistant",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#17160d",
+          "fg": "#f4f1d6",
+          "mu": "#a39d78",
+          "ac": "#e8dc78",
+          "ac2": "#e8dc78",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Vellum Assistant",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Vellum Assistant",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#fdfce9",
+            "fg": "#1c1a10",
+            "mu": "#6f6a50",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#1c1a10",
+            "ac2": "#1c1a10"
+          },
+          "skin": {
+            "id": "vellum-assistant",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED.",
+              "vellum-assistant desktop skin. SOURCE: refs/vellum-assistant/demo.png (onboarding frame of quick-demo.gif): pale-yellow dotted page, bold near-black Inter heading, white cards with warm-yellow 1px borders ~8px radius, black full-width primary button, small outlined pills. Chat bubbles + dark INFERRED."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "vellum-assistant"
+          }
+        }
+      },
+      "docs": "https://github.com/vellum-ai/vellum-assistant"
+    },
+    {
+      "id": "slashy",
+      "name": "Slashy",
+      "vendor": "Slashy",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://www.slashy.com/"
+        },
+        "note": "Not checked live: no Slashy account."
+      },
+      "gateway": {
+        "pack": "slashy",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "profiles": [
+          {
+            "id": "slashy-browser",
+            "adapterId": "slashy-subscription",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#11152b",
+          "fg": "#eef0fb",
+          "mu": "#9aa3cf",
+          "ac": "#8da0ff",
+          "ac2": "#8da0ff",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask Slashy",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Slashy",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#f7f8fd",
+            "fg": "#1a2040",
+            "mu": "#5f6a96",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#4458d6",
+            "ac2": "#4458d6"
+          },
+          "skin": {
+            "id": "slashy",
+            "header": "left",
+            "send": "↑",
+            "placeholder": "Ask {name}",
+            "sources": [
+              "BRAND ONLY: refs/slashy/og.jpg colours + wordmark; no real UI source",
+              "Slashy: BRAND ONLY (no real app screen found; refs/slashy/og.jpg is the site share image). Taken from it: lowercase \"s/ashy\" wordmark in electric blue #4458d6 (a grotesk sans, tight) over a painterly periwinkle sky (#8da6dc to #c9d3ee). Everything else (bubble shapes, composer, rows) is a plain neutral chat layout, NOT claimed to be Slashy's UI."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "slashy"
+          }
+        }
+      },
+      "docs": "https://www.slashy.com/"
+    },
+    {
+      "id": "abacusai-bot",
+      "name": "Abacus.AI Bot",
+      "vendor": "Abacus.AI",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://apps.abacus.ai/bot/"
+        },
+        "note": "Not checked live: no Abacus.AI account."
+      },
+      "gateway": {
+        "pack": "abacusai",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "connector",
+          "status": "unverified",
+          "note": "Whether this bot can call Allternit's connector is not checked live yet."
+        },
+        "profiles": [
+          {
+            "id": "abacusai-browser",
+            "adapterId": "abacusai-bot-subscription",
+            "authType": "browser_session",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "browsers": [
+              "chrome_profile",
+              "safari"
+            ],
+            "window": "cdp",
+            "windowSafari": "capture",
+            "input": true,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#17151f",
+          "fg": "#f1eff7",
+          "mu": "#a29fb2",
+          "ac": "#9a82ff",
+          "ac2": "#9a82ff",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Write something...",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Abacus.AI Bot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#f4f1fd",
+            "fg": "#1c1b22",
+            "mu": "#6f6c7c",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#7b5cf0",
+            "ac2": "#7b5cf0"
+          },
+          "skin": {
+            "id": "abacusai-bot",
+            "header": "left",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Write something...",
+            "stepStatus": "",
+            "sources": [
+              "refs/abacusai-bot ChatLLM App Store shots",
+              "Abacus.AI Bot = ChatLLM iOS look. SOURCE: refs/abacusai-bot/appstore-1..3.jpg (header with round hamburger, centred agent name + icon, round edit/more pair; user message = small grey-lavender rounded bubble top-right; bot reply = plain text with small avatar + label; \"3 steps >\" row; grey artifact card with View/Export/Publish; rounded white composer \"Write something...\", \"+\" left, mic, round violet send; lavender-to-white page wash). Violet #7b5cf0 sampled from send button. INFERRED: dark-mode values, bubble radius, step row styling."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "abacusai-bot"
+          }
+        }
+      },
+      "docs": "https://apps.abacus.ai/bot/"
+    },
+    {
+      "id": "iris",
+      "name": "Iris",
+      "vendor": "Iris",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://iris-agent.co/"
+        },
+        "note": "Iris lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "iris",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "iris-connect",
+            "adapterId": "iris",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Iris",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Iris",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "iris",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "iris"
+          }
+        }
+      },
+      "docs": "https://iris-agent.co/"
+    },
+    {
+      "id": "poke",
+      "name": "Poke",
+      "vendor": "Poke",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://poke.com/"
+        },
+        "note": "Poke lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "poke",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "poke-connect",
+            "adapterId": "poke",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Poke",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Poke",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "poke",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "poke"
+          }
+        }
+      },
+      "docs": "https://poke.com/"
+    },
+    {
+      "id": "instinct",
+      "name": "Instinct",
+      "vendor": "Instinct",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://instinct.com/"
+        },
+        "note": "Instinct lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "instinct",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "instinct-connect",
+            "adapterId": "instinct",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Instinct",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Instinct",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "instinct",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "instinct"
+          }
+        }
+      },
+      "docs": "https://instinct.com/"
+    },
+    {
+      "id": "flip",
+      "name": "Flip",
+      "vendor": "Flip",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://fliptexts.com/"
+        },
+        "note": "Flip lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "flip",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "flip-connect",
+            "adapterId": "flip",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Flip",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Flip",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "flip",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "flip"
+          }
+        }
+      },
+      "docs": "https://fliptexts.com/"
+    },
+    {
+      "id": "cue",
+      "name": "Cue",
+      "vendor": "Cue",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://cue.im/"
+        },
+        "note": "Cue lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "cue",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "cue-connect",
+            "adapterId": "cue",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Cue",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Cue",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "cue",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "cue"
+          }
+        }
+      },
+      "docs": "https://cue.im/"
+    },
+    {
+      "id": "pally",
+      "name": "Pally",
+      "vendor": "Pally",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://pally.com/"
+        },
+        "note": "Pally lives in Apple Messages on this Mac; Allternit reads and sends through Messages."
+      },
+      "gateway": {
+        "pack": "pally",
+        "agentNoun": "assistant",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "not_supported",
+          "note": "An iMessage bot has no connector setting; Allternit reads and sends through Messages."
+        },
+        "profiles": [
+          {
+            "id": "pally-connect",
+            "adapterId": "pally",
+            "authType": "api_key",
+            "hosts": [
+              "this_device"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#000000",
+          "fg": "#ffffff",
+          "mu": "#98989d",
+          "ac": "#0b84ff",
+          "ac2": "#0b84ff",
+          "ok": "#1a7f37",
+          "err": "#ff3b30",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Pally",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Pally",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#000000",
+            "mu": "#8a8a8e",
+            "ok": "#1a7f37",
+            "err": "#ff3b30",
+            "ac": "#0b84ff",
+            "ac2": "#0b84ff"
+          },
+          "skin": {
+            "id": "pally",
+            "header": "stack",
+            "stampTop": "iMessage",
+            "composerLeft": "+",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Message {name}",
+            "sources": [
+              "refs/poke/hero-phone.jpg real Poke thread in Apple Messages; standard iOS Messages tokens",
+              "Apple Messages (iOS) skin, shared by poke, flip, cue, pally, instinct, iris: these bots live inside Messages, so the App look IS Messages. SOURCE: refs/poke/hero-phone.jpg (real Poke thread: centred avatar + name + chevron, grey incoming bubbles with tails, \"Delivered\" caption, \"+\" circle + \"Message <name>\" pill composer), refs/flip/og.jpg (standard blue outgoing). Tokens are the standard iOS Messages values: outgoing #0B84FF / white, incoming #E9E9EB / black (dark: #26262A / white, bg #000), SF Pro (system font), bubble radius ~18px, 17px text. INFERRED (no source): tail geometry (drawn as an SVG mask), dark-mode values (standard iOS), status caption under the name (needed for our state words). Poke's own thread shows a slate-blue outgoing bubble; we keep standard iMessage blue (--sk-user-bg) so all six read as Messages."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "pally"
+          }
+        }
+      },
+      "docs": "https://pally.com/"
+    },
+    {
+      "id": "gawkbot",
+      "name": "gawkbot",
+      "vendor": "gawkbot",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://gawk.bot/"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "gawkbot",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "gawkbot-connect",
+            "adapterId": "gawkbot",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message gawkbot",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "gawkbot",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "gawkbot"
+          }
+        }
+      },
+      "docs": "https://gawk.bot/"
+    },
+    {
+      "id": "opendots-anil",
+      "name": "Open Dots",
+      "vendor": "Anil-matcha",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/Anil-matcha/open-dots"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "opendots-anil",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "opendots-anil-connect",
+            "adapterId": "opendots-anil",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#18181b",
+          "fg": "#f4f4f5",
+          "mu": "#a1a1aa",
+          "ac": "#f4f4f5",
+          "ac2": "#f4f4f5",
+          "ok": "#4caf50",
+          "err": "#ff6b6b",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Message Open Dots",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Open Dots",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#18181b",
+            "mu": "#71717a",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#18181b",
+            "ac2": "#18181b"
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "opendots-anil"
+          }
+        }
+      },
+      "docs": "https://github.com/Anil-matcha/open-dots"
+    },
+    {
+      "id": "munder-difflin",
+      "name": "Munder Difflin",
+      "vendor": "Munder Difflin",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/HarnessMD/munder-difflin"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "munder-difflin",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "munder-difflin-connect",
+            "adapterId": "munder-difflin",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#1b1628",
+          "fg": "#f4ecd0",
+          "mu": "#a89f8a",
+          "ac": "#e0b030",
+          "ac2": "#e0b030",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "ask me",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Munder Difflin",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#fdf6dc",
+            "fg": "#2a2630",
+            "mu": "#7a7060",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#c9972a",
+            "ac2": "#c9972a"
+          },
+          "skin": {
+            "id": "munder-difflin",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "",
+            "composerLeft": "+",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "ask me",
+            "sources": [
+              "refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles.",
+              "munder-difflin desktop skin. SOURCE: refs/munder-difflin/command-center.png: cream #fbf3d6 chrome, pixel/slab mono headings in caps, 2px dark borders square corners, coloured column header bands (teal/amber/red/green), tabs with icons, agent portraits bottom, 'BOSS' tag. Pixel font not bundled (monospace stand-in). INFERRED: dark (night-map #1a1426) and chat bubbles."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "munder-difflin"
+          }
+        }
+      },
+      "docs": "https://github.com/HarnessMD/munder-difflin"
+    },
+    {
+      "id": "happy",
+      "name": "Happy",
+      "vendor": "Happy",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://happy.engineering/"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "happy",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "happy-connect",
+            "adapterId": "happy",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#0f0f12",
+          "fg": "#f2f2f5",
+          "mu": "#9a9aa6",
+          "ac": "#f2f2f5",
+          "ac2": "#f2f2f5",
+          "ok": "#1a7f37",
+          "err": "#d93c3c",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Search or message",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "Happy",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#17171a",
+            "mu": "#7a7a84",
+            "ok": "#1a7f37",
+            "err": "#d93c3c",
+            "ac": "#17171a",
+            "ac2": "#17171a"
+          },
+          "skin": {
+            "id": "happy",
+            "header": "left",
+            "stampTop": "Today",
+            "composerLeft": "",
+            "composerRight": [
+              "mic"
+            ],
+            "send": "↑",
+            "placeholder": "Search or message",
+            "stepStatus": "",
+            "sources": [
+              "refs/happy App Store shots 1-2; bubbles have no source",
+              "Happy (slopus, Claude Code mobile client) iOS look. SOURCE: refs/happy/appstore-1..2.jpg (white screen; header = white pill workspace switcher with round avatar, name and chevron, plus round gear button; content grouped in #f4f4f6 rounded 20px sections with ~40px rows, coloured squircle icons, small grey meta right, blue unread dots, uppercase grey section labels TODAY/YESTERDAY; bottom bar = white \"Search\" pill + round icon buttons with soft shadow; IBM Plex Sans type). NO SOURCE for the message bubbles (the chat screen is only seen under the model picker), so messages stay plain: user = soft grey rounded block, bot = plain text. INFERRED: dark-mode values, composer placeholder, step row = grouped-list row. No font bundled; falls back to system sans."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "happy"
+          }
+        }
+      },
+      "docs": "https://happy.engineering/"
+    },
+    {
+      "id": "openbot-copilotkit",
+      "name": "OpenBot (CopilotKit)",
+      "vendor": "CopilotKit",
+      "category": "personal",
+      "tool": null,
+      "adapter": {
+        "kind": "gateway"
+      },
+      "brains": "any",
+      "access": [],
+      "plans": [],
+      "more": false,
+      "systemLayer": {
+        "via": "none"
+      },
+      "connect": {
+        "kind": "gateway",
+        "launch": {
+          "web": "https://github.com/CopilotKit/OpenBot"
+        },
+        "note": "Not checked live: no install or account."
+      },
+      "gateway": {
+        "pack": "openbot-copilotkit",
+        "agentNoun": "bot",
+        "agents": "one",
+        "consumesMcp": "unverified",
+        "mcp": {
+          "setup": "none",
+          "status": "unverified",
+          "note": "Not checked: no connector setup is offered for this bot."
+        },
+        "profiles": [
+          {
+            "id": "openbot-copilotkit-connect",
+            "adapterId": "openbot-copilotkit",
+            "authType": "api_key",
+            "hosts": [
+              "this_device",
+              "cloud_computer"
+            ],
+            "window": "none",
+            "input": false,
+            "guarantee": "best_effort"
+          }
+        ]
+      },
+      "desktopApp": {
+        "has": "unverified",
+        "checked": "2026-12-04"
+      },
+      "look": {
+        "default": "desktop",
+        "sample": {
+          "version": "1.0.0",
+          "model": "Default model",
+          "plan": "Account plan",
+          "cwd": "~/project"
+        },
+        "desktop": {
+          "kind": "app",
+          "bg": "#14151a",
+          "fg": "#eceef5",
+          "mu": "#8b90a0",
+          "ac": "#8d8df0",
+          "ac2": "#8d8df0",
+          "ok": "#1a7f37",
+          "err": "#cf222e",
+          "banner": [],
+          "userStyle": "bubble",
+          "prompt": "",
+          "input": "round",
+          "placeholder": "Ask anything",
+          "steps": {
+            "Read": [
+              [
+                [
+                  "Read {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Edit": [
+              [
+                [
+                  "Edit {a}",
+                  "mu"
+                ]
+              ]
+            ],
+            "Run": [
+              [
+                [
+                  "Run {a}",
+                  "mu"
+                ]
+              ]
+            ]
+          },
+          "footer": {
+            "l": [
+              [
+                "{model}",
+                "mu"
+              ]
+            ]
+          },
+          "header": "OpenBot (CopilotKit)",
+          "status": "Ready",
+          "radius": 18,
+          "font": "sans",
+          "light": {
+            "bg": "#ffffff",
+            "fg": "#1f2430",
+            "mu": "#6b7280",
+            "ok": "#1a7f37",
+            "err": "#cf222e",
+            "ac": "#6b6bdc",
+            "ac2": "#6b6bdc"
+          },
+          "skin": {
+            "id": "openbot-copilotkit",
+            "header": "left",
+            "newRule": false,
+            "stamp": "",
+            "stampTop": "",
+            "stepStatus": "Done",
+            "composerLeft": "",
+            "composerRight": [],
+            "send": "↑",
+            "placeholder": "Ask anything",
+            "avatar": "dot",
+            "sources": [
+              "refs/opendots-copilotkit/now.png (same OpenBot app; its own logo is a text file, no UI shot): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette.",
+              "openbot-copilotkit desktop skin. SOURCE: refs/opendots-copilotkit/now.png (same OpenBot app; its own logo is a text file, no UI shot): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette."
+            ]
+          }
+        },
+        "avatar": {
+          "default": "official",
+          "options": [
+            "official"
+          ],
+          "official": {
+            "icon": "openbot-copilotkit"
+          }
+        }
+      },
+      "docs": "https://github.com/CopilotKit/OpenBot"
     }
   ],
   "choices": [

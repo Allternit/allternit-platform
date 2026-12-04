@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "Done",
+  "composerLeft": "",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Say what you need",
+  "sources": [
+    "BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot.",
+    "frockbot desktop skin. SOURCE: BRAND ONLY: refs/frockbot/banner.png (README banner): deep indigo-black #1e1c28, white heavy sans, pink #e8366d accent (serif italic 'the job.'), pastel animal bots with black face-plate. No app UI shot."
+  ]
+}

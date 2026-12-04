@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "Done",
+  "composerLeft": "+",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "sources": [
+    "BRAND ONLY: Claude / Anthropic console look (cream #faf9f5, clay #d97757, warm charcoal dark). No public screenshot of the Console agent UI fetched; layout is the generic Claude chat shape (peach user bubble, plain bot text), taken from refs/claude-duet notes.",
+    "claude-managed-agents desktop skin. SOURCE: BRAND ONLY: Claude / Anthropic console look (cream #faf9f5, clay #d97757, warm charcoal dark). No public screenshot of the Console agent UI fetched; layout is the generic Claude chat shape (peach user bubble, plain bot text), taken from refs/claude-duet notes."
+  ]
+}
