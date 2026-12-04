@@ -1010,6 +1010,7 @@ async fn a_chat_on_another_computer_is_not_woken_without_ask() {
         server_name: "Fake Mail".into(),
         instruction: None,
         when_json: None,
+        digest_window_seconds: 0,
         line: "New mail".into(),
         event_id: Some("p-1".into()),
         event_body: json!({ "eventId": "p-1", "data": { "message": "New mail" } }),
@@ -1128,4 +1129,18 @@ async fn an_allternit_watch_receives_an_intention_due_event_from_the_owner_ledge
     assert_eq!((view["server"].as_str(), view["mode"].as_str(), view["eventCount"].as_u64()), (Some("allternit"), Some("live"), Some(1)), "{view}");
     let (status, _) = call(&fx, OWNER, "DELETE", &format!("/watches/{id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[test]
+fn a_watch_request_checks_when_and_the_digest_window_like_a_rule() {
+    use crate::mcp_wake::WhenFilter;
+    let f = |path: &str, op: &str| WhenFilter { path: path.into(), op: op.into(), value: Some(json!("x")) };
+    assert_eq!(watch_filters(&[], 0), Ok(None), "no filters stores nothing");
+    let stored = watch_filters(&[f("a.b", "eq")], 300).unwrap().unwrap();
+    assert!(stored.contains(r#""path":"a.b""#), "{stored}");
+    assert!(watch_filters(&vec![f("a", "eq"); 9], 0).is_err(), "at most 8 filters");
+    assert!(watch_filters(&[f("a", "regex")], 0).is_err(), "unknown op");
+    assert!(watch_filters(&[], 60).is_err(), "digest is 0 or 300 to 86400");
+    assert!(watch_filters(&[], 86_401).is_err());
+    assert!(watch_filters(&[], 86_400).is_ok());
 }

@@ -56,11 +56,13 @@ pub struct WatchRow {
     pub state_reason: Option<String>,
     pub instruction: Option<String>,
     pub when_json: Option<String>,
+    /// C8 digest window in seconds: 0 (off) or 300 to 86400.
+    pub digest_window_seconds: u32,
     pub created_at: String,
     pub updated_at: String,
 }
 
-const COLS: &str = "id, user_id, connector_id, event, arguments_json, session_id, bot_id, delivery, subscription_id, cursor, cursor_at, lease_until, state, state_reason, instruction, when_json, created_at, updated_at";
+const COLS: &str = "id, user_id, connector_id, event, arguments_json, session_id, bot_id, delivery, subscription_id, cursor, cursor_at, lease_until, state, state_reason, instruction, when_json, created_at, updated_at, digest_window_seconds";
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WatchRow> {
     let args: String = r.get(4)?;
@@ -83,6 +85,7 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WatchRow> {
         when_json: r.get(15)?,
         created_at: r.get(16)?,
         updated_at: r.get(17)?,
+        digest_window_seconds: r.get::<_, i64>(18)?.max(0) as u32,
     })
 }
 
@@ -122,6 +125,7 @@ impl WatchRow {
             state_reason: None,
             instruction: instruction.map(String::from),
             when_json: None,
+            digest_window_seconds: 0,
             created_at: at.clone(),
             updated_at: at,
         }
@@ -185,7 +189,7 @@ impl WatchRow {
 /// replaced.
 pub fn insert(c: &Connection, row: &WatchRow) -> rusqlite::Result<()> {
     c.execute(
-        &format!("INSERT INTO mcp_watches ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"),
+        &format!("INSERT INTO mcp_watches ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"),
         params![
             row.id,
             row.user_id,
@@ -204,7 +208,8 @@ pub fn insert(c: &Connection, row: &WatchRow) -> rusqlite::Result<()> {
             row.instruction,
             row.when_json,
             row.created_at,
-            row.updated_at
+            row.updated_at,
+            row.digest_window_seconds
         ],
     )?;
     Ok(())
@@ -311,6 +316,20 @@ mod tests {
 
     fn row(id: &str) -> WatchRow {
         WatchRow::new(id, "u", "conn", "ev", &json!({ "a": 1 }), "s", Some("bot"), "poll", None, Utc::now() + chrono::Duration::hours(2))
+    }
+
+    #[test]
+    fn when_and_digest_window_are_stored_on_the_row() {
+        let db = DbHandle::new_memory().unwrap();
+        let c = db.connect().unwrap();
+        let mut r = row("w-c8");
+        r.when_json = Some(r#"[{"path":"a","op":"exists"}]"#.into());
+        r.digest_window_seconds = 900;
+        insert(&c, &r).unwrap();
+        let got = get(&c, "w-c8").unwrap().unwrap();
+        assert_eq!((got.when_json.as_deref(), got.digest_window_seconds), (Some(r#"[{"path":"a","op":"exists"}]"#), 900));
+        insert(&c, &row("w-plain")).unwrap();
+        assert_eq!(get(&c, "w-plain").unwrap().unwrap().digest_window_seconds, 0);
     }
 
     #[test]

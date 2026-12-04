@@ -1425,6 +1425,8 @@ struct WakeTarget {
     owned_subscription: Option<String>,
     /// The watch's C8 filters (`mcp_watches.when_json`), for the `when` seam.
     when_json: Option<String>,
+    /// The watch's C8 digest window (`mcp_watches.digest_window_seconds`).
+    digest_window_seconds: u32,
     last_woke_at: Mutex<Option<String>>,
     /// Why the last wake started no turn, in plain words; cleared by the next
     /// turn that runs.
@@ -1445,6 +1447,7 @@ impl WakeTarget {
             instruction: instruction.map(|i| i.trim().chars().take(INSTRUCTION_CHARS).collect::<String>()).filter(|i| !i.is_empty()),
             owned_subscription,
             when_json: None,
+            digest_window_seconds: 0,
             last_woke_at: Mutex::new(None),
             last_wake_error: Mutex::new(None),
             budget_reached: Mutex::new(None),
@@ -1452,8 +1455,9 @@ impl WakeTarget {
         }
     }
 
-    fn with_when(mut self, when_json: Option<String>) -> Self {
+    fn with_when(mut self, when_json: Option<String>, digest_window_seconds: u32) -> Self {
         self.when_json = when_json;
+        self.digest_window_seconds = digest_window_seconds;
         self
     }
 }
@@ -1467,12 +1471,17 @@ const INSTRUCTION_CHARS: usize = 2000;
 const LINE_RING: usize = 500;
 const LINE_CHARS: usize = 200;
 const LIVE_POLL_MS: u64 = 2000;
+/// The `next_poll_ms` a stream read reports: the loop re-reads at once.
+const STREAM_POLL_MS: u64 = 1;
 
 /// The last [`LINE_RING`] event lines of one watch; `n` counts from 1.
 #[derive(Default)]
 struct LineRing {
     total: u64,
     buf: std::collections::VecDeque<(u64, String, String)>,
+    /// `(n, eventId)` of recent lines that came from an event, so the overview
+    /// can tell a line from the same event the ledger also holds.
+    ids: std::collections::VecDeque<(u64, String)>,
 }
 
 impl LineRing {
@@ -1482,6 +1491,21 @@ impl LineRing {
         while self.buf.len() > LINE_RING {
             self.buf.pop_front();
         }
+    }
+
+    /// A line from an event; its `eventId` is kept beside it when it has one.
+    fn push_event(&mut self, text: String, event_id: Option<&str>) {
+        self.push(text);
+        if let Some(id) = event_id {
+            self.ids.push_back((self.total, id.to_string()));
+            while self.ids.len() > LINE_RING {
+                self.ids.pop_front();
+            }
+        }
+    }
+
+    fn event_id_of(&self, n: u64) -> Option<&str> {
+        self.ids.iter().find(|(m, _)| *m == n).map(|(_, id)| id.as_str())
     }
 }
 
@@ -1524,7 +1548,8 @@ impl WatchEntry {
             "eventCount": self.event_count.load(std::sync::atomic::Ordering::Relaxed),
             "lastEventAt": self.last_event_at.lock().ok().and_then(|g| g.clone()),
             "mode": self.mode(),
-            "pollMs": Some(self.poll_ms.load(Relaxed)).filter(|m| *m > 0 && self.delivery == "poll"),
+            // A stream has no poll interval: null, with mode "live".
+            "pollMs": Some(self.poll_ms.load(Relaxed)).filter(|m| *m > 0 && *m != STREAM_POLL_MS && self.delivery == "poll"),
             "tail": tail,
             "lineCount": total,
             "lastWokeAt": self.wake.as_ref().and_then(|w| w.last_woke_at.lock().ok().and_then(|g| g.clone())),
@@ -1699,7 +1724,7 @@ fn spawn_watch_spec<P: EventPoller + 'static>(spec: WatchSpec, poller: P, sink: 
                 event_line(&e)
             };
             if let Ok(mut l) = lines.lock() {
-                l.push(line.clone());
+                l.push_event(line.clone(), e.get("eventId").and_then(Value::as_str));
             }
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut l) = last.lock() {
@@ -1773,12 +1798,12 @@ fn register_webhook_watch(user_id: &str, server: &str, event: &str, arguments: V
 /// after a restart or a resume), with the database holding its row.
 #[allow(clippy::too_many_arguments)]
 fn register_webhook_watch_as(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>) -> String {
-    register_webhook_watch_when(id, db, user_id, server, event, arguments, session_id, bot_id, server_name, instruction, owned_subscription, None)
+    register_webhook_watch_when(id, db, user_id, server, event, arguments, session_id, bot_id, server_name, instruction, owned_subscription, None, 0)
 }
 
-/// [`register_webhook_watch_as`] with the watch's C8 filters (`when_json`).
+/// [`register_webhook_watch_as`] with the watch's C8 filters (`when_json`, digest window).
 #[allow(clippy::too_many_arguments)]
-fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>, when_json: Option<String>) -> String {
+fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, server: &str, event: &str, arguments: Value, session_id: &str, bot_id: &str, server_name: &str, instruction: Option<String>, owned_subscription: Option<String>, when_json: Option<String>, digest_window_seconds: u32) -> String {
     let entry = WatchEntry {
         id: id.clone(),
         user_id: user_id.to_string(),
@@ -1795,7 +1820,7 @@ fn register_webhook_watch_when(id: String, db: Option<DbHandle>, user_id: &str, 
         poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         first_poll_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         lines: Arc::new(Mutex::new(LineRing::default())),
-        wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription).with_when(when_json)),
+        wake: Some(WakeTarget::new(bot_id, server_name, instruction, owned_subscription).with_when(when_json, digest_window_seconds)),
         too_large: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         truncated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         store: db,
@@ -1820,7 +1845,7 @@ fn bump_webhook_watches(owner: &str, connector_id: &str, event_name: &str, event
         }
         let line = event_line(event);
         if let Ok(mut l) = e.lines.lock() {
-            l.push(line.clone());
+            l.push_event(line.clone(), event.get("eventId").and_then(Value::as_str));
         }
         renew_lease(e);
         out.extend(offer_for(e, owner, event, &line));
@@ -1894,11 +1919,12 @@ async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_ag
     // event by the user's notify prefs; the ledger keeps the rest.
     let notify_only = row.session_id.is_empty() && row.bot_id.is_none();
     let sink: Sink = {
-        let (state, owner, connector, event) = (state.clone(), row.user_id.clone(), row.connector_id.clone(), row.event.clone());
+        let (state, owner, connector, event, when_json) = (state.clone(), row.user_id.clone(), row.connector_id.clone(), row.event.clone(), row.when_json.clone());
         Arc::new(move |e: Value| {
-            let (state, owner, connector, event) = (state.clone(), owner.clone(), connector.clone(), event.clone());
+            let (state, owner, connector, event, when_json) = (state.clone(), owner.clone(), connector.clone(), event.clone(), when_json.clone());
             Box::pin(async move {
-                if notify_only {
+                // A "just notify me" watch has no wake pipeline: its `when` applies here.
+                if notify_only && crate::mcp_wake::when_passes(when_json.as_deref(), &e) {
                     let name = server_name(&state, &owner, &connector).await;
                     crate::mcp_event_push::raw_event_bg(&state, false, &owner, &connector, &name, &event, &event_line(&e)).await;
                 }
@@ -1913,7 +1939,7 @@ async fn start_poll_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, max_ag
                 let state = state.clone();
                 Arc::new(move |o: Offer| offer_to_pipeline(&state, o))
             };
-            Some((WakeTarget::new(bot_id, &name, row.instruction.clone(), None).with_when(row.when_json.clone()), on_wake))
+            Some((WakeTarget::new(bot_id, &name, row.instruction.clone(), None).with_when(row.when_json.clone(), row.digest_window_seconds), on_wake))
         }
         None => None,
     };
@@ -1945,7 +1971,7 @@ async fn attach_row(state: &Arc<AppState>, ctx: &Ctx, row: &WatchRow, lease: Dur
     if row.delivery == "webhook" {
         let Some(bot_id) = row.bot_id.as_deref() else { return false };
         let name = server_name(state, &row.user_id, &row.connector_id).await;
-        register_webhook_watch_when(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), row.subscription_id.clone(), row.when_json.clone());
+        register_webhook_watch_when(row.id.clone(), Some(state.db.clone()), &row.user_id, &row.connector_id, &row.event, row.arguments.clone(), &row.session_id, bot_id, &name, row.instruction.clone(), row.subscription_id.clone(), row.when_json.clone(), row.digest_window_seconds);
         return true;
     }
     start_poll_row(state, ctx, row, row.resume_max_age_ms(chrono::Utc::now()), lease).await;
@@ -1992,6 +2018,7 @@ fn offer_for(e: &WatchEntry, owner: &str, event: &Value, line: &str) -> Option<O
         server_name: t.server_name.clone(),
         instruction: t.instruction.clone(),
         when_json: t.when_json.clone(),
+        digest_window_seconds: t.digest_window_seconds,
         line: line.to_string(),
         event_id: event.get("eventId").and_then(Value::as_str).map(String::from),
         event_body: event.clone(),
@@ -2366,7 +2393,7 @@ async fn read_stream(stream: &mut mcp_client::EventStream) -> StreamRead {
     let first = match tokio::time::timeout(STREAM_WAIT, stream.next()).await {
         Ok(item) => item,
         // Quiet: an empty batch keeps the loop checking its lease.
-        Err(_) => return StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: 1, truncated }),
+        Err(_) => return StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: STREAM_POLL_MS, truncated }),
     };
     let mut next = first;
     loop {
@@ -2390,7 +2417,7 @@ async fn read_stream(stream: &mut mcp_client::EventStream) -> StreamRead {
             None => break,
         }
     }
-    StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: 1, truncated })
+    StreamRead::Batch(PollBatch { events, cursor: stream.cursor(), next_poll_ms: STREAM_POLL_MS, truncated })
 }
 
 /// The real poller: the connector's shared session (one per user and
@@ -2545,6 +2572,20 @@ struct WatchRequest {
     /// Poll watches: sent to the server as `maxAgeMs` when given.
     #[serde(default, alias = "maxAgeMs")]
     max_age_ms: Option<u64>,
+    /// C8 filters: an event must pass every one to wake the watch (max 8).
+    #[serde(default)]
+    when: Vec<crate::mcp_wake::WhenFilter>,
+    /// C8 digest window: 0 (off) or 300 to 86400 seconds.
+    #[serde(default, rename = "digestWindowSeconds", alias = "digest_window_seconds")]
+    digest_window_seconds: u32,
+}
+
+/// The C8 part of a watch request, as the row stores it: the `when` filters
+/// as JSON (none when empty) and the digest window, checked like a rule's.
+fn watch_filters(when: &[crate::mcp_wake::WhenFilter], digest_window_seconds: u32) -> Result<Option<String>, String> {
+    crate::mcp_wake::validate_when(when)?;
+    crate::mcp_wake::validate_digest_window(digest_window_seconds)?;
+    Ok((!when.is_empty()).then(|| serde_json::to_string(when).unwrap_or_default()))
 }
 
 /// `POST /api/v1/mcp/watches {server, event, session_id, bot_id?}` →
@@ -2560,6 +2601,10 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
     if !req.arguments.is_object() {
         return err(StatusCode::BAD_REQUEST, "bad_request", "arguments must be an object");
     }
+    let when_json = match watch_filters(&req.when, req.digest_window_seconds) {
+        Ok(w) => w,
+        Err(m) => return err(StatusCode::BAD_REQUEST, "bad_request", &m),
+    };
     let mut webhook = match req.delivery.as_deref() {
         None | Some("poll") => false,
         Some("webhook") => true,
@@ -2651,13 +2696,18 @@ async fn watch_start_h(State(state): State<Arc<AppState>>, Extension(ctx): Exten
         let name = server_name(&state, &user.user_id, &req.server).await;
         let mut stored = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, Some(bot_id.as_str()), "webhook", req.instruction.as_deref(), lease_deadline());
         stored.subscription_id = owned.clone();
+        stored.when_json = when_json.clone();
+        stored.digest_window_seconds = req.digest_window_seconds;
         persist(&state, &stored).await;
-        let id = register_webhook_watch_as(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned);
+        let (when_json, digest) = (stored.when_json.clone(), stored.digest_window_seconds);
+        let id = register_webhook_watch_when(stored.id, Some(state.db.clone()), &user.user_id, &req.server, &req.event, req.arguments, &req.session_id, &bot_id, &name, req.instruction, owned, when_json, digest);
         return Json(json!({ "watch_id": id })).into_response();
     }
     // A polling (or streaming) watch wakes its bot like a webhook watch does.
     // A chat with no bot still gets the lines.
-    let row = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, bot_id.as_deref(), "poll", req.instruction.as_deref(), lease_deadline());
+    let mut row = WatchRow::new(&new_watch_id(), &user.user_id, &req.server, &req.event, &req.arguments, &req.session_id, bot_id.as_deref(), "poll", req.instruction.as_deref(), lease_deadline());
+    row.when_json = when_json;
+    row.digest_window_seconds = req.digest_window_seconds;
     persist(&state, &row).await;
     let id = start_poll_row(&state, &ctx, &row, req.max_age_ms, WATCH_LEASE).await;
     Json(json!({ "watch_id": id })).into_response()
@@ -2847,8 +2897,9 @@ pub(crate) fn recent_watch_lines(user: &str) -> Vec<Value> {
     let mut out = Vec::new();
     for e in w.values().filter(|e| e.user_id == user) {
         let l = e.lines.lock().unwrap_or_else(|p| p.into_inner());
-        out.extend(l.buf.iter().rev().take(crate::mcp_events_overview::RECENT_MAX).map(|(_, at, text)| {
-            json!({ "at": at, "connectorId": e.server, "event": e.event, "text": text, "watchId": e.id, "subscriptionId": null })
+        out.extend(l.buf.iter().rev().take(crate::mcp_events_overview::RECENT_MAX).map(|(n, at, text)| {
+            // `eventId` is only for `merge_recent`'s de-duplication; it is not in the shape.
+            json!({ "at": at, "connectorId": e.server, "event": e.event, "text": text, "watchId": e.id, "subscriptionId": null, "eventId": l.event_id_of(*n) })
         }));
     }
     out
@@ -3041,6 +3092,15 @@ mod watch_tests {
         assert!(offers_push(Some(&json!({ "delivery": ["poll", "push"] }))));
         assert!(!offers_push(Some(&json!({ "delivery": ["webhook", "poll"] }))));
         assert!(!offers_push(None));
+    }
+
+    #[tokio::test]
+    async fn a_streaming_watch_has_no_poll_interval() {
+        let id = spawn_watch("stream-user", "conn", "log.stream", json!({}), "s", Lines(STREAM_POLL_MS, vec![json!({ "data": { "line": "x" } })]), noop_sink());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let view = watches().lock().unwrap()[&id].view();
+        assert_eq!(view["mode"], "live");
+        assert!(view["pollMs"].is_null(), "{view}");
     }
 
     #[tokio::test]

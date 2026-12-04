@@ -190,17 +190,17 @@ fn occurrence(id: &str, event: &str, at: &str, mut data: Value, thread: Option<&
 /// Feeds active Allternit-source subscriptions: every 5 s, each one's new
 /// ledger events go through [`client::ingest`], the same path a relayed
 /// webhook delivery takes (ticket, rules, push). A subscription first seen
-/// starts from now. Runs inside [`client::run`].
+/// starts from now; its read position is stored on the subscription row
+/// (`ledger_cursor`), so after a restart it resumes where it stopped. Runs
+/// inside [`client::run`].
 pub async fn pump(state: Arc<AppState>) {
     let mut cursors: HashMap<String, String> = HashMap::new();
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let db = state.db.clone();
-        let subs = tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<(String, String, String)>> {
+        let subs = tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<(String, String, String, Option<String>)>> {
             let c = db.connect()?;
-            let mut stmt = c.prepare("SELECT id, user_id, name FROM mcp_event_subscriptions WHERE connector_id = ?1 AND status = 'active'")?;
-            let rows = stmt.query_map(params![ALLTERNIT_SOURCE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
+            active_subscriptions(&c)
         })
         .await;
         let subs = match subs {
@@ -211,20 +211,39 @@ pub async fn pump(state: Arc<AppState>) {
             }
             Err(_) => continue,
         };
-        cursors.retain(|id, _| subs.iter().any(|(s, _, _)| s == id));
-        for (sid, owner, name) in subs {
-            let (db, o, n, cur) = (state.db.clone(), owner.clone(), name.clone(), cursors.get(&sid).cloned());
+        cursors.retain(|id, _| subs.iter().any(|(s, _, _, _)| s == id));
+        for (sid, owner, name, stored) in subs {
+            // The live position first, else the one stored before a restart.
+            let (db, o, n, cur) = (state.db.clone(), owner.clone(), name.clone(), cursors.get(&sid).cloned().or(stored.clone()));
             let read = tokio::task::spawn_blocking(move || db.connect().and_then(|c| events_after(&c, &o, &n, cur.as_deref()))).await;
             let Ok(Ok((events, next))) = read else { continue };
-            cursors.insert(sid.clone(), next);
+            cursors.insert(sid.clone(), next.clone());
             for event in events {
                 let body = json!({ "subscriptionKey": sid, "event": event });
                 if let Err(e) = client::ingest(&state, &owner, &body).await {
                     warn!(subscription = %sid, "allternit events: not delivered: {e}");
                 }
             }
+            // Stored after delivery, so a restart mid-batch repeats events (the
+            // receipts drop duplicates) rather than losing them.
+            if stored.as_deref() != Some(next.as_str()) {
+                let (db, id, cur) = (state.db.clone(), sid.clone(), next);
+                let _ = tokio::task::spawn_blocking(move || db.connect().and_then(|c| save_ledger_cursor(&c, &id, &cur))).await;
+            }
         }
     }
+}
+
+/// Active Allternit-source subscriptions: `(id, user, event name, stored ledger cursor)`.
+fn active_subscriptions(c: &Connection) -> rusqlite::Result<Vec<(String, String, String, Option<String>)>> {
+    let mut stmt = c.prepare("SELECT id, user_id, name, ledger_cursor FROM mcp_event_subscriptions WHERE connector_id = ?1 AND status = 'active'")?;
+    let rows = stmt.query_map(params![ALLTERNIT_SOURCE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Store how far a subscription has read the ledger (never a null cursor).
+fn save_ledger_cursor(c: &Connection, subscription_id: &str, cursor: &str) -> rusqlite::Result<()> {
+    c.execute("UPDATE mcp_event_subscriptions SET ledger_cursor = ?2 WHERE id = ?1", params![subscription_id, cursor]).map(|_| ())
 }
 
 // ---------------------------------------------------------------- routes
@@ -290,6 +309,7 @@ fn stored_overview(c: &Connection, user: &str, org: Option<&str>) -> rusqlite::R
                 "text": text,
                 "watchId": null,
                 "subscriptionId": p["subscriptionId"],
+                "eventId": p["eventId"],
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -304,11 +324,25 @@ fn sort_key(at: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// Ledger events and watch lines, newest first, at most [`RECENT_MAX`].
+/// Ledger events and watch lines, newest first, at most [`RECENT_MAX`]. An
+/// event that reached the user twice (a watch's poll and the ledger) is one
+/// entry: the first of the same connector and `eventId` stays, and the
+/// ledger's (it knows the subscription) comes first in `a`. `eventId` is
+/// dropped from what is returned.
 pub fn merge_recent(mut a: Vec<Value>, b: Vec<Value>) -> Vec<Value> {
     a.extend(b);
+    let mut seen = std::collections::HashSet::new();
+    a.retain(|v| match v["eventId"].as_str().filter(|id| !id.is_empty()) {
+        Some(id) => seen.insert((v["connectorId"].as_str().unwrap_or_default().to_string(), id.to_string())),
+        None => true,
+    });
     a.sort_by_key(|v| std::cmp::Reverse(sort_key(v["at"].as_str().unwrap_or_default())));
     a.truncate(RECENT_MAX);
+    for v in &mut a {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("eventId");
+        }
+    }
     a
 }
 
@@ -448,5 +482,49 @@ mod tests {
         assert_eq!(r.len(), RECENT_MAX);
         assert_eq!(r[0]["text"], "w29");
         assert_eq!(r[30]["text"], "l39");
+    }
+
+    #[test]
+    fn an_event_seen_by_poll_and_in_the_ledger_is_one_recent_entry() {
+        let ledger = vec![json!({ "at": "2026-12-04T10:00:00Z", "connectorId": "c1", "event": "mail", "text": "hi", "watchId": null, "subscriptionId": "s1", "eventId": "e1" })];
+        let lines = vec![
+            json!({ "at": "2026-12-04T10:00:01+00:00", "connectorId": "c1", "event": "mail", "text": "hi", "watchId": "w1", "subscriptionId": null, "eventId": "e1" }),
+            json!({ "at": "2026-12-04T10:00:02+00:00", "connectorId": "c1", "event": "mail", "text": "again", "watchId": "w1", "subscriptionId": null, "eventId": "e2" }),
+            json!({ "at": "2026-12-04T10:00:03+00:00", "connectorId": "c2", "event": "mail", "text": "same id, other app", "watchId": "w2", "subscriptionId": null, "eventId": "e1" }),
+        ];
+        let r = merge_recent(ledger, lines);
+        let texts: Vec<&str> = r.iter().map(|v| v["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["same id, other app", "again", "hi"], "e1 on c1 appears once");
+        let kept = r.iter().find(|v| v["text"] == "hi").unwrap();
+        assert_eq!(kept["subscriptionId"], "s1", "the ledger's entry is the one kept");
+        assert!(r.iter().all(|v| v.get("eventId").is_none()), "eventId is not part of the shape");
+    }
+
+    #[test]
+    fn an_allternit_subscription_resumes_from_its_stored_ledger_position() {
+        let db = db();
+        let c = db.connect().unwrap();
+        c.execute(
+            "INSERT INTO mcp_event_subscriptions (id, user_id, connector_id, name, bot_id, secret, status) VALUES ('sub1', 'u1', ?1, 'intention.due', 'bot', 'x', 'active')",
+            params![ALLTERNIT_SOURCE],
+        )
+        .unwrap();
+        // First round: starts from now, stores where it got to.
+        let subs = active_subscriptions(&c).unwrap();
+        assert_eq!(subs[0].3, None);
+        let (none, cursor) = events_after(&c, "u1", "intention.due", subs[0].3.as_deref()).unwrap();
+        assert!(none.is_empty());
+        save_ledger_cursor(&c, "sub1", &cursor).unwrap();
+        // The service is down; an event lands in the ledger.
+        crate::runtime_events::record_user_event(&c, "u1", "intention.due", None, &json!({ "intentionId": "while-down" }), Some("intention.due:while-down")).unwrap();
+        // After the restart the in-memory cursors are empty: the stored one is used.
+        let subs = active_subscriptions(&c).unwrap();
+        assert_eq!(subs[0].3.as_deref(), Some(cursor.as_str()));
+        let (events, next) = events_after(&c, "u1", "intention.due", subs[0].3.as_deref()).unwrap();
+        assert_eq!(events.len(), 1, "the event from the downtime is delivered, not skipped");
+        assert_eq!(events[0]["data"]["intentionId"], "while-down");
+        save_ledger_cursor(&c, "sub1", &next).unwrap();
+        let (again, _) = events_after(&c, "u1", "intention.due", active_subscriptions(&c).unwrap()[0].3.as_deref()).unwrap();
+        assert!(again.is_empty(), "and only once");
     }
 }

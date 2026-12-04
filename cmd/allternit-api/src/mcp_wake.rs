@@ -94,6 +94,9 @@ pub struct Offer {
     pub instruction: Option<String>,
     /// The watch's C8 filters (`when_json`); see [`when_passes`].
     pub when_json: Option<String>,
+    /// The watch's C8 digest window in seconds (0 = off): its events collect
+    /// into one turn per window instead of the 60 s batch.
+    pub digest_window_seconds: u32,
     /// The event's line as the watch shows it.
     pub line: String,
     pub event_id: Option<String>,
@@ -582,6 +585,8 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
         return Ok(None);
     }
     // Never two wakes of one watch inside one window.
+    let digest = o.digest_window_seconds > 0;
+    let window_ms = if digest { i64::from(o.digest_window_seconds) * 1000 } else { BATCH_WINDOW_MS };
     let earliest = last_turn_ms(c, &o.watch_id)?.map_or(now_ms, |l| (l + BATCH_WINDOW_MS).max(now_ms));
     let open: Option<(String, i64, i64)> = c
         .query_row("SELECT lines_json, total, due_ms FROM mcp_wake_queue WHERE watch_id=?1", params![o.watch_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -592,7 +597,8 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
             if lines.len() < MAX_LINES {
                 lines.push(o.line.clone());
             }
-            let due = if t == Triage::Act { due.min(earliest) } else { due };
+            // A digest keeps its window: an urgent event does not cut it short.
+            let due = if t == Triage::Act && !digest { due.min(earliest) } else { due };
             c.execute(
                 "UPDATE mcp_wake_queue SET lines_json=?2, total=?3, due_ms=?4, session_id=?5, bot_id=?6, instruction=?7 WHERE watch_id=?1",
                 params![o.watch_id, serde_json::to_string(&lines).unwrap_or_else(|_| "[]".into()), total + 1, due, o.session_id, o.bot_id, o.instruction],
@@ -600,7 +606,7 @@ pub fn offer(c: &Connection, o: &Offer, t: Triage, now_ms: i64) -> rusqlite::Res
             due
         }
         None => {
-            let due = if t == Triage::Act { earliest } else { (now_ms + BATCH_WINDOW_MS).max(earliest) };
+            let due = if t == Triage::Act && !digest { earliest } else { (now_ms + window_ms).max(earliest) };
             c.execute(
                 "INSERT INTO mcp_wake_queue(watch_id, user_id, session_id, bot_id, event, server_name, instruction, lines_json, total, opened_ms, due_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9,?10)",
                 params![o.watch_id, o.owner, o.session_id, o.bot_id, o.event, o.server_name, o.instruction, json!([o.line]).to_string(), now_ms, due],
