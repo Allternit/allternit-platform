@@ -161,7 +161,9 @@ if (-not $up) {
   Write-Host '--- last 25 lines:'; Get-Content "$log.err", $log -Tail 25 -ErrorAction SilentlyContinue
   throw 'PART B FAIL: allternit-api did not start'
 }
-$h = @{ 'x-allternit-desktop-access-token' = $token; 'Content-Type' = 'application/json' }
+# /terminal/* sits behind auth_middleware: the Desktop bootstrap credential is
+# the token plus the user id it vouches for.
+$h = @{ 'x-allternit-desktop-access-token' = $token; 'x-allternit-user-id' = 'windows-smoke'; 'Content-Type' = 'application/json' }
 $create = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8013/terminal/create' -Headers $h -Body (@{ shell = '/bin/zsh'; cols = 120; rows = 30 } | ConvertTo-Json)
 Write-Host "create: $($create | ConvertTo-Json -Compress -Depth 6)"
 $sid = $create.data.session_id
@@ -174,6 +176,7 @@ $client = New-Object System.Net.Http.HttpClient
 $client.Timeout = [TimeSpan]::FromSeconds(30)
 $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, "http://127.0.0.1:8013/terminal/$sid/stream")
 $req.Headers.Add('x-allternit-desktop-access-token', $token)
+$req.Headers.Add('x-allternit-user-id', 'windows-smoke')
 $resp = $client.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
 Write-Host "stream status: $([int]$resp.StatusCode)"
 $reader = New-Object System.IO.StreamReader($resp.Content.ReadAsStreamAsync().Result)
