@@ -1428,6 +1428,18 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Puts the child's own run id (its Agents-wall row) and its parent's into a
+/// subtask result body, so a client can link the tool call to the child's
+/// tile and its `computer.subtask` events. The child id carries a random
+/// suffix, so the result is the only place a client can learn it.
+fn with_run_ids(mut body: Value, child_run_id: &str, parent_run_id: &str) -> Value {
+    if let Some(m) = body.as_object_mut() {
+        m.insert("run_id".into(), json!(child_run_id));
+        m.insert("parent_run_id".into(), json!(parent_run_id));
+    }
+    body
+}
+
 /// The model-facing result for one subtask body.
 pub(crate) fn as_result(body: &Value) -> ToolsetResult {
     ToolsetResult {
@@ -1451,9 +1463,10 @@ pub async fn run(
     run_id: &str,
 ) -> Result<ToolsetResult, Fail> {
     let spec = parse(input)?;
-    let child = start_child(state, user, computer, target, single_child_id(run_id), run_id, run_id, &spec.goal).await;
+    let child_id = single_child_id(run_id);
+    let child = start_child(state, user, computer, target, child_id.clone(), run_id, run_id, &spec.goal).await;
     let io = Live { state, user, computer, target, run_id };
-    drive_child(&io, run_id, spec, None, child).await.map(|b| as_result(&b))
+    drive_child(&io, run_id, spec, None, child).await.map(|b| as_result(&with_run_ids(b, &child_id, run_id)))
 }
 
 /// One `run_parallel` / best-of-N subtask, returning the result body
@@ -1472,7 +1485,7 @@ pub(crate) async fn run_body(
     let spec = parse(input)?;
     let child = start_child(state, user, computer, target, run_id.to_string(), parent_run_id, run_id, &spec.goal).await;
     let io = Live { state, user, computer, target, run_id };
-    drive_child(&io, run_id, spec, None, child).await
+    drive_child(&io, run_id, spec, None, child).await.map(|b| with_run_ids(b, run_id, parent_run_id))
 }
 
 /// Run a saved skill (`run_skill`): its recording replays with the given
@@ -1494,8 +1507,9 @@ pub async fn run_skill(
     .ok_or_else(|| Fail::from(format!("There is no saved skill named \"{name}\". The skills member lists them; run_subtask with save_as teaches one.")))?;
     let io = Live { state, user, computer, target, run_id };
     let spec = skill_spec(&entry, input)?;
-    let child = start_child(state, user, computer, target, single_child_id(run_id), run_id, run_id, &spec.goal).await;
-    drive_child(&io, run_id, spec, Some(entry), child).await.map(|b| as_result(&b))
+    let child_id = single_child_id(run_id);
+    let child = start_child(state, user, computer, target, child_id.clone(), run_id, run_id, &spec.goal).await;
+    drive_child(&io, run_id, spec, Some(entry), child).await.map(|b| as_result(&with_run_ids(b, &child_id, run_id)))
 }
 
 /// The subtask a skill runs as: its goal and success checks with this call's
