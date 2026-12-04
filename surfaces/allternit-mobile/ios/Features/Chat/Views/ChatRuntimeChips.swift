@@ -128,6 +128,9 @@ struct ComposerChatChips: View {
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var modelStore = ModelStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
+    /// "To: Claude Code": the message goes to that runtime, which brings its own model.
+    @ObservedObject private var targetStore = RuntimeTargetStore.shared
+    @State private var isOwnModelNoteShown = false
     @State private var isPickerPresented = false
     @State private var isSetUpChoiceShown = false
     @State private var isPairingPresented = false
@@ -176,6 +179,25 @@ struct ComposerChatChips: View {
     }
 
     var body: some View {
+        if let target = targetStore.target {
+            // Not a picker: the target runtime's logo + name, and a note on tap.
+            RuntimeBrainChip(runtimeId: target.id, runtimeName: target.name, brainName: "Its own model",
+                             state: .ready, lockedVendor: target.name) {
+                Haptics.selection()
+                isOwnModelNoteShown = true
+            }
+            .fixedSize(horizontal: true, vertical: true)
+            .alert("\(target.name) uses its own model", isPresented: $isOwnModelNoteShown) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Clear \"To: \(target.name)\" to pick a brain for Allternit.")
+            }
+        } else {
+            pickerChip
+        }
+    }
+
+    private var pickerChip: some View {
         RuntimeBrainChip(runtimeId: store.runtimeId, runtimeName: runtimeName, brainName: brainName,
                          state: state, warning: misfit,
                          computerName: computer?.name, computerIcon: computer?.icon ?? "desktopcomputer") {
