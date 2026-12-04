@@ -627,9 +627,12 @@ final class McpAppBoxView: UIView {
         grabber.frame = CGRect(x: (width - 36) / 2, y: 6, width: 36, height: 4)
         let button: CGFloat = 44
         toggle.frame = CGRect(x: width - button - 4, y: grabberSpace + (McpAppHostController.headerHeight - button) / 2, width: button, height: button)
-        let logoSpace: CGFloat = logoView.isHidden ? 0 : 28
-        logoView.frame = CGRect(x: 12, y: grabberSpace + (McpAppHostController.headerHeight - 20) / 2, width: 20, height: 20)
-        badgeView.frame = CGRect(x: logoView.frame.maxX - 8, y: logoView.frame.maxY - 8, width: 14, height: 14)
+        // A custom avatar with the official-icon badge needs more room, so the badge never touches the title.
+        let hasBadge = !badgeView.isHidden
+        let logoSize: CGFloat = hasBadge ? 26 : 20
+        let logoSpace: CGFloat = logoView.isHidden ? 0 : (hasBadge ? 42 : 28)
+        logoView.frame = CGRect(x: 12, y: grabberSpace + (McpAppHostController.headerHeight - logoSize) / 2, width: logoSize, height: logoSize)
+        badgeView.frame = CGRect(x: logoView.frame.maxX - 8, y: logoView.frame.maxY - 9, width: 14, height: 14)
         let textWidth = max(0, toggle.frame.minX - 12 - logoSpace - 4)
         if firstParty {
             titleLabel.frame = CGRect(x: 12 + logoSpace, y: grabberSpace + (McpAppHostController.headerHeight - 18) / 2, width: textWidth, height: 18)

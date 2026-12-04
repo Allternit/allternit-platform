@@ -329,6 +329,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         #if DEBUG
         // Fixture preview (-RuntimeCardFixture): the bundled card page with its dev fixture, no server.
         if let fixture = RuntimeCardGallery.load(for: app) {
+            RuntimeCardGallery.installConsoleForwarder(webView.configuration.userContentController)
             webView.configuration.userContentController.addUserScript(
                 WKUserScript(source: fixture.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             webView.loadFileURL(fixture.url, allowingReadAccessTo: fixture.directory)
@@ -662,6 +663,11 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .allow
         }
         if url == nil || url?.scheme == "about" { return .allow }
+        #if DEBUG
+        // The DEBUG fixture preview loads the card page with loadFileURL; that one navigation is ours.
+        if let url, url.isFileURL, url.lastPathComponent == "runtime-card.v1.html", navigationAction.navigationType == .other,
+           RuntimeCardGallery.isEnabled { return .allow }
+        #endif
         if navigationAction.navigationType == .linkActivated, let link = AnswerLinks.https(url?.absoluteString) {
             let ask = McpAppAsk(question: "Open \(link.host ?? link.absoluteString)?", detail: String(link.absoluteString.prefix(1000)), allowLabel: "Open link")
             if await host?.bridgeConfirm(ask) == true { _ = await UIApplication.shared.open(link) }

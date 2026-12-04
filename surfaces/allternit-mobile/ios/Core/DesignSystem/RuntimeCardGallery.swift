@@ -1,5 +1,6 @@
 #if DEBUG
 import SwiftUI
+import WebKit
 
 /// DEBUG preview of the vendor bot cards, with no signed-in session. Compiled out of Release.
 ///
@@ -104,6 +105,28 @@ enum RuntimeCardGallery {
               let json = String(data: data, encoding: .utf8) else { return nil }
         let script = "history.replaceState(null, '', '?fixture=1&theme=\(theme)'); window.__RUNTIME_CARD_FIXTURE__ = \(json);"
         return Load(url: file, directory: directory, script: script)
+    }
+
+    // MARK: Console forwarding (DEBUG)
+
+    private final class ConsoleHandler: NSObject, WKScriptMessageHandler {
+        nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            print("[card-js] \(message.body)")
+        }
+    }
+    @MainActor private static let consoleHandler = ConsoleHandler()
+
+    /// Forwards the page's console output, window.onerror and unhandled rejections to `print`.
+    @MainActor static func installConsoleForwarder(_ controller: WKUserContentController) {
+        controller.removeScriptMessageHandler(forName: "allternitDbg")
+        controller.add(consoleHandler, name: "allternitDbg")
+        let source = """
+        (function(){function p(k,a){try{webkit.messageHandlers.allternitDbg.postMessage(k+': '+Array.prototype.map.call(a,function(x){return x&&x.stack?x.stack:String(x)}).join(' '))}catch(e){}}
+        ['log','warn','error'].forEach(function(k){var o=console[k];console[k]=function(){p(k,arguments);o.apply(console,arguments)}});
+        window.addEventListener('error',function(e){p('onerror',[e.message+' @'+e.lineno+':'+e.colno])});
+        window.addEventListener('unhandledrejection',function(e){p('rejection',[e.reason])});})();
+        """
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     // MARK: Registry for the @ picker
