@@ -131,4 +131,35 @@ final class NotificationActionsTests: XCTestCase {
         XCTAssertNil(NotificationActions.aciOperation(category: "ACI_HUMAN", action: .approve, data: data))
         XCTAssertNil(NotificationActions.aciOperation(category: "ACI_APPROVAL", action: .approve, data: [:]))
     }
+
+    func testMCPEventCategoriesAndActions() {
+        let byId = Dictionary(uniqueKeysWithValues: NotificationCategories.all().map { ($0.identifier, $0) })
+        XCTAssertEqual(byId["MCP_EVENT"]?.actions.map(\.identifier), ["OPEN"])
+        XCTAssertEqual(byId["MCP_WATCH"]?.actions.map(\.identifier), ["OPEN"])
+        XCTAssertTrue(byId["MCP_EVENT"]?.actions.first?.options.contains(.foreground) ?? false)
+        XCTAssertTrue(byId["MCP_WATCH"]?.actions.first?.options.contains(.foreground) ?? false)
+        let approval = byId["MCP_EVENT_APPROVAL"]?.actions ?? []
+        XCTAssertEqual(approval.map(\.identifier), ["APPROVE", "DENY"])
+        XCTAssertTrue(approval[0].options.contains(.authenticationRequired))
+        XCTAssertFalse(approval[0].options.contains(.foreground))
+        XCTAssertTrue(approval[1].options.contains(.destructive))
+        XCTAssertFalse(approval[1].options.contains(.foreground))
+    }
+
+    func testMCPEventApprovalButtonsRouteToTheRunCall() {
+        let data: [String: Any] = ["run_id": "j1", "rule_id": "r1", "connector": "gmail", "subscription_id": "s1", "summary": "Send reply?"]
+        XCTAssertEqual(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .approve, data: data),
+                       .init(connector: "gmail", subscriptionId: "s1", runId: "j1", verb: "approve"))
+        XCTAssertEqual(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .deny, data: data)?.verb, "deny")
+        // Wrong category, a button the category lacks, or a missing run id does nothing.
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT", action: .approve, data: data))
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .open, data: data))
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .approve, data: ["connector": "gmail", "subscription_id": "s1"]))
+    }
+
+    func testMCPEventTapTargets() {
+        XCTAssertEqual(DeepLink.forPush(urlPath: "/?allternit_thread=t1&bot=b1", event: "mcp.event", sessionId: nil),
+                       .thread(botId: "b1", threadId: "t1"))
+        XCTAssertEqual(DeepLink.forPush(urlPath: "/?allternit_open=inbox", event: "mcp.event", sessionId: nil), .inbox)
+    }
 }

@@ -587,3 +587,33 @@ extension McpServersClient {
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw APIError.decoding(error) }
     }
 }
+
+extension McpServersClient {
+    /// POST mcp/connectors/:id/events/subscriptions/:sid/runs/:jid/(approve|deny).
+    /// Background-safe like `InboxClient.act`: sends `bearer` as given and
+    /// relays to `runtimeId` (the push's own computer) when set, else the
+    /// active one. 404 is not swallowed so the caller can say "already handled".
+    func actOnEventRun(connector: String, subscriptionId: String, runId: String, verb: String,
+                       runtimeId: String?, bearer: String) async throws {
+        let seg = CharacterSet.urlPathAllowed.subtracting(["/"])
+        func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: seg) ?? s }
+        let client = APIClient.shared
+        let path = "mcp/connectors/\(e(connector))/events/subscriptions/\(e(subscriptionId))/runs/\(e(runId))/\(verb)"
+        var request = URLRequest(url: client.baseURL.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("{}".utf8)
+        let data: Data
+        let response: URLResponse
+        if let runtimeId {
+            let relay = RuntimeRelayClient(session: client.session, tokenProvider: { bearer })
+            (data, response) = try await relay.send(request, runtimeId: runtimeId)
+        } else {
+            (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        }
+        try client.validate(response, data: data)
+    }
+}
