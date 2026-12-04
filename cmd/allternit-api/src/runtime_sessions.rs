@@ -1367,6 +1367,27 @@ async fn fetch_child_messages(base: &str, child: &str) -> Vec<Value> {
     response.json::<Vec<Value>>().await.unwrap_or_default()
 }
 
+/// Transcript items with the time of their message as `at` (RFC 3339), so a
+/// gateway card can order them with the ledger's items. Each message maps on
+/// its own and the `seq` numbers run on across them.
+fn timed_items(messages: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for message in messages {
+        let at = message["info"]["time"]["created"]
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        for mut item in crate::runtime_session_items::items_from_messages(std::slice::from_ref(message)) {
+            item["seq"] = json!(out.len() + 1);
+            if let Some(at) = &at {
+                item["at"] = json!(at);
+            }
+            out.push(item);
+        }
+    }
+    out
+}
+
 /// One events payload (contract §B): the envelope plus the items after
 /// `since`. Steps still running are always sent again so their result
 /// arrives. The items that exist are counted on the record first, so a
@@ -1380,13 +1401,20 @@ async fn events_snapshot(
     base: &str,
 ) -> Result<Value, Failure> {
     let record = get_one(db, user, id)?;
+    let gateway = record["driver"] == gateway::DRIVER;
     let child = match record["sessionId"].as_str() {
-        Some(child) => crate::runtime_session_items::items_from_messages(&fetch_child_messages(base, child).await),
+        Some(child) => {
+            let messages = fetch_child_messages(base, child).await;
+            if gateway {
+                timed_items(&messages)
+            } else {
+                crate::runtime_session_items::items_from_messages(&messages)
+            }
+        }
         None => Vec::new(),
     };
     // A gateway card: the vendor side comes from the thread's ledger rows
     // (plan step 7, D7), the user's own messages from the transcript.
-    let gateway = record["driver"] == gateway::DRIVER;
     let child = if gateway {
         match (record["gateway"]["vendorBotId"].as_str(), record["gateway"]["threadId"].as_str()) {
             (Some(bot), Some(thread)) => {

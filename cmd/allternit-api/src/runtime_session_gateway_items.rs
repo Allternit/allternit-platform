@@ -151,7 +151,7 @@ pub fn event_of_row(row: &Value) -> Value {
 /// bot whose card this is; another bot's connector events are dropped.
 pub fn items_from_rows(rows: &[Value], card_bot: Option<&str>) -> Vec<Value> {
     let events: Vec<Value> = rows.iter().map(event_of_row).collect();
-    items_from_events(&events, card_bot)
+    map_events(&events, card_bot, true)
 }
 
 // ─── The mapper ──────────────────────────────────────────────────────────────
@@ -431,6 +431,16 @@ impl Mapper {
     fn fallback(&mut self, ev: &Value) {
         let to = first_str(ev, &["to"]).unwrap_or("another route");
         let dest = if to.eq_ignore_ascii_case("whatsapp") { "WhatsApp".to_string() } else { clip(to, 60) };
+        if ev["sent"] == true {
+            let vendor = first_str(ev, &["vendor", "from"]).map(|v| clip(v, 60)).unwrap_or_else(|| "The vendor".into());
+            self.push(
+                None,
+                json!({ "kind": "notice", "level": "info", "code": "whatsapp_fallback",
+                        "text": format!("Sent over {dest} because {vendor} could not be reached."), "retryAt": null, "action": null }),
+                at_secs(ev),
+            );
+            return;
+        }
         if ev["quiet"] == true {
             self.push(None, json!({ "kind": "note", "text": format!("Sent over {dest}.") }), at_secs(ev));
             return;
@@ -456,12 +466,9 @@ impl Mapper {
         let code = first_str(ev, &["code"]).unwrap_or_default();
         let notice = match code {
             "RATE_LIMITED" => {
+                // No clock time here: the card's paused banner shows the local countdown from `pause.retryAt`.
                 let retry = first_str(ev, &["retry_at", "retryAt"]);
-                let when = retry
-                    .and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok())
-                    .map(|d| format!("at {}", d.with_timezone(&chrono::Utc).format("%H:%M")))
-                    .unwrap_or_else(|| "later".into());
-                json!({ "level": "warn", "code": "rate_limited", "text": format!("Usage limit reached. The lane tries again {when}."),
+                json!({ "level": "warn", "code": "rate_limited", "text": "Usage limit reached. Allternit tries again automatically.",
                         "retryAt": retry, "action": null })
             }
             "LANE_BLOCKED" if ev["detail"] == "challenge" => json!({ "level": "error", "code": "challenge", "retryAt": null,
@@ -542,6 +549,12 @@ fn default_options(variant: &str) -> Vec<Value> {
 /// Flat events (oldest first) to contract 4d items, numbered 1.. by the
 /// position each item first appeared at. See the module doc for the rules.
 pub fn items_from_events(events: &[Value], card_bot: Option<&str>) -> Vec<Value> {
+    map_events(events, card_bot, false)
+}
+
+/// [`items_from_events`], each item also carrying `at` (RFC 3339, from the
+/// event's own time) when it has one, so the merge can order by time.
+fn map_events(events: &[Value], card_bot: Option<&str>, stamp: bool) -> Vec<Value> {
     let mut m = Mapper::default();
     for ev in events {
         let kind = ev["type"].as_str().unwrap_or_default();
@@ -568,6 +581,11 @@ pub fn items_from_events(events: &[Value], card_bot: Option<&str>) -> Vec<Value>
         .map(|(i, s)| {
             let mut item = s.item;
             item["seq"] = json!(i + 1);
+            if stamp {
+                if let Some(at) = s.at.and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+                    item["at"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                }
+            }
             item
         })
         .collect()
@@ -624,7 +642,29 @@ pub fn merge_with_transcript(child: Vec<Value>, ledger: Vec<Value>) -> Vec<Value
         }
     }
     out.extend(rest);
-    out
+    order_by_time(out)
+}
+
+/// Put items in time order by their `at`: a stable sort, so equal times keep
+/// their place except that a user message goes first. An item without `at`
+/// takes the place of the item before it. With no `at` anywhere the order is
+/// unchanged.
+fn order_by_time(items: Vec<Value>) -> Vec<Value> {
+    if !items.iter().any(|i| i["at"].is_string()) {
+        return items;
+    }
+    let mut prev = (0i64, 1u8);
+    let mut keyed: Vec<((i64, u8), Value)> = items
+        .into_iter()
+        .map(|item| {
+            if let Some(ms) = item["at"].as_str().and_then(|a| chrono::DateTime::parse_from_rfc3339(a).ok()).map(|d| d.timestamp_millis()) {
+                prev = (ms, if item["kind"] == "user" { 0 } else { 1 });
+            }
+            (prev, item)
+        })
+        .collect();
+    keyed.sort_by_key(|(k, _)| *k);
+    keyed.into_iter().map(|(_, i)| i).collect()
 }
 
 /// Items an events read sends again even when `seq` is not past `since`,
@@ -727,6 +767,30 @@ pub async fn send_whatsapp_fallback(
     };
     let sent = starter.start(owner, bot_id, "whatsapp", target, text).await?;
     Ok(json!({ "sent": true, "result": sent }))
+}
+
+/// The lane failed with `code`: when the catalog flag is on and the code is
+/// one the channel can cover (LANE_BLOCKED, AUTH_REQUIRED, GATEWAY_OFFLINE),
+/// send `text` over WhatsApp once and return the `lane.fallback` event payload
+/// that becomes the card's notice. `None` = nothing sent (flag off, another
+/// code, or the send itself failed: the card shows the lane's own error).
+pub async fn whatsapp_on_lane_failure(
+    starter: Option<&dyn crate::mcp_vendor_bots::ChannelStarter>,
+    gateway: &Value,
+    code: &str,
+    owner: &str,
+    bot_id: &str,
+    target: &Value,
+    text: &str,
+    vendor: &str,
+) -> Option<Value> {
+    if !matches!(code, "LANE_BLOCKED" | "AUTH_REQUIRED" | "GATEWAY_OFFLINE") || !whatsapp_fallback_on(gateway) {
+        return None;
+    }
+    match send_whatsapp_fallback(starter, true, owner, bot_id, target, text).await {
+        Ok(_) => Some(json!({ "from": vendor, "vendor": vendor, "to": "whatsapp", "reason": code, "sent": true })),
+        Err(_) => None,
+    }
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -877,6 +941,39 @@ mod tests {
         let kinds: Vec<_> = merged.iter().map(|i| i["kind"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["user", "step", "text", "user", "step"]);
         assert!(needs_resend(&merged[4]) && !needs_resend(&merged[2]));
+    }
+
+    #[test]
+    fn runtime_session_gateway_items_channel_only_reply_lands_between_the_user_messages_by_time() {
+        let child = vec![
+            json!({ "seq": 1, "kind": "user", "text": "one", "at": "2026-12-04T10:00:00Z" }),
+            json!({ "seq": 2, "kind": "user", "text": "two", "at": "2026-12-04T10:05:00Z" }),
+        ];
+        let ledger = vec![json!({ "seq": 1, "kind": "text", "text": "from WhatsApp", "final": true, "source": "channel", "at": "2026-12-04T10:02:00Z" })];
+        let merged = merge_with_transcript(child, ledger);
+        let texts: Vec<_> = merged.iter().map(|i| i["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["one", "from WhatsApp", "two"]);
+        // Same time: the user message stays first.
+        let tie = merge_with_transcript(
+            vec![json!({ "kind": "user", "text": "q", "at": "2026-12-04T10:00:00Z" })],
+            vec![json!({ "kind": "text", "text": "a", "final": true, "at": "2026-12-04T10:00:00Z" })],
+        );
+        assert_eq!(tie[0]["text"], "q");
+    }
+
+    #[tokio::test]
+    async fn runtime_session_gateway_items_whatsapp_is_sent_once_only_when_flag_on_and_lane_blocked() {
+        let starter = CountingStarter(Mutex::new(vec![]));
+        let off = json!({ "pack": "meta" });
+        let on = json!({ "whatsappFallback": true });
+        assert!(whatsapp_on_lane_failure(Some(&starter), &off, "LANE_BLOCKED", "u", "b", &json!({}), "hi", "Muse").await.is_none());
+        assert!(starter.0.lock().unwrap().is_empty(), "flag false sends nothing over WhatsApp");
+        assert!(whatsapp_on_lane_failure(Some(&starter), &on, "RATE_LIMITED", "u", "b", &json!({}), "hi", "Muse").await.is_none());
+        assert!(starter.0.lock().unwrap().is_empty());
+        let event = whatsapp_on_lane_failure(Some(&starter), &on, "LANE_BLOCKED", "u", "b", &json!({}), "hi", "Muse").await.unwrap();
+        assert_eq!(starter.0.lock().unwrap().as_slice(), ["whatsapp:hi"]);
+        let items = items_from_events(&[json!({ "type": "lane.fallback", "from": event["from"], "vendor": event["vendor"], "to": "whatsapp", "reason": "LANE_BLOCKED", "sent": true })], None);
+        assert_eq!(items[0]["text"], "Sent over WhatsApp because Muse could not be reached.");
     }
 
     struct CountingStarter(Mutex<Vec<String>>);
