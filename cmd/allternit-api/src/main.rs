@@ -1638,9 +1638,12 @@ async fn main() {
     }
 
     // Combine protected + public; terminal routes (501 on Windows, no pane
-    // engine socket there) must be nested before `with_state`.
+    // engine socket there) must be nested before `with_state`. They carry
+    // their own auth_middleware layer (terminal_routes::terminal_router):
+    // nested here, outside `protected`, they would otherwise be open to
+    // anyone who can reach the listener.
     let combined = protected.merge(public);
-    let combined = combined.nest("/terminal", terminal_router());
+    let combined = combined.nest("/terminal", terminal_router(state.clone()));
     let mut app = combined.with_state(state.clone());
     // Automation Tasks routines with execution_domain = 'local' run here.
     allternit_api::routine_local_scheduler::spawn(state.clone());
