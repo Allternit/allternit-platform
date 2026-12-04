@@ -1421,6 +1421,7 @@ impl WatchEntry {
             "lastWakeError": self.wake.as_ref().and_then(|w| w.last_wake_error.lock().ok().and_then(|g| g.clone())),
             "state": store::ACTIVE,
             "stateReason": null,
+            "stateAt": self.started_at,
             "truncated": self.truncated.load(Relaxed),
             "resumable": false,
         })

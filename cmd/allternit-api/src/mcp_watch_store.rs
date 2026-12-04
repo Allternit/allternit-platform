@@ -170,6 +170,9 @@ impl WatchRow {
             "lastWakeError": null,
             "state": self.state,
             "stateReason": self.state_reason,
+            // When the row last changed state (stopped, paused, resumed): the
+            // "· 3 h ago" on a stopped row.
+            "stateAt": self.updated_at,
             "truncated": false,
             "resumable": self.resumable(),
         })
@@ -340,6 +343,7 @@ mod tests {
         let old = get(&c, "w-old").unwrap().unwrap();
         assert_eq!((old.state.as_str(), old.state_reason.as_deref()), (LAPSED, Some(LEASE_EXPIRED)));
         assert!(old.view()["resumable"].as_bool().unwrap());
+        assert_eq!(old.view()["stateAt"].as_str(), Some(old.updated_at.as_str()), "a stopped row says when it stopped");
         assert_eq!(old.view()["state"], "lapsed");
         assert_eq!(get(&c, "w-ended").unwrap().unwrap().state, ENDED, "an ended row stays ended");
 
