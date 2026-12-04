@@ -2734,11 +2734,14 @@ mod tests {
 
     #[tokio::test]
     async fn with_no_reachable_computer_a_runtimes_call_is_the_cards_connect_state_not_a_transport_error() {
-        for f in [
-            Fake::new(&[]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")),
-            Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Offline)),
-            Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Timeout)),
-        ] {
+        // A fake hands out each scripted reply once, so every request below gets a fresh one.
+        let fakes: [fn() -> Fake; 3] = [
+            || Fake::new(&[]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")),
+            || Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Offline)),
+            || Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Timeout)),
+        ];
+        for fake in fakes {
+            let f = fake();
             let (status, _, body) = post(&f, Target::Runtimes, &bearer("rt"), START).await;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert!(body.get("error").is_none(), "{body}");
@@ -2749,7 +2752,7 @@ mod tests {
             assert_eq!(body["result"]["_meta"]["ui"]["resourceUri"], RUNTIME_CARD_URI);
             assert!(body["result"].get("isError").is_none());
             // `initialize` still works, so the app can connect while the computer is away.
-            let (_, _, init) = post(&f, Target::Runtimes, &bearer("rt"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).await;
+            let (_, _, init) = post(&fake(), Target::Runtimes, &bearer("rt"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).await;
             assert_eq!(init["result"]["serverInfo"]["name"], "allternit-runtimes", "{init}");
             assert!(init["result"]["capabilities"].get("events").is_none());
         }

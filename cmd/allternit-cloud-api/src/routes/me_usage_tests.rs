@@ -746,7 +746,8 @@ async fn usage_settings_route_reads_and_sets_the_toggle() {
 async fn window_telemetry_counts_runs_and_averages_only_recorded_latency() {
     let (state, _) = setup_billing().await;
     // In 5h: one row with latency 100, one with latency 300, one without. 3 days old: one with 200.
-    for (ago, latency) in [(1, Some(100)), (2, Some(300)), (3, None)] {
+    // Oldest first: each UPDATE below targets the newest row, which must be the one just inserted.
+    for (ago, latency) in [(3, None), (2, Some(300)), (1, Some(100))] {
         spend_row(&state, "u_tel", 0.1, Duration::hours(ago)).await;
         if let Some(ms) = latency {
             sqlx::query("UPDATE inference_usage SET latency_ms = $1 WHERE user_id = 'u_tel' AND created_at = (SELECT MAX(created_at) FROM inference_usage WHERE user_id = 'u_tel')")
