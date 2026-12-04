@@ -2965,10 +2965,7 @@ components:
           enum: [allternit, runtime, split]
           deprecated: true
           description: Kept for compatibility and ignored by current apps. A thread always shows the Allternit chat. A runtime shows as a live card in the chat (see Runtimes as MCP apps).
-        look:
-          type: string
-          enum: [terminal, desktop]
-          description: The look a runtime card opens with.
+        look: { type: string, enum: [terminal, desktop], deprecated: true }
     KnowledgeFile:
       type: object
       required: [id, object, agent_id, account_id, name, content_type, bytes, chunk_count, created_at]
