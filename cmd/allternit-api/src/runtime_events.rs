@@ -83,6 +83,8 @@ const DATA_KEYS: &[&str] = &[
     // An agent's message to its user (`agent_user_tools`, `agent.message.sent`): what it points at, and the
     // session's name when it has no bot.
     "ref", "sessionTitle",
+    // Factory bridge (`factory.node.updated`, `factory.run.completed`): which node or run, and where it ended up.
+    "dagId", "nodeId", "cause", "eventId", "nodes", "failed",
 ];
 
 /// Extra keys a phone event (`phone.step`, `phone.run.completed`) carries, in
@@ -614,6 +616,8 @@ mod tests {
             ("files.task.result", json!({ "task_id": "tsk_1", "status": "succeeded" }), Some("files.task.result")),
             ("files.conflict", json!({ "conflict": {} }), Some("files.conflict")),
             ("agent.message.sent", json!({ "text": "Your report is ready", "kind": "message" }), Some("agent.message.sent")),
+            ("factory.node.updated", json!({ "dagId": "d1", "nodeId": "n1" }), Some("factory.node.updated")),
+            ("factory.run.completed", json!({ "dagId": "d1" }), Some("factory.run.completed")),
         ];
         for (ty, payload, want) in table {
             let got = classify(ty, payload).and_then(Kind::registry);

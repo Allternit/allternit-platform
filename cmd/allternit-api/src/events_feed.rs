@@ -93,6 +93,10 @@ pub enum Kind {
     /// An Island bar job changed state (`bar_routes::record_job_changed`).
     /// cloud-api turns it into a Live Activity push, not a stored event.
     BarJobChanged,
+    /// A Factory node changed status (`factory_approvals::bridge_to_backbone`).
+    FactoryNodeUpdated,
+    /// Every node of a Factory run ended (same bridge).
+    FactoryRunCompleted,
     /// A connector's event reached its subscription (`mcp_events_client`,
     /// ledger type `connector.event.received`). Shown on the feed as `app_event`;
     /// stays on this runtime (no registry name), since the cloud already has it.
@@ -143,6 +147,8 @@ impl Kind {
             Kind::FilesConflict => Some("files.conflict"),
             Kind::AgentMessageSent => Some("agent.message.sent"),
             Kind::BarJobChanged => Some("bar_job.changed"),
+            Kind::FactoryNodeUpdated => Some("factory.node.updated"),
+            Kind::FactoryRunCompleted => Some("factory.run.completed"),
             Kind::ConnectorEvent => None,
         }
     }
@@ -190,6 +196,8 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "files.conflict" => Some(Kind::FilesConflict),
         "agent.message.sent" => Some(Kind::AgentMessageSent),
         "bar_job.changed" => Some(Kind::BarJobChanged),
+        "factory.node.updated" => Some(Kind::FactoryNodeUpdated),
+        "factory.run.completed" => Some(Kind::FactoryRunCompleted),
         "connector.event.received" => Some(Kind::ConnectorEvent),
         _ => None,
     }
