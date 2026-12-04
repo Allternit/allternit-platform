@@ -152,15 +152,15 @@ struct McpWatchStrip: View {
                     .font(.system(size: 16))
                     .symbolEffect(.pulse, options: .nonRepeating, value: reduceMotion ? 0 : tick)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
+                    Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text("\(w.server) · \(note(w)) · \(w.eventCount ?? 0) events")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if w.truncated == true { missedLine }
                     if w.budgetReached != nil { limitWarning(Self.limitNote(w)) }
                     limitError(w)
                     if w.resolvedMode == "webhook" {
                         if let woke = wokeText(w.lastWokeAt, count: w.lastWakeCount) {
-                            Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                            Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         if let err = w.lastWakeError, !err.isEmpty {
                             Text(err).font(.caption).foregroundColor(Theme.statusWarning).lineLimit(1).truncationMode(.tail)
@@ -168,9 +168,18 @@ struct McpWatchStrip: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if w.budgetReached != nil { raiseButton(w) }
-                button("Pause") { Task { await pause(w) } }
-                button("Stop") { Task { await stop(w) } }
+                if w.budgetReached == nil {
+                    button("Pause") { Task { await pause(w) } }
+                    button("Stop") { Task { await stop(w) } }
+                }
+            }
+            if w.budgetReached != nil {
+                HStack(spacing: 0) {
+                    raiseButton(w)
+                    button("Pause") { Task { await pause(w) } }
+                    button("Stop") { Task { await stop(w) } }
+                    Spacer(minLength: 0)
+                }
             }
             if w.resolvedMode == "live", let tail = w.tail, !tail.isEmpty {
                 ForEach(Array(tail.suffix(3).enumerated()), id: \.offset) { _, line in
@@ -235,30 +244,33 @@ struct McpWatchStrip: View {
         let budget = w.stateReason == "budget" || w.budgetReached != nil
         var reason = budget ? Self.limitNote(w) : isPaused ? "Paused" : Self.lapsedReason(w.stateReason)
         if !budget, let ago = agoText(w.stateAt ?? w.lastEventAt) { reason += " · \(ago)" }
-        return HStack(spacing: 8) {
-            Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).accessibilityHidden(true)
-            Image(systemName: "eye").font(.system(size: 16))
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(1)
-                ViewThatFits(in: .horizontal) {
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).padding(.top, 5).accessibilityHidden(true)
+                Image(systemName: "eye").font(.system(size: 16))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text("\(w.server) · \(w.eventCount ?? 0) event\(w.eventCount == 1 ? "" : "s")")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                    EmptyView()
+                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(reason).font(.caption).foregroundColor(budget ? Self.warningText : Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+                    limitError(w)
+                    if w.truncated == true { missedLine }
                 }
-                Text(reason).font(.caption).foregroundColor(budget ? Self.warningText : Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
-                limitError(w)
-                if w.truncated == true { missedLine }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 4)
-            if budget && canResume {
-                raiseButton(w) { await resumeStored(w) }
+            HStack(spacing: 0) {
+                if budget && canResume {
+                    raiseButton(w) { await resumeStored(w) }
+                }
+                if canResume {
+                    button("Resume") { Task { await resumeStored(w) } }
+                        .accessibilityLabel("Resume watching \(Self.eventTitle(w.event))")
+                }
+                button("Stop") { Task { await stop(w) } }
+                    .accessibilityLabel("Stop watching \(Self.eventTitle(w.event))")
+                Spacer(minLength: 0)
             }
-            if canResume {
-                button("Resume") { Task { await resumeStored(w) } }
-                    .accessibilityLabel("Resume watching \(Self.eventTitle(w.event))")
-            }
-            button("Stop") { Task { await stop(w) } }
-                .accessibilityLabel("Stop watching \(Self.eventTitle(w.event))")
+            .padding(.leading, 24)
         }
         .foregroundColor(Color("TextPrimary"))
         .padding(.vertical, 6)
@@ -481,7 +493,7 @@ struct EventsFromAppsFixtureView: View {
             .init(key: "app_event", mode: .mute),
             .init(key: "stripe:invoice.paid", mode: .push),
         ], digestWindowSeconds: 7200)
-        ScrollView { EventsFromAppsSection(preview: prefs).padding(.horizontal, 20) }
+        VStack(alignment: .leading) { EventsFromAppsSection(preview: prefs).padding(.horizontal, 20); Spacer() }
             .background(Color.white)
     }
 }
