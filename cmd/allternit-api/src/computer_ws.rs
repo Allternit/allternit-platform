@@ -246,6 +246,7 @@ pub fn computer_vnc_public_router() -> Router<Arc<AppState>> {
 pub fn computer_api_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/computers/:id/ws-token", post(issue_ws_token))
+        .route("/computer-agents/ws-token", post(issue_agents_ws_token))
         .route("/computers/:id/events", get(computer_events_history))
         .route("/computers/:id/proxy", get(get_proxy_config))
         .route("/computers/:id/proxy/enable", post(enable_proxy))
@@ -1467,6 +1468,49 @@ async fn issue_ws_token(
         expires_in: WS_TOKEN_TTL_SECONDS,
     })
     .into_response()
+}
+
+// ── Agents wall ws-token (purpose "agents") ──────────────────────────────────
+
+/// The scope an Agents wall token is bound to in place of a computer id: the
+/// stream is owner-wide (`/ws/computer-agents/events`), not one computer's.
+const AGENTS_TOKEN_SCOPE: &str = "computer-agents";
+const AGENTS_TOKEN_PURPOSE: &str = "agents";
+
+/// POST /api/v1/computer-agents/ws-token — mint a short-lived purpose
+/// "agents" token for `/ws/computer-agents/events?token=`. Bound to the
+/// caller; it opens only the caller's own agent events, never a computer's
+/// pty, events or vnc plane (those verify a computer id and their own
+/// purpose).
+async fn issue_agents_ws_token(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>) -> Response {
+    let Some(secret) = crate::bot_desktop_stream::desktop_ws_secret(&state) else {
+        return crate::computer_routes::error_response(StatusCode::SERVICE_UNAVAILABLE, "desktop ws not configured");
+    };
+    let token = crate::bot_desktop_stream::sign_computer_token(
+        &secret,
+        AGENTS_TOKEN_SCOPE,
+        AGENTS_TOKEN_SCOPE,
+        &user.user_id,
+        WS_TOKEN_TTL_SECONDS,
+        AGENTS_TOKEN_PURPOSE,
+        true,
+    );
+    Json(IssueWsTokenResponse { token, expires_in: WS_TOKEN_TTL_SECONDS }).into_response()
+}
+
+/// Check a purpose "agents" token for the signed-in caller (the Agents wall
+/// websocket): signed, unexpired, agents-scoped, and minted for this user.
+pub(crate) fn verify_agents_ws_token(state: &AppState, user: &AuthUser, token: &str) -> Result<(), Response> {
+    let secret = crate::bot_desktop_stream::desktop_ws_secret(state)
+        .ok_or_else(|| crate::computer_routes::error_response(StatusCode::SERVICE_UNAVAILABLE, "desktop ws not configured"))?;
+    let claims = crate::bot_desktop_stream::verify_computer_token(&secret, token, AGENTS_TOKEN_SCOPE, AGENTS_TOKEN_PURPOSE).map_err(|e| {
+        warn!(error = %e, "invalid agents websocket token");
+        crate::computer_routes::error_response(StatusCode::FORBIDDEN, "invalid token")
+    })?;
+    if claims.user_id != user.user_id {
+        return Err(crate::computer_routes::error_response(StatusCode::FORBIDDEN, "token mismatch"));
+    }
+    Ok(())
 }
 
 // ── C. Authenticated in-VM HTTP proxy ────────────────────────────────────────

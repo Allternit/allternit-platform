@@ -706,6 +706,8 @@ async fn main() {
     // Adopt projects and bots made with no computer (inert until paired).
     allternit_api::account_sync::spawn(state.db.clone());
     allternit_api::computer_idle::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
+    // Agents wall: a run with no call for 120 s (the lease TTL) ends as done.
+    allternit_api::computer_agents::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
 
     // BYOK credential revalidation sweep (P1.7): re-probe every active
     // user/org route credential against its provider on an interval and mark
@@ -1149,6 +1151,8 @@ async fn main() {
         .merge(board_stream_router())
         .merge(runtime_backend_router())
         .merge(allternit_api::runtime_settings_routes::runtime_settings_router())
+        // Runtime cards: one live card per runtime session in a chat (`/runtime-sessions`).
+        .merge(allternit_api::runtime_sessions::runtime_sessions_router())
         .merge(allternit_api::monitor_routes::monitor_router())
         // Settings → Cowork "Require trusted devices" gates remote control.
         .merge(remote_control_router().layer(axum::middleware::from_fn_with_state(
@@ -1247,6 +1251,8 @@ async fn main() {
         .merge(agent_cloud_router())
         .merge(allternit_api::computer_routes::router())
         .merge(allternit_api::computer_toolset::router())
+        // The Agents wall: /computer-agents list, frame, steps, end, SSE.
+        .merge(allternit_api::computer_agents::router())
         .merge(allternit_api::factory_peer_proxy::router())
         .merge(allternit_api::computer_groups::router())
         .merge(allternit_api::computer_ws::computer_api_router())
@@ -1365,6 +1371,11 @@ async fn main() {
             "/ws/computers",
             allternit_api::computer_ws::computer_ws_router(),
         )
+        // The Agents wall's owner-wide event socket (purpose "agents" token).
+        .nest(
+            "/ws/computer-agents",
+            allternit_api::computer_agents::ws_router(),
+        )
         // Phones 2.0: the desktop-attached phone-link session socket. Behind
         // the auth middleware like /ws/computers/* — the Desktop's
         // `x-allternit-desktop-access-token` credential resolves to the
@@ -1378,7 +1389,9 @@ async fn main() {
             mcp_router()
                 .merge(allternit_api::mcp_server_routes::mcp_server_router())
                 // Vendor-bot connector: /mcp/bots/:vendorBotId (scope bots:act).
-                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router()),
+                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router())
+                // Runtimes connector: /mcp/runtimes (scope runtimes:act).
+                .merge(allternit_api::mcp_runtimes::mcp_runtimes_router()),
         )
         // The web client calls the connector routes as /api/v1/mcp/*.
         .nest("/api/v1/mcp", mcp_router())

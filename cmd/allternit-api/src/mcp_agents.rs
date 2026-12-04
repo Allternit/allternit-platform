@@ -102,6 +102,10 @@ async fn protected_resource_doc() -> Json<Value> {
 /// describes that vendor-bot connector (scope `bots:act`); every other suffix
 /// keeps describing the agents server. Nothing here says whether the bot exists.
 async fn protected_resource_doc_at(axum::extract::Path(rest): axum::extract::Path<String>) -> Json<Value> {
+    // `/.well-known/oauth-protected-resource/mcp/runtimes`: scope `runtimes:act`.
+    if crate::mcp_runtimes::is_resource_path(&rest) {
+        return Json(crate::mcp_runtimes::protected_resource_metadata());
+    }
     match crate::mcp_vendor_bots::bot_id_from_resource_path(&rest) {
         Some(id) => Json(crate::mcp_vendor_bots::bot_protected_resource_metadata(id)),
         None => protected_resource_doc().await,
@@ -134,7 +138,8 @@ pub async fn mcp_challenge_layer(request: Request, next: Next) -> Response {
         .strip_prefix("/mcp/bots/")
         .map(|id| id.trim_end_matches('/'))
         .filter(|id| !id.is_empty() && !id.contains('/'))
-        .map(crate::mcp_vendor_bots::bot_resource_url);
+        .map(crate::mcp_vendor_bots::bot_resource_url)
+        .or_else(|| crate::mcp_runtimes::is_server_path(&path).then(crate::mcp_runtimes::resource_url));
     let mut response = next.run(request).await;
     if (is_mcp || bot_resource.is_some())
         && response.status() == StatusCode::UNAUTHORIZED

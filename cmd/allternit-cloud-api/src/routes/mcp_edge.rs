@@ -11,7 +11,13 @@
 //! * `POST /mcp/connectors` — the connector gateway: every connector the user
 //!   connected in Allternit as one MCP server (scope `connectors:use`, `aud` =
 //!   `<MCP_PUBLIC_URL>/connectors`), relayed to `/webhooks/mcp-edge/connectors`.
-//! * `GET /.well-known/oauth-protected-resource[/mcp/bots/<id>|/mcp/connectors]` —
+//! * `POST /mcp/runtimes` — the runtimes server: the owner's coding CLIs and the
+//!   runtime card (scope `runtimes:act`, `aud` = `<MCP_PUBLIC_URL>/runtimes`),
+//!   relayed to `/webhooks/mcp-edge/runtimes`, where the caller is always an
+//!   outside client (a new start waits for approval in Ready for you). With no
+//!   reachable computer, a `tools/call` answers the card's `connect` state
+//!   (`reason: "no_computer"`), never a transport error.
+//! * `GET /.well-known/oauth-protected-resource[/mcp/bots/<id>|/mcp/connectors|/mcp/runtimes]` —
 //!   RFC 9728 metadata, naming Clerk as the authorization server, then the edge
 //!   authorization server (`routes::edge_auth`) when it is configured.
 //!
@@ -68,6 +74,8 @@ use crate::ApiState;
 pub const BOT_SCOPE: &str = "bots:act";
 pub const AGENTS_SCOPE: &str = "agents:read";
 pub const CONNECTORS_SCOPE: &str = "connectors:use";
+/// The runtimes server's scope (`allternit-api` `mcp_runtimes::RUNTIMES_SCOPE`).
+pub const RUNTIMES_SCOPE: &str = "runtimes:act";
 /// The one scope Clerk can issue that we accept (Clerk can't mint `bots:act` / `agents:read`).
 /// A token carrying it is honoured only for a client its owner approved (`mcp_oauth_approvals`).
 pub const CLERK_SCOPE: &str = "profile";
@@ -77,6 +85,9 @@ const DEFAULT_ISSUER: &str = "https://allternit.com/__clerk";
 const BOTS_RUNTIME_PATH: &str = "/webhooks/mcp-edge/bots";
 const SERVER_RUNTIME_PATH: &str = "/webhooks/mcp-edge/server";
 const CONNECTORS_RUNTIME_PATH: &str = "/webhooks/mcp-edge/connectors";
+const RUNTIMES_RUNTIME_PATH: &str = "/webhooks/mcp-edge/runtimes";
+/// The runtime card (`allternit-api` `mcp_runtimes::CARD_URI`).
+const RUNTIME_CARD_URI: &str = "ui://allternit/runtime-card.v1.html";
 const CLIENT_HEADER: &str = "x-allternit-mcp-client";
 /// How long a bot → runtime answer is trusted before the owner's runtimes are tried afresh.
 const HOLDER_TTL: Duration = Duration::from_secs(600);
@@ -90,6 +101,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/mcp/bots/:vendor_bot_id", get(bot_endpoint).post(bot_endpoint))
         .route("/mcp/server", get(agents_endpoint).post(agents_endpoint))
         .route("/mcp/connectors", get(connectors_endpoint).post(connectors_endpoint))
+        .route("/mcp/runtimes", get(runtimes_endpoint).post(runtimes_endpoint))
         .route("/mcp", get(agents_endpoint).post(agents_endpoint))
         .route("/.well-known/oauth-protected-resource", get(well_known_agents))
         .route("/.well-known/oauth-protected-resource/*rest", get(well_known_at))
@@ -132,6 +144,8 @@ enum Target {
     Agents,
     /// The connector gateway (`/mcp/connectors`).
     Connectors,
+    /// The runtimes server (`/mcp/runtimes`).
+    Runtimes,
 }
 
 impl Target {
@@ -140,6 +154,7 @@ impl Target {
             Target::Bot(id) => format!("{base}/bots/{id}"),
             Target::Agents => base.to_string(),
             Target::Connectors => format!("{base}/connectors"),
+            Target::Runtimes => format!("{base}/runtimes"),
         }
     }
     /// `mcp_oauth_approvals.target`.
@@ -148,6 +163,7 @@ impl Target {
             Target::Bot(id) => format!("bot:{id}"),
             Target::Agents => "agents".to_string(),
             Target::Connectors => "connectors".to_string(),
+            Target::Runtimes => "runtimes".to_string(),
         }
     }
     fn scope(&self) -> &'static str {
@@ -155,6 +171,7 @@ impl Target {
             Target::Bot(_) => BOT_SCOPE,
             Target::Agents => AGENTS_SCOPE,
             Target::Connectors => CONNECTORS_SCOPE,
+            Target::Runtimes => RUNTIMES_SCOPE,
         }
     }
     fn runtime_path(&self) -> String {
@@ -162,7 +179,13 @@ impl Target {
             Target::Bot(id) => format!("{BOTS_RUNTIME_PATH}/{id}"),
             Target::Agents => SERVER_RUNTIME_PATH.to_string(),
             Target::Connectors => CONNECTORS_RUNTIME_PATH.to_string(),
+            Target::Runtimes => RUNTIMES_RUNTIME_PATH.to_string(),
         }
+    }
+    /// Served by the owner's best computer as a whole server, not by edge
+    /// features (events, skills): the connector gateway and the runtimes server.
+    fn is_plain_relay(&self) -> bool {
+        matches!(self, Target::Connectors | Target::Runtimes)
     }
 }
 
@@ -174,17 +197,20 @@ fn bot_id_from_resource_path(rest: &str) -> Option<&str> {
 
 /// The resource a `.well-known` suffix (`mcp/bots/<id>`, `mcp/connectors`, …) describes.
 fn target_from_resource_path(rest: &str) -> Target {
-    if rest.trim_matches('/') == "mcp/connectors" {
-        return Target::Connectors;
+    match rest.trim_matches('/') {
+        "mcp/connectors" => return Target::Connectors,
+        "mcp/runtimes" => return Target::Runtimes,
+        _ => {}
     }
     bot_id_from_resource_path(rest).map(|id| Target::Bot(id.to_string())).unwrap_or(Target::Agents)
 }
 
 fn metadata(target: &Target, base: &str) -> Value {
     // Clerk first; then the edge authorization server (trusted outside issuers),
-    // which never issues for a bot.
+    // which issues only for the agents server and the connector gateway
+    // (`edge_auth::edge_target`), never for a bot or the runtimes server.
     let mut servers = vec![oauth_issuer()];
-    if !matches!(target, Target::Bot(_)) {
+    if matches!(target, Target::Agents | Target::Connectors) {
         servers.extend(crate::routes::edge_auth::edge_as_if_configured());
     }
     json!({
@@ -192,7 +218,7 @@ fn metadata(target: &Target, base: &str) -> Value {
         "authorization_servers": servers,
         "scopes_supported": scopes_supported(target),
         "bearer_methods_supported": ["header"],
-        "resource_name": match target { Target::Bot(_) => "Allternit vendor bot", Target::Agents => "Allternit Agents", Target::Connectors => "Allternit Connectors" }
+        "resource_name": match target { Target::Bot(_) => "Allternit vendor bot", Target::Agents => "Allternit Agents", Target::Connectors => "Allternit Connectors", Target::Runtimes => "Allternit Runtimes" }
     })
 }
 
@@ -200,6 +226,7 @@ fn metadata(target: &Target, base: &str) -> Value {
 fn scopes_supported(target: &Target) -> Vec<&'static str> {
     match target {
         Target::Agents => vec![CLERK_SCOPE, AGENTS_SCOPE, CONNECTORS_SCOPE],
+        Target::Runtimes => vec![CLERK_SCOPE, RUNTIMES_SCOPE],
         _ => vec![CLERK_SCOPE],
     }
 }
@@ -414,6 +441,8 @@ fn relay_job(backend: Arc<dyn EdgeBackend>, target: Target, caller: Caller, requ
         let body = serde_json::to_vec(&edge_tasks::without_tasks(&request)).unwrap_or_default();
         match deliver(&*backend, &target, &caller, &body).await {
             Outcome::Answer(status, reply) => edge_tasks::outcome_from_reply(status, &reply),
+            Outcome::Unreachable | Outcome::NotFound if target == Target::Runtimes => JobOutcome::Result(no_computer_result()),
+            Outcome::RuntimeTooOld if target == Target::Runtimes => edge_tasks::job_error(RUNTIMES_TOO_OLD_MESSAGE),
             Outcome::Unreachable => edge_tasks::job_error(OFFLINE_MESSAGE),
             Outcome::RuntimeTooOld => edge_tasks::job_error(RUNTIME_TOO_OLD_MESSAGE),
             Outcome::NotFound => edge_tasks::job_error("Not found."),
@@ -581,7 +610,7 @@ async fn deliver(backend: &dyn EdgeBackend, target: &Target, caller: &Caller, bo
     }
     // The agents server and the connector gateway use whichever computer is
     // best (connected first); only a bot has to be found.
-    if matches!(target, Target::Agents | Target::Connectors) {
+    if matches!(target, Target::Agents | Target::Connectors | Target::Runtimes) {
         order.truncate(1);
     }
     if order.is_empty() {
@@ -601,7 +630,7 @@ async fn deliver(backend: &dyn EdgeBackend, target: &Target, caller: &Caller, bo
                         remember_holder(&caller.user_id, bot, runtime_id);
                     }
                 }
-                if matches!(target, Target::Connectors) && (status == 404 || status == 405) {
+                if target.is_plain_relay() && (status == 404 || status == 405) {
                     return Outcome::RuntimeTooOld;
                 }
                 return Outcome::Answer(status, reply);
@@ -709,14 +738,15 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
     // versions, capabilities and instructions without waking the computer.
     if rpc_method == "server/discover" {
         if let Some(reply) = mcp_protocol::preflight(&spec, &era, &id, rpc_method) {
-            let reply = if target != Target::Connectors { super::mcp_edge_skills::advertise_value(reply) } else { reply };
+            let reply = if !target.is_plain_relay() { super::mcp_edge_skills::advertise_value(reply) } else { reply };
             return rpc_reply(&era, reply);
         }
     }
     // MCP Events: the edge owns subscriptions; nothing goes to the runtime.
-    // The connector gateway has no events (yet): its spec doesn't advertise them.
-    if rpc_method.starts_with("events/") && target == Target::Connectors {
-        return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available on the connector gateway"));
+    // The connector gateway and the runtimes server have no events (yet): their specs don't advertise them.
+    if rpc_method.starts_with("events/") && target.is_plain_relay() {
+        let msg = if target == Target::Runtimes { "Events are not available on the runtimes server" } else { "Events are not available on the connector gateway" };
+        return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, msg));
     }
     if rpc_method.starts_with("events/") {
         if let Some(reply) = mcp_protocol::preflight(&spec, &era, &id, rpc_method) {
@@ -829,7 +859,7 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
             Some(reply) => Some(reply),
             None => {
                 let (t, c, r) = (target.clone(), caller.clone(), request.clone());
-                let relayed_to_service = matches!(target, Target::Bot(_) | Target::Connectors);
+                let relayed_to_service = matches!(target, Target::Bot(_) | Target::Connectors | Target::Runtimes);
                 edge_tasks::intercept_tool_call(tasks_rt().as_ref(), &task_owner(&caller, &target), &id, &request["params"], relayed_to_service, move |b| relay_job(b, t, c, r)).await
             }
         }
@@ -843,7 +873,7 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
         };
         match app_reply {
             Some(reply) => Some(reply),
-            None if target != Target::Connectors => super::mcp_edge_skills::intercept_resources(backend.skills(), &skill_caller, rpc_method, &id, &request["params"]).await,
+            None if !target.is_plain_relay() => super::mcp_edge_skills::intercept_resources(backend.skills(), &skill_caller, rpc_method, &id, &request["params"]).await,
             None => None,
         }
     } else {
@@ -857,14 +887,21 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
         Ok(o) => o,
         Err(_) => Outcome::Unreachable,
     };
+    if target == Target::Runtimes && matches!(outcome, Outcome::Unreachable | Outcome::NotFound) {
+        // No computer to run on: the card's `connect` state, not a transport error.
+        if let Some(reply) = runtimes_without_computer(&spec, &era, &id, rpc_method) {
+            return rpc_reply(&era, mcp_protocol::finish(&spec, &era, rpc_method, reply));
+        }
+    }
     match outcome {
         Outcome::Unreachable => rpc_error(id, OFFLINE_MESSAGE),
+        Outcome::RuntimeTooOld if target == Target::Runtimes => rpc_error(id, RUNTIMES_TOO_OLD_MESSAGE),
         Outcome::RuntimeTooOld => rpc_error(id, RUNTIME_TOO_OLD_MESSAGE),
         Outcome::NotFound => (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))).into_response(),
         Outcome::Answer(status, reply) => {
-            let reply = if rpc_method == "initialize" && status == 200 && target != Target::Connectors { super::mcp_edge_skills::advertise(advertise_events(reply)) } else { reply };
+            let reply = if rpc_method == "initialize" && status == 200 && !target.is_plain_relay() { super::mcp_edge_skills::advertise(advertise_events(reply)) } else { reply };
             let reply = if rpc_method == "initialize" && status == 200 { advertise_tasks(reply) } else { reply };
-            let reply = if rpc_method == "resources/list" && status == 200 && target != Target::Connectors {
+            let reply = if rpc_method == "resources/list" && status == 200 && !target.is_plain_relay() {
                 super::mcp_edge_skills::with_skills(reply, backend.skills(), &skill_caller, &request["params"]).await
             } else {
                 reply
@@ -908,8 +945,9 @@ fn edge_spec(target: &Target) -> mcp_protocol::ServerSpec {
         Target::Bot(_) => mcp_protocol::servers::with_events(mcp_protocol::servers::vendor_bot(env!("CARGO_PKG_VERSION"))),
         Target::Agents => mcp_protocol::servers::with_events(mcp_protocol::servers::agents(env!("CARGO_PKG_VERSION"))),
         Target::Connectors => connectors_spec(),
+        Target::Runtimes => runtimes_spec(),
     };
-    // Every target: the approval hold works on all three (`approval_task`).
+    // Every target: the approval hold works on all of them (`approval_task`).
     edge_tasks::advertise(&mut spec.capabilities);
     spec
 }
@@ -925,6 +963,65 @@ fn connectors_spec() -> mcp_protocol::ServerSpec {
 confirmation in Allternit is refused here with the setting that allows it; tell the user in the refusal's words.",
         ),
     }
+}
+
+/// The runtimes server as the edge describes it (`allternit-api`
+/// `mcp_runtimes::server_spec`): tools and the card resource, no events.
+fn runtimes_spec() -> mcp_protocol::ServerSpec {
+    mcp_protocol::ServerSpec {
+        name: "allternit-runtimes",
+        version: env!("CARGO_PKG_VERSION"),
+        capabilities: json!({ "tools": { "listChanged": false }, "resources": { "subscribe": false, "listChanged": false } }),
+        instructions: Some(
+            "Coding CLIs (Claude Code, Codex, Kimi, ...) running on the user's own computer. \
+list_runtimes shows what is set up. open_runtime_session shows a session the user already has; \
+start_runtime_session starts one in a chat (from an outside app the user must approve it in Ready for you first). \
+send_to_runtime_session sends text to the CLI; stop_runtime_session stops the turn.",
+        ),
+    }
+}
+
+/// Said to the outside app when the owner's Allternit predates `/webhooks/mcp-edge/runtimes`.
+const RUNTIMES_TOO_OLD_MESSAGE: &str = "Your Allternit app needs an update before other apps can use your coding CLIs. Open Allternit and update it, then try again.";
+
+/// What the card shows with no reachable computer.
+const NO_COMPUTER_MESSAGE: &str = "Your coding CLIs run on your own computer, and none is connected right now. Open Allternit on your computer, or connect one, then try again.";
+
+/// Where `connect_computer` sends the user: `MCP_CONNECT_COMPUTER_URL`, default
+/// the ai app's Settings, Computers (the Connect kit).
+fn connect_computer_url() -> String {
+    std::env::var("MCP_CONNECT_COMPUTER_URL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "https://ai.allternit.com/?settings=computers".to_string())
+}
+
+/// The runtimes server's answer when the owner has no reachable computer:
+/// `initialize` from the static spec (so the app can still connect), and a
+/// `tools/call` as the card in its `connect` state (`reason: "no_computer"`,
+/// action `connect_computer`). `None` = the plain offline error (lists and
+/// reads need the computer, which holds the tool and card definitions).
+fn runtimes_without_computer(spec: &mcp_protocol::ServerSpec, era: &mcp_protocol::Era, id: &Value, rpc_method: &str) -> Option<Value> {
+    match rpc_method {
+        "initialize" | "ping" => mcp_protocol::preflight(spec, era, id, rpc_method),
+        "tools/call" => Some(mcp_protocol::rpc_ok(id, no_computer_result())),
+        _ => None,
+    }
+}
+
+fn no_computer_result() -> Value {
+    json!({
+        "content": [{ "type": "text", "text": NO_COMPUTER_MESSAGE }],
+        "structuredContent": {
+            "session": {
+                "id": Value::Null,
+                "state": "connect",
+                "connect": { "reason": "no_computer", "message": NO_COMPUTER_MESSAGE, "action": { "kind": "connect_computer", "url": connect_computer_url() } },
+                "driver": "headless",
+                "look": "terminal",
+                "looks": []
+            },
+            "items": []
+        },
+        "_meta": { "ui": { "resourceUri": RUNTIME_CARD_URI } }
+    })
 }
 
 /// A relayed `tools/list` answer, plus the phone tools (key with `phones`).
@@ -1360,6 +1457,11 @@ async fn connectors_endpoint(State(state): State<Arc<ApiState>>, method: Method,
     serve(&ProdBackend::new(&state), &base, Target::Connectors, &method, &headers, body).await
 }
 
+async fn runtimes_endpoint(State(state): State<Arc<ApiState>>, method: Method, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(base) = public_mcp_url() else { return not_configured() };
+    serve(&ProdBackend::new(&state), &base, Target::Runtimes, &method, &headers, body).await
+}
+
 async fn well_known_agents() -> Response {
     match public_mcp_url() {
         Some(base) => Json(metadata(&Target::Agents, &base)).into_response(),
@@ -1368,7 +1470,8 @@ async fn well_known_agents() -> Response {
 }
 
 /// `…/oauth-protected-resource/mcp/bots/<id>` describes that connector,
-/// `…/mcp/connectors` the connector gateway; every other suffix describes the
+/// `…/mcp/connectors` the connector gateway, `…/mcp/runtimes` the runtimes
+/// server; every other suffix describes the
 /// agents server. Nothing says whether the bot exists.
 async fn well_known_at(Path(rest): Path<String>) -> Response {
     let Some(base) = public_mcp_url() else { return not_configured() };
@@ -2385,6 +2488,98 @@ mod tests {
         assert!(edge_spec(&Target::Connectors).capabilities.get("events").is_none());
     }
 
+    // ── runtimes server ──────────────────────────────────────────────────────
+
+    const RUNTIMES: &str = "https://mcp.allternit.com/mcp/runtimes";
+    const START: &str = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_runtime_session","arguments":{"runtimeId":"claude","hostSessionId":"ses_1"}}}"#;
+
+    #[tokio::test]
+    async fn the_runtimes_server_relays_to_the_best_runtime_with_its_own_scope_audience_and_approval() {
+        let f = Fake::new(&["rt-live", "rt-asleep"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "user_c"));
+        let (status, _, _) = post(&f, Target::Runtimes, &bearer("rt"), START).await;
+        assert_eq!(status, StatusCode::OK);
+        let calls = f.calls.lock().unwrap().clone();
+        assert_eq!(calls.iter().map(|c| (c.0.as_str(), c.1.as_str(), c.2.as_str(), c.3.as_str())).collect::<Vec<_>>(), [("user_c", "rt-live", "/webhooks/mcp-edge/runtimes", "claude-connector")], "verified owner + client, one computer");
+        // A runtimes token opens nothing else, and no other token opens the runtimes server.
+        let f = Fake::new(&["rt1"])
+            .token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u"))
+            .token("agents", claims(BASE, AGENTS_SCOPE, "u"))
+            .token("conn", claims(CONNECTORS, CONNECTORS_SCOPE, "u"))
+            .token("wrong-aud", claims(BASE, RUNTIMES_SCOPE, "u"));
+        assert_eq!(post(&f, Target::Agents, &bearer("rt"), LIST).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&f, Target::Connectors, &bearer("rt"), LIST).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&f, Target::Runtimes, &bearer("agents"), LIST).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&f, Target::Runtimes, &bearer("conn"), LIST).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&f, Target::Runtimes, &bearer("wrong-aud"), LIST).await.0, StatusCode::UNAUTHORIZED);
+        assert!(f.calls.lock().unwrap().is_empty());
+        // Right audience, no `runtimes:act`: 403 naming the scope, with the RFC 9728 challenge.
+        let f = Fake::new(&["rt1"]).token("noscope", claims(RUNTIMES, "openid agents:read", "u"));
+        let (status, headers, body) = post(&f, Target::Runtimes, &bearer("noscope"), LIST).await;
+        assert_eq!((status, body["scope"].as_str()), (StatusCode::FORBIDDEN, Some(RUNTIMES_SCOPE)));
+        let challenge = headers.get(header::WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+        assert!(challenge.contains("insufficient_scope") && challenge.contains("/.well-known/oauth-protected-resource/mcp/runtimes"), "{challenge}");
+        // No token at all: 401 pointing at the runtimes metadata.
+        let (status, headers, _) = post(&f, Target::Runtimes, &HeaderMap::new(), LIST).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(headers.get(header::WWW_AUTHENTICATE).unwrap().to_str().unwrap().contains("oauth-protected-resource/mcp/runtimes"));
+        // A Clerk token needs the owner's approval for `runtimes`; a connectors approval doesn't carry over.
+        let f = Fake::new(&["rt1"]).token("tok", clerk_claims("user_c", Some("c1"))).approved("user_c", "c1", "connectors");
+        assert_eq!(post(&f, Target::Runtimes, &bearer("tok"), LIST).await.2["target"], "runtimes");
+        let f = Fake::new(&["rt1"]).token("tok", clerk_claims("user_c", Some("c1"))).approved("user_c", "c1", "runtimes");
+        assert_eq!(post(&f, Target::Runtimes, &bearer("tok"), LIST).await.0, StatusCode::OK);
+        assert_eq!(f.calls.lock().unwrap()[0].3, "c1", "the runtime sees the outside client");
+    }
+
+    #[tokio::test]
+    async fn with_no_reachable_computer_a_runtimes_call_is_the_cards_connect_state_not_a_transport_error() {
+        for f in [
+            Fake::new(&[]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")),
+            Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Offline)),
+            Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Err(Unreached::Timeout)),
+        ] {
+            let (status, _, body) = post(&f, Target::Runtimes, &bearer("rt"), START).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.get("error").is_none(), "{body}");
+            let session = &body["result"]["structuredContent"]["session"];
+            assert_eq!((session["state"].as_str(), session["connect"]["reason"].as_str()), (Some("connect"), Some("no_computer")), "{body}");
+            assert_eq!(session["connect"]["action"]["kind"], "connect_computer");
+            assert!(session["connect"]["action"]["url"].as_str().is_some_and(|u| u.starts_with("https://")));
+            assert_eq!(body["result"]["_meta"]["ui"]["resourceUri"], RUNTIME_CARD_URI);
+            assert!(body["result"].get("isError").is_none());
+            // `initialize` still works, so the app can connect while the computer is away.
+            let (_, _, init) = post(&f, Target::Runtimes, &bearer("rt"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).await;
+            assert_eq!(init["result"]["serverInfo"]["name"], "allternit-runtimes", "{init}");
+            assert!(init["result"]["capabilities"].get("events").is_none());
+        }
+        // A runtime that predates the route gets an update message, not a bare 404.
+        let f = Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u")).reply("rt1", Ok((404, "")));
+        assert_eq!(post(&f, Target::Runtimes, &bearer("rt"), START).await.2["error"]["message"], RUNTIMES_TOO_OLD_MESSAGE);
+    }
+
+    #[tokio::test]
+    async fn the_runtimes_server_answers_events_itself_as_unavailable_and_relays_nothing() {
+        let f = Fake::new(&["rt1"]).token("rt", claims(RUNTIMES, RUNTIMES_SCOPE, "u"));
+        let (_, _, body) = post(&f, Target::Runtimes, &bearer("rt"), r#"{"jsonrpc":"2.0","id":3,"method":"events/list"}"#).await;
+        assert_eq!(body["error"]["code"], mcp_protocol::codes::METHOD_NOT_FOUND);
+        assert!(f.calls.lock().unwrap().is_empty());
+        assert!(edge_spec(&Target::Runtimes).capabilities.get("events").is_none());
+    }
+
+    #[test]
+    fn the_runtimes_server_has_its_own_metadata() {
+        assert_eq!(target_from_resource_path("mcp/runtimes"), Target::Runtimes);
+        assert_eq!(target_from_resource_path("/mcp/runtimes/"), Target::Runtimes);
+        assert_eq!(target_from_resource_path("mcp/bots/runtimes"), bot("runtimes"));
+        let m = metadata(&Target::Runtimes, BASE);
+        assert_eq!((m["resource"].as_str(), m["resource_name"].as_str()), (Some(RUNTIMES), Some("Allternit Runtimes")));
+        assert_eq!(m["authorization_servers"], json!([oauth_issuer()]), "Clerk only: the edge authorization server never issues for runtimes");
+        assert!(crate::routes::edge_auth::edge_target(RUNTIMES).is_none());
+        assert_eq!(m["scopes_supported"], json!([CLERK_SCOPE, RUNTIMES_SCOPE]));
+        assert_eq!(resource_metadata_url(RUNTIMES), "https://mcp.allternit.com/.well-known/oauth-protected-resource/mcp/runtimes");
+        assert_eq!(Target::Runtimes.approval_target(), "runtimes");
+        assert!(approve_url(&Target::Runtimes, "c1").ends_with("client=c1&target=runtimes"));
+    }
+
     fn edge_claims(aud: &str, scope: &str, sub: &str) -> Value {
         json!({ "iss": crate::routes::edge_auth::edge_as_issuer(), "sub": sub, "aud": aud, "scope": scope, "client_id": "issuer:https://idp.example" })
     }
@@ -2504,7 +2699,7 @@ mod tests {
         };
 
         std::env::remove_var("MCP_PUBLIC_URL");
-        for (m, u) in [("POST", "/mcp/bots/b1"), ("POST", "/mcp/server"), ("POST", "/mcp"), ("POST", "/mcp/connectors"), ("GET", "/.well-known/oauth-protected-resource"), ("GET", "/.well-known/oauth-protected-resource/mcp/bots/b1"), ("GET", "/.well-known/oauth-protected-resource/mcp/connectors")] {
+        for (m, u) in [("POST", "/mcp/bots/b1"), ("POST", "/mcp/server"), ("POST", "/mcp"), ("POST", "/mcp/connectors"), ("POST", "/mcp/runtimes"), ("GET", "/.well-known/oauth-protected-resource"), ("GET", "/.well-known/oauth-protected-resource/mcp/bots/b1"), ("GET", "/.well-known/oauth-protected-resource/mcp/connectors"), ("GET", "/.well-known/oauth-protected-resource/mcp/runtimes")] {
             let (status, _, body) = send(m, u).await;
             assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("mcp_edge_not_configured")), "{u}");
         }
@@ -2520,8 +2715,11 @@ mod tests {
         assert_eq!(doc["resource"].as_str(), Some(BASE));
         let (_, _, doc) = send("GET", "/.well-known/oauth-protected-resource/mcp/connectors").await;
         assert_eq!(doc["resource"].as_str(), Some("https://mcp.allternit.com/mcp/connectors"));
+        let (status, _, doc) = send("GET", "/.well-known/oauth-protected-resource/mcp/runtimes").await;
+        assert_eq!((status, doc["resource"].as_str()), (StatusCode::OK, Some("https://mcp.allternit.com/mcp/runtimes")));
+        assert!(doc["scopes_supported"].as_array().unwrap().iter().any(|s| s == "runtimes:act"), "{doc}");
         // A real route with no token: the OAuth challenge, via the same paths on the mcp host.
-        for u in ["/mcp/bots/b1", "/mcp/server", "/mcp", "/mcp/connectors"] {
+        for u in ["/mcp/bots/b1", "/mcp/server", "/mcp", "/mcp/connectors", "/mcp/runtimes"] {
             let (status, headers, _) = send("POST", u).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{u}");
             assert!(headers[header::WWW_AUTHENTICATE].to_str().unwrap().contains("oauth-protected-resource"), "{u}");
