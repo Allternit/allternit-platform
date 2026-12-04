@@ -65,6 +65,11 @@ pub enum Kind {
     /// A routine run failed or its routine auto-paused. Not pushed on its own: the
     /// push goes through `attention.opened` so one failure is announced once.
     RoutineFailed,
+    /// A routine auto-paused after repeated failures. Same feed/push rules as
+    /// [`Kind::RoutineFailed`]; split out so the backbone sees `routine.paused`.
+    RoutinePaused,
+    /// An outbound call was placed (`phone_outbound`). Not in the Desktop feed.
+    CallStarted,
     /// `netops::alerts` opened an attention item (something needs fixing).
     AttentionOpened,
     AttentionResolved,
@@ -109,8 +114,10 @@ impl Kind {
     pub fn registry(self) -> Option<&'static str> {
         match self {
             Kind::MessageReceived => Some("message.received"),
+            Kind::CallStarted => Some("call.started"),
             Kind::CallEnded { .. } => Some("call.ended"),
             Kind::NeedsUser | Kind::SubscriptionTaskNeedsUser => Some("thread.needs_user"),
+            // Local on purpose: a runtime-only inbox refresh, not a backbone event.
             Kind::InboxChanged => None,
             Kind::InboxItemCreated => Some("inbox.item.created"),
             Kind::ApprovalRequested => Some("approval.requested"),
@@ -119,7 +126,8 @@ impl Kind {
             Kind::VendorTicketCreated => Some("vendor.ticket.created"),
             Kind::SubscriptionLoginNeeded => Some("subscription.login_needed"),
             Kind::SubscriptionSignedIn => Some("subscription.signed_in"),
-            Kind::RoutineFailed => None,
+            Kind::RoutineFailed => Some("routine.failed"),
+            Kind::RoutinePaused => Some("routine.paused"),
             Kind::AttentionOpened => Some("attention.opened"),
             Kind::AttentionResolved => Some("attention.resolved"),
             Kind::PhoneStep => Some("phone.step"),
@@ -143,6 +151,7 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "channel.message.received" if payload["own"].as_bool() != Some(true) => Some(Kind::MessageReceived),
         // A bot posted on its own (the main bot reaching out, a check-in): new message for its owner.
         "bot.message.posted" => Some(Kind::MessageReceived),
+        "call.started" => Some(Kind::CallStarted),
         "call.ended" => {
             let missed = payload["missed"].as_bool() == Some(true)
                 || payload["answered"].as_bool() == Some(false)
@@ -163,7 +172,8 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "subscription.login_needed" => Some(Kind::SubscriptionLoginNeeded),
         "subscription.signed_in" => Some(Kind::SubscriptionSignedIn),
         "subscription.task.needs_user" => Some(Kind::SubscriptionTaskNeedsUser),
-        "routine.failed" | "routine.paused" => Some(Kind::RoutineFailed),
+        "routine.failed" => Some(Kind::RoutineFailed),
+        "routine.paused" => Some(Kind::RoutinePaused),
         "attention.opened" => Some(Kind::AttentionOpened),
         "attention.resolved" => Some(Kind::AttentionResolved),
         "phone.step" => Some(Kind::PhoneStep),
@@ -354,6 +364,22 @@ mod tests {
         }
         assert_eq!(FEED_TYPES.len(), samples.len());
         assert!(classify("call.ended", &json!({ "reason": "hangup" })).and_then(Kind::feed).is_none());
+    }
+
+    #[test]
+    fn call_started_and_routine_events_get_registry_names_and_stay_off_the_feed() {
+        let payload = json!({ "callId": "r1", "direction": "outbound", "placeholder": true });
+        for (ty, name) in [("call.started", "call.started"), ("routine.failed", "routine.failed"), ("routine.paused", "routine.paused")] {
+            let kind = classify(ty, &payload).unwrap_or_else(|| panic!("{ty} not classified"));
+            assert_eq!(kind.registry(), Some(name), "{ty}");
+            assert_eq!(kind.feed(), None, "{ty} must stay off the Desktop feed");
+            assert!(!FEED_TYPES.contains(&ty), "{ty}");
+        }
+        assert_eq!(classify("routine.failed", &payload), Some(Kind::RoutineFailed));
+        assert_eq!(classify("routine.paused", &payload), Some(Kind::RoutinePaused));
+        // inbox.changed stays local: feed shows it, backbone does not.
+        let inbox = classify("inbox.changed", &json!({})).unwrap();
+        assert_eq!((inbox.registry(), inbox.feed()), (None, Some("inbox_changed")));
     }
 
     #[tokio::test]
