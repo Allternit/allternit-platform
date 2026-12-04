@@ -4,7 +4,9 @@
 //!   talk to the connector that produced it; this proxies exactly five
 //!   read/call actions to that connector over streamable HTTP, with the
 //!   caller's own stored credentials, and never for a connector the caller
-//!   does not own.
+//!   does not own. Connector id `allternit-runtimes` is built in: it is
+//!   answered in-process by [`crate::mcp_runtimes::bridge`] for the runtime
+//!   session's owner, with no `mcp_connectors` row.
 //! * `GET|POST /api/mcp/sandbox` — the sandbox proxy document the web client
 //!   loads a `ui://` resource into.
 //! * [`app_frame_for_tool_part`] — the `mcp_app` stream frame the chat bridge
@@ -863,6 +865,9 @@ fn parse_forward(action: &str, params: Option<&Value>) -> Result<Forward, AppsEr
 async fn app_bridge(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<BridgeBody>,
 ) -> Response {
     let started = Instant::now();
@@ -873,7 +878,10 @@ async fn app_bridge(
         .and_then(|n| n.as_str())
         .map(String::from);
 
-    let outcome = run_bridge(&state, &user.user_id, &body, allow_private_hosts()).await;
+    // The person proof of this request rides into the runtimes connector's
+    // in-process calls (an outside client's request stays that client's).
+    let origin = crate::mcp_runtimes::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
+    let outcome = run_bridge(&state, &user.user_id, &origin, &body, allow_private_hosts()).await;
 
     let (status, code) = match &outcome {
         Ok(_) => (StatusCode::OK, "ok"),
@@ -899,6 +907,7 @@ async fn app_bridge(
 async fn run_bridge(
     state: &Arc<AppState>,
     user_id: &str,
+    origin: &crate::mcp_runtimes::Origin,
     body: &BridgeBody,
     allow_private: bool,
 ) -> Result<Value, AppsError> {
@@ -910,6 +919,16 @@ async fn run_bridge(
         ));
     }
     let forward = parse_forward(&body.action, body.params.as_ref())?;
+    if body.connector_id == crate::mcp_runtimes::CONNECTOR_ID {
+        // Built-in runtimes connector (CONTRACT-mcp-runtimes D-c): answered
+        // in-process for the runtime session's owner; never a mcp_connectors row.
+        let (method, params) = match forward {
+            Forward::List { method, .. } => (method, json!({})),
+            Forward::ToolCall { name, arguments } => ("tools/call", json!({ "name": name, "arguments": arguments })),
+            Forward::ReadResource { uri } => ("resources/read", json!({ "uri": uri })),
+        };
+        return crate::mcp_runtimes::bridge(state, user_id, origin, method, &params).await;
+    }
     let connector = load_connector(state, user_id, &body.connector_id, allow_private)
         .await?
         .ok_or_else(AppsError::not_found_connector)?;
@@ -2056,7 +2075,7 @@ pub(crate) mod tests {
         let (state, server, _) = fixture().await;
         let run = |b: BridgeBody| {
             let state = state.clone();
-            async move { run_bridge(&state, "user-1", &b, true).await }
+            async move { run_bridge(&state, "user-1", &Default::default(), &b, true).await }
         };
 
         // tools/list: `_meta.ui` arrives intact
@@ -2172,14 +2191,14 @@ pub(crate) mod tests {
         let (state, server, _) = fixture().await;
 
         // model-only tool: not callable from an app; never reaches the server
-        let err = run_bridge(&state, "user-1", &bridge("conn-1", "tools/call", json!({ "name": "model_only" })), true)
+        let err = run_bridge(&state, "user-1", &Default::default(), &bridge("conn-1", "tools/call", json!({ "name": "model_only" })), true)
             .await
             .unwrap_err();
         assert_eq!((err.status, err.code), (StatusCode::FORBIDDEN, "tool_not_visible_to_app"));
         assert!(!server.called_tools().contains(&"model_only".to_string()));
 
         // unknown tool: cannot verify visibility, so it is refused
-        let err = run_bridge(&state, "user-1", &bridge("conn-1", "tools/call", json!({ "name": "nope" })), true)
+        let err = run_bridge(&state, "user-1", &Default::default(), &bridge("conn-1", "tools/call", json!({ "name": "nope" })), true)
             .await
             .unwrap_err();
         assert_eq!(err.status, StatusCode::NOT_FOUND);
@@ -2188,13 +2207,13 @@ pub(crate) mod tests {
         // prompts (and anything else) never leave the host
         let before = server.count();
         for action in ["prompts/list", "prompts/get", "sampling/createMessage"] {
-            let err = run_bridge(&state, "user-1", &bridge("conn-1", action, json!({})), true).await.unwrap_err();
+            let err = run_bridge(&state, "user-1", &Default::default(), &bridge("conn-1", action, json!({})), true).await.unwrap_err();
             assert_eq!((err.status, err.code), (StatusCode::FORBIDDEN, "action_not_allowed"), "{action}");
         }
 
         // another user's connector, a disabled connector, and a missing one all look the same
         for (user, connector) in [("user-2", "conn-1"), ("user-1", "conn-off"), ("user-1", "does-not-exist")] {
-            let err = run_bridge(&state, user, &bridge(connector, "tools/list", json!({})), true).await.unwrap_err();
+            let err = run_bridge(&state, user, &Default::default(), &bridge(connector, "tools/list", json!({})), true).await.unwrap_err();
             assert_eq!((err.status, err.code), (StatusCode::NOT_FOUND, "connector_not_found"), "{user}/{connector}");
         }
         assert_eq!(server.count(), before, "none of those reached the connector");
@@ -2203,7 +2222,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn bridge_refuses_private_connector_hosts_by_default() {
         let (state, server, _) = fixture().await;
-        let err = run_bridge(&state, "user-1", &bridge("conn-1", "tools/list", json!({})), false).await.unwrap_err();
+        let err = run_bridge(&state, "user-1", &Default::default(), &bridge("conn-1", "tools/list", json!({})), false).await.unwrap_err();
         assert_eq!((err.status, err.code), (StatusCode::FORBIDDEN, "connector_url_forbidden"));
         assert_eq!(server.count(), 0);
     }

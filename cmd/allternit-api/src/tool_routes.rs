@@ -118,6 +118,10 @@ pub struct ExecuteToolRequest {
     /// The run this call belongs to (receipt chain context).
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Who a Team board call is authenticated as. Set by the server from the
+    /// request (credential, runtime headers), never read from the body (gap 29).
+    #[serde(skip)]
+    pub board_caller: crate::mcp_board_tools::Caller,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,9 +165,11 @@ fn request_network_host(args: &Value) -> Option<String> {
 
 async fn execute_tool(
     State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     headers: HeaderMap,
-    Json(body): Json<ExecuteToolRequest>,
+    Json(mut body): Json<ExecuteToolRequest>,
 ) -> impl IntoResponse {
+    body.board_caller = crate::mcp_board_tools::Caller::from_request(&headers, credential.as_ref().map(|c| &c.0));
     let user = match headers
         .get("x-allternit-user-id")
         .and_then(|v| v.to_str().ok())
@@ -263,6 +269,10 @@ async fn execute_tool(
             out["kernel"] = json!(true);
             return (StatusCode::ACCEPTED, Json(out));
         }
+        // A board call that names a bot it is not signed in as (gap 29).
+        Err(e) if e.starts_with(crate::mcp_board_tools::IDENTITY_MISMATCH) => {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::mcp_board_tools::IDENTITY_MISMATCH, "message": e, "tool": body.tool })));
+        }
         Err(e) => {
             warn!("Tool '{}' failed: {}", body.tool, e);
             json!({
@@ -359,6 +369,7 @@ async fn deny_tool_execution(
 const NATIVE_TOOLS: &[&str] = &[
     "shell.exec", "shell.eval", "bash", "code_execution", "file.read", "file.write", "file.list", "file.exists",
     "file.remove", "system.info", "system.env", "http.get", "http.post", "document_to_markdown", "url_to_markdown",
+    "list_tasks", "claim_task", "move_task", "comment", "attach_file", "read_file", "tag_bot", "report_result",
     "time.now", "echo", "api_capture_record", "api_capture_stop", "api_capture_replay", "computer_screenshot",
     "computer_mouse", "computer_keyboard", "computer_shell", "computer_file_read", "computer_file_write",
     "computer_create", "computer_list", "computer_start", "computer_stop", "computer_resize", "computer_clone",
@@ -478,6 +489,9 @@ async fn execute_tool_unredacted(
         // ── Markdown Conversion (office engine) ──────────────────────────────
         "document_to_markdown" => document_to_markdown(state, request, user_id).await,
         "url_to_markdown" => url_to_markdown(state, request).await,
+
+        // ── Team board (vendor bot cards step 11) ────────────────────────────
+        board if crate::mcp_board_tools::is_tool(board) => crate::mcp_board_tools::call_as(state, user_id, &request.board_caller, board, &request.args).await,
 
         // ── Time ─────────────────────────────────────────────────────────────
         "time.now" => time_now(request).await,
@@ -1267,6 +1281,15 @@ const MAX_TOOL_MARKDOWN_CHARS: usize = 30_000;
 /// (`mcp_server_routes.rs`), and the agents-v1 deferred-tool listing
 /// (`agents_v1_routes.rs`) so every surface advertises the same
 /// name/description/schema.
+/// The eight Team board tools in this registry's shape (`id`, `name`,
+/// `description`, `parameters`), from `mcp_board_tools::descriptors`.
+pub(crate) fn board_tool_entries() -> Vec<Value> {
+    crate::mcp_board_tools::descriptors()
+        .into_iter()
+        .map(|t| json!({ "id": t["name"], "name": t["title"], "description": t["description"], "parameters": t["inputSchema"] }))
+        .collect()
+}
+
 pub(crate) fn markdown_builtin_tools() -> Vec<Value> {
     vec![
         json!({
@@ -1852,6 +1875,7 @@ async fn list_tools() -> impl IntoResponse {
             "parameters": tool.get("parameters").cloned().unwrap_or(json!({})),
         }));
     }
+    tools.extend(board_tool_entries());
     let total = tools.len();
     Json(json!({
         "tools": tools,
@@ -2096,7 +2120,7 @@ mod tests {
             args: json!({ "message": "hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await;
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await;
         assert_eq!(response.into_response().status(), StatusCode::OK);
     }
 
@@ -2119,7 +2143,7 @@ mod tests {
             args: json!({ "command": "echo hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await.into_response();
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let json = response_json(response).await;
         assert_eq!(json["tool"], "bash");
@@ -2145,7 +2169,7 @@ mod tests {
             args: json!({ "path": "/etc/test.txt", "content": "x" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state.clone()), user_headers(), Json(body))
+        let response = execute_tool(State(state.clone()), None, user_headers(), Json(body))
             .await
             .into_response();
         assert_eq!(response.status(), StatusCode::ACCEPTED);
