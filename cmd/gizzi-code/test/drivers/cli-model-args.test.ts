@@ -4,17 +4,24 @@
  * gemini-3.7-flash-high "worked" because it never reached agy).
  */
 import { describe, expect, test } from "bun:test"
-import { acpModelConfig, cliAdapterArgv } from "@/runtime/drivers/local-cli-driver"
+import { acpModelConfig, cliAdapterArgv, cliAdapterPrintFallbackArgv } from "@/runtime/drivers/local-cli-driver"
 
-describe("antigravity (agy --print)", () => {
-  test("passes the picked model and effort before --print", () => {
+describe("antigravity (agy acp, --print fallback)", () => {
+  test("starts over ACP; model and effort go over ACP config options", () => {
+    expect(cliAdapterArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "gemini-3.8-flash-low", effort: "high" })).toEqual([
+      "agy",
+      "acp",
+    ])
+  })
+
+  test("the --print fallback passes the picked model and effort before --print", () => {
     expect(
-      cliAdapterArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "gemini-3.8-flash-low", effort: "high" }),
+      cliAdapterPrintFallbackArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "gemini-3.8-flash-low", effort: "high" }),
     ).toEqual(["agy", "--model", "gemini-3.8-flash-low", "--effort", "high", "--print", "hi"])
   })
 
   test("the placeholder model leaves agy on its own default", () => {
-    expect(cliAdapterArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "default" })).toEqual([
+    expect(cliAdapterPrintFallbackArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "default" })).toEqual([
       "agy",
       "--print",
       "hi",
@@ -22,7 +29,7 @@ describe("antigravity (agy --print)", () => {
   })
 
   test("a retired id is sent as its replacement", () => {
-    expect(cliAdapterArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "gemini-3.7-flash-high" })).toEqual([
+    expect(cliAdapterPrintFallbackArgv("antigravity", ["agy"], "hi", { taskId: "t", model: "gemini-3.7-flash-high" })).toEqual([
       "agy",
       "--model",
       "gemini-3.8-flash-high",
@@ -32,7 +39,7 @@ describe("antigravity (agy --print)", () => {
   })
 
   test("an effort agy does not take is left out", () => {
-    expect(cliAdapterArgv("antigravity", ["agy"], "hi", { taskId: "t", effort: "ultra" })).toEqual([
+    expect(cliAdapterPrintFallbackArgv("antigravity", ["agy"], "hi", { taskId: "t", effort: "ultra" })).toEqual([
       "agy",
       "--print",
       "hi",

@@ -2514,6 +2514,16 @@ export function cliAdapterArgv(
   return resolveAdapter(name).buildArgv(baseCmd, message, ctx)
 }
 
+/** The argv an ACP adapter reruns with when the ACP handshake fails (tests and diagnostics). */
+export function cliAdapterPrintFallbackArgv(
+  name: string,
+  baseCmd: string[],
+  message: string,
+  ctx: Parameters<CliAdapter["buildArgv"]>[2],
+): string[] | undefined {
+  return resolveAdapter(name).printFallbackArgv?.(baseCmd, message, ctx)
+}
+
 export interface CliAdapterInfo {
   supported: boolean
   mode?: AdapterMode
