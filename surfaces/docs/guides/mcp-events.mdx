@@ -208,14 +208,16 @@ On start, a watch whose lease (2 hours) is still valid picks up again from its s
 
 ## Errors
 
-| Code | Name | When |
-|---|---|---|
-| `-32602` | InvalidParams | Unknown argument, bad URL, or bad secret. |
-| `-32011` | NotFound | The event isn't offered by this server. |
-| `-32012` | Forbidden | Another bot's events on a bot connector. |
-| `-32013` | ResourceExhausted | Too many subscriptions (`data.limit`, `data.max`). |
-| `-32014` | Unsupported | A delivery mode other than `webhook`. |
-| `-32015` | CallbackEndpointError | Verification failed (`data.reason`). |
+A client that declares the events extension gets the official codes. Every other client, ChatGPT included, gets the legacy codes. Clients should map both sets to the same error.
+
+| Official | Legacy | Name | When |
+|---|---|---|---|
+| `-32602` | `-32602` | InvalidParams | Unknown argument, bad URL, or bad secret. |
+| `-32023` | `-32011` | NotFound | The event isn't offered by this server, or the subscription expired (`data.reason: "expired"`). |
+| `-32024` | `-32012` | Forbidden | Another bot's events on a bot connector, or the owner ended the subscription (`data.reason: "ended_by_owner"`). |
+| `-32025` | `-32013` | ResourceExhausted | Too many subscriptions (`data.limit`, `data.max`). |
+| `-32026` | `-32014` | Unsupported | A delivery mode other than `webhook`. |
+| `-32027` | `-32015` | CallbackEndpointError | Verification failed (`data.reason`). |
 
 ## For runtime developers: forwarding events to the cloud
 
