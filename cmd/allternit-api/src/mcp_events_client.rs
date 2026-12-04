@@ -172,6 +172,8 @@ pub fn connector_events_router_with(ctx: Ctx) -> Router<Arc<AppState>> {
         .route("/watches/:id", delete(watch_stop_h))
         .route("/watches/:id/lines", get(watch_lines_h))
         .route("/watches/:id/resume", post(watch_resume_h))
+        .route("/wake-limits", get(wake_limits_get_h).put(wake_limits_put_h))
+        .route("/watches/:id/wake-limit", axum::routing::put(watch_wake_limit_h))
         .route("/connectors/:id/feedback", post(crate::mcp_feedback::feedback_h))
         .layer(Extension(ctx))
 }
@@ -910,7 +912,9 @@ pub async fn run(state: Arc<AppState>) {
 pub enum Ingested {
     /// Ledger entry written and the bot's ticket created.
     Triggered {
-        ticket_id: String,
+        /// The Rails ticket for the subscription's bot; `None` for an own
+        /// event (loop guard: no ticket is made for work the runtime caused).
+        ticket_id: Option<String>,
         ledger_id: String,
         /// The runtime caused this event itself (loop guard, C5): marked
         /// `data.own` and woke nothing.
@@ -1066,15 +1070,22 @@ pub async fn ingest(state: &Arc<AppState>, owner: &str, body: &Value) -> Result<
         None
     };
     crate::mcp_event_automations::enqueue_triaged(state, owner, &row.id, &event_id, &automation_payload, triage.unwrap_or(Triage::Act))?;
-    let ticket_id = crate::webhook_trigger_routes::create_mcp_ticket(
-        &state.db,
-        &state.rails,
-        &trigger,
-        &name,
-        &payload,
-        &event_id,
-    )
-    .map_err(|e| format!("ticket: {e}"))?;
+    // The ticket is a record for the bot (webhook_trigger_routes::create_mcp_ticket
+    // writes a Rails ticket file; nothing turns it into a turn). An own event
+    // gets none, so a future ticket event (task.updated) can never loop.
+    let ticket_id = if own {
+        None
+    } else {
+        Some(crate::webhook_trigger_routes::create_mcp_ticket(
+            &state.db,
+            &state.rails,
+            &trigger,
+            &name,
+            &payload,
+            &event_id,
+        )
+        .map_err(|e| format!("ticket: {e}"))?)
+    };
 
     blocking(state,{let sid=row.id.clone();let eid=event_id.clone();let tid=ticket_id.clone();move |c| {
         c.execute("UPDATE mcp_event_receipts SET ticket_id=?3 WHERE subscription_id=?1 AND event_id=?2",params![sid,eid,tid])?;
@@ -1125,7 +1136,7 @@ pub async fn ingest(state: &Arc<AppState>, owner: &str, body: &Value) -> Result<
         )
     })
     .await;
-    info!(subscription = %row.id, event = %name, ticket = %ticket_id, "mcp events: bot woken");
+    info!(subscription = %row.id, event = %name, ticket = ?ticket_id, own, "mcp events: event received");
     Ok(Ingested::Triggered {
         ticket_id,
         ledger_id: stored.id,
@@ -1931,11 +1942,21 @@ fn offer_to_pipeline(state: &Arc<AppState>, offer: Offer) {
     });
 }
 
-/// Why a bot's turn cannot run with permissions set to ask (P1, decision 5):
-/// a vendor adapter or a terminal pane takes text only, so no ask applies.
-fn cannot_ask(state: &AppState, owner: &str, bot_id: &str) -> Option<&'static str> {
+const CANNOT_ASK_BOT: &str = "This bot can't take event wakes: its tool permissions can't be set to ask";
+const CANNOT_ASK_PLACED: &str = "This chat runs on another computer, which can't set event turns to ask, so events don't wake it";
+
+/// Why a woken turn cannot run with permissions set to ask (P1, decision 5),
+/// so it must not run at all: a vendor adapter or a terminal pane takes text
+/// only, and a chat placed on another computer goes through that server's
+/// `POST /agent-sessions/:id/messages`, whose `send_message_payload`
+/// (agent_session_routes.rs) keeps only allow-listed metadata keys and drops
+/// `metadata.tools`.
+fn cannot_ask(state: &AppState, owner: &str, bot_id: &str, session_id: &str) -> Option<&'static str> {
     if crate::bot_routing::terminal_binding(&state.db, bot_id).is_some() || crate::mcp_event_automations::target_supported(state, owner, bot_id).is_err() {
-        return Some("This bot can't take event wakes: its tool permissions can't be set to ask");
+        return Some(CANNOT_ASK_BOT);
+    }
+    if crate::placement::session_target(&state.db, session_id).is_some() {
+        return Some(CANNOT_ASK_PLACED);
     }
     None
 }
@@ -1951,6 +1972,7 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         Flushed::Stopped { watch_id, reason } => {
             debug!(watch = %watch_id, reason, "mcp watch: wake stopped by the budget");
             set_budget_reached(&watch_id, Some(reason.to_string()));
+            pause_for_budget(state, &watch_id).await;
             return;
         }
         Flushed::Turn(t) => t,
@@ -1966,7 +1988,7 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         crate::mcp_wake::finish_async(&state.db, t, Some("chat closed".into())).await;
         return;
     }
-    if let Some(why) = cannot_ask(state, &owner, &bot) {
+    if let Some(why) = cannot_ask(state, &owner, &bot, &session) {
         set_wake_result(&watch_id, Some(why.to_string()), false);
         crate::mcp_wake::finish_async(&state.db, t, Some(why.into())).await;
         return;
@@ -1981,6 +2003,24 @@ async fn run_flushed(state: &Arc<AppState>, flushed: Flushed) {
         set_wake_result(&watch_id, Some(wake_error_message(e)), false);
     }
     crate::mcp_wake::finish_async(&state.db, t, error).await;
+}
+
+/// `mcp_watches.state_reason` of a watch the budget paused (C5).
+const BUDGET_REASON: &str = "budget";
+
+/// The budget stopped a watch (C5): it stops running and its row is stored as
+/// `paused` with stateReason `budget`, so the stopped row (with Resume) shows
+/// after a restart too. Its subscription stays for Resume to reuse; Resume
+/// (`store::reactivate`) clears the state.
+async fn pause_for_budget(state: &Arc<AppState>, watch_id: &str) {
+    let removed = watches().lock().unwrap_or_else(|p| p.into_inner()).remove(watch_id);
+    if let Some(e) = removed {
+        e.token.cancel();
+    }
+    let id = watch_id.to_string();
+    if let Err(e) = blocking(state, move |c| store::set_state(c, &id, store::PAUSED, Some(BUDGET_REASON))).await {
+        warn!(error = %e, watch = %watch_id, "mcp watch store: budget pause failed");
+    }
 }
 
 /// The budget stopped (or, with `None`, no longer stops) a watch's wakes.
@@ -2372,6 +2412,82 @@ async fn watches_list_h(State(state): State<Arc<AppState>>, Extension(user): Ext
     let stored = blocking(&state, move |c| store::resumable_for(c, &uid, sid.as_deref())).await.unwrap_or_default();
     views.extend(stored.iter().filter(|r| !live.contains(&r.id)).map(WatchRow::view));
     Json(json!({ "watches": views })).into_response()
+}
+
+// ---------------------------------------------------------------- wake limits (C5, decision B)
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WakeLimitsBody {
+    #[serde(default)]
+    per_watch_per_day: Option<i64>,
+    #[serde(default)]
+    per_user_per_day: Option<i64>,
+    #[serde(default)]
+    spend_per_day_usd: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WatchWakeLimitBody {
+    per_day: i64,
+}
+
+/// A body that does not parse (unknown field, wrong type) or fails validation.
+fn invalid(message: &str) -> Response {
+    err(StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
+}
+
+/// `GET /api/v1/mcp/wake-limits` → `{perWatchPerDay, perUserPerDay, spendPerDayUsd}`
+/// for the caller (defaults 20, 60 and 1.0 until edited).
+async fn wake_limits_get_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>) -> Response {
+    let uid = user.user_id.clone();
+    match blocking(&state, move |c| crate::mcp_wake::user_limits(c, &uid)).await {
+        Ok(l) => Json(l.view()).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e),
+    }
+}
+
+/// `PUT /api/v1/mcp/wake-limits {perWatchPerDay?, perUserPerDay?, spendPerDayUsd?}`
+/// → the caller's limits after the edit. Fields left out keep their value.
+/// Per-day counts are whole numbers 1..=1000; spend is 0..=10000 USD (0 = no
+/// event wake runs). Unknown fields or bad values → 422.
+async fn wake_limits_put_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(body): Json<Value>) -> Response {
+    let b: WakeLimitsBody = match serde_json::from_value(body) {
+        Ok(b) => b,
+        Err(e) => return invalid(&e.to_string()),
+    };
+    let uid = user.user_id.clone();
+    let r = blocking(&state, move |c| Ok(crate::mcp_wake::set_user_limits(c, &uid, b.per_watch_per_day, b.per_user_per_day, b.spend_per_day_usd))).await;
+    match r {
+        Ok(Ok(l)) => Json(l.view()).into_response(),
+        Ok(Err(m)) => invalid(&m),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e),
+    }
+}
+
+/// `PUT /api/v1/mcp/watches/:id/wake-limit {perDay}` → `{watchId, perDay}`:
+/// this watch's wakes per day (1..=1000). 404 when the watch is not the
+/// caller's (running or stored, not ended); bad body → 422.
+async fn watch_wake_limit_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    let b: WatchWakeLimitBody = match serde_json::from_value(body) {
+        Ok(b) => b,
+        Err(e) => return invalid(&e.to_string()),
+    };
+    let live = watches().lock().unwrap_or_else(|p| p.into_inner()).get(&id).is_some_and(|e| e.user_id == user.user_id);
+    if !live {
+        let (wid, uid) = (id.clone(), user.user_id.clone());
+        let stored = blocking(&state, move |c| store::get(c, &wid)).await.ok().flatten().is_some_and(|r| r.user_id == uid && r.state != store::ENDED);
+        if !stored {
+            return err(StatusCode::NOT_FOUND, "watch_not_found", "watch not found");
+        }
+    }
+    let wid = id.clone();
+    match blocking(&state, move |c| Ok(crate::mcp_wake::set_watch_limit(c, &wid, b.per_day))).await {
+        Ok(Ok(())) => Json(json!({ "watchId": id, "perDay": b.per_day })).into_response(),
+        Ok(Err(m)) => invalid(&m),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e),
+    }
 }
 
 #[cfg(test)]

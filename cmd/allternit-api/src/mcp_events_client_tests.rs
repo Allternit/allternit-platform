@@ -642,6 +642,34 @@ async fn http_cloud_signs_registration_like_the_runtime_forwarder() {
 fn automation_rule(bot:&str)->crate::mcp_event_automations::Rule {
     crate::mcp_event_automations::Rule {bot_id:bot.into(),instructions:"Investigate this bug and draft a fix".into(),expected_output:"Draft and validation evidence".into(),execution_mode:"REQUIRE_APPROVAL".into(),paused:false,batch_seconds:0,max_runs_per_day:20,timeout_seconds:300,daily_spend_threshold_usd:None}
 }
+/// C5 loop guard on the ticket path: an event the runtime caused itself (here
+/// it names a wake this runtime started) is marked own, makes no Rails ticket
+/// and starts no automation run; a normal event still gets its ticket.
+#[tokio::test]
+async fn an_own_event_makes_no_ticket_and_no_run(){
+    let fx=fixture().await;
+    let sub=subscribe(&fx.state,&fx.ctx,OWNER,"conn-1",req("email.received","bot-a")).await.unwrap();
+    let mut rule:crate::mcp_event_automations::Rule=serde_json::from_value(json!({"botId":"bot-a","instructions":"Triage it"})).unwrap();
+    rule.execution_mode="ACCEPT_EDITS".into();
+    crate::mcp_event_automations::save(&fx.state,OWNER,&sub.id,"r-own",&rule).unwrap();
+    let c=fx.state.db.connect().unwrap();
+    c.execute("INSERT INTO mcp_wake_turns(id,user_id,watch_id,session_id,started_ms,started_at) VALUES('wak_mine',?1,'w','s',0,'2026-01-01 00:00:00')",params![OWNER]).unwrap();
+    let own=json!({"subscriptionKey":sub.id,"event":{"eventId":"own-1","name":"email.received","data":{"wakeId":"wak_mine","subject":"Re: done"}}});
+    match ingest(&fx.state,OWNER,&own).await.unwrap(){
+        Ingested::Triggered{ticket_id,own,triage,..}=>{assert_eq!((ticket_id,own,triage),(None,true,None));}
+        other=>panic!("{other:?}"),
+    }
+    let tickets=||allternit_factory_engine::tickets::TicketStore::new(&fx.state.rails.root_dir).unwrap().list().unwrap().len();
+    assert_eq!(tickets(),0,"no ticket for our own event");
+    assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM mcp_event_jobs",[],|r|r.get(0)).unwrap(),0,"no automation run");
+    let normal=json!({"subscriptionKey":sub.id,"event":{"eventId":"n-1","name":"email.received","data":{"subject":"Bug"}}});
+    match ingest(&fx.state,OWNER,&normal).await.unwrap(){
+        Ingested::Triggered{ticket_id,own,..}=>{assert!(ticket_id.is_some());assert!(!own);}
+        other=>panic!("{other:?}"),
+    }
+    assert_eq!(tickets(),1);
+}
+
 #[tokio::test]
 async fn stable_ticket_recovers_when_ledger_append_was_lost(){
     let fx=fixture().await;let sub=subscribe(&fx.state,&fx.ctx,OWNER,"conn-1",req("email.received","bot-a")).await.unwrap();
@@ -825,4 +853,131 @@ async fn a_webhook_watch_wakes_its_chat_once_per_window_with_ask_permissions_and
     assert!(error.as_str().is_some_and(|e| e.starts_with("Couldn't start: ")), "{error}");
     assert_eq!(turns.lock().unwrap().len(), 1, "the refused wake ran no turn");
     gizzi.abort();
+}
+
+// ---------------------------------------------------------------- wake limits, budget pause, placed chats (C5)
+
+#[tokio::test]
+async fn wake_limits_read_edit_and_reject_bad_bodies() {
+    let fx = fixture().await;
+    let (status, got) = call(&fx, OWNER, "GET", "/wake-limits", None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got, json!({ "perWatchPerDay": 20, "perUserPerDay": 60, "spendPerDayUsd": 1.0 }), "decision B defaults");
+
+    // A partial edit keeps the rest; spend 0 is allowed (no event wake spends).
+    let (status, got) = call(&fx, OWNER, "PUT", "/wake-limits", Some(json!({ "perUserPerDay": 100, "spendPerDayUsd": 0 }))).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got, json!({ "perWatchPerDay": 20, "perUserPerDay": 100, "spendPerDayUsd": 0.0 }));
+    let (_, again) = call(&fx, OWNER, "GET", "/wake-limits", None).await;
+    assert_eq!(again["perUserPerDay"], 100);
+    let (_, other) = call(&fx, "user-b", "GET", "/wake-limits", None).await;
+    assert_eq!(other["perUserPerDay"], 60, "limits are per user");
+
+    for bad in [
+        json!({ "perUserPerDay": 0 }),
+        json!({ "perWatchPerDay": -3 }),
+        json!({ "perWatchPerDay": 2.5 }),
+        json!({ "perUserPerDay": 1001 }),
+        json!({ "spendPerDayUsd": -1 }),
+        json!({ "spendPerDayUsd": 20000 }),
+        json!({ "perDay": 5 }),
+    ] {
+        let (status, body) = call(&fx, OWNER, "PUT", "/wake-limits", Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {body}");
+    }
+    let (_, kept) = call(&fx, OWNER, "GET", "/wake-limits", None).await;
+    assert_eq!(kept["perUserPerDay"], 100, "a refused edit changes nothing");
+
+    // The user's per-watch default applies to the budget.
+    let (status, _) = call(&fx, OWNER, "PUT", "/wake-limits", Some(json!({ "perWatchPerDay": 2 }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let c = fx.state.db.connect().unwrap();
+    assert_eq!(crate::mcp_wake::watch_limit(&c, OWNER, "any-watch").unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_watch_wake_limit_is_set_only_on_the_callers_watch() {
+    let fx = fixture().await;
+    let row = WatchRow::new("wch_limit", OWNER, "conn-1", "email.received", &json!({}), "ses_l", Some("bot-a"), "poll", None, chrono::Utc::now() + chrono::Duration::hours(1));
+    store::insert(&fx.state.db.connect().unwrap(), &row).unwrap();
+    let (status, body) = call(&fx, OWNER, "PUT", "/watches/wch_limit/wake-limit", Some(json!({ "perDay": 5 }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "watchId": "wch_limit", "perDay": 5 }));
+    assert_eq!(crate::mcp_wake::watch_limit(&fx.state.db.connect().unwrap(), OWNER, "wch_limit").unwrap(), 5);
+    let (status, _) = call(&fx, "user-b", "PUT", "/watches/wch_limit/wake-limit", Some(json!({ "perDay": 9 }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not the caller's watch");
+    for bad in [json!({ "perDay": 0 }), json!({ "perDay": "5" }), json!({ "perDay": 5, "extra": true }), json!({})] {
+        let (status, body) = call(&fx, OWNER, "PUT", "/watches/wch_limit/wake-limit", Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {body}");
+    }
+    assert_eq!(crate::mcp_wake::watch_limit(&fx.state.db.connect().unwrap(), OWNER, "wch_limit").unwrap(), 5);
+}
+
+#[tokio::test]
+async fn a_budget_stop_pauses_the_stored_watch_and_resume_clears_it() {
+    let _events = owner_events_lock();
+    let fx = fixture().await;
+    fx.state.db.set_session_metadata("ses_budget", &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
+    let (status, body) = call(&fx, OWNER, "POST", "/watches", Some(json!({
+        "server": "conn-1", "event": "email.received", "session_id": "ses_budget", "arguments": { "label": "inbox" }, "delivery": "webhook"
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["watch_id"].as_str().unwrap().to_string();
+
+    run_flushed(&fx.state, Flushed::Stopped { watch_id: id.clone(), reason: "This watch reached its wakes for today" }).await;
+    assert!(!watches().lock().unwrap().contains_key(&id), "the watch stops running");
+    let stored = store::get(&fx.state.db.connect().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((stored.state.as_str(), stored.state_reason.as_deref()), (store::PAUSED, Some("budget")));
+    let (_, list) = call(&fx, OWNER, "GET", "/watches?session_id=ses_budget", None).await;
+    assert_eq!((list["watches"][0]["state"].as_str(), list["watches"][0]["stateReason"].as_str()), (Some("paused"), Some("budget")), "{list}");
+    assert_eq!(list["watches"][0]["resumable"], true);
+    // A restart keeps it paused (only active rows resume on their own).
+    resume_on_start(&fx.state, &fx.ctx).await;
+    assert!(!watches().lock().unwrap().contains_key(&id));
+
+    let (status, body) = call(&fx, OWNER, "POST", &format!("/watches/{id}/resume"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = store::get(&fx.state.db.connect().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((stored.state.as_str(), stored.state_reason), (store::ACTIVE, None));
+    assert!(watches().lock().unwrap().contains_key(&id));
+    let (status, _) = call(&fx, OWNER, "DELETE", &format!("/watches/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_chat_on_another_computer_is_not_woken_without_ask() {
+    let _events = owner_events_lock();
+    let fx = fixture().await;
+    {
+        let c = fx.state.db.connect().unwrap();
+        c.execute("INSERT INTO remote_backend_targets (id, user_id, name, status, gateway_url) VALUES ('tgt-p', ?1, 'Server', 'ready', 'http://127.0.0.1:9')", params![OWNER]).unwrap();
+    }
+    crate::placement::record(&fx.state.db, "ses_placed", "tgt-p");
+    fx.state.db.set_session_metadata("ses_placed", &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
+    let id = register_webhook_watch(OWNER, "conn-1", "email.received", json!({}), "ses_placed", "bot-a", "Fake Mail", None, None);
+    let c = fx.state.db.connect().unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let offer = crate::mcp_wake::Offer {
+        watch_id: id.clone(),
+        owner: OWNER.into(),
+        session_id: "ses_placed".into(),
+        bot_id: "bot-a".into(),
+        event: "email.received".into(),
+        server_name: "Fake Mail".into(),
+        instruction: None,
+        when_json: None,
+        line: "New mail".into(),
+        event_id: Some("p-1".into()),
+        event_body: json!({ "eventId": "p-1", "data": { "message": "New mail" } }),
+    };
+    crate::mcp_wake::offer(&c, &offer, Triage::Act, now).unwrap();
+    for f in crate::mcp_wake::flush(&c, now).unwrap() {
+        run_flushed(&fx.state, f).await;
+    }
+    let view = watches().lock().unwrap()[&id].view();
+    assert_eq!(view["lastWakeError"], "This chat runs on another computer, which can't set event turns to ask, so events don't wake it", "{view}");
+    assert!(view["lastWokeAt"].is_null(), "no turn ran");
+    let err: Option<String> = c.query_row("SELECT error FROM mcp_wake_turns WHERE watch_id=?1", params![id], |r| r.get(0)).unwrap();
+    assert!(err.is_some_and(|e| e.contains("another computer")));
+    assert!(stop_watch(OWNER, &id).is_some());
 }
