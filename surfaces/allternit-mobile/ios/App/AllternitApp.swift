@@ -71,7 +71,9 @@ struct AllternitApp: App {
         WindowGroup {
             Group {
                 #if DEBUG
-                if CalmGallery.isEnabled {
+                if let name = McpWatchFixtureRender.outputName {
+                    Color.white.task { McpWatchFixtureRender.renderAndExit(name) }
+                } else if CalmGallery.isEnabled {
                     // -calm-gallery: glass, haptics and motion presets (phone calm I1).
                     CalmGalleryView()
                 } else {

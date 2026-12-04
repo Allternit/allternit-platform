@@ -485,6 +485,8 @@ struct McpSessionWatch: Decodable, Identifiable, Equatable, Sendable {
     /// True when the server dropped events (poll batch truncated).
     let truncated: Bool?
     let resumable: Bool?
+    /// When `state` last changed (ISO). Stopped rows show this; lastEventAt only when it is missing.
+    let stateAt: String?
 
     var id: String { watchId }
     /// A stored row (lapsed or server-paused) that is not running.

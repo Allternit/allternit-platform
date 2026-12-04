@@ -28,6 +28,11 @@ struct McpWatchStrip: View {
     #if DEBUG
     /// Preview fixture only; never set in app code.
     var previewWatches: [McpSessionWatch]?
+    init(sessionId: String?, previewWatches: [McpSessionWatch]? = nil) {
+        self.sessionId = sessionId
+        self.previewWatches = previewWatches
+        _watches = State(initialValue: previewWatches ?? [])
+    }
     #endif
     @State private var watches: [McpSessionWatch] = []
     @State private var paused: [McpPausedWatch] = []
@@ -40,9 +45,9 @@ struct McpWatchStrip: View {
 
     var body: some View {
         Group {
-            if !watches.isEmpty || !paused.isEmpty {
+            if watches.contains(where: { $0.state != "ended" }) || !paused.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(watches.filter { !$0.isStored }) { row($0) }
+                    ForEach(watches.filter { !$0.isStored && $0.state != "ended" }) { row($0) }
                     ForEach(watches.filter { $0.isStored }) { storedRow($0) }
                     ForEach(paused) { pausedRow($0) }
                     if let error { Text(error).font(.caption).foregroundColor(Theme.statusError).padding(.vertical, 6) }
@@ -157,7 +162,7 @@ struct McpWatchStrip: View {
         let isPaused = w.state == "paused"
         let canResume = w.resumable != false && !ended.contains(w.watchId)
         var reason = isPaused ? "Paused" : Self.lapsedReason(w.stateReason)
-        if let ago = agoText(w.lastEventAt) { reason += " · \(ago)" }
+        if let ago = agoText(w.stateAt ?? w.lastEventAt) { reason += " · \(ago)" }
         return HStack(spacing: 8) {
             Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).accessibilityHidden(true)
             Image(systemName: "eye").font(.system(size: 16))
@@ -168,7 +173,7 @@ struct McpWatchStrip: View {
                         .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
                     EmptyView()
                 }
-                Text(reason).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                Text(reason).font(.caption).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
                 if w.truncated == true { missedLine }
             }
             Spacer(minLength: 4)
@@ -375,13 +380,37 @@ struct McpWatchAppEventSheet: View {
 struct McpWatchFixtureView: View {
     var body: some View {
         let json = """
-        [{"watchId":"w1","server":"Stripe","event":"invoice.paid","eventCount":3,"lastEventAt":"2026-12-04T12:00:00Z","mode":"poll","state":"lapsed","stateReason":"lease_expired","truncated":true,"resumable":true},
+        [{"watchId":"w1","server":"Stripe","event":"invoice.paid","eventCount":3,"lastEventAt":"2026-12-04T12:00:00Z","mode":"poll","state":"lapsed","stateReason":"lease_expired","stateAt":"2026-12-04T09:00:00Z","truncated":true,"resumable":true},
          {"watchId":"w2","server":"GitHub","event":"pull_request.opened","eventCount":1,"mode":"poll","state":"active","truncated":true},
+         {"watchId":"w4","server":"Linear","event":"ENDED.ROW.MUST.NOT.SHOW","eventCount":9,"mode":"poll","state":"ended"},
          {"watchId":"w3","server":"Sentry","event":"issue.created","eventCount":0,"mode":"poll","state":"lapsed","stateReason":"restart","resumable":true}]
         """
         let list = (try? JSONDecoder().decode([McpSessionWatch].self, from: Data(json.utf8))) ?? []
         VStack { Spacer(); McpWatchStrip(sessionId: "preview", previewWatches: list) }
             .background(Color.white)
+    }
+}
+
+/// `-render-watch-fixture <name.png>`: draws the fixture with ImageRenderer (393 pt, scale 3, light)
+/// into Documents and exits. Debug builds only; lets the row be checked without sign-in.
+enum McpWatchFixtureRender {
+    static var outputName: String? {
+        let a = ProcessInfo.processInfo.arguments
+        guard let i = a.firstIndex(of: "-render-watch-fixture"), a.indices.contains(i + 1) else { return nil }
+        return a[i + 1]
+    }
+
+    @MainActor static func renderAndExit(_ name: String) {
+        let view = McpWatchFixtureView()
+            .frame(width: 393, height: 420)
+            .environment(\.colorScheme, .light)
+        let r = ImageRenderer(content: view)
+        r.scale = 3
+        if let png = r.uiImage?.pngData(),
+           let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? png.write(to: dir.appendingPathComponent(name))
+        }
+        exit(0)
     }
 }
 
