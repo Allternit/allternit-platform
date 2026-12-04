@@ -1016,6 +1016,8 @@
         "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/events.rs",
         "allternit/cmd/allternit-api/src/agent_session_routes.rs",
         "allternit/cmd/allternit-api/src/mcp_event_automations.rs",
+        "allternit/cmd/allternit-api/src/event_notify_prefs.rs",
+        "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
         "allternit-ai/src/lib/app-screens",
         "allternit-ai/src/components/app-screens"
