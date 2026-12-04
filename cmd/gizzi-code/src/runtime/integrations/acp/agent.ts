@@ -849,21 +849,26 @@ export namespace ACP {
           sessionId,
         })
 
-        const messages = await this.sdk.session
-          .messages({
-            path: { sessionID: sessionId },
-            query: { directory },
-            throwOnError: true,
-          })
-          .then((x: any) => x.data)
-          .catch((err: unknown) => {
-            log.error("unexpected error when fetching message", { error: err })
-            return undefined
-          })
+        // D10: a fork returns right after load. History is replayed only when
+        // the client asks (_meta["allternit.dev/replay"] === true) or the env flag is set.
+        const replay = params._meta?.["allternit.dev/replay"] === true || process.env.GIZZI_ACP_FORK_REPLAY === "1"
+        if (replay) {
+          const messages = await this.sdk.session
+            .messages({
+              path: { sessionID: sessionId },
+              query: { directory },
+              throwOnError: true,
+            })
+            .then((x: any) => x.data)
+            .catch((err: unknown) => {
+              log.error("unexpected error when fetching message", { error: err })
+              return undefined
+            })
 
-        for (const msg of messages ?? []) {
-          log.debug("replay message", msg)
-          await this.processMessage(msg)
+          for (const msg of messages ?? []) {
+            log.debug("replay message", msg)
+            await this.processMessage(msg)
+          }
         }
 
         await sendUsageUpdate(this.connection, sessionId)
