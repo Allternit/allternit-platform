@@ -102,6 +102,14 @@ async fn protected_resource_doc() -> Json<Value> {
 /// describes that vendor-bot connector (scope `bots:act`); every other suffix
 /// keeps describing the agents server. Nothing here says whether the bot exists.
 async fn protected_resource_doc_at(axum::extract::Path(rest): axum::extract::Path<String>) -> Json<Value> {
+    // `/.well-known/oauth-protected-resource/mcp/runtimes`: scope `runtimes:act`.
+    if crate::mcp_runtimes::is_resource_path(&rest) {
+        return Json(crate::mcp_runtimes::protected_resource_metadata());
+    }
+    // `/.well-known/oauth-protected-resource/mcp/board`: scope `board:act`.
+    if crate::mcp_board::is_resource_path(&rest) {
+        return Json(crate::mcp_board::protected_resource_metadata());
+    }
     match crate::mcp_vendor_bots::bot_id_from_resource_path(&rest) {
         Some(id) => Json(crate::mcp_vendor_bots::bot_protected_resource_metadata(id)),
         None => protected_resource_doc().await,
@@ -134,7 +142,9 @@ pub async fn mcp_challenge_layer(request: Request, next: Next) -> Response {
         .strip_prefix("/mcp/bots/")
         .map(|id| id.trim_end_matches('/'))
         .filter(|id| !id.is_empty() && !id.contains('/'))
-        .map(crate::mcp_vendor_bots::bot_resource_url);
+        .map(crate::mcp_vendor_bots::bot_resource_url)
+        .or_else(|| crate::mcp_runtimes::is_server_path(&path).then(crate::mcp_runtimes::resource_url))
+        .or_else(|| crate::mcp_board::is_server_path(&path).then(crate::mcp_board::resource_url));
     let mut response = next.run(request).await;
     if (is_mcp || bot_resource.is_some())
         && response.status() == StatusCode::UNAUTHORIZED
@@ -776,6 +786,25 @@ mod tests {
     fn scope_claim_forms() {
         assert_eq!(claim_scopes(&json!({"scp": ["agents:read"]})), vec!["agents:read"]);
         assert_eq!(claim_scopes(&json!({"scope": "a agents:read"})), vec!["a", "agents:read"]);
+    }
+
+    #[tokio::test]
+    async fn mcp_board_oauth_discovery_metadata_and_challenge() {
+        use tower::ServiceExt;
+        // GET /.well-known/oauth-protected-resource/mcp/board answers the board's metadata.
+        let Json(doc) = protected_resource_doc_at(axum::extract::Path("mcp/board".to_string())).await;
+        assert_eq!(doc["resource"], crate::mcp_board::resource_url());
+        assert_eq!(doc["scopes_supported"], json!([crate::mcp_board::BOARD_SCOPE]));
+        // An unauthenticated POST /mcp/board (a 401 from the auth layer) carries the challenge.
+        let app = axum::Router::new()
+            .route("/mcp/board", axum::routing::post(|| async { StatusCode::UNAUTHORIZED }))
+            .layer(axum::middleware::from_fn(mcp_challenge_layer));
+        let req = axum::http::Request::builder().method("POST").uri("/mcp/board").body(axum::body::Body::empty()).unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let challenge = res.headers().get(header::WWW_AUTHENTICATE).expect("challenge").to_str().unwrap().to_string();
+        assert!(challenge.starts_with("Bearer resource_metadata="), "{challenge}");
+        assert!(challenge.contains("oauth-protected-resource/mcp/board"), "{challenge}");
     }
 
     #[test]
