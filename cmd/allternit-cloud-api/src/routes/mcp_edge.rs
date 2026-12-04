@@ -585,6 +585,17 @@ enum Outcome {
 /// Said to the outside app when the owner's Allternit predates the gateway.
 const RUNTIME_TOO_OLD_MESSAGE: &str = "Your Allternit app needs an update before other apps can use your connectors. Open Allternit and update it, then try again.";
 
+/// A JSON-RPC "method not found" body.
+fn is_method_not_found(reply: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(reply).ok().and_then(|v| v.pointer("/error/code").and_then(Value::as_i64)) == Some(mcp_protocol::codes::METHOD_NOT_FOUND)
+}
+
+/// What a caller gets for `events/*` when the computer's connector gateway has
+/// no events (a runtime from before the gateway, or one without events).
+fn events_unavailable(id: Value) -> Response {
+    Json(mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available on the connector gateway")).into_response()
+}
+
 async fn deliver(backend: &dyn EdgeBackend, target: &Target, caller: &Caller, body: &[u8]) -> Outcome {
     let runtimes = match backend.runtimes(&caller.user_id).await {
         Ok(r) => r,
@@ -622,7 +633,8 @@ async fn deliver(backend: &dyn EdgeBackend, target: &Target, caller: &Caller, bo
                         remember_holder(&caller.user_id, bot, runtime_id);
                     }
                 }
-                if matches!(target, Target::Connectors) && (status == 404 || status == 405) {
+                // A gateway that has no events answers `events/*` with -32601 (modern era: 404); that is its answer, not a missing route.
+                if matches!(target, Target::Connectors) && (status == 404 || status == 405) && !is_method_not_found(&reply) {
                     return Outcome::RuntimeTooOld;
                 }
                 return Outcome::Answer(status, reply);
@@ -735,11 +747,11 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
         }
     }
     // MCP Events: the edge owns subscriptions; nothing goes to the runtime.
-    // The connector gateway has no events (yet): its spec doesn't advertise them.
-    if rpc_method.starts_with("events/") && target == Target::Connectors {
-        return rpc_reply(&era, mcp_protocol::rpc_err(&id, mcp_protocol::codes::METHOD_NOT_FOUND, "Events are not available on the connector gateway"));
-    }
-    if rpc_method.starts_with("events/") {
+    // The connector gateway relays `events/*` to the computer's gateway (step 4.4):
+    // a connector that offers events answers, anything else answers -32601 (see
+    // `events_unavailable`). Its spec stays static: the capability comes from
+    // the relayed `initialize` of a gateway that has it.
+    if rpc_method.starts_with("events/") && target != Target::Connectors {
         if let Some(reply) = mcp_protocol::preflight(&spec, &era, &id, rpc_method) {
             return rpc_reply(&era, reply);
         }
@@ -896,6 +908,7 @@ async fn serve(backend: &dyn EdgeBackend, base: &str, target: Target, method: &M
     };
     match outcome {
         Outcome::Unreachable => rpc_error(id, OFFLINE_MESSAGE),
+        Outcome::RuntimeTooOld if rpc_method.starts_with("events/") => events_unavailable(id),
         Outcome::RuntimeTooOld => rpc_error(id, RUNTIME_TOO_OLD_MESSAGE),
         Outcome::NotFound => (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))).into_response(),
         Outcome::Answer(status, reply) => {
@@ -951,7 +964,7 @@ fn edge_spec(target: &Target) -> mcp_protocol::ServerSpec {
     spec
 }
 
-/// The connector gateway: tools only, no events.
+/// The connector gateway: tools only here; `events/*` is relayed to a gateway that offers it.
 fn connectors_spec() -> mcp_protocol::ServerSpec {
     mcp_protocol::ServerSpec {
         name: "allternit-connectors",
@@ -2469,11 +2482,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_connector_gateway_answers_events_itself_as_unavailable_and_relays_nothing() {
-        let f = Fake::new(&["rt1"]).token("conn", claims(CONNECTORS, CONNECTORS_SCOPE, "u"));
-        let (_, _, body) = post(&f, Target::Connectors, &bearer("conn"), r#"{"jsonrpc":"2.0","id":3,"method":"events/list"}"#).await;
+    async fn the_connector_gateway_relays_events_to_a_connector_that_offers_them() {
+        let list = r#"{"jsonrpc":"2.0","id":3,"method":"events/list"}"#;
+        let answer = r#"{"jsonrpc":"2.0","id":3,"result":{"events":[{"name":"github.pr.opened"}]}}"#;
+        let f = Fake::new(&["rt1"]).token("conn", claims(CONNECTORS, CONNECTORS_SCOPE, "u")).reply("rt1", Ok((200, answer)));
+        let (status, _, body) = post(&f, Target::Connectors, &bearer("conn"), list).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["result"]["events"][0]["name"], "github.pr.opened");
+        assert_eq!(f.paths(), [("rt1".to_string(), "/webhooks/mcp-edge/connectors".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn connector_servers_without_events_still_get_method_not_found() {
+        let list = r#"{"jsonrpc":"2.0","id":3,"method":"events/list"}"#;
+        // A gateway with no events answers -32601 itself, in either era (modern: HTTP 404).
+        for status in [200u16, 404] {
+            let none = r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found: events/list"}}"#;
+            let f = Fake::new(&["rt1"]).token("conn", claims(CONNECTORS, CONNECTORS_SCOPE, "u")).reply("rt1", Ok((status, none)));
+            let (_, _, body) = post(&f, Target::Connectors, &bearer("conn"), list).await;
+            assert_eq!(body["error"]["code"], mcp_protocol::codes::METHOD_NOT_FOUND, "status {status}");
+        }
+        // A runtime from before the gateway: -32601 too, not the update message.
+        let f = Fake::new(&["rt1"]).token("conn", claims(CONNECTORS, CONNECTORS_SCOPE, "u")).reply("rt1", Ok((404, "")));
+        let (_, _, body) = post(&f, Target::Connectors, &bearer("conn"), list).await;
         assert_eq!(body["error"]["code"], mcp_protocol::codes::METHOD_NOT_FOUND);
-        assert!(f.calls.lock().unwrap().is_empty());
         assert!(edge_spec(&Target::Connectors).capabilities.get("events").is_none());
     }
 
