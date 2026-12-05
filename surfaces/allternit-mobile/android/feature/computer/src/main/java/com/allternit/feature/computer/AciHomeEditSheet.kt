@@ -64,8 +64,8 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 
 /**
- * ✎ Edit ACI home (Shell IA 12-04 A5; web AciEditSheet.tsx): Reset · Edit ACI home · Done, then Layout
- * (List / Grid / Deck), Widgets on/off, and Views: drag the grip to reorder, Big, show / hide. Every change is saved
+ * ✎ Edit ACI home (Shell IA 12-04 A5; web AciEditSheet.tsx): Reset · Edit ACI home · Done, then
+ * Widgets on/off, and Views: drag the grip to reorder, Big, show / hide. Every change is saved
  * at once to [AciViewsStore]; the drawer's ACI list reads the same list. Screen readers move a row with the
  * "Move up" / "Move down" actions.
  */
@@ -105,22 +105,6 @@ internal fun AciHomeEditSheet(onDismiss: () -> Unit) {
                 ) { Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
-                SectionHead("Layout")
-                // One cycling icon button (the native ViewSwitchButton): shows the current layout, a tap goes
-                // List -> Grid -> Deck -> List (Eoj 12-05: never a 3-part switcher).
-                val next = AciHomeLayout.entries[(views.layout.ordinal + 1) % AciHomeLayout.entries.size]
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Switch to ${next.label}") { AciViewsStore.update(context) { it.withLayout(next) } }
-                        .semantics { contentDescription = "Layout: ${views.layout.label}. Switch to ${next.label}" }
-                        .testTag("aciEditLayoutCycle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(painterResource(views.layout.icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-                    Text(views.layout.label, color = c.textPrimary, fontSize = 15.sp)
-                }
-
                 SectionHead("Widgets")
                 Group {
                     AciViews.widgetLabels.forEachIndexed { i, (id, label) ->

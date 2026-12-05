@@ -20,7 +20,8 @@ import kotlinx.serialization.json.put
  * (feature/shell ModeHubSpec.kt ShellIA.Keys / aciViewIds / aciDefault*, web src/shell/rail/rail-model.ts):
  *   allternit:aci:views    {"order":[…],"hidden":[…],"big":[…]}
  *   allternit:aci:layout   "list" | "grid" | "deck"
- *   allternit:aci:widgets  ["computers","needs-you","next-task"]
+ *   allternit:aci:widgets  ["computers","needs-you","next-task"]  (ids: computers, needs-you, usage, next-task)
+ *   allternit:aci:dock     ["browser","computers","projects","automation","artifacts","files","catalog"] (D2-10a, web #1683, iOS #3774)
  * Kept here, not in feature:shell, because feature:shell depends on feature:computer; the ACI home (this module) and
  * the drawer's ACI list (feature:shell) both read and write [AciViewsStore].
  */
@@ -36,10 +37,17 @@ object AciViews {
     )
     val defaultBig: List<String> = listOf("browser", "computers")
     val defaultWidgets: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_NEXT_TASK)
+    /** Every widget id the shared key may hold, in console order (iOS ACIHomeStore.widgetIds). Usage is drawn by D2-10b. */
+    val widgetIds: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_USAGE, WIDGET_NEXT_TASK)
+    /** The widgets this build draws on the home. */
+    val drawnWidgetIds: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_NEXT_TASK)
+    /** Default dock pins, in dock order (ModeHubSpec ShellIA.aciDockDefaultPins; web ACI_DOCK_DEFAULT_PINS). */
+    val dockDefaultPins: List<String> = listOf("browser", "computers", "projects", "automation", "artifacts", "files", "catalog")
 
     const val WIDGET_COMPUTERS = "computers"
     const val WIDGET_NEEDS_YOU = "needs-you"
     const val WIDGET_NEXT_TASK = "next-task"
+    const val WIDGET_USAGE = "usage"
     val widgetLabels: List<Pair<String, String>> = listOf(
         WIDGET_COMPUTERS to "Computers", WIDGET_NEEDS_YOU to "Needs you", WIDGET_NEXT_TASK to "Next task",
     )
@@ -81,6 +89,7 @@ data class AciViewsState(
     val big: List<String> = AciViews.defaultBig,
     val layout: AciHomeLayout = AciHomeLayout.Grid,
     val widgets: List<String> = AciViews.defaultWidgets,
+    val dock: List<String> = AciViews.dockDefaultPins,
 ) {
     /** Views to show, in the user's order, hidden ones left out. */
     val visible: List<String> get() = order.filter { it !in hidden }
@@ -94,6 +103,13 @@ data class AciViewsState(
     fun toggleHidden(id: String) = copy(hidden = hidden.toggled(id))
     fun toggleBig(id: String) = copy(big = big.toggled(id))
     fun toggleWidget(id: String) = copy(widgets = widgets.toggled(id))
+    fun toggleDock(id: String) = if (id in AciViews.ids) copy(dock = dock.toggled(id)) else this
+
+    /** Dock pins that still show (a hidden view leaves the dock too). */
+    val dockPins: List<String> get() = dock.filter { it !in hidden }
+
+    /** The widgets drawn as 2x2 tiles: the first two the user keeps on, in console order (iOS homeWidgets). */
+    val homeWidgets: List<String> get() = AciViews.drawnWidgetIds.filter { it in widgets }.take(2)
     fun withLayout(l: AciHomeLayout) = copy(layout = l)
 
     private fun List<String>.toggled(x: String) = if (x in this) this - x else this + x
@@ -106,6 +122,7 @@ object AciHomePrefs {
     const val KEY_VIEWS = "allternit:aci:views"
     const val KEY_LAYOUT = "allternit:aci:layout"
     const val KEY_WIDGETS = "allternit:aci:widgets"
+    const val KEY_DOCK = "allternit:aci:dock"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -119,17 +136,19 @@ object AciHomePrefs {
         (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
 
     /** Any missing or broken value falls back to its default, field by field (web readAciViews). */
-    fun parse(viewsJson: String?, layoutRaw: String?, widgetsJson: String?): AciViewsState {
+    fun parse(viewsJson: String?, layoutRaw: String?, widgetsJson: String?, dockJson: String? = null): AciViewsState {
         val d = AciViewsState()
         val views = viewsJson?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
         val widgets = widgetsJson?.let { runCatching { ids(json.parseToJsonElement(it)) }.getOrNull() }
+        val dock = dockJson?.let { runCatching { ids(json.parseToJsonElement(it)) }.getOrNull() }
         return AciViewsState(
             order = ids(views?.get("order"))?.let(::normalizeOrder) ?: d.order,
             hidden = ids(views?.get("hidden"))?.filter { it in AciViews.ids }?.distinct() ?: d.hidden,
             big = ids(views?.get("big"))?.filter { it in AciViews.ids }?.distinct() ?: d.big,
             // The layout is stored as the bare word (web writeRaw); a JSON-quoted word is read too.
             layout = AciHomeLayout.of(layoutRaw?.trim()?.removeSurrounding("\"")) ?: d.layout,
-            widgets = widgets?.filter { it in AciViews.defaultWidgets }?.distinct() ?: d.widgets,
+            widgets = widgets?.filter { it in AciViews.widgetIds }?.distinct() ?: d.widgets,
+            dock = dock?.filter { it in AciViews.ids }?.distinct() ?: d.dock,
         )
     }
 
@@ -141,14 +160,17 @@ object AciHomePrefs {
 
     fun encodeWidgets(s: AciViewsState): String = buildJsonArray { s.widgets.forEach { add(JsonPrimitive(it)) } }.toString()
 
+    fun encodeDock(s: AciViewsState): String = buildJsonArray { s.dock.forEach { add(JsonPrimitive(it)) } }.toString()
+
     fun load(prefs: SharedPreferences): AciViewsState =
-        parse(prefs.getString(KEY_VIEWS, null), prefs.getString(KEY_LAYOUT, null), prefs.getString(KEY_WIDGETS, null))
+        parse(prefs.getString(KEY_VIEWS, null), prefs.getString(KEY_LAYOUT, null), prefs.getString(KEY_WIDGETS, null), prefs.getString(KEY_DOCK, null))
 
     fun save(prefs: SharedPreferences, s: AciViewsState) {
         prefs.edit()
             .putString(KEY_VIEWS, encodeViews(s))
             .putString(KEY_LAYOUT, s.layout.raw)
             .putString(KEY_WIDGETS, encodeWidgets(s))
+            .putString(KEY_DOCK, encodeDock(s))
             .apply()
     }
 }
@@ -176,7 +198,7 @@ object AciViewsStore {
         AciHomePrefs.save(prefs(context), next)
     }
 
-    /** Reset to O5: order, hidden, Big, layout and widgets. */
+    /** Reset to O5: order, hidden, Big, layout, widgets and dock pins. */
     fun reset(context: Context) = update(context) { AciViewsState() }
 }
 
