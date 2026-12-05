@@ -17,6 +17,7 @@ import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:
 import { homedir } from "node:os"
 import { join, normalize } from "node:path"
 import z from "zod/v4"
+import { applyStylePatch, type BehaviorStyle, soulStyle, writeSoulStyle } from "@/runtime/bots/behavior-style"
 
 export class BotStoreError extends Error {}
 
@@ -483,6 +484,34 @@ export async function readSoul(name: string): Promise<string | null> {
   const path = join(botDir(resolved), "SOUL.md")
   if (!existsSync(path)) return null
   return readFile(path, "utf8")
+}
+
+/**
+ * The bot's Behavior from SOUL.md front matter (`style:`). Unset fields
+ * inherit the user's style; SOUL files without front matter return {}.
+ */
+export async function readSoulStyle(name: string): Promise<BehaviorStyle> {
+  return soulStyle(await readSoul(name))
+}
+
+/**
+ * Patch the bot's Behavior (fields present replace, omitted keep,
+ * instructions "" clears) and rewrite only the SOUL.md front matter; the
+ * SOUL body is kept as is. Returns the stored style.
+ */
+export async function writeSoulStyleFor(name: string, patch: BehaviorStyle): Promise<BehaviorStyle> {
+  const entries = await listBotDirNames()
+  const resolved = resolveBotDirName(entries, name)
+  if (resolved === null) {
+    throw new BotStoreError(`bot '${name}' not found`)
+  }
+  const path = join(botDir(resolved), "SOUL.md")
+  const current = existsSync(path) ? await readFile(path, "utf8") : ""
+  const next = applyStylePatch(soulStyle(current), patch)
+  const tmp = `${path}.${process.pid}.tmp`
+  await writeFile(tmp, writeSoulStyle(current, next), { encoding: "utf8", mode: 0o600 })
+  await rename(tmp, path)
+  return soulStyle(await readFile(path, "utf8"))
 }
 
 /** List note file names in the bot's `memory/` directory (sorted). */

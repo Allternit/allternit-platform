@@ -15,6 +15,33 @@ A bot's **Soul** is a single plain file, `SOUL.md`, that says who the bot is: it
 
 If the Soul was changed somewhere else while you were editing (another device, or the bot itself), Allternit tells you it **changed elsewhere** and lets you reload the new text or keep yours. Nothing is overwritten silently.
 
+## Behavior
+
+Behavior sets how the bot sounds. It has four controls, each with three stops (**Less**, **Default**, **More**), plus your own instructions:
+
+- **Warmth**: neutral and matter-of-fact, or warm and personable.
+- **Enthusiasm**: calm and low-key, or upbeat.
+- **Headers and lists**: plain paragraphs, or structured with headers and lists.
+- **Emoji**: none, or where they fit.
+
+**Default** changes nothing. A control you leave unset uses your own Behavior from Settings, so a bot only differs from Gizzi where you choose. The instructions are added to the bot's chat word for word.
+
+Behavior is saved at the top of `SOUL.md` as front matter. The rest of the Soul stays exactly as you wrote it, and a Soul with no front matter keeps working:
+
+```markdown
+---
+style:
+  warmth: more
+  emoji: less
+  instructions: |
+    Sign off with your name.
+---
+# SOUL — Ada
+...
+```
+
+Apps read and save it with `GET` and `PUT /api/v1/agents/:id/behavior` (see [Agent Workspaces](/api/agent-workspaces#behavior)). Your own Behavior is part of [Agent Preferences](/api/agent-preferences#behavior). Gizzi terminal bots keep the same front matter in `~/.gizzi/bots/<name>/SOUL.md`.
+
 ## Files next to the Soul
 
 Each bot keeps a few plain files in its workspace: `SOUL.md`, `USER.md` (what the bot knows about you), `AGENTS.md` (working rules), `TOOLS.md` and `HEARTBEAT.md`. All of them live in the top folder of the bot's workspace, and the same copy is used on the web, the phone and iOS.
