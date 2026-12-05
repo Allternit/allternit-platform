@@ -242,11 +242,12 @@ class MainActivity : ComponentActivity() {
             "inbox" -> KernelApprovalLink.parse(segments)
                 ?.let { ShellLaunch(sheet = "inbox", kernelApproval = it, nonce = nonce) }
                 ?: ShellLaunch(sheet = "inbox", inboxItem = segments.getOrNull(1), nonce = nonce)
-            // Bots mode opens the bot's chat; "main" is the first bot of the roster (BotsLaunch.openBotId null opens the launchpad).
-            "bot" -> ShellLaunch(mode = ShellMode.Bots, botId = segments.getOrNull(1)?.takeIf { it != "main" }, nonce = nonce)
-            // iOS DeepLinkHost .callMain: the main bot's chat in Bots mode (its voice button starts the call).
-            "call" -> ShellLaunch(mode = ShellMode.Bots, openMain = true, nonce = nonce)
-            "handoff" -> ShellLaunch(mode = ShellMode.Bots, nonce = nonce)
+            // Shell IA 12-04: Bots is a rail, not a mode. Links that opened Bots mode open Home with the Bots rail.
+            // The Bots rail opens the bot's chat; "main" is the first bot of the roster (BotsLaunch.openBotId null opens the launchpad).
+            "bot" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, botId = segments.getOrNull(1)?.takeIf { it != "main" }, nonce = nonce)
+            // iOS DeepLinkHost .callMain: the main bot's chat in the Bots rail (its voice button starts the call).
+            "call" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, openMain = true, nonce = nonce)
+            "handoff" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             "routines", "routine" -> ShellLaunch(tab = "automation-tasks", nonce = nonce)
             // iOS DeepLink.computerConsole: allternit://computers/<id> opens that computer's console detail.
             "computers" -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = segments.getOrNull(1), nonce = nonce)
@@ -323,8 +324,9 @@ class MainActivity : ComponentActivity() {
             tap.mcpInbox -> ShellLaunch(sheet = "inbox", nonce = nonce)
             tap.event == "approval.requested" -> ShellLaunch(sheet = "inbox", nonce = nonce)
             url.contains("settings") -> ShellLaunch(tab = "settings", nonce = nonce)
-            tap.botId != null -> ShellLaunch(mode = ShellMode.Bots, botId = tap.botId, sessionId = tap.sessionId, nonce = nonce)
-            tap.sessionId != null -> ShellLaunch(mode = ShellMode.Bots, nonce = nonce)
+            // A bot's message: Home with the Bots rail (Shell IA 12-04, Bots is not a mode).
+            tap.botId != null -> ShellLaunch(mode = ShellMode.Home, botsRail = true, botId = tap.botId, sessionId = tap.sessionId, nonce = nonce)
+            tap.sessionId != null -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)
         }
     }
@@ -376,13 +378,17 @@ class MainActivity : ComponentActivity() {
         if (enabled("skip-auth")) skippedAuth = true
         // Debug sample workspace (Harbor Bakery, like iOS -sample-workspace): signed in on canned data, no network. See SampleWorkspace.
         if (enabled("sample-workspace")) { SampleWorkspace.activate(applicationContext); if (SampleWorkspace.enabled) skippedAuth = true }
-        val mode = value("shell-mode")?.let { ShellMode.fromRaw(it) } ?: when {
+        // `-shell-mode <home|code|aci>`; a legacy `bots` (and `-bots` / `-open-bots`) opens Home with the Bots rail
+        // (Shell IA 12-04 decision 2), like iOS AppModeStore.
+        val picked = value("shell-mode")?.let { ShellMode.fromRaw(it) } ?: when {
             enabled("chat") -> ShellMode.Home
             enabled("code") -> ShellMode.Code
             enabled("browser") || enabled("open-aci") -> ShellMode.Aci
             enabled("bots") || enabled("open-bots") -> ShellMode.Bots
             else -> null
         }
+        val botsRail = picked == ShellMode.Bots
+        val mode = if (botsRail) ShellMode.Home else picked
         val tab = value("open-tab") ?: when {
             enabled("open-settings") || enabled("calm-settings") -> "settings"
             enabled("calm-search") -> "search"
@@ -403,6 +409,7 @@ class MainActivity : ComponentActivity() {
             tab = tab,
             sidebar = enabled("sidebar") || enabled("calm-drawer-open"),
             mode = mode,
+            botsRail = botsRail,
             sheet = sheet,
             inboxItem = value("inbox-item"),
         )

@@ -1,6 +1,7 @@
 package com.allternit.feature.shell
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,8 +28,12 @@ import kotlinx.serialization.json.contentOrNull
 import java.time.OffsetDateTime
 
 /**
- * The four phone modes (iOS `ShellMode`, Core/AppMode.swift). [raw] is the wire/test id:
+ * The phone shell's scopes (iOS `ShellMode`, Core/AppMode.swift). [raw] is the wire/test id:
  * the persisted mode value. Cowork is not a mode (a composer toggle in Home).
+ *
+ * Shell IA 2026-12-04 (handoffs/shell-ia-2026-12-04/DECISIONS.md "Modes"): the orb and the hub pick only
+ * Home · Code · ACI ([pickable], = ShellIA.ShellMode). [Bots] stays as the scope of the Bots rail (opened from the
+ * A://BOTS row, [ShellModeState.botsRail]); it is never a mode the user picks.
  */
 internal enum class ShellMode(val raw: String, val label: String, val glyph: com.allternit.core.design.ModeGlyphKind, val accent: Color) {
     Home("home", "Home", com.allternit.core.design.ModeGlyphKind.Home, ModeAccents.Chat.accent),
@@ -68,24 +73,101 @@ internal enum class ShellMode(val raw: String, val label: String, val glyph: com
             Aci -> "Your agent runs show up here."
         }
 
+    /** False for [Bots]: the Bots rail is not a mode. */
+    val isPickable: Boolean get() = this != Bots
+
     companion object {
-        /** Home · Bots · Code · ACI order. */
-        val fan: List<ShellMode> = entries
+        /** The modes the orb and the hub offer, in order: Home · Code · ACI (contract `SHELL_MODES`). */
+        val pickable: List<ShellMode> = ShellIA.ShellMode.entries.map { m -> entries.first { it.raw == m.id } }
 
         fun fromRaw(raw: String?): ShellMode = entries.firstOrNull { it.raw == raw } ?: Home
     }
 }
 
-/** Remembers the last mode, like iOS AppModeStore (UserDefaults). */
+/**
+ * The shell's mode state (iOS AppModeStore): `{ pickedMode: home|code|aci, botsRail }` (Shell IA PLAN.md decision 1).
+ * [mode] is the scope everything else reads: [ShellMode.Bots] while the Bots rail is open, else the picked mode.
+ * Every change is handed to [persist] (ShellModePrefs in the app).
+ */
+internal class ShellModeState(initial: ShellState, private val persist: (ShellState) -> Unit = {}) {
+    /** The mode the orb picked (Home · Code · ACI, never Bots). The Bots rail opens over it; closing comes back to it. */
+    var pickedMode by mutableStateOf(initial.picked.takeIf { it.isPickable } ?: ShellMode.Home)
+        private set
+
+    /** The Bots rail is open: the drawer shows BotsDrawerRail, the page the Bots root, and the orb lights no mode. */
+    var botsRail by mutableStateOf(initial.botsRail || !initial.picked.isPickable)
+        private set
+
+    /** The scope the drawer, wordmark, recents and New pill follow. */
+    val mode: ShellMode get() = if (botsRail) ShellMode.Bots else pickedMode
+
+    /** Orb / hub / a section that belongs to a mode: pick [next] and leave the Bots rail. A legacy Bots pick opens the rail. */
+    fun pick(next: ShellMode) {
+        if (!next.isPickable) { openBotsRail(); return }
+        if (pickedMode == next && !botsRail) return
+        pickedMode = next
+        botsRail = false
+        persist(ShellState(pickedMode, botsRail))
+    }
+
+    /**
+     * The A://BOTS row and in-app bot entries: open the Bots rail over the picked mode, so closing it comes back
+     * there (O6). [over] replaces the picked mode first: links and saved state pass Home (decision 2).
+     */
+    fun openBotsRail(over: ShellMode? = null) {
+        if (over != null && over.isPickable) pickedMode = over
+        botsRail = true
+        persist(ShellState(pickedMode, botsRail))
+    }
+
+    /** Close the Bots rail and go back to the picked mode. Returns that mode, or null when the rail was not open. */
+    fun closeBotsRail(): ShellMode? {
+        if (!botsRail) return null
+        botsRail = false
+        persist(ShellState(pickedMode, botsRail))
+        return pickedMode
+    }
+}
+
+/** A saved shell state: the picked mode (never Bots) and whether the Bots rail is open. */
+internal data class ShellState(val picked: ShellMode, val botsRail: Boolean = false)
+
+/**
+ * Remembers the shell state, like iOS AppModeStore (UserDefaults): the picked mode under `shell-mode`, the Bots rail
+ * under ShellIA.Keys.BOTS_OPEN. A saved `bots` (Bots was a mode before Shell IA 12-04) migrates to Home with the
+ * Bots rail and is written back once.
+ */
 internal object ShellModePrefs {
     private const val FILE = "allternit_shell"
-    private const val KEY = "shell-mode"
+    const val KEY = "shell-mode"
+    const val BOTS_RAIL_KEY = ShellIA.Keys.BOTS_OPEN
 
-    fun load(context: Context): ShellMode =
-        ShellMode.fromRaw(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null))
+    /** A saved value read through the migration. [writeBack]: the stored value was the old Bots mode. */
+    data class Migrated(val state: ShellState, val writeBack: Boolean)
 
-    fun save(context: Context, mode: ShellMode) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, mode.raw).apply()
+    /** Pure migration of a stored `shell-mode` value: `bots`/`bot` (any case) → Home + Bots rail; unknown → Home. */
+    fun migrate(raw: String?): Migrated = when {
+        raw == null -> Migrated(ShellState(ShellMode.Home), writeBack = false)
+        raw.lowercase() == "bots" || raw.lowercase() == "bot" -> Migrated(ShellState(ShellMode.Home, botsRail = true), writeBack = true)
+        else -> Migrated(ShellState(ShellMode.pickable.firstOrNull { it.raw == raw } ?: ShellMode.Home), writeBack = false)
+    }
+
+    fun load(context: Context): ShellState = load(context.getSharedPreferences(FILE, Context.MODE_PRIVATE))
+
+    fun load(prefs: SharedPreferences): ShellState {
+        val m = migrate(prefs.getString(KEY, null))
+        if (m.writeBack) {
+            // Write the migrated value back once; the next launch reads it plainly.
+            prefs.edit().putString(KEY, m.state.picked.raw).putBoolean(BOTS_RAIL_KEY, true).apply()
+        }
+        return m.state.copy(botsRail = m.state.botsRail || prefs.getBoolean(BOTS_RAIL_KEY, false))
+    }
+
+    fun save(context: Context, state: ShellState) = save(context.getSharedPreferences(FILE, Context.MODE_PRIVATE), state)
+
+    fun save(prefs: SharedPreferences, state: ShellState) {
+        val picked = state.picked.takeIf { it.isPickable } ?: ShellMode.Home
+        prefs.edit().putString(KEY, picked.raw).putBoolean(BOTS_RAIL_KEY, state.botsRail || !state.picked.isPickable).apply()
     }
 }
 
@@ -114,7 +196,7 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
             RailRow("browser-extensions", "ACI Extensions", DesignR.drawable.ph_puzzle_piece),
             RailRow("site-apis", "Teach", DesignR.drawable.ph_record_fill),
         )
-        // iOS shows the bots rail (BotsDrawerRail) here; Bots mode arrives in a later step.
+        // The Bots rail scope: the drawer shows BotsDrawerRail; these rows back launch links (`bots`).
         ShellMode.Bots -> listOf(RailRow("bots", "Your bots", DesignR.drawable.ph_cpu), projects)
     }
 }

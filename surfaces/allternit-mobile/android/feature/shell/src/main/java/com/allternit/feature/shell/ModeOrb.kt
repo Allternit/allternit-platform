@@ -104,7 +104,8 @@ private class LensScrub(
     var hovered by mutableIntStateOf(-1)
     var scrubbing by mutableStateOf(false)
     var placed by mutableStateOf(false)
-    var currentIndex = 0
+    /** The lit mode's index in [ModeHubSpec.modes]; -1 on the Bots rail, where no mode is lit (Shell IA 12-04). */
+    var currentIndex = -1
 
     private val left = FloatArray(n)
     private val right = FloatArray(n)
@@ -134,6 +135,11 @@ private class LensScrub(
         if (placed || !measured()) return
         placed = true
         val i = if (scrubbing) indexAt(lastX) else currentIndex
+        if (i < 0) {
+            // Bots rail: no lens until the finger slides onto a mode.
+            scope.launch { lensW.snapTo(0f); lensX.snapTo(left[0] - originX) }
+            return
+        }
         scope.launch {
             lensW.snapTo(width(i))
             lensX.snapTo(left[i] - originX)
@@ -202,6 +208,7 @@ private class LensScrub(
         scope.launch { swell.animateTo(1f, jellySpec) }
         if (placed) {
             val i = currentIndex
+            if (i < 0) { scope.launch { lensW.animateTo(0f, snapSpec) }; return }
             val w = width(i)
             val target = left[i] - originX
             scope.launch { lensW.animateTo(w, snapSpec) }
@@ -304,7 +311,7 @@ private fun Modifier.orbKeys(onHold: (() -> Unit)?, onTap: () -> Unit): Modifier
 
 /**
  * The mode orb (CONTRACT.md "New orb" sibling; mock `Combo`, phone variant): a 41dp solid circle showing the
- * current mode's icon. Tap opens a pill of the 4 modes ([expanded]); tapping a mode picks it ([onPick]) and
+ * current mode's icon. Tap opens a pill of the 3 modes, Home · Code · ACI ([expanded]); tapping a mode picks it ([onPick]) and
  * the host collapses the pill. Hold 450 ms on the orb or the open pill opens the hub sheet ([onOpenHub]);
  * a null [onOpenHub] is tap-only (the drawer's switcher: Shelves opens only from the composer or ACI orb).
  *
@@ -315,6 +322,9 @@ private fun Modifier.orbKeys(onHold: (() -> Unit)?, onTap: () -> Unit): Modifier
  *
  * The host owns [expanded] so a tap outside (or the hub opening) can collapse it. Hidden in the HUD
  * composer and in the Bots-only app: the host does not compose it there.
+ *
+ * While the Bots rail is open ([mode] is [ShellMode.Bots]) the rest orb shows the Bots mark (or the focused bot) and
+ * the pill lights no mode (Shell IA 12-04: Bots is a rail, not a mode).
  *
  * Test ids `modeOrb`, `modeOrbPill`, `modeOrbPill<Mode>`. TalkBack: activate expands; custom action "Show all modes".
  */
@@ -342,7 +352,7 @@ internal fun ModeOrb(
         label = "modeOrbPress",
     )
     val scrub = remember(scope, view, reduced, density) { LensScrub(scope, view, reduced, density) }
-    scrub.currentIndex = ModeHubSpec.modes.indexOf(mode).coerceAtLeast(0)
+    scrub.currentIndex = ModeHubSpec.modes.indexOf(mode)
     val shape = CircleShape
     val glass = Modifier
         .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
@@ -389,7 +399,11 @@ internal fun ModeOrb(
                     .orbKeys(openHub) { HubHaptic.Light.play(view); onExpandedChange(true) }
                     .semantics {
                         role = Role.Button
-                        contentDescription = if (focusedBot != null) "Mode: ${mode.label}, ${focusedBot.displayName}. Change mode" else "Mode: ${mode.label}. Change mode"
+                        contentDescription = when {
+                            focusedBot != null -> "Bots, in chat with ${focusedBot.displayName}. Change mode"
+                            !mode.isPickable -> "Bots, no mode picked. Change mode"
+                            else -> "Mode: ${mode.label}. Change mode"
+                        }
                         onClick(label = "Shows the modes") { onExpandedChange(true); true }
                         if (onOpenHub != null) customActions = listOf(CustomAccessibilityAction("Show all modes") { onOpenHub(); true })
                     },
@@ -410,7 +424,6 @@ internal fun ModeOrb(
                 OrbPill(
                     mode = mode,
                     reduced = reduced,
-                    botsWaiting = botsWaiting,
                     scrub = scrub,
                     glass = glass,
                     onOpenHub = onOpenHub,
@@ -423,9 +436,9 @@ internal fun ModeOrb(
 
 @Composable
 private fun OrbPill(
+    /** The current scope; [ShellMode.Bots] (the Bots rail) is not in the pill, so nothing is lit. */
     mode: ShellMode,
     reduced: Boolean,
-    botsWaiting: Int,
     scrub: LensScrub,
     glass: Modifier,
     onOpenHub: (() -> Unit)?,
@@ -502,7 +515,6 @@ private fun OrbPill(
                     active = lit,
                     magnify = scrub.scrubbing && scrub.hovered == i,
                     reduced = reduced,
-                    badge = if (m == ShellMode.Bots) botsWaiting else 0,
                     onBounds = { l, r -> scrub.onItem(i, l, r) },
                     onHold = onOpenHub,
                     onTap = { HubHaptic.Light.play(view); onPick(m) },
@@ -556,7 +568,6 @@ private fun PillMode(
     active: Boolean,
     magnify: Boolean,
     reduced: Boolean,
-    badge: Int,
     onBounds: (Float, Float) -> Unit,
     onHold: (() -> Unit)?,
     onTap: () -> Unit,
@@ -597,6 +608,5 @@ private fun PillMode(
                 maxLines = 1,
             )
         }
-        if (badge > 0) ModeDialBadge(badge, Modifier.align(Alignment.TopEnd))
     }
 }

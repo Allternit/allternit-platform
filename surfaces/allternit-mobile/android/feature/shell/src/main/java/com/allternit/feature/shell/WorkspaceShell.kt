@@ -33,6 +33,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,8 +118,8 @@ private sealed interface ShellPage {
  * The signed-in shell (iOS MainWorkspaceView, PWA PhoneShell): one page fills the screen, no
  * bottom bar. The drawer is min(80%, 360dp) wide (iOS sidebarWidth), springs in from the left (☰ tap or a pan from
  * the left edge), and the page pushes right with it at full size (no scale), keeping the phone corner radius, a thin edge and a light dim.
- * ☰ opens only the drawer; its mode orb opens the four-mode pill. Only a hold on the composer (or
- * ACI) mode orb opens the Shelves hub.
+ * ☰ opens only the drawer; its mode orb opens the three-mode pill (Home · Code · ACI; Bots is a rail,
+ * [ShellModeState.botsRail]). Only a hold on the composer (or ACI) mode orb opens the Shelves hub.
  *
  * [account] is null for the debug "Continue without signing in" path: no API calls then.
  * [openSettingsOnStart] opens Settings first (a first-run checklist fix).
@@ -134,7 +135,20 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) { com.allternit.feature.chat.ChatHooks.onNotificationsGranted = { com.allternit.feature.push.AllternitPush.registerIfAuthorized(context) } }
 
-    var mode by remember { mutableStateOf(launch.mode ?: if (account == null) ShellMode.Home else ShellModePrefs.load(context)) }
+    // Shell IA 12-04: the shell state is { pickedMode, botsRail } (ShellModeState, iOS AppModeStore). `mode` is the
+    // scope the drawer, pages and orbs follow: Bots while the Bots rail is open, else the picked mode.
+    val shell = remember {
+        ShellModeState(
+            when {
+                // What used to open Bots mode opens Home with the Bots rail (decision 2).
+                launch.botsRail || launch.mode == ShellMode.Bots -> ShellState(ShellMode.Home, botsRail = true)
+                launch.mode != null -> ShellState(launch.mode)
+                account == null -> ShellState(ShellMode.Home)
+                else -> ShellModePrefs.load(context)
+            },
+        ) { ShellModePrefs.save(context, it) }
+    }
+    val mode by remember { derivedStateOf { shell.mode } }
     // The home composer's voice button opens a new chat that starts voice mode once.
     var voiceOnOpen by remember { mutableStateOf(false) }
     /** A Settings page to open on top of the root ("subscriptions" = Connections); cleared when Settings closes. */
@@ -189,14 +203,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     remember { com.allternit.feature.chat.ComputerSubagents.source = com.allternit.feature.computer.ComputerAgentsHub }
     LaunchedEffect(com.allternit.feature.computer.AciNav.focusRunId) {
         if (com.allternit.feature.computer.AciNav.focusRunId != null && mode != ShellMode.Aci) {
-            mode = ShellMode.Aci
-            ShellModePrefs.save(context, ShellMode.Aci)
+            shell.pick(ShellMode.Aci)
             page = ShellPage.Home
         }
     }
     LaunchedEffect(launch.nonce) {
         if (launch.nonce == 0L) return@LaunchedEffect
-        launch.mode?.let { mode = it }
+        if (launch.botsRail || launch.mode == ShellMode.Bots) shell.openBotsRail(over = ShellMode.Home)
+        else launch.mode?.let { shell.pick(it) }
         if (launch.tab == "settings") page = ShellPage.Settings
         if (launch.sheet == "inbox") inboxOpen = true
     }
@@ -270,10 +284,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     /** A session from search, the overview, a quick task or a CLI pick-up: open it in its mode. */
     fun openInItsMode(session: AgentSession) {
         val owner = ShellMode.entries.firstOrNull { session.belongs(it) && it != ShellMode.Bots }
-        if (owner != null && owner != mode && session.agentId == null) {
-            mode = owner
-            ShellModePrefs.save(context, owner)
-        }
+        if (owner != null && owner != mode && session.agentId == null) shell.pick(owner)
         openSession(session)
     }
 
@@ -295,23 +306,21 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         if (launch.nonce == 0L) return@LaunchedEffect
         val bot = launch.botId
         if (launch.templateIds != null) {
-            mode = ShellMode.Bots
-            ShellModePrefs.save(context, ShellMode.Bots)
+            // A template link opens Home with the Bots rail (decision 2), on the templates.
+            shell.openBotsRail(over = ShellMode.Home)
             botsLaunch = com.allternit.feature.bots.BotsLaunch(templateIds = launch.templateIds, resetRoot = true)
             page = ShellPage.Home
         } else if (launch.openMain) {
-            mode = ShellMode.Bots
-            ShellModePrefs.save(context, ShellMode.Bots)
+            // A link to a bot opens Home with the Bots rail (decision 2).
+            shell.openBotsRail(over = ShellMode.Home)
             botsLaunch = com.allternit.feature.bots.BotsLaunch(openMain = true)
             page = ShellPage.Home
         } else if (bot != null) {
-            mode = ShellMode.Bots
-            ShellModePrefs.save(context, ShellMode.Bots)
+            shell.openBotsRail(over = ShellMode.Home)
             botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = bot, openSessionId = launch.sessionId)
             page = ShellPage.Home
         } else if (launch.runId != null && launch.computerId != null) {
-            mode = ShellMode.Aci
-            ShellModePrefs.save(context, ShellMode.Aci)
+            shell.pick(ShellMode.Aci)
             com.allternit.feature.computer.AciNav.openRun(launch.computerId, launch.runId)
             page = ShellPage.Home
         } else if (launch.tab != null && launch.tab != "settings") {
@@ -319,10 +328,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             launchSection(launch.tab)?.let { page = ShellPage.Section(it) }
         }
     }
-    /** Open a bot’s main chat from Shelves or an existing navigation link. */
+    /** Open a bot’s chat in the Bots rail, over the picked mode (closing the rail comes back to it, O6). */
     fun openBotChat(botId: String) {
-        mode = ShellMode.Bots
-        ShellModePrefs.save(context, ShellMode.Bots)
+        shell.openBotsRail()
         botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = botId)
         page = ShellPage.Home
     }
@@ -339,8 +347,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     var codeReturnRoute by remember { mutableStateOf<com.allternit.feature.code.CodeRoute?>(null) }
     // A runtime card's `allternit://code/terminal/<id>` link: attach the Code terminal to that session and switch to Code.
     val openCodeTerminal: (String) -> Unit = { terminalId ->
-        mode = ShellMode.Code
-        ShellModePrefs.save(context, ShellMode.Code)
+        shell.pick(ShellMode.Code)
         page = ShellPage.Home
         codeStore.openTerminal(terminalId, "Terminal") { codeRoute = it }
     }
@@ -360,8 +367,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // "On your computer" (the threads overview) with that row (iOS CodeModeView.openLiveTarget).
     LaunchedEffect(launch.nonce) {
         val target = com.allternit.feature.code.OnYourComputer.pushTarget(launch.liveUrl) ?: return@LaunchedEffect
-        mode = ShellMode.Code
-        ShellModePrefs.save(context, ShellMode.Code)
+        shell.pick(ShellMode.Code)
         page = ShellPage.Home
         when (target) {
             is com.allternit.feature.code.OnYourComputer.PushTarget.Terminal -> codeStore.openTerminal(target.id, "Terminal") { codeRoute = it }
@@ -410,18 +416,24 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     /**
      * Mode changes (the orb, the mode hub and the hub's sections) return to that mode's home, even for the current mode
      * (SPEC batch 2 section 3): the open session closes, a pushed page (a rail page, Code's sessions or terminal, a bot's
-     * screen, an ACI page) is cleared, and the mode's home shows.
+     * screen, an ACI page) is cleared, and the mode's home shows. Picking a mode leaves the Bots rail; a legacy
+     * Bots pick (the composer's @bot gate) opens the Bots rail over the picked mode.
      */
     fun pickMode(m: ShellMode) {
-        if (m != mode) {
-            mode = m
-            ShellModePrefs.save(context, m)
-        }
+        shell.pick(m)
         if (page is ShellPage.Chat) chat.startNewSession()
         codeRoute = null
         if (m == ShellMode.Bots) botsLaunch = com.allternit.feature.bots.BotsLaunch(resetRoot = true)
         if (m == ShellMode.Aci) com.allternit.feature.computer.AciNav.goHome()
         page = ShellPage.Home
+    }
+
+    /** The A://BOTS row (A2/A3 wire it): open the Bots rail and its home over the picked mode; the orb lights no mode. */
+    fun openBotsRail() = pickMode(ShellMode.Bots)
+
+    /** Close the Bots rail and go back to the mode it was opened from (O6), on that mode's home. */
+    fun closeBotsRail() {
+        if (shell.botsRail) pickMode(shell.pickedMode)
     }
 
     // Wave D: what the Projects and Artifacts screens need from the shell.
@@ -435,15 +447,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         when (val target = section.target) {
             HubTarget.AllChats -> page = ShellPage.AllChats
             is HubTarget.Rail -> page = ShellPage.Section(RailRow(target.id, section.label, section.icon))
-            is HubTarget.Bots -> {
-                botsLaunch = when (target.hint) {
-                    BotsHint.Root -> com.allternit.feature.bots.BotsLaunch(resetRoot = true)
-                    BotsHint.MainBot -> com.allternit.feature.bots.BotsLaunch(openMain = true)
-                    BotsHint.Groups -> com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
-                    BotsHint.Office -> com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Office)
-                }
-                page = ShellPage.Home
-            }
         }
     }
     fun newItem() {
@@ -469,8 +472,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             scope.launch {
                 when (val r = com.allternit.feature.bots.BotsApi.createIncognitoThread(bot.id)) {
                     is com.allternit.feature.bots.BotsResult.Ok -> {
-                        mode = ShellMode.Bots
-                        ShellModePrefs.save(context, ShellMode.Bots)
+                        shell.openBotsRail()
                         botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = bot.id, openSessionId = r.value)
                         page = ShellPage.Home
                     }
@@ -510,10 +512,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val projectsNav = remember {
         ProjectsNav(
             openSession = { id, sessionMode ->
-                if (sessionMode == "code" && mode != ShellMode.Code) {
-                    mode = ShellMode.Code
-                    ShellModePrefs.save(context, ShellMode.Code)
-                }
+                if (sessionMode == "code" && mode != ShellMode.Code) shell.pick(ShellMode.Code)
                 openSessionId(id)
             },
             backdrop = { scopeId -> ProjectBackdrop(scopeId) },
@@ -531,8 +530,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 scope.launch {
                     val opened = botsStore.startProjectRuntimeThread(projectId, runtimeId, name, text)
                     if (opened != null) {
-                        mode = ShellMode.Bots
-                        ShellModePrefs.save(context, ShellMode.Bots)
+                        shell.openBotsRail(over = ShellMode.Home)
                         botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = opened.first, openSessionId = opened.second)
                         page = ShellPage.Home
                     } else {
@@ -541,8 +539,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 }
             },
             openBotProject = { id ->
-                mode = ShellMode.Bots
-                ShellModePrefs.save(context, ShellMode.Bots)
+                shell.openBotsRail()
                 botsLaunch = com.allternit.feature.bots.BotsLaunch(projectId = id)
                 page = ShellPage.Home
             },
@@ -712,8 +709,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
     fun createBotFromDrawer() {
         setDrawer(false)
-        mode = ShellMode.Bots
-        ShellModePrefs.save(context, ShellMode.Bots)
+        shell.openBotsRail()
         botsLaunch = com.allternit.feature.bots.BotsLaunch(createBot = true)
         page = ShellPage.Home
     }
@@ -1114,8 +1110,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     backend = chatBackend,
                                     openSignIn = { page = ShellPage.Settings },
                                     openBotPhone = { botId ->
-                                        mode = ShellMode.Bots
-                                        ShellModePrefs.save(context, ShellMode.Bots)
+                                        shell.openBotsRail()
                                         botsLaunch = com.allternit.feature.bots.BotsLaunch(openBotId = botId)
                                         page = ShellPage.Home
                                     },
@@ -1358,13 +1353,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         ModeHubSheet(
             visible = hubOpen,
             currentMode = mode,
-            botsWaiting = botsStore.waitingCount,
+            // On the Bots rail the hub shows the picked mode's sections with no mode lit (Shell IA 12-04).
+            baseMode = shell.pickedMode,
             itemsFor = { m, section ->
                 when (section.id) {
                     "recents", "sessions" -> store.of(m).take(4).map { HubItem(it.id, it.title) }
-                    "main-bot" -> botsStore.agents.filter { it.isMainBot }.take(1).map { HubItem(it.id, it.displayName) }
-                    "bots" -> botsStore.bots.take(4).map { HubItem(it.id, it.displayName) }
-                    "groups" -> botsStore.groups.take(4).map { HubItem(it.id, it.name, it.lastLine) }
                     else -> emptyList()
                 }
             },
@@ -1374,10 +1367,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 hubOpen = false
                 if (section.id == "recents" || section.id == "sessions") {
                     store.sessions.firstOrNull { it.id == item.key }?.let { openInItsMode(it) }
-                } else if (section.id == "bots" || section.id == "main-bot") openBotChat(item.key)
-                else if (section.id == "groups") {
-                    pickMode(ShellMode.Bots)
-                    botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Group(item.key))
                 } else openHubSection(m, section)
             },
             onDismiss = { hubOpen = false },
@@ -1432,8 +1421,10 @@ internal data class ShellLaunch(
     val tab: String? = null,
     /** Start with the drawer open (iOS `-sidebar`). */
     val sidebar: Boolean = false,
-    /** Start in this mode (iOS `-shell-mode`). */
+    /** Start in this mode (iOS `-shell-mode`). A legacy [ShellMode.Bots] is read as Home with the Bots rail. */
     val mode: ShellMode? = null,
+    /** Open the Bots rail over [mode] (Shell IA 12-04: links that used to open Bots mode pass Home + this). */
+    val botsRail: Boolean = false,
     /** Open a sheet on launch: `inbox`, `quick-task`, `continue-cli`. */
     val sheet: String? = null,
     /** The inbox item a link asked for (iOS `allternit://inbox/<id>`). */
@@ -1442,7 +1433,7 @@ internal data class ShellLaunch(
     val kernelApproval: String? = null,
     /** Non-zero for a notification tap (wave I1): a new value re-applies the launch to a workspace already up. */
     val nonce: Long = 0L,
-    /** Open this bot's chat in Bots mode (a widget, tile or shortcut link, wave I2). */
+    /** Open this bot's chat in the Bots rail (a widget, tile or shortcut link, wave I2). */
     val botId: String? = null,
     /** Open the main bot's chat (`allternit://call/main`, iOS .callMain). */
     val openMain: Boolean = false,
