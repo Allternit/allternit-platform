@@ -108,7 +108,28 @@ Base: `/api/v1/phone-messages/`, with the owner's token.
 
 On `POST tools/:name`, the principal is never read from the body. It comes from the caller's auth: `local:desktop` for a Clerk session, `mcp:api` for any other credential. Over MCP it comes from the session: `bot:<id>`, `local:gizzi`, or `mcp:connector`.
 
-Remote MCP uses its own edge: `POST /mcp/phone` on the cloud, with RFC 9728 protected-resource metadata, relayed to `POST /webhooks/mcp-edge/phone` on the runtime. `openapi/platform-v1.yaml` does not change.
+## Remote MCP server
+
+Outside apps, such as Claude Desktop or ChatGPT, connect to a dedicated MCP server for phone messages. It is separate from the connectors server.
+
+- URL: `https://mcp.allternit.com/mcp/phone` (`POST /mcp/phone` on the cloud API). It is tools only.
+- Metadata: RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp/phone`. Sign-in is Clerk only.
+- Scopes the metadata lists: `profile`, `messages:read`, `messages:draft`, `messages:send`, `messages:attachments`.
+- The cloud checks the token's audience and scopes, then relays the call (signed) to `POST /webhooks/mcp-edge/phone` on the runtime. The principal is `mcp:<client id>`. A call with no client id answers 400 `client_required`.
+- Access is the narrower of the token's scopes and the app's own grant on the phone. A tool outside the token's scopes is refused at the edge.
+- With the flag off, the server lists no tools.
+
+`openapi/platform-v1.yaml` does not change.
+
+### Grant messages access
+
+1. An outside app connects. It sees **no tools** yet, because it has no grant.
+2. An access request goes to your iPhone and to your inbox as "Grant messages access". It is valid for 30 minutes.
+3. On your iPhone, choose the chats and tap **Allow**. Only the iPhone can allow.
+4. The inbox card has no Approve button. It opens the iPhone, and the inbox can only deny.
+5. After Allow, the app lists the tools its grant and scopes allow. Every text it asks to send is still held for review.
+
+A revoked app fails every call. The request is recorded as activity kind `access.requested`. The item is `messages_access` in the inbox, with `approveInline: false` and `approveFrom: ["ios_sheet"]`. The phone method is `device.messages.access.request`.
 
 ### Approval routes
 

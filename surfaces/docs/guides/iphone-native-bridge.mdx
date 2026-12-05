@@ -43,7 +43,15 @@ From your computer or the web you can only reduce access. In **Settings → Devi
 
 A change that narrows access takes effect at once on your computer. Your iPhone picks it up the next time it connects.
 
-An outside agent, such as one connected over MCP, asks for access first. You see an inbox item named "grant messages access" that lasts 30 minutes. Pick its chats on your iPhone and tap **Allow**.
+### Connect an outside app
+
+Apps such as Claude Desktop or ChatGPT can connect to `https://mcp.allternit.com/mcp/phone`. When one connects, it sees no tools at first. Allternit sends a **Grant messages access** request to your iPhone and your inbox. It lasts 30 minutes.
+
+1. Open the request on your iPhone.
+2. Pick the chats the app may read.
+3. Tap **Allow**.
+
+You can allow only on the iPhone. The inbox card can only deny. If you revoke an app, every call it makes fails. Its texts still wait for your approval each time.
 
 ## How approval works
 
