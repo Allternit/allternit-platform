@@ -412,6 +412,21 @@ When the reply lands, the window says **Reply ready** and pauses the game: tap *
 
 For developers: `feature/chat/.../games/` in `surfaces/allternit-mobile/android`. `WaitingGamesEngine.kt` is a line-for-line port of the iPhone's eight canvas games, drawn on a Compose canvas; `WaitingGamesStore.kt` holds the store (switch `allternit.waitingGames` in `allternit_settings`) and the Play button; `WaitingGamesWindow.kt` is the window, mounted once in `WorkspaceShell`, and the site-game `WebView`.
 
+### Shell IA 12-04: modes, rail and ACI home
+
+<Note>
+Prepared for the build train. Not in a store build yet.
+</Note>
+
+The drawer matches [Sidebar navigation](/guides/sidebar-navigation). The orb offers **Home**, **Code** and **ACI**. **Bots** is a row in the drawer (an animated Bots glyph and the word **Bots**); open it for the Bots rail, and no mode is lit there. Tap the wordmark to go to the mode's home.
+
+- **New.** The footer pill opens the menu: **New chat**, **New Code session**, **New automation task**, **New project**, **New section**, **Quick task** and **Continue CLI session**. Today the menu opens on press and hold; a tap starts the mode's default item.
+- **Rail.** Pinned, your own sections (none until you make one), Recents (3, 5 or 10, with **See all**) and **More**. **More ⋯** turns on customizing. Reorder uses up and down buttons. Bot chats show under **Bots**.
+- **ACI home.** Widgets, List, Grid or Deck view cards with live previews and a front panel, the **✎** edit sheet (it also has a grip) and the ACI rail share one list and the same settings. The Computers widget shows a 24 hour CPU dot chart.
+- **Add a computer.** On **Computers**, the **Add a computer** button opens the sheet with Quick connect. Android has no cloud computer yet, so the **Cloud** tile tells you where to get one. See [Add a server over SSH](/guides/computers-and-apps#add-a-server-over-ssh).
+
+The phone **Inbox** button stays in the drawer for now.
+
 ### Switching modes
 
 Picking the mode you are already in returns to that mode's home. The **+ New** pill sits on the orb's line, and the composer strip and pages menu follow [the same behaviour as iPhone](/architecture/phone-shell-behaviour).
