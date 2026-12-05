@@ -15,6 +15,11 @@
 		8E3455E84B571F3271778DBB /* MessagesAccessRequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A83F8194DCA473AEFB6776C /* MessagesAccessRequestSheet.swift */; };
 		19C1A6993EAD9BAA1F268223 /* MessagesShortcutSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BB56D7082C97F76886FEE6 /* MessagesShortcutSetupView.swift */; };
 		CE0282174B8C704CE68FA68B /* NativeBridgeSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B62EEDC59853480603E6A1 /* NativeBridgeSendTests.swift */; };
+		136858325A20196872CF81A0 /* MessagesSendQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */; };
+		AA96EBF41D1BB01B753AE73E /* MessageContactHandles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */; };
+		3D95E3AFB66C28D2F2434708 /* MessagesIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */; };
+		1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */; };
+		B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */; };
 		E8C11FADA2EA21848C062E40 /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E36F714838E7596086486532 /* NativeCapabilityProvider.swift */; };
 		DBB7F46DF6CAE60FBF5B4DF7 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */; };
 		06EF3794C1CDFD888D6B55C0 /* MessageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58473368A1BBBD9231659688 /* MessageModels.swift */; };
@@ -1234,6 +1239,11 @@
 		2A83F8194DCA473AEFB6776C /* MessagesAccessRequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesAccessRequestSheet.swift; sourceTree = "<group>"; };
 		44BB56D7082C97F76886FEE6 /* MessagesShortcutSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesShortcutSetupView.swift; sourceTree = "<group>"; };
 		16B62EEDC59853480603E6A1 /* NativeBridgeSendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeSendTests.swift; sourceTree = "<group>"; };
+		73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesSendQueue.swift; sourceTree = "<group>"; };
+		2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageContactHandles.swift; sourceTree = "<group>"; };
+		6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesIntents.swift; sourceTree = "<group>"; };
+		4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Allternit Messages Import.shortcut"; sourceTree = "<group>"; };
+		38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Allternit Send Texts.shortcut"; sourceTree = "<group>"; };
 		E36F714838E7596086486532 /* NativeCapabilityProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityProvider.swift; sourceTree = "<group>"; };
 		687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityRegistry.swift; sourceTree = "<group>"; };
 		58473368A1BBBD9231659688 /* MessageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageModels.swift; sourceTree = "<group>"; };
@@ -2347,6 +2357,25 @@
 			path = NativeBridge;
 			sourceTree = "<group>";
 		};
+		29BE1D1C28ECECE88B57299C /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */,
+				2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */,
+				6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		23353DE7BF1AEE533F18629C /* Shortcuts */ = {
+			isa = PBXGroup;
+			children = (
+				4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */,
+				38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */,
+			);
+			path = Resources/Shortcuts;
+			sourceTree = "<group>";
+		};
 		DEDDA476503B1FBB78E3FC8C /* Native */ = {
 			isa = PBXGroup;
 			children = (
@@ -2366,6 +2395,7 @@
 				58CC697C422445463D320DF6 /* MessageStore.swift */,
 				976DB09C9B1C99A0E8B5A8F4 /* MessageImporter.swift */,
 				B7A3D0FE3239D5426C63507E /* SendExecutor.swift */,
+				29BE1D1C28ECECE88B57299C /* Intents */,
 				F9276E3ADA4DD282D448D56C /* MessagesProvider.swift */,
 			);
 			path = Messages;
@@ -3116,6 +3146,7 @@
 				C59451C9C5AF1F1876D6EAD7 /* App */,
 				D0BE045E6CB7A3BA3178A988 /* Config */,
 				7921E05DCB410BADD7E8972A /* Core */,
+				23353DE7BF1AEE533F18629C /* Shortcuts */,
 				A3B30FF88BC639ABFC21F4D1 /* docs */,
 				9532FC532890F989B64EA885 /* Features */,
 				523356C40613B4027055B46C /* login-arrival */,
@@ -4772,6 +4803,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1AFB0733C745E8E3E2B54306 /* Allternit.storekit in Resources */,
+				1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */,
+				B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */,
 				CF3DDCF1ECA6987106D2BA7C /* agent-frame-fixtures in Resources */,
 				FDD412BB473F64533100A53B /* fit-vectors.json in Resources */,
 				383BCF5BAB02198A6B43D69B /* picker-catalog.funded.json in Resources */,
@@ -5368,6 +5401,9 @@
 				FD70594CB4FBD80DA0ECC677 /* MessagesAgentView.swift in Sources */,
 				8E3455E84B571F3271778DBB /* MessagesAccessRequestSheet.swift in Sources */,
 				19C1A6993EAD9BAA1F268223 /* MessagesShortcutSetupView.swift in Sources */,
+				136858325A20196872CF81A0 /* MessagesSendQueue.swift in Sources */,
+				AA96EBF41D1BB01B753AE73E /* MessageContactHandles.swift in Sources */,
+				3D95E3AFB66C28D2F2434708 /* MessagesIntents.swift in Sources */,
 				66E388E1A9838B095B27A430 /* DeviceAccessSettingsView.swift in Sources */,
 				A5E478A5820FDBDA922AF091 /* DeviceAccessStore.swift in Sources */,
 				558B0BF10D531EBF53070B1C /* DevicePairingView.swift in Sources */,
