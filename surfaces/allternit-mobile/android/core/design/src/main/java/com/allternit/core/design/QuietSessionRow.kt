@@ -132,6 +132,25 @@ fun QuietSessionGlyph(icon: Int) {
 /** List · Grid · Deck as the card sees it (the card only changes size, never content). */
 enum class SessionCardLayout { List, Grid, Deck }
 
+/**
+ * The overview card sizes (iOS OverviewLayoutSwitch, DECISIONS "List·Grid·Deck"), shared by the Sessions overview
+ * and ACI home: List rows at least 60 dp; Grid two columns of 200 dp cards with 12 dp gaps inside 16 dp margins (a
+ * Big card spans both columns); Deck one card w = min(screen − 64, 320), h = w × 1.2.
+ */
+object OverviewCardSizes {
+    val ListRowMin = 60.dp
+    val GridCardHeight = 200.dp
+    val GridGap = 12.dp
+    val GridMargin = 16.dp
+    const val GRID_COLUMNS = 2
+
+    /** Deck card width in dp for a screen [screenWidthDp] wide (never under 200). */
+    fun deckWidth(screenWidthDp: Int): Int = minOf(screenWidthDp - 64, 320).coerceAtLeast(200)
+
+    /** Deck card height in dp for a card [deckWidth] wide. */
+    fun deckHeight(deckWidth: Int): Int = kotlin.math.round(deckWidth * 1.2f).toInt()
+}
+
 /** What a session card shows, whatever the session is (iOS SessionCardModel). */
 data class SessionCardModel(
     /** Runtime key for the logo ("claude", "codex", "gizzi"...); null = a plain chat. */
