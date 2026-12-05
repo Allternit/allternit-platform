@@ -1,0 +1,42 @@
+---
+title: 'Bot triggers API'
+description: 'One read-only list of everything that can wake a bot: schedules, webhook triggers and connector events.'
+---
+
+## Overview
+
+`GET /api/v1/bots/:bot_id/triggers` returns every trigger that wakes one bot, in a single list. It is read-only. Create, change and delete keep their own routes: [Automation](/api/automation) for schedules, [Webhook triggers](/api/webhook-triggers) and [Connector events](/api/connector-events).
+
+The caller must own the bot. Any other bot returns `403 {"error": "bot not found or access denied"}`.
+
+## Response
+
+```json
+{
+  "botId": "bot-1",
+  "total": 3,
+  "triggers": [
+    { "kind": "schedule", "id": "r1", "name": "Morning", "status": "active",
+      "lastFiredAt": null, "errorReason": null,
+      "cron": "0 9 * * *", "scheduleType": "cron", "timezone": null, "nextRunAt": "..." },
+    { "kind": "webhook", "id": "w1", "name": "Push", "status": "active",
+      "lastFiredAt": "...", "errorReason": null,
+      "webhookId": "w1", "source": "github", "event": "push", "url": "https://..." },
+    { "kind": "connector_event", "id": "s1", "name": "issue.opened", "status": "active",
+      "lastFiredAt": "...", "errorReason": null,
+      "connectorId": "c1", "event": "issue.opened" }
+  ]
+}
+```
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `kind` | `schedule`, `webhook` or `connector_event`. |
+| `status` | `active`, `paused` or `error`. A trigger is `error` when its newest run, delivery or subscription state failed. |
+| `lastFiredAt` | Time of the last run, delivery or event, or `null`. |
+| `errorReason` | Why it is in `error`, or `null`. |
+| `cron` | Schedule only. The cron expression when the schedule is a cron schedule. |
+| `webhookId`, `source`, `event`, `url` | Webhook only. `url` is the public address senders post to. |
+| `connectorId`, `event` | Connector event only. The connector and the event name it wakes the bot on. |
