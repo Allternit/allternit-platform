@@ -116,8 +116,6 @@ class AciRunModel(
 ) {
     var status by mutableStateOf(AciRunStatus.Idle)
         private set
-    var lastMessage by mutableStateOf<String?>(null)
-        private set
     var adapterId by mutableStateOf<String?>(null)
         private set
     var stepIndex by mutableStateOf<Int?>(null)

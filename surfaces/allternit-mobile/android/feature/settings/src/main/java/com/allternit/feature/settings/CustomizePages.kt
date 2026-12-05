@@ -422,7 +422,7 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
     webhook?.let { WebhooksPage(host, { webhook = null }, initial = it); return }
     if (newWebhook) { WebhooksPage(host, { newWebhook = false }, startCreating = true); return }
     when (more) {
-        "mcp" -> { McpPage(host) { more = null }; return }
+        "mcp" -> { McpPage(host, back = { more = null }); return }
         "mcpAdd" -> { AddMcpServer(host, onCancel = { more = null }, onSaved = { more = null }); return }
         "webhooks" -> { WebhooksPage(host, { more = null }); return }
         "sources" -> { SourcesPage { more = null }; return }

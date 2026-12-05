@@ -92,7 +92,7 @@ internal fun fireOptions(bots: List<Pick>): List<Pair<String?, String>> = listOf
 private enum class Stage { Apps, Events, Configure }
 
 @Composable
-private fun Spinner(c: com.allternit.core.design.AllternitColors) = CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.textSecondary)
+private fun Spinner(c: com.allternit.core.design.AllternitColorScheme) = CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.textSecondary)
 
 /**
  * "Watch an app event" (iOS McpWatchAppEventSheet; MCP Events M8 = A). Pick an app, then one of its events, then two choices

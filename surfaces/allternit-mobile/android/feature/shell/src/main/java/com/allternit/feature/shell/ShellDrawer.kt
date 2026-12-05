@@ -6,6 +6,7 @@ import com.allternit.core.design.MatrixLogo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
@@ -639,7 +640,7 @@ private fun AciEditRow(
         Box(
             Modifier.size(36.dp)
                 .pointerInput(id) {
-                    androidx.compose.foundation.gestures.detectDragGestures(
+                    detectDragGestures(
                         onDragStart = { dragging = true; dragOffset = 0f },
                         onDragEnd = { dragging = false; dragOffset = 0f },
                         onDragCancel = { dragging = false; dragOffset = 0f },

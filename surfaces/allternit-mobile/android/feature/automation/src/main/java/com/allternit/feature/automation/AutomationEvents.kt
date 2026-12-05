@@ -104,4 +104,4 @@ internal fun openEventRow(host: AutomationHost, x: EventTask) {
 }
 
 /** Warnings: #B45309 on light, #FBBF24 on dark. */
-private fun warnColor(c: AllternitColors) = if (c == AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309)
+private fun warnColor(c: com.allternit.core.design.AllternitColorScheme) = if (c == com.allternit.core.design.AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309)
