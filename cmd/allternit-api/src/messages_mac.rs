@@ -733,13 +733,16 @@ mod tests {
         let audits: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE approval_id = ?1 AND kind = 'send'", params![aid], |r| r.get(0)).unwrap();
         assert_eq!(audits, 1, "one audit row for the one send; the refused repeat sends nothing");
 
-        // Approving through the real path runs the (test-disabled) sender once, then refuses.
+        // Approving through the real path (the inbox's full review) runs the (test-disabled)
+        // sender once, then refuses.
         let (_, v) = call(&app, "POST", "/messages-mac/send", Some(json!({ "to": "ann@example.com", "text": "Hello" }))).await;
         let aid2 = v["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
-        let tx = crate::gateway_runner::transport(&st);
-        let r = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid2, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap();
-        assert_eq!(r["send"]["state"], "error", "tests never run osascript: {r}");
-        assert!(crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid2, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.is_err());
+        let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
+        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        assert_eq!(r["result"]["send"]["state"], "error", "tests never run osascript: {r}");
+        let (s, _) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        assert_ne!(s, StatusCode::OK);
         let consumed: i64 = st.db.connect().unwrap().query_row("SELECT consumed FROM gateway_approvals WHERE id = ?1", params![aid2], |r| r.get(0)).unwrap();
         assert_eq!(consumed, 1);
     }
@@ -785,6 +788,35 @@ mod tests {
         assert_eq!(state_of(&aid2), "expired");
         let sends: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE kind = 'send'", [], |r| r.get(0)).unwrap();
         assert_eq!(sends, 0);
+    }
+
+    /// C3b: a Mac hold is never approved from a notification (or any path but the inbox's full
+    /// review): 409 review_required, the row stays pending and nothing sends. Deny works there.
+    #[tokio::test]
+    async fn a_mac_hold_approve_from_a_notification_is_review_required() {
+        let st = state().await;
+        let who = Caller { thread_id: OWNER_THREAD.into(), bot_id: String::new(), generation: 1, session_id: String::new() };
+        let aid = hold(&st.db, "user-a", &who, "+15550102030", "On my way").unwrap()["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
+        let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        let items = crate::inbox_needs::collect(&st.db.connect().unwrap(), "user-a", 60).unwrap();
+        let it = items.iter().find(|i| i["id"] == json!(format!("approval:{aid}"))).expect("hold in the inbox");
+        assert_eq!(it["approveInline"], json!(false), "a text never offers inline approve");
+
+        let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
+        for surface in ["notification", "widget", "live_activity", "siri", "shortcut"] {
+            let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "surface": surface, "contentHash": it["contentHash"] }))).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{surface}: {v}");
+        }
+        let tx = crate::gateway_runner::transport(&st);
+        let e = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (409, "REVIEW_REQUIRED"));
+        assert_eq!(state_of(&aid), "pending");
+        let sends: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE kind = 'send'", [], |r| r.get(0)).unwrap();
+        assert_eq!(sends, 0);
+
+        let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "decision": "deny", "surface": "notification" }))).await;
+        assert_eq!(s, StatusCode::OK, "deny works from a notification: {v}");
+        assert_eq!(state_of(&aid), "denied");
     }
 
     #[tokio::test]

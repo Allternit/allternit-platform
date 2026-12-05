@@ -192,10 +192,19 @@ Approvals use the existing inbox route `POST /api/v1/inbox/approval:<id>/approve
 Approve (C3, built):
 
 1. `phone_messages::text_approval_gate` with the request's `surface` (§2.2) and `payloadHash`. A missing or non-review surface answers 409 `review_required`. A hold at or past `expires_at` answers 409 `expired` (the job and the hold are marked expired). A different hash answers 409 `changed`.
-2. The decision goes through `gateway_runner::respond_approval`, the same as every gateway approval, so the kernel records the approve receipt and stores the token. Nothing in the inbox writes the hold row.
+2. The decision goes through `gateway_runner::respond_reviewed_text`, the same kernel resolve and finish as every gateway approval, so the kernel records the approve receipt and stores the token. Nothing in the inbox writes the hold row.
 3. `phone_messages::finish_approved` moves the job `awaiting_approval → approved → queued`. If the deadline passed in between, it expires both and answers 409 `expired`.
 
 Deny works from any surface: `respond_approval` (deny), then `phone_messages::finish_denied` cancels the job.
+
+Every other approve path refuses a text (C3b). A text is a `gateway_approvals` row whose `action` is `phone_messages::ACTION` or `messages_mac::ACTION` (`gateway_runner::is_text_action`):
+
+- `gateway_runner::respond_approval` (the gateway route `POST /gateway/approvals/:id/respond`, `respond_approval_and_run`, channel card actions, the Platform twin) answers 409 `REVIEW_REQUIRED` on approve, before the kernel decides. Only the inbox calls `respond_reviewed_text`, after its own check.
+- The kernel route `POST /api/v1/kernel/approvals/resolve` answers 409 `review_required` on a person's approve of a request linked to a text (`authority::adapters::gateway::text_hold`), before the kernel decides, so the request stays open for the review. `gateway_runner::respond_from_kernel` refuses one too.
+- Deny works on every path.
+- `finish_respond` writes the decision only `WHERE state = 'pending'`. A row the expiry sweep (or another decide) closed after it was read stays as it is: 0 rows answers 409 `EXPIRED` when the row is `expired`, else 409 `ALREADY_RESOLVED`.
+
+A held Mac iMessage (`held_send`, `messages_mac.rs`) follows the same rule. It is listed with `approveInline: false`, so no notification offers an inline Send. The inbox approves one only when `surface` is a full review surface, `app` (the iOS or Android open item) or absent (the Desktop/web inbox before it sends `surface`). Each of these shows the full recipient and text. A `notification`, `widget`, `live_activity`, `siri`, `shortcut` or any other surface gets 409 `review_required`. Deny works from any surface.
 
 `approve_send` / `deny_send` remain the store-level path with no kernel (unit tests). Product code approves through the inbox.
 
@@ -279,6 +288,7 @@ Android has no iMessage. The same `phone.messages.*` tools, envelope, error code
 
 - C2: registry wiring (`connector_routes.rs`, `mcp_server_routes.rs`), events, cloud flag, `tools/list` test (13 with the flag on, 0 off), the MCP edge.
 - C3: built (guard effect `text`, task grants, inbox `review_required` / `expired` through `text_approval_gate`, Mac iMessage holds with a 30-min `expires_at`).
+- C3b: built (every non-inbox approve path refuses a text with 409 `review_required`; Mac iMessage holds approve only from a review surface; `finish_respond` pending guard).
 - B2: dispatch (`claim`) MUST spend the hold's kernel token (`authority::adapters::gateway::consume`) before the phone sends, as `messages_mac::send_approved` does. A call that never left the runtime puts the job back in the queue, and that MUST NOT lose the token: spend it only once the call leaves, or keep it until the phone answers. B2 also refuses `actions.run messages.send` with a pointer to `phone.messages.send` (D7).
 - C5: field shapes from the device matrix; mark frozen.
 - UNVERIFIED until Phase 0: every phone result field above, stable message ids, `found_outgoing` evidence, locked and background behaviour.

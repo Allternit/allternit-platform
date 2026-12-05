@@ -54,10 +54,15 @@
 //! name, and it is never approved inline. Approve runs `phone_messages::text_approval_gate`
 //! with the request's `surface` and `payloadHash` first: any surface outside the full review
 //! list answers 409 `review_required`, a hold past `expires_at` answers 409 `expired`, an
-//! edited text 409 `changed`. The decision itself goes through `respond_approval` (kernel
+//! edited text 409 `changed`. The decision itself goes through `respond_reviewed_text` (kernel
 //! receipt and token), then `phone_messages::finish_approved` queues the job. Deny works from
 //! any surface (`finish_denied`). A row in state `expired`, or still `pending` past its
 //! `expires_at`, is not listed; approving or denying it answers 409 `expired`.
+//!
+//! A held Mac iMessage (`held_send`, `messages_mac::ACTION`) is never approved inline either
+//! (`approveInline: false`): approve needs a full review surface, `app` or no surface, else 409
+//! `review_required`, then `respond_reviewed_text`. Every other approve path for a text
+//! (`gateway_runner::respond_approval`, the kernel resolve route) answers 409 `review_required`.
 //!
 //! Ready v2 (`GET /inbox?scope=ready&v=2`, [`ready_response_v2`]) carries every open item of
 //! [`READY_V2_KINDS`], each with `ready: true`, `readySeq` and `readyAnswer`
@@ -392,7 +397,8 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             let who = if bot_name.is_empty() { "Messages".to_string() } else { bot_name.clone() };
             let mut it = item(format!("approval:{id}"), "held_send", "imessage", &bot, &bot_name, thread, Some(to_name.clone().unwrap_or_else(|| to.to_string())), format!("{who} wants to send a message to {}: {}", to_name.as_deref().unwrap_or(to), snippet(text, 120)), &at, ("approve", "Send"), true);
             with_provenance(&mut it, &detail);
-            approvable(&mut it, content_hash("held_send", &[&id, "imessage", to, text]), Some(to), to_name.as_deref(), text, true);
+            // Never inline: a text is approved only on a screen that shows it in full (C3b).
+            approvable(&mut it, content_hash("held_send", &[&id, "imessage", to, text]), Some(to), to_name.as_deref(), text, false);
             if let Some(e) = detail["expiresAt"].as_str() {
                 it["expiresAt"] = json!(e);
             }
@@ -896,6 +902,28 @@ async fn approve(
             Err(r) => r,
         };
     }
+    // A held Mac iMessage: approved only from a screen that shows the exact recipient and text,
+    // then through the reviewed decide (any other approve path answers 409 review_required).
+    // Deny works from any surface and takes the shared path below.
+    if approve && it["kind"] == "held_send" {
+        let aid = id.trim_start_matches("approval:");
+        if crate::gateway_runner::is_text_hold(&state.db, aid).unwrap_or(false) {
+            if !mac_hold_review_surface(b.surface.as_deref()) {
+                return (StatusCode::CONFLICT, Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the full review to approve this text. You can deny it from here.", "id": id }))).into_response();
+            }
+            return match decide_reviewed_text(&state, &headers, &user, credential.is_some(), aid).await {
+                Ok(v) => {
+                    changed_from(&state, &it, "approve", b.surface.as_deref());
+                    let send = match v.get("send") {
+                        Some(sent) => sent.clone(),
+                        None => send_held(&state, &user.user_id, aid).await,
+                    };
+                    Json(json!({ "id": id, "result": { "state": "approved", "send": send, "approval": v } })).into_response()
+                }
+                Err(r) => r,
+            };
+        }
+    }
     // A phone hold is approved only where the owner sees the screen it is about:
     // never from a notification, a Live Activity, a widget or Siri. Deny is always allowed.
     if approve && it["subkind"] == "phone_action" && matches!(b.surface.as_deref(), Some("notification" | "live_activity" | "widget" | "control" | "intent" | "siri" | "shortcut")) {
@@ -1020,6 +1048,25 @@ async fn decide_gateway(
     .map_err(|e| e.into_response())
 }
 
+/// [`decide_gateway`] for an approve of a held text the caller already checked (the text gate,
+/// or a Mac hold's review surface): the only approve path `gateway_runner` accepts for a text.
+async fn decide_reviewed_text(state: &Arc<AppState>, headers: &axum::http::HeaderMap, user: &AuthUser, api_credential: bool, approval_id: &str) -> Result<Value, Response> {
+    let gate = crate::authority::adapters::gate(state, headers, user, api_credential).await;
+    let tx = crate::gateway_runner::transport(state);
+    crate::gateway_runner::respond_reviewed_text(&state.db, tx.as_ref(), &user.user_id, approval_id, ("user", &user.user_id), &gate).await.map_err(|e| e.into_response())
+}
+
+/// May this surface approve a held Mac iMessage? The full review surfaces
+/// (`phone_messages::FULL_REVIEW_SURFACES`), plus the app's open item (`"app"`) and a client
+/// that names no surface: both show the hold's full recipient and text. Never a notification,
+/// widget, Live Activity, Siri or shortcut.
+fn mac_hold_review_surface(surface: Option<&str>) -> bool {
+    match surface {
+        None | Some("app") => true,
+        Some(s) => crate::phone_messages::ApprovalSurface::parse(s).may_approve_text(),
+    }
+}
+
 /// 409 `expired` when this approval row is `expired`, or still `pending` past its
 /// `expires_at` (the sweep runs now and closes it). `None` = not expired.
 fn expired_hold(state: &AppState, owner: &str, approval_id: &str) -> Option<Response> {
@@ -1083,7 +1130,7 @@ async fn approve_text(
         }
         return Err(text_err(&e, approval_id));
     }
-    let approval = decide_gateway(state, headers, user, api_credential, approval_id, true).await?;
+    let approval = decide_reviewed_text(state, headers, user, api_credential, approval_id).await?;
     match pm::finish_approved(&state.db, &user.user_id, approval_id, surface, Utc::now()) {
         Ok(job) => Ok(json!({ "state": "approved", "job": job.to_json(), "approval": approval })),
         Err(e) => {
