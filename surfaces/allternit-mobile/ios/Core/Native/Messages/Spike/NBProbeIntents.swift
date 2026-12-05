@@ -1,8 +1,7 @@
-#if DEBUG
 import AppIntents
 import Foundation
 
-/// Debug-only probes for Native Bridge P0 (T1-T10). Not in AllternitShortcuts
+/// Probes for Native Bridge P0 (T1-T10). They run only in Debug and TestFlight builds. Not in AllternitShortcuts
 /// (slots full); they still show in Shortcuts under the Allternit app.
 
 struct NBProbeImportIntent: AppIntent {
@@ -16,6 +15,7 @@ struct NBProbeImportIntent: AppIntent {
     init() {}
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard NBProbeStore.isAvailable else { return .result(value: NBProbeStore.unavailableMessage) }
         var parts: [String] = []
         if let text {
             let t = NBProbeStore.write(kind: "text", header: ["received": ISO8601DateFormatter().string(from: Date())],
@@ -41,6 +41,7 @@ struct NBProbeGetPendingActionsIntent: AppIntent {
     init() {}
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard NBProbeStore.isAvailable else { return .result(value: NBProbeStore.unavailableMessage) }
         guard let recipient = NBProbeStore.testRecipient else { return .result(value: "[]") }
         let item: [String: String] = [
             "id": "nb-probe-1", "recipient": recipient,
@@ -62,10 +63,10 @@ struct NBProbeCompleteActionIntent: AppIntent {
     init() {}
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard NBProbeStore.isAvailable else { return .result(value: NBProbeStore.unavailableMessage) }
         let r = NBProbeStore.write(kind: "outcome", header: [
             "action_id": actionId, "outcome": outcome,
             "received": ISO8601DateFormatter().string(from: Date())], body: Data("\(actionId)=\(outcome)".utf8))
         return .result(value: r.summary)
     }
 }
-#endif

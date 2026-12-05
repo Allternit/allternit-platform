@@ -64,9 +64,9 @@ struct SettingsView: View {
     #if DEBUG
     @State private var isPlatformPresented = false
     @State private var isBrainSpikePresented = false
-    @State private var isNBProbePresented = false
     @State private var isMeetingsPresented = false
     #endif
+    @State private var isNBProbePresented = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -122,9 +122,9 @@ struct SettingsView: View {
             #if DEBUG
             .navigationDestination(isPresented: $isPlatformPresented) { PlatformSettingsView() }
             .navigationDestination(isPresented: $isBrainSpikePresented) { BrainSpikeView() }
-            .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .navigationDestination(isPresented: $isMeetingsPresented) { MeetingsSettingsView() }
             #endif
+            .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .sheet(isPresented: $isCustomizePresented) { CustomizeSheet() }
             .sheet(isPresented: $isConnectorsPresented) { ConnectorsListView() }
             .task {
@@ -841,6 +841,11 @@ struct SettingsView: View {
                 ) { PhoneRowChevron() }
             }
             .buttonStyle(SettingsRowPress())
+            if NBProbeStore.isAvailable {
+                // Native Bridge P0 probe: Debug + TestFlight only (never App Store installs).
+                PhoneCardDivider()
+                actionRow("Messages probe (TestFlight)", systemImage: "tray.and.arrow.down") { isNBProbePresented = true }
+            }
             if filesDrive.isEnabled {
                 // Files drive dashboard: devices + wake setting, shares, audit.
                 PhoneCardDivider()
@@ -855,8 +860,6 @@ struct SettingsView: View {
             #if DEBUG
             PhoneCardDivider()
             actionRow("Brain Spike (debug)", systemImage: "arrow.triangle.branch") { isBrainSpikePresented = true }
-            PhoneCardDivider()
-            actionRow("Native Bridge Probe (debug)", systemImage: "tray.and.arrow.down") { isNBProbePresented = true }
             #else
             EmptyView()
             #endif

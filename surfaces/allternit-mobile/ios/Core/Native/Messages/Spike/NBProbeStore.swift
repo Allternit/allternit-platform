@@ -1,9 +1,20 @@
-#if DEBUG
 import Foundation
 
 /// Debug-only storage for the Native Bridge P0 probe (plan §4, T1-T10).
-/// Everything lands in Application Support/NativeBridgeProbe/. Compiled out of Release.
+/// Everything lands in Application Support/NativeBridgeProbe/.
+/// Works only in Debug builds and TestFlight installs; an App Store install
+/// gets no screen and the intents refuse (Eoj 2026-12-04: run P0 via TestFlight).
 enum NBProbeStore {
+    static var isAvailable: Bool {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }
+
+    static let unavailableMessage = "The Native Bridge probe only runs in TestFlight builds."
+
     struct Capture: Identifiable {
         let id: String
         let name: String
@@ -80,4 +91,3 @@ enum NBProbeStore {
         urls.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 }
-#endif

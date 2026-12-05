@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Debug screen: lists what the NB probe intents captured on this device.
@@ -54,4 +53,3 @@ struct NBProbeView: View {
         .onAppear { captures = NBProbeStore.captures() }
     }
 }
-#endif
