@@ -247,14 +247,15 @@ enum PhonePage: String, CaseIterable {
         }
     }
 
+    /// The pages of a picked mode. The Bots rail is not a mode (Shell IA 12-04)
+    /// and has no pages: its menu is the actions only (Projects and Group chats
+    /// are actions there; R75 Q4 D).
     static func pages(for mode: ShellMode) -> [PhonePage] {
         switch mode {
         case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
-        // Bots mode has no shared pages: its menu is the actions only (Projects and
-        // Group chats are actions there; R75 Q4 D), so Projects is not listed twice.
-        case .bots: return []
         case .code: return [.codeHome, .projects, .artifacts, .automation]
         case .aci: return [.computers, .extensions, .teach]
+        case .bots: return [] // the Bots rail's scope, not a mode
         }
     }
 }
@@ -565,7 +566,7 @@ struct PhoneMenuButton: View {
         }
         .buttonStyle(PhoneMenuPressStyle())
         .accessibilityLabel("Open menu")
-        .accessibilityValue("\(modeStore.shellMode.label) mode")
+        .accessibilityValue(modeStore.botsRail ? "Bots" : "\(modeStore.shellMode.label) mode")
         .accessibilityIdentifier("phoneMenuButton")
     }
 
