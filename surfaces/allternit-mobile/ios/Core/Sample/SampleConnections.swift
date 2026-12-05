@@ -117,7 +117,8 @@ final class SampleConnections: @unchecked Sendable {
 
     // MARK: Catalog (GET /api/v1/connections/catalog, version 2)
 
-    private static let catalogEntries: [[String: Any]] = {
+    // Built once and never mutated; [String: Any] is not Sendable, so Swift 6 needs the opt-out.
+    nonisolated(unsafe) private static let catalogEntries: [[String: Any]] = {
         func e(_ id: String, _ name: String, _ group: String, _ cat: String, _ blurb: String, pop: Int, trending: Bool = false,
                new: Bool = false, interactive: Bool = false, author: String? = nil) -> [String: Any] {
             var row: [String: Any] = ["id": id, "name": name, "group": group, "category": cat, "categories": [cat], "blurb": blurb,
