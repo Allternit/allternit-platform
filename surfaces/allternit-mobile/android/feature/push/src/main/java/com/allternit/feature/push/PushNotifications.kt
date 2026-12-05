@@ -173,6 +173,8 @@ object PushNotifications {
             val pending = PendingIntent.getActivity(context, (tag + ACTION_APPROVE).hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             return Notification.Action.Builder(Icon.createWithResource(context, com.allternit.core.design.R.drawable.ph_bell), "Approve", pending).build()
         }
+        // A held text is never approved from a notification (contract 2.2): Review opens the full sheet, Deny works anywhere.
+        if (isTextHold(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Don't Send", authRequired = false))
         return when (category) {
             // Deny and Stop are safe to run from the lock screen (no auth); Continue follows the phone's lock rule.
             ACI_APPROVAL -> listOfNotNull(confirmApprove(), background(ACTION_DENY, "Deny", authRequired = false), foreground(ACTION_OPEN, "Open"))
@@ -189,9 +191,12 @@ object PushNotifications {
         }
     }
 
+    /** A push for a held text (`subkind` or `kind` text_send): no Approve button, and the receiver refuses an Approve for it. */
+    fun isTextHold(data: Map<String, String>): Boolean = data["subkind"] == "text_send" || data["kind"] == "text_send"
+
     /** The data keys a button needs (iOS reads them from `userInfo["data"]`). */
     val PASSED_KEYS = setOf("inboxId", "contentHash", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",
-        "run_id", "computer_id", "approval_id", "approval_kind", "kind", "requestId")
+        "run_id", "computer_id", "approval_id", "approval_kind", "kind", "subkind", "requestId")
 
     internal fun openIntent(context: Context, key: String, data: Map<String, String>): PendingIntent? {
         val intent = AllternitPush.tapIntent(context, data) ?: return null
