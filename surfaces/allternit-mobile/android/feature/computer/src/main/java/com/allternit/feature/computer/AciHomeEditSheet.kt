@@ -105,23 +105,19 @@ internal fun AciHomeEditSheet(onDismiss: () -> Unit) {
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
                 SectionHead("Layout")
+                // One cycling icon button (the native ViewSwitchButton): shows the current layout, a tap goes
+                // List -> Grid -> Deck -> List (Eoj 12-05: never a 3-part switcher).
+                val next = AciHomeLayout.entries[(views.layout.ordinal + 1) % AciHomeLayout.entries.size]
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(2.dp).selectableGroup(),
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClickLabel = "Switch to ${next.label}") { AciViewsStore.update(context) { it.withLayout(next) } }
+                        .semantics { contentDescription = "Layout: ${views.layout.label}. Switch to ${next.label}" }
+                        .testTag("aciEditLayoutCycle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    AciHomeLayout.entries.forEach { l ->
-                        val on = views.layout == l
-                        Row(
-                            Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (on) c.bgPrimary else c.fillNeutral)
-                                .selectable(selected = on, role = Role.RadioButton) { AciViewsStore.update(context) { it.withLayout(l) } }
-                                .testTag("aciEditLayout_${l.raw}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        ) {
-                            Icon(painterResource(l.icon), null, tint = if (on) c.textPrimary else c.textSecondary, modifier = Modifier.size(14.dp))
-                            Text(l.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
+                    Icon(painterResource(views.layout.icon), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                    Text(views.layout.label, color = c.textPrimary, fontSize = 15.sp)
                 }
 
                 SectionHead("Widgets")
