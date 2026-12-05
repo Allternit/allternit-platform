@@ -17,8 +17,13 @@
 //! later request; notifications get `202 Accepted`; `DELETE` ends the
 //! session; a `404` on a session request means the session expired.
 //!
-//! Not implemented: `subscriptions/listen` streams, the legacy standalone
-//! `GET` stream, and resumability (`Last-Event-ID`).
+//! **Long-lived requests** (`events/stream`, `subscriptions/listen`): a POST
+//! whose SSE response is the stream ([`McpTransport::open_stream`]); closing
+//! the response cancels it. Request-scoped notifications on any response
+//! stream (progress, …) go to [`McpTransport::subscribe_notifications`].
+//!
+//! Not implemented: the legacy standalone `GET` stream and resumability
+//! (`Last-Event-ID`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,6 +39,7 @@ use tokio::sync::RwLock;
 use tracing::{debug, trace, warn};
 
 use crate::error::{McpError, Result, TransportError};
+use crate::events_stream::{self, RawStream, RawStreamItem};
 use crate::protocol::{JsonRpcMessage, JsonRpcRequest, JsonRpcResponse};
 use mcp_protocol::client as dual;
 use crate::server_requests::{self, DeclineAll, ServerRequestHandler};
@@ -99,6 +105,8 @@ pub struct StreamableHttpTransport {
     closed: AtomicBool,
     /// Answers server-to-client requests on response streams (legacy era)
     server_requests: std::sync::RwLock<Arc<dyn ServerRequestHandler>>,
+    /// Request-scoped notifications seen on response streams (progress, …)
+    notification_tx: tokio::sync::broadcast::Sender<Value>,
 }
 
 impl std::fmt::Debug for StreamableHttpTransport {
@@ -137,6 +145,7 @@ impl StreamableHttpTransport {
             request_counter: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             server_requests: std::sync::RwLock::new(Arc::new(DeclineAll) as Arc<dyn ServerRequestHandler>),
+            notification_tx: tokio::sync::broadcast::channel(events_stream::NOTIFICATION_BUFFER).0,
         }))
     }
 
@@ -209,6 +218,12 @@ impl StreamableHttpTransport {
     }
 
     async fn post(&self, body: &JsonRpcRequest) -> Result<reqwest::Response> {
+        self.post_with(body, None).await
+    }
+
+    /// [`Self::post`] with a per-request timeout in place of the client's
+    /// (long-lived streams).
+    async fn post_with(&self, body: &JsonRpcRequest, timeout: Option<Duration>) -> Result<reqwest::Response> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::ConnectionClosed);
         }
@@ -220,11 +235,11 @@ impl StreamableHttpTransport {
             }
         };
         let headers = self.build_headers(modern.as_deref()).await?;
-        let response = self
-            .client
-            .post(&self.url)
-            .headers(headers)
-            .json(body)
+        let mut builder = self.client.post(&self.url).headers(headers).json(body);
+        if let Some(timeout) = timeout {
+            builder = builder.timeout(timeout);
+        }
+        let response = builder
             .send()
             .await
             .map_err(|e| {
@@ -368,6 +383,73 @@ impl McpTransport for StreamableHttpTransport {
         Ok(())
     }
 
+    async fn open_stream(&self, method: &str, params: Option<Value>) -> Result<RawStream> {
+        let id = self.next_id();
+        let body = JsonRpcRequest::new(id, method, params);
+        debug!(method, id, "streamable-http stream");
+        // A refusal (JSON-RPC error with HTTP 4xx) is returned as the error.
+        let response = self.post_with(&body, Some(events_stream::STREAM_HTTP_TIMEOUT)).await?;
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let reader = tokio::spawn(async move {
+            if !content_type.starts_with("text/event-stream") {
+                // A plain JSON answer: the request ended at once.
+                let item = match response.bytes().await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                    Some(value) if value.get("id").and_then(Value::as_u64) == Some(id) => RawStreamItem::from_response(&value),
+                    _ => RawStreamItem::Closed("stream request answered without a stream".into()),
+                };
+                let _ = tx.send(item);
+                return;
+            }
+            let mut parser = SseParser::default();
+            let mut pending: Vec<u8> = Vec::new();
+            let mut stream = response.bytes_stream();
+            loop {
+                match stream.next().await {
+                    Some(Ok(bytes)) => {
+                        pending.extend_from_slice(&bytes);
+                        let complete = pending.iter().rposition(|b| *b == b'\n' || *b == b'\r').map_or(0, |i| i + 1);
+                        if complete == 0 {
+                            continue;
+                        }
+                        let text = String::from_utf8_lossy(&pending[..complete]).into_owned();
+                        pending.drain(..complete);
+                        for event in parser.push(&text) {
+                            if deliver_stream_event(&tx, &event, id) {
+                                return;
+                            }
+                        }
+                    }
+                    Some(Err(e)) => {
+                        let _ = tx.send(RawStreamItem::Closed(e.without_url().to_string()));
+                        return;
+                    }
+                    None => {
+                        if let Some(event) = parser.finish() {
+                            if deliver_stream_event(&tx, &event, id) {
+                                return;
+                            }
+                        }
+                        let _ = tx.send(RawStreamItem::Closed("stream ended".into()));
+                        return;
+                    }
+                }
+            }
+        });
+        // Aborting the reader drops the response: the connection closes,
+        // which is the cancel on Streamable HTTP (SEP-3415).
+        Ok(RawStream::new(id, rx, move || reader.abort()))
+    }
+
+    fn subscribe_notifications(&self) -> Option<tokio::sync::broadcast::Receiver<Value>> {
+        Some(self.notification_tx.subscribe())
+    }
+
     async fn is_healthy(&self) -> bool {
         !self.closed.load(Ordering::SeqCst)
     }
@@ -468,6 +550,12 @@ async fn read_sse_response(response: reqwest::Response, id: u64, transport: &Str
                 transport.answer(&request).await;
                 continue;
             }
+            // Request-scoped notifications (progress, …) were skipped
+            // before; subscribers get them now.
+            if let Some(note) = event_notification(&event) {
+                let _ = transport.notification_tx.send(note);
+                continue;
+            }
             if let Some(found) = event_response(&event, id) {
                 return Ok(found);
             }
@@ -481,6 +569,38 @@ async fn read_sse_response(response: reqwest::Response, id: u64, transport: &Str
     Err(McpError::Protocol(format!(
         "event stream ended without a response for request {id}"
     )))
+}
+
+/// A notification (a `method`, no `id`) carried by an event.
+fn event_notification(event: &SseEvent) -> Option<Value> {
+    if event.data.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(&event.data)
+        .ok()
+        .filter(|v| v.get("method").is_some() && v.get("id").is_none())
+}
+
+/// Forward one event of a long-lived stream. Returns `true` once the
+/// stream's own response arrived (the stream is over).
+fn deliver_stream_event(tx: &tokio::sync::mpsc::UnboundedSender<RawStreamItem>, event: &SseEvent, id: u64) -> bool {
+    if event.data.is_empty() {
+        return false;
+    }
+    let Ok(message) = serde_json::from_str::<Value>(&event.data) else { return false };
+    match (message.get("method").is_some(), message.get("id")) {
+        (true, None) => {
+            if let Some(item) = RawStreamItem::from_notification(&message) {
+                let _ = tx.send(item);
+            }
+            false
+        }
+        (false, Some(rid)) if crate::protocol::subscription_key(rid) == Some(id.to_string()) => {
+            let _ = tx.send(RawStreamItem::from_response(&message));
+            true
+        }
+        _ => false,
+    }
 }
 
 fn event_server_request(event: &SseEvent) -> Option<Value> {

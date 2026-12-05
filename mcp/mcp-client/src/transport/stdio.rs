@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tracing::{debug, error, info, trace, warn};
 
 use crate::error::{McpError, Result, TransportError};
+use crate::events_stream::{self, RawStream, StreamRouter};
 use crate::protocol::{JsonRpcMessage, JsonRpcRequest, JsonRpcResponse};
 use crate::server_requests::{self, DeclineAll, ServerRequestHandler};
 use crate::transport::{McpTransport, TransportType};
@@ -37,6 +38,10 @@ pub struct StdioTransport {
     response_tx: mpsc::UnboundedSender<(u64, Result<Value>)>,
     /// Every message the server sends, for raw `receive()` subscribers
     raw_message_tx: broadcast::Sender<std::result::Result<JsonRpcMessage, String>>,
+    /// Notifications that belong to no stream (resources, lists, progress)
+    notification_tx: broadcast::Sender<Value>,
+    /// Open `events/stream` requests, by subscription id; they all share stdout
+    streams: Arc<StreamRouter>,
     /// Pending requests awaiting responses
     pending_requests: Arc<StdMutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     /// Whether the transport is closed
@@ -134,8 +139,12 @@ impl StdioTransport {
 
         let (raw_message_tx, _) = broadcast::channel::<std::result::Result<JsonRpcMessage, String>>(100);
 
+        let (notification_tx, _) = broadcast::channel::<Value>(events_stream::NOTIFICATION_BUFFER);
+
         let transport = Arc::new(Self {
             raw_message_tx,
+            notification_tx,
+            streams: Arc::new(StreamRouter::default()),
             process: Arc::new(RwLock::new(child)),
             stdin_writer: Arc::new(tokio::sync::Mutex::new(BufWriter::new(stdin))),
             request_counter: AtomicU64::new(1),
@@ -206,8 +215,9 @@ impl StdioTransport {
                     }
                 });
             }
-            // Answers to `request()` go to their waiter.
-            if value.get("method").is_none() {
+            // Answers to `request()` go to their waiter; the answer to an
+            // `events/stream` request ends that stream instead.
+            if value.get("method").is_none() && !self.streams.route_response(&value) {
                 if let Ok(response) = serde_json::from_value::<JsonRpcResponse>(value.clone()) {
                     let result = if let Some(error) = response.error {
                         Err(McpError::JsonRpc {
@@ -220,6 +230,11 @@ impl StdioTransport {
                     };
                     let _ = self.response_tx.send((response.id, result));
                 }
+            }
+            // A notification tagged with a stream's subscription id goes to
+            // that stream only; any other notification to subscribers.
+            if value.get("method").is_some() && value.get("id").is_none() && !self.streams.route_notification(&value) {
+                let _ = self.notification_tx.send(value.clone());
             }
             // Every message also goes to raw `receive()` subscribers (none
             // is the normal case; a send error just means no listener).
@@ -235,6 +250,7 @@ impl StdioTransport {
 
         debug!("Stdout reader closed");
         self.closed.store(true, Ordering::SeqCst);
+        self.streams.close_all("server closed stdout");
         Ok(())
     }
 
@@ -366,6 +382,38 @@ impl McpTransport for StdioTransport {
         self.receive_message().await
     }
 
+    async fn open_stream(&self, method: &str, params: Option<Value>) -> Result<RawStream> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(McpError::ConnectionClosed);
+        }
+        let id = self.request_counter.fetch_add(1, Ordering::SeqCst);
+        // Route before writing, so an early `active` is not lost.
+        let rx = self.streams.register(id);
+        let request = JsonRpcRequest::new(id, method, params);
+        if let Err(e) = self.send_message(JsonRpcMessage::Request(request)).await {
+            self.streams.remove(id);
+            return Err(e);
+        }
+        let streams = self.streams.clone();
+        let writer = self.stdin_writer.clone();
+        Ok(RawStream::new(id, rx, move || {
+            streams.remove(id);
+            // stdio has no connection to close: cancel by id (SEP-3415).
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+            let Ok(json) = serde_json::to_string(&events_stream::cancel_message(id)) else { return };
+            runtime.spawn(async move {
+                let mut writer = writer.lock().await;
+                let _ = writer.write_all(json.as_bytes()).await;
+                let _ = writer.write_all(b"\n").await;
+                let _ = writer.flush().await;
+            });
+        }))
+    }
+
+    fn subscribe_notifications(&self) -> Option<broadcast::Receiver<Value>> {
+        Some(self.notification_tx.subscribe())
+    }
+
     async fn request(&self, method: &str, params: Option<Value>) -> crate::error::Result<Value> {
         let id = self.request_counter.fetch_add(1, Ordering::SeqCst);
         let request = JsonRpcRequest::new(id, method, params);
@@ -387,6 +435,7 @@ impl McpTransport for StdioTransport {
         }
 
         info!("Closing stdio transport");
+        self.streams.close_all("transport closed");
 
         // Send a shutdown notification if possible
         let _ = self.notify("notifications/initialized", None).await;
@@ -442,5 +491,77 @@ mod tests {
 
         assert_eq!(config.command, "echo");
         assert_eq!(config.args, vec!["test"]);
+    }
+
+    /// A stdio server holding two `events/stream` requests: it interleaves
+    /// their events on one stdout (one tagged with the id as a string), adds a
+    /// plain `resources/updated`, then reports the `notifications/cancelled`
+    /// it reads back as `test/cancelled`.
+    const TWO_STREAM_SERVER: &str = r#"
+read -r a; read -r b
+ia=$(printf '%s\n' "$a" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+ib=$(printf '%s\n' "$b" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+ev() { printf '{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"%s","_meta":{"io.modelcontextprotocol/subscriptionId":%s}}}\n' "$1" "$2"; }
+ev b1 "$ib"; ev a1 "$ia"; ev a2 "\"$ia\""
+printf '{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"file:///x"}}\n'
+ev b2 "$ib"
+read -r c
+rid=$(printf '%s\n' "$c" | sed -n 's/.*"requestId":\([0-9][0-9]*\).*/\1/p')
+printf '{"jsonrpc":"2.0","method":"test/cancelled","params":{"requestId":%s}}\n' "$rid"
+sleep 5
+"#;
+
+    async fn event_id(stream: &mut RawStream) -> String {
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+            .await
+            .expect("stream item in time")
+            .expect("stream open");
+        match item {
+            crate::events_stream::RawStreamItem::Notification { method, params } => {
+                assert_eq!(method, "notifications/events/event");
+                params["eventId"].as_str().expect("eventId").to_string()
+            }
+            other => panic!("unexpected stream item {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn two_event_streams_on_one_stdio_are_kept_apart() {
+        let config = StdioConfig {
+            command: "sh".to_string(),
+            args: vec!["-c".to_string(), TWO_STREAM_SERVER.to_string()],
+            env: HashMap::new(),
+            cwd: None,
+            timeout_secs: 5,
+        };
+        let transport = StdioTransport::spawn(config).await.expect("spawn sh");
+        let mut notes = crate::events_stream::ServerNotifications::new(
+            transport.subscribe_notifications().expect("stdio has notifications"),
+        );
+        let mut a = transport.open_stream("events/stream", Some(serde_json::json!({ "name": "a.evt", "cursor": null }))).await.unwrap();
+        let mut b = transport.open_stream("events/stream", Some(serde_json::json!({ "name": "b.evt", "cursor": null }))).await.unwrap();
+        assert_ne!(a.id(), b.id());
+
+        assert_eq!(event_id(&mut a).await, "a1");
+        assert_eq!(event_id(&mut a).await, "a2", "a string subscription id routes like the number");
+        assert_eq!(event_id(&mut b).await, "b1");
+        assert_eq!(event_id(&mut b).await, "b2");
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), b.next()).await.is_err(), "no stray items on b");
+
+        // Stream messages never leak into the general notifications.
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), notes.recv()).await.unwrap();
+        assert_eq!(first, Some(crate::protocol::ServerNotification::ResourceUpdated { uri: "file:///x".into() }));
+
+        // Dropping a stream cancels it by id on stdin.
+        let a_id = a.id();
+        drop(a);
+        let cancelled = tokio::time::timeout(std::time::Duration::from_secs(5), notes.recv()).await.unwrap();
+        match cancelled {
+            Some(crate::protocol::ServerNotification::Other { method, params }) => {
+                assert_eq!(method, "test/cancelled");
+                assert_eq!(params["requestId"], a_id);
+            }
+            other => panic!("expected the cancel echo, got {other:?}"),
+        }
     }
 }

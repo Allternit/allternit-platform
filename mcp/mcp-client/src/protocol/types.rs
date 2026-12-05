@@ -430,3 +430,75 @@ mod events_capability_tests {
         assert!(!caps(json!({ "events": false })).supports_events());
     }
 }
+
+/// `params._meta` key that tags every message of a long-lived stream
+/// (`events/stream`, `subscriptions/listen`) with the JSON-RPC id of the
+/// request that opened it (SEP-3415 "Push-Based Delivery"). Clients route
+/// stream notifications by it, so several streams can share one stdout.
+pub const META_SUBSCRIPTION_ID: &str = "io.modelcontextprotocol/subscriptionId";
+
+/// The routing key of a subscription id: ids may arrive as a number or a
+/// string (`1` and `"1"` name the same stream).
+pub fn subscription_key(id: &Value) -> Option<String> {
+    match id {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// The stream a notification belongs to (`params._meta` subscription id),
+/// as a routing key.
+pub fn notification_subscription_key(message: &Value) -> Option<String> {
+    subscription_key(message.get("params")?.get("_meta")?.get(META_SUBSCRIPTION_ID)?)
+}
+
+/// A server-to-client notification that is not part of a stream: the
+/// core protocol's resource, list and progress notifications.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerNotification {
+    /// `notifications/resources/updated` for a URI passed to
+    /// `resources/subscribe`.
+    ResourceUpdated { uri: String },
+    /// `notifications/resources/list_changed`
+    ResourceListChanged,
+    /// `notifications/tools/list_changed`
+    ToolListChanged,
+    /// `notifications/prompts/list_changed`
+    PromptListChanged,
+    /// `notifications/progress` for a request sent with `_meta.progressToken`.
+    Progress { token: Value, progress: f64, total: Option<f64>, message: Option<String> },
+    /// Any other notification, untouched.
+    Other { method: String, params: Value },
+}
+
+impl ServerNotification {
+    /// Parse a JSON-RPC message; `None` unless it is a notification (a
+    /// `method` and no `id`).
+    pub fn from_message(message: &Value) -> Option<Self> {
+        if message.get("id").is_some() {
+            return None;
+        }
+        let method = message.get("method")?.as_str()?;
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        Some(match method {
+            "notifications/resources/updated" => match params.get("uri").and_then(Value::as_str) {
+                Some(uri) => ServerNotification::ResourceUpdated { uri: uri.to_string() },
+                None => ServerNotification::Other { method: method.to_string(), params },
+            },
+            "notifications/resources/list_changed" => ServerNotification::ResourceListChanged,
+            "notifications/tools/list_changed" => ServerNotification::ToolListChanged,
+            "notifications/prompts/list_changed" => ServerNotification::PromptListChanged,
+            "notifications/progress" => match (params.get("progressToken"), params.get("progress").and_then(Value::as_f64)) {
+                (Some(token), Some(progress)) => ServerNotification::Progress {
+                    token: token.clone(),
+                    progress,
+                    total: params.get("total").and_then(Value::as_f64),
+                    message: params.get("message").and_then(Value::as_str).map(String::from),
+                },
+                _ => ServerNotification::Other { method: method.to_string(), params },
+            },
+            _ => ServerNotification::Other { method: method.to_string(), params },
+        })
+    }
+}

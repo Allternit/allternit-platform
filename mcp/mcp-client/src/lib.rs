@@ -58,6 +58,7 @@
 pub mod bridge;
 pub mod error;
 pub mod events_poll;
+pub mod events_stream;
 pub mod health;
 pub mod oauth;
 pub mod protocol;
@@ -73,7 +74,7 @@ mod tasks_tests;
 pub use error::{McpError, OAuthError, Result, TransportError};
 pub use protocol::{
     ClientCapabilities, InitializeParams, InitializeResult, ListResourcesResult, ListToolsResult,
-    Resource, ResourceContent, ServerCapabilities, Tool, ToolResult,
+    Resource, ResourceContent, ServerCapabilities, ServerNotification, Tool, ToolResult,
 };
 pub use transport::sse::{ReconnectConfig, SseConfig};
 pub use transport::stdio::StdioConfig;
@@ -88,6 +89,9 @@ pub use mcp_protocol::tasks::{
     InputResponse, InputResponses, Task, TaskStatus, TASKS_EXTENSION_ID,
 };
 pub use events_poll::PollBatch;
+pub use events_stream::{
+    EventStream, EventStreamConfig, EventStreamItem, RawStream, RawStreamItem, ServerNotifications,
+};
 pub use skills::SkillInfo;
 pub use server_requests::{DeclineAll, ElicitContext, HandlerError, ServerRequestHandler};
 
