@@ -94,7 +94,7 @@ import com.allternit.core.design.R as DesignR
  * (pixel wordmark, Needs you, and the solid mode orb that opens left over the wordmark), the A://BOTS row,
  * Pinned, Recents (last 10, filter) and "See all in Sessions" / "See all in Code sessions", then More
  * (opens ACI) mounted at the bottom with no divider and a soft fade, and the footer: account (Settings),
- * Search, Phones and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
+ * Search and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
  * the wordmark pages menu, not as drawer rows. Your sections (A3, RailSections.kt) sit between Pinned and
  * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting). ACI views added in customize's
  * "Add to rail" (A7, web W3b) are plain rows under Pinned and above the sections (`allternit:rail:views`).
@@ -126,9 +126,6 @@ internal fun ShellDrawer(
     onOpenRailView: (String) -> Unit = onOpenView,
     /** The ACI rail (A5): the view on screen (lit), null on ACI home. Its rows open views through [onOpenView]. */
     aciActiveView: String? = null,
-    onPhones: () -> Unit = {},
-    onInbox: () -> Unit = {},
-    inboxCount: Int = 0,
     newOptions: List<NewOption> = emptyList(),
     /**
      * Bots mode's rail (RAIL-SPEC-R75-77): the shell fills it from feature:bots (`botsDrawerRail`), since feature:bots
@@ -249,7 +246,7 @@ internal fun ShellDrawer(
             DrawerHeader(
                 mode = mode, botsWaiting = botsWaiting, onPickMode = onPickMode, onHome = onHome,
                 onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null,
-                onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullArmed = armed,
+                onSearch = onSearch, pullArmed = armed,
             )
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -414,7 +411,6 @@ internal fun ShellDrawer(
                 account = account,
                 onSettings = onSettings,
                 onSearch = onSearch,
-                onPhones = onPhones,
                 onNew = onNew,
                 newOptions = newOptions,
                 onNewSection = if (hasSections) ({ customizing = false; newSection() }) else null,
@@ -731,7 +727,11 @@ private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-            Text("More", color = c.textPrimary, fontSize = 16.sp)
+            // D1 (Eoj 12-05): "ACI" with the long name in small type under it (web row, ai #1663).
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Text("ACI", color = c.textPrimary, fontSize = 16.sp)
+                Text("Allternit Computer Interface", color = c.textSecondary, fontSize = 12.sp)
+            }
         }
         // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
         Box(
@@ -744,7 +744,7 @@ private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
 }
 
 /**
- * `phone-drawer-top-modes`: the pixel wordmark, Needs you (kept until the Inbox entry is decided, O2) and the
+ * `phone-drawer-top-modes`: the pixel wordmark and the
  * solid mode orb at the right; its pill opens LEFT over the wordmark (Shell IA 12-04). Search lives in the footer.
  */
 @Composable
@@ -755,8 +755,6 @@ private fun DrawerHeader(
     /** Wordmark tap: the home page of the current mode (Shell IA 12-04 A-home). */
     onHome: () -> Unit = {},
     onCreateBot: (() -> Unit)? = null,
-    onInbox: () -> Unit,
-    inboxCount: Int,
     onSearch: () -> Unit,
     pullArmed: Boolean = false,
 ) {
@@ -812,41 +810,6 @@ private fun DrawerHeader(
                 ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Create bot", tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
             }
         }
-        // A skipped Ready item pulses the badge once (iOS readyBadgePulse); reduced motion dims it instead.
-        val reducedMotion = rememberReducedMotion()
-        val pulse = remember { androidx.compose.animation.core.Animatable(0f) }
-        val pulseTick = ReadySignals.badgePulse
-        LaunchedEffect(pulseTick) {
-            if (pulseTick > 0) {
-                pulse.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 400f))
-                kotlinx.coroutines.delay(350)
-                pulse.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 300f))
-            }
-        }
-        Box {
-            RoundButton(com.allternit.core.design.R.drawable.ph_tray, if (inboxCount > 0) "Needs you, $inboxCount waiting" else "Needs you", "drawerInbox", onInbox)
-            if (inboxCount > 0) {
-                // The waiting count (iOS inbox badge on the drawer's Inbox button).
-                Text(
-                    if (inboxCount > 99) "99+" else "$inboxCount",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .graphicsLayer {
-                            val s = if (reducedMotion) 1f else 1f + 0.18f * pulse.value
-                            scaleX = s
-                            scaleY = s
-                            alpha = if (reducedMotion) 1f - 0.6f * pulse.value else 1f
-                        }
-                        .clip(CircleShape)
-                        .background(AllternitStatic.AccentChat)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                        .testTag("drawerInboxCount"),
-                )
-            }
-        }
         if (pullArmed) {
             // Past the pull threshold: the blue Search pill; releasing the pull opens search, a tap does too.
             Row(
@@ -880,7 +843,7 @@ private fun DrawerHeader(
 /** How far the rail list is pulled down before the search button becomes the Search pill (iOS pullThreshold 60). */
 private val PullSearchThreshold = 60.dp
 
-/** 40dp glass circle (`phone-round-btn`): Inbox and Search. */
+/** 40dp glass circle (`phone-round-btn`): Search. */
 @Composable
 private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -> Unit) {
     val c = AllternitTheme.colors
@@ -1073,7 +1036,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
 }
 
 /**
- * `phone-rail-foot` (iOS footer): account (status menu, Settings), Search, Phones, and the dark New pill.
+ * `phone-rail-foot` (iOS footer): account (status menu, Settings), Search, and the dark New pill.
  * Mounted at the bottom in the rail's own colour; the New menu opens upward from the pill.
  */
 @Composable
@@ -1082,7 +1045,6 @@ private fun DrawerFooter(
     account: Account?,
     onSettings: () -> Unit,
     onSearch: () -> Unit,
-    onPhones: () -> Unit,
     onNew: () -> Unit,
     newOptions: List<NewOption>,
     /** "New section" in the New menu (Home and Code); null hides it. */
@@ -1161,22 +1123,11 @@ private fun DrawerFooter(
                 )
             }
         }
-        androidx.compose.runtime.LaunchedEffect(account) {
-            if (account == null) { com.allternit.feature.phones.PhonesUnread.clear(); return@LaunchedEffect }
-            while (true) { com.allternit.feature.phones.PhonesUnread.refresh(); kotlinx.coroutines.delay(60_000) }
-        }
         val meetingsContext = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.refreshFlag(meetingsContext, signedIn = account != null) }
         // iOS keeps the agenda watched app-wide: banners post with the Meetings screen closed.
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.watch(meetingsContext, signedIn = account != null) }
         RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
-        // Phones (the bots' phones), with the unread count.
-        Box {
-            RoundButton(DesignR.drawable.ph_device_mobile, if (com.allternit.feature.phones.PhonesUnread.total > 0) "Phones, ${com.allternit.feature.phones.PhonesUnread.total} unread" else "Phones", "drawerPhones", onPhones)
-            if (account != null && com.allternit.feature.phones.PhonesUnread.total > 0) {
-                ModeDialBadge(com.allternit.feature.phones.PhonesUnread.total, Modifier.align(Alignment.TopEnd).testTag("drawerPhonesCount"))
-            }
-        }
         Spacer(Modifier.weight(1f))
         Box {
         Row(

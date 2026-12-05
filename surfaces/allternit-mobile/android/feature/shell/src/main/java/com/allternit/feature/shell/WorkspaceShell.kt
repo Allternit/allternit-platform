@@ -1468,9 +1468,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         is ShellPage.Section -> com.allternit.feature.computer.AciViews.ids.firstOrNull { RailViews.rowId(it, mode) == p.row.id }
                         else -> null
                     },
-                    onPhones = { openPage(ShellPage.Section(RailRow("phones", "Phones", DesignR.drawable.ph_device_mobile))) },
-                    onInbox = { inboxOpen = true },
-                    inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
                     // Bots rail from feature:bots (RAIL-SPEC-R75-77); every tap closes the drawer then routes.
                     botsRail = { botsDrawerRail(context, botsStore, botsRailActions) },
