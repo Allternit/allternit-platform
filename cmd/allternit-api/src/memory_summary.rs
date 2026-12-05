@@ -122,12 +122,26 @@ pub async fn saved_handler(State(state): State<Arc<AppState>>, headers: HeaderMa
 
 async fn forward(headers: &HeaderMap, method: reqwest::Method, path: &str, bot: Option<&str>, body: Option<Value>) -> Response {
     let client = crate::agent_session_routes::gizzi_client(headers);
+    // The engine (gizzi-code /memory/summary*) reads `scope` ("user" or
+    // "bot:<id>"): from the query on GET, from the JSON body on POST.
+    let scope = bot.map(|b| format!("bot:{b}"));
     let mut url = format!("{}{}", crate::agent_session_routes::gizzi_base(), path);
-    if let Some(b) = bot {
-        url.push_str(&format!("?bot={}", urlencoding::encode(b)));
+    let has_body = body.is_some();
+    if let (Some(s), false) = (scope.as_deref(), has_body) {
+        url.push_str(&format!("?scope={}", urlencoding::encode(s)));
     }
     let mut req = client.request(method, &url).timeout(std::time::Duration::from_secs(120));
-    if let Some(b) = body {
+    if let Some(mut b) = body {
+        // A bodyless regenerate arrives as Null; the engine's JSON validator
+        // wants an object.
+        if b.is_null() {
+            b = json!({});
+        }
+        if let Some(s) = scope {
+            if let Some(obj) = b.as_object_mut() {
+                obj.insert("scope".to_string(), Value::String(s));
+            }
+        }
         req = req.json(&b);
     }
     let resp = match req.send().await {
