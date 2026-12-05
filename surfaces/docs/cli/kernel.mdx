@@ -1,0 +1,31 @@
+---
+title: gizzi kernel
+description: "List the signed receipts the Allternit kernel wrote for your account, and check the chain"
+---
+
+## Overview
+
+`gizzi kernel` is the command group for the Allternit kernel. Today it has one command, `receipts`.
+
+`gizzi kernel receipts` lists your own kernel receipts, newest first, from the runtime's `GET /api/v1/kernel/receipts`. Each row is one decision the kernel recorded (what it allowed or refused), with its hash and signature.
+
+```bash
+gizzi kernel receipts
+gizzi kernel receipts --verify
+gizzi kernel receipts --json
+```
+
+## Flags
+
+| Flag | What it does |
+| --- | --- |
+| `--verify` | Calls `GET /api/v1/kernel/receipts/verify`. It recomputes every hash, link and signature of your whole chain, and adds a CHECK column plus a summary line. Rows signed by an earlier kernel key show as `ok (previous key)`. That is not tampering. |
+| `--limit <n>` | How many of the newest receipts to list. Default 50, maximum 500. |
+| `--json` | Print `{ "receipts": [...] }`, plus `"verify"` when `--verify` is set. |
+
+The chain check covers the whole chain, not only the rows listed. If it fails, the failing row is marked `BAD` with the reason, the rows after it are `unchecked`, and the command exits with code 2.
+
+## Errors
+
+- Signed out, or called with a machine credential: the command says to run `gizzi login`. Only a person's session can read the receipt log.
+- Runtime not reachable: the command tells you to open Allternit Desktop or set `ALLTERNIT_API_URL`.
