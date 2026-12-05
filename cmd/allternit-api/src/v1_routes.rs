@@ -929,6 +929,9 @@ struct AgentChatContext {
     soul_md: Option<String>,
     style_md: Option<String>,
     instructions_md: Option<String>,
+    /// The bot's Behavior from SOUL.md front matter (falls back to the
+    /// front matter of a gizzi-synced `system_prompt`). Unset = inherit.
+    behavior: crate::behavior_style::BehaviorStyle,
 }
 
 /// Read a workspace markdown file for composition. Missing files are normal
@@ -2071,6 +2074,7 @@ async fn agent_chat_bridge(
             preview_for_task.as_ref(),
         );
         let writing = crate::agent_preferences_routes::load_writing_style(&conn, &user_id)?;
+        let user_behavior = crate::behavior_style::load_user_style(&conn, &user_id);
 
         let agent = match agent_id_for_task {
             Some(ref agent_id) => {
@@ -2089,15 +2093,27 @@ async fn agent_chat_bridge(
                     )
                     .optional()?;
                 row.map(|(system_prompt, provider, model)| {
+                    use crate::behavior_style::{soul_body, soul_style};
                     let dir = workspace_dir_for(agent_id);
                     // Legacy `.allternit/bot/<file>` copies move to the root
                     // first; a failure never fails the chat.
                     crate::agent_workspace_routes::unify_legacy_files(&dir);
+                    // Behavior front matter is settings, not prose: parse it
+                    // and inject only the SOUL body.
+                    let soul_raw = read_workspace_md(&dir, "SOUL.md");
+                    let behavior = soul_raw
+                        .as_deref()
+                        .map(soul_style)
+                        .filter(|b| !b.is_empty())
+                        .or_else(|| system_prompt.as_deref().map(soul_style))
+                        .unwrap_or_default();
+                    let system_prompt = system_prompt.map(|p| soul_body(&p).to_string());
                     AgentChatContext {
                         system_prompt,
                         provider,
                         model,
-                        soul_md: read_workspace_md(&dir, "SOUL.md"),
+                        behavior,
+                        soul_md: soul_raw.map(|s| soul_body(&s).to_string()),
                         // STYLE.md is GENERATED from the prefs row — reading
                         // it on top of the row's own directive/instruction
                         // layers would state the style twice. The row wins;
@@ -2115,11 +2131,11 @@ async fn agent_chat_bridge(
             None => None,
         };
 
-        Ok::<_, rusqlite::Error>((response_style, custom_instructions, profile, writing, agent))
+        Ok::<_, rusqlite::Error>((response_style, custom_instructions, profile, writing, user_behavior, agent))
     })
     .await;
 
-    let (response_style, custom_instructions, profile, writing, agent) = match gathered {
+    let (response_style, custom_instructions, profile, writing, user_behavior, agent) = match gathered {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             warn!("DB error composing agent-chat context: {}", e);
@@ -2170,10 +2186,14 @@ async fn agent_chat_bridge(
         .await;
     }
 
+    // Behavior (behavior_style.rs): the bot's set fields override the user's;
+    // unset fields inherit. Default stops add nothing.
+    let behavior_block = crate::behavior_style::style_block(&agent.behavior.over(&user_behavior));
+
     // Composition order: SOUL.md → STYLE.md → canonical instruction files
     // (AGENTS.md → GIZZI.md → .claude/CLAUDE.md → SYSTEM_LAW.md) → agent
     // system_prompt → answer shapes → custom instructions → About the
-    // user → Writing as the user → client-sent systemPrompt.
+    // user → Writing as the user → Behavior → client-sent systemPrompt.
     let system_prompt = compose_system_instructions(
         agent.soul_md.as_deref(),
         agent.style_md.as_deref(),
@@ -2182,8 +2202,12 @@ async fn agent_chat_bridge(
         &response_style,
         &custom_instructions,
         user_layers(
-            user_profile_block(&profile).as_deref(),
-            crate::agent_preferences_routes::writing_style_block(&writing).as_deref(),
+            user_layers(
+                user_profile_block(&profile).as_deref(),
+                crate::agent_preferences_routes::writing_style_block(&writing).as_deref(),
+            )
+            .as_deref(),
+            behavior_block.as_deref(),
         )
         .as_deref(),
         client_system_prompt.as_deref(),

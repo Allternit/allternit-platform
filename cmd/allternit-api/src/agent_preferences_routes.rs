@@ -44,7 +44,7 @@ pub fn agent_preferences_router() -> Router<Arc<AppState>> {
         )
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize)]
 struct AgentPreferencesPayload {
     response_style: String,
     custom_instructions: String,
@@ -55,6 +55,8 @@ struct AgentPreferencesPayload {
     write_in_my_style: bool,
     writing_style: String,
     writing_style_learned_at: Option<String>,
+    /// Behavior: four three-stop controls + instructions (behavior_style.rs).
+    style: crate::behavior_style::ResolvedStyle,
     updated_at: String,
 }
 
@@ -103,6 +105,7 @@ fn load_payload(
         write_in_my_style: writing.enabled,
         writing_style: writing.profile,
         writing_style_learned_at: writing.learned_at,
+        style: crate::behavior_style::load_user_style(conn, user_id).resolved(),
         updated_at: updated_at.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
     })
 }
@@ -288,6 +291,9 @@ struct SetAgentPreferencesBody {
     write_in_my_style: Option<bool>,
     /// Hand-edited profile; omitted keeps the stored value, "" clears it.
     writing_style: Option<String>,
+    /// Behavior patch: fields present replace the stored ones, omitted keep
+    /// them; instructions "" clears.
+    style: Option<crate::behavior_style::BehaviorStyle>,
 }
 
 fn too_long(field: &Option<String>, max: usize) -> bool {
@@ -327,6 +333,14 @@ async fn set_agent_preferences(
             )
                 .into_response();
         }
+    }
+
+    if let Some(Err(field)) = body.style.as_ref().map(crate::behavior_style::validate) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "field_too_long", "field": format!("style.{field}"), "max_chars": crate::behavior_style::INSTRUCTIONS_MAX })),
+        )
+            .into_response();
     }
 
     let db = state.db.clone();
@@ -379,6 +393,11 @@ async fn set_agent_preferences(
         )?;
 
         apply_writing_style_update(&conn, &user_id, body.write_in_my_style, body.writing_style)?;
+
+        if let Some(patch) = &body.style {
+            let next = crate::behavior_style::load_user_style(&conn, &user_id).apply(patch);
+            crate::behavior_style::save_user_style(&conn, &user_id, &next)?;
+        }
 
         load_payload(&conn, &user_id)
     })
