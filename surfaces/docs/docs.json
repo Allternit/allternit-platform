@@ -1000,6 +1000,7 @@
                   "api/ssh-keys",
                   "api/web-proxy",
                   "api/usage",
+                  "api/reflect",
                   "api/cloud-billing",
                   "api/account-compute-status",
                   "api/account-projects",

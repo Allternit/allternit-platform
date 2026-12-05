@@ -453,17 +453,20 @@ fn dimension(name: &str, tz_offset_minutes: i32) -> Option<String> {
                   WHERE m.session_id = llm_usage_events.gizzi_session_id), '')"
             .into(),
         "day" => format!("date(created_at, '{} minutes')", tz_offset_minutes.clamp(-14 * 60, 14 * 60)),
+        // Local hour of day ("00".."23") and weekday ("0" = Sunday .. "6"), same offset as `day`.
+        "hour" => format!("strftime('%H', created_at, '{} minutes')", tz_offset_minutes.clamp(-14 * 60, 14 * 60)),
+        "weekday" => format!("strftime('%w', created_at, '{} minutes')", tz_offset_minutes.clamp(-14 * 60, 14 * 60)),
         _ => return None,
     })
 }
 
-const DIMENSIONS: &str = "surface, tier, model, lane, bot, day";
+const DIMENSIONS: &str = "surface, tier, model, lane, bot, day, hour, weekday";
 
-/// Parse `surface,tier` style group-by lists (1..=6 known dimensions).
+/// Parse `surface,tier` style group-by lists (1..=8 known dimensions).
 pub fn parse_group_by(raw: &str) -> Result<Vec<String>, String> {
     let dims: Vec<String> = raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-    if dims.is_empty() || dims.len() > 6 {
-        return Err(format!("group_by takes 1 to 6 of: {DIMENSIONS}"));
+    if dims.is_empty() || dims.len() > 8 {
+        return Err(format!("group_by takes 1 to 8 of: {DIMENSIONS}"));
     }
     for d in &dims {
         if dimension(d, 0).is_none() {
@@ -791,6 +794,7 @@ mod tests {
         assert_eq!(utc["groups"][0]["key"]["day"], "2026-10-19");
         let local = summary_at_offset(&conn, "org-1", s, e, &parse_group_by("bot,day").unwrap(), -300).unwrap();
         assert!(local["groups"].as_array().unwrap().iter().all(|g| g["key"]["day"] == "2026-10-18"));
-        assert!(parse_group_by("surface,tier,model,lane,bot,day").is_ok());
+        assert!(parse_group_by("surface,tier,model,lane,bot,day,hour,weekday").is_ok());
+        assert!(parse_group_by("hour,weekday").is_ok());
     }
 }
