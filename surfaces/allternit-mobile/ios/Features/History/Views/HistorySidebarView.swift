@@ -197,8 +197,7 @@ struct RailPullSearchButton: View {
 /// sessions only (page rows live in the mode wordmark's pages menu), Pinned, and Recents with See all + a filter — swipe a recent left to
 /// delete it, long-press to drag it into your own order. Pull the list down
 /// for search. The list scrolls under a solid footer: the account avatar in its usage ring (opens
-/// Settings), Phones, and the New pill (tap for the mode's new item, press
-/// and hold for more ways to start).
+/// Settings), Phones, and the New pill (a tap opens the New menu).
 ///
 /// Bots mode shows the Bots rail (lane L4 owns its contents).
 struct HistorySidebarView: View {
@@ -1266,7 +1265,8 @@ struct HistorySidebarView: View {
     }
 
     /// The floating New pill: 44pt, elevated surface, hairline and soft
-    /// shadow. Tap starts the mode's new item; press and hold opens the menu.
+    /// shadow. A tap opens the New menu, as on the phone web drawer (Shell IA
+    /// 12-04, P3): the mode's new item is its first row.
     private var newPill: some View {
         Menu {
             ForEach(newOptions) { option in
@@ -1286,12 +1286,11 @@ struct HistorySidebarView: View {
             .frame(height: 44)
             .background(Capsule().fill(Color("TextPrimary")))
             .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
-        } primaryAction: {
-            Haptics.light()
-            newItem()
         }
+        .simultaneousGesture(TapGesture().onEnded { Haptics.light() })
         .buttonStyle(DrawerCirclePressStyle(scale: PolishTokens.pressPill))
-        .accessibilityLabel("\(newLabel). Press and hold for more ways to start")
+        .accessibilityLabel("New")
+        .accessibilityHint("Opens ways to start")
         .accessibilityIdentifier("drawerNewPill")
     }
 

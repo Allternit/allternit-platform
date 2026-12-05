@@ -256,7 +256,8 @@ enum PhonePage: String, CaseIterable {
         // view; Shell IA 12-04 "Pages menu"). The ACI-view cases stay for ACI's own pages.
         case .home: return [.chat]
         case .code: return [.codeHome]
-        case .aci: return [.computers, .extensions, .teach]
+        // ACI home first, as on the phone web (Shell IA 12-04, P3).
+        case .aci: return [.aciHome, .computers, .extensions, .teach]
         case .bots: return [] // the Bots rail's scope, not a mode
         }
     }
@@ -302,11 +303,22 @@ struct PhonePagesButton: View {
     @State private var isMeetingsPresented = false
     @State private var isPhonesPresented = false
 
-    private var here: PhonePage { current ?? PhonePage.home(of: mode) }
+    /// The page on screen. ACI reads its open view: the browser is not a page,
+    /// so there no row is marked and every row (ACI home too) navigates.
+    private var here: PhonePage? {
+        if let current { return current }
+        guard mode == .aci else { return PhonePage.home(of: mode) }
+        switch ACINavStore.shared.tab {
+        case .home: return .aciHome
+        case .computers: return .computers
+        case .extensions: return .extensions
+        case .agent: return nil
+        }
+    }
     /// The highlighted row: a pick's target while the popover closes, else the
     /// page on screen. Read at render time, so the popover never opens with
     /// no row marked (the @State write and the popover's first render raced).
-    private var shown: PhonePage { highlight ?? here }
+    private var shown: PhonePage? { highlight ?? here }
 
     var body: some View {
         PhoneCapsuleIcon(systemName: "square.on.square", label: "\(mode.label) pages", tint: tint) {

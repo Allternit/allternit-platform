@@ -56,12 +56,12 @@ enum ACIViewPreview {
 
 // MARK: - Slots
 
-/// At most `max` live previews mounted at once, first come first served;
+/// At most `max` live previews mounted at once (one phone screen of Grid cards), first come first served;
 /// a card that leaves the screen gives its slot to the next one waiting.
 @MainActor
 final class ACIPreviewSlots: ObservableObject {
     static let shared = ACIPreviewSlots()
-    static let max = 4
+    static let max = 6
 
     @Published private(set) var granted: [String] = []
     private var waiting: [String] = []
@@ -125,8 +125,13 @@ private struct ACILivePreview: View {
     private var scale: CGFloat { size.width / virtualWidth }
     /// At least a phone's height, more when the card is taller than that scaled.
     private var virtualHeight: CGFloat { max(844, size.height / max(scale, 0.01)) }
+    /// Room above the screen's own top bar, so its round buttons never touch
+    /// the card edge; while it pans they fade out in this band.
+    private static let topInset: CGFloat = 14
     /// The pan: a little, never past the screen's own bottom.
-    private var travel: CGFloat { min(36, max(0, virtualHeight * scale - size.height)) }
+    private var travel: CGFloat {
+        min(36, max(0, virtualHeight * scale + Self.topInset - size.height))
+    }
     private var mounted: Bool { slots.granted.contains(key) }
 
     var body: some View {
@@ -139,7 +144,15 @@ private struct ACILivePreview: View {
                     .background(Color("BgPrimary"))
                     .scaleEffect(scale * (shown ? 1 : 1.02), anchor: .topLeading)
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
-                    .offset(y: panned ? -travel : 0)
+                    .offset(y: Self.topInset - (panned ? travel : 0))
+                    // While it pans, the screen fades out in the inset band instead of being sliced by the edge.
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.topInset)
+                            Color.black
+                        }
+                    }
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

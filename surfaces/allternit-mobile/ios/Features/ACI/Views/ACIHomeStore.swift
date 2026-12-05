@@ -146,7 +146,7 @@ enum ACIViewMeta {
         "artifacts": "Everything your agents made.",
         "automation": "Scheduled and recurring tasks.",
         "catalog": "Skills, MCP apps and connectors.",
-        "files": "Files on your computers. Open one in Computers.",
+        "files": "Files on your computers, in one place.",
         "freeweights": "Train and test open models.",
         "extensions": "Extensions for the ACI browser.",
         "teach": "Show a task once and a bot repeats it.",
