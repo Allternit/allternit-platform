@@ -43,6 +43,31 @@ struct AutomationTasksPhoneView: View {
     @State private var newTask: NewTask? = nil
     /// The agent whose heartbeats are open on the Agent Heartbeats tab.
     @State private var selectedHeartbeatAgent: String? = nil
+    /// MCP event rules, watches and webhooks: the Events tab (and the end of All).
+    @StateObject private var eventsStore = McpEventsStore()
+    @ObservedObject private var eventsHub = AgentHubStore.shared
+    #if DEBUG
+    private let previewEvents: McpEventsOverview?
+    #endif
+
+    init(isSidebarOpen: Binding<Bool>) {
+        _isSidebarOpen = isSidebarOpen
+        #if DEBUG
+        previewEvents = nil
+        #endif
+    }
+
+    #if DEBUG
+    /// Fixture init for `-render-watch-fixture`: opens on the Events tab with canned data.
+    init(isSidebarOpen: Binding<Bool>, previewEvents: McpEventsOverview, tab: TaskTab = .events) {
+        _isSidebarOpen = isSidebarOpen
+        self.previewEvents = previewEvents
+        let s = McpEventsStore()
+        s.overview = .ready(previewEvents)
+        _eventsStore = StateObject(wrappedValue: s)
+        _activeTab = State(initialValue: tab)
+    }
+    #endif
 
     /// A task being added: by hand, or from a calendar slot.
     private struct NewTask: Identifiable {
@@ -56,7 +81,7 @@ struct AutomationTasksPhoneView: View {
     private struct RoutineSelection: Identifiable { let id: String }
 
     enum TaskTab: String, CaseIterable {
-        case all, goal, routine, loop, heartbeat, templates
+        case all, goal, routine, loop, heartbeat, events, templates
 
         var label: String {
             switch self {
@@ -66,6 +91,7 @@ struct AutomationTasksPhoneView: View {
             case .routine: return "Routines"
             case .loop: return "Loops"
             case .heartbeat: return "Agent Heartbeats"
+            case .events: return "Events"
             }
         }
 
@@ -77,6 +103,7 @@ struct AutomationTasksPhoneView: View {
             case .routine: return "clock"
             case .loop: return "repeat"
             case .heartbeat: return "cpu"
+            case .events: return "bolt"
             case .templates: return "square.on.square"
             }
         }
@@ -248,7 +275,7 @@ struct AutomationTasksPhoneView: View {
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
                         // B-H: the hero sits at the top; the list and its own templates stay below.
-                        if activeTab != .templates, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if activeTab != .templates, activeTab != .events, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             AutomateTaskHero(
                                 onCreate: { text in
                                     newTask = NewTask(kind: .routine, template: AutomationStarter(id: "typed", name: text, summary: "", icon: "clock", prompt: text))
@@ -263,13 +290,13 @@ struct AutomationTasksPhoneView: View {
                             )
                             .padding(.bottom, 8)
                         }
-                        if activeTab != .templates { statusPills }
+                        if activeTab != .templates, activeTab != .events { statusPills }
                         if noComputer { computerLine }
                         if let error { errorBanner(error) }
                         if let actionError = store.actionError { errorBanner(actionError) }
                         mainContent
                         // Web: the same panel shows under the list while search is empty.
-                        if activeTab != .templates, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if activeTab != .templates, activeTab != .events, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("Start from a template").font(.system(size: 13))
                                 .foregroundColor(Color("TextSecondary")).padding(.top, 14)
                             templatesList
@@ -513,6 +540,9 @@ struct AutomationTasksPhoneView: View {
         switch (layout, activeTab) {
         case (_, .templates):
             templatesList
+        case (_, .events):
+            // Every layout shows the Events tab as rows; grid as cards. Graph, calendar and deck have no event view.
+            eventsContent
         case (.graph, .routine):
             AutomationRoutinesGraph(
                 routines: scheduledRoutines,
@@ -541,7 +571,7 @@ struct AutomationTasksPhoneView: View {
         case (.calendar, _):
             AutomationTasksCalendar(tasks: filteredTasks, kind: activeKind, runningId: runningTaskId, actions: actions)
         case (.grid, _):
-            taskGrid
+            VStack(alignment: .leading, spacing: 20) { taskGrid; eventsAfterTasks }
         case (.deck, _):
             taskDeck
         case (.list, .heartbeat):
@@ -571,7 +601,77 @@ struct AutomationTasksPhoneView: View {
         case (.list, .routine):
             routineList
         case (.list, _):
-            taskCards
+            VStack(alignment: .leading, spacing: 20) { taskCards; eventsAfterTasks }
+        }
+    }
+
+    // MARK: - Events
+
+    /// The event rows the search leaves, by title and sub.
+    private var eventRows: [McpEventTask] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let all = McpEventTask.from(eventsStore.overviewValue) { id in eventsHub.agents.first { $0.id == id }?.botDisplayName }
+        return all.filter { query.isEmpty || $0.title.lowercased().contains(query) || $0.sub.lowercased().contains(query) }
+    }
+
+    /// All tab, list and grid: the web merges events after the tasks.
+    @ViewBuilder
+    private var eventsAfterTasks: some View {
+        if activeTab == .all, statusTab == .all, !eventRows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("When something happens")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color("TextSecondary"))
+                eventRowsBlock(eventRows)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var eventsContent: some View {
+        switch eventsStore.overview {
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading events…")
+            }
+            .font(.system(size: 13))
+            .foregroundColor(Color("TextTertiary"))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+        case .failed:
+            FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load events",
+                              message: "Check your connection and try again.", actionTitle: "Try again",
+                              action: { Task { await eventsStore.loadOverview() } })
+        case .ready:
+            let rows = eventRows
+            if rows.isEmpty {
+                if searchQuery.isEmpty {
+                    emptyState(title: "No events or webhooks yet", message: "Add event rules and webhooks from the Catalog.")
+                        .padding(.vertical, 40)
+                } else {
+                    emptyState(title: "No events match your search", message: "Try another word.")
+                        .padding(.vertical, 40)
+                }
+            } else {
+                eventRowsBlock(rows)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func eventRowsBlock(_ rows: [McpEventTask]) -> some View {
+        if layout == .grid {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
+                ForEach(rows) { McpEventRow(task: $0, store: eventsStore, card: true) }
+            }
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, task in
+                    if index > 0 { Divider().background(Color("BorderSubtle")) }
+                    McpEventRow(task: task, store: eventsStore).padding(.vertical, 6)
+                }
+            }
         }
     }
 
@@ -678,7 +778,8 @@ struct AutomationTasksPhoneView: View {
             .foregroundColor(Color("TextTertiary"))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
-        } else {
+        } else if !(activeTab == .all && statusTab == .all && !eventRows.isEmpty) {
+            // On All, event rows follow under "When something happens"; an empty-tasks box above them reads as "nothing set up".
             emptyState(
                 title: searchQuery.isEmpty ? "No automation tasks yet" : "No tasks match your search",
                 message: searchQuery.isEmpty
@@ -747,6 +848,12 @@ struct AutomationTasksPhoneView: View {
         isLoading = true
         defer { isLoading = false }
         await store.load()
+        #if DEBUG
+        if previewEvents == nil { await eventsStore.loadOverview() }
+        #else
+        await eventsStore.loadOverview()
+        #endif
+        eventsHub.fetchAgentsIfNeeded()
         await cron.refresh()
         var failures: [String] = store.loadError.map { [$0] } ?? []
         do {

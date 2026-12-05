@@ -410,19 +410,22 @@ struct McpWatchAppEventSheet: View {
     struct Item: Decodable, Identifiable, Hashable { let id: String; let name: String? }
     struct EventDef: Decodable, Identifiable, Hashable { let name: String; let title: String?; var id: String { name } }
     private struct ConnectorsBody: Decodable { let connectors: [Item]? }
-    private struct EventsBody: Decodable { let supported: Bool?; let events: [EventDef]? }
-    private struct StartBody: Encodable { let server: String; let event: String; let session_id: String; let delivery: String }
+    private struct EventsBody: Decodable {
+        struct Problem: Decodable { let needsReauth: Bool? }
+        let supported: Bool?; let events: [EventDef]?; let error: Problem?
+    }
+    @State private var needsReauth = false
+    @State private var watchFor: EventDef?
+    @ObservedObject private var hub = AgentHubStore.shared
 
     var body: some View {
         NavigationStack {
             List {
-                if sessionId == nil {
-                    Text("Send a message first, then watch an event from this chat.").foregroundColor(Color("TextSecondary"))
-                } else if let picked {
+                if let picked {
                     Section(picked.name ?? picked.id) {
                         if events.isEmpty { Text(loading ? "Loading…" : "This app offers no events.").foregroundColor(Color("TextSecondary")) }
                         ForEach(events) { e in
-                            Button { Task { await start(picked, e) } } label: {
+                            Button { watchFor = e } label: {
                                 HStack { Image(systemName: "dot.radiowaves.left.and.right"); Text(e.title ?? e.name); Spacer() }
                                     .frame(minHeight: 44)
                             }
@@ -443,9 +446,18 @@ struct McpWatchAppEventSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .task {
+                hub.fetchAgentsIfNeeded()
                 let body: ConnectorsBody? = try? await APIClient.shared.get(path: "mcp/connectors")
                 connectors = body?.connectors ?? []
                 loading = false
+            }
+            .sheet(item: $watchFor) { e in
+                if let picked {
+                    McpWatchSheetView(
+                        connectorId: picked.id, event: e.name, title: e.title ?? McpWatchStrip.eventTitle(e.name),
+                        sessionId: sessionId, bots: hub.agents.filter(\.isBot).map { McpBotChoice(id: $0.id, name: $0.botDisplayName) },
+                        needsReauth: needsReauth, template: nil, onFinished: { dismiss() })
+                }
             }
         }
     }
@@ -455,17 +467,193 @@ struct McpWatchAppEventSheet: View {
         let seg = c.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? c.id
         let body: EventsBody? = try? await APIClient.shared.get(path: "mcp/connectors/\(seg)/events")
         events = body?.events ?? []
+        needsReauth = body?.error?.needsReauth ?? false
         loading = false
     }
+}
 
-    @MainActor private func start(_ c: Item, _ e: EventDef) async {
-        guard let sessionId else { return }
-        do {
-            try await APIClient.shared.post(path: "mcp/watches", body: StartBody(server: c.id, event: e.name, session_id: sessionId, delivery: "poll"))
-            dismiss()
-        } catch {
-            message = "Couldn't start this watch. Try again."
+/// A bot the watch can wake.
+struct McpBotChoice: Identifiable, Equatable, Hashable { let id: String; let name: String }
+
+/// Plain words for a refused start (web `watchProblem`).
+func mcpWatchProblem(_ error: Error) -> String {
+    if let api = error as? APIError, api.isComputeGateRefusal {
+        return "Watches run on your own computer: Desktop, an Allternit cloud computer or a self-hosted server."
+    }
+    return "Couldn't start this watch. Try again."
+}
+
+/// The watch sheet (MCP Events M8 = A): "While this chat is open" greys out when no chat is open;
+/// "Even when the chat is closed" asks what happens when the event fires ("Just notify me" or "Wake <bot>").
+/// After it starts, the last 5 history entries show. Same words as the web `WatchSheet`.
+struct McpWatchSheetView: View {
+    let connectorId: String
+    let event: String
+    let title: String
+    let sessionId: String?
+    let bots: [McpBotChoice]
+    let needsReauth: Bool
+    /// Template prefill: filter, digest window and instruction ride on the request.
+    let template: McpEventTemplate?
+    let onFinished: () -> Void
+    #if DEBUG
+    /// Preview fixture only: shows the started state with this history.
+    private let previewHistory: [McpWatchHistoryEntry]?
+    #endif
+
+    @State private var delivery: McpWatchDelivery
+    @State private var target: String
+    @State private var busy = false
+    @State private var error: String?
+    @State private var watchStarted = false
+    @State private var history: [McpWatchHistoryEntry]?
+    @State private var signingIn = false
+    @State private var lapsed: Bool
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+
+    private var hasChat: Bool { !(sessionId ?? "").isEmpty }
+
+    init(connectorId: String, event: String, title: String, sessionId: String?, bots: [McpBotChoice],
+         needsReauth: Bool, template: McpEventTemplate?, onFinished: @escaping () -> Void,
+         previewHistory: [McpWatchHistoryEntry]? = nil) {
+        #if DEBUG
+        self.previewHistory = previewHistory
+        #endif
+        _watchStarted = State(initialValue: previewHistory != nil)
+        _history = State(initialValue: previewHistory)
+        self.connectorId = connectorId; self.event = event; self.title = title; self.sessionId = sessionId
+        self.bots = bots; self.needsReauth = needsReauth; self.template = template; self.onFinished = onFinished
+        let hasChat = !(sessionId ?? "").isEmpty
+        // A "wake" template means a bot acts, so it starts on the closed-chat choice with the first bot picked.
+        let wake = template?.mode == "wake"
+        _delivery = State(initialValue: wake ? .webhook : McpWatchChoice.initial(hasChat: hasChat))
+        _target = State(initialValue: wake ? (bots.first?.id ?? "") : "")
+        _lapsed = State(initialValue: needsReauth)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let template, !watchStarted {
+                    Section {
+                        Text(template.description).font(.footnote).foregroundColor(Color("TextSecondary"))
+                        Text("Review it, change what you want, then start. Nothing starts until you do.")
+                            .font(.footnote).foregroundColor(Color("TextSecondary"))
+                    }
+                }
+                Section {
+                    ForEach(McpWatchChoice.choices(hasChat: hasChat), id: \.delivery) { c in
+                        Button { delivery = c.delivery } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: delivery == c.delivery ? "largecircle.fill.circle" : "circle")
+                                    .foregroundColor(Color("TextPrimary")).padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.title).font(.subheadline).foregroundColor(Color("TextPrimary"))
+                                    Text(c.reason).font(.caption).foregroundColor(Color("TextSecondary"))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!c.enabled || watchStarted)
+                        .opacity(c.enabled ? 1 : 0.5)
+                        .accessibilityAddTraits(delivery == c.delivery ? .isSelected : [])
+                    }
+                } header: { Text("How long to watch") }
+
+                if delivery == .webhook {
+                    Section {
+                        Picker("When it fires", selection: $target) {
+                            Text("Just notify me").tag("")
+                            ForEach(bots) { Text("Wake \($0.name)").tag($0.id) }
+                        }
+                        .disabled(watchStarted)
+                        if let template, !template.instruction.isEmpty {
+                            Text(template.instruction).font(.caption).foregroundColor(Color("TextSecondary"))
+                        }
+                    }
+                }
+
+                if lapsed {
+                    Section {
+                        Text("The app’s sign-in has lapsed, so a watch can’t start.")
+                            .font(.footnote).foregroundColor(McpWatchStrip.warningText)
+                        Button(signingIn ? "Signing in…" : "Sign in again") { Task { await signInAgain() } }
+                            .disabled(signingIn).frame(minHeight: 44)
+                    }
+                }
+                if let error {
+                    Section { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
+                }
+                if watchStarted {
+                    Section("Started. Recent activity:") {
+                        if let history {
+                            if history.isEmpty { Text("Nothing yet.").font(.footnote).foregroundColor(Color("TextSecondary")) }
+                            ForEach(Array(history.prefix(5))) { h in
+                                Text("\(Self.when(h.at)) · \(h.line)").font(.caption).foregroundColor(Color("TextSecondary"))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } else {
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading…").font(.caption) }
+                                .foregroundColor(Color("TextSecondary"))
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Watch \(title)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(watchStarted ? "Done" : "Cancel") { dismiss(); if watchStarted { onFinished() } }
+                }
+                if !watchStarted && !lapsed {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(busy ? "Starting…" : "Start watching") { Task { await start() } }.disabled(busy)
+                    }
+                }
+            }
         }
+        .presentationDetents([.medium, .large])
+    }
+
+    static func when(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return iso }
+        return d.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    @MainActor private func start() async {
+        busy = true; error = nil
+        defer { busy = false }
+        let bot = target.isEmpty ? nil : target
+        let req: McpStartWatchRequest
+        if let template {
+            req = McpStartWatchRequest(template: template, server: connectorId, sessionId: sessionId, delivery: delivery, botId: bot)
+        } else {
+            req = McpStartWatchRequest(server: connectorId, event: event, session_id: sessionId ?? "", arguments: nil,
+                                       delivery: delivery, bot_id: delivery == .webhook ? bot : nil)
+        }
+        do {
+            let id = try await McpServersClient.shared.startWatch(req)
+            watchStarted = true
+            if let id {
+                history = (try? await McpServersClient.shared.watchHistory(watchId: id)) ?? []
+            } else { history = [] }
+        } catch { self.error = mcpWatchProblem(error) }
+    }
+
+    @MainActor private func signInAgain() async {
+        signingIn = true; error = nil
+        defer { signingIn = false }
+        do {
+            if let url = try await McpServersClient.shared.reauthEvents(connectorId: connectorId) { openURL(url) }
+            else { lapsed = false }
+        } catch { self.error = "Couldn’t sign in to \(connectorId). Try again." }
     }
 }
 
@@ -551,6 +739,16 @@ enum McpWatchFixtureRender {
 
     @MainActor static func renderAndExit(_ name: String) {
         write(McpWatchFixtureView(), height: 760, name)
+        let base = name.replacingOccurrences(of: ".png", with: "")
+        writeHosted(McpEventsRowFixtureView(), height: 300, "\(base)-events-row.png")
+        writeHosted(McpEventsListFixtureView(), height: 1500, "\(base)-events-list.png")
+        writeHosted(McpAutomationEventsFixtureView(), height: 520, "\(base)-automation.png")
+        writeHosted(AutomationTasksEventsFixtureView(), height: 900, "\(base)-tasks-events.png")
+        writeHosted(AutomationTasksEventsFixtureView(tab: .all, layout: "list"), height: 2100, "\(base)-tasks-all.png")
+        writeHosted(AutomationTasksEventsFixtureView(layout: "grid"), height: 900, "\(base)-tasks-events-grid.png")
+        writeHosted(McpWatchSheetFixtureView(kind: .noChat), height: 760, "\(base)-sheet-nochat.png")
+        writeHosted(McpWatchSheetFixtureView(kind: .started), height: 760, "\(base)-sheet-started.png")
+        writeHosted(McpWatchSheetFixtureView(kind: .signIn), height: 760, "\(base)-sheet-signin.png")
         writeHosted(EventsFromAppsFixtureView(), height: 900, name.replacingOccurrences(of: ".png", with: "-notify.png"))
         exit(0)
     }
