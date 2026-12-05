@@ -34,9 +34,13 @@ Your assistant can also run any shortcut that is already in your Shortcuts app. 
 
 Many apps add their own shortcuts to Apple's Shortcuts app. Add the ones you want, then pick them in **iPhone actions** the same way. Your assistant can then use them by name.
 
+## Messages shortcut (Native Bridge)
+
+Native Bridge uses the Shortcuts app to bring your chats into Allternit and, where Apple allows, to send a text. It is behind a flag and not live yet. When it is on, **Settings → Device Access → Messages** tells you which shortcut to add. Texts never go through the general Allternit Actions shortcut: a text always waits for your approval on a full review screen. See [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
+
 ## Safety
 
-- Every shortcut that sends something, buys something or changes security is approved by you on your computer before it runs.
+- Every shortcut that sends something, buys something or changes security is approved by you on your computer before it runs. A shortcut that sends a text is held every time, and no task grant lifts that hold. The old "send a message" action in iPhone actions is refused and points to Messages.
 - A shortcut runs only while the Allternit app can reach your computer. If the app is not open, your assistant asks you to open it.
 - Turn **Shortcuts** off in **Settings → Device Access** at any time. Your assistant cannot run anything after that.
 - Shortcuts only return what you build into them. A shortcut that returns nothing shows no result, and your assistant says so.
