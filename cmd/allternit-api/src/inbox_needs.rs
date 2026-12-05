@@ -48,6 +48,17 @@
 //! only. Approve runs through the same handler and `contentHash` check as every other kind;
 //! a draft whose write is staged as a gateway approval (`approvalId`) decides that approval.
 //!
+//! A held text from the phone (`gateway_approvals.action` = `phone_messages::ACTION`) is an
+//! `approval` with `subkind: "text_send"`, `payloadHash`, `expiresAt`, `approveFrom` and
+//! `detail.textSend` (exact recipient, group label, text). Its summary carries no text or
+//! name, and it is never approved inline. Approve runs `phone_messages::text_approval_gate`
+//! with the request's `surface` and `payloadHash` first: any surface outside the full review
+//! list answers 409 `review_required`, a hold past `expires_at` answers 409 `expired`, an
+//! edited text 409 `changed`. The decision itself goes through `respond_approval` (kernel
+//! receipt and token), then `phone_messages::finish_approved` queues the job. Deny works from
+//! any surface (`finish_denied`). A row in state `expired`, or still `pending` past its
+//! `expires_at`, is not listed; approving or denying it answers 409 `expired`.
+//!
 //! Ready v2 (`GET /inbox?scope=ready&v=2`, [`ready_response_v2`]) carries every open item of
 //! [`READY_V2_KINDS`], each with `ready: true`, `readySeq` and `readyAnswer`
 //! ([`ready_answer`]), plus `kinds`. Items other than `ready_action` take their seq from the
@@ -207,6 +218,36 @@ fn with_provenance(it: &mut Value, detail: &Value) {
     }
 }
 
+/// A held text from the phone (`subkind: "text_send"`). The summary names no one and quotes
+/// nothing (`private`, never inline); the review screen reads `detail.textSend`.
+fn text_send_item(id: &str, bot: &str, bot_name: &str, detail: &Value, at: &str) -> Value {
+    let is_group = detail["isGroup"].as_bool().unwrap_or(true);
+    let who = if bot_name.is_empty() { "An agent".to_string() } else { bot_name.to_string() };
+    let what = if is_group { "a text to a group chat" } else { "a text" };
+    let mut it = item(format!("approval:{id}"), "approval", detail["channel"].as_str().unwrap_or("imessage"), bot, bot_name, None, None, format!("{who} wants to send {what}. Open it to review."), at, ("approve", "Review"), true);
+    with_provenance(&mut it, detail);
+    let payload = detail["payloadHash"].as_str().unwrap_or("");
+    it["subkind"] = json!("text_send");
+    it["contentHash"] = json!(content_hash("text_send", &[id, payload]));
+    it["payloadHash"] = json!(payload);
+    it["expiresAt"] = detail["expiresAt"].clone();
+    it["approveFrom"] = detail["approveFrom"].clone();
+    it["approveInline"] = json!(false);
+    it["private"] = json!(true);
+    it["senderKind"] = json!("bot");
+    if let Some(t) = it["provenance"]["trust"].as_str().map(str::to_string) {
+        it["trust"] = json!(t);
+    }
+    let group_label = if is_group { json!("Group chat") } else { Value::Null };
+    it["detail"] = json!({ "textSend": {
+        "jobId": detail["jobId"], "phoneId": detail["phoneId"], "principal": detail["principal"],
+        "conversationId": detail["conversationId"], "conversationTitle": detail["conversationTitle"],
+        "isGroup": is_group, "groupLabel": group_label,
+        "channel": detail["channel"], "text": detail["text"], "payloadHash": payload, "expiresAt": detail["expiresAt"],
+    } });
+    it
+}
+
 /// One open `ready_action` row as an inbox item. `meta` is the row's `metadata`
 /// (`readySeq`, `card`, `source`, `threadId`, `person`, `approvalId`, `provenance`).
 fn ready_item(
@@ -331,15 +372,19 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         "SELECT g.id, g.bot_id, g.thread_id, g.authority, g.action, g.detail_json, g.created_at, COALESCE(a.name, ''), t.title,
                 (SELECT b.provider FROM channel_conversation_bindings b WHERE b.thread_id = g.thread_id AND b.owner = g.owner ORDER BY b.created_at DESC LIMIT 1)
          FROM gateway_approvals g LEFT JOIN agents a ON a.id = g.bot_id LEFT JOIN bot_threads t ON t.id = g.thread_id
-         WHERE g.owner = ?1 AND g.state = 'pending' ORDER BY g.created_at DESC LIMIT ?2",
+         WHERE g.owner = ?1 AND g.state = 'pending' AND (g.expires_at IS NULL OR g.expires_at > ?3) ORDER BY g.created_at DESC LIMIT ?2",
     )?;
-    for r in st.query_map(params![user_id, PER_SOURCE], |r| {
+    // A pending row past its deadline is expired, even before the sweep marks it.
+    let now_ts = crate::phone_messages::ts(Utc::now());
+    for r in st.query_map(params![user_id, PER_SOURCE, now_ts], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?))
     })? {
         let (id, bot, thread, authority, action, detail, at, bot_name, title, provider) = r?;
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
         let held = authority == "allternit" && action.starts_with("post to ") && detail["text"].is_string();
-        if authority == "allternit" && action == crate::messages_mac::ACTION && detail["text"].is_string() {
+        if authority == "allternit" && action == crate::phone_messages::ACTION && detail["kind"] == "text_send" {
+            out.push(text_send_item(&id, &bot, &bot_name, &detail, &at));
+        } else if authority == "allternit" && action == crate::messages_mac::ACTION && detail["text"].is_string() {
             // A held iMessage from Messages on the Mac: the full recipient and text, sent only on approve.
             let (to, text) = (detail["to"].as_str().unwrap_or(""), detail["text"].as_str().unwrap_or(""));
             let to_name = detail["toName"].as_str().filter(|n| !n.is_empty()).map(str::to_string);
@@ -348,6 +393,9 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             let mut it = item(format!("approval:{id}"), "held_send", "imessage", &bot, &bot_name, thread, Some(to_name.clone().unwrap_or_else(|| to.to_string())), format!("{who} wants to send a message to {}: {}", to_name.as_deref().unwrap_or(to), snippet(text, 120)), &at, ("approve", "Send"), true);
             with_provenance(&mut it, &detail);
             approvable(&mut it, content_hash("held_send", &[&id, "imessage", to, text]), Some(to), to_name.as_deref(), text, true);
+            if let Some(e) = detail["expiresAt"].as_str() {
+                it["expiresAt"] = json!(e);
+            }
             out.push(it);
         } else if held {
             let provider = provider.unwrap_or_else(|| action.trim_start_matches("post to ").to_string());
@@ -403,10 +451,10 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         "SELECT t.id, t.bot_id, t.title, t.status, t.status_line, t.last_activity_at, COALESCE(a.name, '')
          FROM bot_threads t LEFT JOIN agents a ON a.id = t.bot_id
          WHERE t.user_id = ?1 AND t.status IN ('needs_you', 'review') AND t.incognito = 0
-           AND NOT EXISTS (SELECT 1 FROM gateway_approvals g WHERE g.thread_id = t.id AND g.state = 'pending')
+           AND NOT EXISTS (SELECT 1 FROM gateway_approvals g WHERE g.thread_id = t.id AND g.state = 'pending' AND (g.expires_at IS NULL OR g.expires_at > ?3))
          ORDER BY t.last_activity_at DESC LIMIT ?2",
     )?;
-    for r in st.query_map(params![user_id, PER_SOURCE], |r| {
+    for r in st.query_map(params![user_id, PER_SOURCE, now_ts], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?))
     })? {
         let (id, bot, title, status, line, at, bot_name) = r?;
@@ -789,8 +837,12 @@ struct ActBody {
     /// The `contentHash` the owner saw. A mismatch answers 409 `changed`.
     #[serde(rename = "contentHash")]
     content_hash: Option<String>,
-    /// Where the owner acted (logged on `inbox.changed`).
+    /// Where the owner acted (logged on `inbox.changed`). A text approves only from a
+    /// full review surface (`phone_messages::FULL_REVIEW_SURFACES`).
     surface: Option<String>,
+    /// A text's `payloadHash` the review screen showed. A different one answers 409 `changed`.
+    #[serde(rename = "payloadHash")]
+    payload_hash: Option<String>,
 }
 
 fn body(b: Option<Json<ActBody>>) -> ActBody {
@@ -814,6 +866,9 @@ async fn approve(
         Some("deny") => false,
         _ => return err(StatusCode::BAD_REQUEST, "BAD_DECISION", "decision must be approve or deny"),
     };
+    if let Some(r) = id.strip_prefix("approval:").and_then(|aid| expired_hold(&state, &user.user_id, aid)) {
+        return r;
+    }
     let it = match find(&state, &user.user_id, &id) {
         Ok(i) => i,
         Err(r) => return r,
@@ -823,6 +878,23 @@ async fn approve(
         if it["contentHash"].as_str() != Some(h) {
             return (StatusCode::CONFLICT, Json(json!({ "error": "changed", "code": "CHANGED", "id": id, "contentHash": it["contentHash"] }))).into_response();
         }
+    }
+    // A held text: the gate first (surface, payload hash, deadline), then the shared decide.
+    if it["subkind"] == "text_send" {
+        let aid = id.trim_start_matches("approval:");
+        let surface = crate::phone_messages::ApprovalSurface::parse(b.surface.as_deref().unwrap_or(""));
+        let done = if approve {
+            approve_text(&state, &headers, &user, credential.is_some(), aid, surface, b.payload_hash.as_deref().unwrap_or("")).await
+        } else {
+            deny_text(&state, &headers, &user, credential.is_some(), aid, surface).await
+        };
+        return match done {
+            Ok(v) => {
+                changed_from(&state, &it, "approve", b.surface.as_deref());
+                Json(json!({ "id": id, "result": v })).into_response()
+            }
+            Err(r) => r,
+        };
     }
     // A phone hold is approved only where the owner sees the screen it is about:
     // never from a notification, a Live Activity, a widget or Siri. Deny is always allowed.
@@ -946,6 +1018,96 @@ async fn decide_gateway(
     )
     .await
     .map_err(|e| e.into_response())
+}
+
+/// 409 `expired` when this approval row is `expired`, or still `pending` past its
+/// `expires_at` (the sweep runs now and closes it). `None` = not expired.
+fn expired_hold(state: &AppState, owner: &str, approval_id: &str) -> Option<Response> {
+    let conn = state.db.connect().ok()?;
+    let (st, expires_at): (String, Option<String>) = conn
+        .query_row("SELECT state, expires_at FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![approval_id, owner], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .ok()
+        .flatten()?;
+    drop(conn);
+    let now = Utc::now();
+    let past = expires_at.as_deref().and_then(parse_ts).is_some_and(|t| t <= now);
+    match st.as_str() {
+        "expired" => {}
+        "pending" if past => {
+            if let Err(e) = crate::phone_messages::expire_due(&state.db, now) {
+                return Some(err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.message));
+            }
+        }
+        _ => return None,
+    }
+    Some((StatusCode::CONFLICT, Json(json!({ "error": "expired", "code": "EXPIRED", "message": "This hold expired. Ask again if it is still needed.", "id": format!("approval:{approval_id}") }))).into_response())
+}
+
+/// A text gate refusal as the inbox answers it: `{"error": "<code>", "code": "<CODE>", "message"}`.
+fn text_err(e: &crate::phone_messages::ToolError, approval_id: &str) -> Response {
+    (e.status(), Json(json!({ "error": e.code, "code": e.code.to_uppercase(), "message": e.message, "id": format!("approval:{approval_id}") }))).into_response()
+}
+
+/// Approve a held text: [`crate::phone_messages::text_approval_gate`] (person, full review
+/// surface, the payload hash shown, before the deadline), then the shared decide (kernel
+/// receipt and token; the row is never written here), then the job is queued.
+async fn approve_text(
+    state: &Arc<AppState>,
+    headers: &axum::http::HeaderMap,
+    user: &AuthUser,
+    api_credential: bool,
+    approval_id: &str,
+    surface: crate::phone_messages::ApprovalSurface,
+    payload_hash: &str,
+) -> Result<Value, Response> {
+    use crate::phone_messages as pm;
+    let refused = {
+        let mut conn = state.db.connect().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string()))?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string()))?;
+        let input = pm::ApprovalInput { surface, via: pm::ApprovalVia::Person, payload_hash, actor: &user.user_id };
+        match pm::text_approval_gate(&tx, &user.user_id, approval_id, &input, Utc::now()) {
+            Ok(_) => None,
+            Err(e) => {
+                // The gate marked the job and hold expired: keep that write.
+                if e.code == "expired" && tx.commit().is_ok() {
+                    pm::expiry_changed();
+                }
+                Some(e)
+            }
+        }
+    };
+    if let Some(e) = refused {
+        if e.code == "expired" {
+            pm::closed_by_expiry(&state.db, &[approval_id.to_string()]);
+        }
+        return Err(text_err(&e, approval_id));
+    }
+    let approval = decide_gateway(state, headers, user, api_credential, approval_id, true).await?;
+    match pm::finish_approved(&state.db, &user.user_id, approval_id, surface, Utc::now()) {
+        Ok(job) => Ok(json!({ "state": "approved", "job": job.to_json(), "approval": approval })),
+        Err(e) => {
+            if e.code == "expired" {
+                pm::expiry_changed();
+                pm::closed_by_expiry(&state.db, &[approval_id.to_string()]);
+            }
+            Err(text_err(&e, approval_id))
+        }
+    }
+}
+
+/// Deny a held text, from any surface: the shared decide, then the job is cancelled.
+async fn deny_text(
+    state: &Arc<AppState>,
+    headers: &axum::http::HeaderMap,
+    user: &AuthUser,
+    api_credential: bool,
+    approval_id: &str,
+    surface: crate::phone_messages::ApprovalSurface,
+) -> Result<Value, Response> {
+    let approval = decide_gateway(state, headers, user, api_credential, approval_id, false).await?;
+    let job = crate::phone_messages::finish_denied(&state.db, &user.user_id, approval_id, surface, Utc::now()).map_err(|e| text_err(&e, approval_id))?;
+    Ok(json!({ "state": "denied", "job": job.to_json(), "approval": approval }))
 }
 
 /// Approve a `peer_held` item: the held A2A message goes to the bot as a stranger-trust turn
@@ -1548,6 +1710,49 @@ mod tests {
         // Already resolved: a second tap is a clean 404, not a double send.
         let (s, _) = call(&app, "user-a", "/inbox/approval:ap1/approve", json!({})).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_text_approve_from_a_notification_is_review_required() {
+        use crate::phone_messages as pm;
+        let st = setup().await;
+        let principal = pm::Principal::parse("bot:b1").unwrap();
+        let thread = pm::ThreadFacts { shared: true, has_history: true, is_group: false, title: Some("Sam".into()), channel: "imessage".into() };
+        let new = pm::NewSend {
+            owner: "user-a",
+            phone_id: "phone-1",
+            principal: &principal,
+            draft_id: None,
+            conversation_id: "c1",
+            body: "on my way",
+            idempotency_key: "inbox-test-key-1",
+            thread,
+            hold: pm::HoldContext::default(),
+            provenance: None,
+        };
+        let job = pm::create_send_job(&st.db, &new, Utc::now()).unwrap().job;
+        let aid = job.approval_id.clone().unwrap();
+        let id = format!("approval:{aid}");
+        let c = st.db.connect().unwrap();
+        let items = collect(&c, "user-a", 30).unwrap();
+        let it = items.iter().find(|i| i["id"] == json!(id)).expect("the text is in Needs you");
+        assert_eq!((it["subkind"].as_str(), it["approveInline"].as_bool(), it["private"].as_bool()), (Some("text_send"), Some(false), Some(true)));
+        assert!(!it["summary"].as_str().unwrap().contains("on my way") && !it["summary"].as_str().unwrap().contains("Sam"), "the summary is content-free");
+        assert_eq!(it["detail"]["textSend"]["text"], "on my way");
+        assert_eq!(it["payloadHash"].as_str(), Some(job.payload_hash.as_str()));
+        let app = needs_router().with_state(st.clone());
+        let path = format!("/inbox/{id}/approve");
+        for surface in ["notification", "widget", "live_activity", "siri", "shortcut"] {
+            let (s, v) = call(&app, "user-a", &path, json!({ "surface": surface, "payloadHash": job.payload_hash })).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{surface}: {v}");
+        }
+        let state: String = c.query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap();
+        assert_eq!(state, "pending", "nothing was approved");
+        assert_eq!(pm::load_job(&c, "user-a", &job.id).unwrap().unwrap().state, pm::JobState::AwaitingApproval);
+        // Deny works from the same notification.
+        let (s, v) = call(&app, "user-a", &path, json!({ "decision": "deny", "surface": "notification" })).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(pm::load_job(&c, "user-a", &job.id).unwrap().unwrap().state, pm::JobState::Cancelled);
     }
 
     #[tokio::test]
