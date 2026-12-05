@@ -211,6 +211,9 @@ export function describeResult(r: AddResult, label: string): string[] {
         `Saved key:  ${r.expectedFingerprint ?? "unknown"}`,
         `Seen now:   ${r.fingerprint ?? "unknown"}`,
         "If you did not expect this, do not connect.",
+        ...(r.fingerprint
+          ? [`If you changed this server's key yourself: gizzi computers add ${label} --trust-new-key ${r.fingerprint}`]
+          : []),
       ]
     default:
       return [`${label} did not connect.${r.message ? " " + r.message : ""}`]
@@ -240,6 +243,115 @@ export async function addComputer(p: ParsedHost, key: { key?: string; newKey?: b
   const conn = await createConnection(p, vault.id, name)
   const result = await connectConnection(conn.id, vault.id)
   return { ...result, keyId: vault.id, computerId: result.computerId ?? conn.computer_id }
+}
+
+// ── Trust a changed host key (platform hostkey-api) ─────────────────────────
+
+export type SavedConnection = {
+  id: string
+  name?: string
+  host: string
+  port: number
+  username: string
+  key_id?: string | null
+  host_key_fingerprint?: string | null
+}
+
+/** The saved, pinned server for user@host:port. Trusting a key only applies to a host that has one pinned. */
+export async function findPinnedConnection(p: ParsedHost): Promise<SavedConnection> {
+  const rows = await call<SavedConnection[]>("Listing saved servers", "/api/v1/ssh-connections")
+  const host = hostForApi(p.host).toLowerCase()
+  const same = (Array.isArray(rows) ? rows : []).filter(
+    (r) => String(r.host).toLowerCase() === host && Number(r.port) === p.port && r.username === p.user,
+  )
+  const pinned = same.filter((r) => r.host_key_fingerprint)
+  const label = formatHost(p)
+  if (!same.length) throw new RouteError(`No saved server for ${label}. Add it first: gizzi computers add ${label}`)
+  if (!pinned.length) throw new RouteError(`${label} has no trusted key yet, so there is nothing to replace. Connect normally.`)
+  if (pinned.length > 1)
+    throw new RouteError(`Several saved servers match ${label} (${pinned.map((r) => r.id).join(", ")}). Remove the extras first.`)
+  return pinned[0]
+}
+
+/** 409 body of trust-host-key. */
+type TrustRefusalBody = {
+  error?: string
+  message?: string
+  seen_fingerprint?: string | null
+  given_fingerprint?: string | null
+  trusted_fingerprint?: string | null
+}
+
+export type TrustResult = AddResult & {
+  /** Set when nothing was trusted. */
+  trustRefused?: { code: string; seenFingerprint?: string; givenFingerprint: string; trustedFingerprint?: string }
+}
+
+/**
+ * Connect once so the runtime sees the server's key now, then trust `fingerprint`
+ * only if it is that key. The runtime checks again and never pins a key it did
+ * not see itself; a 409 is a refusal with both fingerprints.
+ */
+export async function trustNewKey(p: ParsedHost, fingerprint: string): Promise<TrustResult> {
+  const given = fingerprint.trim()
+  if (!given) throw new RouteError("Give the new key's fingerprint: --trust-new-key SHA256:...")
+  const saved = await findPinnedConnection(p)
+  const keyId = saved.key_id ?? undefined
+  const first = await connectConnection(saved.id, keyId)
+  if (first.state !== "host_key_changed") return first
+  if (first.fingerprint !== given) {
+    return {
+      ...first,
+      trustRefused: {
+        code: "fingerprint_mismatch",
+        seenFingerprint: first.fingerprint,
+        givenFingerprint: given,
+        trustedFingerprint: first.expectedFingerprint,
+      },
+    }
+  }
+  try {
+    const answer = await gateway<ConnectAnswer>(
+      `/api/v1/ssh-connections/${encodeURIComponent(saved.id)}/trust-host-key`,
+      post({ fingerprint: given }),
+    )
+    return { ...mapConnectAnswer(answer, keyId), connectionId: answer.id ?? saved.id }
+  } catch (e) {
+    const err = toRouteError(e, "Trusting the new key")
+    if (err.status !== 409) throw err
+    const text = e instanceof Error ? e.message : String(e)
+    let body: TrustRefusalBody = {}
+    try {
+      body = JSON.parse(/— (.*)$/s.exec(text)?.[1] ?? "{}")
+    } catch {}
+    return {
+      ...first,
+      message: err.message,
+      trustRefused: {
+        code: body.error ?? err.code ?? "trust_refused",
+        seenFingerprint: body.seen_fingerprint ?? first.fingerprint,
+        givenFingerprint: body.given_fingerprint ?? given,
+        trustedFingerprint: body.trusted_fingerprint ?? first.expectedFingerprint,
+      },
+    }
+  }
+}
+
+/** Plain-word lines for a trust attempt. */
+export function describeTrust(r: TrustResult, label: string): string[] {
+  if (r.trustRefused) {
+    return [
+      `Nothing was trusted for ${label}.${r.trustRefused.code === "fingerprint_mismatch" ? " The server shows a different key than the one you gave." : r.message ? " " + r.message : ""}`,
+      `Server shows: ${r.trustRefused.seenFingerprint ?? "unknown"}`,
+      `You gave:     ${r.trustRefused.givenFingerprint}`,
+      `Still trusted: ${r.trustRefused.trustedFingerprint ?? "unknown"}`,
+    ]
+  }
+  if (r.state === "connected" || r.state === "auth_failed" || r.state === "unreachable") {
+    const lines = describeResult(r, label)
+    return r.fingerprint ? [...lines, `Trusted key: ${r.fingerprint}`] : lines
+  }
+  return describeResult(r, label)
 }
 
 // ── Lists to pick from ──────────────────────────────────────────────────────
