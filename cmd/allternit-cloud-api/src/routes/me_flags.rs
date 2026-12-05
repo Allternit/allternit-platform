@@ -21,6 +21,8 @@
 //! (`ALLTERNIT_ADMIN_USER_IDS`). `flags.files_drive` gates the Files drive
 //! (Files tab, sharing) and works the same way with
 //! `ALLTERNIT_FILES_DRIVE_ENABLED` / `ALLTERNIT_FILES_DRIVE_USER_IDS`.
+//! `flags.native_bridge` (web `phone.nativeBridge`) gates the phone Messages tools:
+//! `ALLTERNIT_NATIVE_BRIDGE_ENABLED` / `_USER_IDS`, no admin shortcut.
 //!
 //! GET also accepts a paired computer's runtime device credential
 //! (`allternit_runtime_…`) and answers as the device's owner, so a gizzi that
@@ -136,6 +138,10 @@ fn with_features(mut flags: Value, user_id: &str) -> Value {
         // The one Files drive check: the relay, wake consent, snapshot
         // ingest, the sharing gateway and this answer all call it.
         map.insert("files_drive".to_string(), Value::Bool(files_drive_on(user_id)));
+        // Native Bridge (phone Messages tools and Settings): off unless enabled or listed.
+        // Web reads it as `phone.nativeBridge`. Never an admin shortcut: the runtime's
+        // `phone_messages::enabled_for` has none, and the two must agree.
+        map.insert("native_bridge".to_string(), Value::Bool(native_bridge_on(user_id)));
     }
     flags
 }
@@ -151,6 +157,18 @@ pub fn files_drive_on(user_id: &str) -> bool {
         std::env::var("ALLTERNIT_FILES_DRIVE_USER_IDS").ok().as_deref(),
         user_id,
         auth::is_admin_user(user_id),
+    )
+}
+
+/// The owner's `native_bridge` flag: `ALLTERNIT_NATIVE_BRIDGE_ENABLED` for everyone,
+/// else the ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`. Same rule as the runtime's
+/// `phone_messages::enabled_for`.
+pub fn native_bridge_on(user_id: &str) -> bool {
+    feature_on(
+        std::env::var("ALLTERNIT_NATIVE_BRIDGE_ENABLED").ok().as_deref(),
+        std::env::var("ALLTERNIT_NATIVE_BRIDGE_USER_IDS").ok().as_deref(),
+        user_id,
+        false,
     )
 }
 
@@ -458,6 +476,12 @@ mod tests {
         assert_eq!(flags["flags"]["botsIntroSeenAt"], Value::Null, "stored flags untouched");
         assert!(flags["flags"]["meetings"].is_boolean());
         assert!(flags["flags"]["files_drive"].is_boolean());
+        assert!(flags["flags"]["native_bridge"].is_boolean());
+        assert!(!feature_on(None, None, "user_1", false), "default off, admins get no shortcut here");
+        assert!(matches!(
+            validate_updates(&json!({ "native_bridge": "2026-12-04T00:00:00Z" })),
+            Err(ApiError::BadRequest(_))
+        ));
         assert!(matches!(
             validate_updates(&json!({ "files_drive": "2026-11-15T00:00:00Z" })),
             Err(ApiError::BadRequest(_))
