@@ -28,4 +28,14 @@ class AciHomePrefsTest {
         val s = AciViewsState().move(0, 3).toggleHidden("files").toggleBig("projects").withLayout(AciHomeLayout.List).toggleWidget("needs-you")
         assertEquals(s, AciHomePrefs.parse(AciHomePrefs.encodeViews(s), s.layout.raw, AciHomePrefs.encodeWidgets(s)))
     }
+
+    /** A5 gap b: samples from several computers average per time bucket, oldest first; old and empty buckets drop out. */
+    @Test fun cpuBucketsAverageAcrossComputersAndSkipEmptyBuckets() {
+        val now = 86_400_000L * 10
+        val hour = 3_600_000L
+        val a = listOf((now - 23 * hour) to 10.0, (now - hour / 2) to 50.0, (now - 30 * hour) to 99.0)
+        val b = listOf((now - hour / 4) to 70.0)
+        assertEquals(listOf(10.0, 60.0), aciBucketCpu(listOf(a, b), now, columns = 24))
+        assertEquals(emptyList<Double>(), aciBucketCpu(emptyList(), now))
+    }
 }

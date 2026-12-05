@@ -197,6 +197,17 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
                 Text(computer.name, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Box(Modifier.heightIn(min = 44.dp).clickable { onDone() }.padding(start = 12.dp).testTag("aciConsoleDone"), contentAlignment = Alignment.Center) { Text("Done", color = c.textPrimary, fontSize = 15.sp) }
             }
+            // A server saved over SSH (A6, decision O5) has no Allternit runtime, so the cloud host routes have nothing for it:
+            // say so once instead of ten tabs of "not available" (W7 GAP, S0 §5 "No Allternit runtime on this computer").
+            if (computer.group == SAVED_SERVER_GROUP) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp).testTag("aciConsoleSavedServer"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CCard {
+                        CTitle("No Allternit runtime on this computer")
+                        CText("Allternit reaches this server over SSH. Live health, services, files and settings show here once the Allternit runtime runs on it.")
+                    }
+                    About(computer, null)
+                }
+            } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailTab.entries.forEach { t ->
                     val on = t == tab
@@ -220,6 +231,7 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
                     DetailTab.Health -> HealthTab(computer)
                     DetailTab.Settings -> SettingsTab(current, onChanged, onDone, onWholeDisk = { current = current.copy(wholeDisk = it) })
                 }
+            }
             }
         }
     }

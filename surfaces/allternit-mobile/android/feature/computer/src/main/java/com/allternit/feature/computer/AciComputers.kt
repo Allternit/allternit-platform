@@ -91,6 +91,11 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var pairOpen by remember { mutableStateOf(false) }
+    /** Add a computer sheet (A6): null = closed, else the Quick connect text. */
+    var addText by remember { mutableStateOf<String?>(null) }
+    /** Bumped after the sheet saves a host, so the console re-reads its list (and the saved SSH servers, O5). */
+    var consoleReload by remember { mutableIntStateOf(0) }
+    val sshApi = remember(host.backend) { SshAddApi(host.backend) }
     var pickerOpen by remember { mutableStateOf(false) }
     var openComputer by remember { mutableStateOf<ComputerRecord?>(null) }
     var detail by remember { mutableStateOf<AciDevice?>(null) }
@@ -220,7 +225,9 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 )
             }
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
-            if (consoleOn) AciConsoleSection(host.restorePoints)
+            // Termius-style Quick connect (A6): user@host parses live; Connect opens the Add a computer sheet with it.
+            if (host.signedIn) AciQuickConnectField { addText = it }
+            if (consoleOn) AciConsoleSection(host.restorePoints, savedServers = { sshApi.savedServers() }, reloadKey = consoleReload)
             // A Linux computer that runs in this phone's WebView (CONTRACT section 5.1 label). Signed-in users only.
             if (host.signedIn && BROWSER_COMPUTER_LIVE) {
                 AciRoundedCard(Modifier.padding(bottom = 12.dp)) {
@@ -280,10 +287,19 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         }
     }
     // Item 8: no composer in ACI, so Add a computer is the dark New pill bottom-right; it hides while the page scrolls down.
-    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { pairOpen = true }
+    // A6: the pill opens the Add a computer sheet (one field, Found on your network, Import / Pair / Cloud); signed out it
+    // shows the pairing steps, since the SSH routes live on a signed-in computer.
+    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { if (host.signedIn) addText = "" else pairOpen = true }
     }
     replayAgent?.let { a -> AciAgentReplaySheet(a, loadSteps = { agentsStore.steps(it.runId) }, onDismiss = { replayAgent = null }) }
     if (pairOpen) AciPairComputerSheet { pairOpen = false }
+    addText?.let { initial ->
+        AciAddComputerSheet(
+            backend = host.backend, initial = initial, onDismiss = { addText = null },
+            onSaved = { consoleReload++ },
+            onPair = { addText = null; pairOpen = true },
+        )
+    }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }
     if (pickerOpen) AciComputerScreenSheet(onDismiss = { pickerOpen = false })
     detail?.let { d ->

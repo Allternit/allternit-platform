@@ -67,6 +67,7 @@ import com.allternit.feature.chat.ChatViewModel
 import com.allternit.feature.chat.SessionContext
 import com.allternit.feature.artifacts.ArtifactDetailsScreen
 import com.allternit.feature.artifacts.ArtifactsLibraryScreen
+import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.projects.ProjectsListScreen
 import com.allternit.feature.projects.ProjectsNav
 import com.allternit.feature.shell.backdrop.BackdropScope
@@ -727,6 +728,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 )
             } else androidx.compose.foundation.layout.Spacer(Modifier.size(ModeHubSpec.ORB_DP.dp))
         },
+        keyLineOf = { id -> aciKeyLine(id, signedIn = account != null, context = context) },
     )
 
     remember { com.allternit.feature.office.OfficeFeature.install() }
@@ -1674,6 +1676,53 @@ private fun ProjectBackgroundEditor(scopeId: String) {
  * ACI home's Next task widget and Automation Tasks key line (Shell IA 12-04 A5, web useNextTask): the soonest future
  * `next_run_at` among routines that are not paused, and the next three as "name · when".
  */
+/**
+ * ACI home's live key line for a view whose screen lives in another module (A5 gap a; web aciKeyLine): the count or the
+ * empty words, read from the same client that view's screen uses. Null for any other view.
+ */
+private suspend fun aciKeyLine(id: String, signedIn: Boolean, context: android.content.Context): String? {
+    fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
+    return when (id) {
+        "projects" -> {
+            if (!signedIn) return "Sign in to see your projects"
+            val store = com.allternit.feature.projects.ProjectsLibraryStore(context)
+            store.load()
+            val n = store.projects.count { !it.isArchived }
+            when {
+                n > 0 -> plural(n, "project")
+                store.failures.isNotEmpty() -> "Couldn’t load projects"
+                store.noComputer -> "Connect a computer to see projects"
+                else -> "No projects yet"
+            }
+        }
+        "artifacts" -> {
+            if (!signedIn) return "Sign in to see your artifacts"
+            val total = com.allternit.feature.artifacts.ArtifactsV2Client.counts("all")?.total ?: return "Couldn’t load artifacts"
+            if (total == 0) "Nothing made yet" else plural(total, "artifact")
+        }
+        "catalog" -> {
+            if (!signedIn) return "Sign in to browse the Catalog"
+            // The Catalog's "yours" list (CustomizeRoot reads `connectors`).
+            when (val r = com.allternit.feature.artifacts.LibraryNet.get("connectors")) {
+                is com.allternit.core.api.ApiResult.Ok -> r.value.listUnder("connectors", "items").size.let { if (it == 0) "Nothing installed yet" else "$it installed" }
+                else -> "Couldn’t load the Catalog"
+            }
+        }
+        "freeweights" -> when (val r = com.allternit.feature.models.FreeweightsApi.catalog()) {
+            is com.allternit.feature.models.FwLoad.Live -> if (r.value.isEmpty()) "No models yet" else plural(r.value.size, "model")
+            is com.allternit.feature.models.FwLoad.Down -> "Freeweights isn’t answering"
+        }
+        "meetings" -> {
+            if (!signedIn) return "Sign in to see your meetings"
+            runCatching { com.allternit.feature.meetings.MeetingsClient.list("upcoming") }.fold(
+                { list -> if (list.isEmpty()) "No upcoming meetings" else "${list.size} upcoming" },
+                { "Couldn’t load meetings" },
+            )
+        }
+        else -> null
+    }
+}
+
 private suspend fun aciNextTask(backend: com.allternit.feature.chat.ChatBackend): com.allternit.feature.computer.AciNextTask {
     val api = com.allternit.feature.automation.AutomationApi(backend)
     return when (val r = api.routines()) {

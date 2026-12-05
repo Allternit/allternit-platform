@@ -188,6 +188,24 @@ Rename applies to the machine. **Hold to unpair** signs out every runtime groupe
 
 The development CLI also accepts `allternit computers unpair <id> --yes`. The confirmation flag is required. See [Pairing contract](/dev/computer-pairing) for the API and identity rules.
 
+## Add a server over SSH
+
+<Note>
+Prepared for the build train (Shell IA 12-04: web W7, Android A6, iOS I6). Not live yet.
+</Note>
+
+The Computers console has a **Quick connect** field and an **Add a computer** sheet, on Desktop, the web, and the Android app (on Android, the **Add a computer** button opens the sheet).
+
+1. Type the server's address in one field: `deploy@box.example.com:2200`, an IP, or a name. The user defaults to `root` and the port to `22`. As you type, the address splits into **User**, **Host** and **Port**, plus the **Key** from your vault. With no vault key yet, tap **Create a vault key**.
+2. Tap **Save & connect**. Your computer saves the server and dials it, which can take up to 8 seconds. The sheet shows what happened: connected, the sign-in was refused, the host did not answer, or the host key changed (with the key seen now and the trusted one). It never says connected unless the server signed you in.
+3. If the server refused the key, sign in once with its password. The password is used for that one sign-in and is not saved. Allternit adds your vault public key to `~/.ssh/authorized_keys` on the server, so the key signs in next time. **Copy public key** copies it so you can add it yourself.
+
+A saved server shows in the Computers console as **Your server**, in the **Your servers** group. It has no Allternit runtime, so its detail says so instead of showing health, files or settings.
+
+**Found on your network** lists computers with Remote Login (SSH) turned on, and **Import** reads the hosts in `~/.ssh/config`. Both read the computer running Allternit Desktop, only while the sheet is open. When that computer can't do it (an older app, or a request that does not come from it), the tile is turned off and says why. **Pair** opens the pairing steps. On Android, **Cloud** says where to get a cloud computer, since the app has no way to start one yet.
+
+For developers: the routes are `POST /api/v1/ssh-connections`, `POST /api/v1/ssh-connections/:id/connect` (optional `one_time_password`), `GET /api/v1/ssh-keys`, `POST /api/v1/ssh-keys/generate`, `GET /api/v1/ssh-keys/:id`, `GET /api/v1/computers/discover`, `GET /api/v1/ssh-connections/config-hosts` and `GET /api/v1/computers?kind=byo_vps` on allternit-api. The phone sends them to your picked computer through the runtime relay. See [SSH connections](/api/ssh) and [SSH keys](/api/ssh-keys).
+
 ## Online, asleep or offline
 
 Settings → Computers shows each paired computer as **Online**, **Asleep** or **Offline**, when it was last seen, and the next routine it is due to run. The same list appears in Settings on the phone layout and the installed phone app.

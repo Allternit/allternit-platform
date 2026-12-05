@@ -5,6 +5,9 @@ import com.allternit.core.design.PixelWordmark
 import com.allternit.core.design.MatrixLogo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -517,7 +520,8 @@ private fun AciBigCard(id: String, lit: Boolean, onClick: () -> Unit, modifier: 
     val line = when (id) {
         "browser" -> com.allternit.feature.computer.AciBrowserRecent.current(context)?.let { "Recent: ${it.host.ifEmpty { it.url }}" } ?: "Start page"
         "computers" -> com.allternit.feature.computer.AciComputersStore.state.keyLine
-        else -> meta.blurb.substringBefore('.')
+        // The live line ACI home loaded ("15 projects", "No models yet"); the blurb until then.
+        else -> com.allternit.feature.computer.AciKeyLines.of(id) ?: meta.blurb.substringBefore('.')
     }
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -564,7 +568,10 @@ private fun AciViewRow(id: String, lit: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** A row while editing the ACI rail: − / + (hide / show), Big, Move up / down. Every action is a visible tap. */
+/**
+ * A row while editing the ACI rail: − / + (hide / show), Big, Move up / down, and a grip to drag (A5 gap c: the same drag
+ * as ACI home's ✎ sheet, a drag of half a row moves it one place). Every drag has its visible tap (Move up / down).
+ */
 @Composable
 private fun AciEditRow(
     id: String, hidden: Boolean, big: Boolean, canUp: Boolean, canDown: Boolean,
@@ -572,6 +579,13 @@ private fun AciEditRow(
 ) {
     val c = AllternitTheme.colors
     val meta = com.allternit.feature.computer.AciViews.meta(id)
+    val rowPx = with(LocalDensity.current) { 44.dp.toPx() }
+    var dragging by remember { mutableStateOf(false) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    // The grip's gesture outlives recompositions: read the latest bounds and mover.
+    val up by androidx.compose.runtime.rememberUpdatedState(canUp)
+    val down by androidx.compose.runtime.rememberUpdatedState(canDown)
+    val move by androidx.compose.runtime.rememberUpdatedState(onMove)
     @Composable
     fun small(icon: Int, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
         Box(
@@ -582,7 +596,11 @@ private fun AciEditRow(
         ) { Icon(painterResource(icon), contentDescription = null, tint = if (enabled) c.textSecondary else c.borderStrong, modifier = Modifier.size(16.dp)) }
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp).heightIn(min = 44.dp).testTag("drawerAciEditRow_$id"),
+        Modifier.fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer { translationY = if (dragging) dragOffset else 0f; shadowElevation = if (dragging) 8f else 0f }
+            .background(c.bgPrimary)
+            .padding(start = 8.dp, end = 4.dp).heightIn(min = 44.dp).testTag("drawerAciEditRow_$id"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         small(if (hidden) DesignR.drawable.ph_plus_circle else DesignR.drawable.ph_minus_circle_fill, if (hidden) "Show ${meta.label}" else "Hide ${meta.label}", "drawerAciHide_$id", onClick = onHide)
@@ -608,6 +626,24 @@ private fun AciEditRow(
         }
         small(DesignR.drawable.ph_arrow_up, "Move ${meta.label} up", "drawerAciUp_$id", enabled = canUp) { onMove(-1) }
         small(DesignR.drawable.ph_arrow_down, "Move ${meta.label} down", "drawerAciDown_$id", enabled = canDown) { onMove(1) }
+        Box(
+            Modifier.size(36.dp)
+                .pointerInput(id) {
+                    androidx.compose.foundation.gestures.detectDragGestures(
+                        onDragStart = { dragging = true; dragOffset = 0f },
+                        onDragEnd = { dragging = false; dragOffset = 0f },
+                        onDragCancel = { dragging = false; dragOffset = 0f },
+                    ) { change, amount ->
+                        change.consume()
+                        dragOffset += amount.y
+                        if (dragOffset > rowPx / 2 && down) { move(1); dragOffset -= rowPx }
+                        else if (dragOffset < -rowPx / 2 && up) { move(-1); dragOffset += rowPx }
+                    }
+                }
+                .clearAndSetSemantics {}
+                .testTag("drawerAciGrip_$id"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(DesignR.drawable.ph_dots_three_vertical), contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(16.dp)) }
     }
 }
 
