@@ -54,6 +54,7 @@ struct CustomizeScreen: View {
     /// A built-in plugin's page (web ItemDetail).
     @State private var featureDetail: CustomizeItem? = nil
     @StateObject private var connect = DirectoryConnectModel()
+    @Environment(\.isViewPreview) private var isViewPreview
     /// A connector's page.
     @State private var connectorDetail: DirectoryEntry? = nil
     /// A curated collection opened from the connectors hero.
@@ -333,8 +334,11 @@ struct CustomizeScreen: View {
             }
         }
         // ACI's MCP Apps entry (and any other link) lands on a Catalog tab.
-        .onAppear(perform: takeTabRequest)
-        .onReceive(NotificationCenter.default.publisher(for: CatalogTabRequest.notification)) { _ in takeTabRequest() }
+        // An ACI home live preview never takes the pending tab (the real screen does).
+        .onAppear { if !isViewPreview { takeTabRequest() } }
+        .onReceive(NotificationCenter.default.publisher(for: CatalogTabRequest.notification)) { _ in
+            if !isViewPreview { takeTabRequest() }
+        }
         .task { connect.onChanged = { await load(.connectors, force: true) } }
         #if DEBUG
         // `-customize-section <skills|connectors|plugins>` (DEBUG only): land on a section.

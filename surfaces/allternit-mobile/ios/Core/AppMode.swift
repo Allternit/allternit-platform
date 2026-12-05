@@ -5,8 +5,8 @@ import SwiftUI
 ///
 /// `design` is skipped on iOS — on the web it opens an external window.
 /// This is the session-stamping / theme mode. The visible switcher is the
-/// drawer's mode dial over `ShellMode` (Home · Bots · Code · ACI), which
-/// maps onto these. Cowork is a composer-level toggle inside Chats
+/// mode orb over `ShellMode.pickable` (Home · Code · ACI), which maps onto
+/// these. Cowork is a composer-level toggle inside Chats
 /// (BottomDock.tsx ChatCoworkToggle), not a dial mode.
 enum AppMode: String, CaseIterable, Sendable {
     case chat
@@ -31,13 +31,22 @@ enum AppMode: String, CaseIterable, Sendable {
     var theme: ModeTheme { ModeTheme(mode: self) }
 }
 
-/// The phone shell's four modes — the PWA mode dial's Home · Bots · Code ·
-/// ACI (allternit-ai src/shell/mode-buttons.ts MODE_BUTTONS, phone-nav.ts
-/// `PhoneMode`). Each picks the drawer's rail, wordmark and recents and opens
-/// its root surface. `AppMode` stays the session-stamping / theme enum
-/// underneath (Bots stamps no surface of its own).
+/// The phone shell's scopes. Each picks the drawer's rail, wordmark and
+/// recents and opens its root surface. `AppMode` stays the session-stamping /
+/// theme enum underneath (Bots stamps no surface of its own).
+///
+/// Shell IA 2026-12-04 (handoffs/shell-ia-2026-12-04/DECISIONS.md "Modes"):
+/// the orb and hub pick only Home · Code · ACI (`pickable`, = ShellIA.shellModes).
+/// `bots` stays as the scope of the Bots rail (opened from the A://BOTS row,
+/// `AppModeStore.botsRail`); it is never a mode the user picks.
 enum ShellMode: String, CaseIterable, Sendable {
     case home, bots, code, aci
+
+    /// The modes the orb and the hub offer, in order (contract `SHELL_MODES`).
+    static let pickable: [ShellMode] = ShellIA.shellModes.compactMap { ShellMode(rawValue: $0.rawValue) }
+
+    /// False for `bots`: the Bots rail is not a mode.
+    var isPickable: Bool { self != .bots }
 
     var label: String {
         switch self {
@@ -121,25 +130,45 @@ enum ShellMode: String, CaseIterable, Sendable {
 /// Persists to UserDefaults under the same key the web uses in localStorage
 /// ("allternit-platform-mode", ModeSwitcher.tsx:73), so the contract stays
 /// recognizable across surfaces.
+///
+/// Shell state is `{ pickedMode: home|code|aci, botsRail }` (Shell IA PLAN.md
+/// decision 1). `shellMode` is the scope everything else reads: `.bots` while
+/// the Bots rail is open, else the picked mode.
 @MainActor
 final class AppModeStore: ObservableObject {
     static let storageKey = "allternit-platform-mode"
     static let shellStorageKey = "allternit-phone-mode"
+    /// Bots rail open (contract SHELL_KEYS bots-open).
+    static let botsRailStorageKey = ShellIA.Keys.botsOpen
+
+    /// Where the store reads and writes (`.standard` in the app).
+    private let defaults: UserDefaults
 
     @Published var mode: AppMode {
         didSet {
-            UserDefaults.standard.set(mode.rawValue, forKey: Self.storageKey)
+            defaults.set(mode.rawValue, forKey: Self.storageKey)
         }
     }
 
-    /// The mode dial's mode (Home · Bots · Code · ACI). Picks the drawer's
-    /// rail and recents; changed via `setShellMode` or by opening a section
-    /// that belongs to a mode.
-    @Published private(set) var shellMode: ShellMode {
+    /// The mode the orb picked (Home · Code · ACI, never `.bots`). The Bots
+    /// rail opens over it; closing the rail comes back to it.
+    @Published private(set) var pickedMode: ShellMode {
         didSet {
-            UserDefaults.standard.set(shellMode.rawValue, forKey: Self.shellStorageKey)
+            defaults.set(pickedMode.rawValue, forKey: Self.shellStorageKey)
         }
     }
+
+    /// The Bots rail is open: the drawer shows BotsDrawerRail, the content
+    /// pane the Bots root, and the orb lights no mode.
+    @Published private(set) var botsRail: Bool {
+        didSet {
+            defaults.set(botsRail, forKey: Self.botsRailStorageKey)
+        }
+    }
+
+    /// The scope the drawer, wordmark, recents and New pill follow: `.bots`
+    /// while the Bots rail is open, else the picked mode.
+    var shellMode: ShellMode { botsRail ? .bots : pickedMode }
 
     /// The section whose surface fills the content pane. Mode roots
     /// (Chats / Bots / Code / ACI) track `shellMode`; Projects, Artifacts,
@@ -156,28 +185,40 @@ final class AppModeStore: ObservableObject {
     @Published var automationKind: AutomationKind = .overview
 
     init(defaults: UserDefaults = .standard) {
-        let shell: ShellMode
+        self.defaults = defaults
+        let picked: ShellMode
+        let rail: Bool
         if launchArgumentEnabled("chat") {
-            shell = .home
+            picked = .home; rail = false
         } else if launchArgumentEnabled("code") {
-            shell = .code
+            picked = .code; rail = false
         } else if launchArgumentEnabled("browser") || launchArgumentEnabled("open-aci") {
-            shell = .aci
+            picked = .aci; rail = false
         } else if launchArgumentEnabled("bots") || launchArgumentEnabled("open-bots") || launchArgumentEnabled("open-bot-detail") {
-            shell = .bots
-        } else if let saved = defaults.string(forKey: Self.shellStorageKey).flatMap(ShellMode.init(rawValue:)) {
-            shell = saved
+            // Shell IA decision 2: what used to open Bots mode opens Home with the Bots rail.
+            picked = .home; rail = true
+        } else if let raw = defaults.string(forKey: Self.shellStorageKey), let saved = Self.migratedShellMode(raw) {
+            picked = saved.picked
+            rail = saved.botsRail || defaults.bool(forKey: Self.botsRailStorageKey)
+            if saved.migrated {
+                // Write the migrated value back once; the next launch reads it plainly.
+                defaults.set(picked.rawValue, forKey: Self.shellStorageKey)
+                defaults.set(true, forKey: Self.botsRailStorageKey)
+            }
         } else {
             // Pre-shell installs saved only the AppMode; map it across.
             switch defaults.string(forKey: Self.storageKey).flatMap(AppMode.init(rawValue:)) {
-            case .code: shell = .code
-            case .browser: shell = .aci
-            default: shell = .home
+            case .code: picked = .code
+            case .browser: picked = .aci
+            default: picked = .home
             }
+            rail = false
         }
-        self.shellMode = shell
-        self.mode = shell.appMode
-        self.activeTab = shell.rootTab
+        self.pickedMode = picked
+        self.botsRail = rail
+        let scope: ShellMode = rail ? .bots : picked
+        self.mode = scope.appMode
+        self.activeTab = scope.rootTab
         #if DEBUG
         // `-open-tab models` (DEBUG): open a section at launch, for screenshots and
         // Maestro flow 07. launchArgumentValue also covers `-open-tab=models`.
@@ -186,25 +227,66 @@ final class AppModeStore: ObservableObject {
         #endif
     }
 
-    /// Mode dial: switch modes and open the mode's root section.
+    /// A saved shell mode, migrated (Shell IA decision 2): a stored
+    /// `bots`/`Bots`/`bot` becomes Home with the Bots rail. nil = unreadable.
+    nonisolated static func migratedShellMode(_ raw: String) -> (picked: ShellMode, botsRail: Bool, migrated: Bool)? {
+        switch raw.lowercased() {
+        case "bots", "bot": return (.home, true, true)
+        default:
+            guard let mode = ShellMode(rawValue: raw), mode.isPickable else { return nil }
+            return (mode, false, false)
+        }
+    }
+
+    /// Orb / hub: pick a mode and open its root section. Leaves the Bots rail.
     /// Picking any mode, the current one included, lands on that mode's root:
     /// the shell clears its open session, artifact and overview on `.shellModeReset`.
+    /// A legacy `.bots` pick (`-shell-mode bots`) opens Home with the Bots rail.
     func setShellMode(_ next: ShellMode) {
-        shellMode = next
+        guard next.isPickable else {
+            openBotsRail(over: .home)
+            return
+        }
+        pickedMode = next
+        if botsRail { botsRail = false }
         activeTab = next.rootTab
         if mode != next.appMode { mode = next.appMode }
         NotificationCenter.default.post(name: .shellModeReset, object: nil)
     }
 
-    /// Open a section. A mode's own section (Chats, Bots, Code, ACI) moves
-    /// the dial to that mode; shared sections keep the current mode. Chats
-    /// always lands on plain chat (cowork is a composer toggle inside it).
+    /// The A://BOTS row: open the Bots rail and the Bots root, over the
+    /// picked mode (or `over`, for links that used to open Bots mode). The orb
+    /// lights no mode while it is open.
+    func openBotsRail(over base: ShellMode? = nil) {
+        if let base, base.isPickable { pickedMode = base }
+        botsRail = true
+        activeTab = ShellMode.bots.rootTab
+        if mode != ShellMode.bots.appMode { mode = ShellMode.bots.appMode }
+        NotificationCenter.default.post(name: .shellModeReset, object: nil)
+    }
+
+    /// Close the Bots rail and go back to the picked mode's root.
+    func closeBotsRail() {
+        guard botsRail else { return }
+        setShellMode(pickedMode)
+    }
+
+    /// Open a section. A mode's own section (Chats, Code, ACI) moves the
+    /// orb to that mode and leaves the Bots rail; the Bots root (`.agents`,
+    /// used by links, settings and the old Bots entries) opens the Bots rail
+    /// over Home (Shell IA decision 2); shared sections keep the current
+    /// scope. Chats always lands on plain chat (cowork is a composer toggle).
     func selectBarItem(_ item: ModeBarItem) {
         activeTab = item
-        if let owner = ShellMode.owner(of: item) {
-            shellMode = owner
-            if mode != owner.appMode { mode = owner.appMode }
+        guard let owner = ShellMode.owner(of: item) else { return }
+        if owner.isPickable {
+            pickedMode = owner
+            if botsRail { botsRail = false }
+        } else if !botsRail {
+            pickedMode = .home
+            botsRail = true
         }
+        if mode != owner.appMode { mode = owner.appMode }
     }
 }
 

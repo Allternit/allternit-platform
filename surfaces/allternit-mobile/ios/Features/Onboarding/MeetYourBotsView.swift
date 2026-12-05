@@ -100,7 +100,7 @@ struct MeetYourBotsHost: ViewModifier {
                     // in (or the main bot) in Bots mode.
                     if let openBotId {
                         BotModeStore.shared.pendingOpenBotId = openBotId
-                        modeStore.selectBarItem(.agents)
+                        modeStore.openBotsRail()
                     }
                 })
             }

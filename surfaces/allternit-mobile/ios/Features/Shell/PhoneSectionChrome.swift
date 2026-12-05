@@ -66,6 +66,8 @@ struct PhoneNewPill: View {
     let action: () -> Void
 
     @Environment(\.phoneOrbLineBelow) private var orbLineBelow
+    /// ACI home live previews show the screen, not its actions.
+    @Environment(\.isViewPreview) private var isViewPreview
     /// Global centre of the pill's laid-out slot (the anchor below, which
     /// no offset touches).
     @State private var laidOutCenterY: CGFloat?
@@ -84,6 +86,10 @@ struct PhoneNewPill: View {
     }
 
     var body: some View {
+        if isViewPreview { EmptyView() } else { slot }
+    }
+
+    private var slot: some View {
         // The anchor holds the slot and is measured; the pill draws over it.
         // Measuring the pill itself would include its own offsets (the drop
         // and the scroll hide), and every move would re-measure: a layout loop.

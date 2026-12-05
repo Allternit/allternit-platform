@@ -48,19 +48,14 @@ struct BotSessionsScreen: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
-    /// The window's top safe-area inset: the docking title's layer starts at the
-    /// status bar, and the header row (44 pt) sits right under it.
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     var body: some View {
         // The block title BOT SESSIONS docks into the header, 12 pt after ‹, and stops
         // left of the capsule (same setup as Code sessions).
         BotThreadsOverview(botId: nil, title: "Sessions", showsTitleRow: false,
                            externalQuery: query, statusFilter: status,
-                           dockChrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
-                                                leading: CodeGlassRoundButton.dockLeading))
+                           // The docking title's layer starts at the status bar; the header row (44 pt) sits right under it.
+                           dockChrome: .overlayBelowStatusBar(barOffset: PhoneHeaderMetrics.barHeight / 2,
+                                                              leading: CodeGlassRoundButton.dockLeading))
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4) }
             .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .background(Color("BgPrimary").ignoresSafeArea())

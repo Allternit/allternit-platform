@@ -23,6 +23,7 @@ struct ArtifactsLibraryView: View {
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @StateObject private var store = ArtifactLibraryStore.shared
+    @Environment(\.isViewPreview) private var isViewPreview
     @State private var barHidden = false
     @StateObject private var launcher = ArtifactStudioLauncher.shared
     @AppStorage("allternit-overview-layout:phone:artifacts") private var layoutRaw = LibraryLayout.grid.rawValue
@@ -198,7 +199,8 @@ struct ArtifactsLibraryView: View {
             if case .success(let url) = result { Task { await uploadPDF(url) } }
         }
         // The deck's PDF mode lands here: open the file picker straight away.
-        .task { if ItCanStore.shared.takePDFPick() { importingPDF = true } }
+        // Never in an ACI home live preview: that would take the real screen's request.
+        .task { if !isViewPreview, ItCanStore.shared.takePDFPick() { importingPDF = true } }
         .photosPicker(isPresented: $choosingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
