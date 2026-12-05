@@ -22,6 +22,7 @@ struct ModelsTabView: View {
     @StateObject private var browse = FreeweightsBrowseStore()
     @AppStorage("allternit-models-segment") private var segment: Segment = .catalog
     @State private var isProvidersPresented = false
+    @Environment(\.isViewPreview) private var isViewPreview
 
     var body: some View {
         NavigationStack {
@@ -73,7 +74,9 @@ struct ModelsTabView: View {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86, blendDuration: 0)) { isSidebarOpen.toggle() }
             }
 
-            Text("Models")
+            // An ACI home preview shows the dot-word FREEWEIGHTS title only; the
+            // serif "Models" title drew over it inside the miniature (I5b).
+            Text(isViewPreview ? "" : "Models")
                 .accessibilityIdentifier("modelsTitle")
                 .font(.system(.title3, design: .serif))
                 .fontWeight(.medium)
