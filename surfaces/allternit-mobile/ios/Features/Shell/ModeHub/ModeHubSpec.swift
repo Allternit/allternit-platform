@@ -245,6 +245,10 @@ enum ShellIA {
     static let aciDefaultHidden: [String] = []
     static let aciDefaultLayout: AciLayout = .grid
     static let aciDefaultWidgets: [String] = ["computers", "needs-you", "next-task"]
+    /// Default dock pins (web ACI_DOCK_DEFAULT_PINS), in dock order.
+    static let aciDockDefaultPins: [String] = [
+        "browser", "computers", "projects", "automation", "artifacts", "files", "catalog",
+    ]
 
     static let recentsOptions: [Int] = [3, 5, 10]
     static let recentsDefault = 10
@@ -265,6 +269,7 @@ enum ShellIA {
         static let aciViews = "allternit:aci:views"
         static let aciLayout = "allternit:aci:layout"
         static let aciWidgets = "allternit:aci:widgets"
+        static let aciDock = "allternit:aci:dock"
         static let pinned = "allternit:rail:pinned"
     }
 
