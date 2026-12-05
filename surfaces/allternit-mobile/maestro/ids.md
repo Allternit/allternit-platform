@@ -31,6 +31,7 @@ When a flow gains an `id:` selector, add its row here in the same change.
 | `botShelf-bot:<id>` | — | `ios/Features/Shell/BotShelfView.swift` (built as "botShelf-\(targetKey(.bot(id)))") | `android/feature/shell/.../ModeFan.kt` |
 | `botShelfCreate` | — | `ios/Features/Shell/BotShelfView.swift` | `android/feature/shell/.../ModeFan.kt` |
 | `codeSessionsButton` | — | none (iOS CodeSessionsButton has no id; label "Code sessions") | `android/feature/shell/.../ShellScreens.kt` |
+| `drawerBotsRow`, `drawerMore`, `drawerPhones`, `drawerPhonesCount`, `drawerPinnedLabel`, `drawerPullSearch` (the pull-down Search pill; `drawerSearch` is now the footer Search icon) | none (Shell IA 12-04 A2) | `android/feature/shell/.../ShellDrawer.kt` |
 | `drawerSettings` | 10 | `ios/Features/History/Views/HistorySidebarView.swift:839` | `android/feature/shell/.../ShellDrawer.kt` |
 | `plusSheetAddFiles` | 11 | `ios/Features/Chat/Views/ComposerPlusSheet.swift:302` | `android/feature/shell/.../PlusSheet.kt` |
 | `plusSheetCamera` | 11 | `ios/Features/Chat/Views/ComposerPlusSheet.swift:300` | `android/feature/shell/.../PlusSheet.kt` |
@@ -97,7 +98,7 @@ without an identifier; iOS should take the same id when a flow needs it.
 | `quickTaskInput`, `quickTaskStart`, `quickTaskOpen` | `ios/Features/Shell/QuickTaskSheet.swift` | `android/feature/shell/.../StartSheets.kt` |
 | `shellSearchField` | `ios/Features/Shell/ShellSearchView.swift` | `android/feature/shell/.../ShellSearch.kt` |
 | `phoneOverview`, `recentsOptions`, `overviewLayout`, `overviewSelectBar` | `ios/Features/Shell/SessionOverviewView.swift` | `android/feature/shell/.../SessionOverview.kt` |
-| `drawerNewPill` (hold for `drawerNew<optionId>`: `continue-cli`, `scheduled`, `quick-task`) | `ios/Features/History/Views/HistorySidebarView.swift` (drawerNewPill) | `android/feature/shell/.../ShellDrawer.kt` |
+| `drawerNewPill` (hold for `drawerNew<optionId>`: `chat`, `code`, `automation`, `project`, `continue-cli`, `quick-task`) | `ios/Features/History/Views/HistorySidebarView.swift` (drawerNewPill) | `android/feature/shell/.../ShellDrawer.kt` |
 | `inboxSheet`, `inboxDone`, `inboxList`, `inboxEmpty`, `inboxRow<id>`, `inboxPrimary<id>`, `inboxDeny<id>`, `inboxSwipePrimary<id>`, `inboxSnooze<id>`, `inboxDismiss<id>`, `inboxReview`, `inboxReviewDone`, `inboxReviewApprove`, `inboxReviewDeny`, `inboxReviewRetry`, `drawerInboxCount` | none (iOS InboxSheet sets no ids) | `android/feature/shell/.../Inbox.kt`, `ShellDrawer.kt` |
 | `quickTaskSheet`, `quickTaskClose`, `quickTaskStatus`, `nativeSessionPicker`, `nativeSessionCancel`, `nativeSessionSearch`, `nativeHarness<id>`, `nativeSession<harness:id>` | none | `android/feature/shell/.../StartSheets.kt` |
 | `overviewLayout<list\|grid\|deck>`, `overviewSelect`, `overviewView<All\|Pinned\|Archived>`, `overviewRow<id>`, `overviewCard<id>`, `overviewRename`, `overviewSearch`, `overviewNew`, `overviewEmpty`, `overviewDeleteConfirm`, `overviewFilter`, `overviewGroupAll`, `overviewTeleport` | none | `android/feature/shell/.../SessionOverview.kt` |
