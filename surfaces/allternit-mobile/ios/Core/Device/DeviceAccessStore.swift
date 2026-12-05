@@ -8,8 +8,12 @@ import Foundation
 /// design. `shortcuts` and `home` are Phone Use's official actions
 /// (contract §3.1): the person's own shortcuts, and HomeKit. `location` is
 /// when-in-use only and approximate unless the person allows precise.
+/// `messages` is Messages on your iPhone (Native Bridge, contract
+/// CONTRACT-native-bridge-2026-12-04 §4): bots read only the chats the person
+/// picked on this iPhone (MessageStore share flags), and every text they want
+/// to send asks first. No iOS permission: this switch and the chat list are the gates.
 enum DeviceAccessKind: String, CaseIterable, Identifiable, Sendable {
-    case calendar, reminders, contacts, shortcuts, home, location
+    case calendar, reminders, contacts, shortcuts, home, location, messages
 
     var id: String { rawValue }
 
@@ -21,6 +25,7 @@ enum DeviceAccessKind: String, CaseIterable, Identifiable, Sendable {
         case .shortcuts: return "Shortcuts"
         case .home: return "Home"
         case .location: return "Location"
+        case .messages: return "Messages"
         }
     }
 
@@ -32,6 +37,7 @@ enum DeviceAccessKind: String, CaseIterable, Identifiable, Sendable {
         case .shortcuts: return "square.2.layers.3d"
         case .home: return "house"
         case .location: return "location"
+        case .messages: return "message"
         }
     }
 
@@ -43,6 +49,7 @@ enum DeviceAccessKind: String, CaseIterable, Identifiable, Sendable {
         case .shortcuts: return "Bots can run your shortcuts on this iPhone. Anything that sends a message, mail or call needs your approval on your computer first."
         case .home: return "Bots can see your Home accessories and scenes, switch lights and run scenes. Locks, garage doors and alarms need your approval on your computer first."
         case .location: return "Lets Gizzi see roughly where you are when you ask. Precise location asks each time."
+        case .messages: return "Messages on your iPhone. Bots can read only the chats you pick, and sending a text asks you every time."
         }
     }
 }
@@ -143,7 +150,9 @@ final class DeviceAccessStore: ObservableObject {
                 return CNContactStore.authorizationStatus(for: .contacts).rawValue == 4 ? .granted : .denied
             }
         // Running a shortcut needs no iOS permission: the switch is the gate.
-        case .shortcuts: return .granted
+        // Messages arrive through the import shortcut; the switch and the
+        // chats picked on this iPhone are the gates.
+        case .shortcuts, .messages: return .granted
         case .home: return HomeAccessService.cachedAccess
         case .location:
             switch CLLocationManager().authorizationStatus {
@@ -173,7 +182,7 @@ final class DeviceAccessStore: ObservableObject {
         case .calendar: return (try? await EKEventStore().requestFullAccessToEvents()) ?? false
         case .reminders: return (try? await EKEventStore().requestFullAccessToReminders()) ?? false
         case .contacts: return (try? await CNContactStore().requestAccess(for: .contacts)) ?? false
-        case .shortcuts: return true
+        case .shortcuts, .messages: return true
         case .home: return await HomeAccessService.shared.requestAccess()
         case .location: return await DeviceLocator.shared.requestWhenInUse()
         }
