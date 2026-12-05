@@ -67,17 +67,33 @@ One level per bot, set in the bot's settings:
 
 | Level | Label | What runs without asking |
 | --- | --- | --- |
-| `ask` | Ask every time | Nothing. Every tool, reads included, asks a person first. |
-| `low_risk` | Allow low-risk | Read-only tools (read, list, search files, web search, to-dos) and the tools on the bot's allowed list. Anything else asks a person, or is refused on a bot with an allowed list and no approval rules. |
-| `all` | Allow all | Every tool the bot may use. |
+| `ask` | Ask every time | Nothing, except the runtime's private to-do list (`TodoWrite`). Every other tool asks a person first: reading and searching files, web search, the tools on the bot's allowed list, and the runtime's own built-in tools (memory, `run_code`, computer, question cards). |
+| `low_risk` | Allow low-risk | Read-only tools (read, list, search files, web search, to-dos), the tools on the bot's allowed list and the runtime's own built-in tools. Anything else asks a person, or is refused on a bot with an allowed list and no approval rules. |
+| `all` | Allow all | Everything `low_risk` runs, plus everything `low_risk` would send to a person, except risky calls (below), which still ask. A tool `low_risk` refuses (off the allowed list of a bot with no approval rules) is still refused. |
 
-A bot with no stored level runs at `low_risk`, which is how every bot ran before levels existed, so reading or saving abilities never loosens a bot. In every level, tools the account blocks stay blocked and a tool set to `always_ask` still asks.
+A bot with no stored level runs at `low_risk`, which is how every bot ran before levels existed, so reading or saving abilities never loosens a bot. An unknown level is read as `low_risk`.
+
+What `all` still asks a person about. These are the platform's action classes (the same table the API's action reviewer uses), applied to each call:
+
+- Money: paying, charging, refunding, transferring, buying, subscribing.
+- Credentials: tools named for passwords, secrets, credentials, API or access keys, or access or auth tokens; writing a credential file such as `.env` or a private key; a shell command or file text that carries a secret.
+- Permanent deletes: delete-named tools, and shell commands that delete files (`rm`, `git clean`, `find -delete` and the like).
+- Signing documents, and granting computer access.
+- Send, upload, publish and deploy: sending mail or messages, `git push`, `npm publish`, `wrangler deploy` and similar.
+
+At `all`, a shell command the safety floor marks as never runs (for example a disk wipe or a fork bomb) is refused outright. At `ask` and `low_risk` it goes to a person, as before.
+
+What every level keeps:
+
+- Tools the account blocks (Settings, Connections, Tool permissions) stay refused.
+- A tool set to `always_ask` still asks.
+- The runtime's own safety rules, approval classes and sandbox are unchanged. A built-in tool that asks on its own (an MCP App confirmation, a credential fill, a send to another project) still asks at `all`.
+- The `GIZZI_BOT_BYPASS_PERMISSIONS` escape hatch never applies to a bot set to `ask`.
 
 How it is applied:
 
-- Bot turns: the bot marker sent to the runtime carries `permissionLevel`. `ask` adds the bot's allowed tools to its ask list and turns on its approval gate, so every call goes to the approval flow.
+- Bot turns: the bot marker sent to the runtime carries `permissionLevel`. For `ask` the API also adds the bot's allowed tools to its ask list and turns on its approval gate. With the Claude CLI brain, the runtime pre-approves only `TodoWrite` and passes ask rules (`--settings` with `permissions.ask`) for the read and search tools, the allowed list and its own bridge, so Claude Code asks even for reads it would otherwise run without a request; every request then goes to the approval flow. For `all`, the runtime answers each request with the rules above.
 - Cloud agent sessions: on a bot set to `ask`, the session runs as `always_ask` whatever `permission` the session asked for.
-- `all` is recorded and passed on. Until the runtime reads `permissionLevel`, a bot set to `all` runs like `low_risk`. It never runs looser than its level.
 
 ## Bot profile look fields
 

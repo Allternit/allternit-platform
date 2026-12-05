@@ -298,3 +298,105 @@ describe("bot connector lists (Capabilities page)", () => {
     expect(BotTurn.mcpOnForBot(undefined, "conn-2")).toBe(true)
   })
 })
+
+describe("bot permission level (permissionLevel on the marker)", () => {
+  const mcp = { name: "allternit", url: "http://127.0.0.1:1/mcp", headers: {} }
+  const argv = (b: BotTurn.BotTurnInfo) => cliAdapterArgv("claude-cli", ["claude"], "hi", { taskId: "t1", systemPrompt: PERSONA, mcp, bot: b })
+  const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
+  const decide = (b: BotTurn.BotTurnInfo, tool: string, input?: unknown) => BotTurn.claudeToolDecision(b, tool, "allternit", input)
+
+  test("the marker keeps permissionLevel; absent or unknown reads as low_risk", () => {
+    expect(BotTurn.BotTurnInfo.parse({ id: "a", permissionLevel: "all" }).permissionLevel).toBe("all")
+    // An unknown value never fails the marker (that would drop the bot's restrictions).
+    expect(BotTurn.BotTurnInfo.safeParse({ id: "a", permissionLevel: "sometimes" }).success).toBe(true)
+    expect(BotTurn.permissionLevel({ id: "a" })).toBe("low_risk")
+    expect(BotTurn.permissionLevel({ id: "a", permissionLevel: "sometimes" })).toBe("low_risk")
+    expect(BotTurn.permissionLevel({ id: "a", permissionLevel: "ask" })).toBe("ask")
+  })
+
+  test("low_risk stored gives exactly today's flags and decisions", () => {
+    for (const base of [{ id: "a" }, { id: "a", allowedTools: ["web_search"], askTools: ["code_execution"] }, { id: "a", allowedTools: ["file_read"], gated: true }] as BotTurn.BotTurnInfo[]) {
+      const low = { ...base, permissionLevel: "low_risk" }
+      expect(argv(low)).toEqual(argv(base))
+      expect(argv(low)).not.toContain("--settings")
+      for (const tool of ["Read", "WebSearch", "Bash", "Write", "WebFetch", "mcp__allternit__memory", "mcp__other__x", "TodoWrite"]) {
+        expect(decide(low, tool, { command: "rm -rf build" })).toBe(decide(base, tool, { command: "rm -rf build" }))
+      }
+    }
+  })
+
+  test("ask: nothing but TodoWrite is pre-approved, and ask rules cover reads, the allowlist and the bridge", () => {
+    const b: BotTurn.BotTurnInfo = { id: "a", allowedTools: ["web_search", "file_read"], askTools: ["web_search", "file_read"], gated: true, permissionLevel: "ask" }
+    const args = argv(b)
+    expect(after(args, "--permission-mode")).toBe("default")
+    expect(after(args, "--permission-prompt-tool")).toBe("stdio")
+    expect(after(args, "--allowedTools")).toBe("TodoWrite")
+    const ask: string[] = JSON.parse(after(args, "--settings")).permissions.ask
+    expect(ask).toEqual(expect.arrayContaining(["Read", "Glob", "Grep", "LS", "WebSearch", "mcp__allternit"]))
+    expect(ask).not.toContain("TodoWrite")
+    // flag settings only: user/project/local settings stay out
+    expect(after(args, "--setting-sources")).toBe("")
+  })
+
+  test("ask: every tool asks, gizzi's bridge tools and the read set included", () => {
+    const unrestricted: BotTurn.BotTurnInfo = { id: "a", permissionLevel: "ask" }
+    for (const tool of ["Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "Bash", "Write", "WebFetch", "mcp__allternit__memory", "mcp__allternit__run_code", "mcp__other__x"]) {
+      expect(decide(unrestricted, tool)).toBe("ask")
+    }
+    expect(decide(unrestricted, "TodoWrite")).toBe("allow")
+    // As the server sends it: allowlist in askTools, gated.
+    const marked: BotTurn.BotTurnInfo = { id: "a", allowedTools: ["web_search"], askTools: ["web_search"], gated: true, permissionLevel: "ask" }
+    expect(decide(marked, "WebSearch")).toBe("ask")
+    expect(decide(marked, "mcp__allternit__pane_doc")).toBe("ask")
+    expect(decide(marked, "Write")).toBe("ask")
+  })
+
+  test("ask: blocked stays refused, an ungated restricted bot still refuses off-list tools, no legacy bypass", () => {
+    const b: BotTurn.BotTurnInfo = { id: "a", allowedTools: ["file_read"], blockedTools: ["mcp__allternit__memory"], permissionLevel: "ask" }
+    expect(decide(b, "mcp__allternit__memory")).toBe("deny")
+    expect(decide(b, "Read")).toBe("ask")
+    expect(decide(b, "Bash")).toBe("deny")
+    expect(JSON.parse(after(argv(b), "--settings")).permissions.ask).not.toContain("mcp__allternit__memory")
+    process.env.GIZZI_BOT_BYPASS_PERMISSIONS = "1"
+    try {
+      expect(after(argv({ id: "a", permissionLevel: "ask" }), "--permission-mode")).toBe("default")
+    } finally {
+      delete process.env.GIZZI_BOT_BYPASS_PERMISSIONS
+    }
+  })
+
+  test("all: what low_risk sends to a person runs, the same pre-approved set, no ask rules", () => {
+    const b: BotTurn.BotTurnInfo = { id: "a", permissionLevel: "all" }
+    expect(after(argv(b), "--allowedTools")).toBe(after(argv({ id: "a" }), "--allowedTools"))
+    expect(argv(b)).not.toContain("--settings")
+    expect(decide(b, "Read")).toBe("allow")
+    expect(decide(b, "mcp__allternit__memory")).toBe("allow")
+    expect(decide(b, "Bash", { command: "ls -la" })).toBe("allow")
+    expect(decide(b, "Write", { file_path: "/w/notes.md", content: "hello" })).toBe("allow")
+    expect(decide(b, "WebFetch", { url: "https://example.com" })).toBe("allow")
+    expect(decide({ ...b, gated: true, allowedTools: ["file_read"] }, "Write", { file_path: "/w/a.md", content: "x" })).toBe("allow")
+  })
+
+  test("all: risky calls still ask, hand_off is refused, the person's own choices hold", () => {
+    const b: BotTurn.BotTurnInfo = { id: "a", permissionLevel: "all" }
+    // deletes (shell)
+    expect(decide(b, "Bash", { command: "rm notes.md" })).toBe("ask")
+    // publish / deploy by shell
+    expect(decide(b, "Bash", { command: "git push origin main" })).toBe("ask")
+    // money / credentials / sign / send by tool name
+    expect(decide(b, "mcp__stripe__create_payment")).toBe("ask")
+    expect(decide(b, "mcp__vault__get_secret")).toBe("ask")
+    expect(decide(b, "mcp__docusign__sign_envelope")).toBe("ask")
+    expect(decide(b, "mcp__gmail__send_email")).toBe("ask")
+    // a credential file
+    expect(decide(b, "Write", { file_path: "/w/.env", content: "X=1" })).toBe("ask")
+    // the floor never runs
+    expect(decide(b, "Bash", { command: "rm -rf /" })).toBe("deny")
+    expect(BotTurn.deniedMessage(b, "Bash", { command: "rm -rf /" })).toContain("No permission level allows it")
+    // ask-each-time and blocked tools keep their answer
+    expect(decide({ ...b, askTools: ["code_execution"] }, "Bash", { command: "ls" })).toBe("ask")
+    expect(decide({ ...b, blockedTools: ["WebFetch"] }, "WebFetch")).toBe("deny")
+    // a tool low_risk refuses (restricted, ungated, off the list) stays refused
+    expect(decide({ ...b, allowedTools: ["file_read"] }, "Bash", { command: "ls" })).toBe("deny")
+  })
+})
