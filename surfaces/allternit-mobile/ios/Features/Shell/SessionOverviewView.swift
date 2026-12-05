@@ -135,13 +135,6 @@ struct SessionOverviewView: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
-    /// The window's top safe-area inset: the overview is a full-screen cover,
-    /// so the docking title's layer starts at the status bar and the header
-    /// row (44 pt) sits right under it (same setup as Bot sessions).
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     /// Room the scroll keeps above its content for the row drawn over it.
     private var headerRoom: CGFloat {
         if select.selecting { return 52 }
@@ -154,8 +147,10 @@ struct SessionOverviewView: View {
             // into the header row, 12 pt after ‹, as the list scrolls, and
             // stops left of the capsule (same as Code sessions / Bot sessions).
             DockingTitleScrollView(title: title,
-                                   chrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
-                                                    leading: CodeGlassRoundButton.dockLeading)) {
+                                   // A full-screen cover: the title's layer starts at the status bar and
+                                   // the header row (44 pt) sits right under it (same setup as Bot sessions).
+                                   chrome: .overlayBelowStatusBar(barOffset: PhoneHeaderMetrics.barHeight / 2,
+                                                                  leading: CodeGlassRoundButton.dockLeading)) {
                 VStack(spacing: 0) {
                     HStack {
                         Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")

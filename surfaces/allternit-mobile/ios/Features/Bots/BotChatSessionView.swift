@@ -602,18 +602,13 @@ struct BotChatSessionView: View {
     /// Search · Filter · Layout · New.
     private static let listCapsuleIcons = 4
 
-    /// The window's top safe-area inset: the docking title's layer starts at
-    /// the status bar, and the header row sits right under it.
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     /// The header row is drawn by this view (no nav bar), so the title docks
-    /// as an overlay: centred on the row's 44 pt controls (4 pt top padding),
+    /// as an overlay: the layer starts at the status bar and the row sits right
+    /// under it, centred on the row's 44 pt controls (4 pt top padding),
     /// starting 12 pt after ‹ (12 + 44) and the small avatar (8 + 24).
     private var listDockChrome: DockChrome {
-        .overlay(barCenter: windowSafeTop + 4 + PhoneHeaderMetrics.barHeight / 2,
-                 leading: 12 + 44 + 8 + Self.dockAvatar + PolishTokens.dockLeadGap)
+        .overlayBelowStatusBar(barOffset: 4 + PhoneHeaderMetrics.barHeight / 2,
+                               leading: 12 + 44 + 8 + Self.dockAvatar + PolishTokens.dockLeadGap)
     }
 
     /// The docked title stops left of the capsule (its 12 pt inset included).

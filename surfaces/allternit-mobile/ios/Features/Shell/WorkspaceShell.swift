@@ -676,8 +676,14 @@ enum ShellOrbLineMetrics {
 /// the same line whatever its own container's bottom edge is.
 struct ShellOrbLine: View {
     @State private var id = UUID()
+    /// No orb line inside an ACI home live preview: the page's own bar is the one (I5b).
+    @Environment(\.isViewPreview) private var isViewPreview
 
     var body: some View {
+        if isViewPreview { EmptyView() } else { line }
+    }
+
+    private var line: some View {
         HStack {
             ShellModeOrb()
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: {
