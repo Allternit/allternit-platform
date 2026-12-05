@@ -436,6 +436,26 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         if (shell.botsRail) pickMode(shell.pickedMode)
     }
 
+    /**
+     * Opens an ACI view from ACI home or the drawer's ACI list (Shell IA 12-04 A5). Browser, Computers, Files,
+     * ACI Extensions and Teach open inside ACI (ACI mode, its own page, Back returns to ACI home); the rest open their
+     * existing page (RailViews.row), on top of ACI.
+     */
+    fun openAciView(id: String) {
+        val aciTab = when (id) {
+            "browser" -> com.allternit.feature.computer.AciTab.Agent
+            "computers", "files" -> com.allternit.feature.computer.AciTab.Computers
+            "extensions" -> com.allternit.feature.computer.AciTab.Extensions
+            else -> null
+        }
+        if (aciTab != null || id == "teach") {
+            if (mode != ShellMode.Aci) pickMode(ShellMode.Aci)
+            page = ShellPage.Home
+            if (aciTab != null) com.allternit.feature.computer.AciNav.open(aciTab) else com.allternit.feature.computer.AciNav.openTeach()
+        } else {
+            RailViews.row(id, mode)?.let { page = ShellPage.Section(it) }
+        }
+    }
     // Wave D: what the Projects and Artifacts screens need from the shell.
     val shellMenuButton: @Composable () -> Unit = {
         ShellMenuButton(mode = mode, onOpen = { setDrawer(true) })
@@ -446,7 +466,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         setDrawer(false)
         when (val target = section.target) {
             HubTarget.AllChats -> page = ShellPage.AllChats
-            is HubTarget.Rail -> page = ShellPage.Section(RailRow(target.id, section.label, section.icon))
+            // ACI's sections open inside ACI, like ACI home's cards, so Back lands on ACI home (A5).
+            is HubTarget.Rail -> if (m == ShellMode.Aci) {
+                openAciView(section.id)
+            } else page = ShellPage.Section(RailRow(target.id, section.label, section.icon))
         }
     }
     fun newItem() {
@@ -642,6 +665,69 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             onOpenConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
         )
     }
+
+    val aciPreviews: Map<String, @Composable () -> Unit> = mapOf(
+        "projects" to @Composable { ProjectsListScreen(signedIn = account != null, leading = shellMenuButton, nav = projectsNav) },
+        "artifacts" to @Composable {
+            ArtifactsLibraryScreen(
+                signedIn = account != null, leading = shellMenuButton, studioChat = {}, onOpenChat = {}, onConnectors = {}, onSignIn = {},
+            )
+        },
+        "automation" to @Composable {
+            com.allternit.feature.automation.AutomationRoot(
+                com.allternit.feature.automation.AutomationHost(
+                    signedIn = account != null, backend = chatBackend, menuButton = shellMenuButton, openSignIn = {}, introStore = introStore,
+                ),
+            )
+        },
+        "catalog" to @Composable { com.allternit.feature.settings.CustomizeRoot(catalogHost(), onBack = {}) },
+        "freeweights" to @Composable {
+            com.allternit.feature.models.ModelsRoot(
+                com.allternit.feature.models.ModelsHost(signedIn = account != null, backend = chatBackend, menuButton = shellMenuButton, onRun = {}),
+            )
+        },
+        "meetings" to @Composable {
+            com.allternit.feature.meetings.MeetingsScreen(
+                com.allternit.feature.meetings.MeetingsHost(signedIn = account != null, onClose = {}, openComputers = {}, openMeetingsSettings = {}),
+            )
+        },
+        // Browser is drawn as a browser window; Computers and Extensions live in feature:computer; Teach, Files and
+        // Phones have no screen that is safe to draw twice (text cards).
+    )
+    // ACI home (A5): the live previews' screens (the same composables the Section pages draw, with no navigation
+    // state: no initial ids, no-op callbacks), the inbox, the next scheduled runs and the mode orb.
+    val aciHomeHost = com.allternit.feature.computer.AciHomeHost(
+        openView = ::openAciView,
+        previewOf = { id -> aciPreviews[id] },
+        needsYou = {
+            val waiting = inbox.readyItems + inbox.plainItems
+            com.allternit.feature.computer.AciNeedsYou(
+                loaded = inbox.hasLoaded || account == null,
+                available = account != null && inbox.isAvailable,
+                count = inbox.badgeCount,
+                top = waiting.firstOrNull()?.let { item -> listOf(item.botName, item.summary).filter { it.isNotBlank() }.joinToString(": ") },
+            )
+        },
+        openInbox = { inboxOpen = true },
+        nextTask = { aciNextTask(chatBackend) },
+        modeOrb = {
+            // Counts as a composer orb host, so the shell does not draw its own orb line over ACI home.
+            DisposableEffect(Unit) {
+                composerOrbHosts++
+                onDispose { composerOrbHosts-- }
+            }
+            var orbOpen by remember(mode) { mutableStateOf(false) }
+            androidx.activity.compose.BackHandler(enabled = orbOpen) { orbOpen = false }
+            if (!hubOpen) {
+                ModeOrb(
+                    mode, orbOpen, { orbOpen = it },
+                    onPick = { orbOpen = false; pickMode(it) },
+                    onOpenHub = { orbOpen = false; focusManager.clearFocus(); hubOpen = true },
+                    botsWaiting = botsStore.waitingCount,
+                )
+            } else androidx.compose.foundation.layout.Spacer(Modifier.size(ModeHubSpec.ORB_DP.dp))
+        },
+    )
 
     remember { com.allternit.feature.office.OfficeFeature.install() }
     // Harness & Bots 2.0: the plain chat's Runtime chip and Connections > Runtimes start chats here.
@@ -855,8 +941,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
                             com.allternit.feature.bots.BotsModeRoot(botsHost, botsStore, botsLaunch)
                         } else if (mode == ShellMode.Aci) {
-                            // Wave F3: ACI mode (iOS ACITabView): the agent landing, browser, run, Computers.
-                            com.allternit.feature.computer.AciRoot(aciHost)
+                            // Wave F3: ACI mode (iOS ACITabView); Shell IA 12-04 A5: ACI home first, then the browser, a run, Computers.
+                            com.allternit.feature.computer.AciRoot(aciHost.copy(home = aciHomeHost), showHome = true)
                         } else ShellHome(
                             mode = mode,
                             store = store,
@@ -1355,9 +1441,25 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     // More opens ACI, which holds every view.
                     onMore = { pickMode(ShellMode.Aci); setDrawer(false) },
                     // A section's ACI view item opens that view's existing page (Browser opens ACI; Files opens Computers).
+                    // On the ACI rail (A5) a view opens inside ACI or as its page over ACI (openAciView); the drawer closes.
                     onOpenView = { id ->
-                        val row = RailViews.row(id, mode)
-                        if (row != null) openPage(ShellPage.Section(row)) else { pickMode(ShellMode.Aci); setDrawer(false) }
+                        if (mode == ShellMode.Aci) {
+                            openAciView(id)
+                            setDrawer(false)
+                        } else {
+                            val row = RailViews.row(id, mode)
+                            if (row != null) openPage(ShellPage.Section(row)) else { pickMode(ShellMode.Aci); setDrawer(false) }
+                        }
+                    },
+                    aciActiveView = if (mode != ShellMode.Aci) null else when (val p = page) {
+                        ShellPage.Home -> when (com.allternit.feature.computer.AciNav.tab) {
+                            com.allternit.feature.computer.AciTab.Home -> null
+                            com.allternit.feature.computer.AciTab.Agent -> "browser"
+                            com.allternit.feature.computer.AciTab.Computers -> "computers"
+                            com.allternit.feature.computer.AciTab.Extensions -> "extensions"
+                        }
+                        is ShellPage.Section -> com.allternit.feature.computer.AciViews.ids.firstOrNull { RailViews.rowId(it, mode) == p.row.id }
+                        else -> null
                     },
                     onPhones = { openPage(ShellPage.Section(RailRow("phones", "Phones", DesignR.drawable.ph_device_mobile))) },
                     onInbox = { inboxOpen = true },
@@ -1565,5 +1667,32 @@ private fun ProjectBackgroundEditor(scopeId: String) {
                 }
             }
         }
+    }
+}
+
+/**
+ * ACI home's Next task widget and Automation Tasks key line (Shell IA 12-04 A5, web useNextTask): the soonest future
+ * `next_run_at` among routines that are not paused, and the next three as "name · when".
+ */
+private suspend fun aciNextTask(backend: com.allternit.feature.chat.ChatBackend): com.allternit.feature.computer.AciNextTask {
+    val api = com.allternit.feature.automation.AutomationApi(backend)
+    return when (val r = api.routines()) {
+        is com.allternit.feature.automation.AResult.Ok -> {
+            val now = System.currentTimeMillis()
+            val upcoming = r.value
+                .filter { it.status.lowercase() !in setOf("paused", "disabled", "inactive", "archived", "completed") }
+                .mapNotNull { t -> com.allternit.feature.artifacts.parseTime(t.nextRunAt).takeIf { it > now }?.let { t to it } }
+                .sortedBy { it.second }
+                .take(3)
+            val label = { t: com.allternit.feature.automation.AutoTask -> com.allternit.feature.automation.CronWords.nextLabel(t.nextRunAt).orEmpty() }
+            val next = upcoming.firstOrNull()?.first
+            com.allternit.feature.computer.AciNextTask.Ready(
+                nextName = next?.name,
+                nextWhen = next?.let(label)?.ifEmpty { null },
+                upcoming = upcoming.map { (t, _) -> "${t.name} · ${label(t)}" },
+            )
+        }
+        com.allternit.feature.automation.AResult.NoComputer -> com.allternit.feature.computer.AciNextTask.Unavailable("Connect a computer to see your scheduled tasks.")
+        is com.allternit.feature.automation.AResult.Failed -> com.allternit.feature.computer.AciNextTask.Unavailable("Couldn’t load tasks. Open Automation Tasks to retry.")
     }
 }

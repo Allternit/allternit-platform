@@ -257,8 +257,10 @@ fun ProjectsListScreen(
         orgList = runCatching { ProjectGapsClient.listOrg() }.getOrNull()
         if (orgList?.noOrg != false) projScope = ProjectScope.Mine
     }
-    // Opening Projects once clears the "New" badge on the mode hub entry.
+    // Opening Projects once clears the "New" badge on the mode hub entry (not an ACI home preview of it).
+    val isPreview = com.allternit.core.design.LocalIsViewPreview.current
     LaunchedEffect(Unit) {
+        if (isPreview) return@LaunchedEffect
         context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE).edit().putBoolean("projects.newBadge.seen", true).apply()
     }
     LaunchedEffect(signedIn, introStore) {

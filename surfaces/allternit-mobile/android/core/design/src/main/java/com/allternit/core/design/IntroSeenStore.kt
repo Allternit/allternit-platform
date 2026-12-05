@@ -98,3 +98,11 @@ class IntroSeenStore(
  * (or outside the shell), and then no first-visit intro shows.
  */
 val LocalIntroSeenStore = staticCompositionLocalOf<IntroSeenStore?> { null }
+
+/**
+ * True inside a live view preview (Shell IA 12-04 A5: the ACI home cards draw the real screen, scaled down and not
+ * clickable). A screen checks it where it would do something on enter that only the real screen should do: show an
+ * intro, mark a badge or flag as seen, install a notifier, take a pending one-shot value. [IntroSheet] checks it, so
+ * every first-visit intro stays hidden in a preview.
+ */
+val LocalIsViewPreview = staticCompositionLocalOf { false }

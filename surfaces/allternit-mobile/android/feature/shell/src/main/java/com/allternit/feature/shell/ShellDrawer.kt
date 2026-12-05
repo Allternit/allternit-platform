@@ -56,6 +56,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +121,8 @@ internal fun ShellDrawer(
     onMore: () -> Unit = {},
     /** A section's ACI view item: open that view's page (WorkspaceShell maps the view id; Browser opens ACI). */
     onOpenView: (String) -> Unit = {},
+    /** The ACI rail (A5): the view on screen (lit), null on ACI home. Its rows open views through [onOpenView]. */
+    aciActiveView: String? = null,
     onPhones: () -> Unit = {},
     onInbox: () -> Unit = {},
     inboxCount: Int = 0,
@@ -164,6 +169,13 @@ internal fun ShellDrawer(
     var deleteFor by remember { mutableStateOf<String?>(null) }
     val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
     val isCustomizing = customizing && hasSections
+    // ACI rail (Shell IA 12-04 A5, web AciRailViews): every view from the ACI home store, Big cards on top; ⋯ edits it.
+    val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
+    var aciEditing by remember { mutableStateOf(false) }
+    LaunchedEffect(mode, account?.userId) {
+        if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
+        else aciEditing = false
+    }
     fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
     fun newSection() {
         val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
@@ -240,6 +252,14 @@ internal fun ShellDrawer(
               if (rail != null) rail() else {
                 // Bots row: the Bots rail opens over this mode; closing it returns here (O6). Not on the Bots rail itself.
                 if (mode != ShellMode.Bots) item(key = "bots-row") { BotsRow(waiting = botsWaiting, onClick = onBots) }
+                if (mode == ShellMode.Aci) aciRailViews(
+                    views = aciViews,
+                    editing = aciEditing,
+                    active = aciActiveView,
+                    onEditing = { aciEditing = it },
+                    onOpen = onOpenView,
+                    onChange = { change -> com.allternit.feature.computer.AciViewsStore.update(pinContext, change) },
+                ) else {
                 if (isCustomizing) railCustomizeHeader(
                     pendingChat = pendingChat,
                     recentsCount = recentsCount,
@@ -339,6 +359,7 @@ internal fun ShellDrawer(
                         item(key = "recents-see-all") { SeeAllRow(label = mode.seeAllLabel, onClick = onViewAll) }
                     }
                 }
+                } // ACI has no sessions (DECISIONS "ACI = More"): no Pinned, sections or Recents on its rail.
                 // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
                 // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
                 val liveRows = live?.rows.orEmpty()
@@ -413,6 +434,182 @@ private val ShellMode.seeAllLabel: String
         ShellMode.Code -> "See all in Code sessions"
         else -> "See all"
     }
+
+/**
+ * The ACI rail's views (A5; web src/shell/rail/AciRailViews.tsx): "Views ⋯", the Big cards two to a row (live line:
+ * "Recent: host" for Browser, "2 of 3 online" for Computers), then every other shown view in the user's order, the one
+ * on screen lit. ⋯ edits the same store as ACI home's ✎ sheet: show / hide, Big, Move up / down, Done.
+ * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciDone`, `drawerAciBig_<id>`, `drawerAciRow_<id>`,
+ * `drawerAciEditRow_<id>`, `drawerAciHide_<id>`, `drawerAciBigToggle_<id>`, `drawerAciUp_<id>`, `drawerAciDown_<id>`.
+ */
+private fun LazyListScope.aciRailViews(
+    views: com.allternit.feature.computer.AciViewsState,
+    editing: Boolean,
+    active: String?,
+    onEditing: (Boolean) -> Unit,
+    onOpen: (String) -> Unit,
+    onChange: ((com.allternit.feature.computer.AciViewsState) -> com.allternit.feature.computer.AciViewsState) -> Unit,
+) {
+    item(key = "aci-views-label") {
+        val c = AllternitTheme.colors
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp).testTag("drawerAciViewsLabel"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Views", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
+            if (editing) {
+                Box(
+                    Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).testTag("drawerAciDone")
+                        .clickable(role = Role.Button, onClick = { onEditing(false) }).padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            } else {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).testTag("drawerAciEdit")
+                        .clickable(role = Role.Button, onClickLabel = "Edit the views", onClick = { onEditing(true) })
+                        .semantics { contentDescription = "Edit the views" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
+            }
+        }
+    }
+    if (editing) {
+        views.order.forEachIndexed { index, id ->
+            item(key = "aci-edit-$id") {
+                AciEditRow(
+                    id = id,
+                    hidden = id in views.hidden,
+                    big = id in views.big,
+                    canUp = index > 0,
+                    canDown = index < views.order.lastIndex,
+                    onHide = { onChange { it.toggleHidden(id) } },
+                    onBig = { onChange { it.toggleBig(id) } },
+                    onMove = { by -> onChange { s -> s.order.indexOf(id).let { from -> s.move(from, from + by) } } },
+                )
+            }
+        }
+        return
+    }
+    val shown = views.visible
+    val big = shown.filter { it in views.big }
+    big.chunked(2).forEachIndexed { i, pair ->
+        item(key = "aci-big-$i") {
+            Row(
+                Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEach { id -> AciBigCard(id, lit = active == id, onClick = { onOpen(id) }, modifier = Modifier.weight(1f).fillMaxHeight()) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    items(shown.filter { it !in views.big }, key = { "aci-row-$it" }) { id ->
+        AciViewRow(id, lit = active == id, onClick = { onOpen(id) })
+    }
+}
+
+/** A Big card on the ACI rail: icon, name and one live line. */
+@Composable
+private fun AciBigCard(id: String, lit: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val meta = com.allternit.feature.computer.AciViews.meta(id)
+    val line = when (id) {
+        "browser" -> com.allternit.feature.computer.AciBrowserRecent.current(context)?.let { "Recent: ${it.host.ifEmpty { it.url }}" } ?: "Start page"
+        "computers" -> com.allternit.feature.computer.AciComputersStore.state.keyLine
+        else -> meta.blurb.substringBefore('.')
+    }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (lit) c.fillNeutral else c.bgPrimary)
+            .border(1.dp, c.borderSubtle, shape)
+            .clickable(role = Role.Button, onClickLabel = "Open ${meta.label}", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${meta.label}, $line"
+                if (lit) stateDescription = "Open"
+            }
+            .padding(10.dp)
+            .testTag("drawerAciBig_$id"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+        Text(meta.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(line, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** An ACI view row on the rail (the same row shape as the drawer's other rows). */
+@Composable
+private fun AciViewRow(id: String, lit: Boolean, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val meta = com.allternit.feature.computer.AciViews.meta(id)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (lit) c.fillNeutral else Color.Transparent)
+            .testTag("drawerAciRow_$id")
+            .clickable(role = Role.Button, onClickLabel = "Open ${meta.label}", onClick = onClick)
+            .semantics { if (lit) stateDescription = "Open" }
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+        Text(meta.label, color = c.textPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A row while editing the ACI rail: − / + (hide / show), Big, Move up / down. Every action is a visible tap. */
+@Composable
+private fun AciEditRow(
+    id: String, hidden: Boolean, big: Boolean, canUp: Boolean, canDown: Boolean,
+    onHide: () -> Unit, onBig: () -> Unit, onMove: (Int) -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val meta = com.allternit.feature.computer.AciViews.meta(id)
+    @Composable
+    fun small(icon: Int, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).testTag(tag)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(icon), contentDescription = null, tint = if (enabled) c.textSecondary else c.borderStrong, modifier = Modifier.size(16.dp)) }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp).heightIn(min = 44.dp).testTag("drawerAciEditRow_$id"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        small(if (hidden) DesignR.drawable.ph_plus_circle else DesignR.drawable.ph_minus_circle_fill, if (hidden) "Show ${meta.label}" else "Hide ${meta.label}", "drawerAciHide_$id", onClick = onHide)
+        Row(
+            Modifier.weight(1f).padding(start = 6.dp).alpha(if (hidden) 0.45f else 1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+            Text(meta.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(
+            Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).testTag("drawerAciBigToggle_$id")
+                .clickable(role = Role.Switch, onClickLabel = if (big) "Make ${meta.label} a normal row" else "Make ${meta.label} a Big card", onClick = onBig)
+                .semantics { stateDescription = if (big) "Big card" else "Normal row" }
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Big", color = if (big) c.textPrimary else c.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (big) c.borderStrong.copy(alpha = 0.35f) else c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        small(DesignR.drawable.ph_arrow_up, "Move ${meta.label} up", "drawerAciUp_$id", enabled = canUp) { onMove(-1) }
+        small(DesignR.drawable.ph_arrow_down, "Move ${meta.label} down", "drawerAciDown_$id", enabled = canDown) { onMove(1) }
+    }
+}
 
 /** The Bots row: a normal drawer row (Bots mode glyph at row-icon size, played once on press, "Bots" in row text) with the waiting-bots badge (test id `drawerBotsRow`). */
 @Composable

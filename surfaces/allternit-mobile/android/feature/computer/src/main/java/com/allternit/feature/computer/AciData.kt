@@ -52,14 +52,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * ACI's views: Computers and Extensions are rail pages, Agent is the landing (kept; open question Q5). MCP Apps left ACI
- * (web phone 7f6f3cba8): they live in Catalog > MCP Apps, and the manager opens full screen from there (AciMcpAppsView).
+ * ACI's views: Home is ACI home (Shell IA 12-04 A5: widgets and every view as cards), Agent is the browser landing (the
+ * Browser view), Computers and Extensions are pages. MCP Apps left ACI (web phone 7f6f3cba8): they live in
+ * Catalog > MCP Apps, and the manager opens full screen from there (AciMcpAppsView).
  */
-enum class AciTab { Agent, Computers, Extensions }
+enum class AciTab { Home, Agent, Computers, Extensions }
 
 /** Which ACI view shows, shared by the drawer rail and the ACI screen (iOS ACINavStore). */
 object AciNav {
-    var tab: AciTab by mutableStateOf(AciTab.Agent)
+    var tab: AciTab by mutableStateOf(AciTab.Home)
     /** Teach (iOS ACINavStore.isTeachOpen): a full screen over ACI, opened from the drawer's Teach row or the Teach nudge. */
     var teachOpen: Boolean by mutableStateOf(false)
     fun open(tab: AciTab) {
@@ -71,10 +72,10 @@ object AciNav {
     var homeNonce: Int by mutableStateOf(0)
         private set
 
-    /** The mode switch picked ACI (SPEC batch 2 section 3): the Agent landing, Teach closed, any open run or browser cleared. */
+    /** The mode switch picked ACI (SPEC batch 2 section 3): ACI home, Teach closed, any open run or browser cleared. */
     fun goHome() {
         teachOpen = false
-        tab = AciTab.Agent
+        tab = AciTab.Home
         homeNonce++
     }
     /** A computer_alert tap or `allternit://computers/<id>`: the Computers view opens this console row's detail once the list has loaded. */
