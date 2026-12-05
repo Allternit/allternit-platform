@@ -17,7 +17,8 @@ final class BotColorStore: ObservableObject {
 
     private static let key = "allternit.botArtColor.v1"
     /// The workspace default accents: a bot with one of these has no colour of its own.
-    private static let defaultAccents: Set<String> = ["#b08d6e", "#d4b08c"]
+    /// Graphite is the default for new bots (Shell IA M3) and counts as no colour, like tan.
+    private static let defaultAccents: Set<String> = BotAccentPalette.neutralAccents
 
     @Published private(set) var sampled: [String: String]
     /// Screens that show a bot, newest last; the last one is the active bot.

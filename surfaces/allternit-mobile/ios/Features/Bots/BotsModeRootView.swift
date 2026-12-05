@@ -167,7 +167,7 @@ struct BotsModeRootView: View {
         .onDisappear { store.focusedBotId = nil }
         #if DEBUG
         // `-open-bot-chat <name>`: opens that bot's chat once bots load (screenshots).
-        .onChange(of: store.bots.count) { _, _ in
+        .onChange(of: store.bots.count, initial: true) { _, _ in
             guard let name = UserDefaults.standard.string(forKey: "open-bot-chat"),
                   navigator.path.isEmpty,
                   let bot = store.bots.first(where: { $0.botDisplayName == name }) else { return }

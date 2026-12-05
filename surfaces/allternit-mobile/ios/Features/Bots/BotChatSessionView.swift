@@ -26,6 +26,8 @@ struct BotChatSessionView: View {
     @ObservedObject private var desktop = BotDesktopStore.shared
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var backdrops = StageBackdropStore.shared
+    @ObservedObject private var looks = BotLookStore.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject private var folders = ProjectFolderStore.shared
     @ObservedObject private var registry = RuntimeRegistryStore.shared
     @ObservedObject private var hubStore = AgentHubStore.shared
@@ -41,6 +43,10 @@ struct BotChatSessionView: View {
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isBackgroundPresented = false
     @State private var isEditFormPresented = false
+    #if DEBUG
+    @State private var isAccentDebugPresented = false
+    @State private var debugAccent = BotAccentPalette.graphite
+    #endif
     @State private var isDeleteConfirmPresented = false
     @State private var deleteError: String?
     @State private var sessionId: String? = nil
@@ -105,7 +111,9 @@ struct BotChatSessionView: View {
     }
 
     /// This bot's background: its own look, else Settings (Plain when off).
-    private var backdropVariant: String { backdrops.variant(for: .bot, scope: .bot(bot.id)) }
+    /// The bot's look: the open Look sheet's draft, else `botProfile.stage`, else the device copy.
+    private var look: BotLook { looks.resolve(bot: bot, backdrops: backdrops) }
+    private var backdropVariant: String { look.variant }
 
     var body: some View {
         content
@@ -113,7 +121,16 @@ struct BotChatSessionView: View {
             // bubbles, and the drawer while this chat is open. With a stage
             // background the screens above draw only the wash over it.
             .background {
-                if backdropVariant == "plain" {
+                if let own = look.color {
+                    // The Look's background colour is the page; the look draws over it.
+                    ZStack {
+                        Color(hex: own)
+                        if backdropVariant != "plain" {
+                            StageBackdropView(variant: backdropVariant, colors: [colors.hex(for: bot)], veilColor: Color(hex: own))
+                        }
+                    }
+                    .ignoresSafeArea()
+                } else if backdropVariant == "plain" {
                     BotWashedBackground().ignoresSafeArea()
                 } else {
                     StageBackdropView(variant: backdropVariant, colors: [colors.hex(for: bot)]).ignoresSafeArea()
@@ -143,10 +160,22 @@ struct BotChatSessionView: View {
                 Text(deleteError ?? "")
             }
             .sheet(isPresented: $isBackgroundPresented) {
-                StageBackdropScopeSheet(scope: .bot(bot.id), title: "\(bot.botDisplayName)'s background",
-                                        colors: [colors.hex(for: bot)])
+                BotLookSheet(bot: bot, accent: colors.hex(for: bot))
             }
             .background(KeepsSwipeBack())
+            #if DEBUG
+            .sheet(isPresented: $isAccentDebugPresented) {
+                ScrollView { BotAccentPicker(accent: debugAccent) { debugAccent = $0 }.padding(16) }
+                    .presentationDetents([.medium])
+            }
+            // `-open-bot-look 1` / `-open-bot-edit 1`: open the Look sheet or the edit form (screenshots).
+            .task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isBackgroundPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-edit") != nil { isEditFormPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-accent") != nil { isAccentDebugPresented = true }
+            }
+            #endif
             .task {
                 status.subscribe(botId: bot.id)
                 desktop.fetchStatusIfNeeded(botId: bot.id)
@@ -516,7 +545,16 @@ struct BotChatSessionView: View {
             // 26 pt drawn, so the row clears the chip on the card's top
             // border; the touch area still reaches 44 pt tall.
             .frame(minHeight: 26)
-            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color("BorderStrong") : .clear))
+            // Liquid glass on the selected tab only (Shell IA M5); solid under Reduce Transparency.
+            .background {
+                if on {
+                    if reduceTransparency {
+                        RoundedRectangle(cornerRadius: 8).fill(Color("BorderStrong"))
+                    } else {
+                        Color.clear.glassSurface(cornerRadius: 8)
+                    }
+                }
+            }
             .contentShape(DeckTabHitShape())
         }
         .buttonStyle(.plain)
@@ -780,7 +818,7 @@ struct BotChatSessionView: View {
                 }
             }
             Button { isBackgroundPresented = true } label: {
-                Label("Background", systemImage: "paintbrush")
+                Label("Look", systemImage: "paintbrush")
             }
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")

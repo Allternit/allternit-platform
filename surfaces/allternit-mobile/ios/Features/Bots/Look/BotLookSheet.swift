@@ -1,0 +1,153 @@
+import SwiftUI
+
+/// The Look sheet (allternit-ai BotLookSheet.tsx, Shell IA M4), opened from "Look" in
+/// the bot's ⋯ menu: a background colour block and all 22 looks in three groups. Every
+/// choice shows live on the bot's own screen behind the sheet (a draft); Save keeps it
+/// for this bot and syncs it through the bot profile, Cancel puts the screen back.
+struct BotLookSheet: View {
+    let bot: AgentRecord
+    let accent: String?
+
+    @ObservedObject private var looks = BotLookStore.shared
+    @ObservedObject private var backdrops = StageBackdropStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var variant = "plain"
+    @State private var color: String?
+    @State private var custom = Color.gray
+    @State private var busy = false
+    @State private var seeded = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    colourBlock
+                    ForEach(BotLookGroups.groups, id: \.label) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(group.label.uppercased())
+                                .font(.system(size: 11, weight: .semibold))
+                                .tracking(0.5)
+                                .foregroundColor(Color("TextTertiary"))
+                            LazyVGrid(columns: columns, spacing: 10) {
+                                ForEach(group.ids, id: \.self) { tile($0) }
+                            }
+                        }
+                    }
+                    Button("Reset to Settings") { Task { await commit(reset: true) } }
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(minHeight: 44)
+                        .disabled(busy)
+                }
+                .padding(16)
+            }
+            .navigationTitle("Look")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await commit(reset: false) } }.disabled(busy)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        .onAppear {
+            guard !seeded else { return }
+            seeded = true
+            let start = looks.resolve(bot: bot, backdrops: backdrops)
+            variant = start.variant
+            color = start.color
+            if let c = start.color { custom = Color(hex: c) }
+        }
+        .onChange(of: variant) { _, _ in publish() }
+        .onChange(of: color) { _, _ in publish() }
+        // Cancel, swipe-down and Save all end here: the draft never outlives the sheet.
+        .onDisappear { looks.clearDraft(botId: bot.id) }
+    }
+
+    private func publish() {
+        guard seeded else { return }
+        looks.setDraft(BotLook(variant: variant, color: color), botId: bot.id)
+    }
+
+    private func commit(reset: Bool) async {
+        busy = true
+        // `.deviceOnly` (an older server that drops `stage`) still keeps the look on this device.
+        _ = await looks.save(bot: bot, look: reset ? nil : BotLook(variant: variant, color: color))
+        busy = false
+        dismiss()
+    }
+
+    // MARK: Colour block
+
+    private var colourBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Background colour").font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            ProjectChipWrap(spacing: 2) {
+                ForEach(BotLookGroups.colours, id: \.name) { item in
+                    let on = (color?.lowercased()) == item.hex?.lowercased()
+                    Button { color = item.hex; if let h = item.hex { custom = Color(hex: h) } } label: {
+                        Circle()
+                            .fill(item.hex.map { Color(hex: $0) } ?? Color("BgPrimary"))
+                            .frame(width: 28, height: 28)
+                            .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
+                            .overlay(Circle().stroke(Color("TextPrimary"), lineWidth: on ? 2 : 0).padding(-3))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.name)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            ColorPicker("Pick any colour", selection: $custom, supportsOpacity: false)
+                .font(.system(size: 14))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(minHeight: 44)
+                .onChange(of: custom) { _, value in
+                    let hex = BotAccentPalette.hex(value)
+                    if hex != color?.lowercased() { color = hex }
+                }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("FillNeutral")))
+    }
+
+    // MARK: Look tiles
+
+    private func tile(_ id: String) -> some View {
+        let on = variant == id
+        let base = color.map { Color(hex: $0) }
+        return Button { variant = id } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                StageBackdropView(variant: id, colors: [accent], size: .tile, still: true, veil: false,
+                                  veilColor: base ?? Color("BgPrimary"))
+                    .aspectRatio(4 / 3, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: on ? 2 : 1))
+                    .overlay(alignment: .topTrailing) {
+                        if on {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(Color("BgPrimary"))
+                                .frame(width: 16, height: 16)
+                                .background(Circle().fill(Color("TextPrimary")))
+                                .padding(4)
+                        }
+                    }
+                Text(StageBackdrops.name(id))
+                    .font(.system(size: 10.5, weight: on ? .semibold : .regular))
+                    .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(StageBackdrops.name(id))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
