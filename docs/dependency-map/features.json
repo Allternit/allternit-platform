@@ -7011,6 +7011,28 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:iphone-native-messages",
+      "label": "iPhone Messages for agents (Native Bridge)",
+      "product": "product:allternit-ios",
+      "status": "building",
+      "description": "Agents read the chats the owner shares on the iPhone and ask to send a text. Thirteen phone.messages tools, sealed on-device store, every text approved on a full review screen (never a notification), 30-minute expiry, access widened only on the iPhone, Android SMS through the Desktop phone link. Behind flags.native_bridge / phone.nativeBridge, off by default.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/phone_app.rs",
+        "allternit/cmd/allternit-api/src/messages_mac.rs",
+        "allternit/surfaces/allternit-mobile/ios"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-05",
+          "note": "Eoj: build every lane now, in parallel, behind the flag. Texts approved only on a full review screen (deny anywhere); access widened only on the iPhone; Android SMS via Desktop phone link. Unbuilt, unverified on a device; docs describe the feature as it will ship, not as live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/iphone-native-bridge.mdx",
+        "allternit/surfaces/docs/api/phone-messages.mdx"
+      ]
     }
   ],
   "journeys": [
