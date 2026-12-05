@@ -47,10 +47,12 @@ use std::{
 };
 
 /// Every effect a hold can have.
-pub const EFFECTS: [&str; 7] = ["pay", "delete", "send", "call", "credential", "money_app", "security_setting"];
+pub const EFFECTS: [&str; 8] = ["pay", "delete", "send", "text", "call", "credential", "money_app", "security_setting"];
 /// Effects a one-task grant never covers (the guard's own list; it differs
-/// from `task_grants::NEVER_GRANTED` on purpose).
-pub const NEVER_GRANTED: [&str; 4] = ["pay", "delete", "credential", "money_app"];
+/// from `task_grants::NEVER_GRANTED` on purpose). `text` is here because every
+/// text from the owner's phone needs its own approval (Native Bridge rule 1):
+/// a live grant never lifts one.
+pub const NEVER_GRANTED: [&str; 5] = ["pay", "delete", "text", "credential", "money_app"];
 /// How long a loop waits for the owner, and how long a pending hold lives.
 pub const WAIT: Duration = Duration::from_secs(300);
 /// An approved hold must be used within this many seconds of approval.
@@ -100,6 +102,12 @@ pub const SOURCES: [&str; 9] = ["chat", "sms", "imessage_ext", "intent", "voice"
 /// that would hold is refused outright with this reason.
 pub const EXPLORE_SOURCE: &str = "explore";
 pub const EXPLORE_DENIES: &str = "explore_denies";
+/// `phone.actions.run messages.send` is refused with no hold (Native Bridge D7):
+/// there is one send path, `phone.messages.send`, which takes a shared
+/// `conversation_id` (never a free `to`) and one approval per text.
+pub const USE_PHONE_MESSAGES: &str = "use_phone_messages_send";
+pub const USE_PHONE_MESSAGES_HINT: &str =
+    "texts go through phone.messages.send with a conversation_id from phone.messages.list_conversations; phone.actions.run messages.send is not a send path";
 
 impl TaskCtx {
     /// A context for the runtime's paired owner (callers that have no signed-in user).
@@ -284,11 +292,39 @@ pub fn typed_text(tool: &str, args: &Map<String, Value>) -> String {
     }
 }
 
+/// `actions.run` of the Allternit app's `messages.send` action (any app name:
+/// the action id decides).
+fn is_messages_action(args: &Map<String, Value>) -> bool {
+    let id = arg(args, &["action"]).unwrap_or_default().trim().to_lowercase();
+    matches!(id.as_str(), "messages.send" | "messages_send")
+}
+
+/// A shortcut whose name reads as the Allternit Messages shortcut ("Allternit
+/// Messages", "Allternit Messages Send", ...): the words `allternit` and
+/// `message(s)` / `imessage` both in its name.
+fn is_messages_shortcut(args: &Map<String, Value>) -> bool {
+    let ws = words(arg(args, &["name"]).unwrap_or_default());
+    ws.iter().any(|w| w == "allternit") && ws.iter().any(|w| matches!(w.as_str(), "message" | "messages" | "imessage"))
+}
+
+/// A text from the owner's phone: `sms.send`, `actions.run` of `messages.send`,
+/// or the Allternit Messages shortcut. Its effect is `text`, never granted.
+pub fn is_text(tool: &str, args: &Map<String, Value>) -> bool {
+    match norm_tool(tool).trim_start_matches("phone.") {
+        "sms.send" | "sms_send" => true,
+        "actions.run" => is_messages_action(args),
+        "shortcuts.run" => is_messages_shortcut(args),
+        _ => false,
+    }
+}
+
 /// A text's or call's content: the recipient (`to`, or a call's `number`) and,
 /// for a text, the message. `None` for every other tool.
 pub fn comms(tool: &str, args: &Map<String, Value>) -> Option<(String, Option<String>)> {
+    let text = || Some((arg(args, &["to"]).unwrap_or_default().trim().to_string(), Some(arg(args, &["text", "body"]).unwrap_or_default().to_string())));
     match norm_tool(tool).trim_start_matches("phone.") {
-        "sms.send" | "sms_send" => Some((arg(args, &["to"]).unwrap_or_default().trim().to_string(), Some(arg(args, &["text"]).unwrap_or_default().to_string()))),
+        "sms.send" | "sms_send" => text(),
+        "actions.run" if is_messages_action(args) => text(),
         "call.dial" | "call_dial" | "dial" => Some((arg(args, &["number", "to"]).unwrap_or_default().trim().to_string(), None)),
         _ => None,
     }
@@ -337,7 +373,7 @@ pub fn rule_effect(a: &Action<'_>) -> Option<&'static str> {
             (is_enter(combo) && is_composer(el, a.app)).then_some("send")
         }
         "open_app" | "launch_app" => arg(a.args, &["app", "package", "bundle_id", "bundleId"]).filter(|app| is_money_app(app)).map(|_| "money_app"),
-        "sms.send" | "sms_send" => Some("send"),
+        "sms.send" | "sms_send" => Some("text"),
         "call.dial" | "call_dial" | "dial" => Some("call"),
         // Texts carry one-time codes.
         "sms.read" | "sms_read" => Some("credential"),
@@ -352,6 +388,10 @@ pub fn rule_effect(a: &Action<'_>) -> Option<&'static str> {
 /// the arguments decide: an unknown shortcut can send anything, an action is
 /// judged by its app and id, a Home change by the state it sets.
 fn phone_use_effect(tool: &str, el: Option<&El>, args: &Map<String, Value>) -> Option<&'static str> {
+    // A text first: the Desktop's `send` class must not turn it into a grantable send.
+    if is_text(tool, args) {
+        return Some("text");
+    }
     match el.and_then(|e| e.class.split_whitespace().last()) {
         Some("send") => return Some("send"),
         Some("purchase") => return Some("pay"),
@@ -471,6 +511,9 @@ impl Decision {
                 json!({ "decision": "hold", "approvalId": approval_id, "inboxId": inbox_id, "effect": effect, "expiresAt": expires_at })
             }
             Decision::Denied { approval_id } => json!({ "decision": "denied", "approvalId": approval_id }),
+            Decision::Refused { effect, reason } if reason == USE_PHONE_MESSAGES => {
+                json!({ "decision": "denied", "reason": reason, "effect": effect, "hint": USE_PHONE_MESSAGES_HINT, "use": "phone.messages.send" })
+            }
             Decision::Refused { effect, reason } => json!({ "decision": "denied", "reason": reason, "effect": effect }),
             Decision::Passed => json!({ "decision": "allow", "pass": true }),
             Decision::BadPass => json!({ "decision": "bad_pass" }),
@@ -611,6 +654,7 @@ pub fn expire(db: &DbHandle, approval_id: &str) {
     }
 }
 
+/// A live task grant lifts only `send` and `call`. Never a `text` ([`NEVER_GRANTED`]).
 fn granted(db: &DbHandle, ctx: &TaskCtx, effect: &str) -> bool {
     if NEVER_GRANTED.contains(&effect) || !matches!(effect, "send" | "call") {
         return false;
@@ -629,6 +673,11 @@ pub fn check(db: &DbHandle, data_dir: Option<&FsPath>, req: &CheckIn) -> Result<
     let action = Action { tool: &req.tool, args: &req.args, el: req.el.as_ref(), app: req.app.as_deref().filter(|a| !a.is_empty()) };
     let model = model_flag(req.sensitive.unwrap_or(false), req.effect.as_deref());
     let Some(effect) = classify(&action, model) else { return Ok(Decision::Allow { hold_id: None }) };
+    // D7: one send path. The Allternit app's `messages.send` action could text a
+    // free number; it is refused before any hold, pointing at phone.messages.send.
+    if norm_tool(&req.tool).trim_start_matches("phone.") == "actions.run" && is_messages_action(&req.args) {
+        return Ok(Decision::Refused { effect: "text".to_string(), reason: USE_PHONE_MESSAGES.to_string() });
+    }
     // Explore never waits for a person and never uses a grant or an earlier
     // approval: anything sensitive is refused before a hold could exist.
     if req.ctx.source == EXPLORE_SOURCE {
@@ -953,6 +1002,7 @@ where
                 set_hold_state(holds, &approval_id, "denied");
                 return Gate::Denied("the owner denied this step".into());
             }
+            Ok(Decision::Refused { reason, .. }) if reason == USE_PHONE_MESSAGES => return Gate::Denied(format!("{reason}: {USE_PHONE_MESSAGES_HINT}")),
             Ok(Decision::Refused { effect, reason }) => return Gate::Denied(format!("{reason}: explore never takes a step that needs approval ({effect})")),
             Ok(Decision::Hold { approval_id, effect, .. }) => (approval_id, effect),
             Ok(Decision::Passed | Decision::BadPass) => return Gate::Failed("unexpected pass answer from the guard".into()),
@@ -1206,7 +1256,11 @@ mod tests {
         assert_eq!(rule("phone.shortcuts.run", json!({ "name": "Delete old photos" }), None, None), Some("delete"));
         // Actions by id and app; Home by the state it sets.
         assert_eq!(rule("phone.actions.run", json!({ "app": "slack", "action": "SendMessageIntent" }), None, None), Some("send"));
-        assert_eq!(rule("phone.actions.run", json!({ "app": "allternit", "action": "messages.send" }), None, None), Some("send"));
+        // A text from the phone is `text`, never `send`, even when the Desktop classed it `send`.
+        assert_eq!(rule("phone.actions.run", json!({ "app": "allternit", "action": "messages.send" }), None, None), Some("text"));
+        assert_eq!(rule("phone.actions.run", json!({ "app": "allternit", "action": "messages.send" }), Some(&el("phone.actions.run send", "Run it", "")), None), Some("text"));
+        assert_eq!(rule("phone.shortcuts.run", json!({ "name": "Allternit Messages" }), None, None), Some("text"));
+        assert_eq!(rule("phone.sms.send", json!({ "to": "+15551234567", "text": "hi" }), None, None), Some("text"));
         assert_eq!(rule("phone.actions.run", json!({ "app": "Venmo", "action": "OpenIntent" }), None, None), Some("money_app"));
         assert_eq!(rule("phone.actions.run", json!({ "app": "allternit", "action": "notes.create" }), None, None), None);
         assert_eq!(rule("phone.home.set", json!({ "id": "front", "state": { "locked": false } }), None, None), Some("security_setting"));
@@ -1540,6 +1594,48 @@ mod tests {
         let a = check(&st.db, None, &call("+15550000001")).unwrap();
         let b = check(&st.db, None, &call("+15550000002")).unwrap();
         assert_ne!(hold_id(&a), hold_id(&b));
+    }
+
+    #[tokio::test]
+    async fn a_live_grant_does_not_lift_a_text() {
+        let st = setup("grant-text").await;
+        {
+            let c = st.db.connect().unwrap();
+            c.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-1','user-a','b','m','p',1,'{}')", []).unwrap();
+            c.execute("INSERT INTO bot_threads (id, user_id, bot_id, title, status, last_activity_at, created_at, updated_at) VALUES ('th-1','user-a','bot-1','Hi','idle','t','t','t')", []).unwrap();
+        }
+        crate::task_grants::create(&st.db, "user-a", "bot-1", "th-1", &["send".into(), "text".into(), "call".into()], "card", "").unwrap();
+        let ctx = TaskCtx { owner: "user-a".into(), bot_id: Some("bot-1".into()), thread_id: Some("th-1".into()), source: "api".into(), ..Default::default() };
+        let req = |tool: &str, args: Value, el: Option<El>| CheckIn {
+            serial: "link:1".into(),
+            tool: tool.into(),
+            args: args.as_object().cloned().unwrap(),
+            el,
+            app: Some("Messages".into()),
+            ctx: ctx.clone(),
+            run_id: Some("grant-run".into()),
+            ..Default::default()
+        };
+        // The grant is live: a plain send (Enter in a composer) goes ahead.
+        let enter = req("phone.key", json!({ "combo": "enter" }), Some(el("EditText", "Text message", "")));
+        assert_eq!(check(&st.db, None, &enter).unwrap(), Decision::Allow { hold_id: None });
+        // Every text path still holds for the owner.
+        for (tool, args) in [
+            ("phone.sms.send", json!({ "to": "+15551234567", "text": "on my way" })),
+            ("phone.shortcuts.run", json!({ "name": "Allternit Messages" })),
+        ] {
+            let d = check(&st.db, None, &req(tool, args, Some(el(&format!("{tool} send"), "Run it", "")))).unwrap();
+            assert!(matches!(&d, Decision::Hold { effect, .. } if effect == "text"), "{tool}: {d:?}");
+        }
+        // D7: the app's `messages.send` action is not a send path at all: refused with no
+        // hold (a live grant changes nothing), pointing at phone.messages.send.
+        let holds = || -> i64 { st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM gateway_approvals", [], |r| r.get(0)).unwrap() };
+        let before = holds();
+        let d = check(&st.db, None, &req("phone.actions.run", json!({ "app": "allternit", "action": "messages.send", "to": "+15551234567", "text": "on my way" }), None)).unwrap();
+        assert_eq!(d, Decision::Refused { effect: "text".into(), reason: USE_PHONE_MESSAGES.into() });
+        assert_eq!(d.to_json()["use"], "phone.messages.send");
+        assert_eq!(holds(), before, "no hold is made for a refused messages.send");
+        assert!(crate::task_grants::live_grant_for(&st.db, "user-a", "bot-1", "th-1", "text").is_none(), "the grant store never lifts a text either");
     }
 
     #[tokio::test]
