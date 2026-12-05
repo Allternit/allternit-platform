@@ -95,6 +95,38 @@ class RailSectionsPrefsTest {
         ShellIA.aciViewIds.forEach { assertTrue(it, RailViews.meta(it) != null) }
     }
 
+    // A7 (web W3b): ACI views added straight to the rail, key allternit:rail:views, a JSON array of view ids.
+    @Test
+    fun railViewsShipEmptyAndRoundTripTheWebShape() {
+        val prefs = FakePrefs()
+        assertTrue(RailViewsPrefs.load(prefs).isEmpty())
+        RailViewsPrefs.save(prefs, listOf("projects", "files"))
+        assertEquals("""["projects","files"]""", prefs.values["allternit:rail:views"])
+        assertEquals(listOf("projects", "files"), RailViewsPrefs.load(prefs))
+    }
+
+    @Test
+    fun railViewsBadDataParsesSafely() {
+        assertTrue(RailViewsPrefs.parse(null).isEmpty())
+        assertTrue(RailViewsPrefs.parse("nope").isEmpty())
+        assertTrue(RailViewsPrefs.parse("""{"views":["files"]}""").isEmpty())
+        assertEquals(listOf("teach", "files"), RailViewsPrefs.parse("""["teach", 3, null, "nope", "files", "teach"]"""))
+    }
+
+    @Test
+    fun railViewsOperations() {
+        var v = RailViewsPrefs.toggle(emptyList(), "browser")
+        v = RailViewsPrefs.toggle(v, "meetings")
+        v = RailViewsPrefs.toggle(v, "unknown")
+        assertEquals(listOf("browser", "meetings"), v)
+        v = RailViewsPrefs.move(v, 0, 1)
+        assertEquals(listOf("meetings", "browser"), v)
+        assertEquals(v, RailViewsPrefs.move(v, 0, 9))
+        v = RailViewsPrefs.toggle(v, "meetings")
+        assertEquals(listOf("browser"), v)
+        assertEquals(emptyList<String>(), RailViewsPrefs.remove(v, "browser"))
+    }
+
     private class FakePrefs(val values: MutableMap<String, Any?> = mutableMapOf()) : SharedPreferences {
         override fun getAll(): MutableMap<String, *> = values
         override fun getString(key: String, defValue: String?): String? = values[key] as? String ?: defValue
