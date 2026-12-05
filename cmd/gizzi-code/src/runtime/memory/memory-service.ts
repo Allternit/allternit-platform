@@ -8,7 +8,9 @@
  * bridge for the runtime HTTP routes and SDK: `list()`/`get()` return one
  * MemoryEntry per drive topic file, `save()` turns a legacy memory into one
  * bullet with a stable `legacy-<name>` id (so saving the same name updates
- * it), and `remove()` deletes a topic file or that legacy id.
+ * it), `update()` changes one existing memory or topic file in place,
+ * `remove()` forgets ONE memory (by id or legacy name), and `removeTopic()`
+ * is the separate, explicit call that deletes a whole topic file.
  *
  * Legacy frontmatter memdir files are no longer read here; they come into the
  * drive once through `gizzi memory import` (dry run first).
@@ -20,7 +22,7 @@ import { Log } from "@/shared/util/log"
 import { Bus } from "@/shared/bus"
 import { BusEvent } from "@/shared/bus/bus-event"
 import { MemoryDrive, sessionSource, topicPath } from "@/runtime/memory/drive/drive"
-import { ENTRYPOINT, isEntryLine, rustLines, type Entry } from "@/runtime/memory/drive/format"
+import { collectEntries, ENTRYPOINT, isEntryLine, rustLines, type DriveFiles, type Entry } from "@/runtime/memory/drive/format"
 import type { WriteResult } from "@/runtime/memory/drive/checkout"
 
 const log = Log.create({ service: "memory-service" })
@@ -110,6 +112,33 @@ function topicEntry(dir: string, rel: string, content: string): MemoryEntry {
   }
 }
 
+/**
+ * What a route name points at: an entry (exact id, then legacy name) or a
+ * topic file ("x.md", or "x" when no entry matches). MEMORY.md is never a
+ * target: it is regenerated as the index.
+ */
+function resolve(files: DriveFiles, name: string): { kind: "entry"; id: string } | { kind: "topic"; path: string } | null {
+  const topic = (rel: string) => (rel !== ENTRYPOINT && rel in files ? { kind: "topic" as const, path: rel } : null)
+  if (name.endsWith(".md")) return topic(name)
+  const entries = safeEntries(files)
+  if (entries.has(name)) return { kind: "entry", id: name }
+  const legacy = legacyId(name)
+  if (entries.has(legacy)) return { kind: "entry", id: legacy }
+  return topic(`${name}.md`)
+}
+
+function safeEntries(files: DriveFiles): Set<string> {
+  const ids = new Set<string>()
+  for (const p of Object.keys(files)) {
+    try {
+      for (const id of collectEntries({ [p]: files[p]! }).keys()) ids.add(id)
+    } catch {
+      // A malformed hand edit in one file must not hide the others.
+    }
+  }
+  return ids
+}
+
 // ── MemoryService ─────────────────────────────────────────────────────────────
 
 export namespace MemoryService {
@@ -157,23 +186,75 @@ export namespace MemoryService {
     return { ...fm, filename: saved.path, filepath, body: saved.entry.text, result: saved.result }
   }
 
-  /** Delete a topic file (drive-relative path) or a legacy memory by name. */
-  export async function remove(filename: string): Promise<boolean> {
+  /**
+   * Update one existing memory in place. `name` is an entry id
+   * (`legacy-…`, `entry-…`, any id), a legacy memory name, or a topic file
+   * ("user.md"). An entry keeps its id and topic and gets the new text and
+   * type; a topic file gets `body` as its whole new content. Returns null
+   * when nothing by that name exists (nothing is created).
+   */
+  export async function update(
+    name: string,
+    fm: MemoryFrontmatter,
+    body: string,
+    options: { sessionId?: string } = {},
+  ): Promise<(MemoryEntry & { result: WriteResult }) | null> {
     const drive = await MemoryDrive.open("personal")
     await drive.ensure()
-    const rel = filename.endsWith(".md") ? filename : `${filename}.md`
     const { files } = await drive.workingFiles()
-    if (rel !== ENTRYPOINT && rel in files) {
-      await drive.write([{ DeleteFile: { path: rel } }], { message: `Delete memory topic ${rel}`, source: sessionSource() })
-      await Bus.publish(MemoryEvent.Updated, { filepath: path.join(drive.dir, rel), action: "delete" as const }).catch(() => {})
-      return true
+    const target = resolve(files, name)
+    if (!target) return null
+    if (target.kind === "topic") {
+      const result = await drive.write([{ SetFile: { path: target.path, content: body } }], {
+        message: `Edit memory topic ${target.path}`,
+        source: sessionSource(options.sessionId),
+      })
+      const filepath = path.join(drive.dir, target.path)
+      await Bus.publish(MemoryEvent.Updated, { filepath, action: "save" as const }).catch(() => {})
+      return { ...topicEntry(drive.dir, target.path, body), result }
     }
-    const name = filename.replace(/\.md$/, "")
-    const forgotten = await MemoryDrive.forget(name.startsWith("legacy-") || name.startsWith("entry-") ? name : legacyId(name))
+    const text = [fm.description, body].map((s) => s?.replace(/\s+/g, " ").trim()).filter(Boolean).join(" — ")
+    // No topic: remember() keeps an existing id in the file it already lives in.
+    const saved = await MemoryDrive.remember({
+      text: text || fm.name,
+      type: fm.type,
+      id: target.id,
+      sessionId: options.sessionId,
+      projectDir: Instance.directory,
+    })
+    const filepath = path.join(drive.dir, saved.path)
+    log.info("memory updated", { path: saved.path, id: saved.entry.id })
+    await Bus.publish(MemoryEvent.Updated, { filepath, action: "save" as const }).catch(() => {})
+    return { ...fm, name: saved.entry.id, filename: saved.path, filepath, body: saved.entry.text, result: saved.result }
+  }
+
+  /**
+   * Forget ONE memory: an entry id or a legacy memory name. Never deletes a
+   * topic file (that is `removeTopic`), so the other memories in the topic stay.
+   */
+  export async function remove(name: string): Promise<boolean> {
+    const drive = await MemoryDrive.open("personal")
+    await drive.ensure()
+    const { files } = await drive.workingFiles()
+    const target = resolve(files, name)
+    if (target?.kind !== "entry") return false
+    const forgotten = await MemoryDrive.forget(target.id)
     if (forgotten.found) {
       await Bus.publish(MemoryEvent.Updated, { filepath: drive.dir, action: "delete" as const }).catch(() => {})
     }
     return forgotten.found
+  }
+
+  /** Delete a whole topic file (drive-relative path) and every memory in it. */
+  export async function removeTopic(filename: string): Promise<boolean> {
+    const drive = await MemoryDrive.open("personal")
+    await drive.ensure()
+    const rel = filename.endsWith(".md") ? filename : `${filename}.md`
+    const { files } = await drive.workingFiles()
+    if (rel === ENTRYPOINT || !(rel in files)) return false
+    await drive.write([{ DeleteFile: { path: rel } }], { message: `Delete memory topic ${rel}`, source: sessionSource() })
+    await Bus.publish(MemoryEvent.Updated, { filepath: path.join(drive.dir, rel), action: "delete" as const }).catch(() => {})
+    return true
   }
 
   /** Line-level search across every mounted drive (personal first). */

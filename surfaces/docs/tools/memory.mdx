@@ -56,6 +56,24 @@ Changing or deleting an existing entry needs `if_version`. The check runs agains
 
 Results carry the new `version`. In chat, the row reads "Memory edited" or "Memory edit refused".
 
+## Editing and deleting one memory from an app
+
+The runtime HTTP routes change one memory at a time. They never add a second copy and never take the rest of a topic with them.
+
+| Method | Path | Effect |
+|---|---|---|
+| PUT | `/memory/:name` | Updates one memory in place. `:name` is an entry id (`entry-…`, `legacy-…`) or a legacy memory name, and the entry keeps its id and topic. Body: `name`, `description`, `type`, `body`; the new text is `description — body`. If `:name` is a topic file such as `user.md`, `body` becomes that file's whole new content. Returns 404 when nothing has that name. It never creates a memory: new memories come from `memory_write`. |
+| DELETE | `/memory/:name` | Forgets one memory (entry id or legacy memory name). The other memories in its topic stay. A topic filename returns 404 here. |
+| DELETE | `/memory/topic/:path` | Deletes a whole topic file, such as `projects/gizzi.md`, and every memory in it. This is a separate route on purpose. |
+
+### Bot memory
+
+A bot's own memories (the bot's Memory tab) live in the bot's Memory Drive and are reached through `/api/v1/cowork/memory`. `PATCH /api/v1/cowork/memory/:id` edits one entry in place. Send `content`, `type` or both. The entry keeps its id, owner and grants, and the change is one drive commit, so the memory is never missing partway through and a concurrent write is never lost. Replies: 204 when saved, 404 for an unknown id or one that is not yours, 422 when the new text is empty, too long or looks like a credential, and 400 when the body has neither field. `DELETE /api/v1/cowork/memory/:id` forgets one entry. On the web, `updateBotMemory(botId, memoryId, { content, type })` in `src/lib/bots/bot-memory-server.ts` calls the PATCH route and refreshes the bot's recall cache.
+
+### Workspace memory ids
+
+`GET /v1/workspace/memory` returns the 50 most recent entries of a layered workspace. Entries written from 12-05 on carry a stable `id`, and `POST /v1/workspace/memory` returns it in `entry.id`. Older entries are identified by their `ts`. Clients key entries by these ids, never by list position, because positions shift when an entry is added.
+
 ## Credential check
 
 The credential scanner runs on the whole line that results from the edit, not on the fragment sent. An append or replace that only forms a key or password together with the existing text is refused. The categories the agent must never save (ID numbers, health and legal history, instructions to flatter or hide disagreement, its own guesses about the user) remain a rule in the tool text.

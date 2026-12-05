@@ -46,7 +46,17 @@ export function MemoryRoutes() {
       return c.json(entry)
     })
 
-    // PUT /memory/:filename — save / update a memory
+    // DELETE /memory/topic/:path — delete a whole topic file and every memory
+    // in it. Separate and explicit so deleting one memory never takes a topic.
+    .delete("/topic/:path{.+}", async (c) => {
+      const rel = c.req.param("path")
+      const ok = await MemoryService.removeTopic(rel)
+      if (!ok) return c.json({ name: "NotFound", message: `Memory topic not found: ${rel}`, data: {} }, 404)
+      return c.json(true)
+    })
+
+    // PUT /memory/:filename — update the named memory (entry id, legacy name,
+    // or topic file) in place. Never creates one: 404 when it does not exist.
     .put(
       "/:filename",
       validator(
@@ -59,19 +69,23 @@ export function MemoryRoutes() {
         }),
       ),
       async (c) => {
+        const { filename } = c.req.param()
         const body = c.req.valid("json")
-        const entry = await MemoryService.save(
+        const entry = await MemoryService.update(
+          filename,
           { name: body.name, description: body.description, type: body.type },
           body.body,
         )
+        if (!entry) return c.json({ name: "NotFound", message: `Memory not found: ${filename}`, data: {} }, 404)
         return c.json(entry)
       },
     )
 
-    // DELETE /memory/:filename — delete a memory
+    // DELETE /memory/:filename — forget ONE memory (entry id or legacy name).
+    // A whole topic is deleted only through DELETE /memory/topic/:path.
     .delete("/:filename", async (c) => {
       const { filename } = c.req.param()
-      const ok = await MemoryService.remove(filename.endsWith(".md") ? filename : filename + ".md")
+      const ok = await MemoryService.remove(filename)
       if (!ok) return c.json({ name: "NotFound", message: `Memory not found: ${filename}`, data: {} }, 404)
       return c.json(true)
     })

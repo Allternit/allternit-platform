@@ -4,7 +4,7 @@
 //! `memory_facts`). The cowork runtime's readers, grants and search keep
 //! working on the rows unchanged.
 //!
-//! Writers (store, forget, promote, weekly curation) commit to the drive
+//! Writers (store, edit, forget, promote, weekly curation) commit to the drive
 //! first, then reindex. Rows with no drive scope (unowned user-level entries,
 //! cowork turn summaries owned by the workspace principal, bots that exist
 //! only on this device) stay rows. Legacy rows of a scope are imported into
@@ -210,6 +210,82 @@ pub fn forget(db: &DbHandle, user: &str, id: &str) -> Result<Option<bool>> {
     let id = id.to_string();
     commit(db, user, &drive, |present| if present.contains(&id) { vec![Operation::DeleteEntry { id: id.clone() }] } else { vec![] }, "Forget memory")?;
     Ok(Some(true))
+}
+
+/// Edit one entry in place: new text and/or type, same id, same file, same
+/// owner and grants. A drive-backed entry changes in ONE drive commit; it is
+/// re-read inside the compare-and-swap loop, so a concurrent writer is never
+/// overwritten and the entry is never missing in between (no delete + re-add).
+/// A plain row changes with one UPDATE. `Ok(false)` when the user has no
+/// entry with that id.
+pub fn update(db: &DbHandle, user: &str, id: &str, content: Option<&str>, type_: Option<&str>) -> Result<bool> {
+    let content = content.map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "));
+    if content.as_deref() == Some("") {
+        return Err(ServiceError::Provenance("Nothing saved: the memory is empty.".into()));
+    }
+    if content.as_deref().is_some_and(crate::memory_kernel_service::mentions_secret) {
+        return Err(ServiceError::Provenance("Nothing saved: it looks like a credential.".into()));
+    }
+    let type_ = match type_ {
+        Some(t) => Some(safe_value(t).ok_or_else(|| ServiceError::Provenance("Nothing saved: the type is empty or too long.".into()))?),
+        None => None,
+    };
+    let conn = db.connect()?;
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT owner_principal, project_id, drive_id FROM cowork_memory_entries WHERE id=?1 AND user_id=?2",
+            params![id, user],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((owner, project, drive_id)) = row else { return Ok(false) };
+    let scope = if drive_id.is_some() { scope_for(&conn, user, owner.as_deref(), project.as_deref())? } else { None };
+    let drive = match scope {
+        Some(scope) => open(db, user, &scope)?,
+        None => None,
+    };
+    let Some(drive) = drive else {
+        // Not drive-backed (or no drive root here): the row is the memory.
+        let n = conn.execute(
+            "UPDATE cowork_memory_entries SET content=COALESCE(?3,content), type=COALESCE(?4,type) WHERE id=?1 AND user_id=?2",
+            params![id, user, content, type_],
+        )?;
+        return Ok(n > 0);
+    };
+    drop(conn);
+    ensure_imported(db, &drive)?;
+    let mut found = false;
+    for attempt in 0..=MAX_CAS_RETRIES {
+        let storage = drive.storage()?;
+        let head = storage.head()?.ok_or(DriveError::Uninitialized)?;
+        let Some((path, mut entry)) = service::entries(&storage.snapshot(Some(&head))?)?.into_iter().find(|(_, e)| e.id == id) else {
+            break;
+        };
+        if let Some(c) = &content {
+            entry.text = c.clone();
+        }
+        if let Some(t) = &type_ {
+            if crate::memory_relations::MemoryType::parse(t).is_some() {
+                entry.metadata.insert("memory_type".into(), t.clone());
+            } else {
+                entry.metadata.remove("memory_type");
+            }
+            entry.metadata.insert("cowork_type".into(), t.clone());
+        }
+        if entry.render().is_err() {
+            return Err(ServiceError::Provenance("Nothing saved: it is too long or has characters a memory line can't hold.".into()));
+        }
+        match scopes::apply_for(db, user, &drive, &head, &[Operation::UpsertEntry { path, entry }], "Edit memory") {
+            Ok(_) => {
+                found = true;
+                break;
+            }
+            Err(ServiceError::Drive(DriveError::Conflict { .. })) if attempt < MAX_CAS_RETRIES => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    reindex(db, &drive)?;
+    Ok(found)
 }
 
 /// Move an entry to another scope (bot, project or none): removed from its

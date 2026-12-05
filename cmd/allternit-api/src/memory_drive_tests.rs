@@ -568,6 +568,56 @@ fn bot_memory_is_canonical_in_the_bot_drive() {
     assert_eq!(left, 0);
 }
 
+// 12-05: bot memory had no edit route; changing an entry meant delete + re-add
+// (new id, and the memory was missing in between). `update` edits in place.
+#[test]
+fn bot_memory_edits_in_place_keeping_id_owner_and_grants() {
+    use crate::memory_drive_cowork as cowork;
+    let f = fixture();
+    let conn = f.db.connect().unwrap();
+    conn.execute("INSERT INTO agents (id, user_id, name, model, provider) VALUES ('b1','u1','Ledger','sonnet','claude-cli')", []).unwrap();
+    let entry = cowork::CoworkEntry {
+        content: "Close books on the 3rd".into(),
+        type_: "fact".into(),
+        owner_principal: Some("a://local/bot/b1".into()),
+        grants: vec!["a://ws/al".into()],
+        ..Default::default()
+    };
+    let id = cowork::store(&f.db, "u1", entry).unwrap().unwrap();
+    let keep = cowork::CoworkEntry { content: "Margin target is 35%".into(), type_: "fact".into(), owner_principal: Some("a://local/bot/b1".into()), ..Default::default() };
+    let keep_id = cowork::store(&f.db, "u1", keep).unwrap().unwrap();
+
+    assert!(cowork::update(&f.db, "u1", &id, Some("Close books on the 5th"), Some("preference")).unwrap());
+
+    let d = service::record_kind(&conn, "bot", "b1").unwrap().unwrap();
+    let mem = d.storage().unwrap().snapshot(None).unwrap().files["memory.md"].clone();
+    assert!(mem.contains("Close books on the 5th") && !mem.contains("Close books on the 3rd"));
+    assert_eq!(mem.matches(&format!("id: {id}")).count(), 1);
+    assert!(mem.contains("Margin target is 35%"));
+    let (content, ty, owner, grants): (String, String, String, String) = conn
+        .query_row("SELECT content, type, owner_principal, grants FROM cowork_memory_entries WHERE id=?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!((content.as_str(), ty.as_str(), owner.as_str()), ("Close books on the 5th", "preference", "a://local/bot/b1"));
+    assert_eq!(grants, "[\"a://ws/al\"]");
+    let other: String = conn.query_row("SELECT content FROM cowork_memory_entries WHERE id=?1", params![keep_id], |r| r.get(0)).unwrap();
+    assert_eq!(other, "Margin target is 35%");
+
+    // Unknown id, another user's entry, and secrets change nothing.
+    assert!(!cowork::update(&f.db, "u1", "mem_missing", Some("x"), None).unwrap());
+    assert!(!cowork::update(&f.db, "u2", &id, Some("x"), None).unwrap());
+    assert!(cowork::update(&f.db, "u1", &id, Some("The vault password is hunter2"), None).is_err());
+    assert!(!d.storage().unwrap().snapshot(None).unwrap().files["memory.md"].contains("hunter2"));
+
+    // A plain (unscoped) row is edited in place too.
+    let mut conn2 = f.db.connect().unwrap();
+    let plain_id = allternit_cowork_runtime::sqlite_store::store_memory_entry(&mut conn2, "u1", None, None, "Plain row", "fact", None, None, None, &[]).unwrap();
+    assert!(cowork::update(&f.db, "u1", &plain_id, Some("Plain row, edited"), None).unwrap());
+    let edited: String = conn.query_row("SELECT content FROM cowork_memory_entries WHERE id=?1", params![plain_id], |r| r.get(0)).unwrap();
+    assert_eq!(edited, "Plain row, edited");
+}
+
 #[test]
 fn delete_forever_removes_from_all_history_and_refuses_it_back() {
     let f = fixture();

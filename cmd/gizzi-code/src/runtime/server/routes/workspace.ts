@@ -19,6 +19,7 @@
 
 import path from "path"
 import fs from "fs/promises"
+import { randomUUID } from "crypto"
 import { Hono } from "hono"
 import { describeRoute, resolver, validator } from "@/runtime/server/openapi"
 import z from "zod/v4"
@@ -249,7 +250,7 @@ export function WorkspaceRoutes() {
       "/memory",
       describeRoute({
         summary: "Get workspace memory",
-        description: "Read memory entries from the active workspace. Returns MEMORY.md content and, for layered workspaces, recent entries from memory.jsonl.",
+        description: "Read memory entries from the active workspace. Returns MEMORY.md content and, for layered workspaces, the 50 most recent entries from memory.jsonl. Entries written since 12-05 carry a stable `id`; older ones are identified by their `ts`.",
         operationId: "workspace.memory.get",
         responses: {
           200: { description: "Memory content", content: { "application/json": { schema: resolver(z.any()) } } },
@@ -278,7 +279,7 @@ export function WorkspaceRoutes() {
       "/memory",
       describeRoute({
         summary: "Append memory entry",
-        description: "Write a new memory entry to the workspace. For layered workspaces appends to memory.jsonl and updates MEMORY.md. For flat workspaces appends to MEMORY.md.",
+        description: "Write a new memory entry to the workspace. For layered workspaces appends to memory.jsonl and updates MEMORY.md. For flat workspaces appends to MEMORY.md. The response `entry` carries the stable `id` the server gave it.",
         operationId: "workspace.memory.post",
         responses: {
           200: { description: "Entry written", content: { "application/json": { schema: resolver(z.any()) } } },
@@ -295,7 +296,9 @@ export function WorkspaceRoutes() {
         const ws = await Bridge.detectWorkspace(Instance.directory).catch(() => null)
         if (!ws) return c.json({ error: "No workspace found" }, 400)
 
-        const entry = { ts: Date.now(), type, content, tags }
+        // A stable id the client keeps for this entry (list positions shift as
+        // entries are added and the 50-entry window slides).
+        const entry = { id: `mem_${randomUUID().replace(/-/g, "")}`, ts: Date.now(), type, content, tags }
 
         if (ws.format === "layered") {
           await AgentWorkspace.appendMemory(path.dirname(ws.path), entry)
