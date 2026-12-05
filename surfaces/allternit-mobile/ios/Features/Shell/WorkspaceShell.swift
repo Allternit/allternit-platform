@@ -85,7 +85,7 @@ struct MainWorkspaceView: View {
             modeStore.selectBarItem(.chats)
             NotificationCenter.default.post(name: .shellNewIncognitoChat, object: nil)
         case .bots:
-            modeStore.selectBarItem(.agents)
+            modeStore.openBotsRail()
             hubBots.pendingIncognitoThread = true
         case .code, .aci:
             break
@@ -166,7 +166,7 @@ struct MainWorkspaceView: View {
                 modeStore.selectBarItem(.chats)
                 NotificationCenter.default.post(name: .shellNewChat, object: nil)
             case .bots:
-                modeStore.selectBarItem(.agents)
+                modeStore.openBotsRail()
                 hubBots.pendingNewThread = true
             case .code, .aci:
                 break // Their live hosts reset their own session, even if selection is already nil.

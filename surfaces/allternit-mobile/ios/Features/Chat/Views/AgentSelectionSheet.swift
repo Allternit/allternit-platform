@@ -199,7 +199,7 @@ struct AgentSelectionSheet: View {
     private func openHub() {
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            modeStore.selectBarItem(.agents)
+            modeStore.openBotsRail()
         }
     }
 }
