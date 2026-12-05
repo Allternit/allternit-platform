@@ -94,6 +94,19 @@ A bot's own memories (the bot's Memory tab) live in the bot's Memory Drive and a
 
 `GET /v1/workspace/memory` returns the 50 most recent entries of a layered workspace. Entries written from 12-05 on carry a stable `id`, and `POST /v1/workspace/memory` returns it in `entry.id`. Older entries are identified by their `ts`. Clients key entries by these ids, never by list position, because positions shift when an entry is added.
 
+## Memory summary
+
+The summary is a short Overview plus a few topic sections, written from the saved memories and kept as `SUMMARY.md`. For the user it sits at the root of the Memory Drive. A bot's twin sits in the bot's own folder (`bots/<id>/SUMMARY.md`). Scope is `user` or `bot:<id>`.
+
+| Method | Path | Effect |
+|---|---|---|
+| GET | `/memory/summary?scope=` | Returns `{overview, sections: [{title, body}], updated_at, stale, entry_count}`. `stale` is true when a memory was added, changed or forgotten after the summary was written, or when no summary exists yet. |
+| POST | `/memory/summary/regenerate` | Body `{scope}`. The model rewrites the Overview and sections using only the saved memories, writes `SUMMARY.md`, and returns the summary. |
+| POST | `/memory/summary/ask` | Body `{scope, text}`. The model proposes changes (`add`, `edit`, `forget`); edit and forget may use only ids that exist. They are applied, the summary is rewritten, and the reply is `{changes, undo_token}`. |
+| POST | `/memory/summary/undo` | Body `{undo_token}`. Restores the memories the ask changed. The token lasts 15 minutes in memory (404 `undo_expired` after that). |
+
+Regenerate and ask use the session's default model, so each call spends model tokens on the user's own brain. Nothing runs on a timer. When no model can be reached the routes return 503 `{"error": "no_engine"}` and change nothing.
+
 ## Credential check
 
 The credential scanner runs on the whole line that results from the edit, not on the fragment sent. An append or replace that only forms a key or password together with the existing text is refused. The categories the agent must never save (ID numbers, health and legal history, instructions to flatter or hide disagreement, its own guesses about the user) remain a rule in the tool text.
