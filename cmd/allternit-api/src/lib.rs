@@ -487,6 +487,7 @@ pub mod server_tool_routes;
 pub mod session_memory_service;
 pub mod session_worker;
 pub mod slack_webhook_routes;
+pub mod ssh_discovery_routes;
 pub mod ssh_key_routes;
 pub mod ssh_routes;
 pub mod status_routes;

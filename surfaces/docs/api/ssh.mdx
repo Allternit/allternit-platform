@@ -31,6 +31,8 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 | POST | `/ssh-connections/:id/disconnect` | Mark a connection as disconnected. |
 | POST | `/ssh-connections/:id/execute` | Execute a command over SSH. |
 | POST | `/ssh-connections/test` | Test reachability of all connections. |
+| GET | `/ssh-connections/config-hosts` | Hosts from this computer's `~/.ssh/config`. Local Desktop runtime only. |
+| GET | `/computers/discover` | SSH servers found on this computer's local network (mDNS, 2 seconds). Local Desktop runtime only. |
 
 ## Create connection
 
@@ -224,6 +226,66 @@ Response:
 }
 ```
 
+## Import from SSH config
+
+```bash
+GET /api/v1/ssh-connections/config-hosts
+```
+
+Reads the SSH client config of the user who runs the Allternit runtime (`~/.ssh/config`, or `%USERPROFILE%\.ssh\config` on Windows) and returns its concrete hosts. Only the key file *path* is returned; key files are never opened.
+
+- Wildcard and negated `Host` patterns (`Host *`, `Host *.internal`, `!name`) are not listed. Their options still apply to the hosts they match, and the first value found wins, as in `ssh`.
+- `Port` defaults to 22. `User` is `null` when the config sets none (the client's own user name). `HostName` defaults to the alias, and `%h` in it is replaced by the alias.
+- `Match` blocks are ignored.
+- `Include` lines are followed: relative paths start in `~/.ssh/`, `*` and `?` work in the file name (not in folder names), up to 4 levels deep. An Include that could not be followed is listed in `skipped_includes` with the reason.
+
+Response (`found` is `false` when there is no config file):
+
+```json
+{
+  "found": true,
+  "hosts": [
+    {
+      "alias": "prod",
+      "hostname": "203.0.113.10",
+      "user": "deploy",
+      "port": 2222,
+      "identity_file": "~/.ssh/id_prod"
+    }
+  ],
+  "skipped_includes": ["config.d/*: folder not found"]
+}
+```
+
+## Find computers on the network
+
+```bash
+GET /api/v1/computers/discover
+```
+
+Browses the local network with mDNS for `_ssh._tcp` and `_sftp-ssh._tcp` for 2 seconds and returns what answered. On macOS, the first scan may ask for Local Network permission. Clients scan only when the person opens the add-computer sheet.
+
+Response:
+
+```json
+{
+  "computers": [
+    {
+      "name": "Studio Mac mini",
+      "host": "studio-mac-mini.local",
+      "port": 22,
+      "addresses": ["192.168.1.24"],
+      "services": ["ssh", "sftp-ssh"]
+    }
+  ],
+  "duration_ms": 2004
+}
+```
+
+### Local Desktop runtime only
+
+Both routes answer only on the Allternit runtime on the person's own computer: never on an Allternit cloud computer, and only for a request from that machine or a runtime Allternit Desktop started. Anywhere else (including `api.allternit.com`) they answer `404` with `"error": "local_runtime_only"` and `"code": "local_runtime_only"`. Clients treat that, or a plain `404` from an older runtime, as "not available here" and disable the Import and Found on your network options with the reason.
+
 ## Error codes
 
 | Status | Code | Description |
@@ -232,10 +294,12 @@ Response:
 | 201 | — | Created successfully. |
 | 401 | `unauthorized` | Missing or invalid authentication. |
 | 404 | `not_found` | Connection does not exist. |
+| 404 | `local_runtime_only` | `config-hosts` / `discover`: this is not a local Desktop runtime. |
 | 400 | `invalid_host` / `invalid_port` / `key_not_found` / `invalid_body` | Bad create or update request, or a connect body that is not JSON. |
 | 409 | `host_key_changed` | `execute` only: the host key is not the pinned one. |
 | 422 | `missing_password` / `missing_private_key` / `invalid_private_key` / `key_not_found` | Credential or auth configuration problem. |
 | 401 | `ssh_auth_failed` | `execute` only: the server refused the key or password. |
+| 503 | `discovery_unavailable` | `discover` only: this computer could not open an mDNS socket. |
 | 503 | `connection_failed` / `encryption_unavailable` | `execute` could not reach the host, or the runtime has no encryption key to store a secret. |
 | 500 | `internal_error` | Unexpected server error. |
 

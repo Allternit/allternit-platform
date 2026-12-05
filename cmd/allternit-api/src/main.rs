@@ -1088,6 +1088,8 @@ async fn main() {
         .merge(library_router())
         .merge(workflow_router())
         .merge(ssh_router())
+        // Shell IA B2: `~/.ssh/config` hosts and mDNS discover; local Desktop runtime only.
+        .merge(allternit_api::ssh_discovery_routes::ssh_discovery_router())
         .merge(swarm_router())
         .merge(board_router())
         .merge(cowork_router())
