@@ -839,11 +839,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         }
                     },
             ) {
-                // SPEC batch 2: the Pages button in the 4 main modes' capsules lists the mode's home and the drawer rows'
-                // destinations, with the page on screen highlighted.
-                val meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled
-                val pagesOfMode = remember(mode, meetingsOn) {
-                    pagesMenuOf(mode, meetingsOn, onHome = { pickMode(mode) }) { row -> page = ShellPage.Section(row) }
+                // SPEC batch 2: the Pages button in the main modes' capsules, with the page on screen highlighted.
+                // Shell IA 12-04: Home and Code list only their home and More (opens ACI); ACI holds every view.
+                val pagesOfMode = remember(mode) {
+                    pagesMenuOf(mode, onHome = { pickMode(mode) }, onMore = { pickMode(ShellMode.Aci) }) { row -> page = ShellPage.Section(row) }
                 }
                 val currentPageId = when (val p = page) {
                     ShellPage.Home -> MODE_HOME_PAGE
