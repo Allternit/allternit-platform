@@ -9,9 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +87,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
-import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 
 /**
@@ -99,7 +96,8 @@ import com.allternit.core.design.R as DesignR
  * (opens ACI) mounted at the bottom with no divider and a soft fade, and the footer: account (Settings),
  * Search, Phones and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
  * the wordmark pages menu, not as drawer rows. Your sections (A3, RailSections.kt) sit between Pinned and
- * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting).
+ * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting). ACI views added in customize's
+ * "Add to rail" (A7, web W3b) are plain rows under Pinned and above the sections (`allternit:rail:views`).
  */
 @Composable
 internal fun ShellDrawer(
@@ -124,6 +122,8 @@ internal fun ShellDrawer(
     onMore: () -> Unit = {},
     /** A section's ACI view item: open that view's page (WorkspaceShell maps the view id; Browser opens ACI). */
     onOpenView: (String) -> Unit = {},
+    /** A view added to the rail ("Add to rail", A7): opens the view in ACI, the way ACI's own rows do. */
+    onOpenRailView: (String) -> Unit = onOpenView,
     /** The ACI rail (A5): the view on screen (lit), null on ACI home. Its rows open views through [onOpenView]. */
     aciActiveView: String? = null,
     onPhones: () -> Unit = {},
@@ -165,6 +165,7 @@ internal fun ShellDrawer(
     val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
     var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
     var recentsCount by remember { mutableStateOf(RailSectionsPrefs.recentsCount(railPrefs)) }
+    var railViews by remember { mutableStateOf(RailViewsPrefs.load(railPrefs)) }
     var customizing by remember { mutableStateOf(false) }
     var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
     var renamingId by remember { mutableStateOf<String?>(null) }
@@ -180,6 +181,7 @@ internal fun ShellDrawer(
         else aciEditing = false
     }
     fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
+    fun editViews(next: List<String>) { railViews = next; RailViewsPrefs.save(railPrefs, next) }
     fun newSection() {
         val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
         editSections(next)
@@ -282,6 +284,18 @@ internal fun ShellDrawer(
                         RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
                     }
                 }
+                // Views added to the rail (A7, W3b): under Pinned, above the sections; customize shows "Add to rail".
+                if (hasSections) railViewsList(
+                    RailViewsUi(
+                        views = railViews,
+                        customizing = isCustomizing,
+                        meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled,
+                        onToggle = { editViews(RailViewsPrefs.toggle(railViews, it)) },
+                        onRemove = { editViews(RailViewsPrefs.remove(railViews, it)) },
+                        onMove = { from, to -> editViews(RailViewsPrefs.move(railViews, from, to)) },
+                        onOpen = onOpenRailView,
+                    ),
+                )
                 if (hasSections) railSections(
                     RailSectionsUi(
                         sections = sections,
@@ -1062,7 +1076,6 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
  * `phone-rail-foot` (iOS footer): account (status menu, Settings), Search, Phones, and the dark New pill.
  * Mounted at the bottom in the rail's own colour; the New menu opens upward from the pill.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerFooter(
     mode: ShellMode,
@@ -1079,7 +1092,8 @@ private fun DrawerFooter(
     val c = AllternitTheme.colors
     val view = LocalView.current
     var newMenu by remember { mutableStateOf(false) }
-    // The New pill is a glass pill (press scale .94) that keeps its press-and-hold menu.
+    // The New pill is a glass pill (press scale .94); a tap opens the New menu upward (Shell IA 12-04 DECISIONS item 2,
+    // as phone web P3 and iOS I5).
     val pillSource = remember { MutableInteractionSource() }
     val pillPressed by pillSource.collectIsPressedAsState()
     val pillScale by animateFloatAsState(if (pillPressed) 0.94f else 1f, spring(dampingRatio = 0.49f, stiffness = 600f), label = "newPillPress")
@@ -1172,21 +1186,17 @@ private fun DrawerFooter(
                 .clip(CircleShape)
                 .background(c.textPrimary)
                 .testTag("drawerNewPill")
-                // Tap starts the mode's new item; press and hold opens more ways to start (iOS newPill Menu).
-                .combinedClickable(
+                // Tap opens the New menu (iOS I5 newPill Menu, phone web P3); no press-and-hold.
+                .clickable(
                     interactionSource = pillSource,
                     indication = null,
                     role = Role.Button,
-                    onLongClickLabel = "More ways to start",
-                    onLongClick = if (newOptions.isEmpty() && onNewSection == null) null else ({
-                        Haptics.perform(view, Haptics.Kind.Tap)
-                        newMenu = true
-                    }),
+                    onClickLabel = "Open the New menu",
                 ) {
                     PolishHaptic.perform(view, PolishHaptic.Kind.Light)
-                    onNew()
+                    newMenu = true
                 }
-                .semantics { contentDescription = "${mode.newLabel}. Press and hold for more ways to start" }
+                .semantics { contentDescription = "New" }
                 .height(44.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1201,7 +1211,20 @@ private fun DrawerFooter(
             shape = RoundedCornerShape(16.dp),
             containerColor = c.bgPrimary,
         ) {
-            newOptions.forEach { option ->
+            // Home / Code: the contract order (New chat, New Code session, New automation task, New project, New section),
+            // then the phone extras Quick task and Continue CLI session (DECISIONS "New menu extras", iOS I5).
+            // ACI and the Bots rail have no contract items: the mode's own new item (the old tap) comes first.
+            val split = newOptions.indexOfLast { it.id in CONTRACT_NEW_IDS } + 1
+            if (split == 0) {
+                MenuRow(
+                    if (mode == ShellMode.Aci) DesignR.drawable.ph_globe else com.allternit.core.design.R.drawable.ph_note_pencil,
+                    mode.newLabel, testTag = "drawerNewmode",
+                ) {
+                    newMenu = false
+                    onNew()
+                }
+            }
+            newOptions.take(split).forEach { option ->
                 MenuRow(option.icon, option.label, testTag = "drawerNew${option.id}") {
                     newMenu = false
                     option.action()
@@ -1211,12 +1234,21 @@ private fun DrawerFooter(
                 newMenu = false
                 onNewSection()
             }
+            newOptions.drop(split).forEach { option ->
+                MenuRow(option.icon, option.label, testTag = "drawerNew${option.id}") {
+                    newMenu = false
+                    option.action()
+                }
+            }
         }
         }
     }
 }
 
-/** A press-and-hold way to start from the New pill (iOS HistorySidebarView NewOption). */
+/** The ids of the Home / Code contract New items in [NewOption] (ShellIA.newMenuItems without New section, which the drawer owns). */
+private val CONTRACT_NEW_IDS = setOf("chat", "code", "automation", "project")
+
+/** A way to start from the New pill's menu (iOS HistorySidebarView NewOption). */
 internal data class NewOption(val id: String, val label: String, val icon: Int, val action: () -> Unit)
 
 /** Presence dot colours, as iOS UserStatusDot: green, blue, red, gray. */

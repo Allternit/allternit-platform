@@ -653,6 +653,42 @@ internal object RailSectionsPrefs {
     }
 }
 
+/**
+ * ACI views added straight to the rail (Shell IA 12-04 W3b; web `rail-model.ts` views[]), device-local in
+ * SharedPreferences under `allternit:rail:views` ([ShellIA.Keys.RAIL_VIEWS]): a JSON array of view ids, e.g.
+ * `["projects","files"]`, the same as web. They sit under Pinned and above the sections. Ships with none. Reading
+ * is safe: bad JSON, non-strings, unknown ids and repeats are dropped. The operations are pure so they can be tested.
+ */
+internal object RailViewsPrefs {
+    fun load(prefs: SharedPreferences): List<String> = parse(prefs.getString(ShellIA.Keys.RAIL_VIEWS, null))
+
+    fun save(prefs: SharedPreferences, views: List<String>) {
+        prefs.edit().putString(ShellIA.Keys.RAIL_VIEWS, encode(views)).apply()
+    }
+
+    fun parse(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val root = MiniJson.parse(raw) as? List<*> ?: return emptyList()
+        return root.filterIsInstance<String>().filter { it in ShellIA.aciViewIds }.distinct()
+    }
+
+    fun encode(views: List<String>): String = views.joinToString(",", "[", "]") { MiniJson.quote(it) }
+
+    /** Adds the view at the end, or takes it out when it is already on the rail. Unknown ids change nothing. */
+    fun toggle(views: List<String>, id: String): List<String> = when {
+        id in views -> views - id
+        id in ShellIA.aciViewIds -> views + id
+        else -> views
+    }
+
+    fun remove(views: List<String>, id: String): List<String> = views - id
+
+    fun move(views: List<String>, from: Int, to: Int): List<String> {
+        if (from == to || from !in views.indices || to !in views.indices) return views
+        return views.toMutableList().also { it.add(to, it.removeAt(from)) }
+    }
+}
+
 /** A small JSON reader/writer (the unit tests run on the JVM, where org.json is a stub). Returns null on any error. */
 internal object MiniJson {
     fun quote(s: String): String = buildString {

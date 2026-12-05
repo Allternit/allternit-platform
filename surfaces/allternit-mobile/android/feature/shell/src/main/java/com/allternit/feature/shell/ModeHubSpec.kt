@@ -249,6 +249,8 @@ internal object ShellIA {
         const val BOTS_OPEN = "allternit:rail:bots-open"
         const val SECTIONS = "allternit:rail:sections"
         const val RECENTS_COUNT = "allternit:rail:recents-count"
+        /** ACI views added straight to the rail (W3b): a JSON array of view ids, in the user's order. Default none. */
+        const val RAIL_VIEWS = "allternit:rail:views"
         const val ACI_VIEWS = "allternit:aci:views"
         const val ACI_LAYOUT = "allternit:aci:layout"
         const val ACI_WIDGETS = "allternit:aci:widgets"
