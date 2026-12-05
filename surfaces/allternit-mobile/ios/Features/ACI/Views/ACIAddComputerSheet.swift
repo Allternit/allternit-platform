@@ -188,6 +188,10 @@ struct ACIAddComputerSheet: View {
     /// The one-time password: lives only in this field until it is sent, then cleared. Never stored or logged.
     @State private var otp = ""
     @State private var copy: (ok: Bool, words: String)? = nil
+    /// Trust new key: the confirm step is open / its request is running / the 409 it got.
+    @State private var trustConfirm = false
+    @State private var trustBusy = false
+    @State private var trustRefused: (message: String, seen: String?, given: String?, trusted: String?)? = nil
 
     private var parsed: HostParse.Parsed? { HostParse.parse(text) }
     private var target: String { parsed.map(HostParse.target) ?? "" }
@@ -455,7 +459,41 @@ struct ACIAddComputerSheet: View {
                 warn(r.error ?? "", Theme.statusError)
                 if let f = r.fingerprint { mono("Seen now \(f)", secondary: true) }
                 if let f = r.expectedFingerprint { mono("Trusted \(f)") }
-                ACIPillButton(title: "Try again") { saveAndConnect() }.accessibilityIdentifier("aciAddRetry")
+                if let t = trustRefused {
+                    warn(t.message, Theme.statusError)
+                    if let f = t.seen { mono("Server showed \(f)", secondary: true) }
+                    if let f = t.given { mono("You trusted \(f)") }
+                    if let f = t.trusted { mono("Pinned \(f)") }
+                }
+                if trustConfirm, let seen = r.fingerprint {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Trust the new key for \(host)?")
+                            .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                        mono("New \(seen)", secondary: true)
+                        if let f = r.expectedFingerprint { mono("Trusted now \(f)") }
+                        Text("Only trust it if you changed this server’s key.")
+                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            ACIPillButton(title: trustBusy ? "Trusting…" : "Trust this key") { trustNewKey(seen) }
+                                .disabled(trustBusy)
+                                .accessibilityIdentifier("aciAddTrustConfirm")
+                            ACIPillButton(title: "Cancel") { trustConfirm = false }
+                                .disabled(trustBusy)
+                                .accessibilityIdentifier("aciAddTrustCancel")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("aciAddTrustConfirmCard")
+                } else {
+                    HStack(spacing: 8) {
+                        if r.fingerprint != nil {
+                            ACIPillButton(title: "Trust new key") { trustRefused = nil; trustConfirm = true }
+                                .accessibilityIdentifier("aciAddTrustNewKey")
+                        }
+                        ACIPillButton(title: "Try again") { saveAndConnect() }.accessibilityIdentifier("aciAddRetry")
+                    }
+                }
             }
         } else {
             stateCard(r.status == "unreachable" ? "aciAddStateUnreachable" : "aciAddStateError") {
@@ -670,11 +708,36 @@ struct ACIAddComputerSheet: View {
     }
 
     private func connect(_ id: String, password: String? = nil) async {
+        trustConfirm = false
+        trustRefused = nil
         phase = .connecting
         requestError = nil
         result = await api.connectAnswer(id: id, oneTimePassword: password)
         phase = .done
         onSaved()
+    }
+
+    /// Pin the key the server showed, then continue the connect flow with its answer.
+    private func trustNewKey(_ fingerprint: String) {
+        guard let host = current, !busy, !trustBusy else { return }
+        trustBusy = true
+        Task {
+            switch await api.trustHostKey(id: host.id, fingerprint: fingerprint) {
+            case .answer(let a):
+                trustRefused = nil
+                trustConfirm = false
+                result = a
+                phase = .done
+                onSaved()
+            case .refused(let message, let seen, let given, let trusted):
+                trustConfirm = false
+                trustRefused = (message, seen, given, trusted)
+            case .failed(let message):
+                trustConfirm = false
+                trustRefused = (message, nil, nil, nil)
+            }
+            trustBusy = false
+        }
     }
 
     private func saveAndConnect() {
