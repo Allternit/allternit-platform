@@ -310,7 +310,7 @@ private struct BotFormSheet: View {
             .accessibilityValue(moreOpen ? "Expanded" : "Collapsed")
             if moreOpen {
                 VStack(alignment: .leading, spacing: 24) {
-                    accentRow(BotFormData.createAccents)
+                    accentRow()
                     roleField
                     jobSection
                     computerSection
@@ -346,22 +346,9 @@ private struct BotFormSheet: View {
         }
     }
 
-    private func accentRow(_ colors: [String]) -> some View {
-        ProjectChipWrap(spacing: 10) {
-            ForEach(colors, id: \.self) { color in
-                Button { model.setAccent(color) } label: {
-                    Circle()
-                        .fill(Color(hex: color))
-                        .frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(Color("TextPrimary"), lineWidth: model.accent == color ? 2 : 0).padding(-3))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Colour \(color)")
-                .accessibilityAddTraits(model.accent == color ? .isSelected : [])
-            }
-        }
+    /// 24 swatches plus a custom colour, with the 3:1 guard (Shell IA M3).
+    private func accentRow() -> some View {
+        BotAccentPicker(accent: model.accent) { model.setAccent($0) }
     }
 
     /// RoleField: "What it does", template chips, the description, "Draft instructions from this".
@@ -673,7 +660,7 @@ private struct BotFormSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 label("Accent color")
-                accentRow(BotFormData.editAccents)
+                accentRow()
             }
             VStack(alignment: .leading, spacing: 6) {
                 label("Runtime and brain")

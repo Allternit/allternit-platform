@@ -1104,6 +1104,9 @@
 		7E1A0C5D4B2F46A89C3D1E73 /* TeamTemplateStarterImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E72 /* TeamTemplateStarterImpl.swift */; };
 		7E1A0C5D4B2F46A89C3D1E75 /* TeamTemplateStarterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E74 /* TeamTemplateStarterTests.swift */; };
 		7E1A0C5D4B2F46A89C3D1E81 /* BotReportCardRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A0C5D4B2F46A89C3D1E80 /* BotReportCardRulesTests.swift */; };
+		A1B0C0DE00000000000000B2 /* BotAccentPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE00000000000000A1 /* BotAccentPalette.swift */; };
+		A1B0C0DE10000000000000B2 /* BotLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE10000000000000A1 /* BotLook.swift */; };
+		A1B0C0DE20000000000000B2 /* BotLookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE20000000000000A1 /* BotLookSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2192,6 +2195,9 @@
 		7E1A0C5D4B2F46A89C3D1E72 /* TeamTemplateStarterImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateStarterImpl.swift; sourceTree = "<group>"; };
 		7E1A0C5D4B2F46A89C3D1E74 /* TeamTemplateStarterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateStarterTests.swift; sourceTree = "<group>"; };
 		7E1A0C5D4B2F46A89C3D1E80 /* BotReportCardRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotReportCardRulesTests.swift; sourceTree = "<group>"; };
+		A1B0C0DE00000000000000A1 /* BotAccentPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotAccentPalette.swift; sourceTree = "<group>"; };
+		A1B0C0DE10000000000000A1 /* BotLook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLook.swift; sourceTree = "<group>"; };
+		A1B0C0DE20000000000000A1 /* BotLookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLookSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2367,6 +2373,7 @@
 				7E5FAEBCB7DE380608EE0AAA /* GroupChatViews.swift */,
 				DA96AABEE5F2FA1A61A5217C /* VendorGroupTurn.swift */,
 				B0EC1FBB82D99499B31954CB /* CreateBot */,
+				A1B0C0DE9000000000000C3 /* Look */,
 			);
 			path = Bots;
 			sourceTree = "<group>";
@@ -4334,6 +4341,16 @@
 			path = GapCards;
 			sourceTree = "<group>";
 		};
+		A1B0C0DE9000000000000C3 /* Look */ = {
+			isa = PBXGroup;
+			children = (
+				A1B0C0DE00000000000000A1 /* BotAccentPalette.swift */,
+				A1B0C0DE10000000000000A1 /* BotLook.swift */,
+				A1B0C0DE20000000000000A1 /* BotLookSheet.swift */,
+			);
+			path = Look;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -5097,6 +5114,9 @@
 				DEF472FF19D7BA3549DA9FE6 /* BotChatSessionView.swift in Sources */,
 				4FDEEB8B0BE658FD8B6F7576 /* BotChatStage.swift in Sources */,
 				60A3805DE133AB358A79B223 /* BotColor.swift in Sources */,
+				A1B0C0DE20000000000000B2 /* BotLookSheet.swift in Sources */,
+				A1B0C0DE10000000000000B2 /* BotLook.swift in Sources */,
+				A1B0C0DE00000000000000B2 /* BotAccentPalette.swift in Sources */,
 				9A77C24973D4626B29002595 /* BotDesktop.swift in Sources */,
 				8CB3086625EE546687479195 /* BotDesktopClient.swift in Sources */,
 				4674951FBBC363018718581A /* BotDesktopStore.swift in Sources */,

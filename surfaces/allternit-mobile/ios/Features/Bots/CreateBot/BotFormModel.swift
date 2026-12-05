@@ -46,7 +46,7 @@ final class BotFormModel: ObservableObject {
     @Published var handle = ""
     @Published var tagline = ""
     @Published var category = "custom"
-    @Published var accent = "#B08D6E"
+    @Published var accent = BotAccentPalette.graphite
     @Published var description = ""
     @Published var welcome = ""
     @Published var starterPrompts: [String] = []
@@ -228,7 +228,7 @@ final class BotFormModel: ObservableObject {
         displayName = profile["displayName"]?.jString ?? handle
         tagline = profile["tagline"]?.jString ?? ""
         category = profile["botCategory"]?.jString ?? "custom"
-        accent = profile["accentColor"]?.jString ?? "#B08D6E"
+        accent = profile["accentColor"]?.jString ?? BotAccentPalette.graphite
         welcome = profile["welcomeMessage"]?.jString ?? ""
         starterPrompts = (profile["starterPrompts"]?.jArray ?? []).compactMap(\.jString)
         description = row.at("description")?.jString ?? ""
