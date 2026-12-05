@@ -16,8 +16,18 @@
 //!   `unreachable`, `host_key_changed`, plus `fingerprint` and `message`, on
 //!   top of the connection's fields. Key material is never returned.
 //!
-//! Out of scope here (Shell IA open decision O3): installing our public key
-//! with a one-time password, and installing the Allternit runtime on the host.
+//!
+//! ## Shell IA B1b (2026-12-04, decision O3a)
+//!
+//! `POST /ssh-connections/:id/connect` takes an optional JSON body
+//! `{ "one_time_password": "..." }`. The password is used for this one
+//! sign-in only: it is never stored, logged or echoed. If the saved key is
+//! refused (or the host has no key), the runtime signs in with the password
+//! on the same SSH session, then appends the user's vault public key (the
+//! `key_id` row of `ssh_keys`) to `~/.ssh/authorized_keys` on the host
+//! ([`authorized_keys_command`]), so later connects use the key. The answer
+//! carries `key_installed`. Host key pinning is unchanged. Decision O3b: the
+//! Allternit runtime is never installed on the host from here.
 
 use axum::extract::Extension;
 use axum::{
@@ -624,11 +634,42 @@ struct SshTarget {
     username: String,
     key_id: Option<String>,
     pinned: Option<String>,
-    signer: Signer,
+    /// Tried in order on one SSH session: the saved credential, then the
+    /// one-time password when one was given (decision O3a).
+    signers: Vec<Signer>,
+    /// OpenSSH public key line of the `key_id` row, for authorized_keys.
+    vault_public_key: Option<String>,
 }
 
-/// Load a saved host for `user_id`, decrypt its credentials and parse the key.
-async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<SshTarget, Response> {
+/// The signers to try, in order. With no one-time password: the saved
+/// credential only. With one: a saved key first and the password after it;
+/// a host with no key signs in with the one-time password instead of a
+/// saved password. A key that is set but unusable stays an error.
+fn plan_signers(
+    saved: Result<Credentials, CredentialsError>,
+    has_key_id: bool,
+    one_time_password: Option<String>,
+) -> Result<Vec<Credentials>, CredentialsError> {
+    match (saved, one_time_password) {
+        (saved, None) => saved.map(|c| vec![c]),
+        (Ok(key @ Credentials::Key { .. }), Some(otp)) => Ok(vec![key, Credentials::Password(otp)]),
+        (Ok(Credentials::Password(_)), Some(otp)) => Ok(vec![Credentials::Password(otp)]),
+        (Err(CredentialsError::MissingPrivateKey), Some(_)) if has_key_id => {
+            Err(CredentialsError::MissingPrivateKey)
+        }
+        (Err(_), Some(otp)) => Ok(vec![Credentials::Password(otp)]),
+    }
+}
+
+/// Load a saved host for `user_id`, decrypt its credentials and parse the
+/// key. `one_time_password` (connect only) is added as described in
+/// [`plan_signers`]; it is never written anywhere.
+async fn load_target(
+    state: &Arc<AppState>,
+    id: &str,
+    user_id: &str,
+    one_time_password: Option<String>,
+) -> Result<SshTarget, Response> {
     struct Raw {
         host: String,
         port: i64,
@@ -639,6 +680,7 @@ async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<S
         password: Option<String>,
         pinned: Option<String>,
         vault_key: Option<Option<(Option<String>, Option<String>)>>,
+        vault_public_key: Option<String>,
     }
     let db = state.db.clone();
     let (id, user_id) = (id.to_string(), user_id.to_string());
@@ -660,25 +702,30 @@ async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<S
                         password: open_ssh_secret(row.get::<_, Option<String>>(6)?.as_deref()),
                         pinned: row.get::<_, Option<String>>(7)?.filter(|p| !p.is_empty()),
                         vault_key: None,
+                        vault_public_key: None,
                     })
                 },
             )
             .optional()?;
         if let Some(raw) = raw.as_mut() {
             if let Some(key_id) = &raw.key_id {
-                raw.vault_key = Some(
-                    conn.query_row(
-                        "SELECT private_key, passphrase FROM ssh_keys WHERE id = ?1 AND user_id = ?2",
+                let vault = conn
+                    .query_row(
+                        "SELECT private_key, passphrase, public_key FROM ssh_keys WHERE id = ?1 AND user_id = ?2",
                         params![key_id, user_id],
                         |row| {
                             Ok((
-                                open_ssh_secret(row.get::<_, Option<String>>(0)?.as_deref()),
-                                open_ssh_secret(row.get::<_, Option<String>>(1)?.as_deref()),
+                                (
+                                    open_ssh_secret(row.get::<_, Option<String>>(0)?.as_deref()),
+                                    open_ssh_secret(row.get::<_, Option<String>>(1)?.as_deref()),
+                                ),
+                                row.get::<_, Option<String>>(2)?.filter(|p| !p.trim().is_empty()),
                             ))
                         },
                     )
-                    .optional()?,
-                );
+                    .optional()?;
+                raw.vault_public_key = vault.as_ref().and_then(|(_, public)| public.clone());
+                raw.vault_key = Some(vault.map(|(key, _)| key));
             }
         }
         Ok::<_, rusqlite::Error>(raw)
@@ -706,7 +753,8 @@ async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<S
         Some(Some(key)) => Some(key),
         None => None,
     };
-    let credentials = match pick_credentials(&raw.auth_type, vault_key, raw.inline_key, raw.password) {
+    let saved = pick_credentials(&raw.auth_type, vault_key, raw.inline_key, raw.password);
+    let credentials = match plan_signers(saved, raw.key_id.is_some(), one_time_password) {
         Ok(c) => c,
         Err(CredentialsError::MissingPrivateKey) => {
             return Err(json_error(
@@ -723,21 +771,33 @@ async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<S
             ))
         }
     };
-    let signer = match credentials {
-        Credentials::Password(pw) => Signer::Password(pw),
-        Credentials::Key { pem, passphrase } => {
-            match russh::keys::decode_secret_key(&pem, passphrase.as_deref()) {
-                Ok(key) => Signer::Key(Arc::new(key)),
-                // The parse error is not returned: it could echo key text.
-                Err(_) => {
-                    return Err(json_error(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "invalid_private_key",
-                        "The saved key could not be read. If it has a passphrase, save the key again with it.",
-                    ))
+    let mut signers = Vec::with_capacity(credentials.len());
+    for credential in credentials {
+        signers.push(match credential {
+            Credentials::Password(pw) => Signer::Password(pw),
+            Credentials::Key { pem, passphrase } => {
+                match russh::keys::decode_secret_key(&pem, passphrase.as_deref()) {
+                    Ok(key) => Signer::Key(Arc::new(key)),
+                    // The parse error is not returned: it could echo key text.
+                    Err(_) => {
+                        return Err(json_error(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "invalid_private_key",
+                            "The saved key could not be read. If it has a passphrase, save the key again with it.",
+                        ))
+                    }
                 }
             }
-        }
+        });
+    }
+    // A vault key with no saved public part: derive it from the private key.
+    let vault_public_key = match (&raw.key_id, raw.vault_public_key) {
+        (None, _) => None,
+        (Some(_), Some(public)) => Some(public),
+        (Some(_), None) => signers.iter().find_map(|s| match s {
+            Signer::Key(key) => key.public_key().to_openssh().ok(),
+            Signer::Password(_) => None,
+        }),
     };
     Ok(SshTarget {
         host: raw.host,
@@ -745,17 +805,27 @@ async fn load_target(state: &Arc<AppState>, id: &str, user_id: &str) -> Result<S
         username: raw.username,
         key_id: raw.key_id,
         pinned: raw.pinned,
-        signer,
+        signers,
+        vault_public_key,
     })
 }
 
 // ─── Dial + sign in ──────────────────────────────────────────────────────────
 
-/// TCP + handshake + sign-in. On success returns the session and the host
-/// key fingerprint; otherwise the outcome to report.
-async fn open_session(
-    target: &SshTarget,
-) -> Result<(client::Handle<PinningClient>, String), ProbeOutcome> {
+/// A signed-in SSH session.
+struct OpenSession {
+    handle: client::Handle<PinningClient>,
+    /// Host key fingerprint seen on this session.
+    fingerprint: String,
+    /// Which signer got in.
+    method: AuthMethod,
+}
+
+/// TCP + handshake + sign-in. The signers are tried in order on the same
+/// session, so a one-time password goes to the host whose key was just
+/// checked. On success returns the session; otherwise the outcome to report
+/// (for `auth_failed`, the method of the last signer tried).
+async fn open_session(target: &SshTarget) -> Result<OpenSession, ProbeOutcome> {
     let seen = Arc::new(Mutex::new(None::<String>));
     let handler = PinningClient { pinned: target.pinned.clone(), seen: seen.clone() };
     let config = Arc::new(client::Config {
@@ -778,45 +848,54 @@ async fn open_session(
     };
     let fingerprint = take_seen().unwrap_or_default();
 
-    let auth = match &target.signer {
-        Signer::Key(key) => {
-            // RSA keys sign with the best SHA-2 hash the server offers; other
-            // key types ignore the hash.
-            let hash = if key.algorithm().is_rsa() {
-                handle.best_supported_rsa_hash().await.ok().flatten().flatten()
-            } else {
-                None
-            };
-            handle
-                .authenticate_publickey(
-                    target.username.as_str(),
-                    russh::keys::PrivateKeyWithHashAlg::new(key.clone(), hash),
-                )
-                .await
+    let mut last_method = AuthMethod::Key;
+    for signer in &target.signers {
+        last_method = signer.method();
+        let auth = match signer {
+            Signer::Key(key) => {
+                // RSA keys sign with the best SHA-2 hash the server offers;
+                // other key types ignore the hash.
+                let hash = if key.algorithm().is_rsa() {
+                    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                } else {
+                    None
+                };
+                handle
+                    .authenticate_publickey(
+                        target.username.as_str(),
+                        russh::keys::PrivateKeyWithHashAlg::new(key.clone(), hash),
+                    )
+                    .await
+            }
+            Signer::Password(pw) => handle.authenticate_password(target.username.as_str(), pw.as_str()).await,
+        };
+        match auth {
+            Ok(client::AuthResult::Success) => {
+                return Ok(OpenSession { handle, fingerprint, method: last_method })
+            }
+            Ok(client::AuthResult::Failure { .. }) => continue,
+            // The russh error never carries the password.
+            Err(e) => {
+                return Err(ProbeOutcome::Unreachable {
+                    message: format!(
+                        "The connection to {}:{} dropped while signing in: {e}",
+                        target.host, target.port
+                    ),
+                })
+            }
         }
-        Signer::Password(pw) => handle.authenticate_password(target.username.as_str(), pw.as_str()).await,
-    };
-
-    match auth {
-        Ok(client::AuthResult::Success) => Ok((handle, fingerprint)),
-        Ok(client::AuthResult::Failure { .. }) => {
-            let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
-            Err(ProbeOutcome::AuthFailed {
-                fingerprint: Some(fingerprint).filter(|f| !f.is_empty()),
-                username: target.username.clone(),
-                method: target.signer.method(),
-            })
-        }
-        Err(e) => Err(ProbeOutcome::Unreachable {
-            message: format!("The connection to {}:{} dropped while signing in: {e}", target.host, target.port),
-        }),
     }
+
+    let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+    Err(ProbeOutcome::AuthFailed {
+        fingerprint: Some(fingerprint).filter(|f| !f.is_empty()),
+        username: target.username.clone(),
+        method: last_method,
+    })
 }
 
 /// [`open_session`] within [`CONNECT_TIMEOUT`].
-async fn open_session_timed(
-    target: &SshTarget,
-) -> Result<(client::Handle<PinningClient>, String), ProbeOutcome> {
+async fn open_session_timed(target: &SshTarget) -> Result<OpenSession, ProbeOutcome> {
     match tokio::time::timeout(CONNECT_TIMEOUT, open_session(target)).await {
         Ok(result) => result,
         Err(_) => Err(ProbeOutcome::Unreachable {
@@ -868,31 +947,215 @@ fn record_outcome(
     tx.commit()
 }
 
+// ─── Install the vault public key (decision O3a) ─────────────────────────────
+
+/// Printed by [`authorized_keys_command`] when it appended the key.
+const KEY_INSTALLED_MARK: &str = "allternit-key-installed";
+/// Printed by [`authorized_keys_command`] when the key was already there.
+const KEY_PRESENT_MARK: &str = "allternit-key-present";
+/// How long adding the key may take once signed in.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An OpenSSH public key reduced to characters that are safe inside a
+/// double-quoted string in any shell: `key` is "type base64", `line` adds
+/// the comment with every character outside a small safe set removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuthorizedKey {
+    key: String,
+    line: String,
+}
+
+/// Parse one public key line. `None` unless it is exactly one line of
+/// `type base64 [comment]` with a known key type and a base64 body, so
+/// nothing from the stored text can reach the shell unescaped.
+fn authorized_key(public_key: &str) -> Option<AuthorizedKey> {
+    let trimmed = public_key.trim();
+    if trimmed.is_empty() || trimmed.contains(['\n', '\r', '\0']) {
+        return None;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let key_type = parts.next()?;
+    let body = parts.next()?;
+    let known_type = ["ssh-", "ecdsa-sha2-", "sk-"].iter().any(|p| key_type.starts_with(p));
+    let type_ok = key_type
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '@' | '_'));
+    let body_ok = body.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='));
+    if !known_type || !type_ok || !body_ok {
+        return None;
+    }
+    let comment: String = parts
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '@' | '.' | '_' | '-' | '+' | '=' | ':' | ',' | '/'))
+        .collect();
+    let comment = comment.split_whitespace().collect::<Vec<_>>().join(" ");
+    let key = format!("{key_type} {body}");
+    let line = if comment.is_empty() { key.clone() } else { format!("{key} {comment}") };
+    Some(AuthorizedKey { key, line })
+}
+
+/// The command that adds `key` to `~/.ssh/authorized_keys` on the host:
+/// creates `~/.ssh` (700) and the file (600), skips a key that is already
+/// there (the same type + body, with or without a comment), keeps the last
+/// line intact when the file does not end in a newline, and prints
+/// [`KEY_INSTALLED_MARK`] or [`KEY_PRESENT_MARK`].
+///
+/// It runs under `sh -c '…'` so the user's login shell (fish, csh) does not
+/// matter. The script holds no single quote and no backslash, and the key
+/// parts are limited to [`authorized_key`]'s character set, so no stored
+/// text can break out of the quoting.
+fn authorized_keys_command(key: &AuthorizedKey) -> String {
+    let script = format!(
+        "umask 077; d=\"$HOME/.ssh\"; f=\"$d/authorized_keys\"; \
+         mkdir -p \"$d\" && chmod 700 \"$d\" && touch \"$f\" && chmod 600 \"$f\" || exit 1; \
+         if grep -qxF -e \"{key}\" \"$f\" || grep -qF -e \"{key} \" \"$f\"; then echo {present}; exit 0; fi; \
+         if [ -s \"$f\" ] && [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi; \
+         echo \"{line}\" >> \"$f\" && echo {installed}",
+        key = key.key,
+        line = key.line,
+        present = KEY_PRESENT_MARK,
+        installed = KEY_INSTALLED_MARK,
+    );
+    debug_assert!(!script.contains(['\'', '\\']));
+    format!("sh -c '{script}'")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyInstall {
+    Installed,
+    AlreadyPresent,
+}
+
+/// Read what [`authorized_keys_command`] printed.
+fn parse_install_output(stdout: &str, exit_code: Option<u32>) -> Result<KeyInstall, String> {
+    let marks: Vec<&str> = stdout.lines().map(str::trim).collect();
+    if marks.contains(&KEY_INSTALLED_MARK) {
+        Ok(KeyInstall::Installed)
+    } else if marks.contains(&KEY_PRESENT_MARK) {
+        Ok(KeyInstall::AlreadyPresent)
+    } else {
+        Err(match exit_code {
+            Some(code) => format!("the command on the host exited with code {code}"),
+            None => "the host did not finish the command".to_string(),
+        })
+    }
+}
+
+/// Run [`authorized_keys_command`] on a signed-in session.
+async fn install_public_key(
+    handle: &client::Handle<PinningClient>,
+    key: &AuthorizedKey,
+) -> Result<KeyInstall, String> {
+    let run = async {
+        let mut channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| format!("could not open a channel: {e}"))?;
+        channel
+            .exec(true, authorized_keys_command(key).as_str())
+            .await
+            .map_err(|e| format!("could not run the command: {e}"))?;
+        let mut stdout = String::new();
+        let mut exit_code = None;
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Data { data }) => stdout.push_str(&String::from_utf8_lossy(&data)),
+                Some(russh::ChannelMsg::ExitStatus { exit_status }) => exit_code = Some(exit_status),
+                Some(russh::ChannelMsg::Eof) | None => break,
+                _ => {}
+            }
+        }
+        parse_install_output(&stdout, exit_code)
+    };
+    tokio::time::timeout(INSTALL_TIMEOUT, run)
+        .await
+        .unwrap_or_else(|_| Err(format!("the host did not answer within {} seconds", INSTALL_TIMEOUT.as_secs())))
+}
+
+/// The `message` after a connect that used the one-time password.
+fn one_time_password_message(install: Option<&Result<KeyInstall, String>>, has_key_id: bool) -> String {
+    match install {
+        Some(Ok(KeyInstall::Installed)) => "Connected with the one-time password. Your public key was added to ~/.ssh/authorized_keys on the host, so next time the key signs in.".to_string(),
+        Some(Ok(KeyInstall::AlreadyPresent)) => "Connected with the one-time password. Your public key was already in ~/.ssh/authorized_keys on the host. If the key is still refused, check the host's SSH settings.".to_string(),
+        Some(Err(reason)) => format!("Connected with the one-time password, but your public key was not added to ~/.ssh/authorized_keys: {reason}."),
+        None if has_key_id => "Connected with the one-time password. Your key has no public part saved, so nothing was added to ~/.ssh/authorized_keys.".to_string(),
+        None => "Connected with the one-time password. This host has no key from your keys, so nothing was added to ~/.ssh/authorized_keys. Pick a key to sign in without a password next time.".to_string(),
+    }
+}
+
+/// Optional body of `POST /ssh-connections/:id/connect`. No Debug: the
+/// password must never reach a log.
+#[derive(Deserialize, Default)]
+struct ConnectSsh {
+    one_time_password: Option<String>,
+}
+
+/// Read the optional connect body. Empty means none. A body that is not
+/// valid JSON is refused with a fixed message (the parser's error could
+/// quote the password).
+fn parse_connect_body(bytes: &[u8]) -> Result<ConnectSsh, Response> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ConnectSsh::default());
+    }
+    serde_json::from_slice(bytes).map_err(|_| {
+        json_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "The body must be JSON like {\"one_time_password\": \"...\"}.",
+        )
+    })
+}
+
 async fn connect_ssh(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     _headers: HeaderMap,
     Path(id): Path<String>,
+    body: axum::body::Bytes,
 ) -> impl axum::response::IntoResponse {
-    let target = match load_target(&state, &id, &user.user_id).await {
+    let one_time_password = match parse_connect_body(&body) {
+        Ok(b) => b.one_time_password.filter(|p| !p.is_empty()),
+        Err(resp) => return resp,
+    };
+    let otp_given = one_time_password.is_some();
+    let target = match load_target(&state, &id, &user.user_id, one_time_password).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
 
+    let mut used_one_time_password = false;
+    let mut install: Option<Result<KeyInstall, String>> = None;
+    let mut signed_in_with_key = false;
     let outcome = match open_session_timed(&target).await {
-        Ok((handle, fingerprint)) => {
+        Ok(session) => {
+            signed_in_with_key = session.method == AuthMethod::Key;
+            // Every password signer comes from the one-time password when
+            // one was given (plan_signers).
+            used_one_time_password = otp_given && session.method == AuthMethod::Password;
+            if used_one_time_password {
+                if let Some(key) = target.vault_public_key.as_deref() {
+                    install = Some(match authorized_key(key) {
+                        Some(key) => install_public_key(&session.handle, &key).await,
+                        None => Err("the saved public key is not a single OpenSSH key line".to_string()),
+                    });
+                }
+            }
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
-                handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
+                session.handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
             )
             .await;
-            ProbeOutcome::Connected { fingerprint }
+            ProbeOutcome::Connected { fingerprint: session.fingerprint }
         }
         Err(outcome) => outcome,
     };
     info!(
         connection = %id,
         status = outcome.status(),
+        one_time_password_used = used_one_time_password,
+        key_installed = matches!(install, Some(Ok(KeyInstall::Installed))),
         "ssh connect {}@{}:{}",
         target.username,
         target.host,
@@ -901,7 +1164,8 @@ async fn connect_ssh(
 
     let db = state.db.clone();
     let user_id = user.user_id.clone();
-    let key_id = target.key_id.clone();
+    // The key was used only if it signed in.
+    let key_id = target.key_id.clone().filter(|_| signed_in_with_key);
     let recorded = outcome.clone();
     let row = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Value>> {
         let mut conn = db.connect()?;
@@ -917,6 +1181,10 @@ async fn connect_ssh(
         Err(e) => return internal_error("ssh connect task panicked", e),
     };
     outcome.apply_to(&mut body);
+    body["key_installed"] = json!(matches!(install, Some(Ok(KeyInstall::Installed))));
+    if used_one_time_password {
+        body["message"] = json!(one_time_password_message(install.as_ref(), target.key_id.is_some()));
+    }
     (StatusCode::OK, Json(body)).into_response()
 }
 
@@ -964,12 +1232,12 @@ async fn execute_ssh(
     Path(id): Path<String>,
     Json(body): Json<ExecuteSsh>,
 ) -> impl axum::response::IntoResponse {
-    let target = match load_target(&state, &id, &user.user_id).await {
+    let target = match load_target(&state, &id, &user.user_id, None).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
 
-    let (handle, fingerprint) = match open_session_timed(&target).await {
+    let OpenSession { handle, fingerprint, .. } = match open_session_timed(&target).await {
         Ok(session) => session,
         Err(outcome) => {
             let (status, error) = match outcome {
@@ -1279,6 +1547,104 @@ mod tests {
     }
 
     #[test]
+    fn one_time_password_follows_a_saved_key_and_replaces_a_saved_password() {
+        let describe_all = |r: Result<Vec<Credentials>, CredentialsError>| -> String {
+            match r {
+                Ok(list) => list.into_iter().map(|c| describe(Ok(c))).collect::<Vec<_>>().join(","),
+                Err(e) => format!("err:{e:?}"),
+            }
+        };
+        let key = || Ok(Credentials::Key { pem: "PEM".into(), passphrase: None });
+        let otp = || Some("otp".to_string());
+        // No one-time password: only the saved credential, as before.
+        assert_eq!(describe_all(plan_signers(key(), true, None)), "key:PEM:");
+        assert_eq!(describe_all(plan_signers(Err(CredentialsError::MissingPassword), false, None)), "err:MissingPassword");
+        // Key first, then the password on the same session.
+        assert_eq!(describe_all(plan_signers(key(), true, otp())), "key:PEM:,password:otp");
+        assert_eq!(describe_all(plan_signers(key(), false, otp())), "key:PEM:,password:otp");
+        // No key: the one-time password is used instead of a saved one.
+        assert_eq!(describe_all(plan_signers(Ok(Credentials::Password("saved".into())), false, otp())), "password:otp");
+        assert_eq!(describe_all(plan_signers(Err(CredentialsError::MissingPassword), false, otp())), "password:otp");
+        assert_eq!(describe_all(plan_signers(Err(CredentialsError::MissingPrivateKey), false, otp())), "password:otp");
+        // A chosen vault key with no private part stays an error.
+        assert_eq!(describe_all(plan_signers(Err(CredentialsError::MissingPrivateKey), true, otp())), "err:MissingPrivateKey");
+    }
+
+    #[test]
+    fn authorized_key_keeps_type_body_and_a_safe_comment() {
+        let k = authorized_key("  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOab+/= eoj@laptop  \n").unwrap();
+        assert_eq!(k.key, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOab+/=");
+        assert_eq!(k.line, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOab+/= eoj@laptop");
+        // No comment.
+        let k = authorized_key("ecdsa-sha2-nistp256 AAAAE2VjZHNh").unwrap();
+        assert_eq!(k.line, k.key);
+        // Shell syntax in the comment is stripped, never passed through.
+        let k = authorized_key("ssh-rsa AAAAB3Nza me'; rm -rf ~ $(id) `id` \"x\" \\ end").unwrap();
+        assert_eq!(k.line, "ssh-rsa AAAAB3Nza me rm -rf id id x end");
+        for c in ['\'', '"', '$', '`', '\\', ';', '(', ')', '~'] {
+            assert!(!k.line.contains(c), "{c} leaked");
+        }
+        // Not one public key line.
+        assert_eq!(authorized_key(""), None);
+        assert_eq!(authorized_key("ssh-ed25519"), None);
+        assert_eq!(authorized_key("ssh-ed25519 AAAA\nssh-rsa BBBB"), None);
+        assert_eq!(authorized_key("ssh-ed25519 AAAA$(id)"), None);
+        assert_eq!(authorized_key("ssh-ed25519\"; AAAA"), None);
+        assert_eq!(authorized_key("from=\"10.0.0.1\" ssh-ed25519 AAAA"), None);
+        assert_eq!(authorized_key("-----BEGIN OPENSSH PRIVATE KEY----- AAAA"), None);
+    }
+
+    #[test]
+    fn authorized_keys_command_is_quoted_and_skips_a_present_key() {
+        let k = authorized_key("ssh-ed25519 AAAAC3Nza+/= eoj@laptop").unwrap();
+        let cmd = authorized_keys_command(&k);
+        // One single-quoted sh script, with no quote or backslash inside it.
+        let script = cmd.strip_prefix("sh -c '").and_then(|c| c.strip_suffix('\'')).unwrap();
+        assert!(!script.contains(['\'', '\\', '\n']));
+        // ~/.ssh 700 and the file 600, created if missing.
+        assert!(script.contains("umask 077"));
+        assert!(script.contains("mkdir -p \"$d\" && chmod 700 \"$d\""));
+        assert!(script.contains("touch \"$f\" && chmod 600 \"$f\""));
+        assert!(script.contains("f=\"$d/authorized_keys\""));
+        // Already there (with or without a comment): skip.
+        assert!(script.contains("grep -qxF -e \"ssh-ed25519 AAAAC3Nza+/=\" \"$f\""));
+        assert!(script.contains("grep -qF -e \"ssh-ed25519 AAAAC3Nza+/= \" \"$f\""));
+        assert!(script.contains(&format!("then echo {KEY_PRESENT_MARK}; exit 0; fi")));
+        // Otherwise append the full line once, after fixing a missing final newline.
+        assert!(script.contains("[ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi"));
+        assert!(script.contains(&format!("echo \"ssh-ed25519 AAAAC3Nza+/= eoj@laptop\" >> \"$f\" && echo {KEY_INSTALLED_MARK}")));
+        assert_eq!(script.matches(">> \"$f\"").count(), 2);
+    }
+
+    #[test]
+    fn install_output_and_messages() {
+        assert_eq!(parse_install_output("allternit-key-installed\n", Some(0)), Ok(KeyInstall::Installed));
+        assert_eq!(parse_install_output("motd\nallternit-key-present\n", Some(0)), Ok(KeyInstall::AlreadyPresent));
+        assert!(parse_install_output("", Some(1)).unwrap_err().contains("code 1"));
+        assert!(parse_install_output("", None).is_err());
+
+        assert!(one_time_password_message(Some(&Ok(KeyInstall::Installed)), true).contains("was added"));
+        assert!(one_time_password_message(Some(&Ok(KeyInstall::AlreadyPresent)), true).contains("already"));
+        assert!(one_time_password_message(Some(&Err("x".into())), true).contains("not added"));
+        assert!(one_time_password_message(None, false).contains("nothing was added"));
+        assert!(one_time_password_message(None, true).contains("no public part"));
+    }
+
+    #[test]
+    fn connect_body_is_optional_and_errors_never_quote_it() {
+        assert!(parse_connect_body(b"").ok().unwrap().one_time_password.is_none());
+        assert!(parse_connect_body(b"  \n").ok().unwrap().one_time_password.is_none());
+        assert!(parse_connect_body(b"{}").ok().unwrap().one_time_password.is_none());
+        assert_eq!(
+            parse_connect_body(br#"{"one_time_password":"pw"}"#).ok().unwrap().one_time_password.as_deref(),
+            Some("pw")
+        );
+        assert!(parse_connect_body(br#"{"one_time_password":"pw","other":1}"#).is_ok());
+        let err = parse_connect_body(br#"{"one_time_password": 12345678}"#).err().unwrap();
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
     fn auth_type_is_normalized() {
         assert_eq!(normalize_auth_type(None, false), "password");
         assert_eq!(normalize_auth_type(None, true), "key");
@@ -1342,7 +1708,7 @@ mod tests {
         assert_eq!((kind.as_str(), provider.as_str(), native_id.as_str(), status.as_str()), ("byo_vps", "ssh", keyed_id.as_str(), "stopped"));
 
         // The saved key isn't a real key: refused before dialling, no key text echoed.
-        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(keyed_id.clone()))
+        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(keyed_id.clone()), axum::body::Bytes::new())
             .await
             .into_response();
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -1361,16 +1727,39 @@ mod tests {
         assert!(!stored.contains("hunter2"));
 
         // Nothing listening: `unreachable`, HTTP 200, no secret in the body.
-        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(pw_id.clone()))
+        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(pw_id.clone()), axum::body::Bytes::new())
             .await
             .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_json(resp).await;
         assert_eq!(body["status"], "unreachable");
         assert_eq!(body["success"], false);
+        assert_eq!(body["key_installed"], false);
         assert!(body["message"].as_str().unwrap().contains(&port.to_string()));
         assert!(!body.to_string().contains("hunter2"));
         assert_eq!(body["host_key_fingerprint"], Value::Null);
+
+        // A one-time password is never echoed or stored, and the iOS `{}` body still works.
+        let otp_body = axum::body::Bytes::from_static(br#"{"one_time_password":"once-only-otp"}"#);
+        for body in [otp_body, axum::body::Bytes::from_static(b"{}")] {
+            let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(pw_id.clone()), body)
+                .await
+                .into_response();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let answer = body_json(resp).await;
+            assert_eq!(answer["status"], "unreachable");
+            assert!(!answer.to_string().contains("once-only-otp"));
+        }
+        let stored_pw: String = conn
+            .query_row("SELECT encrypted_password FROM ssh_connections WHERE id = ?1", [&pw_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_pw, stored);
+        // Not JSON: a fixed message that never quotes the body.
+        let resp = connect_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Path(pw_id.clone()), axum::body::Bytes::from_static(b"once-only-otp"))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(!body_json(resp).await.to_string().contains("once-only-otp"));
 
         // Trust on first use: the first success pins, a later one never replaces it.
         let mut conn = state.db.connect().unwrap();

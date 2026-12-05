@@ -106,6 +106,43 @@ The stored connection `status` becomes `connected` or `error`, and the host's co
 
 Before dialling, a saved key that was deleted (`key_not_found`), a missing key or password (`missing_private_key`, `missing_password`) or a key that does not parse (`invalid_private_key`) answers `422`.
 
+Every connect answer also has `key_installed`: `true` only when this connect added your public key to the host (see below).
+
+### Connect with a one-time password
+
+When the host refuses your key (`auth_failed`), or the connection has no key, send the host's password once:
+
+```bash
+POST /api/v1/ssh-connections/ssh_2f8a9c4e5d3b/connect
+Content-Type: application/json
+
+{ "one_time_password": "…" }
+```
+
+The body is optional; an empty body or `{}` connects as above. A body that is not JSON answers `400 invalid_body`.
+
+- The password is used for this sign-in only. It is never stored, written to a log, or returned.
+- The runtime tries the saved key first, then the password on the same SSH session, so the password only goes to the host whose key was just checked. Host key pinning works as above.
+- If the connection has no key, the one-time password is used in place of any saved password.
+- After a password sign-in, the runtime appends the connection's key (its `key_id` in [SSH Keys](/api/ssh-keys), public part only) to `~/.ssh/authorized_keys` on the host. It creates `~/.ssh` with mode 700 and the file with mode 600 if they are missing, and skips the key if it is already there (same key type and body, with or without a comment). Later connects then sign in with the key.
+- Only the key type, its base64 body and a cleaned comment are written. The command runs under `sh` with no text from the comment that a shell would treat specially.
+- The answer is `connected` with `key_installed: true` when the key was added, and `false` when it was already there. If the connection has no `key_id`, it connects but adds nothing, and `message` says so.
+- If the host refuses the password, the answer is `auth_failed` with `"The server refused the password for <user>."`.
+- Nothing is installed on the host apart from that one line. The Allternit runtime is not installed.
+
+```json
+{
+  "id": "ssh_2f8a9c4e5d3b",
+  "status": "connected",
+  "fingerprint": "SHA256:Xw6m2K…",
+  "message": "Connected with the one-time password. Your public key was added to ~/.ssh/authorized_keys on the host, so next time the key signs in.",
+  "key_installed": true,
+  "success": true
+}
+```
+
+To show the public key so a person can add it by hand ("Copy public key"), read `public_key` from [`GET /api/v1/ssh-keys/:id`](/api/ssh-keys#get-key-copy-public-key).
+
 ## List connections
 
 ```bash
@@ -195,7 +232,7 @@ Response:
 | 201 | — | Created successfully. |
 | 401 | `unauthorized` | Missing or invalid authentication. |
 | 404 | `not_found` | Connection does not exist. |
-| 400 | `invalid_host` / `invalid_port` / `key_not_found` | Bad create or update request. |
+| 400 | `invalid_host` / `invalid_port` / `key_not_found` / `invalid_body` | Bad create or update request, or a connect body that is not JSON. |
 | 409 | `host_key_changed` | `execute` only: the host key is not the pinned one. |
 | 422 | `missing_password` / `missing_private_key` / `invalid_private_key` / `key_not_found` | Credential or auth configuration problem. |
 | 401 | `ssh_auth_failed` | `execute` only: the server refused the key or password. |

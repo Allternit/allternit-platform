@@ -143,6 +143,16 @@ Response:
 }
 ```
 
+## Get key (copy public key)
+
+```bash
+GET /api/v1/ssh-keys/key_2f8a9c4e5d3b
+```
+
+Returns one key with the same fields as the list: `id`, `name`, `fingerprint`, `public_key`, `key_type`, `bits`, `last_used_at`, `created_at`, `updated_at`. It never returns the private key or passphrase, so apps use its `public_key` for "Copy public key", for example when a host refuses the key and its owner adds it to `~/.ssh/authorized_keys` by hand. A key that does not exist, or belongs to someone else, answers `404`.
+
+A connect with a one-time password can also add this public key to the host for you. See [Connect with a one-time password](/api/ssh#connect-with-a-one-time-password).
+
 ## Error codes
 
 | Status | Code | Description |
