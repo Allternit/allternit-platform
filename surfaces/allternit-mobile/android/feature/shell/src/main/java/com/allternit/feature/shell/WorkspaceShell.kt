@@ -1255,6 +1255,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     store = store,
                     // The drawer orb switches mode in place; the rail swaps with it.
                     onPickMode = ::pickMode,
+                    // Wordmark: the current mode's home (Home = new chat page, Code home, ACI home, Bots root), drawer closes.
+                    onHome = { pickMode(mode); setDrawer(false) },
                     botsWaiting = botsStore.waitingCount,
                     onOpenSession = {
                         openSession(it)

@@ -101,6 +101,8 @@ internal fun ShellDrawer(
     store: ShellSessionsStore,
     /** A mode picked in the drawer's mode orb (tap-only; Shelves is the composer orb's hold). */
     onPickMode: (ShellMode) -> Unit,
+    /** Wordmark tap: the current mode's home, then close the drawer (Shell IA 12-04 A-home). */
+    onHome: () -> Unit = {},
     /** Bots' waiting count on the mode orb (iOS drawer orb badge). */
     botsWaiting: Int = 0,
     onOpenSession: (AgentSession) -> Unit,
@@ -227,7 +229,7 @@ internal fun ShellDrawer(
     Box(modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned { drawerCoords[0] = it }) {
         Column(Modifier.fillMaxSize()) {
             DrawerHeader(
-                mode = mode, botsWaiting = botsWaiting, onPickMode = onPickMode,
+                mode = mode, botsWaiting = botsWaiting, onPickMode = onPickMode, onHome = onHome,
                 onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null,
                 onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullArmed = armed,
             )
@@ -500,6 +502,8 @@ private fun DrawerHeader(
     mode: ShellMode,
     botsWaiting: Int,
     onPickMode: (ShellMode) -> Unit,
+    /** Wordmark tap: the home page of the current mode (Shell IA 12-04 A-home). */
+    onHome: () -> Unit = {},
     onCreateBot: (() -> Unit)? = null,
     onInbox: () -> Unit,
     inboxCount: Int,
@@ -521,6 +525,25 @@ private fun DrawerHeader(
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val homeLabel = when (mode) {
+                    ShellMode.Home -> "Go to Home"
+                    ShellMode.Code -> "Go to Code home"
+                    ShellMode.Aci -> "Go to ACI home"
+                    else -> "Go to Bots home"
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("drawerWordmarkHome")
+                        .clickable(role = Role.Button, onClickLabel = homeLabel) {
+                            PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                            onHome()
+                        }
+                        .semantics { contentDescription = homeLabel },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                 when {
                     mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
                     // The Bots rail: pixel A:// mark + BOTS, matching the A://BOTS row that opens it (Shell IA 12-04).
@@ -530,6 +553,7 @@ private fun DrawerHeader(
                     }
                     mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
                     else -> PixelWordmark(height = 16.dp)
+                }
                 }
                 // Bots: "+" on the BOTS label creates a bot (RAIL-SPEC section 1).
                 if (onCreateBot != null) Box(
