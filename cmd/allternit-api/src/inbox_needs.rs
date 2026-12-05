@@ -57,7 +57,8 @@
 //! with the request's `surface` and `payloadHash` first: any surface outside the full review
 //! list answers 409 `review_required`, a hold past `expires_at` answers 409 `expired`, an
 //! edited text 409 `changed`. The decision itself goes through `respond_reviewed_text` (kernel
-//! receipt and token), then `phone_messages::finish_approved` queues the job. Deny works from
+//! receipt and token), then `phone_messages::finish_approved` queues the job and
+//! `phone_messages::after_approved` sends it (or nudges, content-free, to open the app). Deny works from
 //! any surface (`finish_denied`). A row in state `expired`, or still `pending` past its
 //! `expires_at`, is not listed; approving or denying it answers 409 `expired`.
 //!
@@ -1157,7 +1158,12 @@ async fn approve_text(
     }
     let approval = decide_reviewed_text(state, headers, user, api_credential, approval_id).await?;
     match pm::finish_approved(&state.db, &user.user_id, approval_id, surface, Utc::now()) {
-        Ok(job) => Ok(json!({ "state": "approved", "job": job.to_json(), "approval": approval })),
+        Ok(job) => {
+            // Send now if the app is open, else a content-free "ready to send" nudge; the job
+            // also goes out when the app next reports Messages on (`phone_messages::phone_ready`).
+            pm::after_approved(&state.db, &user.user_id, &job);
+            Ok(json!({ "state": "approved", "job": job.to_json(), "approval": approval }))
+        }
         Err(e) => {
             if e.code == "expired" {
                 pm::expiry_changed();

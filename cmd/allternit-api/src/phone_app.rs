@@ -1439,7 +1439,15 @@ async fn run_control<T: FrameTransport>(mut transport: T, state: Arc<AppState>, 
                     };
                     let Ok(value) = serde_json::from_str::<Value>(&plain) else { continue };
                     if value["type"].as_str() == Some("state") {
-                        *conn.state.write().await = control_state(&value);
+                        let next = control_state(&value);
+                        let messages_on = |s: &Value| s["deviceAccess"]["messages"].as_bool() == Some(true);
+                        let turned_on = messages_on(&next) && !messages_on(&*conn.state.read().await);
+                        *conn.state.write().await = next;
+                        // The app is open with Messages on: approved texts that
+                        // waited for it go out now (contract D3).
+                        if turned_on {
+                            crate::phone_messages::phone_ready(&state.db, &account, &phone_id);
+                        }
                     } else if value["id"].is_string() {
                         // Any socket of this phone: a reply may come in on the
                         // socket after the one its request went out on.
@@ -1664,6 +1672,21 @@ pub(crate) async fn call_app(account: &str, phone_id: &str, method: &str, params
             Err(AppCallError::Timeout)
         }
     }
+}
+
+/// Would [`call_app`] send this method to the app now? `NotOpen` with no
+/// control socket, `AccessOff` when the app's `state` frame has the switch off.
+/// A phone send spends its approval only after this says yes.
+pub(crate) async fn call_ready(account: &str, phone_id: &str, method: &str) -> Result<(), AppCallError> {
+    let Some(phone_id) = canonical_phone_id(phone_id) else {
+        return Err(AppCallError::BadRequest("phoneId must be a UUID"));
+    };
+    let conn = hub().controls.read().await.get(&(account.to_string(), phone_id)).cloned();
+    let Some(conn) = conn else { return Err(AppCallError::NotOpen) };
+    if device_gate(&*conn.state.read().await, method).is_err() {
+        return Err(AppCallError::AccessOff);
+    }
+    Ok(())
 }
 
 fn answer_response(answer: Value) -> Response {
