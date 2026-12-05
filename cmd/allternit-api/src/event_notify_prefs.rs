@@ -49,7 +49,7 @@ impl Mode {
             Mode::Mute => "mute",
         }
     }
-    fn parse(s: &str) -> Option<Mode> {
+    pub(crate) fn parse(s: &str) -> Option<Mode> {
         match s {
             "push" => Some(Mode::Push),
             "digest" => Some(Mode::Digest),

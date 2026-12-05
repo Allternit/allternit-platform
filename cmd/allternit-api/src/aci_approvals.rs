@@ -287,9 +287,8 @@ impl ActionGrantStore {
     /// file. The parent directory is created if needed.
     pub fn new_persisted(receipts_path: std::path::PathBuf) -> Self {
         let store = Self {
-            grants: Mutex::new(HashMap::new()),
-            receipts: Mutex::new(Vec::new()),
             receipts_path: Some(receipts_path),
+            ..Self::default()
         };
         store.load_receipts();
         store

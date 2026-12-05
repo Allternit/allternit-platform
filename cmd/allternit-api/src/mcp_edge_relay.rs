@@ -90,7 +90,9 @@ async fn runtimes_rpc(State(state): State<Arc<AppState>>, headers: HeaderMap, au
         Ok(req) => req,
         Err(resp) => return resp,
     };
-    crate::mcp_runtimes::serve_runtimes_rpc(&state, &auth.owner, Some(outside_client(&headers)), &req).await
+    let client = outside_client(&headers);
+    let origin = crate::mcp_runtimes::Origin::outside(client.clone());
+    crate::mcp_runtimes::serve_runtimes_rpc(&state, &auth.owner, Some(client), &origin, &req).await
 }
 
 async fn connectors_rpc(State(state): State<Arc<AppState>>, auth: RelayedAuth) -> Response {

@@ -343,7 +343,7 @@ mod tests {
         insert(&c, &row("w1")).unwrap();
         let got = get(&c, "w1").unwrap().unwrap();
         assert_eq!(got.arguments, json!({ "a": 1 }));
-        assert_eq!((got.cursor, got.state.as_str()), (None, ACTIVE));
+        assert_eq!((got.cursor.as_deref(), got.state.as_str()), (None, ACTIVE));
         assert_eq!(got.resume_max_age_ms(Utc::now()), None, "no cursor = no maxAgeMs");
         set_cursor(&c, "w1", "c1").unwrap();
         let got = get(&c, "w1").unwrap().unwrap();

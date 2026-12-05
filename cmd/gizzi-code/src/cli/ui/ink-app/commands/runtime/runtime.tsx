@@ -293,7 +293,7 @@ function ConnectPack({ pack, onDone }: { pack: string; onDone: LocalJSXCommandOn
 export const call: LocalJSXCommandCall = async (onDone, _context, args) => {
   args = args?.trim() || ''
   if (COMMON_HELP_ARGS.includes(args)) {
-    onDone('Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime card <session> prints a runtime session's card (the id in an allternit://runtime-card link). /runtime bots lists vendor bots and their state. /runtime respond <session> answers a waiting approval (you only, by key press). /runtime connect <vendor> starts sign-in. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).', {
+    onDone("Run /runtime to choose the runtime (how it works), then the brain (how it thinks). /runtime <id> starts on that runtime. /runtime open <id> hands the terminal to the real CLI (back here when it exits). /runtime sessions lists runtime sessions to pick up. /runtime card <session> prints a runtime session's card (the id in an allternit://runtime-card link). /runtime bots lists vendor bots and their state. /runtime respond <session> answers a waiting approval (you only, by key press). /runtime connect <vendor> starts sign-in. /runtime stop <session> stops a running one. List the ready ones with gizzi agents harness runtimes, and everything with --all (gizzi runtime catalog --all for the full registry).", {
       display: 'system',
     })
     return

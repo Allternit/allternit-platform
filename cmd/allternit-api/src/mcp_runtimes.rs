@@ -534,6 +534,12 @@ impl Origin {
         let client = oauth.map(|t| t.client.clone()).or_else(|| credential.map(|c| format!("api-key:{}", c.credential_id)));
         Origin { headers: carried, credential: credential.cloned(), client }
     }
+
+    /// A call the cloud edge relayed (`/webhooks/mcp-edge/runtimes`): always an
+    /// outside client, with no proof headers and no API key of its own.
+    pub(crate) fn outside(client: String) -> Self {
+        Origin { headers: HeaderMap::new(), credential: None, client: Some(client) }
+    }
 }
 
 /// One request to `runtime_sessions_router` as `user_id`: the same handlers,

@@ -640,7 +640,7 @@ async fn http_cloud_signs_registration_like_the_runtime_forwarder() {
 }
 
 fn automation_rule(bot:&str)->crate::mcp_event_automations::Rule {
-    crate::mcp_event_automations::Rule {bot_id:bot.into(),instructions:"Investigate this bug and draft a fix".into(),expected_output:"Draft and validation evidence".into(),execution_mode:"REQUIRE_APPROVAL".into(),paused:false,batch_seconds:0,max_runs_per_day:20,timeout_seconds:300,daily_spend_threshold_usd:None}
+    crate::mcp_event_automations::Rule {bot_id:bot.into(),instructions:"Investigate this bug and draft a fix".into(),expected_output:"Draft and validation evidence".into(),execution_mode:"REQUIRE_APPROVAL".into(),paused:false,batch_seconds:0,max_runs_per_day:20,timeout_seconds:300,daily_spend_threshold_usd:None,when:Default::default(),digest_window_seconds:Default::default()}
 }
 /// C5 loop guard on the ticket path: an event the runtime caused itself (here
 /// it names a wake this runtime started) is marked own, makes no Rails ticket
@@ -1170,6 +1170,7 @@ async fn the_watch_view_shows_the_last_wake_batch_size_wakes_today_and_the_limit
             server_name: "Fake Mail".into(),
             instruction: None,
             when_json: None,
+            digest_window_seconds: 0,
             line: format!("Mail {n}"),
             event_id: Some(format!("c-{n}")),
             event_body: json!({ "eventId": format!("c-{n}"), "data": { "message": format!("Mail {n}") } }),

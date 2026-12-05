@@ -781,7 +781,7 @@ async fn deliver(backend: &dyn EdgeBackend, target: &Target, caller: &Caller, bo
                     }
                 }
                 // A gateway that has no events answers `events/*` with -32601 (modern era: 404); that is its answer, not a missing route.
-                if target.is_plain_relay() && (status == 404 || status == 405) && !(target == Target::Connectors && is_method_not_found(&reply)) {
+                if target.is_plain_relay() && (status == 404 || status == 405) && !(*target == Target::Connectors && is_method_not_found(&reply)) {
                     return Outcome::RuntimeTooOld;
                 }
                 return Outcome::Answer(status, reply);

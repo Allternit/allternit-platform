@@ -624,10 +624,7 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
     };
     for (id, rid, _sid, owner, config, body) in jobs {
         let mut rule: Rule = serde_json::from_str(&config).map_err(|e| e.to_string())?;
-        if let Err(e) = rule.validate_c8() {
-        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
-    }
-    if !crate::bot_event_routes::verify_bot_ownership(st, &owner, &rule.bot_id).await {
+        if !crate::bot_event_routes::verify_bot_ownership(st, &owner, &rule.bot_id).await {
             finish(st, &id, "cancelled", None, Some("Bot access revoked"))?;
             continue;
         }

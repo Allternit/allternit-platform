@@ -503,6 +503,7 @@ pub async fn subscribe(
     }
     let mode = req
         .execution_mode
+        .clone()
         .unwrap_or_else(|| "REQUIRE_APPROVAL".into());
     // The webhook-trigger execution modes (webhook_trigger_routes::validate_trigger_body).
     if !matches!(

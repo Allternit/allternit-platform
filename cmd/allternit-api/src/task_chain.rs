@@ -97,18 +97,18 @@ pub fn screen_text(text: &str) -> Screen {
 
 /// [`screen_text`] over every string in `v` (keys included); the worst wins.
 pub fn screen_value(v: &Value) -> Screen {
+    fn take(t: &str, out: &mut Screen) {
+        let s = screen_text(t);
+        if s.score > out.score {
+            *out = s;
+        }
+    }
     fn walk(v: &Value, out: &mut Screen) {
-        let mut take = |t: &str| {
-            let s = screen_text(t);
-            if s.score > out.score {
-                *out = s;
-            }
-        };
         match v {
-            Value::String(t) => take(t),
+            Value::String(t) => take(t, out),
             Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
             Value::Object(m) => m.iter().for_each(|(k, x)| {
-                take(k);
+                take(k, out);
                 walk(x, out)
             }),
             _ => {}

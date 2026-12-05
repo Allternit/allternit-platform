@@ -2510,7 +2510,7 @@ mod tests {
             }
             b.body(axum::body::Body::empty()).unwrap()
         };
-        let call = |req| {
+        let call = |req: axum::http::Request<axum::body::Body>| {
             let app = Router::new().nest("/api/v1", runtime_sessions_router()).with_state(state.clone());
             async move {
                 let resp = app.oneshot(req).await.unwrap();
