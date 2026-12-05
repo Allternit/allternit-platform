@@ -360,7 +360,9 @@ impl SseTransport {
         match (has_method, has_id) {
             (true, false) => {
                 if !self.streams.route_notification(&message) {
-                    debug!("SSE notification: {}", message.get("method").and_then(Value::as_str).unwrap_or_default());
+                    // Read it outside the macro: inside `debug!`, `Value` names tracing's trait.
+                    let method = message.get("method").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+                    debug!("SSE notification: {method}");
                     let _ = self.notification_tx.send(message);
                 }
             }
