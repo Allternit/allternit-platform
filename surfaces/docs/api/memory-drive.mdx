@@ -121,6 +121,19 @@ The server sets the id and date and picks the topic file from `memory_type` (`fa
 session's link; without it, a manual save from Settings. Returns
 `{ revision, fact_id, path, entry_id }` for the personal drive.
 
+### `PATCH /memory/drive/entries/:id`
+
+Edits one entry in place, keeping its id. Body `{ text?, type?, topic?, if_version? }`; `drive` is a query
+parameter. `type` sets the `memory_type` metadata, `topic` moves the entry to that topic file.
+`if_version` is the entry version you read (see above): a stale one returns 409 with
+`expected_revision` (yours) and `actual_revision` (current). Returns `{ revision, entry_id, path, version }`.
+404 when no entry has that id.
+
+### `DELETE /memory/drive/entries/:id`
+
+Forgets one entry by id. The change is a normal commit, so git history keeps the old line; use
+`purge` to erase it from history. Returns `{ revision, entry_id, forgotten: true }`. 404 when missing.
+
 ### `POST /memory/drive/import`
 
 Moves memories saved before the drive existed into it.

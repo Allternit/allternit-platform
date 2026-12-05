@@ -9,7 +9,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Extension, Json, Router,
 };
 use rusqlite::params;
@@ -52,6 +52,7 @@ pub fn memory_drive_router() -> Router<Arc<AppState>> {
         .route("/memory/drive/copies", get(get_copies).put(put_copies))
         .route("/memory/drive/copies/run", post(run_copies))
         .route("/memory/drive/purge", post(purge))
+        .route("/memory/drive/entries/:id", patch(edit_entry_route).delete(forget_entry_route))
         .route("/memory/drive/peers", get(list_peers))
         .route("/memory/drive/peers/:peer_id", axum::routing::put(save_peer))
         .route("/memory/drive/tokens", get(list_tokens).post(mint_token))
@@ -657,6 +658,109 @@ async fn purge(State(state): State<Arc<AppState>>, Extension(user): Extension<Au
         let (_, d) = open(ctx, b.drive.as_deref(), true)?;
         let revision = scopes::purge(&ctx.0.db, &ctx.1.user_id, &d, &b.expected_revision, &b.entry_ids)?;
         Ok(json!({ "revision": revision, "purged": b.entry_ids.len() }))
+    })
+    .await
+}
+
+// ─── One entry: edit in place / forget ─────────────────────────────────────
+
+#[derive(Default, Deserialize)]
+struct EntryEdit {
+    text: Option<String>,
+    #[serde(rename = "type")]
+    memory_type: Option<String>,
+    topic: Option<String>,
+    /// The entry version the caller read: first 12 hex of SHA-256 of its stored line.
+    if_version: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct EntryDriveQuery {
+    drive: Option<String>,
+}
+
+/// Version of one entry (see "Versions and conflict copies" in the docs).
+pub(crate) fn entry_version(entry: &Entry) -> service::Result<String> {
+    use sha2::{Digest, Sha256};
+    let line = entry.render()?;
+    Ok(hex::encode(Sha256::digest(line.as_bytes()))[..12].to_string())
+}
+
+fn find_entry(drive: &DriveRecord, id: &str) -> service::Result<(String, String, Entry)> {
+    crate::memory_drive::validate_identifier(id, "entry id")?;
+    let head = drive.storage()?.head()?.ok_or(DriveError::Uninitialized)?;
+    let snapshot = drive.storage()?.snapshot(Some(&head))?;
+    let (path, entry) = service::entries(&snapshot)?.into_iter().find(|(_, e)| e.id == id).ok_or(ServiceError::NotFound)?;
+    Ok((head, path, entry))
+}
+
+/// Rewrite one entry in place by id. 404 when missing, 409 when `if_version` is stale.
+pub(crate) fn edit_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveRecord, id: &str, edit: &EntryEdit) -> service::Result<Value> {
+    for attempt in 0..=4 {
+        let (head, path, mut entry) = find_entry(drive, id)?;
+        let current = entry_version(&entry)?;
+        if let Some(v) = &edit.if_version {
+            if v != &current {
+                return Err(ServiceError::Drive(DriveError::Conflict { expected: Some(v.clone()), actual: Some(current) }));
+            }
+        }
+        let mut new_path = path.clone();
+        if let Some(t) = &edit.text {
+            let text = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() {
+                return Err(ServiceError::Provenance("Memory text cannot be empty.".into()));
+            }
+            entry.text = text;
+        }
+        if let Some(t) = &edit.memory_type {
+            entry.metadata.insert("memory_type".into(), t.clone());
+        }
+        if let Some(topic) = &edit.topic {
+            let file = if topic.ends_with(".md") { topic.clone() } else { format!("{topic}.md") };
+            crate::memory_drive::validate_path(&file)?;
+            new_path = file;
+        }
+        let op = Operation::UpsertEntry { path: new_path.clone(), entry: entry.clone() };
+        match scopes::apply_for(db, user, drive, &head, &[op], "Edit memory") {
+            Ok(r) => return Ok(json!({ "revision": r.revision, "entry_id": entry.id, "path": new_path, "version": entry_version(&entry)? })),
+            Err(ServiceError::Drive(DriveError::Conflict { .. })) if attempt < 4 => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ServiceError::NotFound)
+}
+
+/// Forget one entry by id. History is kept (use purge to erase it).
+pub(crate) fn forget_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveRecord, id: &str) -> service::Result<Value> {
+    for attempt in 0..=4 {
+        let (head, _, _) = find_entry(drive, id)?;
+        match scopes::apply_for(db, user, drive, &head, &[Operation::DeleteEntry { id: id.to_string() }], "Forget memory") {
+            Ok(r) => return Ok(json!({ "revision": r.revision, "entry_id": id, "forgotten": true })),
+            Err(ServiceError::Drive(DriveError::Conflict { .. })) if attempt < 4 => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ServiceError::NotFound)
+}
+
+async fn edit_entry_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Query(q): Query<EntryDriveQuery>,
+    Json(b): Json<EntryEdit>,
+) -> Response {
+    run(state, user, move |ctx| {
+        let (_, d) = open(ctx, q.drive.as_deref(), true)?;
+        edit_entry(&ctx.0.db, &ctx.1.user_id, &d, &id, &b)
+    })
+    .await
+}
+
+async fn forget_entry_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>, Query(q): Query<EntryDriveQuery>) -> Response {
+    run(state, user, move |ctx| {
+        let (_, d) = open(ctx, q.drive.as_deref(), true)?;
+        forget_entry(&ctx.0.db, &ctx.1.user_id, &d, &id)
     })
     .await
 }
