@@ -36,8 +36,10 @@
 //! - `unknown` (the request reached the phone and no answer came back) is
 //!   never retried by the runtime. The owner marks it sent or not sent.
 //!
-//! Not here yet (later steps): registry wiring, events and the cloud flag
-//! (C2); the guard effect `text`, task grants and the inbox `review_required`
+//! Registry wiring (C2): [`mcp_tools`] / [`call_mcp_tool`], called from
+//! `connector_routes.rs` (the one list the user MCP proxy serves).
+//!
+//! Not here yet (later steps): the guard effect `text`, task grants and the inbox `review_required`
 //! / `expired` answers (C3); dispatch on socket open and quiet hours (Wave 3).
 
 use std::sync::{Arc, Once};
@@ -2749,25 +2751,24 @@ async fn get_activity(
 #[derive(Deserialize)]
 struct ToolBody {
     phone_id: String,
-    principal: String,
     #[serde(default)]
     args: Value,
 }
 
-/// The owner's (Desktop's) call path to a tool. C2 binds `principal` from the
-/// caller's own auth for MCP clients and bots; the phone re-checks it.
+/// The owner's (Desktop's) call path to a tool. `principal` comes from the
+/// caller's own auth ([`principal_from_auth`]), never from the body (a
+/// `principal` field in the body is ignored); the phone re-checks it.
 async fn post_tool(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
     Path(name): Path<String>,
     Json(b): Json<ToolBody>,
 ) -> Response {
     if !enabled_for(&user.user_id) {
         return not_enabled();
     }
-    let Some(principal) = Principal::parse(&b.principal) else {
-        return answer(Err(ToolError::new("bad_request", "Unknown principal.")));
-    };
+    let principal = principal_from_auth(human.is_some());
     let phone = AppPhone {
         account: user.user_id.clone(),
         phone_id: b.phone_id.clone(),
@@ -2785,6 +2786,161 @@ async fn post_tool(
         json!({})
     };
     Json(call_tool(&state.db, &phone, &caller, &name, &args, Utc::now()).await).into_response()
+}
+
+// ---------------------------------------------------------------- registry wiring (C2)
+
+/// Which of an account's phones report the `messages` switch. The live one
+/// reads the control sockets' last `state` frame; tests mock only this edge.
+#[async_trait::async_trait]
+pub trait PhoneDirectory: Send + Sync {
+    async fn messages_phones(&self, owner: &str) -> Vec<String>;
+}
+
+pub struct LivePhones;
+
+#[async_trait::async_trait]
+impl PhoneDirectory for LivePhones {
+    async fn messages_phones(&self, owner: &str) -> Vec<String> {
+        crate::phone_app::messages_phone_ids(owner).await
+    }
+}
+
+/// The 13 tools as the user MCP proxy lists them (wire names): only with the
+/// flag on and a paired phone that reports `messages`. Never for `platform:`.
+pub async fn mcp_tools_with(enabled: bool, dir: &dyn PhoneDirectory, owner: &str) -> Vec<Value> {
+    if !enabled || owner.starts_with("platform:") || dir.messages_phones(owner).await.is_empty() {
+        return Vec::new();
+    }
+    tool_specs(true)
+}
+
+/// [`mcp_tools_with`] for the live flag and phones. The only place the tools
+/// are listed for a session, so nothing is listed twice.
+pub async fn mcp_tools(owner: &str) -> Vec<Value> {
+    mcp_tools_with(enabled_for(owner), &LivePhones, owner).await
+}
+
+/// Who is asking, from the caller's own session, never from the arguments:
+/// the session's bot (`bot:`), an owner's own gizzi session (`local:gizzi`), a
+/// named connection (`mcp:<id>`), else any other MCP client (`mcp:connector`).
+pub fn principal_from_session(
+    db: &DbHandle,
+    owner: &str,
+    meta: Option<&Value>,
+    connection: Option<&str>,
+) -> Principal {
+    if let Some(session) = crate::phone_outbound::meta_session(meta) {
+        return match crate::phone_outbound::session_agent(db, owner, session)
+            .and_then(|bot| Principal::parse(&format!("bot:{bot}")))
+        {
+            Some(p) => p,
+            None => Principal::Local("gizzi".into()),
+        };
+    }
+    connection
+        .and_then(|c| Principal::parse(&format!("mcp:{c}")))
+        .unwrap_or_else(|| Principal::Mcp("connector".into()))
+}
+
+/// Who is asking on the owner's own REST route: the signed-in person
+/// (Desktop, web) is `local:desktop`; any other credential is `mcp:api`.
+pub fn principal_from_auth(interactive: bool) -> Principal {
+    if interactive {
+        Principal::Local("desktop".into())
+    } else {
+        Principal::Mcp("api".into())
+    }
+}
+
+/// `tools/call` through the user MCP proxy. Always an envelope result (a
+/// refusal is `ok:false` with a code, not a transport error). `phone_id` in
+/// `args` picks among the phones that report `messages`; else the first.
+pub async fn call_mcp_tool(
+    state: &Arc<AppState>,
+    owner: &str,
+    name: &str,
+    args: Value,
+    meta: Option<&Value>,
+    connection: Option<&str>,
+) -> Value {
+    call_mcp_tool_with(
+        &state.db,
+        &LivePhones,
+        &|phone_id| {
+            Box::new(AppPhone {
+                account: owner.to_string(),
+                phone_id,
+            }) as Box<dyn PhoneRpc>
+        },
+        enabled_for(owner),
+        owner,
+        name,
+        args,
+        meta,
+        connection,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn call_mcp_tool_with(
+    db: &DbHandle,
+    dir: &dyn PhoneDirectory,
+    phone_for: &(dyn Fn(String) -> Box<dyn PhoneRpc> + Sync),
+    enabled: bool,
+    owner: &str,
+    name: &str,
+    mut args: Value,
+    meta: Option<&Value>,
+    connection: Option<&str>,
+) -> Value {
+    if !enabled || owner.starts_with("platform:") {
+        return ToolError::new(
+            "not_enabled",
+            "Messages on your phone is not turned on for this account.",
+        )
+        .envelope();
+    }
+    let phones = dir.messages_phones(owner).await;
+    let asked = args
+        .get("phone_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(obj) = args.as_object_mut() {
+        obj.remove("phone_id");
+    }
+    let Some(phone_id) = asked
+        .filter(|a| phones.contains(a))
+        .or_else(|| phones.first().cloned())
+    else {
+        return ToolError::new(
+            "device_offline",
+            "Open the Allternit app on the phone and turn on Messages.",
+        )
+        .envelope();
+    };
+    let principal = principal_from_session(db, owner, meta, connection);
+    let session = crate::phone_outbound::meta_session(meta)
+        .unwrap_or_default()
+        .to_string();
+    let caller = ToolCaller {
+        owner: owner.to_string(),
+        phone_id: phone_id.clone(),
+        hold: HoldContext {
+            bot_id: match &principal {
+                Principal::Bot(id) => id.clone(),
+                _ => String::new(),
+            },
+            session_id: session,
+            ..HoldContext::default()
+        },
+        principal,
+        provenance: None,
+    };
+    let args = if args.is_object() { args } else { json!({}) };
+    let phone = phone_for(phone_id);
+    call_tool(db, phone.as_ref(), &caller, name, &args, Utc::now()).await
 }
 
 // ---------------------------------------------------------------- tests
@@ -2835,6 +2991,90 @@ mod tests {
                 .unwrap_or_else(|| panic!("no answer scripted for {method}"));
             q.remove(i).unwrap().1
         }
+    }
+
+    struct Dir(Vec<String>);
+
+    #[async_trait::async_trait]
+    impl PhoneDirectory for Dir {
+        async fn messages_phones(&self, _owner: &str) -> Vec<String> {
+            self.0.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn tools_are_listed_once_with_the_flag_and_a_messages_phone() {
+        let phone = Dir(vec![PHONE.to_string()]);
+        let listed = mcp_tools_with(true, &phone, OWNER).await;
+        assert_eq!(listed.len(), 13);
+        assert_eq!(listed, tool_specs(true));
+        assert!(
+            mcp_tools_with(false, &phone, OWNER).await.is_empty(),
+            "flag off"
+        );
+        assert!(
+            mcp_tools_with(true, &Dir(vec![]), OWNER).await.is_empty(),
+            "no messages phone"
+        );
+        assert!(
+            mcp_tools_with(true, &phone, "platform:p1").await.is_empty(),
+            "platform runtimes never"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_with_the_flag_off_or_no_phone_is_refused_without_touching_a_phone() {
+        let db = db().await;
+        let none: &(dyn Fn(String) -> Box<dyn PhoneRpc> + Sync) =
+            &|_| panic!("no phone may be called");
+        let off = call_mcp_tool_with(
+            &db,
+            &Dir(vec![PHONE.into()]),
+            none,
+            false,
+            OWNER,
+            "phone_messages_search",
+            json!({}),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(off["error"]["code"], "not_enabled");
+        let none_paired = call_mcp_tool_with(
+            &db,
+            &Dir(vec![]),
+            none,
+            true,
+            OWNER,
+            "phone_messages_search",
+            json!({}),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(none_paired["error"]["code"], "device_offline");
+    }
+
+    #[tokio::test]
+    async fn principal_comes_from_the_session_not_the_arguments() {
+        let db = db().await;
+        // No session: a plain MCP client. A `principal` argument has no say.
+        assert_eq!(
+            principal_from_session(&db, OWNER, None, None).as_string(),
+            "mcp:connector"
+        );
+        assert_eq!(
+            principal_from_session(&db, OWNER, None, Some("conn-1")).as_string(),
+            "mcp:conn-1"
+        );
+        // A session that belongs to no bot of the owner: the owner's own gizzi.
+        let meta = json!({ "allternit/session": "no-such-session" });
+        assert_eq!(
+            principal_from_session(&db, OWNER, Some(&meta), None).as_string(),
+            "local:gizzi"
+        );
+        assert_eq!(principal_from_auth(true).as_string(), "local:desktop");
+        assert_eq!(principal_from_auth(false).as_string(), "mcp:api");
     }
 
     const OWNER: &str = "user-a";

@@ -184,7 +184,7 @@ Every route answers 404 `{"error":"not_enabled"}` unless the flag (§8) lets the
 | `POST jobs/:id/cancel` | none | job (+ `phone_cancel` when the phone already had it) |
 | `POST jobs/:id/resolve-unknown` | `{ sent: bool }` | job: `confirmed_sent` (owner-marked) or `failed`. Never sends |
 | `GET activity?limit=` | none | `{ activity: [{ id, phone_id, principal, kind, job_id, meta, at }] }`, metadata only |
-| `POST tools/:name` | `{ phone_id, principal, args }` | the envelope. `:name` is a canonical id or wire alias |
+| `POST tools/:name` | `{ phone_id, args }` | the envelope. `:name` is a canonical id or wire alias. `principal` is never read from the body: it comes from the caller's auth (`local:desktop` for a Clerk session, `mcp:api` for any other credential). Over MCP it comes from the session: `bot:<id>` for a bot session, `local:gizzi` for an owner session, `mcp:connector` when there is no session. |
 
 Approvals use the existing inbox routes. C3 makes the inbox call `phone_messages::text_approval_gate` before it resolves an `ACTION = "send phone message"` approval, and answers 409 `review_required` / `expired` from it. `approve_send` and `deny_send` are the whole path (gate, `gateway_approvals` row and job, in one transaction). The inbox MUST pass the surface (§2.2) and the `payload_hash` it showed.
 
@@ -250,7 +250,7 @@ Later (not in V336): V337 `phone_messages_replica` (Wave 4), cloud 178 `phone_me
 
 ## 9. Events (metadata only; registered in C2)
 
-`phone.messages.imported`, `phone.messages.send.requested`, `phone.messages.send.updated`, `phone.messages.access.changed` go into `allternit_events.rs` REGISTRY and PLATFORM_EVENTS. Payloads carry ids, states, counts and codes, never text, numbers or names.
+`phone.messages.imported`, `phone.messages.send.requested`, `phone.messages.send.updated`, `phone.messages.access.changed` go into the `allternit_events.rs` REGISTRY for the agents audience, with runtime aliases. They are **not** in PLATFORM_EVENTS, so `openapi/platform-v1.yaml` and the SDKs stay unchanged (§5). Payloads carry ids, states, counts and codes, never text, numbers or names.
 
 ## 10. iOS provider interface (`Core/Native/`)
 

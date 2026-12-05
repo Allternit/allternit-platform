@@ -544,6 +544,54 @@ pub async fn control_open(account: &str, phone_id: &str) -> bool {
     hub().controls.read().await.contains_key(&(account.to_string(), phone_id))
 }
 
+/// The account's phones whose app holds its control socket and reports the
+/// `messages` switch on in its last `state` frame (sorted). Decides whether the
+/// phone Messages tools are listed ([`crate::phone_messages::mcp_tools`]).
+pub async fn messages_phone_ids(account: &str) -> Vec<String> {
+    let controls: Vec<(String, Arc<ControlConn>)> = hub()
+        .controls
+        .read()
+        .await
+        .iter()
+        .filter(|((owner, _), _)| owner == account)
+        .map(|((_, phone), conn)| (phone.clone(), conn.clone()))
+        .collect();
+    let mut ids = Vec::new();
+    for (phone, conn) in controls {
+        if conn.state.read().await["deviceAccess"]["messages"].as_bool() == Some(true) {
+            ids.push(phone);
+        }
+    }
+    ids.sort();
+    ids
+}
+
+/// Test edge: hold a control socket for `account`'s phone whose `state` frame
+/// says `messages` is `on`. The returned guard drops it again.
+#[cfg(test)]
+pub(crate) async fn test_hold_control(account: &str, phone_id: &str, messages_on: bool) -> TestControl {
+    let (to_app, _rx) = mpsc::channel::<String>(1);
+    let conn = Arc::new(ControlConn {
+        id: u64::MAX - 1,
+        platform: AppPlatform::Ios,
+        to_app,
+        state: RwLock::new(control_state(&json!({ "type": "state", "deviceAccess": { "messages": messages_on } }))),
+    });
+    let key = (account.to_string(), phone_id.to_string());
+    hub().controls.write().await.insert(key.clone(), conn);
+    TestControl(key)
+}
+
+#[cfg(test)]
+pub(crate) struct TestControl(PhoneKey);
+
+#[cfg(test)]
+impl TestControl {
+    pub(crate) async fn release(self) {
+        hub().controls.write().await.remove(&self.0);
+    }
+}
+
 async fn remember_platform(key: &PhoneKey, platform: AppPlatform) {
     hub().platforms.write().await.insert(key.clone(), platform);
 }
