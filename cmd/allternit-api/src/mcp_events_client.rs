@@ -272,6 +272,13 @@ pub async fn get_row(state: &Arc<AppState>, id: &str) -> Result<Option<SubRow>, 
     blocking(state, move |c| c.query_row(&format!("SELECT {COLS} FROM mcp_event_subscriptions WHERE id = ?1"), params![id], read_row).optional()).await
 }
 
+/// A bot's live (not ended) connector-event subscriptions. `list_h` is per
+/// connector and does not filter by bot; this is the per-bot read used by
+/// `GET /bots/:bot_id/triggers` (bot_triggers_routes).
+pub async fn subscriptions_for_bot(state: &Arc<AppState>, user_id: &str, bot_id: &str) -> Result<Vec<SubRow>, String> {
+    rows_where(state, "user_id = ?1 AND bot_id = ?2 AND status <> 'ended'", vec![user_id.to_string(), bot_id.to_string()]).await
+}
+
 async fn rows_where(state: &Arc<AppState>, clause: &'static str, args: Vec<String>) -> Result<Vec<SubRow>, String> {
     blocking(state, move |c| {
         let mut stmt = c.prepare(&format!("SELECT {COLS} FROM mcp_event_subscriptions WHERE {clause} ORDER BY created_at, id"))?;
