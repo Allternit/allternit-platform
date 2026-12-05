@@ -220,6 +220,8 @@ pub mod computer_screens;
 pub mod computer_audit;
 pub mod computer_ws;
 pub mod phone_app;
+/// Native Bridge: Messages on the person's phone (CONTRACT-native-bridge-2026-12-04).
+pub mod phone_messages;
 pub mod phone_app_envelope;
 pub mod phone_ws;
 pub mod computer_replay;

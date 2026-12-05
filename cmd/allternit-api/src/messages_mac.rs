@@ -16,6 +16,11 @@
 //! [`send_approved`]: it re-reads the hold, checks it is approved and not
 //! consumed, marks it consumed in the same transaction, then runs AppleScript.
 //! `chat.db` is opened read-only and immutable; it is never written.
+//!
+//! A hold expires [`HOLD_TTL_MINUTES`] after it is made (`gateway_approvals.expires_at`,
+//! written in the same RFC 3339 millisecond `Z` format as `phone_messages::ts`). The
+//! phone messages expiry waiter marks it `expired`; the inbox answers 409 `expired`; and
+//! [`send_approved`] never sends one approved at or after its deadline.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -37,6 +42,8 @@ const OWNER_THREAD: &str = "messages-mac";
 const MAX_DAYS: i64 = 30;
 const MAX_LIMIT: i64 = 50;
 const MAX_TEXT: usize = 4000;
+/// A held send expires this long after it is made (the same 30 minutes as phone texts).
+pub const HOLD_TTL_MINUTES: i64 = crate::phone_messages::JOB_TTL_MINUTES;
 /// Seconds between the Unix epoch and Apple's (2001-01-01).
 const APPLE_EPOCH: i64 = 978_307_200;
 
@@ -268,8 +275,12 @@ fn hold(db: &DbHandle, owner: &str, who: &Caller, to: &str, text: &str) -> Resul
         session_id: who.session_id.clone(),
         exec: json!({ "vendor": "imessage" }),
     };
-    let detail = json!({ "to": to, "toName": to_name, "text": text, "channel": "imessage", "provenance": prov });
+    let expires = crate::phone_messages::ts(chrono::Utc::now() + chrono::Duration::minutes(HOLD_TTL_MINUTES));
+    let detail = json!({ "to": to, "toName": to_name, "text": text, "channel": "imessage", "provenance": prov, "expiresAt": expires });
     let aid = crate::gateway_runner::create_approval(db, &cx, "allternit", ACTION, None, detail, None).map_err(|e| e.message)?;
+    conn.execute("UPDATE gateway_approvals SET expires_at = ?1 WHERE id = ?2", params![expires, aid]).map_err(|e| e.to_string())?;
+    crate::phone_messages::start_expiry_waiter(db);
+    crate::phone_messages::expiry_changed();
     audit(&conn, owner, "hold", Some(&aid), Some(&to), json!({ "botId": who.bot_id, "threadId": who.thread_id, "chars": text.chars().count() }));
     Ok(json!({ "held": true, "inboxId": format!("approval:{aid}") }))
 }
@@ -280,20 +291,32 @@ fn hold(db: &DbHandle, owner: &str, who: &Caller, to: &str, text: &str) -> Resul
 pub fn send_approved(db: &DbHandle, owner: &str, approval_id: &str, send: &dyn Fn(&str, &str) -> Result<(), String>) -> rusqlite::Result<Option<Value>> {
     let mut conn = db.connect()?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let row: Option<(String, String, i64, String)> = tx
-        .query_row("SELECT action, state, consumed, detail_json FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![approval_id, owner], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    let row: Option<(String, String, i64, String, Option<String>)> = tx
+        .query_row("SELECT action, state, consumed, detail_json, expires_at FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![approval_id, owner], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?;
-    let Some((action, state, consumed, detail)) = row else { return Ok(None) };
+    let Some((action, state, consumed, detail, expires_at)) = row else { return Ok(None) };
     if action != ACTION {
         return Ok(None);
+    }
+    if state == "expired" {
+        return Ok(Some(json!({ "state": "expired" })));
     }
     if state != "approved" {
         return Ok(Some(json!({ "state": "not_approved" })));
     }
     if consumed != 0 {
         return Ok(Some(json!({ "state": "already_sent" })));
+    }
+    // Approved at or after its deadline (before the sweep reached it): never sent.
+    let past = expires_at.as_deref().and_then(|e| chrono::DateTime::parse_from_rfc3339(e).ok()).is_some_and(|t| t <= chrono::Utc::now());
+    if past {
+        tx.execute("UPDATE gateway_approvals SET state = 'expired' WHERE id = ?1 AND state = 'approved' AND consumed = 0", params![approval_id])?;
+        tx.commit()?;
+        crate::phone_messages::closed_by_expiry(db, &[approval_id.to_string()]);
+        audit(&conn, owner, "send_expired", Some(approval_id), None, json!({}));
+        return Ok(Some(json!({ "state": "expired" })));
     }
     tx.execute("UPDATE gateway_approvals SET consumed = 1 WHERE id = ?1 AND consumed = 0", params![approval_id])?;
     tx.commit()?;
@@ -710,15 +733,90 @@ mod tests {
         let audits: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE approval_id = ?1 AND kind = 'send'", params![aid], |r| r.get(0)).unwrap();
         assert_eq!(audits, 1, "one audit row for the one send; the refused repeat sends nothing");
 
-        // Approving through the real path runs the (test-disabled) sender once, then refuses.
+        // Approving through the real path (the inbox's full review) runs the (test-disabled)
+        // sender once, then refuses.
         let (_, v) = call(&app, "POST", "/messages-mac/send", Some(json!({ "to": "ann@example.com", "text": "Hello" }))).await;
         let aid2 = v["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
-        let tx = crate::gateway_runner::transport(&st);
-        let r = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid2, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap();
-        assert_eq!(r["send"]["state"], "error", "tests never run osascript: {r}");
-        assert!(crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid2, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.is_err());
+        let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
+        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        assert_eq!(r["result"]["send"]["state"], "error", "tests never run osascript: {r}");
+        let (s, _) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        assert_ne!(s, StatusCode::OK);
         let consumed: i64 = st.db.connect().unwrap().query_row("SELECT consumed FROM gateway_approvals WHERE id = ?1", params![aid2], |r| r.get(0)).unwrap();
         assert_eq!(consumed, 1);
+    }
+
+    #[tokio::test]
+    async fn an_expired_hold_does_not_send() {
+        let st = state().await;
+        let who = Caller { thread_id: OWNER_THREAD.into(), bot_id: String::new(), generation: 1, session_id: String::new() };
+        let held = |to: &str| hold(&st.db, "user-a", &who, to, "On my way").unwrap()["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
+        let expires_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT expires_at FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        let past = crate::phone_messages::ts(chrono::Utc::now() - chrono::Duration::minutes(1));
+
+        // A hold carries a 30-minute deadline in phone_messages' format.
+        let aid = held("+15550102030");
+        let exp = expires_of(&aid);
+        let left = chrono::DateTime::parse_from_rfc3339(&exp).unwrap().with_timezone(&chrono::Utc) - chrono::Utc::now();
+        assert!(left > chrono::Duration::minutes(29) && left <= chrono::Duration::minutes(30), "{exp}");
+        assert_eq!(exp, crate::phone_messages::ts(chrono::DateTime::parse_from_rfc3339(&exp).unwrap().with_timezone(&chrono::Utc)));
+
+        // Past it: gone from Needs you, the inbox answers 409 expired, nothing sends.
+        st.db.connect().unwrap().execute("UPDATE gateway_approvals SET expires_at = ?1 WHERE id = ?2", params![past, aid]).unwrap();
+        let items = crate::inbox_needs::collect(&st.db.connect().unwrap(), "user-a", 60).unwrap();
+        assert!(!items.iter().any(|i| i["id"] == json!(format!("approval:{aid}"))));
+        let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
+        let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("expired")), "{v}");
+        assert_eq!(state_of(&aid), "expired");
+        let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({}))).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("expired")), "a second tap: {v}");
+
+        // Approved some other way after its deadline: the sender never runs.
+        let aid2 = held("+15550102031");
+        st.db.connect().unwrap().execute("UPDATE gateway_approvals SET state = 'approved', expires_at = ?1 WHERE id = ?2", params![past, aid2]).unwrap();
+        let sent = AtomicUsize::new(0);
+        let fake = |_: &str, _: &str| {
+            sent.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        assert_eq!(send_approved(&st.db, "user-a", &aid2, &fake).unwrap().unwrap()["state"], "expired");
+        assert_eq!(send_approved(&st.db, "user-a", &aid, &fake).unwrap().unwrap()["state"], "expired");
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
+        assert_eq!(state_of(&aid2), "expired");
+        let sends: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE kind = 'send'", [], |r| r.get(0)).unwrap();
+        assert_eq!(sends, 0);
+    }
+
+    /// C3b: a Mac hold is never approved from a notification (or any path but the inbox's full
+    /// review): 409 review_required, the row stays pending and nothing sends. Deny works there.
+    #[tokio::test]
+    async fn a_mac_hold_approve_from_a_notification_is_review_required() {
+        let st = state().await;
+        let who = Caller { thread_id: OWNER_THREAD.into(), bot_id: String::new(), generation: 1, session_id: String::new() };
+        let aid = hold(&st.db, "user-a", &who, "+15550102030", "On my way").unwrap()["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
+        let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        let items = crate::inbox_needs::collect(&st.db.connect().unwrap(), "user-a", 60).unwrap();
+        let it = items.iter().find(|i| i["id"] == json!(format!("approval:{aid}"))).expect("hold in the inbox");
+        assert_eq!(it["approveInline"], json!(false), "a text never offers inline approve");
+
+        let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
+        for surface in ["notification", "widget", "live_activity", "siri", "shortcut"] {
+            let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "surface": surface, "contentHash": it["contentHash"] }))).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{surface}: {v}");
+        }
+        let tx = crate::gateway_runner::transport(&st);
+        let e = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (409, "REVIEW_REQUIRED"));
+        assert_eq!(state_of(&aid), "pending");
+        let sends: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM messages_mac_audit WHERE kind = 'send'", [], |r| r.get(0)).unwrap();
+        assert_eq!(sends, 0);
+
+        let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "decision": "deny", "surface": "notification" }))).await;
+        assert_eq!(s, StatusCode::OK, "deny works from a notification: {v}");
+        assert_eq!(state_of(&aid), "denied");
     }
 
     #[tokio::test]
