@@ -2377,7 +2377,7 @@ paths:
                 taskId: { type: string, description: Must be the task in the path. }
                 status: { type: string, enum: [done, blocked, needs_approval, handoff] }
                 result: { type: string, maxLength: 4000 }
-                nextBot: { type: [string, "null"], description: Required for handoff, null otherwise. }
+                nextBot: { type: [string, "null"], description: "Required for handoff, null otherwise." }
       responses:
         "200": { $ref: "#/components/responses/BoardCard" }
         "400": { $ref: "#/components/responses/Error" }
@@ -2944,7 +2944,7 @@ components:
         phase: { type: string, enum: [started, step, finished] }
         run_id: { type: string, description: "The child run (`<parent>:s1` for run_parallel, `<parent>:r1` for best-of-N, `<parent>:t<hex>` for run_subtask / run_skill)." }
         parent_run_id: { type: string }
-        goal: { type: string, description: The subtask's goal, masked (secrets and key=value credentials redacted). Plain text. }
+        goal: { type: string, description: "The subtask's goal, masked (secrets and key=value credentials redacted). Plain text." }
         message: { type: string, description: "step: plain server words for the kind of step (\"Reading the screen\"). finished: the child's one-line summary (\"Done in 2 actions.\"), masked. Absent on started." }
     ComputerHistoryStep:
       type: object
