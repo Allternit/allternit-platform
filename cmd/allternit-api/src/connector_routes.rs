@@ -609,6 +609,8 @@ async fn handle_allternit_mail_mcp(
                 tools.extend(own.iter().cloned());
             }
             tools.extend(crate::phone_outbound::mcp_tools(&state.db, user_id));
+            // Native Bridge: flag on and a paired phone reporting `messages`.
+            tools.extend(crate::phone_messages::mcp_tools(user_id).await);
             if !user_id.starts_with("platform:") {
                 tools.extend(crate::people::mcp_tools());
             }
@@ -625,10 +627,11 @@ async fn handle_allternit_mail_mcp(
                 .and_then(|n| n.as_str())
                 .unwrap_or("");
             let phone = crate::phone_outbound::is_tool(name);
+            let phone_msgs = crate::phone_messages::is_tool(name);
             let people = crate::people::is_tool(name);
             let platform = crate::platform_tools::is_tool(name);
             let messages = crate::messages_mac::is_tool(name);
-            if !phone && !people && !platform && !messages && !name.starts_with("allternit_mail.") {
+            if !phone && !phone_msgs && !people && !platform && !messages && !name.starts_with("allternit_mail.") {
                 return None;
             }
             let args = body
@@ -640,6 +643,12 @@ async fn handle_allternit_mail_mcp(
                 // The calling session (set by gizzi) names the acting bot and goes on held calls' approvals.
                 let meta = body.get("params").and_then(|p| p.get("_meta"));
                 return Some(rpc_tool(crate::phone_outbound::call_mcp_tool(state, user_id, name, args, meta).await));
+            }
+            if phone_msgs {
+                // Who asks comes from the session (set by gizzi), never `arguments`.
+                let meta = body.get("params").and_then(|p| p.get("_meta"));
+                let env = crate::phone_messages::call_mcp_tool(state, user_id, name, args, meta, None).await;
+                return Some(rpc_tool(Ok::<Value, (StatusCode, Json<Value>)>(env)));
             }
             if people && user_id.starts_with("platform:") {
                 // A Platform API project runtime holds many accounts' people; these
@@ -4648,6 +4657,55 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 0, "disconnect must delete the index row");
+    }
+
+    /// `tools/list` through the real handler: the 13 phone Messages tools show
+    /// with the flag on and a phone whose `state` frame reports `messages`
+    /// (only the phone edge is held by the test), and none otherwise.
+    #[tokio::test]
+    async fn phone_messages_tools_list_needs_the_flag_and_a_messages_phone() {
+        let temp = tempfile::tempdir().unwrap().keep();
+        let state = test_app_state(&temp).await;
+        let list = |user: &'static str| {
+            let state = state.clone();
+            async move {
+                let resp = handle_allternit_mail_mcp(
+                    &state,
+                    user,
+                    &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+                )
+                .await
+                .expect("tools/list intercepted");
+                resp["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|t| t["name"].as_str().map(str::to_string))
+                    .filter(|n| n.starts_with("phone_messages_"))
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let phone = uuid::Uuid::new_v4().to_string();
+        let on = crate::phone_app::test_hold_control("nb-flag-on", &phone, true).await;
+        let off_phone = uuid::Uuid::new_v4().to_string();
+        let off = crate::phone_app::test_hold_control("nb-flag-off", &off_phone, true).await;
+        let no_cap_phone = uuid::Uuid::new_v4().to_string();
+        let no_cap = crate::phone_app::test_hold_control("nb-no-cap", &no_cap_phone, false).await;
+        std::env::set_var("ALLTERNIT_NATIVE_BRIDGE_USER_IDS", "nb-flag-on,nb-no-cap,nb-no-phone");
+
+        let listed = list("nb-flag-on").await;
+        assert_eq!(listed.len(), 13, "flag on + messages phone: {listed:?}");
+        for short in crate::phone_messages::TOOLS {
+            assert!(listed.contains(&crate::phone_messages::wire_name(short)), "{short}");
+        }
+        assert!(list("nb-flag-off").await.is_empty(), "flag off lists none");
+        assert!(list("nb-no-cap").await.is_empty(), "phone without the messages capability lists none");
+        assert!(list("nb-no-phone").await.is_empty(), "no paired phone lists none");
+
+        on.release().await;
+        off.release().await;
+        no_cap.release().await;
     }
 
     #[tokio::test]
