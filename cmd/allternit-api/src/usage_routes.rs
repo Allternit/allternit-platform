@@ -77,7 +77,7 @@ struct UsageSummaryQuery {
     organization_id: String,
     period_start: String,
     period_end: String,
-    /// O15: `surface`, `tier`, `model`, `lane`, `bot`, `day` (comma-separated).
+    /// O15: `surface`, `tier`, `model`, `lane`, `bot`, `day`, `hour`, `weekday` (comma-separated).
     /// When set, the response adds a `ledger` object from `llm_usage_events`.
     group_by: Option<String>,
     /// Viewer's UTC offset in minutes (e.g. -300 for Chicago in summer), so
