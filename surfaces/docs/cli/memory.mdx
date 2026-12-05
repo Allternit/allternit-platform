@@ -12,9 +12,12 @@ committed and synced at the end of the turn.
 | Command | What it does |
 | --- | --- |
 | `gizzi memory` / `gizzi memory status` | Drive location, sync state, pending changes, last error. |
-| `gizzi memory list [--source twin\|facts] [--json]` | Your memories: twin items and learned facts. See the [Memory page](/guides/memory). |
-| `gizzi memory edit <id> "<text>"` | Change one memory. Editing a learned fact replaces it, so it gets a new id. |
-| `gizzi memory forget <id>` | Delete one memory. |
+| `gizzi memory summary [--regenerate]` | The memory summary (Overview and topics, kept as `SUMMARY.md`). It says when memories changed since it was written. `--regenerate` rewrites it and spends model tokens. |
+| `gizzi memory ask "<text>"` | Change memories in plain words, for example `"I moved to Austin"`. Prints `Changed N` and each add, edit or forget. |
+| `gizzi memory undo` | Revert the last `ask`. Works for 15 minutes. |
+| `gizzi memory list [--source drive\|twin\|facts\|bot] [--json]` | Your memories with a ref (`store:id`, for example `drive:a1b2`). See the [Memory page](/guides/memory). |
+| `gizzi memory edit <ref> "<text>"` | Change one memory. Editing a learned fact replaces it, so it gets a new ref. |
+| `gizzi memory forget <ref>` | Delete one memory. A bare id from older versions still works. |
 | `gizzi memory sync` | Sync now. `--dismiss` clears the notice about edits that were refused. |
 | `gizzi memory log [-n N]` | Recent changes. |
 | `gizzi memory view <path>` | Print a file, e.g. `facts.md`. |
@@ -24,7 +27,7 @@ committed and synced at the end of the turn.
 | `gizzi memory dreams` | Recent nightly Dreams and their reports. |
 | `gizzi memory undo-dream <id>` | Undo one Dream. |
 | `gizzi memory questions --drive <ref>` | A shared drive's questions board. |
-| `gizzi memory ask <text> --drive <ref>` | Ask the team a question. |
+| `gizzi memory ask <text> --drive <ref>` | Ask the team a question. Without `--drive`, `ask` changes your memories (see above). |
 | `gizzi memory answer <id> [text] --drive <ref> [--resolve]` | Answer a question, or mark it resolved. |
 
 Add `--drive <ref>` (for example `team:ws_42`) to work with a shared drive, and `--json`
@@ -36,10 +39,17 @@ Gizzi adds a dated **From past chats** block to every turn, drawn from your stor
 and `neighbors_of`. See [Memory tools](/tools/memory#past-chats-in-recall). To review what agents
 want to learn, see [gizzi knowledge](/cli/knowledge).
 
-In the terminal UI: `/memory` (overview), `/memory view <path>`, `/memory log`, `/memory sync`,
+In the terminal UI: `/memory summary [--regenerate]`, `/memory ask "<text>"`, `/memory undo`, `/memory list`, `/memory edit <ref> "<text>"` and `/memory forget <ref>` run the same commands as the shell and print the result. Also `/memory` (overview), `/memory view <path>`, `/memory log`, `/memory sync`,
 `/memory search <words>`, `/memory add <note>`, and `/memory sleep` (opens the Sleep view;
 `/memory sleep on` or `off` switches it). The old `/memory-search` and `/remember` still work as
 hidden aliases for one release. See [Slash commands](/cli/slash-commands).
+
+### When a command cannot run
+
+Each failure is one line: "Not signed in to Allternit. Run `gizzi login` first." when you are signed out;
+"Memory summary needs a running computer or Allternit Cloud brain." when no engine is reachable;
+"This runtime has no memory summary yet. Update Allternit." on an older runtime; and
+"No memory with ref ..." when a ref does not exist (run `list` for refs).
 
 ## Where it lives
 
