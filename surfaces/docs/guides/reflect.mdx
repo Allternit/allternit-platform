@@ -1,0 +1,34 @@
+---
+title: 'Reflect'
+description: 'A short written look back at your time with Gizzi, with the topics you spent it on.'
+---
+
+## What Reflect is
+
+Reflect is a page in Settings, Memory, Reflect. It shows numbers about how you used Gizzi (most active day, busiest hour, conversations, days active, estimated time spent) and, when you ask for it, a written reflection:
+
+- a title and two to four short paragraphs about what you worked on,
+- the topics you spent your time on, as percentages that add up to 100,
+- three questions you can use to reflect.
+
+Reflect only describes what is in your own chats and memory. It does not add anything else.
+
+## What it reads
+
+When you press Generate, Gizzi reads the titles and first messages of your chats in the period (30, 90 or 365 days, up to 60 chats) and the lines in your memory. It sends them to your own model, the same one Gizzi uses for your chats. Nothing is written until you press Generate, and nothing runs on a timer. Each Generate uses model tokens on your account, like one short chat reply.
+
+If you have no chats in the period, you get an empty reflection and no model call is made.
+
+## Where it is stored
+
+Each reflection is saved as a file in your Memory Drive under `reflections/`, named by period and date, for example `reflections/30d-2026-12-05.md`. You can read it like any other memory file. Reflect shows the newest one for the period you pick.
+
+## Delete your reflections
+
+Press Delete reflections in Settings, Memory, Reflect. This removes every file under `reflections/` in your Memory Drive. Your memories and chats are not touched.
+
+## No engine
+
+Reflect needs Gizzi running on one of your computers, with a model connected. Without one, Generate shows "Connect Gizzi on a computer to write your reflection", and the numbers still show.
+
+See also [Memory Drive](/guides/memory-drive) and the [Reflect API](/api/reflect).
