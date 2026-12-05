@@ -14,6 +14,9 @@
 		A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000003 /* ComputerAgentsStore.swift */; };
 		A1A100000000000000000012 /* ComputerAgentsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000002 /* ComputerAgentsClient.swift */; };
 		A1A100000000000000000011 /* ComputerAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A100000000000000000001 /* ComputerAgent.swift */; };
+		499A9D54BB0B4DEB19F32B32 /* NBProbeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63E5A6C5193BFCEC10381DE /* NBProbeIntents.swift */; };
+		1F8900EB96B2D7D059C07E66 /* NBProbeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15ED85A76880795CA28614B2 /* NBProbeStore.swift */; };
+		20057E1966E285EB9145FF23 /* NBProbeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3BB4A566BF3941774FDB9B4 /* NBProbeView.swift */; };
 		A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0100000000000000F1 /* UsageHybridViews.swift */; };
 		38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */; };
 		CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */; };
@@ -1233,6 +1236,9 @@
 		A1A100000000000000000003 /* ComputerAgentsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsStore.swift; sourceTree = "<group>"; };
 		A1A100000000000000000002 /* ComputerAgentsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgentsClient.swift; sourceTree = "<group>"; };
 		A1A100000000000000000001 /* ComputerAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerAgent.swift; sourceTree = "<group>"; };
+		D63E5A6C5193BFCEC10381DE /* NBProbeIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NBProbeIntents.swift; sourceTree = "<group>"; };
+		15ED85A76880795CA28614B2 /* NBProbeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NBProbeStore.swift; sourceTree = "<group>"; };
+		A3BB4A566BF3941774FDB9B4 /* NBProbeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NBProbeView.swift; sourceTree = "<group>"; };
 		A1C0DE0100000000000000F1 /* UsageHybridViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHybridViews.swift; sourceTree = "<group>"; };
 		8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceTests.swift; sourceTree = "<group>"; };
 		AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceView.swift; sourceTree = "<group>"; };
@@ -2341,6 +2347,21 @@
 				A1A100000000000000000003 /* ComputerAgentsStore.swift */,
 			);
 			path = Stores;
+		DEDDA476503B1FBB78E3FC8C /* Native */ = {
+				F22354C9533CEAD7607216DB /* Messages */,
+			path = Native;
+			sourceTree = "<group>";
+		};
+		F22354C9533CEAD7607216DB /* Messages */ = {
+				05E648F0F10B3D2B8B0AE210 /* Spike */,
+			path = Messages;
+			sourceTree = "<group>";
+		};
+		05E648F0F10B3D2B8B0AE210 /* Spike */ = {
+				D63E5A6C5193BFCEC10381DE /* NBProbeIntents.swift */,
+				15ED85A76880795CA28614B2 /* NBProbeStore.swift */,
+				A3BB4A566BF3941774FDB9B4 /* NBProbeView.swift */,
+			path = Spike;
 			sourceTree = "<group>";
 		};
 		043FE374BFF2397B563A1CFB /* AgentActivity */ = {
@@ -3458,6 +3479,7 @@
 				D51E92B4A2299F2BCEE38BC2 /* Files */,
 				1E73CD13D8CCBDBE6663A2F2 /* LiveActivity */,
 				1E8CB0B35BED2173B9A534FD /* Mesh */,
+				DEDDA476503B1FBB78E3FC8C /* Native */,
 				3FECEACFCACB589FB938BAF2 /* OnDevice */,
 				1E976262A56FC2264DA8B236 /* PetOffers */,
 				6DBADB870A0AC9D0C9759D8C /* Remote */,
@@ -5644,6 +5666,9 @@
 				F57D14EE6938C6EF8B7BB0C6 /* ReplyItem.swift in Sources */,
 				167CEF0EC48E7335A2A66B60 /* ReplyVoiceSection.swift in Sources */,
 				A9724BBD82339F2ACF6C857D /* ReturnShortcutResultIntent.swift in Sources */,
+				499A9D54BB0B4DEB19F32B32 /* NBProbeIntents.swift in Sources */,
+				1F8900EB96B2D7D059C07E66 /* NBProbeStore.swift in Sources */,
+				20057E1966E285EB9145FF23 /* NBProbeView.swift in Sources */,
 				8F8229EF57CFF0EC50EC4B60 /* ReviewPromptStore.swift in Sources */,
 				AC71A11000000000000000B1 /* ActivityClient.swift in Sources */,
 				E8221F8322A1DBD1F52A0DEC /* Routine.swift in Sources */,
