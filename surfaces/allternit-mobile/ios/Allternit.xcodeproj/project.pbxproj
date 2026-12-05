@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BEA44E0C32DB285C24FB0AD2 /* SendExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A3D0FE3239D5426C63507E /* SendExecutor.swift */; };
+		68C54A518D2891CE7A73C341 /* TextSendReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8F6C62BB8311CA677F2784 /* TextSendReviewView.swift */; };
+		4B42B2D1CD0133C42B0A7682 /* MessagesSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527F3F1736BE54C780EFAAE2 /* MessagesSettingsModel.swift */; };
+		1B3D9F53D9DA08A61A37DD4E /* MessagesOnIPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7698E9D2E192B26AD4708CA1 /* MessagesOnIPhoneView.swift */; };
+		FD70594CB4FBD80DA0ECC677 /* MessagesAgentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEF22B7392062E8923DE4115 /* MessagesAgentView.swift */; };
+		8E3455E84B571F3271778DBB /* MessagesAccessRequestSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A83F8194DCA473AEFB6776C /* MessagesAccessRequestSheet.swift */; };
+		19C1A6993EAD9BAA1F268223 /* MessagesShortcutSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BB56D7082C97F76886FEE6 /* MessagesShortcutSetupView.swift */; };
+		CE0282174B8C704CE68FA68B /* NativeBridgeSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B62EEDC59853480603E6A1 /* NativeBridgeSendTests.swift */; };
 		E8C11FADA2EA21848C062E40 /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E36F714838E7596086486532 /* NativeCapabilityProvider.swift */; };
 		DBB7F46DF6CAE60FBF5B4DF7 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */; };
 		06EF3794C1CDFD888D6B55C0 /* MessageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58473368A1BBBD9231659688 /* MessageModels.swift */; };
@@ -1218,6 +1226,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B7A3D0FE3239D5426C63507E /* SendExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendExecutor.swift; sourceTree = "<group>"; };
+		DF8F6C62BB8311CA677F2784 /* TextSendReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSendReviewView.swift; sourceTree = "<group>"; };
+		527F3F1736BE54C780EFAAE2 /* MessagesSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesSettingsModel.swift; sourceTree = "<group>"; };
+		7698E9D2E192B26AD4708CA1 /* MessagesOnIPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesOnIPhoneView.swift; sourceTree = "<group>"; };
+		CEF22B7392062E8923DE4115 /* MessagesAgentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesAgentView.swift; sourceTree = "<group>"; };
+		2A83F8194DCA473AEFB6776C /* MessagesAccessRequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesAccessRequestSheet.swift; sourceTree = "<group>"; };
+		44BB56D7082C97F76886FEE6 /* MessagesShortcutSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesShortcutSetupView.swift; sourceTree = "<group>"; };
+		16B62EEDC59853480603E6A1 /* NativeBridgeSendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeSendTests.swift; sourceTree = "<group>"; };
 		E36F714838E7596086486532 /* NativeCapabilityProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityProvider.swift; sourceTree = "<group>"; };
 		687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityRegistry.swift; sourceTree = "<group>"; };
 		58473368A1BBBD9231659688 /* MessageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageModels.swift; sourceTree = "<group>"; };
@@ -2319,6 +2335,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		382A77217695F8E5C4E672D8 /* NativeBridge */ = {
+			isa = PBXGroup;
+			children = (
+				527F3F1736BE54C780EFAAE2 /* MessagesSettingsModel.swift */,
+				7698E9D2E192B26AD4708CA1 /* MessagesOnIPhoneView.swift */,
+				CEF22B7392062E8923DE4115 /* MessagesAgentView.swift */,
+				2A83F8194DCA473AEFB6776C /* MessagesAccessRequestSheet.swift */,
+				44BB56D7082C97F76886FEE6 /* MessagesShortcutSetupView.swift */,
+			);
+			path = NativeBridge;
+			sourceTree = "<group>";
+		};
 		DEDDA476503B1FBB78E3FC8C /* Native */ = {
 			isa = PBXGroup;
 			children = (
@@ -2337,6 +2365,7 @@
 				61F21FB601E53501F8E9F852 /* MessageIndex.swift */,
 				58CC697C422445463D320DF6 /* MessageStore.swift */,
 				976DB09C9B1C99A0E8B5A8F4 /* MessageImporter.swift */,
+				B7A3D0FE3239D5426C63507E /* SendExecutor.swift */,
 				F9276E3ADA4DD282D448D56C /* MessagesProvider.swift */,
 			);
 			path = Messages;
@@ -2511,6 +2540,7 @@
 				AD1B765D5577B43C497C52E8 /* DecisionsDeckView.swift */,
 				F0A7117FE7BB64375E70C3D1 /* PermissionAskView.swift */,
 				DFA461B44C73898C82AC10FE /* PhoneHoldReviewView.swift */,
+				DF8F6C62BB8311CA677F2784 /* TextSendReviewView.swift */,
 				90B52786D2D31908896DE4F1 /* PlanSheetView.swift */,
 				4F4E6B5D0968F3BE9B8526CB /* QuestionCardView.swift */,
 			);
@@ -3205,6 +3235,7 @@
 				2A728483272F57126FA33727 /* GenerationExperienceTests.swift */,
 				8EC97BEAC1CDE9F1E7225FFE /* KeyboardModeTests.swift */,
 				3CB70F0549E949DDBB94BA43 /* MessageStoreTests.swift */,
+				16B62EEDC59853480603E6A1 /* NativeBridgeSendTests.swift */,
 				171D5808AEEEBB1DA45D9EC0 /* LinkBoardDecodingTests.swift */,
 				5BCA3210FB179716ADA1A8F7 /* McpCodeModeLifecycleTests.swift */,
 				4D3988B903632B3ADBE8074A /* LiveActivityManagerTests.swift */,
@@ -4198,6 +4229,7 @@
 				F52CAB2593C6B49B1C781745 /* ConnectedAppsView.swift */,
 				11ED019204529A31DB6E23FF /* DeleteAccountView.swift */,
 				F981CA21BD22F38003C8B8E0 /* DeviceAccessSettingsView.swift */,
+				382A77217695F8E5C4E672D8 /* NativeBridge */,
 				94097F5735D2AD25C0218820 /* DevicePairingView.swift */,
 				BDF51415431B0961379CB98A /* EnterpriseBYOCPanelView.swift */,
 				6873E8A44AEBA097FF065BFB /* FilesDashboardView.swift */,
@@ -4954,6 +4986,7 @@
 				0C2C07BEE2008DE95F8B96F0 /* GenerationExperienceTests.swift in Sources */,
 				48A676ACD7FE23AE89509C3A /* KeyboardModeTests.swift in Sources */,
 				E5A277D8DEB107C61FD997A1 /* MessageStoreTests.swift in Sources */,
+				CE0282174B8C704CE68FA68B /* NativeBridgeSendTests.swift in Sources */,
 				F145B9FC8506FF516F81359D /* LinkBoardDecodingTests.swift in Sources */,
 				84A9B25EBA6EE4EA1B14E785 /* McpCodeModeLifecycleTests.swift in Sources */,
 				D3F8D1E73F813E13DAAFF1D2 /* LiveActivityManagerTests.swift in Sources */,
@@ -5328,6 +5361,13 @@
 				3E207B358F0171C06260B8E3 /* MessageStore.swift in Sources */,
 				6821FA12A5C9DF6DC2AA95BC /* MessageImporter.swift in Sources */,
 				60ED51539ED988D22C4712ED /* MessagesProvider.swift in Sources */,
+				BEA44E0C32DB285C24FB0AD2 /* SendExecutor.swift in Sources */,
+				68C54A518D2891CE7A73C341 /* TextSendReviewView.swift in Sources */,
+				4B42B2D1CD0133C42B0A7682 /* MessagesSettingsModel.swift in Sources */,
+				1B3D9F53D9DA08A61A37DD4E /* MessagesOnIPhoneView.swift in Sources */,
+				FD70594CB4FBD80DA0ECC677 /* MessagesAgentView.swift in Sources */,
+				8E3455E84B571F3271778DBB /* MessagesAccessRequestSheet.swift in Sources */,
+				19C1A6993EAD9BAA1F268223 /* MessagesShortcutSetupView.swift in Sources */,
 				66E388E1A9838B095B27A430 /* DeviceAccessSettingsView.swift in Sources */,
 				A5E478A5820FDBDA922AF091 /* DeviceAccessStore.swift in Sources */,
 				558B0BF10D531EBF53070B1C /* DevicePairingView.swift in Sources */,

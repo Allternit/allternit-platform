@@ -129,6 +129,9 @@ final class MessageStoreTests: XCTestCase {
         let shared = try XCTUnwrap(chats.first { $0.messageCount == 1 && (try? store.messages(conversationId: $0.id, before: nil, limit: 1).first?.body) == "shared chat text" })
         let unshared = try XCTUnwrap(chats.first { $0.id != shared.id })
         try store.setShared([shared.id], true)
+        // The owner allowed this bot on the iPhone (no grant = no access).
+        try store.saveGrant(MessageGrant(principal: "bot:helper", canRead: true, canSend: false, canAttachments: false,
+                                         conversationIds: nil, updatedAt: Date(), revoked: false))
         let provider = MessagesProvider(store: store)
         provider.syncRequester = { false }
         return (provider, shared.id, unshared.id)
@@ -187,6 +190,66 @@ final class MessageStoreTests: XCTestCase {
         XCTAssertNil(NativeCaller(principal: "platform:x"))
     }
 
+    /// #3738 let the owner's own agents read every shared chat with no grant
+    /// row. Now no grant means no access for every principal kind.
+    func testNoGrantMeansNoAccessForEveryPrincipal() async throws {
+        let (provider, shared, _) = try sharedSetup()
+        for principal in ["bot:other", "workflow:daily", "local:gizzi", "mcp:claude-desktop", "runtime:openclaw"] {
+            let caller = try XCTUnwrap(NativeCaller(principal: principal))
+            for (method, params) in [("device.messages.read", ["conversation_id": shared] as [String: Any]),
+                                     ("device.messages.search", ["query": "chat"]),
+                                     ("device.messages.conversations.list", [:])] {
+                let c = await code { try await provider.invoke(method: method, params: params, caller: caller) }
+                XCTAssertEqual(c, "permission_denied", "\(principal) \(method)")
+            }
+            let grants = try await provider.invoke(method: "device.messages.permissions.get", params: [:], caller: caller) as? [String: Any]
+            XCTAssertEqual((grants?["grants"] as? [Any])?.count, 0, principal)
+        }
+    }
+
+    /// One open request per app; an app the owner already answered cannot ask again.
+    func testAccessRequestRepeatsFromTheSameAppAreIgnored() async throws {
+        let (provider, _, _) = try sharedSetup()
+        let app = try XCTUnwrap(NativeCaller(principal: "mcp:claude-desktop"))
+        let first = try await provider.invoke(method: "device.messages.access.request",
+                                              params: ["scopes": ["messages:read"], "reason": "first"], caller: app) as? [String: Any]
+        XCTAssertEqual(first?["requested"] as? Bool, true)
+        let firstAt = try XCTUnwrap(store.accessRequests().first?.requestedAt)
+        _ = try await provider.invoke(method: "device.messages.access.request",
+                                      params: ["scopes": ["messages:read", "messages:send"], "reason": "again"], caller: app)
+        let requests = try store.accessRequests()
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.reason, "first")
+        XCTAssertEqual(requests.first?.scopes, ["messages:read"])
+        XCTAssertEqual(requests.first?.requestedAt, firstAt)
+
+        // Don't Allow on the iPhone leaves a revoked row; later asks are ignored.
+        try store.removeAccessRequest(principal: app.principal)
+        try store.saveGrant(MessageGrant(principal: app.principal, canRead: false, canSend: false, canAttachments: false,
+                                         conversationIds: [], updatedAt: Date(), revoked: true))
+        let after = try await provider.invoke(method: "device.messages.access.request",
+                                              params: ["scopes": ["messages:read"]], caller: app) as? [String: Any]
+        XCTAssertEqual(after?["requested"] as? Bool, false)
+        XCTAssertTrue(try store.accessRequests().isEmpty)
+    }
+
+    func testRecipientHandleIsKeptSealedForOneToOneChatsOnly() throws {
+        _ = try MessageImporter(store: store).importPayload(payload([
+            row(1, chat: "+16125550100", id: "a"),
+            ["conversation": "chat8812345", "conversation_title": "Family", "is_group": true, "service": "iMessage",
+             "date": MessageTime.iso(Date(timeIntervalSince1970: 1_796_000_000)), "from_me": false,
+             "sender": "+16125550111", "body": "group text", "id": "g"],
+        ]))
+        let chats = try store.conversations(sharedOnly: false)
+        let direct = try XCTUnwrap(chats.first { !$0.isGroup })
+        let group = try XCTUnwrap(chats.first { $0.isGroup })
+        XCTAssertNotNil(try store.recipientHandle(conversationId: direct.id))
+        XCTAssertNil(try store.recipientHandle(conversationId: group.id))
+        store.close()
+        let raw = try Data(contentsOf: store.fileURL)
+        XCTAssertNil(raw.range(of: Data("5550100".utf8)), "the handle is sealed on disk")
+    }
+
     @MainActor private final class SwitchBox { var on = false }
 
     /// Stands in for the send lane (not built yet): records what reached it.
@@ -226,7 +289,7 @@ final class MessageStoreTests: XCTestCase {
 
         let lane = RecordingSend()
         provider.sendHandler = lane
-        // Reading is the default for the owner's bots; sending never is.
+        // The owner allowed this bot to read; sending is a separate switch.
         let noSend = await code { try await provider.invoke(method: "device.messages.send.execute", params: params, caller: bot) }
         XCTAssertEqual(noSend, "permission_denied")
         try store.saveGrant(MessageGrant(principal: "bot:helper", canRead: true, canSend: true, canAttachments: false,
