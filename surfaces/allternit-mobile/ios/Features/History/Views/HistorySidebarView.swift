@@ -193,11 +193,11 @@ struct RailPullSearchButton: View {
 /// The phone drawer (allternit-ai src/fabric-session/phone/PhoneDrawer.tsx):
 /// the active mode's rail, laid out like Claude iOS. Top line: the mode orb
 /// (tap opens the four-mode pill over the line; Shelves is the composer
-/// orb's hold only), the mode's wordmark, Inbox and a round search button. Then
+/// orb's hold only), the mode's wordmark and the mode orb. Then
 /// sessions only (page rows live in the mode wordmark's pages menu), Pinned, and Recents with See all + a filter — swipe a recent left to
 /// delete it, long-press to drag it into your own order. Pull the list down
 /// for search. The list scrolls under a solid footer: the account avatar in its usage ring (opens
-/// Settings), Phones, and the New pill (a tap opens the New menu).
+/// Settings), Search, and the New pill (a tap opens the New menu).
 ///
 /// Bots mode shows the Bots rail (lane L4 owns its contents).
 struct HistorySidebarView: View {
@@ -261,7 +261,6 @@ struct HistorySidebarView: View {
     @State private var isNewProjectPresented = false
     @State private var isMiniAppsPresented = false
     @State private var isComputersPresented = false
-    @State private var isInboxPresented = false
     @State private var isPhonesPresented = false
     @State private var isMeetingsPresented = false
     /// The ACI list's "Views ⋯": the ACI home edit sheet (one store).
@@ -282,7 +281,6 @@ struct HistorySidebarView: View {
     struct RailPickerTarget: Identifiable {
         let id: String
     }
-    @ObservedObject private var inbox = InboxStore.shared
     @ObservedObject private var botStore = BotModeStore.shared
     @ObservedObject private var botStatus = BotStatusStore.shared
     @State private var botsGlyphPlay = 0
@@ -369,9 +367,6 @@ struct HistorySidebarView: View {
         .sheet(isPresented: $isComputersPresented) {
             ConnectComputerSheet()
         }
-        .sheet(isPresented: $isInboxPresented) {
-            InboxSheet()
-        }
         .sheet(isPresented: $isPhonesPresented) {
             PhonesSheet { botId in openBotPhone(botId) }
         }
@@ -410,11 +405,9 @@ struct HistorySidebarView: View {
             }
         }
         .task {
-            // Inbox count, Teammates and the Bots badge read these.
+            // Teammates and the Bots badge read these.
             AgentHubStore.shared.fetchAgentsIfNeeded()
-            async let inboxLoad: Void = inbox.refresh()
-            async let threadsLoad: Void = botStore.refreshThreads()
-            _ = await (inboxLoad, threadsLoad)
+            await botStore.refreshThreads()
             // The Phones badge: unread across the bots' phones.
             await phones.refresh()
         }
@@ -523,8 +516,7 @@ struct HistorySidebarView: View {
 
     // MARK: - Header
 
-    /// Wordmark · Inbox · the mode orb (Shell IA 12-04). Inbox stays here until
-    /// Eoj picks its new home (O2). The solid 41 pt orb sits at the trailing
+    /// Wordmark · the mode orb (Shell IA 12-04). Inbox is not in the drawer. The solid 41 pt orb sits at the trailing
     /// edge and opens LEFT over the wordmark, so the pill never clips right.
     private var header: some View {
         ZStack(alignment: .leading) {
@@ -532,15 +524,6 @@ struct HistorySidebarView: View {
                 ShellWordmark(mode: modeStore.shellMode)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .clipped()
-                roundButton(
-                    systemName: "tray",
-                    label: inboxCount == 0 ? "Needs you" : "Needs you, \(inboxCount) waiting",
-                    id: "drawerInbox",
-                    badge: inboxCount
-                ) {
-                    isInboxPresented = true
-                }
-                .readyBadgePulse(inbox.badgePulse)
                 // Reserves the orb's slot; the orb itself is the overlay below.
                 Color.clear.frame(width: ModeHubSpec.orbSize, height: ModeHubSpec.orbSize)
             }
@@ -555,8 +538,6 @@ struct HistorySidebarView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
     }
-
-    private var inboxCount: Int { inbox.items.count }
 
     /// The search button. While the list is pulled down it grows; past the
     /// threshold it is the blue "Search" pill, and releasing opens search.
@@ -1084,14 +1065,6 @@ struct HistorySidebarView: View {
                 accountAvatar
                 // The pull-to-search button, now the footer's Search icon.
                 pullSearchButton
-                roundButton(
-                    systemName: "iphone",
-                    label: phones.totalUnread == 0 ? "Phones" : "Phones, \(phones.totalUnread) unread",
-                    id: "drawerPhones",
-                    badge: phones.totalUnread
-                ) {
-                    isPhonesPresented = true
-                }
                 Spacer(minLength: 0)
                 newPill
             }
@@ -1099,15 +1072,6 @@ struct HistorySidebarView: View {
             .padding(.bottom, 14)
         }
         .padding(.top, 28)
-        // Solid under the controls, a soft fade above (no divider line).
-        .background(alignment: .top) {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [Color("BgPrimary").opacity(0), Color("BgPrimary")], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 28)
-                Color("BgPrimary")
-            }
-            .allowsHitTesting(false)
-        }
     }
 
     /// The one bottom row of the Home and Code rails: More opens ACI, which
@@ -1128,8 +1092,13 @@ struct HistorySidebarView: View {
                         Image(systemName: "square.grid.2x2")
                             .font(.system(size: 15, weight: .medium))
                             .frame(width: 24)
-                        Text("More")
-                            .font(.system(size: 16))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("ACI")
+                                .font(.system(size: 16))
+                            Text("Allternit Computer Interface")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color("TextTertiary"))
+                        }
                         Spacer(minLength: 0)
                     }
                     .foregroundColor(Color("TextPrimary"))
@@ -1146,8 +1115,6 @@ struct HistorySidebarView: View {
                     if isCustomizing { endCustomizing() } else { isCustomizing = true }
                 } label: {
                     HStack(spacing: 6) {
-                        Text("ACI")
-                            .font(.system(size: 13))
                         Image(systemName: "ellipsis")
                             .font(.system(size: 15, weight: .semibold))
                     }

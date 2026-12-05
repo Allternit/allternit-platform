@@ -19,12 +19,17 @@ struct ACIHomeEditSheet: View {
         NavigationStack {
             List {
                 Section("Layout") {
-                    Picker("Layout", selection: Binding(get: { store.layout }, set: { store.setLayout($0) })) {
-                        ForEach(OverviewLayout.allCases) { layout in
-                            Text(layout.label).tag(layout)
-                        }
+                    HStack {
+                        Text("Show as \(store.layout.label)")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color("TextPrimary"))
+                        Spacer(minLength: 0)
+                        // The one cycling control: shows the current layout, a tap goes to the next.
+                        OverviewLayoutSwitch(
+                            value: Binding(get: { store.layout }, set: { store.setLayout($0) })
+                        )
+                        .accessibilityIdentifier("aciEditLayoutSwitch")
                     }
-                    .pickerStyle(.segmented)
                     .listRowBackground(Color("BgPanel"))
                 }
 
@@ -101,13 +106,24 @@ struct ACIHomeEditSheet: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(big ? "Big, on" : "Big, off")
             .accessibilityHint("Wide card on ACI home")
+            Menu {
+                Button("Move up") { store.move(id, by: -1) }
+                Button("Move down") { store.move(id, by: 1) }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Move \(ACIViewMeta.label(id))")
             Button {
                 Haptics.selection()
                 store.toggleHidden(id)
             } label: {
-                Image(systemName: hidden ? "eye.slash" : "eye")
-                    .font(.system(size: 15))
-                    .foregroundColor(Color(hidden ? "TextTertiary" : "TextSecondary"))
+                Image(systemName: hidden ? "plus.circle.fill" : "minus.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(Color(hidden ? "AccentPrimary" : "TextTertiary"))
                     .frame(width: 36, height: 36)
             }
             .buttonStyle(.borderless)
