@@ -4240,15 +4240,32 @@ pub(crate) fn bot_turn_marker(db: &DbHandle, agent_id: &str, session_id: Option<
                 .collect()
         })
         .unwrap_or_default();
-    ask_tools.sort();
     // Template approval gates (`config.approvals`, e.g. "Send email: always").
-    let gated = config.get("approvals").and_then(serde_json::Value::as_array).map_or(false, |a| !a.is_empty());
+    let mut gated = config.get("approvals").and_then(serde_json::Value::as_array).map_or(false, |a| !a.is_empty());
+    // The bot's permission level (`config.abilities.permissionLevel`, PUT
+    // /bots/:id/abilities). `low_risk` (also the level of a bot with none
+    // stored) leaves the marker as it was. `ask` makes every tool ask: its
+    // allowed tools join the ask list and the gate sends anything else to a
+    // person instead of running it read-only. `all` is passed on; gizzi
+    // treats it as `low_risk` until it reads `permissionLevel`, so it never
+    // runs looser than asked.
+    let level = crate::agent_routes::permission_level(&config);
+    if level == "ask" {
+        for tool in &allowed_tools {
+            if !ask_tools.contains(tool) {
+                ask_tools.push(tool.clone());
+            }
+        }
+        gated = true;
+    }
+    ask_tools.sort();
     let mut marker = json!({
         "id": agent_id,
         "name": name,
         "allowedTools": allowed_tools,
         "askTools": ask_tools,
         "gated": gated,
+        "permissionLevel": level,
     });
     // The bot's Skills page; gizzi hides anything not on a non-empty list.
     if let Some(list) = parse(skills).as_array().filter(|l| !l.is_empty()) {
@@ -5194,6 +5211,42 @@ mod tests {
         .unwrap();
         let updated = transform_bus_event(&Client::new(), &db, cleared).await.expect("updated event");
         assert!(updated["metadata"]["limit"].is_null());
+    }
+
+    #[test]
+    fn bot_marker_applies_the_permission_level() {
+        let temp = std::env::temp_dir().join(format!("bot-level-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let db = crate::db::DbHandle::new(temp.join("test.db")).expect("test db");
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, user_id, name, model, provider, is_bot, config, allowed_tools, tool_permissions)
+             VALUES ('b1', 'u1', 'Ada', 'sonnet', 'claude-cli', 1, '{\"isBot\":true}', '[\"web_search\"]', '{}')",
+            [],
+        )
+        .unwrap();
+        // No stored level: today's marker, reported as low_risk.
+        let marker = bot_turn_marker(&db, "b1", None).unwrap();
+        assert_eq!(marker["permissionLevel"], "low_risk");
+        assert_eq!(marker["askTools"], json!([]));
+        assert_eq!(marker["gated"], false);
+        // low_risk stored: the same marker.
+        conn.execute("UPDATE agents SET config = '{\"isBot\":true,\"abilities\":{\"permissionLevel\":\"low_risk\"}}' WHERE id = 'b1'", []).unwrap();
+        let marker = bot_turn_marker(&db, "b1", None).unwrap();
+        assert_eq!(marker["askTools"], json!([]));
+        assert_eq!(marker["gated"], false);
+        // ask: every tool asks.
+        conn.execute("UPDATE agents SET config = '{\"isBot\":true,\"abilities\":{\"permissionLevel\":\"ask\"}}' WHERE id = 'b1'", []).unwrap();
+        let marker = bot_turn_marker(&db, "b1", None).unwrap();
+        assert_eq!(marker["permissionLevel"], "ask");
+        assert_eq!(marker["askTools"], json!(["web_search"]));
+        assert_eq!(marker["gated"], true);
+        // all: passed on, nothing loosened here.
+        conn.execute("UPDATE agents SET config = '{\"isBot\":true,\"abilities\":{\"permissionLevel\":\"all\"}}' WHERE id = 'b1'", []).unwrap();
+        let marker = bot_turn_marker(&db, "b1", None).unwrap();
+        assert_eq!(marker["permissionLevel"], "all");
+        assert_eq!(marker["askTools"], json!([]));
+        assert_eq!(marker["gated"], false);
     }
 
     #[test]

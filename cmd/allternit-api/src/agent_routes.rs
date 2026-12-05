@@ -53,6 +53,10 @@ pub fn agent_router() -> Router<Arc<AppState>> {
             "/agents/:id/toolset",
             get(get_agent_toolset).put(put_agent_toolset),
         )
+        .route(
+            "/bots/:bot_id/abilities",
+            get(get_bot_abilities).put(put_bot_abilities),
+        )
         .route("/agents/:id/runs", post(run_agent).get(list_agent_runs))
         .route("/agents/:id/events", get(stream_agent_events))
         .route("/agents/:id/events/ingest", post(ingest_agent_event))
@@ -906,6 +910,8 @@ fn validate_agent_against_checklist(body: &CreateAgentBody) -> Result<(), String
     if body.trust_tier.as_deref().unwrap_or("").trim().is_empty() {
         return Err("Trust tier is required".to_string());
     }
+
+    validate_bot_look_fields(body.bot_profile.as_ref(), body.config.as_ref())?;
 
     Ok(())
 }
@@ -2119,6 +2125,100 @@ struct PutToolsetBody {
     tool_permissions: Option<serde_json::Value>,
 }
 
+/// The toolset write shared by `PUT /agents/:id/toolset` and
+/// `PUT /bots/:bot_id/abilities`: validates permission values, permission
+/// keys (against the post-update tool list) and connector ownership, then
+/// updates only the provided columns and bumps `version`. Missing row =
+/// `QueryReturnedNoRows`; validation failures = `InvalidParameterName`.
+fn apply_toolset_update(
+    conn: &rusqlite::Connection,
+    id: &str,
+    user_id: &str,
+    body: &PutToolsetBody,
+) -> rusqlite::Result<()> {
+    let existing_tools: Option<String> = conn
+        .query_row(
+            "SELECT tools FROM agents WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(existing_tools) = existing_tools else {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    };
+
+    // Permission keys are validated against the post-update tool list so
+    // a request can add a tool and its permission in one call.
+    let effective_tools = body
+        .tools
+        .clone()
+        .or_else(|| parse_json_column(Some(existing_tools)))
+        .unwrap_or_else(|| json!([]));
+    if let Some(ref permissions) = body.tool_permissions {
+        let Some(map) = permissions.as_object() else {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "tool_permissions must be an object of tool name -> permission".to_string(),
+            ));
+        };
+        let known: std::collections::HashSet<String> =
+            collect_tool_names(&effective_tools).into_iter().collect();
+        for (tool, value) in map {
+            let Some(permission) = value.as_str() else {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "tool permission for '{tool}' must be a string"
+                )));
+            };
+            if !TOOL_PERMISSION_VALUES.contains(&permission) {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "unknown tool permission '{permission}' for '{tool}' \
+                     (always_allow | always_ask | auto)"
+                )));
+            }
+            if !known.contains(tool.as_str()) {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "tool '{tool}' is not in the agent's tools"
+                )));
+            }
+        }
+    }
+    if let Some(ref connector_ids) = body.mcp_connector_ids {
+        for connector_id in connector_ids {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mcp_connectors WHERE id = ?1 AND user_id = ?2)",
+                params![connector_id, user_id],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "mcp connector '{connector_id}' not found"
+                )));
+            }
+        }
+    }
+
+    conn.execute(
+        "UPDATE agents SET
+            tools = COALESCE(?1, tools),
+            allowed_tools = COALESCE(?2, allowed_tools),
+            allowed_skills = COALESCE(?3, allowed_skills),
+            tool_permissions = COALESCE(?4, tool_permissions),
+            mcp_connector_ids = COALESCE(?5, mcp_connector_ids),
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?6 AND user_id = ?7",
+        params![
+            json_to_string(body.tools.clone()),
+            json_to_string(body.allowed_tools.clone()),
+            json_to_string(body.allowed_skills.clone()),
+            json_to_string(body.tool_permissions.clone()),
+            json_to_string(body.mcp_connector_ids.as_ref().map(|ids| json!(ids))),
+            id,
+            user_id
+        ],
+    )?;
+    Ok(())
+}
+
 /// `PUT /agents/:id/toolset` — replace the agent's toolset fields. Only
 /// provided fields update (merge semantics, same as PATCH on the agent);
 /// every successful mutation bumps `version` and writes an `agent_versions`
@@ -2137,86 +2237,7 @@ async fn put_agent_toolset(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let existing_tools: Option<String> = conn
-            .query_row(
-                "SELECT tools FROM agents WHERE id = ?1 AND user_id = ?2",
-                params![id, user_id_for_db],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(existing_tools) = existing_tools else {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        };
-
-        // Permission keys are validated against the post-update tool list so
-        // a request can add a tool and its permission in one call.
-        let effective_tools = body
-            .tools
-            .clone()
-            .or_else(|| parse_json_column(Some(existing_tools)))
-            .unwrap_or_else(|| json!([]));
-        if let Some(ref permissions) = body.tool_permissions {
-            let Some(map) = permissions.as_object() else {
-                return Err(rusqlite::Error::InvalidParameterName(
-                    "tool_permissions must be an object of tool name -> permission".to_string(),
-                ));
-            };
-            let known: std::collections::HashSet<String> =
-                collect_tool_names(&effective_tools).into_iter().collect();
-            for (tool, value) in map {
-                let Some(permission) = value.as_str() else {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "tool permission for '{tool}' must be a string"
-                    )));
-                };
-                if !TOOL_PERMISSION_VALUES.contains(&permission) {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "unknown tool permission '{permission}' for '{tool}' \
-                         (always_allow | always_ask | auto)"
-                    )));
-                }
-                if !known.contains(tool.as_str()) {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "tool '{tool}' is not in the agent's tools"
-                    )));
-                }
-            }
-        }
-        if let Some(ref connector_ids) = body.mcp_connector_ids {
-            for connector_id in connector_ids {
-                let exists: bool = conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM mcp_connectors WHERE id = ?1 AND user_id = ?2)",
-                    params![connector_id, user_id_for_db],
-                    |row| row.get(0),
-                )?;
-                if !exists {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "mcp connector '{connector_id}' not found"
-                    )));
-                }
-            }
-        }
-
-        conn.execute(
-            "UPDATE agents SET
-                tools = COALESCE(?1, tools),
-                allowed_tools = COALESCE(?2, allowed_tools),
-                allowed_skills = COALESCE(?3, allowed_skills),
-                tool_permissions = COALESCE(?4, tool_permissions),
-                mcp_connector_ids = COALESCE(?5, mcp_connector_ids),
-                version = version + 1,
-                updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?6 AND user_id = ?7",
-            params![
-                json_to_string(body.tools),
-                json_to_string(body.allowed_tools),
-                json_to_string(body.allowed_skills),
-                json_to_string(body.tool_permissions),
-                json_to_string(body.mcp_connector_ids.as_ref().map(|ids| json!(ids))),
-                id,
-                user_id_for_db
-            ],
-        )?;
+        apply_toolset_update(&conn, &id, &user_id_for_db, &body)?;
         snapshot_agent_version(&conn, &id, &user_id_for_db)?;
         Ok::<_, rusqlite::Error>(load_agent_row(&conn, &id, &user_id_for_db)?)
     })
@@ -2272,6 +2293,354 @@ async fn put_agent_toolset(
                 Json(json!({"error": "internal error"})),
             )
                 .into_response()
+        }
+    }
+}
+
+// ─── Bot abilities + permission level ─────────────────────────────────────────
+//
+// `GET|PUT /bots/:bot_id/abilities`: one read/write of what a bot may use
+// (MCP connectors, skills, plugins, tools + per-tool permissions) and its one
+// permission level. Columns stay where they are (`mcp_connector_ids`,
+// `allowed_skills`, `allowed_tools`, `tool_permissions`); plugins and the
+// level live in the agent config JSON under `abilities` (no migration).
+
+/// Bot permission levels, strictest first.
+pub(crate) const PERMISSION_LEVELS: &[&str] = &["ask", "low_risk", "all"];
+
+/// The level a bot with no stored level runs at, and so reports. It is
+/// today's behaviour, unchanged: gizzi runs every bot in `default` permission
+/// mode where read-only tools (Read, Glob, Grep, LS, NotebookRead, TodoWrite,
+/// WebSearch) and the bot's own allowed list run without asking, tools set to
+/// always_ask ask, and anything else asks a person or, on a bot with an
+/// allowed list and no approval gates, is refused
+/// (gizzi-code runtime/bots/bot-turn.ts `UNRESTRICTED_FREE_TOOLS`,
+/// `claudePreapproved`, `claudeToolDecision`). `low_risk` adds nothing to that
+/// marker, so storing it never loosens a bot.
+pub(crate) const DEFAULT_PERMISSION_LEVEL: &str = "low_risk";
+
+/// The level stored on a bot's config (`abilities.permissionLevel`), if valid.
+pub(crate) fn stored_permission_level(config: &serde_json::Value) -> Option<&'static str> {
+    let raw = config
+        .get("abilities")
+        .and_then(|a| a.get("permissionLevel"))
+        .and_then(|v| v.as_str())?;
+    PERMISSION_LEVELS.iter().copied().find(|level| *level == raw)
+}
+
+/// The level a bot runs at: its stored level, else today's default.
+pub(crate) fn permission_level(config: &serde_json::Value) -> &'static str {
+    stored_permission_level(config).unwrap_or(DEFAULT_PERMISSION_LEVEL)
+}
+
+fn is_hex_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Look fields on a bot profile (`botProfile.stage = { variant, color }`,
+/// synced across devices). Only the new `stage` object is checked; every
+/// other botProfile key, `accentColor` included (any 6-digit hex, checked by
+/// the clients), is stored as sent, so old-shape saves are never rejected.
+/// `stage: null` clears it.
+fn validate_bot_look_fields(
+    bot_profile: Option<&serde_json::Value>,
+    config: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    let profiles = [bot_profile, config.and_then(|c| c.get("botProfile"))];
+    for profile in profiles.into_iter().flatten() {
+        let Some(stage) = profile.get("stage") else {
+            continue;
+        };
+        if stage.is_null() {
+            continue;
+        }
+        let Some(stage) = stage.as_object() else {
+            return Err("botProfile.stage must be an object { variant, color } or null".to_string());
+        };
+        match stage.get("variant") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(v))
+                if !v.is_empty()
+                    && v.len() <= 64
+                    && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':')) => {}
+            Some(_) => {
+                return Err(
+                    "botProfile.stage.variant must be a backdrop id (letters, digits, - _ :, up to 64)"
+                        .to_string(),
+                )
+            }
+        }
+        match stage.get("color") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(c)) if is_hex_color(c) => {}
+            Some(_) => return Err("botProfile.stage.color must be a #RRGGBB colour".to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// A save that sends a botProfile without `stage` (every client written
+/// before look fields) keeps the stored `stage` instead of wiping it, since
+/// botProfile is otherwise replaced whole. `stage: null` removes it.
+fn keep_stored_bot_stage(config: &mut serde_json::Value, stored_stage: Option<serde_json::Value>) {
+    let Some(profile) = config.get_mut("botProfile").and_then(|p| p.as_object_mut()) else {
+        return;
+    };
+    match profile.get("stage").map(serde_json::Value::is_null) {
+        Some(true) => {
+            profile.remove("stage");
+        }
+        Some(false) => {}
+        None => {
+            if let Some(stage) = stored_stage.filter(|s| !s.is_null()) {
+                profile.insert("stage".to_string(), stage);
+            }
+        }
+    }
+}
+
+fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The abilities JSON for one bot (shared by GET and the PUT answer).
+fn load_bot_abilities(
+    conn: &rusqlite::Connection,
+    bot_id: &str,
+    user_id: &str,
+) -> rusqlite::Result<serde_json::Value> {
+    let (tools, allowed_tools, allowed_skills, tool_permissions, mcp_ids, config) = conn.query_row(
+        "SELECT tools, allowed_tools, allowed_skills, tool_permissions, mcp_connector_ids, config
+         FROM agents WHERE id = ?1 AND user_id = ?2",
+        params![bot_id, user_id],
+        |row| {
+            Ok((
+                parse_json_column(row.get(0)?).unwrap_or(json!([])),
+                parse_json_column(row.get(1)?).unwrap_or(json!([])),
+                parse_json_column(row.get(2)?).unwrap_or(json!([])),
+                parse_json_column(row.get(3)?),
+                parse_json_column(row.get(4)?),
+                parse_json_column(row.get(5)?).unwrap_or(json!({})),
+            ))
+        },
+    )?;
+    let bound = string_list(mcp_ids.as_ref());
+
+    // The user's MCP servers; bound ones become the bot's connectors.
+    let mut servers: Vec<serde_json::Value> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, url, enabled FROM mcp_connectors WHERE user_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![user_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)? != 0,
+            ))
+        })?;
+        for row in rows {
+            let (id, name, url, enabled) = row?;
+            servers.push(json!({
+                "id": id,
+                "name": name,
+                "url": url,
+                "enabled": enabled,
+                "bound": bound.contains(&id),
+            }));
+        }
+    }
+    let connectors: Vec<serde_json::Value> = bound
+        .iter()
+        .map(|id| {
+            match servers.iter().find(|s| s["id"].as_str() == Some(id.as_str())) {
+                Some(server) => json!({
+                    "id": id,
+                    "name": server["name"],
+                    "status": if server["enabled"].as_bool() == Some(true) { "enabled" } else { "disabled" },
+                }),
+                None => json!({ "id": id, "name": serde_json::Value::Null, "status": "missing" }),
+            }
+        })
+        .collect();
+
+    let stored_level = stored_permission_level(&config);
+    Ok(json!({
+        "bot_id": bot_id,
+        "connectors": connectors,
+        "mcp_servers": servers,
+        "connector_bindings": config.get("connectorBindings").cloned().unwrap_or(json!([])),
+        "skills": allowed_skills,
+        "plugins": string_list(config.get("abilities").and_then(|a| a.get("plugins"))),
+        "tools": {
+            "allowed": allowed_tools,
+            "permissions": effective_tool_permission_map(&tools, tool_permissions.as_ref()),
+        },
+        "permission_level": stored_level.unwrap_or(DEFAULT_PERMISSION_LEVEL),
+        "permission_level_source": if stored_level.is_some() { "stored" } else { "default" },
+    }))
+}
+
+fn abilities_error(status: StatusCode, msg: impl Into<String>) -> axum::response::Response {
+    (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+/// `GET /bots/:bot_id/abilities`
+async fn get_bot_abilities(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(bot_id): Path<String>,
+) -> axum::response::Response {
+    if !crate::bot_event_routes::verify_bot_ownership(&state, &user.user_id, &bot_id).await {
+        return abilities_error(StatusCode::NOT_FOUND, "not_found");
+    }
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        load_bot_abilities(&conn, &bot_id, &user_id)
+    })
+    .await;
+    match result {
+        Ok(Ok(abilities)) => Json(json!({ "abilities": abilities })).into_response(),
+        Ok(Err(rusqlite::Error::QueryReturnedNoRows)) => abilities_error(StatusCode::NOT_FOUND, "not_found"),
+        Ok(Err(e)) => abilities_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => abilities_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PutAbilitiesTools {
+    /// Replaces `allowed_tools`.
+    allowed: Option<serde_json::Value>,
+    /// Replaces `tool_permissions` (tool -> always_allow | always_ask | auto).
+    permissions: Option<serde_json::Value>,
+}
+
+/// `PUT /bots/:bot_id/abilities` body: every field optional; a field left
+/// out keeps its stored value.
+#[derive(Deserialize)]
+struct PutAbilitiesBody {
+    /// MCP connector ids (the user's own) -> `mcp_connector_ids`.
+    connectors: Option<Vec<String>>,
+    /// Skill ids -> `allowed_skills`.
+    skills: Option<Vec<String>>,
+    /// Plugin ids -> config `abilities.plugins`.
+    plugins: Option<Vec<String>>,
+    tools: Option<PutAbilitiesTools>,
+    /// ask | low_risk | all -> config `abilities.permissionLevel`.
+    permission_level: Option<String>,
+}
+
+async fn put_bot_abilities(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<PutAbilitiesBody>,
+) -> axum::response::Response {
+    if let Some(ref level) = body.permission_level {
+        if !PERMISSION_LEVELS.contains(&level.as_str()) {
+            return abilities_error(
+                StatusCode::BAD_REQUEST,
+                format!("unknown permission_level '{level}' (ask | low_risk | all)"),
+            );
+        }
+    }
+    for (field, list) in [("connectors", &body.connectors), ("skills", &body.skills), ("plugins", &body.plugins)] {
+        if list.as_ref().is_some_and(|l| l.iter().any(|v| v.trim().is_empty())) {
+            return abilities_error(StatusCode::BAD_REQUEST, format!("{field} must not contain empty ids"));
+        }
+    }
+    if let Some(ref allowed) = body.tools.as_ref().and_then(|t| t.allowed.clone()) {
+        if !allowed.as_array().is_some_and(|items| items.iter().all(|v| v.is_string())) {
+            return abilities_error(StatusCode::BAD_REQUEST, "tools.allowed must be an array of tool names");
+        }
+    }
+    if !crate::bot_event_routes::verify_bot_ownership(&state, &user.user_id, &bot_id).await {
+        return abilities_error(StatusCode::NOT_FOUND, "not_found");
+    }
+
+    let db = state.db.clone();
+    let user_id = user.user_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        let tx = conn.unchecked_transaction()?;
+        let tools = body.tools.unwrap_or_default();
+        let toolset = PutToolsetBody {
+            tools: None,
+            allowed_tools: tools.allowed,
+            allowed_skills: body.skills.map(|s| json!(s)),
+            mcp_connector_ids: body.connectors,
+            tool_permissions: tools.permissions,
+        };
+        let mut changed = false;
+        if toolset.allowed_tools.is_some()
+            || toolset.allowed_skills.is_some()
+            || toolset.mcp_connector_ids.is_some()
+            || toolset.tool_permissions.is_some()
+        {
+            apply_toolset_update(&tx, &bot_id, &user_id, &toolset)?;
+            changed = true;
+        }
+        if body.plugins.is_some() || body.permission_level.is_some() {
+            // Merge into the stored `abilities` object, then through the
+            // agent update path (config merges key by key there).
+            let stored: Option<String> = tx
+                .query_row(
+                    "SELECT config FROM agents WHERE id = ?1 AND user_id = ?2",
+                    params![bot_id, user_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let mut abilities = parse_json_column(stored)
+                .and_then(|c| c.get("abilities").cloned())
+                .filter(|a| a.is_object())
+                .unwrap_or_else(|| json!({}));
+            if let Some(plugins) = body.plugins {
+                abilities["plugins"] = json!(plugins);
+            }
+            if let Some(level) = body.permission_level {
+                abilities["permissionLevel"] = json!(level);
+            }
+            let update: UpdateAgentBody =
+                serde_json::from_value(json!({ "config": { "abilities": abilities } }))
+                    .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
+            apply_agent_update(&tx, &bot_id, &user_id, &update)?;
+            changed = true;
+        }
+        if changed {
+            snapshot_agent_version(&tx, &bot_id, &user_id)?;
+        }
+        let abilities = load_bot_abilities(&tx, &bot_id, &user_id)?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(abilities)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(abilities)) => Json(json!({ "abilities": abilities })).into_response(),
+        Ok(Err(rusqlite::Error::QueryReturnedNoRows)) => abilities_error(StatusCode::NOT_FOUND, "not_found"),
+        Ok(Err(rusqlite::Error::InvalidParameterName(msg))) => abilities_error(StatusCode::BAD_REQUEST, msg),
+        Ok(Err(e)) => {
+            warn!("DB error updating bot abilities: {}", e);
+            abilities_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        }
+        Err(e) => {
+            warn!("DB task panicked: {}", e);
+            abilities_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
         }
     }
 }
@@ -2354,6 +2723,10 @@ fn apply_agent_update(
     // sends `config: {botProfile, avatar}`; replacing wiped `isBot`,
     // `botBrain`, `vmOperator` and every other key, turning the bot back
     // into a plain agent ("Bot not found." after Save).
+    let profile_sent = body.bot_profile.is_some()
+        || config_from_body
+            .as_ref()
+            .is_some_and(|c| c.get("botProfile").is_some());
     let merged_config = if has_primitives || config_from_body.is_some() {
         let stored_config: Option<serde_json::Value> = conn
             .query_row(
@@ -2366,9 +2739,14 @@ fn apply_agent_update(
             )
             .ok()
             .flatten();
+        let stored_stage = stored_config
+            .as_ref()
+            .and_then(|c| c.get("botProfile"))
+            .and_then(|p| p.get("stage"))
+            .cloned();
         // A patch with `botBrain` is normalized here, before it is saved.
         let base_config = crate::bot_brain::merge_config(stored_config, config_from_body);
-        merge_autonomous_primitives_into_config(
+        let mut merged = merge_autonomous_primitives_into_config(
             base_config,
             is_bot,
             bot_profile,
@@ -2376,7 +2754,13 @@ fn apply_agent_update(
             messaging_config,
             identity_channels,
             vm_operator,
-        )
+        );
+        if profile_sent {
+            if let Some(config) = merged.as_mut() {
+                keep_stored_bot_stage(config, stored_stage);
+            }
+        }
+        merged
     } else {
         None
     };
@@ -2532,6 +2916,9 @@ fn validate_agent_update_body(body: &UpdateAgentBody) -> Result<(), axum::respon
             )
                 .into_response());
         }
+    }
+    if let Err(err) = validate_bot_look_fields(body.bot_profile.as_ref(), body.config.as_ref()) {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response());
     }
     Ok(())
 }
@@ -5267,6 +5654,125 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn abilities_default_level_is_today_and_old_shape_saves_are_unchanged() {
+        let temp = beta_test::temp_dir("abilities-default");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state);
+        let id = create_agent(&router, &full_agent_body("Abilities Bot"), "user-a").await;
+
+        let (status, payload) = get_json(&router, &format!("/bots/{id}/abilities"), "user-a").await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let abilities = &payload["abilities"];
+        // No stored level reports today's behaviour.
+        assert_eq!(abilities["permission_level"], DEFAULT_PERMISSION_LEVEL);
+        assert_eq!(abilities["permission_level"], "low_risk");
+        assert_eq!(abilities["permission_level_source"], "default");
+        assert_eq!(abilities["plugins"], json!([]));
+        assert_eq!(abilities["connectors"], json!([]));
+        assert_eq!(abilities["tools"]["permissions"], json!({"web_search": "auto", "bash": "auto"}));
+
+        // An old-shape save (no abilities, no stage) still works and adds no
+        // abilities key, so the level stays the default.
+        let (status, payload) = send_json(
+            &router,
+            "PATCH",
+            &format!("/agents/{id}"),
+            &json!({"config": {"isBot": true, "botProfile": {"displayName": "Ada", "accentColor": "#B08D6E"}}}),
+            "user-a",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let (_, payload) = get_json(&router, &format!("/agents/{id}"), "user-a").await;
+        assert!(payload["agent"]["config"].get("abilities").is_none(), "{payload}");
+        let (_, payload) = get_json(&router, &format!("/bots/{id}/abilities"), "user-a").await;
+        assert_eq!(payload["abilities"]["permission_level"], "low_risk");
+
+        // Another user's bot is not found.
+        let (status, _) = get_json(&router, &format!("/bots/{id}/abilities"), "user-b").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn abilities_partial_put_keeps_other_fields() {
+        let temp = beta_test::temp_dir("abilities-partial");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state);
+        let id = create_agent(&router, &full_agent_body("Abilities Partial"), "user-a").await;
+        let path = format!("/bots/{id}/abilities");
+
+        let (status, payload) = send_json(
+            &router,
+            "PUT",
+            &path,
+            &json!({"skills": ["research"], "plugins": ["plugin-a"], "tools": {"permissions": {"bash": "always_ask"}}}),
+            "user-a",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+
+        let (status, payload) = send_json(&router, "PUT", &path, &json!({"permission_level": "ask"}), "user-a").await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let abilities = &payload["abilities"];
+        assert_eq!(abilities["permission_level"], "ask");
+        assert_eq!(abilities["permission_level_source"], "stored");
+        assert_eq!(abilities["skills"], json!(["research"]));
+        assert_eq!(abilities["plugins"], json!(["plugin-a"]));
+        assert_eq!(abilities["tools"]["permissions"]["bash"], "always_ask");
+
+        let (status, payload) = send_json(&router, "PUT", &path, &json!({"plugins": []}), "user-a").await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        assert_eq!(payload["abilities"]["plugins"], json!([]));
+        assert_eq!(payload["abilities"]["permission_level"], "ask");
+
+        // The abilities write merges config: other keys survive.
+        let (_, payload) = get_json(&router, &format!("/agents/{id}"), "user-a").await;
+        assert_eq!(payload["agent"]["config"]["abilities"]["permissionLevel"], "ask");
+
+        let (status, _) = send_json(&router, "PUT", &path, &json!({"permission_level": "sometimes"}), "user-a").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = send_json(&router, "PUT", &path, &json!({"connectors": ["nope"]}), "user-a").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = send_json(&router, "PUT", &path, &json!({"permission_level": "all"}), "user-b").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn bot_profile_save_without_stage_keeps_the_stored_stage() {
+        let temp = beta_test::temp_dir("bot-stage");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state);
+        let id = create_agent(&router, &full_agent_body("Stage Bot"), "user-a").await;
+        let path = format!("/agents/{id}");
+
+        let (status, payload) = send_json(
+            &router,
+            "PATCH",
+            &path,
+            &json!({"config": {"botProfile": {"displayName": "Ada", "accentColor": "#1A2B3C", "stage": {"variant": "aurora", "color": "#112233"}}}}),
+            "user-a",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+
+        // An old client saves botProfile without stage: stage is kept.
+        let (status, _) = send_json(&router, "PATCH", &path, &json!({"config": {"botProfile": {"displayName": "Ada 2"}}}), "user-a").await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, payload) = get_json(&router, &path, "user-a").await;
+        let profile = &payload["agent"]["config"]["botProfile"];
+        assert_eq!(profile["displayName"], "Ada 2");
+        assert_eq!(profile["stage"], json!({"variant": "aurora", "color": "#112233"}));
+
+        // stage: null clears it.
+        let (status, _) = send_json(&router, "PATCH", &path, &json!({"config": {"botProfile": {"displayName": "Ada 2", "stage": null}}}), "user-a").await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, payload) = get_json(&router, &path, "user-a").await;
+        assert!(payload["agent"]["config"]["botProfile"].get("stage").is_none());
+
+        let (status, _) = send_json(&router, "PATCH", &path, &json!({"config": {"botProfile": {"stage": {"color": "blue"}}}}), "user-a").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
