@@ -216,6 +216,8 @@ export const CoworkCommand = cmd({
       .command(CoworkTasksCommand)
       .command(CoworkQueueCommand)
       .command(CoworkBoardCommand)
+      .command(CoworkPauseChainCommand)
+      .command(CoworkResumeChainCommand)
       .command(CoworkOptimizeCommand)
       .command(CoworkTimerCommand)
       .command(CoworkRuntimeCommand)
@@ -2456,7 +2458,29 @@ interface TasksBoardCard {
   assignee: string | null
   needsYou: boolean
   proof: { proven: number; total: number }
+  column?: string
+  owner?: { name?: string } | null
+  blocked?: { reason?: string; note?: string } | null
+  chain?: { id: string; hops: number; limit: number; paused: boolean } | null
 }
+
+function blockedLine(b: TasksBoardCard["blocked"]): string {
+  if (!b) return ""
+  const why = b.reason === "hop_limit" ? "hop limit reached" : b.reason === "injection_hold" ? "held: flagged payload" : b.reason === "owner" ? "on hold by you" : (b.reason ?? "blocked")
+  return `      Blocked · ${why}${b.note ? `: ${b.note}` : ""}`
+}
+
+function printBoardCard(c: TasksBoardCard) {
+  const who = c.owner?.name ?? (c.assignee ? c.assignee.replace(/^user:/, "") : "unassigned")
+  const proof = c.proof && c.proof.total > 0 ? ` · proof ${c.proof.proven}/${c.proof.total}` : ""
+  const chain = c.chain ? ` · chain ${c.chain.hops}/${c.chain.limit}${c.chain.paused ? " paused" : ""}` : ""
+  UI.println(`  ${(c.column ?? c.status).padEnd(11)} ${c.title}  (${who}${proof}${chain})  ${UI.Style.TEXT_DIM}${c.nodeId}${UI.Style.TEXT_NORMAL}`)
+  const b = blockedLine(c.blocked)
+  if (b) UI.println(b)
+}
+
+/** Chain ids are trace ids; refuse anything that is not one before it goes in a URL. */
+const CHAIN_ID = /^[A-Za-z0-9_-]+$/
 
 interface TasksBoard {
   campaign: { id: string; title: string }
@@ -2474,11 +2498,15 @@ export const CoworkBoardCommand = cmd({
   builder: (yargs: Argv) =>
     yargs
       .option("workspace", { alias: "w", type: "string", describe: "workspace id (default: your personal list)" })
+      .option("by-bot", { type: "boolean", default: false, describe: "group tasks by the bot that owns them" })
+      .option("needs-you", { type: "boolean", default: false, describe: "only what waits on you" })
       .option("json", { type: "boolean", default: false, describe: "print the Board as JSON" }),
   handler: async (args) => {
     const ws = (args.workspace as string | undefined)?.trim()
-    const path = `/api/factory/tasks/board${ws ? `?workspace=${encodeURIComponent(ws)}` : ""}`
-    let board: TasksBoard
+    const view = args["by-bot"] ? "by_bot" : args["needs-you"] ? "needs_you" : ""
+    const qs = [view ? `view=${view}` : "", ws ? `workspace=${encodeURIComponent(ws)}` : ""].filter(Boolean).join("&")
+    const path = `/api/factory/tasks/board${qs ? `?${qs}` : ""}`
+    let board: TasksBoard & { bots?: { name: string; kind: string; state?: string; cards: TasksBoardCard[] }[]; unassigned?: TasksBoardCard[]; cards?: TasksBoardCard[] }
     try {
       board = await apiCall<TasksBoard>("GET", path)
     } catch (err) {
@@ -2497,6 +2525,25 @@ export const CoworkBoardCommand = cmd({
       console.log(JSON.stringify(board))
       return
     }
+    if (view === "by_bot") {
+      UI.println(UI.Style.TEXT_NORMAL_BOLD + "Tasks by bot" + UI.Style.TEXT_NORMAL)
+      for (const b of board.bots ?? []) {
+        UI.println(`${b.name} (${b.kind})${b.state ? ` · ${b.state.replace(/_/g, " ")}` : ""}`)
+        for (const c of b.cards) printBoardCard(c)
+      }
+      if (board.unassigned?.length) {
+        UI.println("Unassigned")
+        for (const c of board.unassigned) printBoardCard(c)
+      }
+      if (!(board.bots?.length) && !(board.unassigned?.length)) UI.println("No tasks yet.")
+      return
+    }
+    if (view === "needs_you") {
+      UI.println(UI.Style.TEXT_NORMAL_BOLD + "Needs you" + UI.Style.TEXT_NORMAL)
+      if (!board.cards?.length) UI.println("Nothing is waiting on you.")
+      for (const c of board.cards ?? []) printBoardCard(c)
+      return
+    }
     const cards = new Map<string, TasksBoardCard>()
     for (const wave of board.waves) for (const c of wave.nodes) cards.set(c.nodeId, c)
     UI.println(UI.Style.TEXT_NORMAL_BOLD + board.campaign.title + UI.Style.TEXT_NORMAL)
@@ -2508,13 +2555,36 @@ export const CoworkBoardCommand = cmd({
       return
     }
     UI.println("")
-    for (const c of cards.values()) {
-      const who = c.assignee ? c.assignee.replace(/^user:/, "") : "unassigned"
-      const proof = c.proof.total > 0 ? ` · proof ${c.proof.proven}/${c.proof.total}` : ""
-      UI.println(`  ${c.status.padEnd(9)} ${c.title}  (${who}${proof})  ${UI.Style.TEXT_DIM}${c.nodeId}${UI.Style.TEXT_NORMAL}`)
-    }
+    for (const c of cards.values()) printBoardCard(c)
   },
 })
+
+function chainCommand(name: "pause-chain" | "resume-chain") {
+  const verb = name === "pause-chain" ? "pause" : "resume"
+  return cmd({
+    command: `${name} <chain>`,
+    describe: name === "pause-chain" ? "stop every pending handoff in a bot chain (owner only)" : "let a paused bot chain go on (owner only)",
+    builder: (yargs: Argv) => yargs.positional("chain", { type: "string", describe: "chain id (shown on the board as chain)" }),
+    handler: async (args) => {
+      const chain = String(args.chain ?? "")
+      if (!CHAIN_ID.test(chain)) {
+        UI.error("A chain id has only letters, numbers, - and _.")
+        process.exit(64)
+      }
+      try {
+        await apiCall("POST", `/api/factory/tasks/chains/${chain}/${verb}`)
+        UI.println(verb === "pause" ? `Paused chain ${chain}. No handoff goes out until you resume it.` : `Resumed chain ${chain}.`)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        const status = Number(/API Error (\d+)/.exec(message)?.[1] ?? 0)
+        UI.error(status === 403 ? "Only the owner can do that." : `Could not ${verb} chain ${chain}: ${message}`)
+        process.exit(exitCodeForStatus(status))
+      }
+    },
+  })
+}
+export const CoworkPauseChainCommand = chainCommand("pause-chain")
+export const CoworkResumeChainCommand = chainCommand("resume-chain")
 
 export const CoworkOptimizeCommand = cmd({
   command: "optimize",

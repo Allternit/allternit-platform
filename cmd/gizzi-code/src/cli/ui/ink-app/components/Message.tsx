@@ -22,6 +22,8 @@ import { AttachmentMessage } from './messages/AttachmentMessage';
 import { CollapsedReadSearchContent } from './messages/CollapsedReadSearchContent';
 import { CompactBoundaryMessage } from './messages/CompactBoundaryMessage';
 import { GroupedToolUseContent } from './messages/GroupedToolUseContent';
+import { isRuntimeCardPart } from '../services/mcp/appView';
+import { RuntimeCardMessage } from './messages/RuntimeCardMessage';
 import { SystemTextMessage } from './messages/SystemTextMessage';
 import { UserImageMessage } from './messages/UserImageMessage';
 import { UserTextMessage } from './messages/UserTextMessage';
@@ -307,6 +309,8 @@ function AssistantMessageBlock(t0) {
 
         return t2;
       }
+    case "runtime_card":
+      return isRuntimeCardPart(param) ? <RuntimeCardMessage part={param} addMargin={addMargin} /> : null;
     case "server_tool_use":
     case "advisor_tool_result":
       {
