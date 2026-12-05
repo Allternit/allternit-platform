@@ -665,7 +665,7 @@ async fn purge(State(state): State<Arc<AppState>>, Extension(user): Extension<Au
 // ─── One entry: edit in place / forget ─────────────────────────────────────
 
 #[derive(Default, Deserialize)]
-struct EntryEdit {
+pub(crate) struct EntryEdit {
     text: Option<String>,
     #[serde(rename = "type")]
     memory_type: Option<String>,
