@@ -734,7 +734,6 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
     )
 
-    /** iOS newOptions: press and hold the New pill. */
     /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
     fun createBotFromDrawer() {
         setDrawer(false)
@@ -748,8 +747,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             openPage(ShellPage.Section(RailRow(if (mode == ShellMode.Code) "code-automations" else "automation-tasks", "Automation Tasks", com.allternit.core.design.R.drawable.ph_clock)))
         }
         fun continueCli(surface: String) = NewOption("continue-cli", "Continue CLI session", DesignR.drawable.ph_terminal) { cliPickerSurface = surface }
-        // The Home / Code contract menu (Shell IA 12-04): New chat, New Code session, New automation task, New project.
-        // "New section" is omitted until A3 adds sections. The shell's own extras follow.
+        // The Home / Code contract menu (Shell IA 12-04): New chat, New Code session, New automation task, New project;
+        // the drawer adds New section (it owns sections) after them. Then the phone extras, Quick task and Continue CLI session.
         val contract = listOf(
             NewOption("chat", "New chat", com.allternit.core.design.R.drawable.ph_note_pencil) {
                 pickMode(ShellMode.Home)
@@ -766,8 +765,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             },
         )
         return when (mode) {
-            ShellMode.Home -> contract + listOf(continueCli("chat"), quick)
-            ShellMode.Code -> contract + listOf(continueCli("code"), quick)
+            ShellMode.Home -> contract + listOf(quick, continueCli("chat"))
+            ShellMode.Code -> contract + listOf(quick, continueCli("code"))
             ShellMode.Aci -> listOf(quick)
             ShellMode.Bots -> listOf(quick, NewOption("create-bot", "Create bot", com.allternit.core.design.R.drawable.ph_plus, ::createBotFromDrawer))
         }
@@ -1373,6 +1372,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             val row = RailViews.row(id, mode)
                             if (row != null) openPage(ShellPage.Section(row)) else { pickMode(ShellMode.Aci); setDrawer(false) }
                         }
+                    },
+                    // A view added to the rail ("Add to rail", A7): opens in ACI like ACI's rail rows (Browser, Computers,
+                    // Extensions and Teach inside ACI; the rest as their page), then the drawer closes.
+                    onOpenRailView = { id ->
+                        openAciView(id)
+                        setDrawer(false)
                     },
                     aciActiveView = if (mode != ShellMode.Aci) null else when (val p = page) {
                         ShellPage.Home -> when (com.allternit.feature.computer.AciNav.tab) {
