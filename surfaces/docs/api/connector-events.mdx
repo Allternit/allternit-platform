@@ -146,6 +146,62 @@ Events are held in the channels relay queue (`channel_inbound_queue` on an inter
 
 The runtime answers `200 {"status":"triggered","ticketId","eventId"}`, `200 {"status":"duplicate"}` (ledger idempotency key `mcp-event:<sub>:<eventId>`), `200 {"status":"terminated"}`, or `410` for a subscription it no longer has (the cloud marks the event dead instead of retrying).
 
+## Overview, history and sign in again
+
+These routes serve **Catalog › MCP › Events** and **Automation Tasks**. They need a Clerk session, like the routes above, and are served at `/api/v1/mcp/…`.
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/mcp/events/overview` | `{subscriptions, watches, rules, recent, webhooks}`: everything the user has listening, in one read. |
+| `GET /api/v1/mcp/watches/:id/history` | `{history: [{at, kind, text?, eventCount?, state?, stateReason?}]}`, newest first. `kind` is `wake`, `state` or `error`. `404` when the watch is not the caller's. |
+| `POST /api/v1/mcp/connectors/:id/events/reauth` | `{ok: true, authUrl?}`. `authUrl` is present when the user must open a sign-in page for the app. |
+
+In the overview:
+
+- `recent` is up to 50 items, newest first: `{at, connectorId?, event?, text, watchId?, subscriptionId?}`.
+- `rules` is each rule row plus `connectorId?` and `subscriptionId?`.
+- `webhooks` is `[{id, name, target, lastDeliveryAt, status}]`, read from the webhook store, the same rows the Catalog Webhooks tab shows.
+- Allternit's own events use the connector id `allternit` in subscriptions and watches, so a rule or watch on an Allternit event looks like one on an app.
+
+`GET /api/v1/mcp/events/webhooks` returns `{webhooks: [...]}` with the same row shape, for a view that only needs the webhooks.
+
+A watch no longer needs a chat. `POST /api/v1/mcp/watches` with `delivery: "webhook"` and a `bot_id`, or a notice only, works with `session_id` left out. A poll watch still needs a chat session, because it runs while that chat is open. The app reads `GET /api/v1/mcp/skills` and sets `PUT /api/v1/mcp/skills/prefs` with `{id, enabled}` for the **Skills for these events** switches.
+
+### Templates
+
+`GET /api/v1/mcp/events/templates` returns `{templates: [...]}` from one bundled file, `cmd/allternit-api/assets/event_templates.json`:
+
+```json
+{ "templates": [ {
+  "id": "stripe-payment-failed", "origin": "allternit", "author": "Allternit",
+  "title": "Watch failed payments", "description": "…",
+  "source": { "kind": "connector", "connector": "stripe" },
+  "event": "invoice.payment_failed", "mode": "watch",
+  "when": [{ "path": "data.object.amount_due", "op": "gt", "value": 0 }],
+  "digestWindowSeconds": 300, "instruction": "…"
+} ] }
+```
+
+`origin` is `allternit` for the official set and `community` for anything else; `source` is `{kind: "connector", connector}` or `{kind: "allternit"}`; `mode` is `wake` or `watch`. Using a template changes nothing on the server: the app opens its rule or watch form prefilled and the user confirms. Read the [Event templates](/guides/event-templates) guide for the official set and how to add one.
+
+## Poll and stream on mcp.allternit.com
+
+Besides webhook delivery, the Allternit MCP servers (`https://mcp.allternit.com/mcp` and the bot connector) answer two more methods. The edge answers both itself, and every event in the registry offers the webhook, poll and push modes.
+
+`events/poll` params are `{name, arguments, cursor, maxAgeMs?, maxEvents?}` and the answer is:
+
+```json
+{ "resultType": "complete", "events": [], "cursor": "mcp1:…", "truncated": false, "hasMore": false, "nextPollMs": 15000 }
+```
+
+`nextPollMs` is 15000 when nothing is waiting and 1000 when `hasMore` is true. Send the returned `cursor` next time. `truncated` means events older than the retention window or `maxAgeMs` were skipped. Like subscribe, poll and stream send `Mcp-Name` with the event name.
+
+`events/stream` is a POST that answers with a Server-Sent Events body. It sends `notifications/events/active {cursor, truncated, heartbeatMs}` first, then each event, a heartbeat about every `heartbeatMs` (30 s, clamped to 10 to 60 s), and finally an error or `terminated` notice when the stream ends, for example when approval is removed. A client that hears no heartbeat for twice the interval should reconnect with its last cursor.
+
+- **Limit**: 8 open streams per user. The ninth gets ResourceExhausted with `data.limit` set to `"streams"`. Streams do not count toward the request limit.
+- **Codes**: the same two sets as webhook subscriptions. A client that declares the `io.modelcontextprotocol/events` extension gets the official codes (NotFound `-32023`, Forbidden `-32024`, ResourceExhausted `-32025`, Unsupported `-32026`, CallbackEndpointError `-32027`); every other client gets the legacy codes `-32011` to `-32015`. See [Error codes](/guides/mcp-events#error-codes).
+- **Who uses them**: Gizzi (`gizzi mcp events`, [CLI](/cli/mcp#mcp-events)) and the runtime's watches stream or poll when a server supports it, and fall back to webhooks.
+
 ## Storage
 
 - Runtime: `mcp_event_subscriptions` (migration V241). Secrets sealed with the runtime's token key.
