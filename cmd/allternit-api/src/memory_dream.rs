@@ -110,6 +110,24 @@ pub fn dreaming_enabled(conn: &Connection, owner: &str) -> Result<bool> {
         .unwrap_or(true))
 }
 
+pub fn auto_manage(conn: &Connection, owner: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT auto_manage FROM memory_drives WHERE kind='personal' AND scope_id=?1", params![owner], |r| r.get::<_, bool>(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
+pub fn set_auto_manage(db: &DbHandle, owner: &str, enabled: bool) -> Result<()> {
+    let n = db.connect()?.execute(
+        "UPDATE memory_drives SET auto_manage=?2 WHERE kind='personal' AND scope_id=?1",
+        params![owner, enabled],
+    )?;
+    if n == 0 {
+        return Err(ServiceError::NotFound);
+    }
+    Ok(())
+}
+
 pub fn set_dreaming(db: &DbHandle, owner: &str, enabled: bool) -> Result<()> {
     let n = db.connect()?.execute(
         "UPDATE memory_drives SET dreaming_enabled=?2 WHERE kind='personal' AND scope_id=?1",
