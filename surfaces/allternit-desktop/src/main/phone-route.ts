@@ -592,7 +592,12 @@ export function legacyHelperLane(links: () => PhoneLinkBackend | null, retiresAt
 // ── Approval classes (contract §8) ──────────────────────────────────────────
 
 export type ActionKind = 'create' | 'send' | 'open' | 'search' | 'read' | 'control' | 'other';
-export type ApprovalClass = 'send' | 'purchase' | 'security';
+/**
+ * `text` is a message to a person by text or iMessage (Native Bridge contract
+ * §2). It is never `send`: no task grant and no standing allow lifts it, and it
+ * is approved only on a full review screen.
+ */
+export type ApprovalClass = 'send' | 'purchase' | 'security' | 'text';
 
 /** Catalog app ids whose acting actions reach another person (contract §8 `send`). */
 const SEND_APPS = new Set(['messages', 'mail', 'slack', 'whatsapp', 'phone', 'facetime', 'telegram', 'signal', 'discord', 'teams', 'gmail', 'outlook', 'messenger', 'wechat', 'line', 'viber', 'skype']);
@@ -621,6 +626,16 @@ export function deriveActionKind(title: string): ActionKind {
   return 'other';
 }
 
+/** `messages.send` (any app prefix or case): the action D7 refuses and the guard holds as a text. */
+export function isMessagesSendAction(action: unknown): boolean {
+  return typeof action === 'string' && /(^|[./])messages\.send$/i.test(action.trim());
+}
+
+/** The Allternit Messages shortcut: a name with "allternit" and message, messages or imessage (contract §2.10). */
+export function isMessagesShortcut(name: string): boolean {
+  return /\ballternit\b/i.test(name) && /\b(i?messages?)\b/i.test(name);
+}
+
 /** What the router learned from phone.actions.list / phone.home.list for the approval check. */
 export interface ApprovalHints {
   action?: { kind?: ActionKind; guarded?: boolean };
@@ -636,8 +651,13 @@ export interface ApprovalHints {
 export function approvalClass(tool: string, args: Record<string, unknown>, hints: ApprovalHints = {}): ApprovalClass | null {
   const text = (v: unknown) => (typeof v === 'string' ? v : '');
   switch (tool) {
+    case 'phone.messages.send':
+    case 'phone.messages.reply':
+    case 'phone.sms.send':
+      return 'text';
     case 'phone.shortcuts.run': {
       const name = text(args.name);
+      if (isMessagesShortcut(name)) return 'text';
       if (SECURITY_RE.test(name)) return 'security';
       if (PURCHASE_RE.test(name)) return 'purchase';
       if (hints.action && hints.action.guarded === false && hints.action.kind && hints.action.kind !== 'send') return null;
@@ -645,6 +665,7 @@ export function approvalClass(tool: string, args: Record<string, unknown>, hints
     }
     case 'phone.actions.run': {
       const app = text(args.app).toLowerCase();
+      if (isMessagesSendAction(args.action)) return 'text';
       const words = actionWords(text(args.action));
       const kind = hints.action?.kind ?? deriveActionKind(words);
       if (SECURITY_RE.test(words)) return 'security';
