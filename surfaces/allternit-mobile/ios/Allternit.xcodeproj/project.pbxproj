@@ -7,6 +7,20 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		136858325A20196872CF81A0 /* MessagesSendQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */; };
+		AA96EBF41D1BB01B753AE73E /* MessageContactHandles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */; };
+		3D95E3AFB66C28D2F2434708 /* MessagesIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */; };
+		1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */; };
+		B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */; };
+		E8C11FADA2EA21848C062E40 /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E36F714838E7596086486532 /* NativeCapabilityProvider.swift */; };
+		DBB7F46DF6CAE60FBF5B4DF7 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */; };
+		06EF3794C1CDFD888D6B55C0 /* MessageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58473368A1BBBD9231659688 /* MessageModels.swift */; };
+		7DC7FF9DFB416BEC5EDBEE06 /* MessageCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD45D742A44FD70E778362C6 /* MessageCrypto.swift */; };
+		AD8EF00406283FE1D87F1ED1 /* MessageIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F21FB601E53501F8E9F852 /* MessageIndex.swift */; };
+		3E207B358F0171C06260B8E3 /* MessageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CC697C422445463D320DF6 /* MessageStore.swift */; };
+		6821FA12A5C9DF6DC2AA95BC /* MessageImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 976DB09C9B1C99A0E8B5A8F4 /* MessageImporter.swift */; };
+		60ED51539ED988D22C4712ED /* MessagesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9276E3ADA4DD282D448D56C /* MessagesProvider.swift */; };
+		E5A277D8DEB107C61FD997A1 /* MessageStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CB70F0549E949DDBB94BA43 /* MessageStoreTests.swift */; };
 		A1C0DE0100000000000000F2 /* UsageHybridViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0100000000000000F1 /* UsageHybridViews.swift */; };
 		38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */; };
 		CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */; };
@@ -1209,6 +1223,20 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesSendQueue.swift; sourceTree = "<group>"; };
+		2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageContactHandles.swift; sourceTree = "<group>"; };
+		6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesIntents.swift; sourceTree = "<group>"; };
+		4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Allternit Messages Import.shortcut"; sourceTree = "<group>"; };
+		38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Allternit Send Texts.shortcut"; sourceTree = "<group>"; };
+		E36F714838E7596086486532 /* NativeCapabilityProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityProvider.swift; sourceTree = "<group>"; };
+		687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCapabilityRegistry.swift; sourceTree = "<group>"; };
+		58473368A1BBBD9231659688 /* MessageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageModels.swift; sourceTree = "<group>"; };
+		CD45D742A44FD70E778362C6 /* MessageCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageCrypto.swift; sourceTree = "<group>"; };
+		61F21FB601E53501F8E9F852 /* MessageIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageIndex.swift; sourceTree = "<group>"; };
+		58CC697C422445463D320DF6 /* MessageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageStore.swift; sourceTree = "<group>"; };
+		976DB09C9B1C99A0E8B5A8F4 /* MessageImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageImporter.swift; sourceTree = "<group>"; };
+		F9276E3ADA4DD282D448D56C /* MessagesProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesProvider.swift; sourceTree = "<group>"; };
+		3CB70F0549E949DDBB94BA43 /* MessageStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageStoreTests.swift; sourceTree = "<group>"; };
 		A1C0DE0100000000000000F1 /* UsageHybridViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHybridViews.swift; sourceTree = "<group>"; };
 		8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceTests.swift; sourceTree = "<group>"; };
 		AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceView.swift; sourceTree = "<group>"; };
@@ -2301,6 +2329,49 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		29BE1D1C28ECECE88B57299C /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				73E34C535AB0F2AD27272B2D /* MessagesSendQueue.swift */,
+				2340D3BE990FAFF6F882A879 /* MessageContactHandles.swift */,
+				6B9AC100ACA99CC9D0312E58 /* MessagesIntents.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		23353DE7BF1AEE533F18629C /* Shortcuts */ = {
+			isa = PBXGroup;
+			children = (
+				4A5E7B24745EB186F62651B4 /* Allternit Messages Import.shortcut */,
+				38736C59C7A6B50DA7F8F531 /* Allternit Send Texts.shortcut */,
+			);
+			path = Resources/Shortcuts;
+			sourceTree = "<group>";
+		};
+		DEDDA476503B1FBB78E3FC8C /* Native */ = {
+			isa = PBXGroup;
+			children = (
+				F22354C9533CEAD7607216DB /* Messages */,
+				E36F714838E7596086486532 /* NativeCapabilityProvider.swift */,
+				687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */,
+			);
+			path = Native;
+			sourceTree = "<group>";
+		};
+		F22354C9533CEAD7607216DB /* Messages */ = {
+			isa = PBXGroup;
+			children = (
+				58473368A1BBBD9231659688 /* MessageModels.swift */,
+				CD45D742A44FD70E778362C6 /* MessageCrypto.swift */,
+				61F21FB601E53501F8E9F852 /* MessageIndex.swift */,
+				58CC697C422445463D320DF6 /* MessageStore.swift */,
+				976DB09C9B1C99A0E8B5A8F4 /* MessageImporter.swift */,
+				29BE1D1C28ECECE88B57299C /* Intents */,
+				F9276E3ADA4DD282D448D56C /* MessagesProvider.swift */,
+			);
+			path = Messages;
+			sourceTree = "<group>";
+		};
 		043FE374BFF2397B563A1CFB /* AgentActivity */ = {
 			isa = PBXGroup;
 			children = (
@@ -3045,6 +3116,7 @@
 				C59451C9C5AF1F1876D6EAD7 /* App */,
 				D0BE045E6CB7A3BA3178A988 /* Config */,
 				7921E05DCB410BADD7E8972A /* Core */,
+				23353DE7BF1AEE533F18629C /* Shortcuts */,
 				A3B30FF88BC639ABFC21F4D1 /* docs */,
 				9532FC532890F989B64EA885 /* Features */,
 				523356C40613B4027055B46C /* login-arrival */,
@@ -3163,6 +3235,7 @@
 				2C74749389075E00DEF8A9CD /* FilesPackageManifestTests.swift */,
 				2A728483272F57126FA33727 /* GenerationExperienceTests.swift */,
 				8EC97BEAC1CDE9F1E7225FFE /* KeyboardModeTests.swift */,
+				3CB70F0549E949DDBB94BA43 /* MessageStoreTests.swift */,
 				171D5808AEEEBB1DA45D9EC0 /* LinkBoardDecodingTests.swift */,
 				5BCA3210FB179716ADA1A8F7 /* McpCodeModeLifecycleTests.swift */,
 				4D3988B903632B3ADBE8074A /* LiveActivityManagerTests.swift */,
@@ -3403,6 +3476,7 @@
 				D51E92B4A2299F2BCEE38BC2 /* Files */,
 				1E73CD13D8CCBDBE6663A2F2 /* LiveActivity */,
 				1E8CB0B35BED2173B9A534FD /* Mesh */,
+				DEDDA476503B1FBB78E3FC8C /* Native */,
 				3FECEACFCACB589FB938BAF2 /* OnDevice */,
 				1E976262A56FC2264DA8B236 /* PetOffers */,
 				6DBADB870A0AC9D0C9759D8C /* Remote */,
@@ -4697,6 +4771,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1AFB0733C745E8E3E2B54306 /* Allternit.storekit in Resources */,
+				1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */,
+				B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */,
 				CF3DDCF1ECA6987106D2BA7C /* agent-frame-fixtures in Resources */,
 				FDD412BB473F64533100A53B /* fit-vectors.json in Resources */,
 				383BCF5BAB02198A6B43D69B /* picker-catalog.funded.json in Resources */,
@@ -4910,6 +4986,7 @@
 				62BCA63155FBEE453CC5AB7B /* FitVectorTests.swift in Sources */,
 				0C2C07BEE2008DE95F8B96F0 /* GenerationExperienceTests.swift in Sources */,
 				48A676ACD7FE23AE89509C3A /* KeyboardModeTests.swift in Sources */,
+				E5A277D8DEB107C61FD997A1 /* MessageStoreTests.swift in Sources */,
 				F145B9FC8506FF516F81359D /* LinkBoardDecodingTests.swift in Sources */,
 				84A9B25EBA6EE4EA1B14E785 /* McpCodeModeLifecycleTests.swift in Sources */,
 				D3F8D1E73F813E13DAAFF1D2 /* LiveActivityManagerTests.swift in Sources */,
@@ -5276,6 +5353,17 @@
 				0422985F1E276AF7A2E33E2B /* DevServerPortsView.swift in Sources */,
 				BD76E740042665FC72208C76 /* DevServerPreviewView.swift in Sources */,
 				A2C26E3E3E49D6276CFBCA36 /* DeviceAccessService.swift in Sources */,
+				E8C11FADA2EA21848C062E40 /* NativeCapabilityProvider.swift in Sources */,
+				DBB7F46DF6CAE60FBF5B4DF7 /* NativeCapabilityRegistry.swift in Sources */,
+				06EF3794C1CDFD888D6B55C0 /* MessageModels.swift in Sources */,
+				7DC7FF9DFB416BEC5EDBEE06 /* MessageCrypto.swift in Sources */,
+				AD8EF00406283FE1D87F1ED1 /* MessageIndex.swift in Sources */,
+				3E207B358F0171C06260B8E3 /* MessageStore.swift in Sources */,
+				6821FA12A5C9DF6DC2AA95BC /* MessageImporter.swift in Sources */,
+				60ED51539ED988D22C4712ED /* MessagesProvider.swift in Sources */,
+				136858325A20196872CF81A0 /* MessagesSendQueue.swift in Sources */,
+				AA96EBF41D1BB01B753AE73E /* MessageContactHandles.swift in Sources */,
+				3D95E3AFB66C28D2F2434708 /* MessagesIntents.swift in Sources */,
 				66E388E1A9838B095B27A430 /* DeviceAccessSettingsView.swift in Sources */,
 				A5E478A5820FDBDA922AF091 /* DeviceAccessStore.swift in Sources */,
 				558B0BF10D531EBF53070B1C /* DevicePairingView.swift in Sources */,
