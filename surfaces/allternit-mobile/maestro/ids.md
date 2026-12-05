@@ -32,6 +32,7 @@ When a flow gains an `id:` selector, add its row here in the same change.
 | `botShelfCreate` | — | `ios/Features/Shell/BotShelfView.swift` | `android/feature/shell/.../ModeFan.kt` |
 | `codeSessionsButton` | — | none (iOS CodeSessionsButton has no id; label "Code sessions") | `android/feature/shell/.../ShellScreens.kt` |
 | `drawerBotsRow`, `drawerMore`, `drawerPhones`, `drawerPhonesCount`, `drawerPinnedLabel`, `drawerPullSearch` (the pull-down Search pill; `drawerSearch` is now the footer Search icon) | none (Shell IA 12-04 A2) | `android/feature/shell/.../ShellDrawer.kt` |
+| `railGroupChats` (the Bots rail's one mounted bottom row, above the footer; Shell IA 12-04 A4), `shellWordmarkbots` (A:// mark + BOTS) | none | `android/feature/bots/.../BotsDrawerRail.kt`, `android/feature/shell/.../ShellDrawer.kt` |
 | `drawerSettings` | 10 | `ios/Features/History/Views/HistorySidebarView.swift:839` | `android/feature/shell/.../ShellDrawer.kt` |
 | `plusSheetAddFiles` | 11 | `ios/Features/Chat/Views/ComposerPlusSheet.swift:302` | `android/feature/shell/.../PlusSheet.kt` |
 | `plusSheetCamera` | 11 | `ios/Features/Chat/Views/ComposerPlusSheet.swift:300` | `android/feature/shell/.../PlusSheet.kt` |

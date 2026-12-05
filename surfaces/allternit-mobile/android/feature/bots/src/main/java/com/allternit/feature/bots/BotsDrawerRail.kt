@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -126,7 +127,7 @@ internal object BotRailFolderState {
     }
 }
 
-/** Adds the rail's rows to the drawer list: main bot tile + Promote, folders, Not in a project, Group chats. */
+/** Adds the rail's rows to the drawer list: main bot tile + Promote, folders, Not in a project. Group chats is [BotsGroupChatsRow]. */
 fun LazyListScope.botsDrawerRail(context: Context, store: BotModeStore, actions: BotsRailActions) {
     val main = store.agents.firstOrNull { it.isMainBot }
     val roster = store.bots
@@ -160,8 +161,7 @@ fun LazyListScope.botsDrawerRail(context: Context, store: BotModeStore, actions:
         )
     }
 
-    // ONE row at the very bottom; no chat rows in the rail.
-    item(key = "rail-groups") { GroupChatsRow(actions) }
+    // Group chats is not a list row: the drawer mounts [BotsGroupChatsRow] at its bottom (Shell IA 12-04, A4).
 }
 
 /**
@@ -286,25 +286,28 @@ private fun MainBotTile(main: BotRecord, store: BotModeStore, roster: List<BotRe
     }
 }
 
-/** Group chats: one row at the very bottom with "+" (both open the Group chats page). */
+/**
+ * Group chats: the rail's one mounted bottom row, above the shared footer (Shell IA 12-04, A4). Same shape as the
+ * Home/Code "More" row: no divider, the drawer's soft fade sits above it. "+" opens the Group chats page too.
+ */
 @Composable
-private fun GroupChatsRow(actions: BotsRailActions) {
+fun BotsGroupChatsRow(actions: BotsRailActions, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp).testTag("railGroupChats"),
+        modifier.fillMaxWidth().background(c.bgPrimary).padding(start = 8.dp, end = 8.dp).heightIn(min = 44.dp).testTag("railGroupChats"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 52.dp).clickable(role = Role.Button, onClick = actions.onOpenGroups).padding(start = 20.dp),
+            Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button, onClickLabel = "Opens Group chats", onClick = actions.onOpenGroups).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(painterResource(DesignR.drawable.ph_users_three), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+            Icon(painterResource(DesignR.drawable.ph_users_three), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
             Text("Group chats", color = c.textPrimary, fontSize = 16.sp)
         }
         Box(Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "New group chat", onClick = actions.onOpenGroups), contentAlignment = Alignment.Center) {
             Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.width(10.dp))
     }
 }
