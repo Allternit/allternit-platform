@@ -694,6 +694,21 @@ fn find_entry(drive: &DriveRecord, id: &str) -> service::Result<(String, String,
     Ok((head, path, entry))
 }
 
+/// One activity row for a single-entry edit or forget: the entry id and topic
+/// file only, never the memory text. Best effort, like every activity row.
+fn log_entry_change(db: &crate::db::DbHandle, user: &str, kind: &'static str, title: &str, id: &str, path: &str, revision: &str) {
+    crate::memory_activity::record_db(
+        db,
+        user,
+        crate::memory_activity::Activity {
+            kind,
+            title: title.to_string(),
+            extra: Some(json!({ "entry_id": id, "topic": path.strip_suffix(".md").unwrap_or(path), "path": path, "revision": revision })),
+            ..Default::default()
+        },
+    );
+}
+
 /// Rewrite one entry in place by id. 404 when missing, 409 when `if_version` is stale.
 pub(crate) fn edit_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveRecord, id: &str, edit: &EntryEdit) -> service::Result<Value> {
     for attempt in 0..=4 {
@@ -722,7 +737,10 @@ pub(crate) fn edit_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveReco
         }
         let op = Operation::UpsertEntry { path: new_path.clone(), entry: entry.clone() };
         match scopes::apply_for(db, user, drive, &head, &[op], "Edit memory") {
-            Ok(r) => return Ok(json!({ "revision": r.revision, "entry_id": entry.id, "path": new_path, "version": entry_version(&entry)? })),
+            Ok(r) => {
+                log_entry_change(db, user, "saved", "Edited a memory", id, &new_path, &r.revision);
+                return Ok(json!({ "revision": r.revision, "entry_id": entry.id, "path": new_path, "version": entry_version(&entry)? }));
+            }
             Err(ServiceError::Drive(DriveError::Conflict { .. })) if attempt < 4 => continue,
             Err(e) => return Err(e),
         }
@@ -733,9 +751,12 @@ pub(crate) fn edit_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveReco
 /// Forget one entry by id. History is kept (use purge to erase it).
 pub(crate) fn forget_entry(db: &crate::db::DbHandle, user: &str, drive: &DriveRecord, id: &str) -> service::Result<Value> {
     for attempt in 0..=4 {
-        let (head, _, _) = find_entry(drive, id)?;
+        let (head, path, _) = find_entry(drive, id)?;
         match scopes::apply_for(db, user, drive, &head, &[Operation::DeleteEntry { id: id.to_string() }], "Forget memory") {
-            Ok(r) => return Ok(json!({ "revision": r.revision, "entry_id": id, "forgotten": true })),
+            Ok(r) => {
+                log_entry_change(db, user, "forgot", "Forgot a memory", id, &path, &r.revision);
+                return Ok(json!({ "revision": r.revision, "entry_id": id, "forgotten": true }));
+            }
             Err(ServiceError::Drive(DriveError::Conflict { .. })) if attempt < 4 => continue,
             Err(e) => return Err(e),
         }
