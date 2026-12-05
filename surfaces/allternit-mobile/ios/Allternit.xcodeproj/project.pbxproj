@@ -954,6 +954,8 @@
 		D642946A4F9D75A64269D90C /* ContextUsageMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D69F5A35B9CCBC47EE3A7F17 /* ContextUsageMeter.swift */; };
 		D71588443F0CE7D3B0997286 /* StatusIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AA47FC9C8EFA2D7A77BEF6 /* StatusIntents.swift */; };
 		D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B32E0565DA7953C599388DC /* ACIComputersPane.swift */; };
+		EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EB3FC8511029DDAE8ED076D /* HostParse.swift */; };
+		EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */; };
 		D793BAB2C6CA36C8B5B8D4FC /* CodeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5933541AB5CBF27334FF2068 /* CodeEditorView.swift */; };
 		D7A2B9701F22407C5FDF022F /* DoIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2E12B37432E8F967543E2B /* DoIntents.swift */; };
 		D7CB3ECC567DA0E6372C1DBF /* AgentSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5ABE98CBC903A69C89BB489 /* AgentSession.swift */; };
@@ -1106,6 +1108,7 @@
 		F8D9AE4EB46B4586F4B23A23 /* FilesDrive.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB6DE4F1B0BFC9A1C8E4C70D /* FilesDrive.swift */; };
 		F8E05E4FDA675744F5BCC576 /* SignInStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04C149B0A01C7747EF87F4A3 /* SignInStageView.swift */; };
 		F997F84F98D89C84EA504ADD /* ShellSessionsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCF5575D03B356D05D3E8CB /* ShellSessionsStoreTests.swift */; };
+		4D5EAFB657F154E5E731A00F /* HostParseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4E3413B627806D47F8BC400 /* HostParseTests.swift */; };
 		B8182BF7D8EC5B9B1D9CA27B /* RailSectionsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E477820DDAD89DFD792A3C8 /* RailSectionsStoreTests.swift */; };
 		F9AE9C7766C4FC55919A399F /* LibrarySectionChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E7B3B373CACF55CD3AD9DF /* LibrarySectionChrome.swift */; };
 		F9C4E2F6EB612BA2F911BE62 /* SSHConnectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AD444127C4286C673A6E09B /* SSHConnectionModels.swift */; };
@@ -1429,6 +1432,8 @@
 		2A7F365B18052381753C55D1 /* StudioJobsClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioJobsClientTests.swift; sourceTree = "<group>"; };
 		2AF4E33B63F88A2054537301 /* BudgetDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetDashboardView.swift; sourceTree = "<group>"; };
 		2B32E0565DA7953C599388DC /* ACIComputersPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIComputersPane.swift; sourceTree = "<group>"; };
+		5EB3FC8511029DDAE8ED076D /* HostParse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostParse.swift; sourceTree = "<group>"; };
+		46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAddComputerSheet.swift; sourceTree = "<group>"; };
 		2B9519E9FB07A25AFD180DC8 /* BotLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLiveActivity.swift; sourceTree = "<group>"; };
 		2C74749389075E00DEF8A9CD /* FilesPackageManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPackageManifestTests.swift; sourceTree = "<group>"; };
 		2D10E429066BBA9B9A257F43 /* ArtifactBodyEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactBodyEditing.swift; sourceTree = "<group>"; };
@@ -2164,6 +2169,7 @@
 		EB7BF1CF7275E9B4D43A827D /* AccountPairAnswerRoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountPairAnswerRoomTests.swift; sourceTree = "<group>"; };
 		EBA01BD4FD64CA0F66DDD243 /* IMRunMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMRunMessage.swift; sourceTree = "<group>"; };
 		EBCF5575D03B356D05D3E8CB /* ShellSessionsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSessionsStoreTests.swift; sourceTree = "<group>"; };
+		A4E3413B627806D47F8BC400 /* HostParseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostParseTests.swift; sourceTree = "<group>"; };
 		0E477820DDAD89DFD792A3C8 /* RailSectionsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailSectionsStoreTests.swift; sourceTree = "<group>"; };
 		EBE80E738D829F2E8E018127 /* MeetBotCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetBotCatalog.swift; sourceTree = "<group>"; };
 		EC97BA44F5DC792E24CC1FB8 /* MeetingLiveSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingLiveSession.swift; sourceTree = "<group>"; };
@@ -2780,6 +2786,8 @@
 				A1A1000000000000000000F1 /* ACIComputerSubagentLine.swift */,
 				A1A100000000000000000032 /* ACIAgentReplayView.swift */,
 				A1A100000000000000000031 /* ACIAgentTile.swift */,
+				5EB3FC8511029DDAE8ED076D /* HostParse.swift */,
+				46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */,
 				4776768AC72546905DC10A9B /* ACIConsoleTerminalFiles.swift */,
 				6CD577FADF6DABC75EFEE188 /* ACIExtensionsView.swift */,
 				C4AFF10DF855CBDB7FBCF289 /* ACIHoldButton.swift */,
@@ -3285,6 +3293,7 @@
 				5F2552BA188E7C9D07A1C54A /* SessionStartTests.swift */,
 				4CD61D352B399D6B2DAAF4C4 /* SettingsReachabilityTests.swift */,
 				EBCF5575D03B356D05D3E8CB /* ShellSessionsStoreTests.swift */,
+				A4E3413B627806D47F8BC400 /* HostParseTests.swift */,
 				0E477820DDAD89DFD792A3C8 /* RailSectionsStoreTests.swift */,
 				CD606A99436001372F41180D /* ShortcutBridgeTests.swift */,
 				02E07C86160E45F3AB6E63B0 /* SkillResultTests.swift */,
@@ -5040,6 +5049,7 @@
 				E9814EFD6A191C3DF6C2E71D /* SessionStartTests.swift in Sources */,
 				2BB5B2F996495AC86C6DCD0C /* SettingsReachabilityTests.swift in Sources */,
 				F997F84F98D89C84EA504ADD /* ShellSessionsStoreTests.swift in Sources */,
+				4D5EAFB657F154E5E731A00F /* HostParseTests.swift in Sources */,
 				B8182BF7D8EC5B9B1D9CA27B /* RailSectionsStoreTests.swift in Sources */,
 				8E173FE114834B6175B00805 /* ShortcutBridgeTests.swift in Sources */,
 				1F19AD3DEA0C4141813E42BC /* SkillResultTests.swift in Sources */,
@@ -5072,6 +5082,8 @@
 				A1A1000000000000000000F2 /* ACIComputerSubagentLine.swift in Sources */,
 				A1A100000000000000000042 /* ACIAgentReplayView.swift in Sources */,
 				A1A100000000000000000041 /* ACIAgentTile.swift in Sources */,
+				EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */,
+				EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,
 				A1A100000000000000000013 /* ComputerAgentsStore.swift in Sources */,

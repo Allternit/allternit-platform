@@ -4,9 +4,10 @@ import UIKit
 /// ACI › Computers, as the web phone draws it (AciScreen.tsx `ComputersPane`):
 /// "Computers" header with plain search and Filter icons (G1: the shared top
 /// search field and `PhoneFilterMenu` with Status), the dark "+ Add computer"
-/// pill (pairing steps sheet), View a
-/// computer's screen, the paired computers (MachinesPanel `list`), linked
-/// phones, cloud computer backups, workflows and operator keys.
+/// pill (signed in: the Add a computer sheet, I6; signed out: the pairing
+/// steps), View a computer's screen, Quick connect (signed in), the paired
+/// computers (MachinesPanel `list`), linked phones, cloud computer backups,
+/// workflows and operator keys.
 struct ACIComputersPane: View {
     /// Opens the drawer from the ☰ in the nav bar.
     var onMenu: () -> Void = {}
@@ -40,6 +41,21 @@ struct ACIComputersPane: View {
     #endif
     /// Set by a chat line's Open: scroll to that tile.
     @ObservedObject private var nav = ACINavStore.shared
+    /// The Add a computer sheet (I6): nil = closed, else the Quick connect text.
+    @State private var addRequest: AddRequest? = nil
+    /// What to open once the add sheet is gone (its Pair / Cloud tiles).
+    @State private var afterAdd: AfterAdd? = nil
+    @State private var isCloudOpen = false
+    /// Bumped after the add sheet saves a host, so the console re-reads its list (O5).
+    @State private var consoleReload = 0
+    @Environment(\.isViewPreview) private var isViewPreview
+
+    private struct AddRequest: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+
+    private enum AfterAdd { case pair, cloud }
 
     /// The Filter menu's Status group (the row's own online rule).
     private enum StatusFilter: CaseIterable {
@@ -99,7 +115,9 @@ struct ACIComputersPane: View {
                     }
                     if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
-                    if consoleOn { ACIConsoleSection() }
+                    // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
+                    if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
+                    if consoleOn { ACIConsoleSection(reloadKey: consoleReload, readsSavedServers: !isViewPreview) }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
                     machines
                     ACILinkedPhonesSection()
@@ -150,8 +168,13 @@ struct ACIComputersPane: View {
             }
         }
         .overlay(alignment: .bottom) {
+            // I6 (P3b): signed in, the pill opens the Add a computer sheet (one field, Found on
+            // your network, Import / Pair / Cloud); signed out it keeps the pairing steps, since
+            // the SSH routes live on a signed-in computer.
             PhoneNewPill(title: "Add computer", hidden: barHidden) {
-                withAnimation(PolishTokens.sheet) { isPairOpen = true }
+                withAnimation(PolishTokens.sheet) {
+                    if auth.isSignedIn { addRequest = AddRequest(text: "") } else { isPairOpen = true }
+                }
             }
         }
         .overlay {
@@ -194,6 +217,22 @@ struct ACIComputersPane: View {
         .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
+        .sheet(item: $addRequest, onDismiss: {
+            // Pair / Cloud open only after the add sheet has gone, so two sheets never race.
+            switch afterAdd {
+            case .pair: isPairOpen = true
+            case .cloud: isCloudOpen = true
+            case nil: break
+            }
+            afterAdd = nil
+        }) { request in
+            ACIAddComputerSheet(initial: request.text,
+                                onSaved: { consoleReload += 1 },
+                                onPair: { afterAdd = .pair },
+                                onCloud: { afterAdd = .cloud })
+        }
+        // The existing hosted-computer flow (the add sheet's Cloud tile).
+        .sheet(isPresented: $isCloudOpen) { ComputeGateSheet() }
         .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
         .fullScreenCover(item: $openComputer) { computer in
             ACIComputerDesktopCover(computer: computer, backTitle: "Computers")
@@ -1102,17 +1141,29 @@ struct ACIWorkflowsSection: View {
 /// show their last sample and are never woken. Neutral grey meters; a
 /// meter turns amber at 85% or more.
 struct ACIConsoleSection: View {
+    /// Bump to re-read the list (the Add a computer sheet saved a host).
+    var reloadKey: Int = 0
+    /// O5: also read the user's computer's saved SSH servers (off in the ACI home live preview).
+    var readsSavedServers: Bool = true
+
     private enum Phase { case loading, ready([ACIComputersClient.ConsoleComputer]), unavailable, failed(String) }
     @State private var phase: Phase = .loading
     @State private var attempt = 0
     @State private var selected: ACIComputersClient.ConsoleComputer? = nil
+    /// Servers saved over SSH on the user's computer (runtime `GET /computers?kind=byo_vps`, provider ssh).
+    @State private var saved: [ACIComputersClient.ConsoleComputer] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             content
         }
         .padding(.bottom, 8)
-        .task(id: attempt) { await load() }
+        .task(id: "\(attempt)-\(reloadKey)") { await load() }
+        // Read apart from the cloud list, so a slow or missing computer never holds it up or turns it into an error.
+        .task(id: "\(attempt)-\(reloadKey)-\(readsSavedServers)") {
+            guard readsSavedServers else { return }
+            saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
+        }
         .sheet(item: $selected) { ACIConsoleDetailView(computer: $0) }
     }
 
@@ -1130,9 +1181,10 @@ struct ACIConsoleSection: View {
                 note(message)
                 ACIPillButton(title: "Try again") { attempt += 1 }
             }
-        case .ready(let rows) where rows.isEmpty:
+        case .ready(let cloud) where ACISavedServers.merge(cloud: cloud, saved: saved).isEmpty:
             FriendlyStateView(title: "No computers yet. Add one above and it shows its health here.", art: .connectScene, size: .panel)
-        case .ready(let rows):
+        case .ready(let cloud):
+            let rows = ACISavedServers.merge(cloud: cloud, saved: saved)
             let online = rows.filter(\.isOnline).count
             Text("\(rows.count) computers · \(online) online")
                 .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
@@ -1153,10 +1205,22 @@ struct ACIConsoleSection: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            ForEach(rows) { row in
+            ForEach(rows.filter { !ACISavedServers.isSaved($0) }) { row in
                 Button { selected = row } label: { card(row) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Opens details")
+            }
+            let servers = rows.filter(ACISavedServers.isSaved)
+            if !servers.isEmpty {
+                Text(ACISavedServers.group)
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                    .padding(.top, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(servers) { row in
+                    Button { selected = row } label: { card(row) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens details")
+                }
             }
         }
     }
@@ -1179,7 +1243,11 @@ struct ACIConsoleSection: View {
             }
             Text([c.provider, c.region, c.os].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            if let s = c.lastSample {
+            if ACISavedServers.isSaved(c) {
+                // Saved over SSH: no Allternit runtime, so no health sample to wait for.
+                Text(ACISavedServers.noRuntime)
+                    .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+            } else if let s = c.lastSample {
                 meter("CPU", s.cpu.percent)
                 meter("Memory", s.memoryPercent)
                 meter("Disk", s.diskPercent)
@@ -1221,7 +1289,8 @@ struct ACIConsoleSection: View {
     }
 
     private func load() async {
-        phase = .loading
+        // A re-read after a save keeps the list on screen instead of flashing the loading line.
+        if case .ready = phase, reloadKey > 0 {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {
@@ -1260,6 +1329,46 @@ struct ACIConsoleDetailView: View {
     @State private var section: Section = .overview
 
     var body: some View {
+        if ACISavedServers.isSaved(computer) {
+            savedServer
+        } else {
+            tabs
+        }
+    }
+
+    /// A server saved over SSH (I6, decision O5) has no Allternit runtime, so the cloud host
+    /// routes have nothing for it: say so once instead of ten tabs of "not available"
+    /// (S0 §5 "No Allternit runtime on this computer").
+    private var savedServer: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    consoleCard {
+                        Text(ACISavedServers.noRuntime)
+                            .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Allternit reaches this server over SSH. Live health, services, files and settings show here once the Allternit runtime runs on it.")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    consoleCard {
+                        if let address = computer.address { consoleRow("Address", address) }
+                        consoleRow("Added as", ACISavedServers.label)
+                        consoleRow("Status", computer.status.isEmpty ? "Unknown" : computer.status.capitalized)
+                        if !computer.os.isEmpty { consoleRow("System", computer.os) }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color("BgPrimary"))
+            .navigationTitle(computer.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .accessibilityIdentifier("aciConsoleSavedServer")
+        }
+    }
+
+    private var tabs: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
