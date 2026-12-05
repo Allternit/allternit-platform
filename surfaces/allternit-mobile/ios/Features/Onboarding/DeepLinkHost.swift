@@ -181,7 +181,9 @@ struct DeepLinkHost: ViewModifier {
         case .invite(let url):
             inviteURL = IdentifiableURL(url: url)
         case .computers:
-            isComputersPresented = true
+            // ACI Computers, the same page the drawer opens (was Settings › Devices).
+            modeStore.selectBarItem(.aci)
+            ACINavStore.shared.open(.computers)
         case .computerConsole(let id):
             consoleComputer = ConsoleComputerLink(id: id)
         case .computerRun(let computerId, let runId):

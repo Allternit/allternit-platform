@@ -43,6 +43,7 @@ struct BotChatSessionView: View {
     @State private var isEditFormPresented = false
     @State private var isDetailsPresented = false
     @State private var threadEnvironment: ThreadEnvironment? = nil
+    @State private var threadEnvironmentState: BotThreadDetailsSheet.LoadState = .loading
     @State private var isDeleteConfirmPresented = false
     @State private var deleteError: String?
     @State private var sessionId: String? = nil
@@ -62,6 +63,7 @@ struct BotChatSessionView: View {
     @State private var tasksFolded = false
     /// The same stored layout as the other bot thread overviews.
     @AppStorage("allternit.session-overview.layout.bot-threads") private var threadsLayoutRaw = OverviewLayout.list.rawValue
+    @AppStorage("allternit.session-overview.layout.bot-tasks") private var tasksLayoutRaw = OverviewLayout.list.rawValue
     @Environment(\.dismiss) private var dismiss
     @ReducedMotion private var reduceMotion
 
@@ -134,13 +136,29 @@ struct BotChatSessionView: View {
             .sheet(isPresented: $isDetailsPresented) {
                 if let thread {
                     BotThreadDetailsSheet(
+                        title: thread.displayTitle,
+                        status: thread.status,
+                        kind: thread.kind,
+                        botName: bot.botDisplayName,
+                        environmentState: threadEnvironmentState,
                         environment: threadEnvironment,
                         resolvable: thread.kind == "task" && thread.group != "resolved" && thread.status != "proposed",
                         acting: isActing,
                         onResolve: { act(thread, .resolve) })
                         .task(id: thread.id) {
-                            threadEnvironment = try? await ThreadsClient.shared.environment(threadId: thread.id)
+                            threadEnvironmentState = .loading
+                            do {
+                                threadEnvironment = try await ThreadsClient.shared.environment(threadId: thread.id)
+                                threadEnvironmentState = .loaded
+                            } catch {
+                                threadEnvironmentState = .failed
+                            }
                         }
+                } else {
+                    // No thread behind this chat: still show the bot, never a blank sheet.
+                    BotThreadDetailsSheet(
+                        title: bot.botDisplayName, status: "", kind: "chat", botName: bot.botDisplayName,
+                        environmentState: .loaded, environment: nil, resolvable: false, acting: false, onResolve: {})
                 }
             }
             .sheet(isPresented: $isEditFormPresented) {
@@ -239,7 +257,8 @@ struct BotChatSessionView: View {
                 BotThreadTasksView(bot: bot, currentSessionId: sessionId, onOpen: { open($0) },
                                    dockTitle: "Tasks", dockChrome: listDockChrome, dockOptions: listDockOptions,
                                    showsProgressLine: true, query: listQuery, statusFilter: listStatus,
-                                   stepsFolded: tasksFolded)
+                                   stepsFolded: tasksFolded,
+                                   layout: OverviewLayout(stored: tasksLayoutRaw) ?? .list)
                     .dockTrailingReserve(listTrailingReserve)
                 BotTabComposer(placeholder: placeholder, topDeck: AnyView(deck)) { text in
                     // A task asked for here goes into this thread's chat.
@@ -599,12 +618,13 @@ struct BotChatSessionView: View {
     private var isListTab: Bool { deckTab == .threads || deckTab == .tasks }
     private var listDocked: Bool { isListTab && listDocking }
 
-    /// Threads tab layouts: no Deck (FEEDBACK 101, a lone card filled the tab).
-    private static let threadsLayouts: [OverviewLayout] = [.list, .grid]
+    /// Threads and Tasks tab layouts: List · Grid · Deck (Eoj 12-05: Deck added back).
+    private static let threadsLayouts: [OverviewLayout] = OverviewLayout.allCases
     /// The small avatar before the docked title.
     private static let dockAvatar: CGFloat = 24
     /// Search · Filter · Layout · New.
-    private static let listCapsuleIcons = 4
+    /// Search · Filter · Layout (+ Fold on Tasks). No New: the composer starts a thread.
+    private var listCapsuleIcons: Int { deckTab == .tasks ? 4 : 3 }
 
     /// The header row is drawn by this view (no nav bar), so the title docks
     /// as an overlay: the layer starts at the status bar and the row sits right
@@ -617,7 +637,7 @@ struct BotChatSessionView: View {
 
     /// The docked title stops left of the capsule (its 12 pt inset included).
     private var listTrailingReserve: CGFloat {
-        PhoneHeaderMetrics.capsuleWidth(icons: Self.listCapsuleIcons) + 12
+        PhoneHeaderMetrics.capsuleWidth(icons: listCapsuleIcons) + 12
     }
 
     /// The capsule on the title's rest row, the header swap and the bot's
@@ -657,11 +677,12 @@ struct BotChatSessionView: View {
                                  label: tasksFolded ? "Show all steps" : "Fold all steps") {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { tasksFolded.toggle() }
                 }
+            }
+            if deckTab == .tasks {
+                PhoneViewButton(raw: $tasksLayoutRaw, fallback: .list, options: Self.threadsLayouts)
             } else {
                 PhoneViewButton(raw: $threadsLayoutRaw, fallback: .list, options: Self.threadsLayouts)
             }
-            PhoneCapsuleIcon(systemName: "plus", label: "New thread") { newThread() }
-                .disabled(isActing)
         }
     }
 
@@ -680,21 +701,6 @@ struct BotChatSessionView: View {
             .padding(.bottom, 6)
         }
         .padding(.top, 4)
-    }
-
-    /// New: an empty thread for this bot, opened in its own chat.
-    private func newThread() {
-        isActing = true
-        Task {
-            defer { isActing = false }
-            do {
-                let id = try await store.newThreadSession(for: bot)
-                navigator.open(.chat(botId: bot.id, sessionId: id))
-                await store.refreshThreads()
-            } catch {
-                actionError = "Couldn't start a thread. Try again."
-            }
-        }
     }
 
     /// The bot pill: avatar and name only. On the Threads and Tasks tabs it
