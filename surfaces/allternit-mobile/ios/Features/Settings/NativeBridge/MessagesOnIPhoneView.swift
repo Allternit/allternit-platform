@@ -228,3 +228,117 @@ struct MessagesSelectChatsView: View {
 extension MessageAccessRequest: Identifiable {
     var id: String { principal }
 }
+
+#if DEBUG
+import UIKit
+
+/// Debug only: opens one Native Bridge Messages screen with fixtures, for
+/// Simulator screenshots (`-nb-gallery <page>`, add `-nb-gallery-dark` for
+/// dark). Pages: messages, chats, agent, shortcuts, access, review.
+/// Seeds the Simulator's own message store with three made-up chats, one
+/// allowed agent and one access request the first time it runs.
+@MainActor enum MessagesBridgeGallery {
+    private static var window: UIWindow?
+    static let agent = "bot:errand"
+
+    static func installIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-nb-gallery"), i + 1 < args.count else { return }
+        let page = args[i + 1]
+        let dark = args.contains("-nb-gallery-dark")
+        seed()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert + 1
+            w.overrideUserInterfaceStyle = dark ? .dark : .light
+            w.rootViewController = UIHostingController(rootView: MessagesBridgeGalleryPage(page: page))
+            w.makeKeyAndVisible()
+            window = w
+        }
+    }
+
+    private static func seed() {
+        Task { await DeviceAccessStore.shared.setEnabled(.messages, true) }
+        let store = MessageStore.shared
+        if (try? store.conversations(sharedOnly: false).isEmpty) == false { return }
+        let now = Date()
+        func iso(_ minutesAgo: Double) -> String {
+            ISO8601DateFormatter().string(from: now.addingTimeInterval(-minutesAgo * 60))
+        }
+        let rows: [[String: Any]] = [
+            ["id": "g1", "conversation": "+15555550101", "conversation_title": "Mom", "date": iso(240), "from_me": false,
+             "sender": "+15555550101", "body": "Are you coming Sunday?", "is_contact": true],
+            ["id": "g2", "conversation": "+15555550101", "conversation_title": "Mom", "date": iso(200), "from_me": true,
+             "body": "Yes, around 2."],
+            ["id": "g3", "conversation": "+15555550142", "conversation_title": "Sam Rivera", "date": iso(90), "from_me": false,
+             "sender": "+15555550142", "body": "Can you send the invoice when you get a chance?", "is_contact": true],
+            ["id": "g4", "conversation": "chat-weekend", "conversation_title": "Weekend crew", "is_group": true, "date": iso(30),
+             "from_me": false, "sender": "+15555550177", "body": "Lake on Saturday?", "is_contact": true],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: ["version": 1, "mode": "manual", "messages": rows]) else { return }
+        _ = try? MessageImporter(store: store).importPayload(data, mode: .manual)
+        guard let chats = try? store.conversations(sharedOnly: false) else { return }
+        let oneToOne = chats.filter { !$0.isGroup }.map(\.id)
+        try? store.setShared(Set(oneToOne), true)
+        try? store.saveGrant(MessageGrant(principal: agent, canRead: true, canSend: true, canAttachments: false,
+                                          conversationIds: oneToOne, updatedAt: now, revoked: false))
+        try? store.addAccessRequest(MessageAccessRequest(principal: "mcp:claude-desktop",
+                                                         scopes: ["messages:read", "messages:send"],
+                                                         reason: "Answer texts about the move", requestedAt: now))
+        MessagesActivityLog.shared.record(principal: agent, kind: .accessAllowed(chats: oneToOne.count, canSend: true))
+    }
+
+    static var textHold: InboxItem {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(9 * 60))
+        let json = """
+        {"id":"text:tx1","kind":"approval","botId":"errand","botName":"Errand bot","threadId":"t1",
+         "summary":"Errand bot wants to text Sam Rivera","at":"2026-12-05T15:00:00Z",
+         "primary":{"action":"open","label":"Review"},"actions":["open","deny"],"subkind":"text_send",
+         "approveInline":false,"payloadHash":"sha256:demo","expiresAt":"\(expires)",
+         "provenance":{"tainted":true,"source":"messages"},
+         "detail":{"textSend":{"jobId":"job1","principal":"bot:errand","conversationId":"c_demo",
+          "conversationTitle":"Sam Rivera","isGroup":false,"channel":"imessage",
+          "text":"Hi Sam, the invoice is attached in your email. Thanks for your patience!",
+          "payloadHash":"sha256:demo","expiresAt":"\(expires)"}}}
+        """
+        return try! JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
+    }
+}
+
+private struct MessagesBridgeGalleryPage: View {
+    let page: String
+    @ObservedObject private var model = MessagesSettingsModel.shared
+
+    var body: some View {
+        switch page {
+        case "review":
+            NavigationStack {
+                ScrollView {
+                    TextSendReviewView(item: MessagesBridgeGallery.textHold,
+                                       source: TextSendSource(approve: { _, _ in }, deny: { _ in }))
+                }
+                .background(Color("BgPrimary").ignoresSafeArea())
+                .navigationTitle("Review text")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        case "access":
+            if let request = model.requests.first {
+                MessagesAccessRequestSheet(request: request)
+            } else {
+                Text("No access request").onAppear { model.reload() }
+            }
+        default:
+            NavigationStack {
+                switch page {
+                case "chats": MessagesSelectChatsView()
+                case "agent": MessagesAgentView(principal: MessagesBridgeGallery.agent)
+                case "shortcuts": MessagesShortcutSetupView()
+                default: MessagesOnIPhoneView()
+                }
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+        }
+    }
+}
+#endif

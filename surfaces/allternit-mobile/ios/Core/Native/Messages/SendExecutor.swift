@@ -526,3 +526,26 @@ final class MessagesActivityLog: ObservableObject {
 
     func entries(for principal: String) -> [Entry] { entries.filter { $0.principal == principal } }
 }
+
+// MARK: - I3 join: the send shortcut drains this executor's queue
+
+extension SendExecutor: MessagesSendQueue {
+    func pendingSends() async throws -> [PendingSend] {
+        pendingTexts().map {
+            PendingSend(id: $0.id, recipient: $0.recipient, body: $0.body, idempotencyKey: $0.idempotencyKey)
+        }
+    }
+
+    func complete(id: String, outcome: SendOutcome, detail: String?) async throws {
+        // `detail` is free text from the Shortcut: never kept or logged.
+        completeText(id: id, result: QueuedTextResult(rawValue: outcome.rawValue) ?? .failed)
+    }
+
+    /// Called once at app launch: the I3 intents read approved texts from this
+    /// executor, and sends go through the send shortcut when it is installed
+    /// (otherwise the compose sheet, D10).
+    static func installShortcutQueue() {
+        MessagesSendQueueRegistry.install(shared)
+        shared.shortcutQueueInstalled = true
+    }
+}

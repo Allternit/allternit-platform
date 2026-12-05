@@ -4784,6 +4784,8 @@
 				D2757DF1F237E7AACF033950 /* PrivacyInfo.xcprivacy in Resources */,
 				ACEBA10DB133793B777D5B2F /* Secrets.xcconfig.example in Resources */,
 				E264A972657C5DCE8EF5153B /* login-arrival.html in Resources */,
+				1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */,
+				B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */,
 				EC2E5A23445F91AC26F66304 /* meet-team-network.mp4 in Resources */,
 				6C1DE4AF9E06DFE2EF88FC26 /* pdf-templates.js in Resources */,
 				E965F689BBDE53F59EDB6272 /* phone-actions-catalog.json in Resources */,
@@ -4803,8 +4805,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				1AFB0733C745E8E3E2B54306 /* Allternit.storekit in Resources */,
-				1E972B0AE7162DE237393B98 /* Allternit Messages Import.shortcut in Resources */,
-				B0A43949853D41B40685977F /* Allternit Send Texts.shortcut in Resources */,
 				CF3DDCF1ECA6987106D2BA7C /* agent-frame-fixtures in Resources */,
 				FDD412BB473F64533100A53B /* fit-vectors.json in Resources */,
 				383BCF5BAB02198A6B43D69B /* picker-catalog.funded.json in Resources */,
