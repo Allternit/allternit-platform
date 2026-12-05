@@ -934,6 +934,7 @@
 		D71588443F0CE7D3B0997286 /* StatusIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AA47FC9C8EFA2D7A77BEF6 /* StatusIntents.swift */; };
 		D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B32E0565DA7953C599388DC /* ACIComputersPane.swift */; };
 		EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EB3FC8511029DDAE8ED076D /* HostParse.swift */; };
+		A9D29A0001B2C3D4E5F60718 /* ComputerScreenTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */; };
 		EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */; };
 		D793BAB2C6CA36C8B5B8D4FC /* CodeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5933541AB5CBF27334FF2068 /* CodeEditorView.swift */; };
 		D7A2B9701F22407C5FDF022F /* DoIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2E12B37432E8F967543E2B /* DoIntents.swift */; };
@@ -1402,6 +1403,7 @@
 		2AF4E33B63F88A2054537301 /* BudgetDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetDashboardView.swift; sourceTree = "<group>"; };
 		2B32E0565DA7953C599388DC /* ACIComputersPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIComputersPane.swift; sourceTree = "<group>"; };
 		5EB3FC8511029DDAE8ED076D /* HostParse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostParse.swift; sourceTree = "<group>"; };
+		A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerScreenTile.swift; sourceTree = "<group>"; };
 		46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAddComputerSheet.swift; sourceTree = "<group>"; };
 		2B9519E9FB07A25AFD180DC8 /* BotLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLiveActivity.swift; sourceTree = "<group>"; };
 		2C74749389075E00DEF8A9CD /* FilesPackageManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPackageManifestTests.swift; sourceTree = "<group>"; };
@@ -2719,6 +2721,7 @@
 				2B32E0565DA7953C599388DC /* ACIComputersPane.swift */,
 				5EB3FC8511029DDAE8ED076D /* HostParse.swift */,
 				46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */,
+				A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */,
 				4776768AC72546905DC10A9B /* ACIConsoleTerminalFiles.swift */,
 				6CD577FADF6DABC75EFEE188 /* ACIExtensionsView.swift */,
 				C4AFF10DF855CBDB7FBCF289 /* ACIHoldButton.swift */,
@@ -4999,6 +5002,7 @@
 				D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */,
 				EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */,
 				EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */,
+				A9D29A0001B2C3D4E5F60718 /* ComputerScreenTile.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,
 				8FC14EF1D85C458EC58EA0CE /* ACIExtensionsView.swift in Sources */,
