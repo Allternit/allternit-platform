@@ -36,7 +36,12 @@ export function platformBotFields(bot: Bot, soul: string | null) {
     enabled_modes: ["chat"],
     trust_tier: "standard",
     is_bot: true,
-    bot_profile: { displayName, tagline: bot.description.trim() || undefined },
+    bot_profile: {
+      displayName,
+      tagline: bot.description.trim() || undefined,
+      // Left out when unset, so bots without an accent keep their sync hash.
+      accentColor: bot.accent || undefined,
+    },
     // Left out when unset, so bots without a runtime keep their sync hash.
     config: bot.botBrain ? { localBot: bot.name, botBrain: bot.botBrain } : { localBot: bot.name },
   }
