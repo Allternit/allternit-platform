@@ -508,8 +508,14 @@ struct ShellModeOrb: View {
 
     @EnvironmentObject private var modeStore: AppModeStore
     @ReducedMotion private var reduced
+    /// Inside an ACI home live preview the shell's own orb is the only one (I5b).
+    @Environment(\.isViewPreview) private var isViewPreview
 
     var body: some View {
+        if isViewPreview { EmptyView() } else { orb }
+    }
+
+    private var orb: some View {
         ModeOrbView(mode: modeStore.shellMode,
                     size: size,
                     onSelect: select,

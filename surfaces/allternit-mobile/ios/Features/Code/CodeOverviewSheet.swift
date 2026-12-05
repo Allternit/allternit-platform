@@ -205,13 +205,6 @@ struct CodeSessionsOverview: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
-    /// The window's top safe-area inset. This screen is a full-screen cover, so the docking
-    /// title's frame starts at the status bar and the header row (8 pt padding + a 44 pt button)
-    /// is centred at safeTop + 30. A fixed 30 put the resting title under the back button.
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     private var sessionsScreen: some View {
         let result = filterCodeSessionRows(sessions, filter: filter, status: status)
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -219,7 +212,10 @@ struct CodeSessionsOverview: View {
         return ZStack(alignment: .top) {
             // The block title docks into the header, 12 pt after the back button, as the list scrolls (A1).
             DockingTitleList(title: "Sessions",
-                             chrome: .overlay(barCenter: windowSafeTop + 30, leading: CodeGlassRoundButton.dockLeading)) {
+                             // A full-screen cover: the title's frame starts at the status bar and the header
+                             // row (8 pt padding + a 44 pt button) is centred 30 pt under it. A fixed 30
+                             // put the resting title under the back button.
+                             chrome: .overlayBelowStatusBar(barOffset: 30, leading: CodeGlassRoundButton.dockLeading)) {
                 computersSection
                 if onOpenTerminal != nil {
                     terminalsSection
