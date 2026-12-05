@@ -250,6 +250,12 @@ pub const ERASE: &[(&str, &str)] = &[
     ("notification_held", USER),
     ("notification_repeat", USER),
     ("customer_emails", USER),
+    // Product activity and surveys (migration 176): usage events, the rollup, the person's
+    // usage/newsletter choices and their survey answers all go with the account.
+    ("product_activity", USER),
+    ("user_activity_rollup", USER),
+    ("user_usage_prefs", USER),
+    ("survey_responses", USER),
     // Access, sessions and account settings.
     ("api_tokens", USER),
     ("vendor_bot_keys", USER),

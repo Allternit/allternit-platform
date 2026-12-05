@@ -26,7 +26,7 @@ Clerk session or a `compute`-scoped API key.
 }
 ```
 
-One row per event type a person can be notified about, in [event registry](/guides/mcp-events#events) order: `approval.requested`, `approval.resolved`, `agent.run.completed`, `thread.needs_user`, `message.received`, `agent.message.sent`, `call.ended`, `inbox.item.created`, `vendor.ticket.created`, `subscription.login_needed`, `subscription.signed_in`, `usage.threshold`, `attention.opened`, `attention.resolved`. `title` and `description` come from the registry (the same titles as `GET /api/v1/events/catalog`), so a client renders switches without its own copy. `default` is what `enabled` is when the person hasn't changed it. `pushConfigured: false` means the server has no VAPID keys, so nothing is sent whatever the switches say.
+One row per event type a person can be notified about, in [event registry](/guides/mcp-events#events) order: `approval.requested`, `approval.resolved`, `agent.run.completed`, `thread.needs_user`, `message.received`, `agent.message.sent`, `call.ended`, `inbox.item.created`, `vendor.ticket.created`, `subscription.login_needed`, `subscription.signed_in`, `usage.threshold`, `attention.opened`, `attention.resolved`, then the agent-only events: `routine.failed`, `routine.paused`, `computer.alert`, `computer.status.changed`, `factory.node.updated`, `factory.run.completed`, `intention.due`, `task.updated` and the four `phone.messages.*` events. `title` and `description` come from the registry (the same titles as `GET /api/v1/events/catalog`), so a client renders switches without its own copy. `default` is what `enabled` is when the person hasn't changed it. `pushConfigured: false` means the server has no VAPID keys, so nothing is sent whatever the switches say.
 
 ### `PUT /api/v1/notifications/preferences`
 
@@ -98,7 +98,7 @@ A connector event that reaches a subscription shows on the Desktop event feed as
 
 | On | Off |
 |---|---|
-| `approval.requested`, `thread.needs_user`, `message.received`, `agent.message.sent`, `call.ended`, `subscription.login_needed`, `usage.threshold`, `attention.opened`, `agent.run.completed` (failed or long runs only) | `approval.resolved`, `attention.resolved`, `inbox.item.created`, `vendor.ticket.created`, `subscription.signed_in` |
+| `approval.requested`, `thread.needs_user`, `message.received`, `agent.message.sent`, `call.ended`, `subscription.login_needed`, `usage.threshold`, `attention.opened`, `agent.run.completed` (failed or long runs only) | `approval.resolved`, `attention.resolved`, `inbox.item.created`, `vendor.ticket.created`, `subscription.signed_in`, `routine.failed`, `routine.paused`, `computer.alert`, `computer.status.changed`, `factory.node.updated`, `factory.run.completed`, `intention.due`, `task.updated`, `phone.messages.imported`, `phone.messages.send.requested`, `phone.messages.send.updated`, `phone.messages.access.changed` (a failed or paused routine and a computer alert already push through `attention.opened`; a held text already pushes as an approval) |
 
 `message.received` and `call.ended` default on because the app already pushed messages and missed calls before the sink existed.
 
@@ -137,6 +137,14 @@ The payload is the [Web Push](/api/web-push#what-gets-pushed) JSON with `type: "
 | `subscription.signed_in` | `<Provider> is signed in again` | `… is working again.` | `login-<loginId>` (replaces the above) |
 | `attention.opened` | Something needs fixing | the item's summary, for example `Morning briefing failed: the bot is signed out.` | `attention-<attentionId>` (a re-notify replaces the earlier one) |
 | `usage.threshold` | `You've used 80% of your monthly cloud budget` / `You've used all of …` | `$81.50 of $100.00 so far this month.` | `usage-<meter>-<period>` |
+| `routine.failed` / `routine.paused` | Routine failed / Routine paused | `<title> failed. It will run again on its schedule.` / `<title> is paused after repeated failures. …` | `routine-<routineId>` |
+| `computer.alert` | Computer alert | the alert's summary; opens its `actionUrl` | `computer-alert-<computerId>` |
+| `computer.status.changed` | Computer status | `Your cloud computer is running.` / `… stopped.` | `computer-status-<computer_id>` |
+| `factory.run.completed` | Factory run finished / Factory run failed | `Every step of a Factory run ended.` | `factory-run-<dagId>` |
+| `factory.node.updated` | Factory step changed | `A Factory step is now <status>.` | `factory-node-<dagId>-<nodeId>` |
+| `intention.due` | Reminder | the reminder's title | `intention-<intentionId>` |
+| `task.updated` | Background task | `<tool> needs your input.` / `finished.` / `failed.` | `task-<task_id>` |
+| `phone.messages.*` | Messages synced / Text waiting for you / Text status / Messages access changed | fixed text only: never a contact, number or message | `phone-import-…`, `phone-send-<job_id>`, `phone-access-…` |
 
 **Answer pages.** A `thread.needs_user` event whose `data.url` is an `https://artifacts.allternit.com/…` link (with `page_id`) is an agent waiting on an answer page: the notification opens that page as is, fragment included (the page's reply key rides in it), and its `tag` is `needs-page-<page_id>`. Any other `url` is ignored. The answer-me-with-html relay on a paired Mac sends these through `POST /api/v1/runtime/events` when a plan page or a page with open decisions has not been opened for 90 seconds.
 

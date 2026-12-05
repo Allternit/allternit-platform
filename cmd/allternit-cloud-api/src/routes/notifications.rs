@@ -162,6 +162,21 @@ pub const DEFAULTS: &[(&str, bool)] = &[
     // A failed or missed routine, a bot with no one to run it: the server pushes it and sends it again until it is fixed.
     ("attention.opened", true),
     ("attention.resolved", false),
+    // Off unless turned on: attention.opened already pushes a failed or paused routine and a computer alert,
+    // and a held text already pushes as an approval. These are for people who want every change.
+    ("routine.failed", false),
+    ("routine.paused", false),
+    ("computer.alert", false),
+    ("computer.status.changed", false),
+    ("factory.node.updated", false),
+    ("factory.run.completed", false),
+    ("intention.due", false),
+    ("task.updated", false),
+    // Phone Messages events carry metadata only: their pushes never name a contact or quote a text.
+    ("phone.messages.imported", false),
+    ("phone.messages.send.requested", false),
+    ("phone.messages.send.updated", false),
+    ("phone.messages.access.changed", false),
 ];
 
 /// How much a push matters during quiet hours. Ordered: a higher level gets through more.
@@ -1046,6 +1061,101 @@ pub fn message_for(event: &str, data: &Value) -> Option<PushMessage> {
             msg.title = title.into();
             msg.body = body.into();
             msg.tag = format!("files-task-{}", clip(s(data, &["task_id"]).unwrap_or("task"), 40));
+        }
+        "routine.failed" | "routine.paused" => {
+            let name = clip(s(data, &["title"]).unwrap_or("A routine"), 80);
+            let id = clip(s(data, &["routineId", "routine_id"]).unwrap_or("routine"), 40);
+            if event == "routine.failed" {
+                msg.title = "Routine failed".into();
+                msg.body = format!("{name} failed. It will run again on its schedule.");
+            } else {
+                msg.title = "Routine paused".into();
+                msg.body = format!("{name} is paused after repeated failures. Resume it when it is fixed.");
+            }
+            msg.tag = format!("routine-{id}");
+        }
+        "computer.alert" => {
+            let id = clip(s(data, &["computerId", "computer_id"]).unwrap_or("computer"), 40);
+            msg.title = "Computer alert".into();
+            msg.body = clip(s(data, &["summary", "title"]).unwrap_or("A computer crossed one of your alert rules."), 200).to_string();
+            if let Some(url) = s(data, &["actionUrl", "action_url"]).filter(|u| u.starts_with('/')) {
+                msg.url = url.to_string();
+            }
+            msg.tag = format!("computer-alert-{id}");
+        }
+        "computer.status.changed" => {
+            let id = clip(s(data, &["computer_id", "computerId"]).unwrap_or("computer"), 40);
+            msg.title = "Computer status".into();
+            msg.body = match s(data, &["status"]) {
+                Some("running") => "Your cloud computer is running.".into(),
+                Some("stopped") => "Your cloud computer stopped.".into(),
+                Some(other) => format!("Your cloud computer is {}.", clip(other, 40)),
+                None => "Your cloud computer changed status.".into(),
+            };
+            msg.tag = format!("computer-status-{id}");
+        }
+        "factory.node.updated" | "factory.run.completed" => {
+            let dag = clip(s(data, &["dagId", "dag_id"]).unwrap_or("run"), 60);
+            let failed = s(data, &["status"]) == Some("failed");
+            if event == "factory.run.completed" {
+                msg.title = if failed { "Factory run failed" } else { "Factory run finished" }.into();
+                msg.body = if failed { "A Factory run ended with a failed step.".into() } else { "Every step of a Factory run ended.".into() };
+                msg.tag = format!("factory-run-{dag}");
+            } else {
+                msg.title = "Factory step changed".into();
+                msg.body = match s(data, &["status"]) {
+                    Some(st) => format!("A Factory step is now {}.", clip(st, 40)),
+                    None => "A Factory step changed status.".into(),
+                };
+                msg.tag = format!("factory-node-{dag}-{}", clip(s(data, &["nodeId", "node_id"]).unwrap_or("node"), 40));
+            }
+        }
+        "intention.due" => {
+            msg.title = "Reminder".into();
+            msg.body = clip(s(data, &["title"]).unwrap_or("A reminder came due."), 200).to_string();
+            msg.tag = format!("intention-{}", clip(s(data, &["intentionId", "intention_id"]).unwrap_or("due"), 40));
+        }
+        "task.updated" => {
+            let tool = clip(s(data, &["tool"]).unwrap_or("A background task"), 80);
+            msg.title = "Background task".into();
+            msg.body = match s(data, &["status"]) {
+                Some("input_required") => format!("{tool} needs your input."),
+                Some("completed") => format!("{tool} finished."),
+                Some("failed") => format!("{tool} failed."),
+                Some("cancelled") => format!("{tool} was cancelled."),
+                Some(st) => format!("{tool} is {}.", clip(st, 40)),
+                None => format!("{tool} changed state."),
+            };
+            msg.tag = format!("task-{}", clip(s(data, &["task_id", "taskId"]).unwrap_or("task"), 40));
+        }
+        // Metadata only, like the events: never a contact, number or message text.
+        "phone.messages.imported" => {
+            msg.title = "Messages synced".into();
+            msg.body = "Your phone shared conversations with Allternit.".into();
+            msg.tag = format!("phone-import-{}", clip(s(data, &["phone_id"]).unwrap_or("phone"), 40));
+        }
+        "phone.messages.send.requested" => {
+            msg.title = "Text waiting for you".into();
+            msg.body = "A text is held until you review it on your phone.".into();
+            msg.tag = format!("phone-send-{}", clip(s(data, &["job_id"]).unwrap_or("job"), 40));
+        }
+        "phone.messages.send.updated" => {
+            msg.title = "Text status".into();
+            msg.body = match s(data, &["state"]) {
+                Some("sent") => "A text you approved was sent.".into(),
+                Some("failed") => "A text you approved could not be sent.".into(),
+                Some("denied") => "A held text was denied.".into(),
+                Some("expired") => "A held text expired before it was reviewed.".into(),
+                Some("unknown") => "A text may or may not have been sent. Check Messages on your phone.".into(),
+                Some(st) => format!("A held text is {}.", clip(st, 40)),
+                None => "A held text changed state.".into(),
+            };
+            msg.tag = format!("phone-send-{}", clip(s(data, &["job_id"]).unwrap_or("job"), 40));
+        }
+        "phone.messages.access.changed" => {
+            msg.title = "Messages access changed".into();
+            msg.body = "Who may use your phone messages changed.".into();
+            msg.tag = format!("phone-access-{}", clip(s(data, &["phone_id"]).unwrap_or("phone"), 40));
         }
         _ => return None,
     }
