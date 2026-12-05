@@ -136,6 +136,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     var deck by remember(bot.id, explicitSessionId, newThread) { mutableStateOf(if (newThread) DeckTab.Threads else DeckTab.Thread) }
     var docked by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var detailsOpen by remember { mutableStateOf(false) }
+    var environment by remember(sessionId) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
     var editOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -381,9 +383,9 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 if (t.status == "proposed") {
                     NavRow("Go ahead", DesignR.drawable.ph_play_fill, null, "botMenuApprove", last = false) { menuOpen = false; act(t, "approve") }
                     NavRow("Not now", com.allternit.core.design.R.drawable.ph_x, null, "botMenuDecline", last = false) { menuOpen = false; act(t, "decline") }
-                } else if (t.kind == "task" && t.group != "resolved") {
-                    NavRow("Resolve", DesignR.drawable.ph_check_circle_fill, null, "botMenuResolve", last = false) { menuOpen = false; act(t, "resolve") }
                 }
+                // Runs on, Tools and Resolve live in Details, not the header (Shell IA D3).
+                NavRow("Details", DesignR.drawable.ph_info, null, "botMenuDetails", last = false) { menuOpen = false; detailsOpen = true }
             }
             NavRow(if (store.isPinned(bot.id)) "Unpin" else "Pin", com.allternit.core.design.R.drawable.ph_star, null, "botMenuPin", last = false) { store.togglePin(bot.id); menuOpen = false }
             NavRow("Edit bot", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botMenuEdit", last = false) { menuOpen = false; editOpen = true }
@@ -391,6 +393,20 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             if (!bot.isPrimaryTemplateBot) NavRow("Delete bot", DesignR.drawable.ph_trash, null, "botMenuDelete", destructive = true) { menuOpen = false; deleteOpen = true }
         }
         Gap(12.dp)
+    }
+    if (detailsOpen) thread?.let { t ->
+        LaunchedEffect(t.id) {
+            environment = try { com.allternit.feature.projects.ProjectGapsClient.environment(t.id) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+        }
+        BotThreadDetailsSheet(
+            environment = environment,
+            resolvable = t.kind == "task" && t.group != "resolved" && t.status != "proposed",
+            acting = acting,
+            onResolve = { detailsOpen = false; act(t, "resolve") },
+            onDismiss = { detailsOpen = false },
+        )
     }
     if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host.backend) { editOpen = false; scope.launch { store.refreshAll() } }
     if (deleteOpen) ConfirmSheet(
