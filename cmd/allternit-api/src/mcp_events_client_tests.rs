@@ -1027,49 +1027,6 @@ async fn a_chat_on_another_computer_is_not_woken_without_ask() {
     assert!(stop_watch(OWNER, &id).is_some());
 }
 
-#[tokio::test]
-async fn the_watch_view_shows_the_last_wake_batch_size_wakes_today_and_the_limit() {
-    let _events = owner_events_lock();
-    let fx = fixture().await;
-    fx.state.db.set_session_metadata("ses_counts", &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
-    let (status, body) = call(&fx, OWNER, "POST", "/watches", Some(json!({
-        "server": "conn-1", "event": "email.received", "session_id": "ses_counts", "arguments": { "label": "inbox" }, "delivery": "webhook"
-    }))).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let id = body["watch_id"].as_str().unwrap().to_string();
-    let (status, _) = call(&fx, OWNER, "PUT", &format!("/watches/{id}/wake-limit"), Some(json!({ "perDay": 7 }))).await;
-    assert_eq!(status, StatusCode::OK);
-
-    let c = fx.state.db.connect().unwrap();
-    let now = chrono::Utc::now().timestamp_millis();
-    for n in 0..5 {
-        let offer = crate::mcp_wake::Offer {
-            watch_id: id.clone(),
-            owner: OWNER.into(),
-            session_id: "ses_counts".into(),
-            bot_id: "bot-a".into(),
-            event: "email.received".into(),
-            server_name: "Fake Mail".into(),
-            instruction: None,
-            when_json: None,
-            line: format!("Mail {n}"),
-            event_id: Some(format!("c-{n}")),
-            event_body: json!({ "eventId": format!("c-{n}"), "data": { "message": format!("Mail {n}") } }),
-        };
-        crate::mcp_wake::offer(&c, &offer, Triage::Act, now).unwrap();
-    }
-    for f in crate::mcp_wake::flush(&c, now + crate::mcp_wake::BATCH_WINDOW_MS + 1).unwrap() {
-        run_flushed(&fx.state, f).await;
-    }
-    let view = watches().lock().unwrap()[&id].view();
-    assert_eq!((view["lastWakeCount"].clone(), view["wakesToday"].clone(), view["wakeLimit"].clone()), (json!(5), json!(1), json!(7)), "{view}");
-    assert!(view["budgetReached"].is_null(), "{view}");
-    let (_, list) = call(&fx, OWNER, "GET", "/watches?session_id=ses_counts", None).await;
-    let listed = &list["watches"][0];
-    assert_eq!((listed["lastWakeCount"].clone(), listed["wakesToday"].clone(), listed["wakeLimit"].clone()), (json!(5), json!(1), json!(7)), "{listed}");
-    assert!(stop_watch(OWNER, &id).is_some());
-}
-
 // ---------------------------------------------------------------- step 4.2: overview, history, no-chat and Allternit watches
 
 #[tokio::test]
@@ -1186,4 +1143,47 @@ fn a_watch_request_checks_when_and_the_digest_window_like_a_rule() {
     assert!(watch_filters(&[], 60).is_err(), "digest is 0 or 300 to 86400");
     assert!(watch_filters(&[], 86_401).is_err());
     assert!(watch_filters(&[], 86_400).is_ok());
+}
+
+#[tokio::test]
+async fn the_watch_view_shows_the_last_wake_batch_size_wakes_today_and_the_limit() {
+    let _events = owner_events_lock();
+    let fx = fixture().await;
+    fx.state.db.set_session_metadata("ses_counts", &json!({ "isBot": true, "agentId": "bot-a" })).unwrap();
+    let (status, body) = call(&fx, OWNER, "POST", "/watches", Some(json!({
+        "server": "conn-1", "event": "email.received", "session_id": "ses_counts", "arguments": { "label": "inbox" }, "delivery": "webhook"
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["watch_id"].as_str().unwrap().to_string();
+    let (status, _) = call(&fx, OWNER, "PUT", &format!("/watches/{id}/wake-limit"), Some(json!({ "perDay": 7 }))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let c = fx.state.db.connect().unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    for n in 0..5 {
+        let offer = crate::mcp_wake::Offer {
+            watch_id: id.clone(),
+            owner: OWNER.into(),
+            session_id: "ses_counts".into(),
+            bot_id: "bot-a".into(),
+            event: "email.received".into(),
+            server_name: "Fake Mail".into(),
+            instruction: None,
+            when_json: None,
+            line: format!("Mail {n}"),
+            event_id: Some(format!("c-{n}")),
+            event_body: json!({ "eventId": format!("c-{n}"), "data": { "message": format!("Mail {n}") } }),
+        };
+        crate::mcp_wake::offer(&c, &offer, Triage::Act, now).unwrap();
+    }
+    for f in crate::mcp_wake::flush(&c, now + crate::mcp_wake::BATCH_WINDOW_MS + 1).unwrap() {
+        run_flushed(&fx.state, f).await;
+    }
+    let view = watches().lock().unwrap()[&id].view();
+    assert_eq!((view["lastWakeCount"].clone(), view["wakesToday"].clone(), view["wakeLimit"].clone()), (json!(5), json!(1), json!(7)), "{view}");
+    assert!(view["budgetReached"].is_null(), "{view}");
+    let (_, list) = call(&fx, OWNER, "GET", "/watches?session_id=ses_counts", None).await;
+    let listed = &list["watches"][0];
+    assert_eq!((listed["lastWakeCount"].clone(), listed["wakesToday"].clone(), listed["wakeLimit"].clone()), (json!(5), json!(1), json!(7)), "{listed}");
+    assert!(stop_watch(OWNER, &id).is_some());
 }
