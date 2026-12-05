@@ -1065,7 +1065,7 @@ impl Drop for Scratch {
     }
 }
 
-fn validate_identifier(value: &str, field: &'static str) -> Result<()> {
+pub(crate) fn validate_identifier(value: &str, field: &'static str) -> Result<()> {
     if value.is_empty()
         || value.len() > 128
         || !value
