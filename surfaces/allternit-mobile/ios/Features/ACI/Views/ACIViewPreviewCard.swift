@@ -45,7 +45,7 @@ enum ACIViewPreview {
         case "projects": ProjectsListView(onNewChatInProject: { _ in }, onOpenChat: { _ in })
         case "artifacts": ArtifactsLibraryView(isSidebarOpen: .constant(false))
         case "automation": AutomationTasksPhoneView(isSidebarOpen: .constant(false))
-        case "catalog": CustomizeScreen(isSidebarOpen: .constant(false))
+        case "catalog": CustomizeSheet(isSidebarOpen: .constant(false))
         case "freeweights": ModelsTabView(isSidebarOpen: .constant(false))
         case "extensions": ACIExtensionsView()
         case "meetings": MeetingsView()

@@ -59,6 +59,7 @@ final class SampleConnections: @unchecked Sendable {
         var table = isRuntime ? runtime : cloud
         defer { if isRuntime { runtime = table } else { cloud = table } }
         let payload = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if method == "GET", parts.count >= 2, parts[1] == "catalog" { return Self.catalog(url: url, parts: parts) }
         switch (method, parts.count) {
         case ("GET", 1):
             return SampleWorkspaceAPI.json(["version": 1, "connections": Array(table.values).sorted { ($0["id"] as! String) < ($1["id"] as! String) }])
@@ -112,5 +113,61 @@ final class SampleConnections: @unchecked Sendable {
         default:
             return SampleWorkspaceAPI.json(["error": "not_found"], status: 404)
         }
+    }
+
+    // MARK: Catalog (GET /api/v1/connections/catalog, version 2)
+
+    private static let catalogEntries: [[String: Any]] = {
+        func e(_ id: String, _ name: String, _ group: String, _ cat: String, _ blurb: String, pop: Int, trending: Bool = false,
+               new: Bool = false, interactive: Bool = false, author: String? = nil) -> [String: Any] {
+            var row: [String: Any] = ["id": id, "name": name, "group": group, "category": cat, "categories": [cat], "blurb": blurb,
+                                      "popularity": pop, "trending": trending, "is_new": new, "interactive": interactive,
+                                      "available": true, "tier": "partner"]
+            if let author { row["author"] = author }
+            return row
+        }
+        return [
+            e("gmail", "Gmail", "apps", "Email & messages", "Read, search and draft email.", pop: 98, author: "Google"),
+            e("googledrive", "Google Drive", "apps", "Files & documents", "Find and read your files.", pop: 95, author: "Google"),
+            e("slack", "Slack", "apps", "Email & messages", "Read channels and post updates.", pop: 93, trending: true, author: "Slack"),
+            e("notion", "Notion", "apps", "Notes & memory", "Search and edit your workspace.", pop: 91, author: "Notion"),
+            e("github", "GitHub", "apps", "Code", "Issues, pull requests and code search.", pop: 90, author: "GitHub"),
+            e("linear", "Linear", "apps", "Tickets & tasks", "Create and update issues.", pop: 88, trending: true, interactive: true, author: "Linear"),
+            e("figma", "Figma", "apps", "Design", "Read frames and design context.", pop: 86, interactive: true, author: "Figma"),
+            e("stripe", "Stripe", "apps", "Finances", "Look up customers and invoices.", pop: 84, author: "Stripe"),
+            e("hubspot", "HubSpot", "apps", "Contacts & leads", "Contacts, deals and notes.", pop: 80, author: "HubSpot"),
+            e("asana", "Asana", "apps", "Tickets & tasks", "Tasks and projects.", pop: 78, new: true, author: "Asana"),
+            e("sentry", "Sentry", "apps", "Logs & errors", "Errors and releases.", pop: 70, new: true, author: "Sentry"),
+            e("postgres", "Postgres", "apps", "Databases", "Read-only SQL on your database.", pop: 66, trending: true, author: "Allternit"),
+            e("pdf-forms", "PDF forms", "skills", "Files & documents", "Fill and sign PDF forms.", pop: 60, author: "Allternit"),
+            e("brand-voice", "Brand voice", "skills", "Marketing", "Write in your company voice.", pop: 55, new: true, author: "Allternit"),
+        ]
+    }()
+
+    private static func catalog(url: URL, parts: [String]) -> SampleWorkspaceAPI.Answer {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func q(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        if parts.count == 3 {
+            guard let entry = catalogEntries.first(where: { $0["id"] as? String == parts[2] }) else {
+                return SampleWorkspaceAPI.json(["error": "not_found"], status: 404)
+            }
+            return SampleWorkspaceAPI.json(["version": 2, "entry": entry])
+        }
+        var rows = catalogEntries
+        if let group = q("group") { rows = rows.filter { $0["group"] as? String == group } }
+        if let text = q("q")?.lowercased(), !text.isEmpty {
+            rows = rows.filter { "\($0["name"] ?? "") \($0["blurb"] ?? "")".lowercased().contains(text) }
+        }
+        if let category = q("category")?.lowercased(), !category.isEmpty {
+            rows = rows.filter { ($0["category"] as? String)?.lowercased() == category }
+        }
+        if q("interactive") == "true" { rows = rows.filter { $0["interactive"] as? Bool == true } }
+        rows.sort { ($0["popularity"] as? Int ?? 0) > ($1["popularity"] as? Int ?? 0) }
+        if let sort = q("sort"), sort == "trending" || sort == "new" {
+            let key = sort == "new" ? "is_new" : "trending"
+            rows = rows.filter { $0[key] as? Bool == true } + rows.filter { $0[key] as? Bool != true }
+        }
+        let limit = Int(q("limit") ?? "") ?? 24
+        return SampleWorkspaceAPI.json(["version": 2, "total": rows.count, "entries": Array(rows.prefix(max(0, limit)))])
     }
 }
