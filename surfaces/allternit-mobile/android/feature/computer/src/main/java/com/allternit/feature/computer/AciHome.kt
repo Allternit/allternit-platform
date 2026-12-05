@@ -64,7 +64,10 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.OverviewCardSizes
 import com.allternit.core.design.PixelWordmark
 import com.allternit.core.design.R as DesignR
+import com.allternit.feature.artifacts.str
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /*
  * ACI home (Shell IA 12-04, step A5; DECISIONS "ACI = More", "ACI home cards = live view previews"; web
@@ -93,7 +96,32 @@ class AciHomeHost(
     val nextTask: suspend () -> AciNextTask,
     /** The shell's mode orb (tap: Home · Code · ACI, hold: the hub). */
     val modeOrb: @Composable () -> Unit,
+    /**
+     * The live key line of a view whose data lives outside feature:computer ([AciKeyLines.SHELL_VIEWS]: "15 projects",
+     * "Nothing installed yet"), read from the same client its screen uses; null when the shell has none for [viewId].
+     */
+    val keyLineOf: (suspend (viewId: String) -> String?)? = null,
 )
+
+/**
+ * Live key lines for the ACI home cards and the ACI rail's Big cards (A5 gap a; web aciKeyLine). Loaded once per ACI home
+ * visit; the last answer paints at once on the next visit.
+ */
+object AciKeyLines {
+    /** Views whose line comes from [AciHomeHost.keyLineOf]. */
+    val SHELL_VIEWS = listOf("projects", "artifacts", "catalog", "freeweights", "meetings")
+    val lines = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    fun of(id: String): String? = lines[id]
+
+    /** "3 phones", "No phones yet", or why not (AciApi.phones, the Computers pane's own list). */
+    internal suspend fun loadPhones(signedIn: Boolean) {
+        lines["phones"] = if (!signedIn) "Sign in to see your phones" else when (val r = AciApi.phones()) {
+            is AciApi.Result.Ok -> r.value.size.let { if (it == 0) "No phones yet" else "$it phone${if (it == 1) "" else "s"}" }
+            is AciApi.Result.Failed -> "Couldn’t load phones"
+        }
+    }
+}
 
 data class AciNeedsYou(val loaded: Boolean, val available: Boolean, val count: Int, val top: String?)
 
@@ -124,10 +152,14 @@ sealed interface AciComputers {
 object AciComputersStore {
     var state: AciComputers by mutableStateOf(AciComputers.Loading)
         private set
+    /** The online computers' CPU over 24 h, bucketed oldest first (web AciWidgets + bucketCpu); null while loading. */
+    var cpu: List<Double>? by mutableStateOf(null)
+        private set
 
     suspend fun refresh(signedIn: Boolean) {
-        if (!signedIn) { state = AciComputers.Failed("Sign in to see your computers."); return }
-        state = when (val r = AciApi.console()) {
+        if (!signedIn) { state = AciComputers.Failed("Sign in to see your computers."); cpu = emptyList(); return }
+        val read = AciApi.console()
+        state = when (val r = read) {
             is AciApi.Result.Ok -> {
                 val list = r.value.sortedByDescending { it.isOnline }
                 AciComputers.Ready(
@@ -139,8 +171,52 @@ object AciComputersStore {
             }
             is AciApi.Result.Failed -> if (r.message == CONSOLE_UNAVAILABLE) AciComputers.Failed("Computers unavailable.") else AciComputers.Failed(r.message)
         }
+        // Then the online computers' 24 h CPU (the console's own metrics route), read in parallel. Asleep, unavailable or
+        // failed reads add nothing; no samples at all = the chart's empty state.
+        val online = (read as? AciApi.Result.Ok)?.value.orEmpty().filter { it.isOnline && !it.isAsleep }
+        if (online.isEmpty()) { cpu = emptyList(); return }
+        if (cpu == null || cpu!!.isEmpty()) cpu = null
+        val series = kotlinx.coroutines.coroutineScope {
+            online.map { row ->
+                async {
+                    (AciApi.consoleRead(row.id, "metrics", mapOf("window" to "24h")) as? HostRead.Ok)?.value?.let { body ->
+                        body.rows("series").filter { it.str("metric") == "cpu" }.map { cpuPoints(it) }
+                    }.orEmpty()
+                }
+            }.flatMap { it.await() }
+        }
+        cpu = aciBucketCpu(series, System.currentTimeMillis())
     }
 }
+
+/** `points: [[time, value], …]` of one metrics series as (epoch millis, value); bad points are skipped. */
+internal fun cpuPoints(series: kotlinx.serialization.json.JsonObject): List<Pair<Long, Double>> =
+    (series["points"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { p ->
+        val pair = p as? kotlinx.serialization.json.JsonArray ?: return@mapNotNull null
+        val t = (pair.getOrNull(0) as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { com.allternit.feature.artifacts.parseTime(it) } ?: return@mapNotNull null
+        val v = (pair.getOrNull(1) as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        if (t <= 0) null else t to v
+    }
+
+/**
+ * The 24 h CPU samples of every online computer averaged into [columns] equal time buckets, oldest first; empty buckets
+ * are left out (web bucketCpu). Pure; exported for tests.
+ */
+internal fun aciBucketCpu(series: List<List<Pair<Long, Double>>>, now: Long, columns: Int = CPU_COLUMNS, spanMs: Long = 86_400_000L): List<Double> {
+    val start = now - spanMs
+    val sums = DoubleArray(columns)
+    val counts = IntArray(columns)
+    for (points in series) for ((t, v) in points) {
+        if (t < start || t > now) continue
+        val i = minOf(columns - 1, (((t - start).toDouble() / spanMs) * columns).toInt())
+        sums[i] += v
+        counts[i] += 1
+    }
+    return (0 until columns).filter { counts[it] > 0 }.map { sums[it] / counts[it] }
+}
+
+/** Fewer columns than web's 48: the widget is half a phone wide. */
+internal const val CPU_COLUMNS = 24
 
 /** "3 of 4 computers online · 2 need you" (web aciStatusLine). */
 internal fun aciStatusLine(s: AciComputers, needsYou: Int): String {
@@ -184,6 +260,20 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
             else -> runCatching { load() }.getOrElse { AciNextTask.Unavailable("Couldn’t load tasks.") }
         }
     }
+    // A5 gap a: live key lines for the views whose data lives in other modules (the shell reads each view's own client).
+    val loadKeyLine by androidx.compose.runtime.rememberUpdatedState(home?.keyLineOf)
+    LaunchedEffect(host.signedIn) {
+        kotlinx.coroutines.coroutineScope {
+            launch { AciKeyLines.loadPhones(host.signedIn) }
+            val load = loadKeyLine ?: return@coroutineScope
+            AciKeyLines.SHELL_VIEWS.forEach { id ->
+                launch {
+                    val line = runCatching { load(id) }.getOrNull()
+                    AciKeyLines.lines[id] = line ?: AciViews.meta(id).blurb.substringBefore('.')
+                }
+            }
+        }
+    }
     val extensions = remember { AciExtensionsStore(context) }
     val browserPage = AciBrowserRecent.current(context)
 
@@ -206,7 +296,9 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
             is AciNextTask.Unavailable -> "Couldn’t load tasks"
         }
         "extensions" -> extensions.items.count { it.installed && it.enabled }.let { if (it == 0) "None on" else "$it on" }
-        else -> AciViews.meta(id).blurb.substringBefore('.')
+        "files" -> "Browse the files on any of your computers"
+        else -> AciKeyLines.of(id)
+            ?: if ((id in AciKeyLines.SHELL_VIEWS && home?.keyLineOf != null) || id == "phones") "Loading…" else AciViews.meta(id).blurb.substringBefore('.')
     }
     // A card's live lines (List rows and text cards): the view's own data where Android has it here.
     fun lines(id: String): Pair<List<String>, String?> = when (id) {
@@ -433,9 +525,8 @@ private fun AciViewCard(
                 Icon(painterResource(meta.icon), null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
                 Text(meta.label, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(
-                if (id == "browser") keyLine else meta.blurb, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            // The live key line (A5 gap a), the same words as the front layer: "15 projects", "Next: Sat 6:30 AM".
+            Text(keyLine, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(painterResource(meta.icon), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
@@ -519,6 +610,7 @@ private fun WidgetCard(label: String, onClick: () -> Unit, testTag: String, modi
 @Composable
 private fun ComputersWidget(s: AciComputers, onClick: () -> Unit, modifier: Modifier) {
     val c = AllternitTheme.colors
+    val cpu = AciComputersStore.cpu
     WidgetCard("Computers", onClick, "aciWidgetComputers", modifier) {
         when (s) {
             AciComputers.Loading -> Text("Loading…", color = c.textTertiary, fontSize = 13.sp)
@@ -529,6 +621,7 @@ private fun ComputersWidget(s: AciComputers, onClick: () -> Unit, modifier: Modi
                     Text(" /${s.total} ", color = c.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(bottom = 4.dp))
                     Text("ONLINE", color = c.textTertiary, fontSize = 10.sp, letterSpacing = 0.8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(bottom = 6.dp))
                 }
+                if (s.total > 0) AciCpuDots(cpu, Modifier.padding(vertical = 4.dp))
                 when {
                     s.total == 0 -> Text("Add a computer for your agents to use.", color = c.textSecondary, fontSize = 12.sp, maxLines = 2)
                     s.attention.isEmpty() -> Text("All computers healthy.", color = c.textSecondary, fontSize = 12.sp, maxLines = 2)
@@ -571,6 +664,50 @@ private fun NextTaskWidget(t: AciNextTask, onClick: () -> Unit, modifier: Modifi
             is AciNextTask.Ready -> if (t.nextWhen == null) Text("No tasks scheduled", color = c.textSecondary, fontSize = 13.sp) else {
                 Text(t.nextWhen, color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 t.nextName?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+    }
+}
+
+/**
+ * The Computers widget's CPU dot chart (web DotMatrixChart rows=6 height=44): one column of dots per bucket, filled up to
+ * the CPU share, the newest three columns in the accent colour. Null = loading (a soft bar), empty = "No CPU samples yet".
+ */
+@Composable
+internal fun AciCpuDots(values: List<Double>?, modifier: Modifier = Modifier, rows: Int = 6) {
+    val c = AllternitTheme.colors
+    val height = 44.dp
+    when {
+        values == null -> Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral).testTag("aciWidgetCpuLoading"))
+        values.isEmpty() -> Box(modifier.fillMaxWidth().height(height).testTag("aciWidgetCpuEmpty"), contentAlignment = Alignment.CenterStart) {
+            Text("No CPU samples yet", color = c.textTertiary, fontSize = 12.sp)
+        }
+        else -> {
+            val filled = c.textPrimary
+            val accent = c.accentPrimary
+            val empty = c.borderSubtle
+            val latest = values.last().coerceIn(0.0, 100.0).toInt()
+            Canvas(
+                modifier.fillMaxWidth().height(height)
+                    .semantics { contentDescription = "CPU, latest $latest percent" }
+                    .testTag("aciWidgetCpu"),
+            ) {
+                val cols = values.size
+                val colStep = size.width / CPU_COLUMNS
+                val rowStep = size.height / rows
+                val r = minOf(2.dp.toPx(), colStep * 0.32f, rowStep * 0.32f)
+                // Right-aligned like web: the newest bucket sits at the right edge.
+                val x0 = size.width - cols * colStep
+                values.forEachIndexed { i, v ->
+                    val on = maxOf(1, Math.round(v.coerceIn(0.0, 100.0) / 100.0 * rows).toInt())
+                    val tint = if (i >= cols - minOf(3, cols)) accent else filled
+                    for (row in 0 until rows) {
+                        drawCircle(
+                            if (row < on) tint else empty, radius = r,
+                            center = Offset(x0 + colStep * (i + 0.5f), size.height - rowStep * (row + 0.5f)),
+                        )
+                    }
+                }
             }
         }
     }
