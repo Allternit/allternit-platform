@@ -87,7 +87,12 @@
 //!   with no broadcast the result is `needs_you: BROADCAST_STOPPED`. Other calls
 //!   still fail with `app_not_open` when their socket closes. At most 64 calls
 //!   wait per phone (429 `busy`). The call key is `(account, phone)`: another account's
-//!   phone is never reachable. `input.events` is refused here with 403
+//!   phone is never reachable. Native Bridge (contract
+//!   `docs/contracts/CONTRACT-native-bridge-2026-12-04.md`): `device.messages.*`
+//!   ([`crate::phone_messages::DEVICE_METHODS`]) carry `principal` and wait like
+//!   Phone Use; all but `describe`, `permissions.get`, `permissions.reduce` and
+//!   `access.request` need the `messages` switch. The runtime itself calls the app
+//!   through [`call_app`]. `input.events` is refused here with 403
 //!   `viewer_only`: bots drive phones through the guard/hold path, and only a
 //!   full-control viewer's own taps become `input.events`.
 //!
@@ -203,6 +208,21 @@ const RPC_METHODS: &[&str] = &[
     "device.home.set",
     "device.home.scene",
     "device.screen.read",
+    // Native Bridge (CONTRACT-native-bridge-2026-12-04): the person's own
+    // Messages, read and sent through Shortcuts by the app. Same list as
+    // `phone_messages::DEVICE_METHODS` (a test keeps them equal).
+    "device.messages.describe",
+    "device.messages.conversations.list",
+    "device.messages.search",
+    "device.messages.read",
+    "device.messages.attachments.get",
+    "device.messages.permissions.get",
+    "device.messages.permissions.reduce",
+    "device.messages.access.request",
+    "device.messages.sync.request",
+    "device.messages.send.execute",
+    "device.messages.send.status",
+    "device.messages.send.cancel",
     // Phone Use `bt-android` (contract §9.2): the Android app as the iPhone's
     // Bluetooth keyboard and mouse. Desktop's guard runs before any of these.
     "hid.pair.status",
@@ -224,11 +244,22 @@ const PHONE_USE_METHODS: &[&str] = &[
     "device.home.scene",
     "device.screen.read",
 ];
+/// Native Bridge methods. Their waiting calls outlive the socket too: an
+/// import or a send runs a shortcut, which brings Shortcuts to the front.
+const MESSAGES_METHODS: &[&str] = crate::phone_messages::DEVICE_METHODS;
+/// `device.messages.*` methods that need no `messages` switch: what the phone
+/// can do, what this caller may do, asking for access, and taking access away.
+const MESSAGES_OPEN_METHODS: &[&str] = crate::phone_messages::OPEN_DEVICE_METHODS;
 const SCREEN_READ: &str = "device.screen.read";
 /// Device Access kinds the app reports in its `state` frame (`deviceAccess`).
-const DEVICE_ACCESS_KINDS: &[&str] = &["calendar", "reminders", "contacts", "shortcuts", "home", "location"];
+const DEVICE_ACCESS_KINDS: &[&str] = &["calendar", "reminders", "contacts", "shortcuts", "home", "location", "messages"];
 /// `device.*` kinds that are reads with no switch.
 const OPEN_DEVICE_KINDS: &[&str] = &["describe", "screen"];
+
+/// A waiting call for this method is kept per phone, not per socket.
+fn outlives_socket(method: &str) -> bool {
+    PHONE_USE_METHODS.contains(&method) || MESSAGES_METHODS.contains(&method)
+}
 
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
@@ -428,7 +459,7 @@ async fn drop_socket_waiters(key: &PhoneKey, conn: u64) {
 
 /// How long the runtime waits for the phone on this call.
 fn rpc_timeout(method: &str, params: &Value) -> Duration {
-    if !PHONE_USE_METHODS.contains(&method) {
+    if !outlives_socket(method) {
         return RPC_TIMEOUT;
     }
     let secs = params["timeout_s"]
@@ -1441,10 +1472,13 @@ fn validate_rpc(method: &str, params: &Value) -> Result<(), &'static str> {
             _ => {}
         }
     }
-    if PHONE_USE_METHODS.contains(&method)
+    if outlives_socket(method)
         && params.get("timeout_s").is_some_and(|t| !t.as_u64().is_some_and(|s| (1..=PHONE_USE_MAX_TIMEOUT_S).contains(&s)))
     {
         return Err("timeout_s must be a whole number of seconds, 1-120");
+    }
+    if MESSAGES_METHODS.contains(&method) {
+        return crate::phone_messages::validate_device_params(method, params);
     }
     let text = |field: &str, max: usize| params[field].as_str().is_some_and(|v| !v.trim().is_empty() && v.len() <= max);
     match method {
@@ -1464,7 +1498,7 @@ fn device_gate(state: &Value, method: &str) -> Result<(), &'static str> {
     let Some(rest) = method.strip_prefix("device.") else { return Ok(()) };
     let kind = rest.split('.').next().unwrap_or("");
     // What the phone can do, and the screen: reads with no switch.
-    if OPEN_DEVICE_KINDS.contains(&kind) {
+    if OPEN_DEVICE_KINDS.contains(&kind) || MESSAGES_OPEN_METHODS.contains(&method) {
         return Ok(());
     }
     if state["deviceAccess"][kind].as_bool() == Some(true) {
@@ -1500,41 +1534,86 @@ async fn rpc(
     if let Err(message) = validate_rpc(&body.method, &params) {
         return err(StatusCode::BAD_REQUEST, "bad_request", message);
     }
-    let key = (user.user_id.clone(), phone_id);
-    let timeout = rpc_timeout(&body.method, &params);
     if body.method == SCREEN_READ {
+        let key = (user.user_id.clone(), phone_id);
+        let timeout = rpc_timeout(&body.method, &params);
         return screen_read(&key, &params, timeout).await;
     }
-    let conn = hub().controls.read().await.get(&key).cloned();
     let not_open = || err(StatusCode::CONFLICT, "app_not_open", "Open the Allternit app on the iPhone");
-    let Some(conn) = conn else { return not_open() };
-    if let Err(code) = device_gate(&*conn.state.read().await, &body.method) {
-        return Json(json!({ "error": {
-            "code": code,
+    match call_app(&user.user_id, &phone_id, &body.method, params).await {
+        Ok(answer) => answer_response(answer),
+        Err(AppCallError::BadRequest(message)) => err(StatusCode::BAD_REQUEST, "bad_request", message),
+        Err(AppCallError::NotOpen | AppCallError::Closed) => not_open(),
+        Err(AppCallError::AccessOff) => Json(json!({ "error": {
+            "code": "device_access_off",
             "message": "The person has not turned this on in the Allternit app (Settings > Device Access)."
         } }))
-        .into_response();
+        .into_response(),
+        Err(AppCallError::Busy) => err(StatusCode::TOO_MANY_REQUESTS, "busy", "Too many calls are waiting for this iPhone"),
+        Err(AppCallError::Timeout) => err(StatusCode::GATEWAY_TIMEOUT, "app_timeout", "The iPhone app did not answer in time"),
+    }
+}
+
+/// Why a call to the app got no answer. `BadRequest`, `NotOpen`, `AccessOff`
+/// and `Busy` mean the request never left the runtime. `Closed` and `Timeout`
+/// mean it went out and no answer came back, so the phone may have acted on it
+/// (a send that ends here is `unknown`, never retried by itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCallError {
+    BadRequest(&'static str),
+    NotOpen,
+    AccessOff,
+    Busy,
+    Closed,
+    Timeout,
+}
+
+impl AppCallError {
+    /// True when the request may have reached the phone.
+    pub fn reached_phone(self) -> bool {
+        matches!(self, Self::Closed | Self::Timeout)
+    }
+}
+
+/// Call the app's control socket from inside the runtime (the rpc route and
+/// `phone_messages`). Same checks as the route: allow list, params, the
+/// Device Access switch from the last `state` frame, and the per-phone wait
+/// cap. `Ok` is the app's answer, `{"id","result"}` or `{"id","error"}`.
+/// `device.screen.read` and `input.events` are not callable here.
+pub(crate) async fn call_app(account: &str, phone_id: &str, method: &str, params: Value) -> Result<Value, AppCallError> {
+    if method == SCREEN_READ || VIEWER_ONLY_METHODS.contains(&method) {
+        return Err(AppCallError::BadRequest("not callable from the runtime"));
+    }
+    let Some(phone_id) = canonical_phone_id(phone_id) else {
+        return Err(AppCallError::BadRequest("phoneId must be a UUID"));
+    };
+    validate_rpc(method, &params).map_err(AppCallError::BadRequest)?;
+    let key: PhoneKey = (account.to_string(), phone_id);
+    let timeout = rpc_timeout(method, &params);
+    let conn = hub().controls.read().await.get(&key).cloned();
+    let Some(conn) = conn else { return Err(AppCallError::NotOpen) };
+    if device_gate(&*conn.state.read().await, method).is_err() {
+        return Err(AppCallError::AccessOff);
     }
 
     let id = uuid::Uuid::new_v4().to_string();
-    let survives = PHONE_USE_METHODS.contains(&body.method.as_str());
-    let Some(rx) = wait_for(&key, &id, conn.id, survives, timeout).await else {
-        return err(StatusCode::TOO_MANY_REQUESTS, "busy", "Too many calls are waiting for this iPhone");
+    let Some(rx) = wait_for(&key, &id, conn.id, outlives_socket(method), timeout).await else {
+        return Err(AppCallError::Busy);
     };
-    let request = json!({ "id": id, "method": body.method, "params": params }).to_string();
+    let request = json!({ "id": id, "method": method, "params": params }).to_string();
     if tokio::time::timeout(Duration::from_secs(5), conn.to_app.send(request))
         .await
         .map_or(true, |sent| sent.is_err())
     {
         forget(&key, &id).await;
-        return not_open();
+        return Err(AppCallError::NotOpen);
     }
     match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(answer)) => answer_response(answer),
-        Ok(Err(_)) => not_open(),
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(_)) => Err(AppCallError::Closed),
         Err(_) => {
             forget(&key, &id).await;
-            err(StatusCode::GATEWAY_TIMEOUT, "app_timeout", "The iPhone app did not answer in time")
+            Err(AppCallError::Timeout)
         }
     }
 }
@@ -2358,5 +2437,50 @@ mod tests {
             assert_ne!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
             assert_ne!(resp.status(), StatusCode::METHOD_NOT_ALLOWED, "{uri}");
         }
+    }
+}
+
+#[cfg(test)]
+mod native_bridge_tests {
+    use super::*;
+
+    /// The allow list, the outlive list and the contract's method list stay one list.
+    #[test]
+    fn every_messages_method_is_allowed_and_outlives_the_socket() {
+        for m in crate::phone_messages::DEVICE_METHODS {
+            assert!(RPC_METHODS.contains(m), "{m} missing from RPC_METHODS");
+            assert!(outlives_socket(m), "{m} must outlive the socket");
+        }
+        let listed = RPC_METHODS.iter().filter(|m| m.starts_with("device.messages.")).count();
+        assert_eq!(listed, crate::phone_messages::DEVICE_METHODS.len());
+    }
+
+    /// Reads and sends need the `messages` switch; asking, describing and
+    /// taking access away never do.
+    #[test]
+    fn the_messages_switch_gates_reads_and_sends_but_not_reduce() {
+        let off = control_state(&json!({ "deviceAccess": { "messages": false } }));
+        let on = control_state(&json!({ "deviceAccess": { "messages": true } }));
+        assert_eq!(device_gate(&off, "device.messages.search"), Err("device_access_off"));
+        assert_eq!(device_gate(&off, "device.messages.send.execute"), Err("device_access_off"));
+        assert!(device_gate(&on, "device.messages.search").is_ok());
+        for open in ["device.messages.describe", "device.messages.permissions.get", "device.messages.permissions.reduce", "device.messages.access.request"] {
+            assert!(device_gate(&off, open).is_ok(), "{open} needs no switch");
+        }
+    }
+
+    /// Every messages call names its principal; a send names its job, payload
+    /// hash and idempotency key.
+    #[test]
+    fn messages_calls_need_a_principal_and_sends_need_their_binding() {
+        assert!(validate_rpc("device.messages.search", &json!({ "query": "dinner" })).is_err());
+        assert!(validate_rpc("device.messages.search", &json!({ "principal": "bot:b1", "query": "dinner" })).is_ok());
+        assert!(validate_rpc("device.messages.search", &json!({ "principal": "platform:p1", "query": "dinner" })).is_err());
+        let send = json!({ "principal": "bot:b1", "job_id": "pmj_1", "conversation_id": "c1", "body": "hi",
+            "payload_hash": "a".repeat(64), "idempotency_key": "key-0001" });
+        assert!(validate_rpc("device.messages.send.execute", &send).is_ok());
+        let mut no_key = send.clone();
+        no_key.as_object_mut().unwrap().remove("idempotency_key");
+        assert!(validate_rpc("device.messages.send.execute", &no_key).is_err());
     }
 }
