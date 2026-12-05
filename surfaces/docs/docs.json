@@ -883,6 +883,7 @@
                 "group": "Agents & Runtime",
                 "pages": [
                   "api/agents",
+                  "api/bot-abilities",
                   "api/cloud-agents",
                   "api/agents-v1",
                   "api/agent-operations",
