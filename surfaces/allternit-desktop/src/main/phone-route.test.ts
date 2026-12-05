@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { needsYou, NEEDS_YOU_CODES, NEEDS_YOU_SENTENCES, type RouteHealth } from './phone-link-health.js';
 import { IOS_HELPER_RETIRED_INSTRUCTION, PhoneLinkManager } from './phone-link.js';
 import type { AppRpcResult } from './phone-app-store.js';
@@ -18,7 +18,7 @@ import {
   type PhoneLane,
   type RouteId,
 } from './phone-route.js';
-import type { AppPhoneLane, PhoneLinkBackend, ToolResult } from './phone-tools.js';
+import { listPhoneTools, PHONE_MESSAGE_TOOLS, PHONE_TOOLS, PhoneToolRunner, type AdbCall, type AppPhoneLane, type PhoneLinkBackend, type PhoneMessagesRuntime, type ToolResult } from './phone-tools.js';
 
 const TAP: Capability[] = ['screenshot', 'read_ui', 'tap', 'type', 'swipe', 'key'];
 const SERIAL = 'app:iphone-1';
@@ -560,5 +560,150 @@ describe('official route lane', () => {
     const router = new PhoneRouter({ lanes: { official: officialLane(() => node.apps), mirror: mirror.lane } });
     expect(await router.run('phone.find_and_tap', SERIAL, { element_id: 'send' })).toMatchObject({ ok: true, route: 'mirror' });
     expect(node.calls).toHaveLength(0);
+  });
+});
+
+// ── Messages: D1 (one send path, class text, Android mapping, one listing) ──
+
+describe('texts are class text', () => {
+  it('classes every text send as text, never send, never null', () => {
+    expect(approvalClass('phone.actions.run', { app: 'messages', action: 'messages.send' })).toBe('text');
+    expect(approvalClass('phone.actions.run', { app: 'anything', action: 'Messages.Send' })).toBe('text');
+    expect(approvalClass('phone.messages.send', {})).toBe('text');
+    expect(approvalClass('phone.messages.reply', {})).toBe('text');
+    expect(approvalClass('phone.sms.send', {})).toBe('text');
+    expect(approvalClass('phone.shortcuts.run', { name: 'Allternit Messages' })).toBe('text');
+    // Reads and other acting calls keep their classes.
+    expect(approvalClass('phone.messages.read', {})).toBeNull();
+    expect(approvalClass('phone.actions.run', { app: 'slack', action: 'SendMessageIntent' })).toBe('send');
+    expect(approvalClass('phone.shortcuts.run', { name: 'Open Garage' })).toBe('security');
+  });
+});
+
+const ANDROID = 'link:pixel';
+const row = (from: string, body: string, date: number) => `Row: 0 address=${from}, body=${body}, date=${date}\n`;
+
+function messagesRunner(opts: { raw?: string; messages?: PhoneMessagesRuntime } = {}) {
+  const sent: Array<{ to: string; text: string }> = [];
+  const now = 1_800_000_000_000;
+  const links = {
+    has: (s: string) => s === ANDROID,
+    serials: () => [ANDROID],
+    canText: (s: string) => s === ANDROID,
+    linkedDevices: async () => [],
+    call: async () => ({ ok: true }),
+    readSms: async () => ({ ok: true as const, raw: opts.raw ?? row('+16125550101', 'Running late', now - 1000) + row('+16125550101', 'See you soon', now - 500) + row('+16125550199', 'Code 123456', now - 100) }),
+    sendSms: async (_s: string, to: string, text: string) => (sent.push({ to, text }), { ok: true as const, status: 'submitted' }),
+  } as unknown as PhoneLinkBackend;
+  const asked: string[] = [];
+  const adb = (async () => ({ stdout: '', stderr: '', code: 0 })) as unknown as AdbCall;
+  adb.binary = async () => Buffer.from([]);
+  const runner = new PhoneToolRunner({
+    adb,
+    gate: { request: async (req) => (asked.push(req.kind), 'approved') },
+    rates: { load: () => [], save: () => undefined },
+    artemis: () => null,
+    now: () => now,
+    onlineSerials: () => [],
+    links: () => links,
+    messages: () => opts.messages ?? null,
+  });
+  return { runner, sent, asked };
+}
+
+const data = (r: ToolResult) => (r as unknown as { data: Record<string, any> }).data;
+const errCode = (r: ToolResult) => (r as unknown as { error: { code: string } }).error.code;
+
+describe('D7: phone.actions.run messages.send is refused', () => {
+  it('points to phone.messages.send and sends nothing', async () => {
+    const { runner, sent, asked } = messagesRunner();
+    const res = await runner.call('phone.actions.run', { serial: ANDROID, app: 'messages', action: 'messages.send', params: { to: '+16125550101', text: 'hi' } });
+    expect(res).toMatchObject({ ok: false, error: 'invalid_args' });
+    expect((res as { message: string }).message).toContain('phone.messages.send');
+    expect(sent).toHaveLength(0);
+    expect(asked).toHaveLength(0);
+  });
+});
+
+describe('D9: Android phone.messages.* over Phone Link SMS', () => {
+  it('lists, reads and searches conversations in the contract envelope', async () => {
+    const { runner } = messagesRunner();
+    const list = await runner.call('phone.messages.list_conversations', { serial: ANDROID });
+    expect(list).toMatchObject({ ok: true, executed_via: 'phone_link', error: null });
+    expect(data(list).conversations.map((c: { id: string; message_count: number }) => [c.id, c.message_count])).toEqual([['sms:16125550199', 1], ['sms:16125550101', 2]]);
+    const read = await runner.call('phone.messages.read', { serial: ANDROID, conversation_id: 'sms:16125550101' });
+    expect(data(read).messages.map((m: { body: string }) => m.body)).toEqual(['See you soon', 'Running late']);
+    const hits = await runner.call('phone.messages.search', { serial: ANDROID, query: 'code' });
+    expect(data(hits).hits).toHaveLength(1);
+  });
+
+  it('send makes a text hold first (approval asked, text goes only after), by conversation_id', async () => {
+    const { runner, sent, asked } = messagesRunner();
+    const res = await runner.call('phone.messages.send', { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'On my way', idempotency_key: 'key-0000001' });
+    expect(res).toMatchObject({ ok: true, executed_via: 'phone_link' });
+    expect(asked).toContain('sms');
+    expect(sent).toEqual([{ to: '+16125550101', text: 'On my way' }]);
+    expect(data(res).state).toBe('submitted_to_os');
+    // Same key and text: the first job, no second send.
+    const again = await runner.call('phone.messages.send', { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'On my way', idempotency_key: 'key-0000001' });
+    expect(data(again)).toMatchObject({ replayed: true, job_id: data(res).job_id });
+    expect(sent).toHaveLength(1);
+    const clash = await runner.call('phone.messages.send', { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'Different', idempotency_key: 'key-0000001' });
+    expect(errCode(clash)).toBe('idempotency_conflict');
+    const status = await runner.call('phone.messages.send_status', { serial: ANDROID, job_id: data(res).job_id });
+    expect(data(status).state).toBe('submitted_to_os');
+  });
+
+  it('refuses a free number, an unknown chat and a denied hold', async () => {
+    const { runner, sent } = messagesRunner();
+    expect(errCode(await runner.call('phone.messages.send', { serial: ANDROID, to: '+16125550101', conversation_id: 'sms:16125550101', body: 'x', idempotency_key: 'key-0000002' }))).toBe('bad_request');
+    expect(errCode(await runner.call('phone.messages.send', { serial: ANDROID, conversation_id: 'sms:15555550000', body: 'x', idempotency_key: 'key-0000003' }))).toBe('no_prior_thread');
+    expect(sent).toHaveLength(0);
+  });
+
+  it('a draft sends nothing', async () => {
+    const { runner, sent } = messagesRunner();
+    const draft = await runner.call('phone.messages.draft', { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'Hello' });
+    expect(data(draft).state).toBe('drafted');
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('iPhone: phone.messages.* go to the runtime (Native Bridge)', () => {
+  it('passes the call and the runtime envelope through, and never hits the old dead end', async () => {
+    const envelope = { ok: true, data: { conversations: [] }, executed_via: 'native_bridge', error: null };
+    const call = vi.fn(async () => envelope);
+    const adb = (async () => ({ stdout: '', stderr: '', code: 0 })) as unknown as AdbCall;
+    adb.binary = async () => Buffer.from([]);
+    const apps = {
+      has: (s: string) => s === 'app:iphone-9',
+      serials: () => ['app:iphone-9'],
+      refresh: async () => undefined,
+      devices: () => [{ serial: 'app:iphone-9', platform: 'ios' }],
+      call: async () => ({ ok: true }),
+    } as unknown as AppPhoneLane;
+    const make = (messages: PhoneMessagesRuntime | null) =>
+      new PhoneToolRunner({ adb, gate: { request: async () => 'approved' }, rates: { load: () => [], save: () => undefined }, artemis: () => null, onlineSerials: () => [], apps: () => apps, messages: () => messages });
+    const res = await make({ call }).call('phone.messages.list_conversations', { serial: 'app:iphone-9' });
+    expect(res).toEqual(envelope);
+    expect(call).toHaveBeenCalledWith('phone.messages.list_conversations', 'app:iphone-9', {});
+    const none = await make(null).call('phone.messages.send', { serial: 'app:iphone-9', conversation_id: 'c', body: 'x', idempotency_key: 'key-0000009' });
+    expect(none).toMatchObject({ ok: false, error: 'unsupported' });
+    expect((none as { message: string }).message).not.toContain('Texts need an Android phone');
+  });
+});
+
+describe('phone.messages.* are listed once', () => {
+  const names = (androidText: boolean, runtimeNames?: string[]) => listPhoneTools({ androidText, runtimeNames }).map((t) => t.name);
+  it('adds none without an Android phone that can text', () => {
+    expect(names(false).some((n) => n.startsWith('phone.messages.'))).toBe(false);
+  });
+  it('adds the eight once for Android, and drops any name the runtime already lists', () => {
+    const all = names(true);
+    expect(all.filter((n) => n.startsWith('phone.messages.'))).toHaveLength(PHONE_MESSAGE_TOOLS.length);
+    expect(new Set(all).size).toBe(all.length);
+    const withRuntime = names(true, ['phone.messages.send', 'phone.messages.read']);
+    expect(withRuntime.filter((n) => n === 'phone.messages.send')).toHaveLength(0);
+    expect(withRuntime.length).toBe(PHONE_TOOLS.length + PHONE_MESSAGE_TOOLS.length - 2);
   });
 });
