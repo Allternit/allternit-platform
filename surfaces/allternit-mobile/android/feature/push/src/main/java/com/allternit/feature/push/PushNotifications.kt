@@ -175,6 +175,8 @@ object PushNotifications {
         }
         // A held text is never approved from a notification (contract 2.2): Review opens the full sheet, Deny works anywhere.
         if (isTextHold(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Don't Send", authRequired = false))
+        // Same for "Grant messages access": only the iPhone allows it, so Review (or Deny) is all the notification offers.
+        if (isMessagesAccess(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Deny", authRequired = false))
         return when (category) {
             // Deny and Stop are safe to run from the lock screen (no auth); Continue follows the phone's lock rule.
             ACI_APPROVAL -> listOfNotNull(confirmApprove(), background(ACTION_DENY, "Deny", authRequired = false), foreground(ACTION_OPEN, "Open"))
@@ -193,6 +195,9 @@ object PushNotifications {
 
     /** A push for a held text (`subkind` or `kind` text_send): no Approve button, and the receiver refuses an Approve for it. */
     fun isTextHold(data: Map<String, String>): Boolean = data["subkind"] == "text_send" || data["kind"] == "text_send"
+
+    /** A push for an outside app asking for Messages (`subkind` or `kind` messages_access). */
+    fun isMessagesAccess(data: Map<String, String>): Boolean = data["subkind"] == "messages_access" || data["kind"] == "messages_access"
 
     /** The data keys a button needs (iOS reads them from `userInfo["data"]`). */
     val PASSED_KEYS = setOf("inboxId", "contentHash", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",

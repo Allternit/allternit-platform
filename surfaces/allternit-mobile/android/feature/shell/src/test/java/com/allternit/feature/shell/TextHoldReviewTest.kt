@@ -42,3 +42,29 @@ class TextHoldReviewTest {
 
     private fun Instant_parse(s: String) = java.time.Instant.parse(s).toEpochMilli()
 }
+
+class MessagesAccessTest {
+    private val ask = """{"id":"messages_access:m1","kind":"messages_access","botId":"","botName":"","summary":"Grant messages access",
+      "at":"2026-12-05T10:00:00.000Z","subkind":"messages_access","approveInline":false,"actions":["dismiss"],
+      "expiresAt":"2026-12-05T10:30:00.000Z",
+      "detail":{"messagesAccess":{"principal":"mcp:abc","client":"Acme Notes","phoneId":"p1","scopes":["messages:read","messages:send"],"expiresAt":"2026-12-05T10:30:00.000Z"}}}"""
+
+    @Test
+    fun anAccessAskIsReviewOnlyAndCannotApprove() {
+        val item = InboxItem.from(Json.parseToJsonElement(ask) as JsonObject)!!
+        assertTrue(item.isMessagesAccess)
+        assertTrue(item.isPhoneAction)
+        assertTrue(!item.canApprove)
+        assertEquals("Acme Notes", item.messagesAccess?.client)
+        assertEquals(listOf("messages:read", "messages:send"), item.messagesAccess?.scopes)
+        assertEquals("Send texts (asks you every time)", accessScopeWords("messages:send"))
+    }
+
+    @Test
+    fun widenOnPhoneIsRecognisedFromCodeOrMessage() {
+        assertTrue(isWidenOnPhone("widen_on_phone", null))
+        assertTrue(isWidenOnPhone(null, "409 widen_on_phone"))
+        assertTrue(!isWidenOnPhone("changed", "changed"))
+        assertEquals("Open Allternit on your iPhone to choose chats and allow.", WIDEN_ON_PHONE_TEXT)
+    }
+}
