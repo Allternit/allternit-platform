@@ -219,6 +219,10 @@ Internal MCP tools, served at `/internal/connectors/mcp`:
 
 The iPhone actions Ask, Send, Hand off, Code task, Remember, Stop, Set brain, Switch computer and Quiet hours add no route. They use existing ones.
 
+### Messages on the iPhone (Native Bridge)
+
+Separate from Messages on the Mac. Behind `flags.native_bridge`, not yet live. Tools, routes, states and error codes: [Phone messages API](/api/phone-messages). An iPhone text hold is listed with `subkind: "text_send"` and `approveInline: false`, so no notification offers an inline Send. A notification action on it opens the review screen.
+
 ## Provenance of Messages search results
 
 Search results go to the model fenced as outside text, with `provenance {trust, sourceKind: "imessage"}`. `trust` is `contact` when the handle belongs to someone in the owner's People (a linked identity) and `stranger` otherwise. The runtime does not read the macOS Contacts database. A message that trips the injection scanner is down-ranked to `stranger`. When the search ran inside a bot conversation, each result is recorded as content provenance on that thread.

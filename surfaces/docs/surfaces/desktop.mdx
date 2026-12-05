@@ -55,6 +55,10 @@ A bot can read your recent iMessage and SMS chats on this Mac and ask to send a 
 
 Allternit opens the Messages database read-only and never changes it. The database layout and the AppleScript send are not official Apple interfaces and can break after a macOS update. Routes and tools: [Messages on the Mac](/api/system-surfaces#messages-on-the-mac).
 
+## Messages on your iPhone
+
+When Native Bridge is on, a text an agent wants to send from your iPhone (or an Android phone through Phone Link) appears in **Needs you**. The review screen shows the exact recipient, a group label for group chats, the full text, a countdown and **Don't Send** and **Send**. The dialog says "Type: text". Send is allowed only from this screen, never from a notification. Deny works anywhere. A text expires 30 minutes after the agent asked. Settings → Devices → **Messages on your iPhone** shows the chats shared with each agent and lets you remove send, remove attachments or revoke. You cannot add chats here: that is done only on the iPhone. Guide: [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
+
 ## HUD
 
 The HUD is a chat that floats over other apps. It is one card on the desktop, with no frosted window around it. The message box sits at the top and the Agent mode, Plugins and Artifacts row sits at the bottom, on the same surface with no line between them. Replies appear in a second card below it.
