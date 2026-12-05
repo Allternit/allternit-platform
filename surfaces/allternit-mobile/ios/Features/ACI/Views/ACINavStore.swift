@@ -1,9 +1,11 @@
 import Foundation
 
-/// ACI's three views — the web phone's `AciTab` (phone-nav.ts): the computer
-/// agent, the paired computers and ACI extensions (MCP Apps lives in Catalog). The
-/// drawer's ACI rail picks one; the screen itself shows no tab strip.
+/// ACI's own screens: ACI home (Shell IA 12-04: the start page and console
+/// with every view), the computer agent's browser, the paired computers and
+/// ACI extensions (MCP Apps lives in Catalog). The drawer's ACI list and ACI
+/// home pick one; the screen itself shows no tab strip.
 enum ACITab: String, CaseIterable, Sendable {
+    case home
     case agent
     case computers
     case extensions
@@ -15,7 +17,7 @@ enum ACITab: String, CaseIterable, Sendable {
 final class ACINavStore: ObservableObject {
     static let shared = ACINavStore()
 
-    @Published var tab: ACITab = .agent
+    @Published var tab: ACITab = .home
     /// Teach open full screen over ACI.
     @Published var isTeachOpen = false
 
@@ -23,16 +25,16 @@ final class ACINavStore: ObservableObject {
         self.tab = tab
     }
 
-    /// The drawer's Teach row: the Agent view with Teach over it.
+    /// Teach full screen over the ACI screen on show (ACI home from the home
+    /// card or the drawer list).
     func openTeach() {
-        tab = .agent
         isTeachOpen = true
     }
 
-    /// ACI's home: the Agent view, nothing over it. Picking ACI on the mode
-    /// switcher lands here, from another ACI page too (item 60).
+    /// ACI home, nothing over it. Picking ACI on the mode switcher lands here,
+    /// from another ACI page too (item 60).
     func goHome() {
-        if tab != .agent { tab = .agent }
+        if tab != .home { tab = .home }
         if isTeachOpen { isTeachOpen = false }
     }
 }

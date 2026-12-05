@@ -446,6 +446,7 @@ struct PhonePagesButton: View {
         let store = modeStore
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(320))
+            ACINavStore.shared.goHome()
             store.selectBarItem(.aci)
         }
     }
@@ -470,7 +471,7 @@ struct PhonePagesButton: View {
         case .chat: store.selectBarItem(.chats)
         case .botsHome: store.openBotsRail()
         case .codeHome: store.selectBarItem(.code)
-        case .aciHome: aci(.agent)
+        case .aciHome: aci(.home)
         case .projects: store.selectBarItem(.projects)
         case .artifacts: store.selectBarItem(.artifacts)
         case .automation: store.selectBarItem(.automation)

@@ -265,6 +265,8 @@ struct HistorySidebarView: View {
     @State private var isInboxPresented = false
     @State private var isPhonesPresented = false
     @State private var isMeetingsPresented = false
+    /// The ACI list's "Views ⋯": the ACI home edit sheet (one store).
+    @State private var isAciEditPresented = false
     @State private var isCustomizePresented = false
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
@@ -376,6 +378,9 @@ struct HistorySidebarView: View {
         }
         .sheet(isPresented: $isMeetingsPresented) {
             MeetingsView()
+        }
+        .sheet(isPresented: $isAciEditPresented) {
+            ACIHomeEditSheet()
         }
         .sheet(isPresented: $isCustomizePresented) {
             CustomizeSheet()
@@ -595,49 +600,55 @@ struct HistorySidebarView: View {
 
             botsRow
 
-            if !pinnedSessions.isEmpty {
-                sectionLabel("Pinned")
-                ForEach(pinnedSessions) { session in
-                    Button {
-                        Haptics.light()
-                        pickOrOpen(session)
-                    } label: {
-                        recentRowBody(session)
-                            .overlay(pickedOutline(session))
-                    }
-                    .buttonStyle(DrawerRowPressStyle())
+            if modeStore.shellMode == .aci {
+                // ACI has no sessions (Shell IA 12-04): every view, Big ones as cards on top.
+                ACIDrawerViewList(onOpen: openSectionView, onEdit: { isAciEditPresented = true })
                     .drawerRow()
-                    .accessibilityIdentifier("pinnedRow\(session.id)")
-                }
-            }
-
-            if hasSections {
-                RailSectionsView(
-                    store: railSections,
-                    customizing: isCustomizing,
-                    sessionsById: sessionsById,
-                    sessionRow: { session in
+            } else {
+                if !pinnedSessions.isEmpty {
+                    sectionLabel("Pinned")
+                    ForEach(pinnedSessions) { session in
                         Button {
                             Haptics.light()
-                            open(session)
+                            pickOrOpen(session)
                         } label: {
                             recentRowBody(session)
+                                .overlay(pickedOutline(session))
                         }
                         .buttonStyle(DrawerRowPressStyle())
-                        .accessibilityIdentifier("sectionChatRow\(session.id)")
-                    },
-                    onOpenView: openSectionView,
-                    onAdd: { pickerSection = RailPickerTarget(id: $0) },
-                    pendingSession: isCustomizing ? pendingSectionSession : nil,
-                    onPendingConsumed: { pendingSectionSessionId = nil },
-                    renamingId: $renamingSectionId,
-                    onNewSection: createSection
-                )
-            }
+                        .drawerRow()
+                        .accessibilityIdentifier("pinnedRow\(session.id)")
+                    }
+                }
 
-            recentsLabel
-            recentsContent
-            seeAllRow
+                if hasSections {
+                    RailSectionsView(
+                        store: railSections,
+                        customizing: isCustomizing,
+                        sessionsById: sessionsById,
+                        sessionRow: { session in
+                            Button {
+                                Haptics.light()
+                                open(session)
+                            } label: {
+                                recentRowBody(session)
+                            }
+                            .buttonStyle(DrawerRowPressStyle())
+                            .accessibilityIdentifier("sectionChatRow\(session.id)")
+                        },
+                        onOpenView: openSectionView,
+                        onAdd: { pickerSection = RailPickerTarget(id: $0) },
+                        pendingSession: isCustomizing ? pendingSectionSession : nil,
+                        onPendingConsumed: { pendingSectionSessionId = nil },
+                        renamingId: $renamingSectionId,
+                        onNewSection: createSection
+                    )
+                }
+
+                recentsLabel
+                recentsContent
+                seeAllRow
+            }
 
             if modeStore.shellMode == .code { onThisComputerGroup }
 
@@ -1109,6 +1120,8 @@ struct HistorySidebarView: View {
                 Button {
                     Haptics.light()
                     selectedSessionId = nil
+                    // More lands on ACI home, where every view lives.
+                    ACINavStore.shared.goHome()
                     go(.aci)
                 } label: {
                     HStack(spacing: 10) {
@@ -1478,7 +1491,10 @@ struct HistorySidebarView: View {
         }
         selectedSessionId = nil
         switch id {
-        case "browser": PhonePagesButton.go(.aciHome, store: modeStore)
+        case "browser":
+            // The browser itself (ACI home is ACI's own home, from the wordmark or the orb).
+            ACINavStore.shared.open(.agent)
+            modeStore.selectBarItem(.aci)
         case "computers", "files": PhonePagesButton.go(.computers, store: modeStore)
         case "projects": PhonePagesButton.go(.projects, store: modeStore)
         case "artifacts": PhonePagesButton.go(.artifacts, store: modeStore)

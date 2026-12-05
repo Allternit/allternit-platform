@@ -23,6 +23,7 @@ struct ProjectsListView: View {
     @StateObject private var library = ProjectsLibraryStore.shared
     @ObservedObject private var auth = AuthManager.shared
     @StateObject private var navigator = BotNavigator()
+    @Environment(\.isViewPreview) private var isViewPreview
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage("allternit-overview-layout:phone:projects") private var layoutRaw = LibraryLayout.grid.rawValue
@@ -279,7 +280,8 @@ struct ProjectsListView: View {
         }
         .task { await library.load() }
         .task { await loadOrg() }
-        .onAppear { UserDefaults.standard.set(true, forKey: ModeHubSpec.projectsNewBadgeKey) }
+        // An ACI home live preview is not a visit: it leaves the hub's "New" badge alone.
+        .onAppear { if !isViewPreview { UserDefaults.standard.set(true, forKey: ModeHubSpec.projectsNewBadgeKey) } }
         .sheet(item: $sharedSummary) { shared in
             SharedProjectSheet(project: shared) { try await makeCopy(shared) }
         }
