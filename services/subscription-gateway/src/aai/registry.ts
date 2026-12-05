@@ -184,7 +184,7 @@ export class AaiHost {
       } catch (e) { error = (e as Error).message; }
       // A provider may say how it reads the app (AxChatAppProvider: "structured").
       const declared = (r.provider as { routeReliability?: unknown }).routeReliability;
-      const reliability = declared === "exact" || declared === "structured" || declared === "best_effort" ? declared : undefined;
+      const reliability: "exact" | "structured" | "best_effort" | undefined = declared === "exact" || declared === "structured" || declared === "best_effort" ? declared : undefined;
       out.push({ adapterId, disabled: this.disabled.has(adapterId), ...(r.pacing ? { pacing: r.pacing } : {}), manifest, ...(error ? { error } : {}), ...(reliability ? { reliability } : {}) });
     }
     for (const [adapterId, error] of this.loadErrors) {
