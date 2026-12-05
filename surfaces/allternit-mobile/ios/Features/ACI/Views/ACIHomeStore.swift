@@ -25,7 +25,7 @@ final class ACIHomeStore: ObservableObject {
     /// Pinned views in the glass dock (key allternit:aci:dock, JSON array of view ids).
     @Published private(set) var dock: [String]
 
-    static let widgetIds = ["computers", "needs-you", "next-task"]
+    static let widgetIds = ["computers", "needs-you", "usage", "next-task"]
 
     private let defaults: UserDefaults
 
@@ -200,6 +200,13 @@ final class ACIHomeLive: ObservableObject {
         let at: Date
     }
 
+    enum Usage: Equatable {
+        case loading
+        case ready(UsageStore.WeekReport)
+        case signedOut
+        case unavailable(String)
+    }
+
     enum Tasks: Equatable {
         case loading
         case ready([NextTask])
@@ -208,6 +215,7 @@ final class ACIHomeLive: ObservableObject {
 
     @Published private(set) var computers: Computers = .loading
     @Published private(set) var tasks: Tasks = .loading
+    @Published private(set) var usage: Usage = .loading
     /// True once the inbox answered or timed out (InboxStore holds the rows).
     @Published private(set) var inboxSettled = false
 
@@ -229,6 +237,19 @@ final class ACIHomeLive: ObservableObject {
         async let i: Void = loadInbox()
         _ = await (c, t, i)
         timeout.cancel()
+    }
+
+    /// Usage widget data; called only while that widget is on.
+    func refreshUsage() async {
+        guard AuthManager.shared.isSignedIn else { usage = .signedOut; return }
+        do {
+            usage = .ready(try await UsageStore.shared.fetchWeekReport())
+        } catch is CancellationError {
+        } catch APIError.httpError(let status, _) where status == 401 {
+            usage = .signedOut
+        } catch {
+            usage = .unavailable("Usage isn’t available right now.")
+        }
     }
 
     private func loadComputers() async {

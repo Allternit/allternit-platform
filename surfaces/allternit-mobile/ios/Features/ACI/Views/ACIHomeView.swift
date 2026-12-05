@@ -248,6 +248,7 @@ struct ACIHomeWidgets: View {
     var onOpenComputers: () -> Void
     var onOpenInbox: () -> Void
     var onOpenAutomation: () -> Void
+    @State private var showUsage = false
 
     @ObservedObject private var store = ACIHomeStore.shared
     @ObservedObject private var live = ACIHomeLive.shared
@@ -260,6 +261,7 @@ struct ACIHomeWidgets: View {
                     switch id {
                     case "computers": computersTile
                     case "needs-you": needsTile
+                    case "usage": usageTile
                     default: nextTile
                     }
                 }
@@ -268,6 +270,21 @@ struct ACIHomeWidgets: View {
             }
             // One widget on: keep it a 2x2 square, not a full-width bar.
             if store.homeWidgets.count == 1 { Color.clear.frame(maxWidth: .infinity) }
+        }
+        .sheet(isPresented: $showUsage) {
+            NavigationStack {
+                List {
+                    UsageHybridSheetContent()
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+                .navigationTitle("Usage")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .task(id: store.homeWidgets.contains("usage")) {
+            if store.homeWidgets.contains("usage") { await live.refreshUsage() }
         }
     }
 
@@ -320,6 +337,46 @@ struct ACIHomeWidgets: View {
             } else {
                 Text("\(inbox.items.count)").font(.system(size: 28).monospacedDigit()).foregroundColor(Color("TextPrimary"))
                 sub(inbox.items.first?.summary ?? "Nothing needs you", lines: 1)
+            }
+        }
+    }
+
+    /// Usage: 7 bars = requests per day; headline = week cost, or the request
+    /// count when the week cost is 0 (web UsageHybridCard rows).
+    private var usageTile: some View {
+        tile(label: "Usage", action: { showUsage = true }) {
+            switch live.usage {
+            case .loading:
+                pulse(width: 70, height: 26)
+                pulse(width: 110, height: 24)
+            case .ready(let week):
+                let showCost = week.costUsd > 0
+                Text(showCost ? week.costUsd.formatted(.currency(code: "USD")) : "\(week.requests)")
+                    .font(.system(size: 28).monospacedDigit())
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if week.requests == 0 {
+                    sub("No requests in the last 7 days.", lines: 2)
+                } else {
+                    sub(showCost ? "Last 7 days" : "request\(week.requests == 1 ? "" : "s") in 7 days", lines: 1)
+                    let peak = max(week.days.map(\.requests).max() ?? 1, 1)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(week.days) { day in
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(day.requests > 0 ? Color("TextSecondary") : Color("FillNeutral"))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: max(3, 34 * CGFloat(day.requests) / CGFloat(peak)))
+                        }
+                    }
+                    .frame(height: 34, alignment: .bottom)
+                    .padding(.top, 4)
+                    .accessibilityHidden(true)
+                }
+            case .signedOut:
+                sub("Sign in to see your usage.", lines: 3)
+            case .unavailable(let message):
+                sub(message, lines: 3)
             }
         }
     }
