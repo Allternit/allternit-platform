@@ -10,7 +10,9 @@
 //! * [`crate::channel_gateway::send`] accepts it in place of a consumed-once
 //!   `gateway_approvals` row.
 //!
-//! `payment`, `sign` and `delete` are never granted ([`NEVER_GRANTED`]).
+//! `payment`, `sign` and `delete` are never granted ([`NEVER_GRANTED`]). A text
+//! from the owner's phone (the phone guard's effect `text`) is never lifted by
+//! a live grant either ([`NEVER_LIFTED`]): every text needs its own approval.
 //!
 //! Two sources:
 //! * `card`: the owner pressed "Allow for this task" on an approval card, or
@@ -62,6 +64,12 @@ pub const NEVER_GRANTED: [&str; 3] = ["payment", "sign", "delete"];
 
 /// A computer-action grant lasts at most this long, even if its run goes on.
 pub const COMPUTER_TTL_HOURS: i64 = 8;
+
+/// Effects a live grant never lifts, matched on the caller's own name before
+/// [`grant_action`] maps it: the phone guard's `text` (Native Bridge rule 1).
+/// The owner's words "text them" still grant `send` for channel sends; only a
+/// check for `text` itself is refused.
+pub const NEVER_LIFTED: [&str; 1] = ["text"];
 
 /// Actions the owner can grant in their own words.
 pub const WORD_ACTIONS: [&str; 5] = ["send", "upload", "submit", "booking", "call"];
@@ -225,8 +233,12 @@ pub fn create(db: &DbHandle, owner: &str, bot_id: &str, thread_id: &str, actions
 }
 
 /// The id of a live (not revoked, not expired) grant on `thread_id` covering
-/// `action`, if any. Always `None` for payment / sign / delete.
+/// `action`, if any. Always `None` for payment / sign / delete, and for a phone
+/// `text` ([`NEVER_LIFTED`]).
 pub fn live_grant_for(db: &DbHandle, owner: &str, bot_id: &str, thread_id: &str, action: &str) -> Option<String> {
+    if NEVER_LIFTED.contains(&action.trim().to_lowercase().as_str()) {
+        return None;
+    }
     let want = grant_action(action);
     if thread_id.is_empty() || never_granted(&want) {
         return None;

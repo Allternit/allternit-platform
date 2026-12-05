@@ -1756,25 +1756,167 @@ pub fn approve_send(
     if n == 0 {
         return Err(ToolError::new("changed", "This hold was already answered."));
     }
+    let job = queue_approved(&tx, owner, &job, input.surface, now)?;
+    tx.commit()?;
+    Ok(job)
+}
+
+/// `awaiting_approval → approved → queued`, logged. The hold row is already `approved`.
+fn queue_approved(
+    conn: &Connection,
+    owner: &str,
+    job: &SendJob,
+    surface: ApprovalSurface,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
     let job = move_job(
-        &tx,
-        &job,
+        conn,
+        job,
         JobState::Approved,
-        json!({ "approved_at": ts(now), "approved_on": input.surface.as_str() }),
+        json!({ "approved_at": ts(now), "approved_on": surface.as_str() }),
         now,
     )?;
-    let job = move_job(&tx, &job, JobState::Queued, json!({}), now)?;
+    let job = move_job(conn, &job, JobState::Queued, json!({}), now)?;
     log_activity(
-        &tx,
+        conn,
         owner,
         Some(&job.phone_id),
         Some(&job.principal),
         "send.approved",
         Some(&job.id),
-        json!({ "surface": input.surface.as_str() }),
+        json!({ "surface": surface.as_str() }),
     );
+    Ok(job)
+}
+
+/// The inbox path (C3). The inbox ran [`text_approval_gate`], then resolved the
+/// hold through `gateway_runner::respond_approval` (the kernel's approve receipt
+/// and token; nothing here writes the hold row's decision). This moves the job
+/// to `queued` for [`dispatch`]. Refuses unless the row is `approved` and unused
+/// and the job is still waiting; a deadline that passed in between expires both.
+pub fn finish_approved(
+    db: &DbHandle,
+    owner: &str,
+    approval_id: &str,
+    surface: ApprovalSurface,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    let mut conn = db.connect()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let job = job_by_approval(&tx, owner, approval_id)?
+        .ok_or_else(|| ToolError::new("not_found", "Not a text hold."))?;
+    let row: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT state, consumed FROM gateway_approvals WHERE id = ?1 AND owner = ?2",
+            params![approval_id, owner],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if row != Some(("approved".to_string(), 0)) {
+        return Err(ToolError::new("changed", "This hold is not approved."));
+    }
+    if job.expired_at(now) {
+        tx.execute(
+            "UPDATE gateway_approvals SET state = 'expired' WHERE id = ?1 AND state = 'approved' AND consumed = 0",
+            params![approval_id],
+        )?;
+        expire_job(&tx, &job, now)?;
+        tx.commit()?;
+        return Err(ToolError::new(
+            "expired",
+            "This text expired. Ask the agent to send it again.",
+        ));
+    }
+    if job.state != JobState::AwaitingApproval {
+        return Err(ToolError::new(
+            "changed",
+            "This text is no longer waiting for approval.",
+        ));
+    }
+    let job = queue_approved(&tx, owner, &job, surface, now)?;
     tx.commit()?;
     Ok(job)
+}
+
+/// The inbox path for a deny (C3): the hold row was denied through
+/// `gateway_runner::respond_approval`; this cancels the job. Any surface.
+pub fn finish_denied(
+    db: &DbHandle,
+    owner: &str,
+    approval_id: &str,
+    surface: ApprovalSurface,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    let mut conn = db.connect()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let job = job_by_approval(&tx, owner, approval_id)?
+        .ok_or_else(|| ToolError::new("not_found", "Not a text hold."))?;
+    let job = cancel_denied(&tx, owner, &job, surface, now)?;
+    tx.commit()?;
+    Ok(job)
+}
+
+/// A denied text's job ends `cancelled`, logged.
+fn cancel_denied(
+    conn: &Connection,
+    owner: &str,
+    job: &SendJob,
+    surface: ApprovalSurface,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    let job = move_job(
+        conn,
+        job,
+        JobState::Cancelled,
+        json!({ "denied_at": ts(now), "denied_on": surface.as_str() }),
+        now,
+    )?;
+    log_activity(
+        conn,
+        owner,
+        Some(&job.phone_id),
+        Some(&job.principal),
+        "send.denied",
+        Some(&job.id),
+        json!({ "surface": surface.as_str() }),
+    );
+    Ok(job)
+}
+
+/// Holds that closed by expiry, not by a person: withdraw each kernel row, close
+/// the approval card and record `approval.resolved` with state `expired`, so
+/// every surface shows it expired. Rows not in state `expired` are skipped.
+pub fn closed_by_expiry(db: &DbHandle, approval_ids: &[String]) {
+    let Ok(conn) = db.connect() else { return };
+    for aid in approval_ids {
+        let row: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT bot_id, thread_id, authority FROM gateway_approvals WHERE id = ?1 AND state = 'expired'",
+                params![aid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((bot, thread, authority)) = row else {
+            continue;
+        };
+        crate::authority::adapters::gateway::unlink(db, aid, "hold expired");
+        let _ = conn.execute(
+            "UPDATE cowork_approvals SET dismissed = 1 WHERE id = ?1",
+            params![aid],
+        );
+        crate::gateway_runner::led(
+            db,
+            &bot,
+            &thread,
+            None,
+            "approval.resolved",
+            ("system", "expiry"),
+            json!({ "approvalId": aid, "authority": authority, "state": "expired" }),
+            Some(format!("approval:{aid}:expired")),
+        );
+    }
 }
 
 /// Deny one text, from any surface.
@@ -1794,22 +1936,7 @@ pub fn deny_send(
         "UPDATE gateway_approvals SET state = 'denied', resolved_at = ?1, actor_type = 'person', actor_id = ?2 WHERE id = ?3 AND state = 'pending'",
         params![ts(now), format!("{}:{actor}", surface.as_str()), approval_id],
     )?;
-    let job = move_job(
-        &tx,
-        &job,
-        JobState::Cancelled,
-        json!({ "denied_at": ts(now), "denied_on": surface.as_str() }),
-        now,
-    )?;
-    log_activity(
-        &tx,
-        owner,
-        Some(&job.phone_id),
-        Some(&job.principal),
-        "send.denied",
-        Some(&job.id),
-        json!({ "surface": surface.as_str() }),
-    );
+    let job = cancel_denied(&tx, owner, &job, surface, now)?;
     tx.commit()?;
     Ok(job)
 }
@@ -2054,6 +2181,14 @@ pub fn expiry_changed() {
 /// every pending approval with an `expires_at` in the past. Returns job ids.
 pub fn expire_due(db: &DbHandle, now: DateTime<Utc>) -> Result<Vec<String>, ToolError> {
     let conn = db.connect()?;
+    // Every hold this sweep closes (job holds carry the job's deadline), for [`closed_by_expiry`].
+    let mut due_holds = conn.prepare(
+        "SELECT id FROM gateway_approvals WHERE state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?1",
+    )?;
+    let holds: Vec<String> = due_holds
+        .query_map(params![ts(now)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(due_holds);
     let mut st = conn.prepare(&format!(
         "SELECT {JOB_COLS} FROM phone_message_send_jobs
           WHERE state IN ('drafted','awaiting_approval','approved','queued') AND expires_at <= ?1"
@@ -2071,6 +2206,9 @@ pub fn expire_due(db: &DbHandle, now: DateTime<Utc>) -> Result<Vec<String>, Tool
         "UPDATE gateway_approvals SET state = 'expired', resolved_at = ?1 WHERE state = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?1",
         params![ts(now)],
     )?;
+    drop(st);
+    drop(conn);
+    closed_by_expiry(db, &holds);
     Ok(ids)
 }
 
