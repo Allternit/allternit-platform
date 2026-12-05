@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -237,7 +238,7 @@ internal fun ShellDrawer(
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {
               if (rail != null) rail() else {
-                // A://BOTS: the Bots rail opens over this mode; closing it returns here (O6). Not on the Bots rail itself.
+                // Bots row: the Bots rail opens over this mode; closing it returns here (O6). Not on the Bots rail itself.
                 if (mode != ShellMode.Bots) item(key = "bots-row") { BotsRow(waiting = botsWaiting, onClick = onBots) }
                 if (isCustomizing) railCustomizeHeader(
                     pendingChat = pendingChat,
@@ -413,25 +414,27 @@ private val ShellMode.seeAllLabel: String
         else -> "See all"
     }
 
-/** The A://BOTS row: pixel A:// mark + BOTS, with the waiting-bots badge (test id `drawerBotsRow`). */
+/** The Bots row: a normal drawer row (Bots mode glyph at row-icon size, played once on press, "Bots" in row text) with the waiting-bots badge (test id `drawerBotsRow`). */
 @Composable
 private fun BotsRow(waiting: Int, onClick: () -> Unit) {
     val c = AllternitTheme.colors
+    var press by remember { mutableIntStateOf(0) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(10.dp))
             .testTag("drawerBotsRow")
-            .clickable(role = Role.Button, onClickLabel = "Opens Bots", onClick = onClick)
-            .semantics { contentDescription = if (waiting > 0) "Bots, $waiting waiting" else "Bots" }
+            .clickable(role = Role.Button, onClickLabel = "Opens Bots", onClick = { press++; onClick() })
+            .semantics { contentDescription = if (waiting > 0) "Bots, $waiting unread" else "Bots" }
             .heightIn(min = 44.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        com.allternit.core.design.AProtocolMark(height = 14.dp)
-        PixelWordmark(height = 14.dp, suffix = "BOTS", wordOnly = true)
+        // Motion plays once per press; ModeGlyph keeps it still when system animations are off.
+        com.allternit.core.design.ModeGlyph(com.allternit.core.design.ModeGlyphKind.Bots, tint = c.textPrimary, size = 20.dp, playKey = press)
+        Text("Bots", color = c.textPrimary, fontSize = 16.sp)
         Spacer(Modifier.weight(1f))
         if (waiting > 0) ModeDialBadge(waiting)
     }
