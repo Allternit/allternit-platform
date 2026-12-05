@@ -15,8 +15,8 @@ Key words: MUST, MUST NOT and MAY are normative.
 | D3 | No cloud table for sends. The runtime owns the jobs. An approved job is sent as `device.messages.send.execute` while the control socket is open, or when it next opens. The hold push is content-free. |
 | D4 | The phone is the source of truth for access. Access is widened only on the phone (add chats, turn on send). Every other surface may only narrow or revoke. |
 | D5 | iOS store: SQLite (system `SQLite3`), body and sender sealed with CryptoKit under a Keychain key (`WhenUnlockedThisDeviceOnly`), `NSFileProtectionComplete`, excluded from backup; search through an in-memory FTS5 index. |
-| D6 | Texts are never lifted by a task grant: guard effect `text` in `NEVER_GRANTED` (C3). |
-| D7 | One send path. `phone.actions.run messages.send {to,text}` is refused with a pointer to `phone.messages.send` (C3). Sends name a `conversation_id` from the shared set, never a free `to`. |
+| D6 | Texts are never lifted by a task grant: guard effect `text` in `phone_guard::NEVER_GRANTED`, and `task_grants::live_grant_for` refuses `text` itself (`NEVER_LIFTED`) (C3, built). |
+| D7 | One send path. `phone.actions.run messages.send {to,text}` is held as a `text` every time from C3 (never granted). Refusing it with a pointer to `phone.messages.send` is not built yet: it lands with the send path (B2). Sends name a `conversation_id` from the shared set, never a free `to`. |
 | D8 | Remote MCP is its own edge: `POST /mcp/phone` (cloud), relayed to `POST /webhooks/mcp-edge/phone` (runtime). |
 | D9 | Android SMS runs in the Desktop tool plane (`phone-link-backend.ts` `sendSms` / `readSms`) under the same tool names, envelope, rules and job states. |
 | D10 | If the OS always shows a compose sheet, sending falls back to `MFMessageComposeViewController`, prefilled; the person taps send. |
@@ -31,7 +31,8 @@ Key words: MUST, MUST NOT and MAY are normative.
 6. **`unknown` is never retried by the runtime.** The owner marks it sent or not sent. A retry is a new send, with a new idempotency key and a new approval.
 7. **One idempotency key per send**, unique per owner. The same key and the same text return the first job (`replayed: true`) with no second hold. The same key with a different text gets 409 `idempotency_conflict`. The phone claims each key once.
 8. **The approval binds to `payload_hash`** = SHA-256 of `"phone.messages.send/v1\0" + conversation_id + "\0" + body`, hex. The review surface sends the hash it showed. A different hash (an edit after review) gets 409 `changed`. Dispatch recomputes it from the stored text.
-9. **Access is widened only on the phone** (D4). Other surfaces narrowing access get it at once, even with the phone offline, and the narrowing holds until the phone reports a later change of its own.
+9. **Access is widened only on the phone** (D4).
+10. **Phone guard effect `text`** (C3). The guard (`phone_guard.rs`) classes these as `text`, never `send`, even when the Desktop's element class says `send`: `phone.sms.send`; `phone.actions.run` whose `action` is `messages.send` (any app); `phone.shortcuts.run` whose name has the words `allternit` and `message`, `messages` or `imessage` (the Allternit Messages shortcut, for example "Allternit Messages"). A `text` hold is a normal phone hold (`subkind: "phone_action"`, Review only, 409 `review_required` from a glance surface). No task grant lifts it. Other surfaces narrowing access get it at once, even with the phone offline, and the narrowing holds until the phone reports a later change of its own.
 
 ## 3. Tools
 
@@ -186,7 +187,19 @@ Every route answers 404 `{"error":"not_enabled"}` unless the flag (§8) lets the
 | `GET activity?limit=` | none | `{ activity: [{ id, phone_id, principal, kind, job_id, meta, at }] }`, metadata only |
 | `POST tools/:name` | `{ phone_id, args }` | the envelope. `:name` is a canonical id or wire alias. `principal` is never read from the body: it comes from the caller's auth (`local:desktop` for a Clerk session, `mcp:api` for any other credential). Over MCP it comes from the session: `bot:<id>` for a bot session, `local:gizzi` for an owner session, `mcp:connector` when there is no session. |
 
-Approvals use the existing inbox routes. C3 makes the inbox call `phone_messages::text_approval_gate` before it resolves an `ACTION = "send phone message"` approval, and answers 409 `review_required` / `expired` from it. `approve_send` and `deny_send` are the whole path (gate, `gateway_approvals` row and job, in one transaction). The inbox MUST pass the surface (§2.2) and the `payload_hash` it showed.
+Approvals use the existing inbox route `POST /api/v1/inbox/approval:<id>/approve` (body `{decision?, surface, payloadHash, contentHash?}`; owner's person session). A text hold is listed as an `approval` with `subkind: "text_send"`, `payloadHash`, `expiresAt`, `approveFrom`, `approveInline: false`, `private: true` and `detail.textSend {jobId, phoneId, principal, conversationId, conversationTitle, isGroup, groupLabel, channel, text, payloadHash, expiresAt}`. Its `summary` names no one and quotes nothing.
+
+Approve (C3, built):
+
+1. `phone_messages::text_approval_gate` with the request's `surface` (§2.2) and `payloadHash`. A missing or non-review surface answers 409 `review_required`. A hold at or past `expires_at` answers 409 `expired` (the job and the hold are marked expired). A different hash answers 409 `changed`.
+2. The decision goes through `gateway_runner::respond_approval`, the same as every gateway approval, so the kernel records the approve receipt and stores the token. Nothing in the inbox writes the hold row.
+3. `phone_messages::finish_approved` moves the job `awaiting_approval → approved → queued`. If the deadline passed in between, it expires both and answers 409 `expired`.
+
+Deny works from any surface: `respond_approval` (deny), then `phone_messages::finish_denied` cancels the job.
+
+`approve_send` / `deny_send` remain the store-level path with no kernel (unit tests). Product code approves through the inbox.
+
+An approval row in state `expired`, or still `pending` past its `expires_at`, is not listed, and approve or deny on it answers 409 `expired`.
 
 ### 5.2 Edge (C2)
 
@@ -208,7 +221,7 @@ Approvals use the existing inbox routes. C3 makes the inbox call `phone_messages
 - `phone_message_grants`: one row per (owner, phone_id, principal). Columns: `can_read`, `can_send`, `can_attachments`, `send_without_asking` (CHECK = 0), `conversation_ids_json`, `source` (`iphone`|`android`), `phone_updated_at` (the phone's clock), `updated_at` (local; a narrowing sets it), `revoked_at`, `revoked_by`.
 - `phone_message_send_jobs`: `id` (`pmj_…`), `owner`, `phone_id`, `principal`, `approval_id`, `conversation_id`, `is_group`, `body` (NULL at every terminal state), `payload_hash`, `idempotency_key` (NULL only for drafts; unique per owner), `state` (CHECK, §7), `expires_at`, `evidence_json`, `created_at`, `updated_at`.
 - `phone_message_activity`: metadata only (kind, counts, codes, opaque ids). Never text, numbers or names. Kinds: `send.requested`, `send.approved`, `send.denied`, `send.cancelled`, `send.expired`, `send.updated`, `send.resolved`, `access.mirrored`, `access.reduced`.
-- `gateway_approvals.expires_at`: a new nullable column. NULL = no expiry (every existing row). Text holds get created + 30 min. A new state value `'expired'` is written past it (the column has no CHECK; readers that match `'pending'` / `'approved'` already skip it).
+- `gateway_approvals.expires_at`: a new nullable column. NULL = no expiry. Phone text holds and Mac iMessage holds (`messages_mac.rs`, C3) get created + 30 min. A new state value `'expired'` is written past it. The column has no CHECK, and readers that match `'pending'` / `'approved'` skip it. The inbox also hides a `pending` row past its deadline before the sweep reaches it. The sweep (`expire_due` → `closed_by_expiry`) withdraws the row's kernel request, closes its approval card and records `approval.resolved` with `state: "expired"`, so every surface shows it expired. `messages_mac::send_approved` never sends a hold approved at or after its deadline (answer `{"state":"expired"}`).
 
 Times written by this module are RFC 3339 UTC with milliseconds and `Z` (`2026-12-04T15:00:00.000Z`), so string order is time order. Anyone else writing `gateway_approvals.expires_at` (C3: Mac iMessage holds) MUST use the same format.
 
@@ -265,6 +278,7 @@ Android has no iMessage. The same `phone.messages.*` tools, envelope, error code
 ## 12. Open items
 
 - C2: registry wiring (`connector_routes.rs`, `mcp_server_routes.rs`), events, cloud flag, `tools/list` test (13 with the flag on, 0 off), the MCP edge.
-- C3: guard effect `text`, task grants, inbox `review_required` / `expired` through `text_approval_gate`, Mac iMessage holds with a 30-min `expires_at`.
+- C3: built (guard effect `text`, task grants, inbox `review_required` / `expired` through `text_approval_gate`, Mac iMessage holds with a 30-min `expires_at`).
+- B2: dispatch (`claim`) MUST spend the hold's kernel token (`authority::adapters::gateway::consume`) before the phone sends, as `messages_mac::send_approved` does. A call that never left the runtime puts the job back in the queue, and that MUST NOT lose the token: spend it only once the call leaves, or keep it until the phone answers. B2 also refuses `actions.run messages.send` with a pointer to `phone.messages.send` (D7).
 - C5: field shapes from the device matrix; mark frozen.
 - UNVERIFIED until Phase 0: every phone result field above, stable message ids, `found_outgoing` evidence, locked and background behaviour.
