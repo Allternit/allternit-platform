@@ -14,8 +14,8 @@ All endpoints need a Bearer token (see [Authentication](/api/authentication)) an
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/v1/reflect?period=30d` | Stats and series for `30d`, `90d` or `365d`, plus the stored reflection or `null`. Optional `tz_offset_minutes` (for example `-360`) so days and hours follow your clock. |
-| POST | `/api/v1/reflect/generate` | Body `{"period": "30d", "tz_offset_minutes": -360}`. Sends the stats and topic inputs to your engine and returns the same shape with the new reflection. `503 no_engine` when no engine is reachable. |
-| DELETE | `/api/v1/reflect` | Deletes every stored reflection through your engine. `503 no_engine` when no engine is reachable. |
+| POST | `/api/v1/reflect/generate` | Body `{"period": "30d", "tz_offset_minutes": -360}`. Sends the stats and topic inputs to your engine and returns the same shape with the new reflection. `503 no_engine` when no engine is reachable or it has no model. |
+| DELETE | `/api/v1/reflect` | Deletes every stored reflection through your engine. `503 no_engine` when no engine is reachable or it has no model. |
 
 ## Response
 
