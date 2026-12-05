@@ -1070,6 +1070,9 @@ async fn main() {
         .merge(inbox_router())
         .merge(allternit_api::bots_pause::router())
         .merge(allternit_api::messages_mac::router())
+        // Native Bridge (`/api/v1/phone-messages/*`): 404 `not_enabled` unless
+        // ALLTERNIT_NATIVE_BRIDGE_ENABLED / _USER_IDS lets the owner in.
+        .merge(allternit_api::phone_messages::router())
         .merge(file_router())
         // Files drive v2 (`/api/v1/files/v2`, contracts/files-drive). Off unless
         // ALLTERNIT_FILES_DRIVE=1; nothing is created on disk until first use.
