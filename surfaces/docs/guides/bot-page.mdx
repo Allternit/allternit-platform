@@ -1,6 +1,6 @@
 ---
 title: "Bot page"
-description: "The four tiles at the top of a bot: Soul, Memory, Capabilities and Usage, and the Model row, on Desktop, the phone layout, the app on your phone and iOS."
+description: "The four tiles at the top of a bot (Soul, Memory, Capabilities, Usage), the Model row, and the Settings rows (Behavior, Memory, Abilities, Triggers, Knowledge, Limits, Runs on, Look) on Desktop, the phone layout and the app on your phone."
 ---
 
 Open a bot and you see four tiles above its settings rows, then a **Model** row.
@@ -28,6 +28,47 @@ Everything starts on. Turning one off changes this bot only. Things you install 
 For developers: the lists are the agent's `allowed_skills`, `config.connectorBindings` (by `provider`), `mcp_connector_ids` (set with `PUT /agents/:id/toolset`) and `allowed_tools`. allternit-api puts them on the bot marker as `allowedSkills`, `allowedConnectors` and `allowedMcp` (`bot_turn_marker`), and gizzi enforces them in `SessionPrompt` with `BotTurn.connectorOnForBot` and `BotTurn.mcpOnForBot`. Page: allternit-ai `src/views/bots/hub/BotCapabilitiesPage.tsx`.
 
 The existing rows under the tiles are unchanged. On iOS the Usage page has no purchase button.
+
+## Settings
+
+A bot's **Settings** tab (also **⋯ › Settings** in a bot thread, and **Settings** on the phone bot page) is a short list of rows. Each row shows one value and opens its own page. The back control at the top of a page returns to the list.
+
+| Row | Shows | The page |
+| --- | --- | --- |
+| **Behavior** | | Four controls with three stops each (Warmth, Enthusiasm, Headers and lists, Emoji) and free-text instructions, then the bot's voice. Saved in the bot's `SOUL.md`. A control left at Default follows your own Behavior. See [Soul](/guides/bot-soul). |
+| **Memory** | How many memories the bot has saved | The bot's memories. See [Memory and Learning](/guides/memory-and-learning). |
+| **Abilities** | How many items are added, or "No limits" | What the bot may use, grouped as Connectors, MCP servers, Skills, Plugins and Tools, each with **Remove**, and **Add from Catalog** (below). |
+| **Triggers** | How many triggers are on | One list of what wakes the bot, in three kinds: **Schedule** (routines), **Webhook** and **Connector event** (an event from a connected app, see [Wake a bot from app events](/guides/wake-a-bot-from-app-events)). An empty kind shows a short line and its add row. Under the list: the webhook panel and the bot's channels (phone and reach, Slack, Agent Gateway). |
+| **Knowledge and files** | | The bot's workspace files and its persona files. |
+| **Limits** | The permission level | **Permission level** (below), then Stay on, the spend limit, the envelope and channel tools. |
+| **Runs on** | Where it runs (This Mac, your server) | The runtime, a **Sandbox** row with the bot's own computer status (Running, Starting, Off), the runtime cards, the computer, and Usage and performance. |
+| **Look** | | **Name, picture and colour** (opens the bot editor) and the bot's background. |
+
+While a page loads it shows grey placeholder rows. Signed out, it says to sign in. If the computer the bot runs on has an older Allternit runtime without the route, it says so and asks you to update it.
+
+### Add from Catalog
+
+**Abilities › Add from Catalog** opens one sheet (a bottom sheet on a phone). Pick a kind at the top and search:
+
+- **Connectors**: the Catalog's apps. Tap one to open its Catalog page, with **Add to** or **Remove from** the bot in place of the usual Add button. An app you have not connected yet keeps the Catalog's own **Add**, so you connect it first.
+- **Plugins**: the Catalog's plugins, each opening its plugin page with **Add to** the bot at the bottom.
+- **MCP servers**, **Skills** and **Tools**: your MCP servers, your installed skills and the bot's tools.
+
+A group with nothing added means the bot may use every item of that kind you have (the same rule as Capabilities above). Removing one item from such a group keeps all the others on.
+
+### Permission level
+
+**Limits › Permission level** shows the current level. Tap it to pick one:
+
+| Level | What it means |
+| --- | --- |
+| **Ask every time** | Safest. Every send, change and run waits for you. |
+| **Allow low-risk** | Searching, reading and drafting run on their own. Sending, paying, deleting and running code ask first. |
+| **Allow all** | Nothing asks. Use on a bot that works in its own sandbox. Picking it asks you to confirm. |
+
+A bot that never had a level runs at **Allow low-risk**, which is how every bot ran before levels existed.
+
+For developers: the pages read `GET /api/v1/bots/:bot_id/triggers` (Bot triggers API page), `GET|PUT /api/v1/bots/:bot_id/abilities` (Bot abilities API page) and `GET|PUT /api/v1/agents/:id/behavior` (Agent workspaces API page, Behavior section). Catalog connector bindings save on the agent (`config.connectorBindings`). Code: allternit-ai `src/views/bots/settings/`.
 
 ## Header and roster
 
