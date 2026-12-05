@@ -266,9 +266,45 @@ async fn create_ssh(
     let user_id = user.user_id;
     let id = uuid::Uuid::new_v4().to_string();
     let computer_id = format!("cmp_{}", uuid::Uuid::new_v4().simple());
-    let result = tokio::task::spawn_blocking(move || -> Result<Option<Value>, CreateError> {
+    let result = tokio::task::spawn_blocking(move || -> Result<(Option<Value>, bool), CreateError> {
         let mut conn = db.connect()?;
         let tx = conn.transaction()?;
+        // The same user@host:port is one saved server: reuse its row (and its
+        // pinned host key) instead of a duplicate with no pin.
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT id FROM ssh_connections WHERE user_id = ?1 AND lower(host) = lower(?2) AND port = ?3 AND username = ?4 ORDER BY (host_key_fingerprint IS NULL) ASC, created_at ASC, id ASC LIMIT 1",
+                params![user_id, host, port, username],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(existing_id) = existing {
+            // A key from another user's keys is still refused.
+            if let Some(key_id) = &key_id {
+                let owned: Option<i64> = tx
+                    .query_row(
+                        "SELECT 1 FROM ssh_keys WHERE id = ?1 AND user_id = ?2",
+                        params![key_id, user_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if owned.is_none() {
+                    return Err(CreateError::KeyNotFound);
+                }
+            }
+            // Credentials sent again replace the saved ones; none sent keeps them.
+            if sealed_key.is_some() || sealed_password.is_some() || key_id.is_some() {
+                tx.execute(
+                    "UPDATE ssh_connections SET auth_type = ?1, key_id = COALESCE(?2, key_id), \
+                     encrypted_private_key = COALESCE(?3, encrypted_private_key), \
+                     encrypted_password = COALESCE(?4, encrypted_password) \
+                     WHERE id = ?5 AND user_id = ?6",
+                    params![auth_type, key_id, sealed_key, sealed_password, existing_id, user_id],
+                )?;
+            }
+            tx.commit()?;
+            return Ok((load_connection(&conn, &existing_id, &user_id)?, true));
+        }
         if let Some(key_id) = &key_id {
             let owned: Option<i64> = tx
                 .query_row(
@@ -292,13 +328,19 @@ async fn create_ssh(
             params![computer_id, SSH_PROVIDER, user_id, name, host, id],
         )?;
         tx.commit()?;
-        Ok(load_connection(&conn, &id, &user_id)?)
+        Ok((load_connection(&conn, &id, &user_id)?, false))
     })
     .await;
 
     match result {
-        Ok(Ok(Some(row))) => (StatusCode::CREATED, Json(row)).into_response(),
-        Ok(Ok(None)) => internal_error("ssh connection missing after insert", "no row"),
+        Ok(Ok((Some(mut row), reused))) => {
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("reused".into(), json!(reused));
+            }
+            let status = if reused { StatusCode::OK } else { StatusCode::CREATED };
+            (status, Json(row)).into_response()
+        }
+        Ok(Ok((None, _))) => internal_error("ssh connection missing after insert", "no row"),
         Ok(Err(CreateError::KeyNotFound)) => json_error(
             StatusCode::BAD_REQUEST,
             "key_not_found",
