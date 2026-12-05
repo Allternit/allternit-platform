@@ -1,11 +1,17 @@
 package com.allternit.feature.bots
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -48,6 +54,63 @@ internal fun ThreadEnvironmentSheet(environment: ThreadEnvironment, onDismiss: (
             environment.memory?.let { m -> Section("Memory") { Line(m.scope.replaceFirstChar { it.uppercase() }, m.count?.toString()) } }
             environment.connectors?.takeIf { it.isNotEmpty() }?.let { list ->
                 Section("Connectors") { list.forEach { Line(it.name, if (it.connected) "Connected" else "Not connected") } }
+            }
+        }
+    }
+}
+
+/** Number of tools in the environment: skills + memory + connectors + sandbox (web toolCount). */
+private fun threadEnvironmentToolCount(env: ThreadEnvironment): Int =
+    (env.skills?.size ?: 0) + (if (env.memory != null) 1 else 0) + (env.connectors?.size ?: 0) + (if (env.sandboxMode != null) 1 else 0)
+
+/**
+ * Bot thread Details (Shell IA D3): the controls the thread header used to carry. Same order as web
+ * ThreadEnvironmentDetails + ThreadControls: Runs on, Tools with its list, then Resolve thread.
+ * Purpose has no Android thread field, so it has no row here. Rows with no data hide; Resolve hides unless resolvable.
+ */
+@Composable
+internal fun BotThreadDetailsSheet(
+    environment: ThreadEnvironment?,
+    resolvable: Boolean,
+    acting: Boolean,
+    onResolve: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    @Composable fun Row2(title: String, count: Int? = null, lines: List<Pair<String, String>> = emptyList(), detail: String? = null) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                if (count != null) Text(count.toString(), color = c.textTertiary, fontSize = 13.sp)
+            }
+            if (detail != null) Text(detail, color = c.textSecondary, fontSize = 13.sp)
+            lines.forEach { (k, v) ->
+                Text("$k  $v", color = c.textSecondary, fontSize = 13.sp)
+            }
+        }
+    }
+    LibrarySheet("Details", "botThreadDetailsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            environment?.runsOn?.let { on ->
+                Row2("Runs on", detail = on.label + (on.online?.let { if (it) " · Online" else " · Offline" } ?: ""))
+            }
+            environment?.takeIf { threadEnvironmentToolCount(it) > 0 }?.let { env ->
+                val lines = buildList {
+                    env.skills?.takeIf { it.isNotEmpty() }?.let { add("Skills" to it.joinToString(", ") { s -> s.name }) }
+                    env.memory?.let { m -> add("Memory" to (m.scope + (m.count?.let { n -> " · $n notes" } ?: ""))) }
+                    env.connectors?.takeIf { it.isNotEmpty() }?.let { add("Connectors" to it.joinToString(", ") { k -> k.name + if (k.connected) "" else " (not connected)" }) }
+                    env.sandboxMode?.let { add("Sandbox" to it) }
+                }
+                Row2("Tools", count = threadEnvironmentToolCount(env), lines = lines)
+            }
+            if (resolvable) {
+                Text(
+                    "Resolve thread", color = if (acting) c.textTertiary else c.textPrimary, fontSize = 14.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).fillMaxWidth().heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(50)).background(c.fillNeutral).testTag("botThreadDetailsResolve")
+                        .clickable(enabled = !acting, role = Role.Button) { onResolve() }
+                        .padding(vertical = 12.dp),
+                )
             }
         }
     }
