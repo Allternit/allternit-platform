@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// ✎ Edit ACI home (Shell IA 12-04; web AciEditSheet): Widgets on/off, Views (drag to reorder, hide), Reset to the
+/// ✎ Edit ACI home (Shell IA 12-04; web AciEditSheet): Widgets on/off, Views (drag to reorder, Big, hide), Reset to the
 /// default order O5. The ACI drawer's "Views ⋯" opens the same sheet; both
 /// write ACIHomeStore, so ACI home and the drawer list stay one list.
 struct ACIHomeEditSheet: View {
@@ -38,7 +38,7 @@ struct ACIHomeEditSheet: View {
                 } header: {
                     Text("Views")
                 } footer: {
-                    Text("Drag to reorder. Hidden views leave ACI home, the dock and the ACI list.")
+                    Text("Drag to reorder. Big views are wide cards at the top of the ACI drawer. Hidden views leave ACI home, the dock and the ACI list.")
                 }
 
                 Section {
@@ -59,13 +59,14 @@ struct ACIHomeEditSheet: View {
             .confirmationDialog("Reset ACI home?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) { store.reset() }
             } message: {
-                Text("Puts every view back in the default order, shows them all, and turns the default widgets on.")
+                Text("Puts every view back in the default order, shows them all, makes Browser and Computers Big, and turns the default widgets on.")
             }
         }
     }
 
     private func viewRow(_ id: String) -> some View {
         let hidden = store.isHidden(id)
+        let big = store.isBig(id)
         return HStack(spacing: 10) {
             Image(systemName: ACIViewMeta.symbol(id))
                 .font(.system(size: 15))
@@ -76,6 +77,20 @@ struct ACIHomeEditSheet: View {
                 .foregroundColor(Color(hidden ? "TextTertiary" : "TextPrimary"))
                 .lineLimit(1)
             Spacer(minLength: 4)
+            Button {
+                Haptics.selection()
+                store.toggleBig(id)
+            } label: {
+                Text("Big")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(big ? "OnAccent" : "TextSecondary"))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(big ? Color("TextPrimary") : Color("FillNeutral")))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(big ? "Big, on" : "Big, off")
+            .accessibilityHint("Wide card in the ACI drawer")
             Menu {
                 Button("Move up") { store.move(id, by: -1) }
                 Button("Move down") { store.move(id, by: 1) }
