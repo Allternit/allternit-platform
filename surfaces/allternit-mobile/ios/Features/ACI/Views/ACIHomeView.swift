@@ -148,27 +148,19 @@ struct ACIHomeView: View {
         }
     }
 
-    /// The window's top safe-area inset: the page runs edge to edge, so the
-    /// docking title's layer starts at the status bar and the header row sits under it.
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     var body: some View {
         // No NavigationStack here: the live previews bring their own, and a stack
         // nested in another merges its toolbar into the outer bar.
-        // The status line is drawn in the content (ACIHomeStatusLine), not as the
-        // title's `description`: that Text stayed on its first value after the
-        // docking title's preference cycle (AttributeGraph) on this page.
         DockingTitleScrollView(title: "ACI",
-                               chrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
-                                                leading: CodeGlassRoundButton.dockLeading),
+                               description: ACIHomeStatusLine.text(computers: live.computersPhrase,
+                                                                   needsYou: inbox.items.count,
+                                                                   views: store.visible.count),
+                               // The page runs edge to edge: the title's layer starts at the status
+                               // bar and the header row sits right under it.
+                               chrome: .overlayBelowStatusBar(barOffset: PhoneHeaderMetrics.barHeight / 2,
+                                                              leading: CodeGlassRoundButton.dockLeading),
                                options: DockPageOptions(showsBackdrop: true)) {
             VStack(alignment: .leading, spacing: 16) {
-                // Where the title's description sat: right under the title room.
-                ACIHomeStatusLine()
-                    .padding(.top, -4)
-                    .padding(.bottom, -2)
                 if !store.widgets.isEmpty {
                     ACIHomeWidgets(onOpenComputers: { onOpenView("computers") },
                                    onOpenInbox: onOpenInbox,
@@ -281,28 +273,16 @@ struct ACIHomeView: View {
     }
 }
 
-/// The grey line under the ACI title: "2 of 3 computers online · 17 need you
-/// · 12 views". It observes the live data itself (the widgets' source), so it
-/// moves off "Checking your computers…" as soon as the console answers.
-struct ACIHomeStatusLine: View {
-    @ObservedObject private var store = ACIHomeStore.shared
-    @ObservedObject private var live = ACIHomeLive.shared
-    @ObservedObject private var inbox = InboxStore.shared
-
+/// The grey line under the ACI title (the docking title's `description`):
+/// "2 of 3 computers online · 17 need you · 12 views". ACIHomeView observes
+/// the live data, so the line moves off "Checking your computers…" as soon
+/// as the console answers.
+enum ACIHomeStatusLine {
     static func text(computers: String, needsYou: Int, views: Int) -> String {
         var parts = [computers]
         if needsYou > 0 { parts.append("\(needsYou) need\(needsYou == 1 ? "s" : "") you") }
         parts.append("\(views) view\(views == 1 ? "" : "s")")
         return parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        Text(Self.text(computers: live.computersPhrase, needsYou: inbox.items.count, views: store.visible.count))
-            .font(.system(size: 12.5))
-            .foregroundStyle(Color("TextSecondary"))
-            .lineSpacing(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("aciHomeStatusLine")
     }
 }
 

@@ -2,9 +2,13 @@ import SwiftUI
 
 // Shell IA 2026-12-04 (I5; DECISIONS "ACI home cards = live view previews"):
 // each ACI home Grid / Deck card shows a live miniature of the real screen it
-// opens. The real SwiftUI screen is laid out at a fixed virtual size, scaled
+// opens. The real SwiftUI screen is laid out in a large, iPad-like virtual
+// window (at least 820 pt wide, I5b; web/phone web P3b use 1024 x 640), scaled
 // down with .scaleEffect inside a clipped frame, with hit testing off and
-// hidden from VoiceOver. A solid front layer sits over the lower part: the
+// hidden from VoiceOver, so the whole screen shows small. The miniature fades
+// out just under the front layer's top edge, so nothing peeks out beside or
+// below it. A solid front
+// layer sits pinned to the bottom of the card: the
 // view's big icon, its name in the dot-word type and one live line in mono
 // caps. The Browser card is drawn as a browser window (never a second live
 // browser). Teach, Files and Phones are text cards (no native screen safe to
@@ -91,6 +95,13 @@ struct ACIViewCardArt: View {
     /// Big / Deck cards: bigger icon and lettering.
     var large = false
 
+    /// Height of the front layer, its outer inset included (measured).
+    @State private var frontHeight: CGFloat = 0
+    /// How far under the panel's top edge the miniature runs (behind its rounded corners).
+    private static let cutOverlap: CGFloat = 6
+    /// The fade above that cut.
+    private static let cutFade: CGFloat = 18
+
     var body: some View {
         ZStack(alignment: .bottom) {
             if id == "browser" {
@@ -99,15 +110,26 @@ struct ACIViewCardArt: View {
                     .frame(width: size.width, height: size.height, alignment: .top)
             } else {
                 ACILivePreview(id: id, size: size)
+                    // The miniature fades out just under the front panel's top edge,
+                    // so no text peeks out beside or below the panel.
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.cutFade)
+                        }
+                        .frame(height: max(0, size.height - frontHeight + ACIFrontLayer.outerInset(large: large) + Self.cutOverlap))
+                    }
             }
             ACIFrontLayer(id: id, line: keyLine, width: size.width, large: large)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { frontHeight = $0 }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
     }
 }
 
-/// The real screen at a virtual phone size, scaled to the card. Mounted only
+/// The real screen in a large virtual window, scaled to the card. Mounted only
 /// while the card is on screen and holds a slot; fades in and pans slowly
 /// (neither under Reduce Motion).
 private struct ACILivePreview: View {
@@ -120,14 +142,21 @@ private struct ACILivePreview: View {
     @State private var shown = false
     @State private var panned = false
 
-    /// A phone-width window; a wide card gets a wider one so the scale stays <= 0.6.
-    private var virtualWidth: CGFloat { max(390, size.width / 0.6) }
+    /// An iPad-like window, 820 pt wide or 3.2x the card, whichever is wider:
+    /// a Grid card shows the screen at about 0.22x, a Big or Deck card at about
+    /// 0.31x (a 320 pt Deck card gets web's 1024 pt window). A phone-width
+    /// window (I5) left the screen nearly full size, and 2.2x still left a Big
+    /// card at 0.45x, so a card read as a cropped screen, not a miniature.
+    static let minVirtualWidth: CGFloat = 820
+    static let widthFactor: CGFloat = 3.2
+    static let minVirtualHeight: CGFloat = 600
+    private var virtualWidth: CGFloat { max(Self.minVirtualWidth, size.width * Self.widthFactor) }
     private var scale: CGFloat { size.width / virtualWidth }
-    /// At least a phone's height, more when the card is taller than that scaled.
-    private var virtualHeight: CGFloat { max(844, size.height / max(scale, 0.01)) }
+    /// At least 600 pt, more when the card is taller than that scaled.
+    private var virtualHeight: CGFloat { max(Self.minVirtualHeight, size.height / max(scale, 0.01)) }
     /// Room above the screen's own top bar, so its round buttons never touch
     /// the card edge; while it pans they fade out in this band.
-    private static let topInset: CGFloat = 14
+    private static let topInset: CGFloat = 10
     /// The pan: a little, never past the screen's own bottom.
     private var travel: CGFloat {
         min(36, max(0, virtualHeight * scale + Self.topInset - size.height))
@@ -136,7 +165,8 @@ private struct ACILivePreview: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color("FillNeutral")
+            // The screen's own page colour, so the top band reads as part of it.
+            Color("BgPrimary")
             if mounted {
                 ACIViewPreview.screen(id)
                     .environment(\.isViewPreview, true)
@@ -186,7 +216,9 @@ struct ACIFrontLayer: View {
     let width: CGFloat
     var large = false
 
-    private var inset: CGFloat { large ? 12 : 8 }
+    private var inset: CGFloat { Self.outerInset(large: large) }
+    /// Space around the panel inside the card.
+    static func outerInset(large: Bool) -> CGFloat { large ? 12 : 8 }
     private var pad: CGFloat { large ? 12 : 9 }
     private var icon: CGFloat { large ? 40 : 30 }
     private var gap: CGFloat { large ? 12 : 8 }
