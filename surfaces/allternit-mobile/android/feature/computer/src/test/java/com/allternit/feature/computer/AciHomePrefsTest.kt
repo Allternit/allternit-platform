@@ -36,8 +36,8 @@ class AciHomePrefsTest {
         val s = AciHomePrefs.parse(null, null, """["usage","next-task","bogus"]""", """["files","nope","files","browser"]""")
         assertEquals(listOf("usage", "next-task"), s.widgets)
         assertEquals(listOf("files", "browser"), s.dock)
-        // Usage is not drawn yet: the home shows the first two drawn widgets that are on.
-        assertEquals(listOf("next-task"), s.homeWidgets)
+        // D2-10b: Usage is drawn; the home shows the first two widgets that are on, in console order.
+        assertEquals(listOf("usage", "next-task"), s.homeWidgets)
         assertEquals(listOf("computers", "needs-you"), AciViewsState().homeWidgets)
         assertEquals(listOf("browser"), s.copy(hidden = listOf("files")).dockPins)
     }
