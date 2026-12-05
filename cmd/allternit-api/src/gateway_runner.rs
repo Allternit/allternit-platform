@@ -1162,6 +1162,10 @@ pub fn list_approvals(db: &DbHandle, owner: &str, thread_id: &str, state: Option
 /// `gate` says who is calling (`authority::adapters::gate`): a machine credential is refused,
 /// and the authority kernel resolves the linked `approval_requests` row first (one approve/deny
 /// receipt, plan step 11a), before anything is forwarded or sent.
+///
+/// A text hold ([`is_text_action`]: a phone text or a Mac iMessage) is never approved here:
+/// 409 `REVIEW_REQUIRED`, before the kernel is touched. Only the inbox's full review surface
+/// approves one ([`respond_reviewed_text`]). Deny works here for every approval.
 pub async fn respond_approval(
     db: &DbHandle,
     tx: &dyn AaiTransport,
@@ -1171,6 +1175,31 @@ pub async fn respond_approval(
     actor: (&str, &str),
     gate: &crate::authority::adapters::Gate,
 ) -> Result<Value, RunErr> {
+    check_caller(decision, actor, gate)?;
+    if decision == "approve" && is_text_hold(db, approval_id)? {
+        return Err(review_required());
+    }
+    resolve_and_finish(db, tx, owner, approval_id, decision, actor, gate).await
+}
+
+/// Approve a text hold the inbox already checked: `phone_messages::text_approval_gate` (full
+/// review surface, payload hash, deadline) for a phone text, the full review surface for a Mac
+/// iMessage hold. The only approve path for a text; callers outside the inbox use
+/// [`respond_approval`], which refuses one.
+pub(crate) async fn respond_reviewed_text(
+    db: &DbHandle,
+    tx: &dyn AaiTransport,
+    owner: &str,
+    approval_id: &str,
+    actor: (&str, &str),
+    gate: &crate::authority::adapters::Gate,
+) -> Result<Value, RunErr> {
+    check_caller("approve", actor, gate)?;
+    resolve_and_finish(db, tx, owner, approval_id, "approve", actor, gate).await
+}
+
+/// A person, a person's credential and a known decision, or 403 / 400.
+fn check_caller(decision: &str, actor: (&str, &str), gate: &crate::authority::adapters::Gate) -> Result<(), RunErr> {
     if actor.0 != "user" {
         return Err(RunErr::new(403, "HUMAN_REQUIRED", "approvals can only be answered by a person, never a bot"));
     }
@@ -1180,6 +1209,19 @@ pub async fn respond_approval(
     if decision != "approve" && decision != "deny" {
         return Err(RunErr::new(400, "BAD_DECISION", "decision must be approve or deny"));
     }
+    Ok(())
+}
+
+/// The kernel's decision first (receipt and token), then [`finish_respond`].
+async fn resolve_and_finish(
+    db: &DbHandle,
+    tx: &dyn AaiTransport,
+    owner: &str,
+    approval_id: &str,
+    decision: &str,
+    actor: (&str, &str),
+    gate: &crate::authority::adapters::Gate,
+) -> Result<Value, RunErr> {
     let ap = pending_row(db, owner, approval_id)?;
     if let Err(e) = crate::authority::adapters::gateway::resolve(db, gate, approval_id, owner, decision == "approve", actor.1).await {
         let code = crate::authority::adapters::code_str(&e);
@@ -1190,6 +1232,27 @@ pub async fn respond_approval(
         });
     }
     finish_respond(db, tx, owner, approval_id, decision, actor, ap).await
+}
+
+/// A held text: a phone text (`phone_messages::ACTION`) or a Mac iMessage
+/// (`messages_mac::ACTION`). Approved only from a full review surface.
+pub fn is_text_action(action: &str) -> bool {
+    action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION
+}
+
+/// Is this approval a held text ([`is_text_action`])?
+pub(crate) fn is_text_hold(db: &DbHandle, approval_id: &str) -> Result<bool, RunErr> {
+    let conn = db.connect()?;
+    let action: Option<String> = conn
+        .query_row("SELECT action FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| r.get(0))
+        .optional()?;
+    Ok(action.as_deref().is_some_and(is_text_action))
+}
+
+/// 409 `REVIEW_REQUIRED`: a text is approved only from a screen that shows the exact recipient
+/// and text (iOS sheet, Android sheet, Desktop/web inbox, Gizzi).
+fn review_required() -> RunErr {
+    RunErr::new(409, "REVIEW_REQUIRED", "Open the full review to approve this text. You can deny it from here.")
 }
 
 /// [`respond_approval`], then, on approve, the write a ready draft staged behind this approval
@@ -1219,6 +1282,11 @@ pub(crate) async fn respond_approval_and_run(
 /// it like [`respond_approval`]. Never calls the kernel, so a kernel decision cannot loop back.
 /// `owner` is the person who resolved it in the kernel (the row's owner).
 pub async fn respond_from_kernel(db: &DbHandle, tx: &dyn AaiTransport, owner: &str, approval_id: &str, approve: bool) -> Result<Value, RunErr> {
+    // The kernel route refuses a text approve before it decides (`authority::routes::resolve`);
+    // this keeps any other write-back from approving one.
+    if approve && is_text_hold(db, approval_id)? {
+        return Err(review_required());
+    }
     let ap = pending_row(db, owner, approval_id)?;
     finish_respond(db, tx, owner, approval_id, if approve { "approve" } else { "deny" }, ("user", owner), ap).await
 }
@@ -1433,10 +1501,20 @@ async fn finish_respond(db: &DbHandle, tx: &dyn AaiTransport, owner: &str, appro
         .map_err(|e| fail(db, &cx, Some(&remote), &e))?;
     }
     let st = if decision == "approve" { "approved" } else { "denied" };
-    conn.execute(
-        "UPDATE gateway_approvals SET state = ?1, actor_type = ?2, actor_id = ?3, resolved_at = ?4 WHERE id = ?5",
+    // Only a row still pending: the expiry sweep (or another decide) may have closed it since
+    // `pending_row` read it, and its state wins.
+    let n = conn.execute(
+        "UPDATE gateway_approvals SET state = ?1, actor_type = ?2, actor_id = ?3, resolved_at = ?4 WHERE id = ?5 AND state = 'pending'",
         params![st, actor.0, actor.1, now(), approval_id],
     )?;
+    if n == 0 {
+        let now_state: Option<String> = conn.query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| r.get(0)).optional()?;
+        return Err(if now_state.as_deref() == Some("expired") {
+            RunErr::new(409, "EXPIRED", "This hold expired. Ask again if it is still needed.")
+        } else {
+            RunErr::new(409, "ALREADY_RESOLVED", "this approval is already resolved")
+        });
+    }
     dismiss_card(db, Some(approval_id.to_string()));
     led(db, &bot_id, &thread_id, None, "approval.resolved", ("user", actor.1), json!({ "approvalId": approval_id, "authority": s(&ap, "authority"), "state": st }), None);
     let pending: i64 = conn.query_row("SELECT COUNT(*) FROM gateway_approvals WHERE thread_id = ?1 AND state = 'pending'", params![thread_id], |r| r.get(0))?;
@@ -2525,6 +2603,50 @@ mod tests {
         assert_eq!(state, "pending");
         assert_eq!(gw_count(&st, GW_KERNEL_APPROVED, &aid), 0);
         assert_eq!(gw_count(&st, GW_APPROVE_RECEIPTS, &aid), 0);
+    }
+
+    /// C3b: a held text is never approved by the cowork/gateway decide (`respond_approval`, which
+    /// `respond_approval_and_run` and the routes use) or the kernel inbox (route guard and
+    /// write-back): 409 REVIEW_REQUIRED, the row stays pending and the kernel row undecided.
+    /// Deny works on every path.
+    #[tokio::test]
+    async fn kernel_or_cowork_approve_of_a_text_is_review_required() {
+        let st = setup("text-gate").await;
+        let f = Fake::default();
+        let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        for (i, action) in [crate::phone_messages::ACTION, crate::messages_mac::ACTION].into_iter().enumerate() {
+            let aid = create_approval(&st.db, &native_cx(), "allternit", action, None, json!({ "kind": "text_send", "text": "hi", "to": "+15550102030" }), Some(format!("c-text-{i}").as_str())).unwrap();
+            let e = respond_approval(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();
+            assert_eq!((e.status, e.code.as_str()), (409, "REVIEW_REQUIRED"), "{action}");
+            let e = respond_from_kernel(&st.db, &f, "user-a", &aid, true).await.unwrap_err();
+            assert_eq!((e.status, e.code.as_str()), (409, "REVIEW_REQUIRED"), "{action}");
+            let rid = crate::authority::adapters::gateway::request_id(&st.db, &aid).unwrap();
+            assert!(crate::authority::adapters::gateway::text_hold(&st.db, &rid), "the kernel route refuses it before deciding: {action}");
+            assert_eq!(state_of(&aid), "pending");
+            assert_eq!(gw_count(&st, GW_KERNEL_APPROVED, &aid), 0);
+            assert_eq!(gw_count(&st, GW_APPROVE_RECEIPTS, &aid), 0);
+            let out = respond_approval(&st.db, &f, "user-a", &aid, "deny", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap();
+            assert_eq!(out["state"], "denied");
+        }
+        // Not a text: unchanged.
+        let other = create_approval(&st.db, &native_cx(), "allternit", "post to slack", None, json!({ "text": "hi" }), Some("c-text-other")).unwrap();
+        let rid = crate::authority::adapters::gateway::request_id(&st.db, &other).unwrap();
+        assert!(!crate::authority::adapters::gateway::text_hold(&st.db, &rid));
+    }
+
+    /// C3b: the expiry sweep closed the row after `pending_row` read it; the late approve does
+    /// not overwrite `expired` and answers 409 EXPIRED.
+    #[tokio::test]
+    async fn finish_respond_race_leaves_the_row_expired() {
+        let st = setup("finish-race").await;
+        let aid = create_approval(&st.db, &native_cx(), "allternit", "post to slack", None, json!({ "text": "hi" }), Some("c-race")).unwrap();
+        let ap = pending_row(&st.db, "user-a", &aid).unwrap();
+        st.db.connect().unwrap().execute("UPDATE gateway_approvals SET state = 'expired' WHERE id = ?1", params![aid]).unwrap();
+        let f = Fake::default();
+        let e = finish_respond(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), ap).await.unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (409, "EXPIRED"));
+        let (state, actor): (String, Option<String>) = st.db.connect().unwrap().query_row("SELECT state, actor_id FROM gateway_approvals WHERE id = ?1", params![aid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((state.as_str(), actor), ("expired", None));
     }
 
     /// Approving in the kernel inbox finishes the gateway row too, with no second receipt.
