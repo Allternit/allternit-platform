@@ -89,17 +89,25 @@ internal fun ShellSearchScreen(
     onOpenSession: (AgentSession) -> Unit,
     onOpenProject: (SearchEntry) -> Unit,
     onOpenBot: (SearchEntry) -> Unit,
+    /** Spotlight Views group: an ACI view id (AciViews.ids), opened as the drawer's ACI list opens it. */
+    onOpenView: (String) -> Unit,
+    /** Spotlight Computers group: a console computer's id. */
+    onOpenComputer: (String) -> Unit,
+    /** Spotlight Actions group: New chat. */
+    onNewChat: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     var query by remember { mutableStateOf("") }
     var projects by remember { mutableStateOf<List<SearchEntry>>(emptyList()) }
     var bots by remember { mutableStateOf<List<SearchEntry>>(emptyList()) }
+    var computers by remember { mutableStateOf<List<com.allternit.feature.computer.SpotlightComputer>>(emptyList()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(signedIn) {
         runCatching { focus.requestFocus() }
         if (signedIn) {
             projects = SearchSources.list("cowork/projects", "projects", "title")
             bots = SearchSources.list("agents", "agents", "name")
+            computers = runCatching { com.allternit.feature.computer.spotlightComputers() }.getOrDefault(emptyList())
         }
     }
     val needle = query.trim().lowercase()
@@ -108,6 +116,17 @@ internal fun ShellSearchScreen(
     }.take(40)
     val projectHits = if (needle.isEmpty()) emptyList() else projects.filter { it.title.lowercase().contains(needle) }
     val botHits = if (needle.isEmpty()) emptyList() else bots.filter { it.title.lowercase().contains(needle) }
+
+    // Spotlight groups (Shell IA D2-10c): Views, Computers and Actions, matched on the label.
+    val viewHits = if (needle.isEmpty()) emptyList() else com.allternit.feature.computer.AciViews.ids
+        .map { com.allternit.feature.computer.AciViews.meta(it) }.filter { it.label.lowercase().contains(needle) }
+    val computerHits = if (needle.isEmpty()) emptyList() else computers.filter { it.name.lowercase().contains(needle) }
+    val actionHits = if (needle.isEmpty()) emptyList() else listOf(
+        SpotlightAction("new-chat", "New chat", DesignR.drawable.ph_plus),
+        SpotlightAction("add-computer", "Add a computer", DesignR.drawable.ph_desktop),
+    ).filter { it.label.lowercase().contains(needle) }
+    val anyHits = sessions.isNotEmpty() || projectHits.isNotEmpty() || botHits.isNotEmpty() ||
+        viewHits.isNotEmpty() || computerHits.isNotEmpty() || actionHits.isNotEmpty()
 
     Column(Modifier.fillMaxSize().statusBarsPadding().testTag("shellSearch")) {
         // Top-field pattern (as Bots search): the field sits at the very top under the status
@@ -137,7 +156,7 @@ internal fun ShellSearchScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
             )
-            sessions.isEmpty() && projectHits.isEmpty() && botHits.isEmpty() -> FriendlyState(
+            !anyHits -> FriendlyState(
                 style = FriendlyStyle.Empty,
                 title = "No results",
                 message = "Nothing matches “$query”.",
@@ -145,6 +164,26 @@ internal fun ShellSearchScreen(
                 modifier = Modifier.padding(20.dp).testTag("shellSearchEmpty"),
             ) { Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = c.textSecondary) }
             else -> LazyColumn(Modifier.fillMaxSize()) {
+                if (viewHits.isNotEmpty()) {
+                    item(key = "h-views") { SearchSectionHeader("Views") }
+                    items(viewHits, key = { "v-${it.id}" }) { v ->
+                        SearchRow(v.icon, v.label, v.blurb, "searchView${v.id}") { onOpenView(v.id) }
+                    }
+                }
+                if (computerHits.isNotEmpty()) {
+                    item(key = "h-computers") { SearchSectionHeader("Computers") }
+                    items(computerHits, key = { "c-${it.id}" }) { cp ->
+                        SearchRow(DesignR.drawable.ph_desktop, cp.name, cp.status.replaceFirstChar { it.uppercase() }, "searchComputer${cp.id}") { onOpenComputer(cp.id) }
+                    }
+                }
+                if (actionHits.isNotEmpty()) {
+                    item(key = "h-actions") { SearchSectionHeader("Actions") }
+                    items(actionHits, key = { "a-${it.id}" }) { a ->
+                        SearchRow(a.icon, a.label, null, "searchAction${a.id}") {
+                            if (a.id == "new-chat") onNewChat() else onOpenView("computers")
+                        }
+                    }
+                }
                 if (sessions.isNotEmpty()) {
                     item(key = "h-chats") { SearchSectionHeader("Chats & threads") }
                     items(sessions, key = { "s-${it.id}" }) { s ->
@@ -167,6 +206,8 @@ internal fun ShellSearchScreen(
         }
     }
 }
+
+private data class SpotlightAction(val id: String, val label: String, val icon: Int)
 
 @Composable
 private fun SearchSectionHeader(title: String) {

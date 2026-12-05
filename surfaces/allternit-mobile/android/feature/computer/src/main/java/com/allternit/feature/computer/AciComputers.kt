@@ -108,8 +108,11 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var filterOpen by remember { mutableStateOf(false) }
     // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
     val layoutContext = androidx.compose.ui.platform.LocalContext.current
-    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(layoutContext, COMPUTERS_LAYOUT_KEY)) }
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.load(layoutContext, COMPUTERS_LAYOUT_KEY, com.allternit.feature.artifacts.LibraryLayout.List)) }
     val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
+    // D2-10c: with the console on, Grid and Deck show each computer as its screen; List is today's screen.
+    val screensMode = consoleOn && layout != com.allternit.feature.artifacts.LibraryLayout.List
+    val agentClient = remember(host.backend) { AciAgentClient(host.backend) }
     // Status filter: null = All, true = Online, false = Offline.
     var onlineOnly by remember { mutableStateOf<Boolean?>(null) }
     val shown = devices?.filter { d ->
@@ -134,7 +137,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
             com.allternit.feature.artifacts.LibraryFilterRow("Online", DesignR.drawable.ph_circle_fill, onlineOnly == true, "aciComputersStatusOnline") { onlineOnly = true }
             com.allternit.feature.artifacts.LibraryFilterRow("Offline", DesignR.drawable.ph_circle, onlineOnly == false, "aciComputersStatusOffline") { onlineOnly = false }
         }
-        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, COMPUTERS_LAYOUT_KEY, it) }
+        val saveLayout: (com.allternit.feature.artifacts.LibraryLayout) -> Unit = { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, COMPUTERS_LAYOUT_KEY, it) }
+        // The cycling List, Grid, Deck icon behind the console flag; without it the two-layout List, Grid button.
+        if (consoleOn) com.allternit.feature.artifacts.LibraryLayoutButton(layout, onPick = saveLayout)
+        else com.allternit.feature.artifacts.LibraryListGridButton(
+            if (layout == com.allternit.feature.artifacts.LibraryLayout.Deck) com.allternit.feature.artifacts.LibraryLayout.List else layout,
+            onPick = saveLayout,
+        )
     }
     Box(Modifier.fillMaxSize()) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
@@ -151,7 +160,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
             // Termius-style Quick connect (A6): user@host parses live; Connect opens the Add a computer sheet with it.
             if (host.signedIn) AciQuickConnectField { addText = it }
-            if (consoleOn) AciConsoleSection(host.restorePoints, savedServers = { sshApi.savedServers() }, reloadKey = consoleReload)
+            if (consoleOn && !screensMode) AciConsoleSection(host.restorePoints, savedServers = { sshApi.savedServers() }, reloadKey = consoleReload)
             // A Linux computer that runs in this phone's WebView (CONTRACT section 5.1 label). Signed-in users only.
             if (host.signedIn && BROWSER_COMPUTER_LIVE) {
                 AciRoundedCard(Modifier.padding(bottom = 12.dp)) {
@@ -166,6 +175,19 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 }
             }
             when {
+                screensMode -> AciComputerScreens(
+                    deck = layout == com.allternit.feature.artifacts.LibraryLayout.Deck,
+                    client = agentClient,
+                    restorePoints = host.restorePoints,
+                    savedServers = { sshApi.savedServers() },
+                    reloadKey = consoleReload,
+                    filter = { cc ->
+                        (onlineOnly == null || cc.isOnline == onlineOnly) &&
+                            (query.isBlank() || cc.name.contains(query.trim(), ignoreCase = true))
+                    },
+                    isFiltering = onlineOnly != null || query.isNotBlank(),
+                    onAdd = { addText = "" },
+                )
                 devices == null -> Text("Loading computers…", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp))
                 devices.isEmpty() -> EmptyBox(
