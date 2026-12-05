@@ -631,6 +631,9 @@ struct BotThreadTasksView: View {
     /// The Tasks tab's Layout control: every thread's steps folded (true) or
     /// shown. A tap on one thread's chevron still flips just that one.
     var stepsFolded = false
+    /// List · Grid · Deck: list = stacked groups, grid = two columns, deck = tall
+    /// full-width cards with every step shown.
+    var layout: OverviewLayout = .list
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
@@ -696,18 +699,29 @@ struct BotThreadTasksView: View {
                             .padding(.vertical, 24)
                     }
                 }
-                ForEach(rows) { thread in
-                    taskGroup(thread)
+                switch layout {
+                case .list:
+                    ForEach(rows) { thread in taskGroup(thread) }
+                case .grid:
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .top),
+                                        GridItem(.flexible(), spacing: 8, alignment: .top)], spacing: 8) {
+                        ForEach(rows) { thread in taskGroup(thread) }
+                    }
+                case .deck:
+                    ForEach(rows) { thread in
+                        taskGroup(thread, forceOpen: true)
+                            .frame(minHeight: 280, alignment: .top)
+                    }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
     }
 
-    private func taskGroup(_ thread: BotThread) -> some View {
+    private func taskGroup(_ thread: BotThread, forceOpen: Bool = false) -> some View {
         let steps = thread.todo ?? []
         let done = steps.filter { $0.state == "done" }.count
-        let isFolded = stepsFolded != flipped.contains(thread.id)
+        let isFolded = !forceOpen && (stepsFolded != flipped.contains(thread.id))
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
