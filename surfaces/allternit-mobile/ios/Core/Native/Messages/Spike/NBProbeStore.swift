@@ -12,6 +12,21 @@ enum NBProbeStore {
         let preview: String
     }
 
+    /// Test-send target for T7, set by hand on the NB Probe screen (Eoj's own
+    /// number or Apple ID). nil means Get Pending Actions returns nothing.
+    static var testRecipient: String? {
+        get {
+            let v = UserDefaults.standard.string(forKey: "nbProbe.recipient")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (v?.isEmpty ?? true) ? nil : v
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "nbProbe.recipient") }
+    }
+
+    static var testBody: String {
+        get { UserDefaults.standard.string(forKey: "nbProbe.body") ?? "Allternit probe test" }
+        set { UserDefaults.standard.set(newValue, forKey: "nbProbe.body") }
+    }
+
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("NativeBridgeProbe", isDirectory: true)
