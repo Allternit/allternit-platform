@@ -487,6 +487,7 @@ final class DeviceLocator: NSObject {
     }
 
     fileprivate func authorizationChanged() {
+        LocationAuthMonitor.publish(manager.authorizationStatus)
         guard manager.authorizationStatus != .notDetermined else { return }
         let waiters = authWaiters
         authWaiters.removeAll()
