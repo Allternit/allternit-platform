@@ -103,6 +103,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         if (data["approval_id"] != null || data["run_id"] != null) return resolveAci(context, action, data)
         val inboxId = data["inboxId"].orEmpty()
         val sessionId = data["sessionId"] ?: data["threadSessionId"]
+        // A held text is approved only on its full review sheet; a stale or forged Approve is refused here too.
+        if (action == PushNotifications.ACTION_APPROVE && (PushNotifications.isTextHold(data) || PushNotifications.isMessagesAccess(data))) return Result.Invalid
         val (path, body) = when (action) {
             PushNotifications.ACTION_APPROVE -> inboxPath(inboxId, "approve") to buildJsonObject {
                 put("surface", "notification")

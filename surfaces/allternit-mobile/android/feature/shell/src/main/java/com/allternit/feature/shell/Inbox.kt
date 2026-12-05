@@ -139,6 +139,13 @@ internal data class InboxItem(
     val card: JsonObject? = null,
     /** false = Answer must not approve from the sequence (open the item instead). */
     val approveInline: Boolean? = null,
+    /** A held text (`subkind` text_send): the exact recipient, text and deadline (`detail.textSend`). */
+    val textSend: TextSend? = null,
+    /** The hash the review screen sends back with Send, so an edit after review answers 409 `changed`. */
+    val payloadHash: String? = null,
+    val expiresAt: String? = null,
+    /** An outside app asking for Messages (`messages_access`, `detail.messagesAccess`). */
+    val messagesAccess: MessagesAccess? = null,
 ) {
     /** In the Ready sequence and at the top of the Inbox. */
     val isReady: Boolean get() = kind == "ready_action" || ready
@@ -157,13 +164,33 @@ internal data class InboxItem(
     val canRetry: Boolean get() = "retry" in actions
     val isPeerHeld: Boolean get() = attentionKind == "peer_held"
     val isCritical: Boolean get() = kind == "attention" && severity == "critical"
-    /** A phone approval hold: Review only, never approved from the row. */
-    val isPhoneAction: Boolean get() = subkind == "phone_action"
+    /** A held text to a person or group: Review only, approved only on the full review sheet. */
+    val isTextSend: Boolean get() = subkind == "text_send"
+    /** "Grant messages access": an outside app asks to read your iPhone Messages. Only the iPhone allows it (D4). */
+    val isMessagesAccess: Boolean get() = subkind == "messages_access" || kind == "messages_access"
+    /** A phone approval hold (a task step, a held text, a messages-access ask): Review only, never approved from the row. */
+    val isPhoneAction: Boolean get() = subkind == "phone_action" || isTextSend || isMessagesAccess
     /** The hold id behind an `approval:<id>` item. */
     val holdId: String get() = if (id.startsWith("approval:")) id.removePrefix("approval:") else id
 
     /** The kernel approval behind a `resolve` Ready card. */
     data class ReadyKernel(val requestId: String, val actionSummary: String?, val actionClass: String?, val humanOnly: Boolean)
+
+    /** `detail.textSend` of a held text (contract section 5.1). Nothing here is ever logged. */
+    data class TextSend(
+        val jobId: String?,
+        val conversationTitle: String?,
+        val isGroup: Boolean,
+        val groupLabel: String?,
+        /** imessage or sms. */
+        val channel: String?,
+        val text: String?,
+        val payloadHash: String?,
+        val expiresAt: String?,
+    )
+
+    /** `detail.messagesAccess` (contract section 6.1): who asks, for what, until when. */
+    data class MessagesAccess(val client: String?, val principal: String?, val scopes: List<String>, val expiresAt: String?)
 
     /** `detail.phone` of a phone hold (every field optional). */
     data class PhoneHold(
@@ -193,6 +220,26 @@ internal data class InboxItem(
                     element = (p["element"] as? JsonObject)?.s("label"),
                     step = (p["step"] as? JsonPrimitive)?.intOrNull,
                     tool = p.s("tool"),
+                )
+            }
+            val textSend = ((o["detail"] as? JsonObject)?.get("textSend") as? JsonObject)?.let { t ->
+                TextSend(
+                    jobId = t.s("jobId"),
+                    conversationTitle = t.s("conversationTitle"),
+                    isGroup = (t["isGroup"] as? JsonPrimitive)?.booleanOrNull == true,
+                    groupLabel = t.s("groupLabel"),
+                    channel = t.s("channel"),
+                    text = t.s("text"),
+                    payloadHash = t.s("payloadHash"),
+                    expiresAt = t.s("expiresAt"),
+                )
+            }
+            val access = ((o["detail"] as? JsonObject)?.get("messagesAccess") as? JsonObject)?.let { m ->
+                MessagesAccess(
+                    client = m.s("client"),
+                    principal = m.s("principal"),
+                    scopes = (m["scopes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                    expiresAt = m.s("expiresAt"),
                 )
             }
             return InboxItem(
@@ -225,6 +272,10 @@ internal data class InboxItem(
                 },
                 card = o["card"] as? JsonObject,
                 approveInline = (o["approveInline"] as? JsonPrimitive)?.booleanOrNull,
+                textSend = textSend,
+                payloadHash = o.s("payloadHash") ?: textSend?.payloadHash,
+                expiresAt = o.s("expiresAt") ?: textSend?.expiresAt ?: access?.expiresAt,
+                messagesAccess = access,
             )
         }
     }
@@ -319,6 +370,7 @@ internal class ReadyApi(private val backend: ChatBackend) {
             is RuntimeCall.Ok -> null
             is RuntimeCall.Http -> when {
                 r.status == 404 -> null
+                isWidenOnPhone(r.code, r.message) -> WIDEN_ON_PHONE_TEXT
                 r.status == 409 && conflict != null -> conflict
                 else -> statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "update that item")
             }
@@ -790,7 +842,9 @@ internal fun InboxSheet(
     }
 
     reviewing?.let { item ->
-        PhoneHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
+        if (item.isMessagesAccess) MessagesAccessSheet(item = item, store = store, onClose = { reviewing = null })
+        else if (item.isTextSend) TextHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
+        else PhoneHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
     }
     kernelDetail?.let { approval ->
         KernelApprovalSheet(approval = approval, store = store, onClose = { kernelDetail = null })
@@ -842,10 +896,12 @@ private fun InboxRow(
     val busy = store.busy[item.id] == true
     val label = when {
         item.isPeerHeld -> "Other agent"
+        item.isTextSend -> "Approval · Text"
+        item.isMessagesAccess -> "Messages access"
         item.isPhoneAction -> "Approval · Phone"
         else -> kindWords[item.kind] ?: item.kind
     }.uppercase() + if (item.isCritical) " · URGENT" else ""
-    val denyLabel = when (item.kind) {
+    val denyLabel = if (item.isTextSend) "Don't send" else when (item.kind) {
         "email_draft" -> "Don't send"
         "suggestion" -> "Not now"
         else -> if (item.isPeerHeld) "Refuse" else "Deny"
@@ -1206,7 +1262,7 @@ private fun PhoneHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
 }
 
 @Composable
-private fun HoldDetail(title: String, value: String) {
+internal fun HoldDetail(title: String, value: String) {
     val c = AllternitTheme.colors
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(64.dp))
@@ -1215,7 +1271,7 @@ private fun HoldDetail(title: String, value: String) {
 }
 
 @Composable
-private fun HoldOutcome(icon: Int, tint: Color, text: String) {
+internal fun HoldOutcome(icon: Int, tint: Color, text: String) {
     val c = AllternitTheme.colors
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp),

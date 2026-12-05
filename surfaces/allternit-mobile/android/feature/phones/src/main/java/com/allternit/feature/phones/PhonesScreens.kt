@@ -156,6 +156,12 @@ fun AppPhonesSettingsScreen(host: PhonesHost, onBack: () -> Unit, onOpenLive: (C
     var boardsGate by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf<CloudPhone?>(null) }
     var attempt by remember { mutableStateOf(0) }
+    var messagesOpen by remember { mutableStateOf(false) }
+    if (messagesOpen) {
+        androidx.activity.compose.BackHandler { messagesOpen = false }
+        MessagesOnIphoneScreen(host, onBack = { messagesOpen = false })
+        return
+    }
     LaunchedEffect(host.signedIn, attempt) {
         if (!host.signedIn) return@LaunchedEffect
         error = null
@@ -196,6 +202,7 @@ fun AppPhonesSettingsScreen(host: PhonesHost, onBack: () -> Unit, onOpenLive: (C
                     }
                 }
             }
+            Text("Messages on your iPhone", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { messagesOpen = true }.testTag("appPhonesMessages").padding(vertical = 10.dp))
             Text("Allternit Link", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
             when {
                 boardsGate -> Text("Connect a computer to check your Allternit Link boards.", color = c.textSecondary, fontSize = 13.sp)
@@ -222,7 +229,7 @@ fun AppPhonesSettingsScreen(host: PhonesHost, onBack: () -> Unit, onOpenLive: (C
 }
 
 @Composable
-private fun Pill(label: String, tag: String, danger: Boolean = false, onClick: () -> Unit) {
+internal fun Pill(label: String, tag: String, danger: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Text(label, color = if (danger) AllternitStatic.StatusError else c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.clip(CircleShape).border(BorderStroke(1.dp, if (danger) AllternitStatic.StatusError else c.borderStrong), CircleShape).clickable(role = Role.Button, onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 10.dp))
