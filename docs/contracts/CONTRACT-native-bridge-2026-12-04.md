@@ -113,7 +113,7 @@ Every tool answers:
 
 - `stale` is true when the phone's last import is older than 15 minutes or unknown.
 - `provenance.trust` is `contact` only when the phone says so; otherwise `stranger`.
-- `executed_via`: `native_bridge` (the phone answered), `runtime` (the runtime's own job row), `runtime_mirror` (`permissions` while the phone is offline). The phone's fallbacks report `screen_automation` or `hardware_hid` (iOS provider interface, §9).
+- `executed_via`: `native_bridge` (the phone answered), `runtime` (the runtime's own job row), `runtime_mirror` (`permissions` while the phone is offline). The phone's fallbacks report `screen_automation` or `hardware_hid` (iOS provider interface, §9). Android texts (SMS through the Desktop phone link, D9, Desktop PR #3734) report `phone_link`.
 - On failure `ok` is false, `data` null and `error` is `{code, message}`. The message is always the runtime's own wording, never the phone's (a phone message could name a chat or a person; a refusal never says why).
 - `wait` MAY answer `ok: true` with `error.code = "stale_data"`.
 
@@ -154,7 +154,7 @@ Requests are `{"id","method","params"}`, answers `{"id","result"}` or `{"id","er
 | `device.messages.attachments.get` | `attachment_id` | `{ "id", "type", "bytes", "data_base64" }` (size capped) |
 | `device.messages.permissions.get` | none | `{ "platform": "ios|android", "grants": [{ "principal", "can_read", "can_send", "can_attachments", "conversation_ids", "updated_at", "revoked" }] }`, only the asking principal's grant |
 | `device.messages.permissions.reduce` | `can_read?: false`, `can_send?: false`, `can_attachments?: false`, `remove_conversation_ids?`, `revoke?` (`principal` = whose access shrinks) | `{ "applied": true }`. A `true` anywhere is refused by the runtime before the call |
-| `device.messages.access.request` | `scopes`, `reason?` | `{ "requested": true }`: the phone shows "grant messages access" for the owner to pick chats and tap Allow |
+| `device.messages.access.request` | `scopes` (1-4 of the `messages:*` scopes, checked), `reason?` | `{ "requested": true }`: the phone shows "grant messages access" for the owner to pick chats and tap Allow |
 | `device.messages.sync.request` | none | `{ "requested", "mode" }` |
 | `device.messages.send.execute` | `job_id`, `conversation_id`, `body` (≤ 4000 chars), `payload_hash` (64 hex), `idempotency_key`, `is_group`, `expires_at` | `{ "outcome": "submitted_to_os|confirmed_sent|failed|cancelled|unknown", "evidence": { "found_outgoing"?, "compose_sheet"?, ... } }` |
 | `device.messages.send.status` | `job_id` | `{ "outcome", "evidence" }` |
@@ -211,10 +211,16 @@ A held Mac iMessage (`held_send`, `messages_mac.rs`) follows the same rule. It i
 
 An approval row in state `expired`, or still `pending` past its `expires_at`, is not listed, and approve or deny on it answers 409 `expired`.
 
-### 5.2 Edge (C2)
+### 5.2 Edge (C2, built in B3)
 
-- `POST /webhooks/mcp-edge/phone` (runtime), which takes the relayed MCP request.
-- `POST /mcp/phone` plus RFC 9728 protected-resource metadata (cloud-api).
+- `POST /mcp/phone` plus RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp/phone` (cloud-api, `routes/mcp_edge.rs`). Metadata: `resource` = `<MCP_PUBLIC_URL>/phone`, `authorization_servers` = Clerk only, `scopes_supported` = `profile` + the four `messages:*` scopes.
+- Token checks (cloud): a token with `aud` = `<MCP_PUBLIC_URL>/phone` needs at least one `messages:*` scope (else 403 `insufficient_scope`, `scope="messages:read"`) and keeps exactly those. A Clerk `profile` token (Clerk cannot mint custom scopes) passes with all four and no web approval page: only the iPhone widens access (D4). Project API keys and CLI keys are refused. A `tools/call` outside the token's scopes answers 403 `insufficient_scope` naming the scope (`phone_messages_send` needs `messages:send`), before anything is relayed.
+- Relay: `POST /webhooks/mcp-edge/phone` (runtime, `mcp_edge_relay.rs`, signed like every edge path). `x-allternit-mcp-client` names the OAuth client; the principal is `mcp:<client_id>` (a missing or invalid client answers 400 `client_required`). The verified scopes ride in `params._meta["allternit.com/scopes"]`, inside the signed body; cloud-api replaces whatever the client put there. The principal never comes from the request (`_meta` sessions are ignored on this path).
+- Runtime (`phone_messages::serve_edge_rpc`): `initialize` / `ping` / `server/discover` from `mcp-protocol` (server `allternit-phone-messages`, tools only: no events, tasks, skills or feedback tool). The app's access is the narrower of its token's scopes and its own grant from the phone:
+  - No grant yet (the mirror has no row and `permissions.get` lists none): `tools/list` is empty and every `tools/call` answers `permission_denied`. The first attempt records `access.requested` (one open request per app, 30 minutes) and calls `device.messages.access.request {principal, scopes, reason}`; the phone also gets every open request when it next reports Messages on (`phone_ready`). The inbox lists it as `messages_access` ("Grant messages access", `approveInline: false`, `approveFrom: ["ios_sheet"]`, `detail.messagesAccess {principal, client, phoneId, scopes, expiresAt}`). Approve there answers 409 `widen_on_phone`; deny or dismiss closes it. It closes by itself after 30 minutes or once the phone answered (a grant row for that app).
+  - Revoked: `tools/list` is empty and every call fails with `permission_denied`, `permissions`, `send_status` and `cancel_send` included.
+  - Granted: the tools whose scope the token carries and the grant allows, plus `permissions`, `send_status`, `cancel_send`. Calls run through `call_tool` like every other caller: a `send` / `reply` makes a job and a 30-minute hold that waits for the owner on a full review surface.
+- An old runtime that answers the relay 404/405: the app is told to update Allternit (plain words, JSON-RPC error).
 - `openapi/platform-v1.yaml` does not change.
 
 ## 6. Data
@@ -223,14 +229,14 @@ An approval row in state `expired`, or still `pending` past its `expires_at`, is
 
 - Principals: `bot:<id>`, `mcp:<client_id>`, `runtime:openclaw`, `runtime:hermes`, `workflow:<id>`, `local:<model>`. Ids are 1-200 of `[A-Za-z0-9-_.@:/]`. `platform:` and any other kind are refused.
 - Scopes: `messages:read`, `messages:draft`, `messages:send`, `messages:attachments`. In the grant row, `read` is `can_read`, `draft` is `can_read OR can_send`, `send` is `can_send` and `attachments` is `can_attachments`. Each applies only to the grant's `conversation_ids`.
-- External agents: the connect request raises an inbox item "grant messages access" (expires in 30 min). The owner picks chats on the phone and taps Allow.
+- External agents: the connect request raises an inbox item "grant messages access" (expires in 30 min). The owner picks chats on the phone and taps Allow. Built in B3, see §5.2.
 - Local check before a call goes to the phone: a revoked or narrower local row says no at once. With no row, reads go to the phone (it decides). Sends need a mirrored `can_send` (the `send` tool calls `permissions.get` first).
 
 ### 6.2 Tables (V336, additive)
 
 - `phone_message_grants`: one row per (owner, phone_id, principal). Columns: `can_read`, `can_send`, `can_attachments`, `send_without_asking` (CHECK = 0), `conversation_ids_json`, `source` (`iphone`|`android`), `phone_updated_at` (the phone's clock), `updated_at` (local; a narrowing sets it), `revoked_at`, `revoked_by`.
 - `phone_message_send_jobs`: `id` (`pmj_…`), `owner`, `phone_id`, `principal`, `approval_id`, `conversation_id`, `is_group`, `body` (NULL at every terminal state), `payload_hash`, `idempotency_key` (NULL only for drafts; unique per owner), `state` (CHECK, §7), `expires_at`, `evidence_json`, `created_at`, `updated_at`.
-- `phone_message_activity`: metadata only (kind, counts, codes, opaque ids). Never text, numbers or names. Kinds: `send.requested`, `send.approved`, `send.denied`, `send.cancelled`, `send.expired`, `send.updated`, `send.resolved`, `send.rate_limited`, `send.ready_nudge`, `access.mirrored`, `access.reduced`, `messages.read` (meta `{tool, count, trust, session}`), `sync.requested`, `tool.refused` (meta `{tool, code}`).
+- `phone_message_activity`: metadata only (kind, counts, codes, opaque ids). Never text, numbers or names. Kinds: `send.requested`, `send.approved`, `send.denied`, `send.cancelled`, `send.expired`, `send.updated`, `send.resolved`, `send.rate_limited`, `send.ready_nudge`, `access.mirrored`, `access.reduced`, `messages.read` (meta `{tool, count, trust, session}`), `sync.requested`, `tool.refused` (meta `{tool, code}`, plus `edge: true` when the MCP edge refused before the tool ran), `access.requested` (meta `{scopes, expires_at}`; B3).
 - Taint (B1): a `messages.read` row taints its session (`session` = the MCP session id; none = the principal's own calls) for 6 hours. A `send` / `reply` from a tainted session puts `provenance {tainted: true, source: "phone_messages", trust, read_at, reads}` on the hold (`trust` is `stranger` unless every read in the window was `contact`); the inbox item carries it as `provenance` and `trust`.
 - `gateway_approvals.expires_at`: a new nullable column. NULL = no expiry. Phone text holds and Mac iMessage holds (`messages_mac.rs`, C3) get created + 30 min. A new state value `'expired'` is written past it. The column has no CHECK, and readers that match `'pending'` / `'approved'` skip it. The inbox also hides a `pending` row past its deadline before the sweep reaches it. The sweep (`expire_due` → `closed_by_expiry`) withdraws the row's kernel request, closes its approval card and records `approval.resolved` with `state: "expired"`, so every surface shows it expired. `messages_mac::send_approved` never sends a hold approved at or after its deadline (answer `{"state":"expired"}`).
 
@@ -291,7 +297,7 @@ Android has no iMessage. The same `phone.messages.*` tools, envelope, error code
 
 ## 12. Open items
 
-- C2: registry wiring (`connector_routes.rs`, `mcp_server_routes.rs`), events, cloud flag, `tools/list` test (13 with the flag on, 0 off), the MCP edge.
+- C2: registry wiring (`connector_routes.rs`, `mcp_server_routes.rs`), events, cloud flag, `tools/list` test (13 with the flag on, 0 off). The MCP edge is built in B3 (§5.2).
 - C3: built (guard effect `text`, task grants, inbox `review_required` / `expired` through `text_approval_gate`, Mac iMessage holds with a 30-min `expires_at`).
 - C3b: built (every non-inbox approve path refuses a text with 409 `review_required`; Mac iMessage holds approve only from a review surface; `finish_respond` pending guard).
 - B1 + B2: built (read tools over the control socket, metadata audit, taint, our own error wording; send workflow with dispatch on approve and on socket open, content-free ready nudge, kernel token spent once when the call can leave, rate limit; D7 refusal in the guard).
