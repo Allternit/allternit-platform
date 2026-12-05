@@ -778,6 +778,11 @@ class PhoneService {
           onError: (error) => log.debug(`[Phone] run history step not recorded: ${error instanceof Error ? error.message : String(error)}`),
         }),
         api: () => phoneApi,
+        // Android send jobs and drafts survive a restart: user-only file, hash of the text, never in logs.
+        messageJobs: {
+          load: () => readJson(path.join(this.dir(), 'messages-jobs.json'), { jobs: [], drafts: [] }),
+          save: (state) => writeJson(path.join(this.dir(), 'messages-jobs.json'), state),
+        },
         // phone.messages.* on an iPhone: the runtime's Native Bridge tools (the runtime holds every text).
         messages: () => {
           const userId = this.signedInUser();

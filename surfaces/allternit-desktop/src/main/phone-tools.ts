@@ -199,6 +199,8 @@ export interface PhoneToolDeps {
    * envelope as the runtime gave it. Null = no runtime or nobody signed in.
    */
   messages?: () => PhoneMessagesRuntime | null;
+  /** Where Android send jobs and drafts persist across restarts (phone-service.ts: messages-jobs.json, mode 0600). Left out: memory only. */
+  messageJobs?: SmsJobStore;
   /** An iPhone's lock state when something knows it (null = unknown). */
   phoneLocked?: (serial: string) => Promise<boolean | null>;
   /** The iCTRL helper's removal date (ISO), once set (plan decision D2). Until then no retirement notice. */
@@ -284,6 +286,12 @@ const iphoneSerialProp = { type: 'string', description: 'An iPhone from phone.de
 const routeProp = { enum: [...ROUTE_IDS], description: 'iPhones only: pin a route (official, mirror, bt-mac, bt-android, bt-apple, usb-agent, legacy-helper). Omit it to let Allternit pick. A pinned route that is not ready returns what you need to do, with no fallback.' };
 const timeoutProp = { type: 'integer', minimum: 1, maximum: 120, default: 30, description: 'Seconds to wait for the phone (default 30).' };
 const homeKindProp = { enum: ['light', 'switch', 'lock', 'thermostat', 'garage', 'sensor', 'scene'] };
+
+/** Persisted Android send jobs (metadata and a hash of the text, never the text) and drafts (which hold the body). */
+export interface SmsJobStore {
+  load(): { jobs: SmsJob[]; drafts: Array<{ id: string; conversationId: string; body: string; at: number }> };
+  save(state: { jobs: SmsJob[]; drafts: Array<{ id: string; conversationId: string; body: string; at: number }> }): void;
+}
 
 /** The runtime's Native Bridge tool endpoint, as Desktop calls it for an iPhone. */
 export interface PhoneMessagesRuntime {
@@ -1372,7 +1380,42 @@ export class PhoneToolRunner {
 
   /** Android (D9) send jobs and drafts this Desktop made. A job is stored under its id and under `key:<idempotency_key>`. Only a hash of the text is kept. */
   private readonly smsJobs = new Map<string, SmsJob>();
-  private readonly smsDrafts = new Map<string, { conversationId: string; body: string }>();
+  private readonly smsDrafts = new Map<string, { conversationId: string; body: string; at: number }>();
+  private smsLoaded = false;
+
+  /**
+   * Loads persisted jobs once. A job that was dispatching when Desktop stopped
+   * becomes `unknown` (never retried: the owner settles it); a job still
+   * waiting past its expiry becomes `expired`.
+   */
+  private loadSms(): void {
+    if (this.smsLoaded) return;
+    this.smsLoaded = true;
+    const state = this.deps.messageJobs?.load();
+    if (!state) return;
+    for (const job of state.jobs) {
+      if (job.state === 'dispatching') job.state = 'unknown';
+      this.smsJobs.set(job.id, job);
+      this.smsJobs.set(`key:${job.key}`, job);
+    }
+    for (const d of state.drafts) if (this.now() - d.at < SMS_DRAFT_TTL_MS) this.smsDrafts.set(d.id, { conversationId: d.conversationId, body: d.body, at: d.at });
+    this.expireSms();
+    this.saveSms();
+  }
+
+  private expireSms(): void {
+    for (const job of this.smsJobs.values()) if (job.state === 'awaiting_approval' && this.now() >= job.expiresAt) job.state = 'expired';
+  }
+
+  private saveSms(): void {
+    const store = this.deps.messageJobs;
+    if (!store) return;
+    try {
+      store.save({ jobs: [...new Set(this.smsJobs.values())], drafts: [...this.smsDrafts].map(([id, d]) => ({ id, ...d })) });
+    } catch {
+      // A failed save keeps the in-memory state. Nothing is logged: the state holds draft text.
+    }
+  }
 
   private async messagesCall(name: string, serial: string, a: Record<string, unknown>, lanes: GuardLanes): Promise<ToolResult> {
     // An iPhone: the runtime's tools reach the app over the control socket (contract D1). Desktop adds nothing; the runtime holds every text.
@@ -1408,6 +1451,8 @@ export class PhoneToolRunner {
 
   private async androidMessages(links: PhoneLinkBackend, name: string, serial: string, a: Record<string, unknown>): Promise<ToolResult> {
     const tool = name.slice('phone.messages.'.length);
+    this.loadSms();
+    this.expireSms();
     const str = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
     const limitOf = (v: unknown, dflt: number) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 200 ? (v as number) : dflt);
     const bad = (m: string) => this.envelopeError('bad_request', m);
@@ -1415,7 +1460,10 @@ export class PhoneToolRunner {
       if (!str(a.job_id, 200)) return bad('job_id is required.');
       const job = this.smsJobs.get(a.job_id as string);
       if (!job) return this.envelopeError('not_found', 'No send with that job_id.');
-      if (tool === 'cancel_send' && job.state === 'awaiting_approval') job.state = 'cancelled';
+      if (tool === 'cancel_send' && job.state === 'awaiting_approval') {
+        job.state = 'cancelled';
+        this.saveSms();
+      }
       return this.envelope({ ...this.jobView(job), ...(tool === 'cancel_send' ? { cancelled: job.state === 'cancelled' } : {}) });
     }
     if (!links.readSms) return this.envelopeError('unsupported_os', 'This Phone Link build can\'t read texts.');
@@ -1458,7 +1506,8 @@ export class PhoneToolRunner {
         if (!c) return this.envelopeError('no_prior_thread', 'Texts go only to a conversation that already has history.');
         if (!str(a.body, 4000)) return bad('body is required (1-4000 characters).');
         const id = `draft_${randomUUID()}`;
-        this.smsDrafts.set(id, { conversationId: c.id, body: a.body as string });
+        this.smsDrafts.set(id, { conversationId: c.id, body: a.body as string, at: this.now() });
+        this.saveSms();
         return this.envelope({ draft_id: id, conversation_id: c.id, state: 'drafted' });
       }
       case 'send':
@@ -1489,17 +1538,19 @@ export class PhoneToolRunner {
     const earlier = this.smsJobs.get(`key:${key}`);
     if (earlier) {
       if (earlier.textHash !== textHash) return this.envelopeError('idempotency_conflict', 'That idempotency_key was used for a different text.');
-      if (earlier.state === 'submitted_to_os') return this.envelope({ ...this.jobView(earlier), replayed: true });
+      if (earlier.state === 'submitted_to_os' || earlier.state === 'unknown') return this.envelope({ ...this.jobView(earlier), replayed: true });
+      if (earlier.state === 'expired') return this.envelopeError('expired', 'That send expired. Start a new send with a new idempotency_key.');
     }
     const conv = convs.get(conversationId);
     if (!conv) return this.envelopeError('no_prior_thread', 'Texts go only to a conversation that already has history.');
     if (!links.sendSms) return this.envelopeError('unsupported_os', 'This Phone Link build can\'t send texts.');
-    const job: SmsJob = earlier ?? { id: `job_${randomUUID()}`, textHash, conversationId, state: 'awaiting_approval', at: this.now() };
+    const job: SmsJob = earlier ?? { id: `job_${randomUUID()}`, key, textHash, conversationId, state: 'awaiting_approval', at: this.now(), expiresAt: this.now() + SMS_JOB_TTL_MS };
     if (!earlier) {
       this.smsJobs.set(job.id, job);
       this.smsJobs.set(`key:${key}`, job);
     }
-    job.state = 'awaiting_approval';
+    job.state = 'dispatching';
+    this.saveSms();
     // The same checks and hold as phone.sms.send (class text: never granted, approved on a review screen); the runtime ties the hold to the recipient and text in the raw args.
     const sms: Record<string, unknown> = { serial, to: conv.number, text: body };
     this.raws.set(sms, { ...(this.raws.get(a) ?? a), to: conv.number, text: body });
@@ -1508,12 +1559,16 @@ export class PhoneToolRunner {
     const res = await this.smsSend(serial, sms, (sub, to, text) => links.sendSms!(serial, to, text, sub));
     if (res.ok) {
       job.state = 'submitted_to_os';
+      this.saveSms();
       return this.envelope({ ...this.jobView(job), replayed: false });
     }
     if (res.error === 'approval_required') {
+      job.state = 'awaiting_approval';
+      this.saveSms();
       return this.envelope({ ...this.jobView(job), replayed: false, needs: 'approval', approval_id: res.approvalId, inbox_id: res.inboxId, expires_at: res.expiresAt });
     }
     job.state = res.error === 'approval_denied' ? 'cancelled' : 'failed';
+    this.saveSms();
     return this.envelopeFromFail(res);
   }
 
@@ -2160,7 +2215,10 @@ export class PhoneToolRunner {
 /** How far back Android conversations reach: 30 days of the inbox. */
 const MESSAGES_WINDOW_MS = 30 * 86_400_000;
 
-interface SmsJob { id: string; textHash: string; conversationId: string; state: 'awaiting_approval' | 'submitted_to_os' | 'failed' | 'cancelled'; at: number }
+const SMS_JOB_TTL_MS = 30 * 60_000;
+const SMS_DRAFT_TTL_MS = 24 * 3_600_000;
+
+export interface SmsJob { id: string; key: string; textHash: string; conversationId: string; state: 'awaiting_approval' | 'dispatching' | 'submitted_to_os' | 'failed' | 'cancelled' | 'unknown' | 'expired'; at: number; expiresAt: number }
 interface SmsConversation { id: string; number: string; last: number; rows: SmsRow[] }
 
 /** One conversation per sender number; the id is `sms:` plus its digits. Inbox rows only (received texts). */

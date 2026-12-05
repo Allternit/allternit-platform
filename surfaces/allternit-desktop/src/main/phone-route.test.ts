@@ -18,7 +18,7 @@ import {
   type PhoneLane,
   type RouteId,
 } from './phone-route.js';
-import { listPhoneTools, PHONE_MESSAGE_TOOLS, PHONE_TOOLS, PhoneToolRunner, type AdbCall, type AppPhoneLane, type PhoneLinkBackend, type PhoneMessagesRuntime, type ToolResult } from './phone-tools.js';
+import { listPhoneTools, PHONE_MESSAGE_TOOLS, PHONE_TOOLS, PhoneToolRunner, type AdbCall, type AppPhoneLane, type PhoneLinkBackend, type PhoneMessagesRuntime, type SmsJobStore, type ToolResult } from './phone-tools.js';
 
 const TAP: Capability[] = ['screenshot', 'read_ui', 'tap', 'type', 'swipe', 'key'];
 const SERIAL = 'app:iphone-1';
@@ -583,9 +583,10 @@ describe('texts are class text', () => {
 const ANDROID = 'link:pixel';
 const row = (from: string, body: string, date: number) => `Row: 0 address=${from}, body=${body}, date=${date}\n`;
 
-function messagesRunner(opts: { raw?: string; messages?: PhoneMessagesRuntime } = {}) {
+function messagesRunner(opts: { raw?: string; messages?: PhoneMessagesRuntime; store?: SmsJobStore; now?: () => number; sendFails?: boolean } = {}) {
   const sent: Array<{ to: string; text: string }> = [];
   const now = 1_800_000_000_000;
+  const clock = opts.now ?? (() => now);
   const links = {
     has: (s: string) => s === ANDROID,
     serials: () => [ANDROID],
@@ -603,10 +604,11 @@ function messagesRunner(opts: { raw?: string; messages?: PhoneMessagesRuntime } 
     gate: { request: async (req) => (asked.push(req.kind), 'approved') },
     rates: { load: () => [], save: () => undefined },
     artemis: () => null,
-    now: () => now,
+    now: clock,
     onlineSerials: () => [],
     links: () => links,
     messages: () => opts.messages ?? null,
+    ...(opts.store ? { messageJobs: opts.store } : {}),
   });
   return { runner, sent, asked };
 }
@@ -705,5 +707,57 @@ describe('phone.messages.* are listed once', () => {
     const withRuntime = names(true, ['phone.messages.send', 'phone.messages.read']);
     expect(withRuntime.filter((n) => n === 'phone.messages.send')).toHaveLength(0);
     expect(withRuntime.length).toBe(PHONE_TOOLS.length + PHONE_MESSAGE_TOOLS.length - 2);
+  });
+});
+
+describe('Android send jobs persist across a restart', () => {
+  const memoryStore = () => {
+    let saved = JSON.stringify({ jobs: [], drafts: [] });
+    const store: SmsJobStore = { load: () => JSON.parse(saved), save: (state) => void (saved = JSON.stringify(state)) };
+    return { store, raw: () => saved, set: (fn: (s: ReturnType<SmsJobStore['load']>) => void) => { const s = JSON.parse(saved); fn(s); saved = JSON.stringify(s); } };
+  };
+  const send = { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'Secret plan', idempotency_key: 'key-persist-1' };
+
+  it('keeps a sent job and its key, and never writes the text of a job', async () => {
+    const m = memoryStore();
+    const first = await messagesRunner({ store: m.store }).runner.call('phone.messages.send', send);
+    expect(m.raw()).not.toContain('Secret plan');
+    const second = messagesRunner({ store: m.store });
+    const status = await second.runner.call('phone.messages.send_status', { serial: ANDROID, job_id: data(first).job_id });
+    expect(data(status).state).toBe('submitted_to_os');
+    const again = await second.runner.call('phone.messages.send', send);
+    expect(data(again).replayed).toBe(true);
+    expect(second.sent).toHaveLength(0);
+  });
+
+  it('a job that was dispatching becomes unknown and is never retried', async () => {
+    const m = memoryStore();
+    await messagesRunner({ store: m.store }).runner.call('phone.messages.send', send);
+    m.set((s) => { s.jobs[0].state = 'dispatching'; });
+    const next = messagesRunner({ store: m.store });
+    const again = await next.runner.call('phone.messages.send', send);
+    expect(data(again)).toMatchObject({ state: 'unknown', replayed: true });
+    expect(next.sent).toHaveLength(0);
+  });
+
+  it('a waiting job past its expiry becomes expired', async () => {
+    const m = memoryStore();
+    await messagesRunner({ store: m.store }).runner.call('phone.messages.send', send);
+    m.set((s) => { s.jobs[0].state = 'awaiting_approval'; });
+    const later = messagesRunner({ store: m.store, now: () => 1_800_000_000_000 + 31 * 60_000 });
+    const status = await later.runner.call('phone.messages.send_status', { serial: ANDROID, job_id: JSON.parse(m.raw()).jobs[0].id });
+    expect(data(status).state).toBe('expired');
+    const again = await later.runner.call('phone.messages.send', send);
+    expect(errCode(again)).toBe('expired');
+    expect(later.sent).toHaveLength(0);
+  });
+
+  it('drafts survive a restart', async () => {
+    const m = memoryStore();
+    const draft = await messagesRunner({ store: m.store }).runner.call('phone.messages.draft', { serial: ANDROID, conversation_id: 'sms:16125550101', body: 'Hello' });
+    const next = messagesRunner({ store: m.store });
+    const res = await next.runner.call('phone.messages.send', { serial: ANDROID, draft_id: data(draft).draft_id, idempotency_key: 'key-persist-2' });
+    expect(res).toMatchObject({ ok: true });
+    expect(next.sent).toEqual([{ to: '+16125550101', text: 'Hello' }]);
   });
 });
