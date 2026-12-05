@@ -54,7 +54,8 @@ describe("MemoryService on the Memory Drive", () => {
         expect(await fs.readFile(saved.filepath, "utf8")).not.toContain("legacy-user_role")
         await MemoryService.save({ name: "proj", description: "Ships weekly", type: "project" }, "")
         const projectTopic = (await MemoryService.list()).find((e) => e.filename.startsWith("projects/"))!
-        expect(await MemoryService.remove(projectTopic.filename)).toBe(true)
+        expect(await MemoryService.remove(projectTopic.filename)).toBe(false)
+        expect(await MemoryService.removeTopic(projectTopic.filename)).toBe(true)
         expect(await MemoryService.get(projectTopic.filename)).toBeNull()
       },
     })
