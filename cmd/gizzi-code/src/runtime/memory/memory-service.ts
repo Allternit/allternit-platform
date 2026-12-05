@@ -139,6 +139,19 @@ function safeEntries(files: DriveFiles): Set<string> {
   return ids
 }
 
+/** The current text of one entry, or undefined (malformed files are skipped). */
+function entryText(files: DriveFiles, id: string): string | undefined {
+  for (const p of Object.keys(files)) {
+    try {
+      const found = collectEntries({ [p]: files[p]! }).get(id)
+      if (found) return found.entry.text
+    } catch {
+      // A malformed hand edit in one file must not hide the others.
+    }
+  }
+  return undefined
+}
+
 // ── MemoryService ─────────────────────────────────────────────────────────────
 
 export namespace MemoryService {
@@ -189,22 +202,28 @@ export namespace MemoryService {
   /**
    * Update one existing memory in place. `name` is an entry id
    * (`legacy-…`, `entry-…`, any id), a legacy memory name, or a topic file
-   * ("user.md"). An entry keeps its id and topic and gets the new text and
-   * type; a topic file gets `body` as its whole new content. Returns null
-   * when nothing by that name exists (nothing is created).
+   * ("user.md"). An entry keeps its id and gets the new text and type (it
+   * keeps its topic unless `options.topic` moves it, and keeps its text when
+   * no new text is given, so a type-only change never blanks it); a topic
+   * file gets `body` as its whole new content. Returns null when nothing by
+   * that name exists (nothing is created), and for a topic file when
+   * `options.entryOnly` is set (the memory_update tool never rewrites a file).
+   * `ifVersion` / `requireVersion` are checked inside the write lock, like
+   * memory_write: a stale or missing version throws EntryVersionError.
    */
   export async function update(
     name: string,
-    fm: MemoryFrontmatter,
+    fm: { name?: string; description?: string; type?: MemoryType },
     body: string,
-    options: { sessionId?: string } = {},
-  ): Promise<(MemoryEntry & { result: WriteResult }) | null> {
+    options: { sessionId?: string; topic?: string; ifVersion?: string; requireVersion?: boolean; entryOnly?: boolean } = {},
+  ): Promise<(MemoryEntry & { result: WriteResult; version?: string; conflict?: string }) | null> {
     const drive = await MemoryDrive.open("personal")
     await drive.ensure()
     const { files } = await drive.workingFiles()
     const target = resolve(files, name)
     if (!target) return null
     if (target.kind === "topic") {
+      if (options.entryOnly) return null
       const result = await drive.write([{ SetFile: { path: target.path, content: body } }], {
         message: `Edit memory topic ${target.path}`,
         source: sessionSource(options.sessionId),
@@ -216,16 +235,29 @@ export namespace MemoryService {
     const text = [fm.description, body].map((s) => s?.replace(/\s+/g, " ").trim()).filter(Boolean).join(" — ")
     // No topic: remember() keeps an existing id in the file it already lives in.
     const saved = await MemoryDrive.remember({
-      text: text || fm.name,
+      text: text || entryText(files, target.id) || fm.name || target.id,
       type: fm.type,
+      topic: options.topic,
       id: target.id,
       sessionId: options.sessionId,
       projectDir: Instance.directory,
+      ifVersion: options.ifVersion,
+      requireVersion: options.requireVersion,
     })
     const filepath = path.join(drive.dir, saved.path)
     log.info("memory updated", { path: saved.path, id: saved.entry.id })
     await Bus.publish(MemoryEvent.Updated, { filepath, action: "save" as const }).catch(() => {})
-    return { ...fm, name: saved.entry.id, filename: saved.path, filepath, body: saved.entry.text, result: saved.result }
+    return {
+      name: saved.entry.id,
+      description: fm.description ?? "",
+      type: fm.type ?? typeForPath(saved.path),
+      filename: saved.path,
+      filepath,
+      body: saved.entry.text,
+      result: saved.result,
+      version: saved.version,
+      conflict: saved.conflict,
+    }
   }
 
   /**

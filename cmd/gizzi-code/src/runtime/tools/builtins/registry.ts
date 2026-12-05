@@ -60,6 +60,7 @@ import { ApplyPatchTool } from "@/runtime/tools/builtins/apply_patch"
 import { FolderAccessTool } from "@/runtime/tools/builtins/folder-access"
 import { NotebookEditTool } from "@/runtime/tools/builtins/notebook"
 import { MemoryWriteTool } from "@/runtime/tools/builtins/memory-write"
+import { MemoryUpdateTool } from "@/runtime/tools/builtins/memory-update"
 import { KnowledgeFlagTool } from "@/runtime/tools/builtins/knowledge-flag"
 import { ProjectStatusTool } from "@/runtime/tools/builtins/project-status"
 import { MemoryRecallTool } from "@/runtime/tools/builtins/memory-recall"
@@ -330,6 +331,8 @@ export namespace ToolRegistry {
       NotebookEditTool,
       MdxGraphTool,
       MemoryWriteTool,
+      // One existing memory by id, in place (about: user, or a bot's own memory with about: self).
+      MemoryUpdateTool,
       KnowledgeFlagTool,
       ProjectStatusTool,
       MemoryRecallTool,
