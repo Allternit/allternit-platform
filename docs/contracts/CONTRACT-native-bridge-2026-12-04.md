@@ -16,7 +16,7 @@ Key words: MUST, MUST NOT and MAY are normative.
 | D4 | The phone is the source of truth for access. Access is widened only on the phone (add chats, turn on send). Every other surface may only narrow or revoke. |
 | D5 | iOS store: SQLite (system `SQLite3`), body and sender sealed with CryptoKit under a Keychain key (`WhenUnlockedThisDeviceOnly`), `NSFileProtectionComplete`, excluded from backup; search through an in-memory FTS5 index. |
 | D6 | Texts are never lifted by a task grant: guard effect `text` in `phone_guard::NEVER_GRANTED`, and `task_grants::live_grant_for` refuses `text` itself (`NEVER_LIFTED`) (C3, built). |
-| D7 | One send path. `phone.actions.run messages.send {to,text}` is held as a `text` every time from C3 (never granted). Refusing it with a pointer to `phone.messages.send` is not built yet: it lands with the send path (B2). Sends name a `conversation_id` from the shared set, never a free `to`. |
+| D7 | One send path. `phone.actions.run messages.send {to,text}` is refused by the phone guard before any hold (B2): `Decision::Refused { effect: "text", reason: "use_phone_messages_send" }`, JSON `{decision:"denied", reason, effect, hint, use:"phone.messages.send"}`. Sends name a `conversation_id` from the shared set, never a free `to`. |
 | D8 | Remote MCP is its own edge: `POST /mcp/phone` (cloud), relayed to `POST /webhooks/mcp-edge/phone` (runtime). |
 | D9 | Android SMS runs in the Desktop tool plane (`phone-link-backend.ts` `sendSms` / `readSms`) under the same tool names, envelope, rules and job states. |
 | D10 | If the OS always shows a compose sheet, sending falls back to `MFMessageComposeViewController`, prefilled; the person taps send. |
@@ -114,7 +114,7 @@ Every tool answers:
 - `stale` is true when the phone's last import is older than 15 minutes or unknown.
 - `provenance.trust` is `contact` only when the phone says so; otherwise `stranger`.
 - `executed_via`: `native_bridge` (the phone answered), `runtime` (the runtime's own job row), `runtime_mirror` (`permissions` while the phone is offline). The phone's fallbacks report `screen_automation` or `hardware_hid` (iOS provider interface, §9).
-- On failure `ok` is false, `data` null and `error` is `{code, message}`.
+- On failure `ok` is false, `data` null and `error` is `{code, message}`. The message is always the runtime's own wording, never the phone's (a phone message could name a chat or a person; a refusal never says why).
 - `wait` MAY answer `ok: true` with `error.code = "stale_data"`.
 
 `send` / `reply` data: the job (§6.3) plus `replayed` and `"needs": "approval"`.
@@ -132,6 +132,7 @@ Every tool answers:
 | `execution_unknown` | the job is `unknown`: the owner must settle it | 409 |
 | `no_prior_thread` | the chat has no history | 403 |
 | `idempotency_conflict` | the key was used for a different text | 409 |
+| `rate_limited` | more than 5 texts to one conversation in 60 minutes (denied, cancelled and expired ones do not count; a replay never counts) | 429 |
 | `review_required` | approval from a non-review surface, or by a rule | 409 |
 | `expired` | the hold or job is past `expires_at` | 409 |
 | `changed` | the payload or job changed (edit after review, already answered) | 409 |
@@ -229,7 +230,8 @@ An approval row in state `expired`, or still `pending` past its `expires_at`, is
 
 - `phone_message_grants`: one row per (owner, phone_id, principal). Columns: `can_read`, `can_send`, `can_attachments`, `send_without_asking` (CHECK = 0), `conversation_ids_json`, `source` (`iphone`|`android`), `phone_updated_at` (the phone's clock), `updated_at` (local; a narrowing sets it), `revoked_at`, `revoked_by`.
 - `phone_message_send_jobs`: `id` (`pmj_…`), `owner`, `phone_id`, `principal`, `approval_id`, `conversation_id`, `is_group`, `body` (NULL at every terminal state), `payload_hash`, `idempotency_key` (NULL only for drafts; unique per owner), `state` (CHECK, §7), `expires_at`, `evidence_json`, `created_at`, `updated_at`.
-- `phone_message_activity`: metadata only (kind, counts, codes, opaque ids). Never text, numbers or names. Kinds: `send.requested`, `send.approved`, `send.denied`, `send.cancelled`, `send.expired`, `send.updated`, `send.resolved`, `access.mirrored`, `access.reduced`.
+- `phone_message_activity`: metadata only (kind, counts, codes, opaque ids). Never text, numbers or names. Kinds: `send.requested`, `send.approved`, `send.denied`, `send.cancelled`, `send.expired`, `send.updated`, `send.resolved`, `send.rate_limited`, `send.ready_nudge`, `access.mirrored`, `access.reduced`, `messages.read` (meta `{tool, count, trust, session}`), `sync.requested`, `tool.refused` (meta `{tool, code}`).
+- Taint (B1): a `messages.read` row taints its session (`session` = the MCP session id; none = the principal's own calls) for 6 hours. A `send` / `reply` from a tainted session puts `provenance {tainted: true, source: "phone_messages", trust, read_at, reads}` on the hold (`trust` is `stranger` unless every read in the window was `contact`); the inbox item carries it as `provenance` and `trust`.
 - `gateway_approvals.expires_at`: a new nullable column. NULL = no expiry. Phone text holds and Mac iMessage holds (`messages_mac.rs`, C3) get created + 30 min. A new state value `'expired'` is written past it. The column has no CHECK, and readers that match `'pending'` / `'approved'` skip it. The inbox also hides a `pending` row past its deadline before the sweep reaches it. The sweep (`expire_due` → `closed_by_expiry`) withdraws the row's kernel request, closes its approval card and records `approval.resolved` with `state: "expired"`, so every surface shows it expired. `messages_mac::send_approved` never sends a hold approved at or after its deadline (answer `{"state":"expired"}`).
 
 Times written by this module are RFC 3339 UTC with milliseconds and `Z` (`2026-12-04T15:00:00.000Z`), so string order is time order. Anyone else writing `gateway_approvals.expires_at` (C3: Mac iMessage holds) MUST use the same format.
@@ -262,7 +264,10 @@ Later (not in V336): V337 `phone_messages_replica` (Wave 4), cloud 178 `phone_me
 - Dispatch claims once: `queued → executing` and `gateway_approvals.consumed = 1` in one transaction.
 - `confirmed_sent` needs evidence (a follow-up import found the outgoing message) or the owner's mark.
 - Expiry: `expiry_waiter` sleeps until the earliest deadline (`next_expiry`), and every new hold wakes it. This is the same pattern as the agency attention waiter on branch `feat/mcp-events-3-7-approval-expiry`. There is no polling sweep. Approve and dispatch also check the deadline themselves.
-- Per-recipient rate limit, quiet hours and dispatch-on-socket-open come in Wave 3 (B2).
+- Dispatch (B2, built): an approve in the inbox runs `finish_approved`, then `after_approved` sends at once while the app holds its control socket. Otherwise, or when the call cannot leave, the hold push path carries one content-free nudge (`thread.needs_user`, "A text you approved is ready to send. Open the Allternit app on your phone.", idempotency key `phone-messages:ready:<job_id>`). When the app's `state` frame turns `deviceAccess.messages` on, `phone_ready` sends every queued job of that phone, oldest first (`dispatch_queued`, stops at the first that cannot leave).
+- Kernel token (B2, built): `dispatch` asks `PhoneRpc::ready` (control socket open, switch on) after the claim. Not ready: the job goes back to `queued`, `consumed = 0`, and the token is kept. Ready: `authority::adapters::gateway::consume` spends it once per job (`evidence.kernel_token_spent`), then the call goes out. A kernel refusal fails the job (`evidence.kernel_refused`) before anything is sent.
+- Per-recipient rate limit (B2, built): 5 texts to one conversation per 60 minutes, `rate_limited` (429).
+- Quiet hours: not built. Every text already waits for the person's own approval on a review screen; whether quiet hours are still wanted is open for Eoj.
 
 ## 8. Flags
 
@@ -289,6 +294,7 @@ Android has no iMessage. The same `phone.messages.*` tools, envelope, error code
 - C2: registry wiring (`connector_routes.rs`, `mcp_server_routes.rs`), events, cloud flag, `tools/list` test (13 with the flag on, 0 off), the MCP edge.
 - C3: built (guard effect `text`, task grants, inbox `review_required` / `expired` through `text_approval_gate`, Mac iMessage holds with a 30-min `expires_at`).
 - C3b: built (every non-inbox approve path refuses a text with 409 `review_required`; Mac iMessage holds approve only from a review surface; `finish_respond` pending guard).
-- B2: dispatch (`claim`) MUST spend the hold's kernel token (`authority::adapters::gateway::consume`) before the phone sends, as `messages_mac::send_approved` does. A call that never left the runtime puts the job back in the queue, and that MUST NOT lose the token: spend it only once the call leaves, or keep it until the phone answers. B2 also refuses `actions.run messages.send` with a pointer to `phone.messages.send` (D7).
+- B1 + B2: built (read tools over the control socket, metadata audit, taint, our own error wording; send workflow with dispatch on approve and on socket open, content-free ready nudge, kernel token spent once when the call can leave, rate limit; D7 refusal in the guard).
+- Events: `phone.messages.*` are in the cloud REGISTRY (C2), but the runtime does not forward them yet (`events_feed::classify` has no kind for them). The activity table holds the same facts.
 - C5: field shapes from the device matrix; mark frozen.
 - UNVERIFIED until Phase 0: every phone result field above, stable message ids, `found_outgoing` evidence, locked and background behaviour.

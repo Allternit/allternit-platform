@@ -102,6 +102,12 @@ pub const SOURCES: [&str; 9] = ["chat", "sms", "imessage_ext", "intent", "voice"
 /// that would hold is refused outright with this reason.
 pub const EXPLORE_SOURCE: &str = "explore";
 pub const EXPLORE_DENIES: &str = "explore_denies";
+/// `phone.actions.run messages.send` is refused with no hold (Native Bridge D7):
+/// there is one send path, `phone.messages.send`, which takes a shared
+/// `conversation_id` (never a free `to`) and one approval per text.
+pub const USE_PHONE_MESSAGES: &str = "use_phone_messages_send";
+pub const USE_PHONE_MESSAGES_HINT: &str =
+    "texts go through phone.messages.send with a conversation_id from phone.messages.list_conversations; phone.actions.run messages.send is not a send path";
 
 impl TaskCtx {
     /// A context for the runtime's paired owner (callers that have no signed-in user).
@@ -505,6 +511,9 @@ impl Decision {
                 json!({ "decision": "hold", "approvalId": approval_id, "inboxId": inbox_id, "effect": effect, "expiresAt": expires_at })
             }
             Decision::Denied { approval_id } => json!({ "decision": "denied", "approvalId": approval_id }),
+            Decision::Refused { effect, reason } if reason == USE_PHONE_MESSAGES => {
+                json!({ "decision": "denied", "reason": reason, "effect": effect, "hint": USE_PHONE_MESSAGES_HINT, "use": "phone.messages.send" })
+            }
             Decision::Refused { effect, reason } => json!({ "decision": "denied", "reason": reason, "effect": effect }),
             Decision::Passed => json!({ "decision": "allow", "pass": true }),
             Decision::BadPass => json!({ "decision": "bad_pass" }),
@@ -664,6 +673,11 @@ pub fn check(db: &DbHandle, data_dir: Option<&FsPath>, req: &CheckIn) -> Result<
     let action = Action { tool: &req.tool, args: &req.args, el: req.el.as_ref(), app: req.app.as_deref().filter(|a| !a.is_empty()) };
     let model = model_flag(req.sensitive.unwrap_or(false), req.effect.as_deref());
     let Some(effect) = classify(&action, model) else { return Ok(Decision::Allow { hold_id: None }) };
+    // D7: one send path. The Allternit app's `messages.send` action could text a
+    // free number; it is refused before any hold, pointing at phone.messages.send.
+    if norm_tool(&req.tool).trim_start_matches("phone.") == "actions.run" && is_messages_action(&req.args) {
+        return Ok(Decision::Refused { effect: "text".to_string(), reason: USE_PHONE_MESSAGES.to_string() });
+    }
     // Explore never waits for a person and never uses a grant or an earlier
     // approval: anything sensitive is refused before a hold could exist.
     if req.ctx.source == EXPLORE_SOURCE {
@@ -988,6 +1002,7 @@ where
                 set_hold_state(holds, &approval_id, "denied");
                 return Gate::Denied("the owner denied this step".into());
             }
+            Ok(Decision::Refused { reason, .. }) if reason == USE_PHONE_MESSAGES => return Gate::Denied(format!("{reason}: {USE_PHONE_MESSAGES_HINT}")),
             Ok(Decision::Refused { effect, reason }) => return Gate::Denied(format!("{reason}: explore never takes a step that needs approval ({effect})")),
             Ok(Decision::Hold { approval_id, effect, .. }) => (approval_id, effect),
             Ok(Decision::Passed | Decision::BadPass) => return Gate::Failed("unexpected pass answer from the guard".into()),
@@ -1607,12 +1622,19 @@ mod tests {
         // Every text path still holds for the owner.
         for (tool, args) in [
             ("phone.sms.send", json!({ "to": "+15551234567", "text": "on my way" })),
-            ("phone.actions.run", json!({ "app": "allternit", "action": "messages.send", "to": "+15551234567", "text": "on my way" })),
             ("phone.shortcuts.run", json!({ "name": "Allternit Messages" })),
         ] {
             let d = check(&st.db, None, &req(tool, args, Some(el(&format!("{tool} send"), "Run it", "")))).unwrap();
             assert!(matches!(&d, Decision::Hold { effect, .. } if effect == "text"), "{tool}: {d:?}");
         }
+        // D7: the app's `messages.send` action is not a send path at all: refused with no
+        // hold (a live grant changes nothing), pointing at phone.messages.send.
+        let holds = || -> i64 { st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM gateway_approvals", [], |r| r.get(0)).unwrap() };
+        let before = holds();
+        let d = check(&st.db, None, &req("phone.actions.run", json!({ "app": "allternit", "action": "messages.send", "to": "+15551234567", "text": "on my way" }), None)).unwrap();
+        assert_eq!(d, Decision::Refused { effect: "text".into(), reason: USE_PHONE_MESSAGES.into() });
+        assert_eq!(d.to_json()["use"], "phone.messages.send");
+        assert_eq!(holds(), before, "no hold is made for a refused messages.send");
         assert!(crate::task_grants::live_grant_for(&st.db, "user-a", "bot-1", "th-1", "text").is_none(), "the grant store never lifts a text either");
     }
 
