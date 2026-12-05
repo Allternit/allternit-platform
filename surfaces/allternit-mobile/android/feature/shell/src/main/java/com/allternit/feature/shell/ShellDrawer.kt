@@ -91,7 +91,8 @@ import com.allternit.core.design.R as DesignR
  * Pinned, Recents (last 10, filter) and "See all in Sessions" / "See all in Code sessions", then More
  * (opens ACI) mounted at the bottom with no divider and a soft fade, and the footer: account (Settings),
  * Search, Phones and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
- * the wordmark pages menu, not as drawer rows. Sections arrive with A3.
+ * the wordmark pages menu, not as drawer rows. Your sections (A3, RailSections.kt) sit between Pinned and
+ * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting).
  */
 @Composable
 internal fun ShellDrawer(
@@ -112,6 +113,8 @@ internal fun ShellDrawer(
     onBots: () -> Unit = {},
     /** More: open ACI (every view lives there). */
     onMore: () -> Unit = {},
+    /** A section's ACI view item: open that view's page (WorkspaceShell maps the view id; Browser opens ACI). */
+    onOpenView: (String) -> Unit = {},
     onPhones: () -> Unit = {},
     onInbox: () -> Unit = {},
     inboxCount: Int = 0,
@@ -147,8 +150,33 @@ internal fun ShellDrawer(
     val pins = remember(pinTick, store.sessions) { RailPinPrefs.pinned(pinContext) }
     val pinned = base.filter { it.id in pins }
     val rest = base.filter { it.id !in pins }
-    val recents = rest.take(RecentsLimit)
+    // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
+    val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
+    var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
+    var recentsCount by remember { mutableStateOf(RailSectionsPrefs.recentsCount(railPrefs)) }
+    var customizing by remember { mutableStateOf(false) }
+    var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
+    var renamingId by remember { mutableStateOf<String?>(null) }
+    var pickerFor by remember { mutableStateOf<String?>(null) }
+    var deleteFor by remember { mutableStateOf<String?>(null) }
+    val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
+    val isCustomizing = customizing && hasSections
+    fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
+    fun newSection() {
+        val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
+        editSections(next)
+        renamingId = next.last().id
+    }
+    val recents = rest.take(recentsCount)
     val shownCount = pinned.size + recents.size
+    // Chats open normally; in customize, tapping one picks it for "Add" on a section.
+    val sessionTap: (AgentSession) -> Unit = { s ->
+        if (isCustomizing) {
+            pendingChat = if (pendingChat?.id == s.id) null else s
+        } else {
+            onOpenSession(s)
+        }
+    }
     // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
     val context = LocalContext.current
     val live = com.allternit.feature.code.rememberComputerSessions(
@@ -209,6 +237,14 @@ internal fun ShellDrawer(
               if (rail != null) rail() else {
                 // A://BOTS: the Bots rail opens over this mode; closing it returns here (O6). Not on the Bots rail itself.
                 if (mode != ShellMode.Bots) item(key = "bots-row") { BotsRow(waiting = botsWaiting, onClick = onBots) }
+                if (isCustomizing) railCustomizeHeader(
+                    pendingChat = pendingChat,
+                    recentsCount = recentsCount,
+                    onRecentsCount = { recentsCount = it; RailSectionsPrefs.setRecentsCount(railPrefs, it) },
+                    onNewSection = ::newSection,
+                    onDone = { customizing = false; pendingChat = null; renamingId = null },
+                    onClearPending = { pendingChat = null },
+                )
                 if (pinned.isNotEmpty()) {
                     item(key = "pinned-label") {
                         Text(
@@ -217,9 +253,32 @@ internal fun ShellDrawer(
                         )
                     }
                     items(pinned, key = { "p-${it.id}" }) { session ->
-                        RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }) { onOpenSession(session) }
+                        RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
                     }
                 }
+                if (hasSections) railSections(
+                    RailSectionsUi(
+                        sections = sections,
+                        sessions = store.sessions.associateBy { it.id },
+                        customizing = isCustomizing,
+                        pendingChat = pendingChat,
+                        renamingId = renamingId,
+                        onToggle = { editSections(RailSectionsPrefs.toggle(sections, it)) },
+                        onStartRename = { renamingId = it },
+                        onRename = { id, name -> editSections(RailSectionsPrefs.rename(sections, id, name)); renamingId = null },
+                        onMoveSection = { from, to -> editSections(RailSectionsPrefs.move(sections, from, to)) },
+                        onMoveItem = { id, from, to -> editSections(RailSectionsPrefs.moveItem(sections, id, from, to)) },
+                        onOpenView = onOpenView,
+                        onOpenSession = onOpenSession,
+                        onAddPending = { id ->
+                            pendingChat?.let { editSections(RailSectionsPrefs.addItem(sections, id, RailSectionItem(RailSectionItem.KIND_SESSION, it.id))) }
+                            pendingChat = null
+                        },
+                        onOpenPicker = { pickerFor = it },
+                        onDeleteSection = { deleteFor = it },
+                        onRemoveItem = { id, item -> editSections(RailSectionsPrefs.removeItem(sections, id, item)) },
+                    ),
+                )
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -271,7 +330,7 @@ internal fun ShellDrawer(
                     }
                     else -> {
                         items(recents, key = { "s-${it.id}" }) { session ->
-                            RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }) { onOpenSession(session) }
+                            RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
                         }
                         // "See all in Sessions" / "See all in Code sessions": that mode's sessions overview.
                         item(key = "recents-see-all") { SeeAllRow(label = mode.seeAllLabel, onClick = onViewAll) }
@@ -306,7 +365,7 @@ internal fun ShellDrawer(
             )
             }
             // Mounted bottom: More (opens ACI) on Home and Code, Group chats on the Bots rail, then the footer. No divider.
-            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore)
+            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { customizing = true })
             // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
             if (rail != null) botsBottom?.invoke()
             DrawerFooter(
@@ -317,13 +376,33 @@ internal fun ShellDrawer(
                 onPhones = onPhones,
                 onNew = onNew,
                 newOptions = newOptions,
+                onNewSection = if (hasSections) ({ customizing = false; newSection() }) else null,
             )
+            // The + picker and the delete confirm for a section.
+            pickerFor?.let { id ->
+                sections.firstOrNull { it.id == id }?.let { section ->
+                    RailAddPicker(
+                        section = section,
+                        sessions = store.sessions.filter { it.belongs(mode) || it.id in section.items.map { i -> i.id } },
+                        onToggle = { item ->
+                            editSections(if (item in section.items) RailSectionsPrefs.removeItem(sections, id, item) else RailSectionsPrefs.addItem(sections, id, item))
+                        },
+                        onDismiss = { pickerFor = null },
+                    )
+                }
+            }
+            deleteFor?.let { id ->
+                sections.firstOrNull { it.id == id }?.let { section ->
+                    RailDeleteSectionDialog(
+                        section,
+                        onConfirm = { editSections(RailSectionsPrefs.remove(sections, id)); deleteFor = null },
+                        onDismiss = { deleteFor = null },
+                    )
+                }
+            }
         }
     }
 }
-
-/** Recents shows the last 10 (Shell IA 12-04; the 3/5/10 setting arrives with the customize step). */
-private const val RecentsLimit = 10
 
 private val ShellMode.seeAllLabel: String
     get() = when (this) {
@@ -379,23 +458,36 @@ private fun SeeAllRow(label: String, onClick: () -> Unit) {
 
 /** More: the one bottom row; opens ACI, which holds every view (test id `drawerMore`). */
 @Composable
-private fun MoreRow(onClick: () -> Unit) {
+private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
     val c = AllternitTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(c.bgPrimary)
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("drawerMore")
-            .clickable(role = Role.Button, onClickLabel = "Opens ACI", onClick = onClick)
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 12.dp),
+            .padding(start = 8.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-        Text("More", color = c.textPrimary, fontSize = 16.sp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .testTag("drawerMore")
+                .clickable(role = Role.Button, onClickLabel = "Opens ACI", onClick = onClick)
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            Text("More", color = c.textPrimary, fontSize = 16.sp)
+        }
+        // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).testTag("drawerMoreCustomize")
+                .clickable(role = Role.Button, onClickLabel = "Customize the rail", onClick = onCustomize)
+                .semantics { contentDescription = "Customize the rail" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -627,7 +719,7 @@ private fun EmptyStateDrawer(title: String, message: String, newLabel: String, o
 }
 
 @Composable
-internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onPinChanged: () -> Unit = {}, onClick: () -> Unit) {
+internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onPinChanged: () -> Unit = {}, picked: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
@@ -680,6 +772,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
     }
     com.allternit.core.design.QuietSessionRow(
         title = session.title,
+        emphasized = picked,
         onLongClick = hold::show,
         time = relativeTime(session.timestampMillis),
         testTag = "recentRow${session.id}",
@@ -719,6 +812,8 @@ private fun DrawerFooter(
     onPhones: () -> Unit,
     onNew: () -> Unit,
     newOptions: List<NewOption>,
+    /** "New section" in the New menu (Home and Code); null hides it. */
+    onNewSection: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
@@ -823,7 +918,7 @@ private fun DrawerFooter(
                     indication = null,
                     role = Role.Button,
                     onLongClickLabel = "More ways to start",
-                    onLongClick = if (newOptions.isEmpty()) null else ({
+                    onLongClick = if (newOptions.isEmpty() && onNewSection == null) null else ({
                         Haptics.perform(view, Haptics.Kind.Tap)
                         newMenu = true
                     }),
@@ -851,6 +946,10 @@ private fun DrawerFooter(
                     newMenu = false
                     option.action()
                 }
+            }
+            if (onNewSection != null) MenuRow(com.allternit.core.design.R.drawable.ph_folder_plus, "New section", testTag = "drawerNewSection") {
+                newMenu = false
+                onNewSection()
             }
         }
         }
