@@ -16,6 +16,11 @@
 //!   server (`mcp.allternit.com/mcp/connectors`): the same tool union a chat turn
 //!   gets from `mcp_user_proxy`. An outside app can't answer Allternit's approval
 //!   prompt, so a tool that needs confirmation is refused, never auto-confirmed.
+//! * `POST /webhooks/mcp-edge/phone` — Messages on the owner's phone
+//!   (`mcp.allternit.com/mcp/phone`, Native Bridge D8). The app is
+//!   `mcp:<x-allternit-mcp-client>`; the token's verified `messages:*` scopes
+//!   ride in `params._meta["allternit.com/scopes"]` (inside the signed body).
+//!   See `phone_messages::serve_edge_rpc`: no grant from the phone = no tools.
 //!
 //! A vendor bot this runtime doesn't hold answers 404 `{"error":"not_found"}`;
 //! the cloud then tries the owner's next runtime.
@@ -36,6 +41,7 @@ use crate::AppState;
 pub const BOTS_PATH_PREFIX: &str = "/webhooks/mcp-edge/bots";
 pub const SERVER_PATH: &str = "/webhooks/mcp-edge/server";
 pub const CONNECTORS_PATH: &str = "/webhooks/mcp-edge/connectors";
+pub const PHONE_PATH: &str = "/webhooks/mcp-edge/phone";
 /// Header cloud-api sets to the OAuth client behind the call.
 pub const CLIENT_HEADER: &str = "x-allternit-mcp-client";
 
@@ -48,6 +54,7 @@ pub fn mcp_edge_router_with(secret: Arc<dyn RelaySecret>) -> Router<Arc<AppState
         .route("/webhooks/mcp-edge/bots/:vendor_bot_id", post(bot_rpc))
         .route(SERVER_PATH, post(agents_rpc))
         .route(CONNECTORS_PATH, post(connectors_rpc))
+        .route(PHONE_PATH, post(phone_rpc))
         .layer(secret_layer(secret))
 }
 
@@ -72,6 +79,28 @@ async fn connectors_rpc(State(state): State<Arc<AppState>>, auth: RelayedAuth) -
     };
     let allow_private = crate::mcp_apps::allow_private_hosts();
     match crate::mcp_user_proxy::dispatch_rpc(&state, &auth.owner, crate::mcp_user_proxy::RpcCaller::Edge, &req, allow_private).await {
+        Some(payload) => crate::mcp_server_routes::rpc_response(req["method"].as_str().unwrap_or_default(), &req["params"], payload),
+        None => axum::http::StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+/// The outside app behind a relayed call, as `mcp:<client_id>`; `None` when
+/// the header is missing or not a valid id.
+pub fn phone_principal(headers: &HeaderMap) -> Option<crate::phone_messages::Principal> {
+    let client = headers.get(CLIENT_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|c| !c.is_empty())?;
+    crate::phone_messages::Principal::parse(&format!("mcp:{client}"))
+}
+
+async fn phone_rpc(State(state): State<Arc<AppState>>, headers: HeaderMap, auth: RelayedAuth) -> Response {
+    use axum::response::IntoResponse;
+    let Some(principal) = phone_principal(&headers) else {
+        return (axum::http::StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({ "error": "client_required" }))).into_response();
+    };
+    let req = match auth.json::<serde_json::Value>() {
+        Ok(req) => req,
+        Err(resp) => return resp,
+    };
+    match crate::phone_messages::serve_edge_rpc(&state, &auth.owner, &principal, &req).await {
         Some(payload) => crate::mcp_server_routes::rpc_response(req["method"].as_str().unwrap_or_default(), &req["params"], payload),
         None => axum::http::StatusCode::ACCEPTED.into_response(),
     }
@@ -146,6 +175,26 @@ mod tests {
         assert_eq!((status, body["error"]["code"].as_i64()), (StatusCode::OK, Some(-32601)));
         let (status, _) = call(&app, "/webhooks/mcp-edge/server", &modern("nope/nope", "2026-07-28"), owner, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "agents server too");
+    }
+
+    /// `/mcp/phone`: signed like every edge path, the app must be named, and
+    /// with nothing allowed (here: the flag off) it lists no tools.
+    #[tokio::test]
+    async fn the_phone_edge_is_signed_names_its_client_and_lists_nothing_unallowed() {
+        let app = app("edge-phone").await;
+        let scoped = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": { "allternit.com/scopes": ["messages:read"] } } });
+        assert_eq!(call(&app, PHONE_PATH, &scoped, None, Some("claude-desktop")).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, PHONE_PATH, &scoped, Some((TOKEN, "user-b")), Some("claude-desktop")).await.0, StatusCode::UNAUTHORIZED);
+        let (status, body) = call(&app, PHONE_PATH, &scoped, Some((TOKEN, "user-a")), None).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("client_required")));
+        let (status, body) = call(&app, PHONE_PATH, &scoped, Some((TOKEN, "user-a")), Some("bad client id!")).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("client_required")));
+        let (status, body) = call(&app, PHONE_PATH, &scoped, Some((TOKEN, "user-a")), Some("claude-desktop")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["result"]["tools"], json!([]), "{body}");
+        let init = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } });
+        let (status, body) = call(&app, PHONE_PATH, &init, Some((TOKEN, "user-a")), Some("claude-desktop")).await;
+        assert_eq!((status, body["result"]["serverInfo"]["name"].as_str()), (StatusCode::OK, Some("allternit-phone-messages")), "{body}");
     }
 
     #[tokio::test]

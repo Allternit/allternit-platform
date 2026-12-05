@@ -23,6 +23,7 @@
 //! | `kernel_approval` | `approval_requests` open + unexpired, assigned to the caller (AllternitOS kernel) | snooze only; decide via `POST /kernel/approvals/resolve` |
 //! | `memory_import` | active `memory_facts` not yet in the Memory Drive (no import yet) | open Settings → Memory |
 //! | `ready_action` | `inbox_items` `ready_action` rows a ready scan drafted (Ready for you) | approve / deny (contentHash) |
+//! | `messages_access` | `phone_message_activity` `access.requested`, open 30 min (an outside MCP app asks for Messages) | open on the iPhone / dismiss |
 //!
 //! `inbox_state` (V232) only remembers dismissals and snoozes. Routes live in
 //! `inbox_routes::inbox_router` (`GET /inbox` carries `needsYou`).
@@ -64,6 +65,13 @@
 //! (`approveInline: false`): approve needs a full review surface, `app` or no surface, else 409
 //! `review_required`, then `respond_reviewed_text`. Every other approve path for a text
 //! (`gateway_runner::respond_approval`, the kernel resolve route) answers 409 `review_required`.
+//!
+//! "Grant messages access" (`messages_access`, id `messages_access:<activity id>`, Native Bridge B3):
+//! an outside app on `mcp.allternit.com/mcp/phone` with no grant yet. It carries `expiresAt`,
+//! `approveInline: false`, `approveFrom: ["ios_sheet"]` and `detail.messagesAccess {principal, client,
+//! phoneId, scopes, expiresAt}`. Access is widened only on the iPhone (D4): approve here answers 409
+//! `widen_on_phone`; deny and dismiss close the item. It drops out after 30 minutes or once the phone
+//! answered (a grant row for that app).
 //!
 //! Ready v2 (`GET /inbox?scope=ready&v=2`, [`ready_response_v2`]) carries every open item of
 //! [`READY_V2_KINDS`], each with `ready: true`, `readySeq` and `readyAnswer`
@@ -250,6 +258,29 @@ fn text_send_item(id: &str, bot: &str, bot_name: &str, detail: &Value, at: &str)
         "conversationId": detail["conversationId"], "conversationTitle": detail["conversationTitle"],
         "isGroup": is_group, "groupLabel": group_label,
         "channel": detail["channel"], "text": detail["text"], "payloadHash": payload, "expiresAt": detail["expiresAt"],
+    } });
+    it
+}
+
+/// "Grant messages access": an outside app asks for Messages on the phone. Only the iPhone
+/// widens access (D4), so it is never approved here; the card opens the app on the phone.
+pub const MESSAGES_ACCESS_KIND: &str = "messages_access";
+
+fn messages_access_item(r: &Value) -> Value {
+    let client = r["client"].as_str().unwrap_or("an app");
+    let mut it = item(
+        format!("{MESSAGES_ACCESS_KIND}:{}", r["id"].as_str().unwrap_or("")), MESSAGES_ACCESS_KIND, "phone", "", "", None, None,
+        format!("Grant messages access: an app outside Allternit ({client}) asks to use your Messages. Open the Allternit app on your iPhone to pick chats and allow it."),
+        r["at"].as_str().unwrap_or(""), ("open", "Open on iPhone"), false,
+    );
+    it["title"] = json!("Grant messages access");
+    it["subkind"] = json!(MESSAGES_ACCESS_KIND);
+    it["expiresAt"] = r["expires_at"].clone();
+    it["approveInline"] = json!(false);
+    it["approveFrom"] = json!(["ios_sheet"]);
+    it["actions"] = json!(["dismiss"]);
+    it["detail"] = json!({ "messagesAccess": {
+        "principal": r["principal"], "client": client, "phoneId": r["phone_id"], "scopes": r["scopes"], "expiresAt": r["expires_at"],
     } });
     it
 }
@@ -733,6 +764,11 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         out.push(it);
     }
 
+    // Outside MCP apps asking for Messages on the phone: the owner allows them on the iPhone only.
+    for r in crate::phone_messages::open_access_requests(conn, user_id, now).unwrap_or_default() {
+        out.push(messages_access_item(&r));
+    }
+
     // The coding session behind each bot thread: Reply posts to /agent-sessions/:id/messages.
     let mut st = conn.prepare("SELECT session_id FROM bot_thread_sessions WHERE thread_id = ?1 ORDER BY generation DESC LIMIT 1")?;
     for it in out.iter_mut().filter(|i| i.get("sessionId").is_none()) {
@@ -885,6 +921,17 @@ async fn approve(
         if it["contentHash"].as_str() != Some(h) {
             return (StatusCode::CONFLICT, Json(json!({ "error": "changed", "code": "CHANGED", "id": id, "contentHash": it["contentHash"] }))).into_response();
         }
+    }
+    // "Grant messages access": widened only on the iPhone (D4). Deny closes it from anywhere.
+    if it["kind"] == MESSAGES_ACCESS_KIND {
+        if approve {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "widen_on_phone", "code": "WIDEN_ON_PHONE", "message": "Allow this app on your iPhone, in the Allternit app. That is where you pick the chats it may use.", "id": id }))).into_response();
+        }
+        if let Err(e) = remember(&state, &user.user_id, &it, "dismissed", None) {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", &e.to_string());
+        }
+        changed_from(&state, &it, "dismiss", b.surface.as_deref());
+        return Json(json!({ "id": id, "result": { "state": "denied" } })).into_response();
     }
     // A held text: the gate first (surface, payload hash, deadline), then the shared decide.
     if it["subkind"] == "text_send" {
@@ -1671,6 +1718,32 @@ mod tests {
         let mut sorted = ats.clone();
         sorted.sort_by(|a, b| b.cmp(a));
         assert_eq!(ats, sorted);
+    }
+
+    /// An outside app asking for Messages (Native Bridge B3) is a "grant messages access" item:
+    /// never approved here (only the iPhone widens access), deny closes it, it lasts 30 minutes.
+    #[tokio::test]
+    async fn a_messages_access_request_opens_on_the_phone_only_and_expires() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        let scopes = [crate::phone_messages::Scope::Read];
+        assert!(crate::phone_messages::record_access_request(&c, "user-a", Some("ph1"), "mcp:claude-desktop", &scopes, Utc::now() - Duration::minutes(5)).unwrap());
+        assert!(crate::phone_messages::record_access_request(&c, "user-a", None, "mcp:old-app", &scopes, Utc::now() - Duration::minutes(31)).unwrap());
+        let items = collect(&c, "user-a", 30).unwrap();
+        assert_eq!(kinds(&items), ["messages_access"], "the 31-minute-old request expired");
+        let it = &items[0];
+        assert_eq!(it["detail"]["messagesAccess"]["client"], "claude-desktop");
+        assert_eq!(it["detail"]["messagesAccess"]["scopes"], json!(["messages:read"]));
+        assert_eq!((it["approveInline"].as_bool(), it["actions"].clone()), (Some(false), json!(["dismiss"])));
+        assert!(collect(&c, "user-b", 30).unwrap().is_empty());
+        let id = it["id"].as_str().unwrap().to_string();
+        let app = needs_router().with_state(st.clone());
+        let (s, v) = call(&app, "user-a", &format!("/inbox/{id}/approve"), json!({ "surface": "web_inbox" })).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("widen_on_phone")));
+        assert_eq!(collect(&c, "user-a", 30).unwrap().len(), 1, "approve changed nothing");
+        let (s, v) = call(&app, "user-a", &format!("/inbox/{id}/approve"), json!({ "decision": "deny", "surface": "notification" })).await;
+        assert_eq!((s, v["result"]["state"].as_str()), (StatusCode::OK, Some("denied")));
+        assert!(collect(&c, "user-a", 30).unwrap().is_empty());
     }
 
     #[tokio::test]
