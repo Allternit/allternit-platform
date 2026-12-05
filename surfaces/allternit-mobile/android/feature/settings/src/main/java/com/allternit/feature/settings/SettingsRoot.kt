@@ -92,6 +92,8 @@ class SettingsHost(
     val startChat: ((String) -> Unit)? = null,
     /** Catalog > MCP Apps > "Build and review apps": opens the full-screen app manager (Build, Review, Apps shelf). Null hides the row. */
     val openAppManager: (() -> Unit)? = null,
+    /** Settings > MCP servers > Events (MCP Events 4.12): the Events list lives in :feature:shell with the watch sheet. Null hides the row. */
+    val eventsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
 )
 
 /** One page in Settings (iOS SettingsPageID + `phone: {section, order}`). */
@@ -281,6 +283,8 @@ fun SettingsRoot(host: SettingsHost) {
             "models" -> ModelsPage(host, back, push)
             "subagents" -> SubagentsPage(host, back)
             "mcp" -> McpPage(host, back)
+            // Automation > Events rows land here: the Events list straight away, back leaves Settings.
+            "mcp-events" -> McpPage(host, back, startOnEvents = true)
             "webhooks" -> WebhooksPage(host, back)
             "about" -> AboutPage(host, back)
             "customize" -> CustomizeRoot(host, back)

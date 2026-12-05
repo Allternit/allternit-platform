@@ -1068,6 +1068,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     openSignIn = { page = ShellPage.Settings },
                                     introStore = introStore,
                                     openSession = { id -> openSessionId(id) },
+                                    // Events rows (MCP Events 4.12): a watch opens its chat; a rule opens the Events list; a webhook opens Webhooks.
+                                    openChat = ::openSessionId,
+                                    openEvents = { settingsStart = "mcp-events"; page = ShellPage.Settings },
+                                    openWebhooks = { settingsStart = "webhooks"; page = ShellPage.Settings },
                                 ),
                             )
                             // Wave F4a: Cowork (iOS CoworkWorkspaceView; the tasks sheet from the composer's plus), Models, Phones.
@@ -1183,6 +1187,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Files & devices → Open Cowork workspace (iOS sets the mode to Cowork; Android opens the Cowork section).
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
                                 startChat = startChatWithPrompt,
+                                eventsPage = { onBack -> McpEventsPage(onBack, onConnect = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) }) },
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(

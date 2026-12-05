@@ -162,12 +162,15 @@ private fun SubagentEditor(existing: JsonObject?, onBack: () -> Unit, onSaved: (
 
 /** iOS McpServersSettingsView: `GET v1/mcp` on the person's computer, Connect and Disconnect per server. */
 @Composable
-internal fun McpPage(host: SettingsHost, back: () -> Unit) {
+internal fun McpPage(host: SettingsHost, back: () -> Unit, startOnEvents: Boolean = false) {
     val scope = rememberCoroutineScope()
     val (load, reload) = rememberLoad("mcp") { relay(host, "GET", "/api/v1/mcp") }
     var busyName by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var events by remember { mutableStateOf(startOnEvents) }
+    val eventsPage = host.eventsPage
+    if (events && eventsPage != null) { eventsPage { if (startOnEvents) back() else events = false }; return }
     if (adding) {
         AddMcpServer(host, onCancel = { adding = false }, onSaved = { adding = false; reload() })
         return
@@ -179,6 +182,7 @@ internal fun McpPage(host: SettingsHost, back: () -> Unit) {
         trailing = { PageSearchCapsule(search, "Search MCP servers", "mcpSearch") },
         topSearch = pageTopSearch(search, "Search MCP servers", "mcpSearchField"),
     ) {
+        if (eventsPage != null) McpEventsRow(onOpen = { events = true })
         SNote("Servers that give your bots extra tools. They run on your computer.")
         LoadView(load, reload, "load MCP servers") { body ->
             val all = body.listUnder("servers", "mcp", "items")
