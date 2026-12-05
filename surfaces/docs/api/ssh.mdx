@@ -28,6 +28,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 | PUT | `/ssh-connections/:id` | Update an SSH connection. |
 | DELETE | `/ssh-connections/:id` | Delete an SSH connection. |
 | POST | `/ssh-connections/:id/connect` | Dial the host from this runtime, do the SSH handshake and sign in. |
+| POST | `/ssh-connections/:id/trust-host-key` | Trust the new host key the runtime just saw, then connect again. |
 | POST | `/ssh-connections/:id/disconnect` | Mark a connection as disconnected. |
 | POST | `/ssh-connections/:id/execute` | Execute a command over SSH. |
 | POST | `/ssh-connections/test` | Test reachability of all connections. |
@@ -143,6 +144,29 @@ The body is optional; an empty body or `{}` connects as above. A body that is no
 
 To show the public key so a person can add it by hand ("Copy public key"), read `public_key` from [`GET /api/v1/ssh-keys/:id`](/api/ssh-keys#get-key-copy-public-key).
 
+### Trust a new host key
+
+When a connect answers `host_key_changed` and you changed the server's key on purpose, trust the new key:
+
+```bash
+POST /api/v1/ssh-connections/ssh_2f8a9c4e5d3b/trust-host-key
+Content-Type: application/json
+
+{ "fingerprint": "SHA256:NEWk3y…" }
+```
+
+- `fingerprint` must be exactly the `fingerprint` of the last `host_key_changed` answer for this connection. The runtime remembers that key in memory for 15 minutes. It never pins a key it has not seen itself.
+- On a match the runtime replaces the pinned key, connects again and answers exactly like [Connect](#connect).
+- Otherwise it pins nothing and answers `409` with `error`, `message`, `seen_fingerprint` (the key the runtime saw, or `null`), `given_fingerprint` (what you sent) and `trusted_fingerprint` (the pinned key):
+
+| `error` | When |
+|---------|------|
+| `fingerprint_mismatch` | The fingerprint is not the key the runtime saw. |
+| `host_key_not_seen` | No recent `host_key_changed` attempt (none yet, over 15 minutes ago, the runtime restarted, or the key was already trusted). Connect again first. |
+| `host_changed_since` | The pinned key or the address changed after that attempt. Connect again first. |
+
+Only trust a new key if you changed the server's key yourself, for example after rebuilding it. Check the fingerprint on the server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+
 ## List connections
 
 ```bash
@@ -234,6 +258,7 @@ Response:
 | 404 | `not_found` | Connection does not exist. |
 | 400 | `invalid_host` / `invalid_port` / `key_not_found` / `invalid_body` | Bad create or update request, or a connect body that is not JSON. |
 | 409 | `host_key_changed` | `execute` only: the host key is not the pinned one. |
+| 409 | `fingerprint_mismatch` / `host_key_not_seen` / `host_changed_since` | `trust-host-key` only: nothing was trusted (see [Trust a new host key](#trust-a-new-host-key)). |
 | 422 | `missing_password` / `missing_private_key` / `invalid_private_key` / `key_not_found` | Credential or auth configuration problem. |
 | 401 | `ssh_auth_failed` | `execute` only: the server refused the key or password. |
 | 503 | `connection_failed` / `encryption_unavailable` | `execute` could not reach the host, or the runtime has no encryption key to store a secret. |
