@@ -310,6 +310,19 @@ The same computers are also reachable inside the app, behind the same `files_dri
 
 ## Phone drawer and modes
 
+<Note>
+Shell IA 12-04 (prepared for the build train, not live) changes the phone drawer. The paragraph below it keeps the older detail. The new rail is the one in [Sidebar navigation](/guides/sidebar-navigation), on ai.allternit.com, the PWA, iOS and Android:
+
+- Modes are **Home**, **Code** and **ACI**. **Bots** is a drawer row that opens the Bots rail; closing it returns you to the mode you came from.
+- The wordmark goes to that mode's home.
+- **New** is the footer pill. Tap it to open the menu upward. It has **New chat**, **New Code session**, **New automation task**, **New project**, **New section**, and on iOS and Android **Quick task** and **Continue CLI session**.
+- Then **Pinned**, **Add to rail** views, your own sections, Recents (3, 5 or 10, **See all**) and **More**, which opens ACI. Bot chats show under **Bots**.
+- The footer is your account, **Search**, **Phones**, **Inbox** and **New**.
+- **ACI home** has widgets, live view previews and the **✎** edit sheet. **Computers** adds **Quick connect** and the **Add a computer** sheet. See [Add a server over SSH](/guides/computers-and-apps#add-a-server-over-ssh).
+
+Differences: the web phone layout and PWA use the web build; iOS and Android are native and ship in store builds. iOS and Android lack the chat-onto-section drag. Android reorders with a grip or the up and down buttons.
+</Note>
+
 On ai.allternit.com on a phone and in the m.allternit.com app, the menu (tap **☰** or swipe from the left edge) is the desktop rail for the mode you are in, laid out as a phone drawer. It covers 92% of the screen (at most 440 px on a tablet). Tap the strip of chat on the right, or swipe the menu left, to close it.
 
 - **Top line.** The current mode icon, wordmark, **Inbox** and **Search**. Tap the mode icon to open the Shelves hub. Choose Home, Bots, Code or ACI, then a section or item. Search opens chats, code threads, agent runs, projects and bots.

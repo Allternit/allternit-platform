@@ -204,6 +204,8 @@ A saved server shows in the Computers console as **Your server**, in the **Your 
 
 **Found on your network** lists computers with Remote Login (SSH) turned on, and **Import** reads the hosts in `~/.ssh/config`. Both read the computer running Allternit Desktop, only while the sheet is open. When that computer can't do it (an older app, or a request that does not come from it), the tile is turned off and says why. **Pair** opens the pairing steps. On Android, **Cloud** says where to get a cloud computer, since the app has no way to start one yet.
 
+In the terminal, `gizzi computers add user@host[:port]` does the same steps and prints the same four outcomes (Prepared in PR #3726). See [Sidebar navigation](/guides/sidebar-navigation#add-a-computer) for where the buttons are.
+
 For developers: the routes are `POST /api/v1/ssh-connections`, `POST /api/v1/ssh-connections/:id/connect` (optional `one_time_password`), `GET /api/v1/ssh-keys`, `POST /api/v1/ssh-keys/generate`, `GET /api/v1/ssh-keys/:id`, `GET /api/v1/computers/discover`, `GET /api/v1/ssh-connections/config-hosts` and `GET /api/v1/computers?kind=byo_vps` on allternit-api. The phone sends them to your picked computer through the runtime relay. See [SSH connections](/api/ssh) and [SSH keys](/api/ssh-keys).
 
 ## Online, asleep or offline
