@@ -247,7 +247,8 @@ export function createLanesMcp(deps: GatewayDeps) {
       const input: Json = { contextId };
       if (typeof args.cursor === "string") input.cursor = args.cursor;
       if (typeof args.limit === "number") input.limit = args.limit;
-      type Events = { events: Array<{ cursor: string; event: Json }>; nextCursor: string };
+      // agent.events answers the flat wire shape (see wireEvent): each event carries its own cursor.
+      type Events = { events: Array<Json & { cursor: string; type: string }>; cursor: string };
       let v: Events;
       try {
         v = (await aaiCall("agent.events", lane, input)) as Events;
@@ -258,13 +259,13 @@ export function createLanesMcp(deps: GatewayDeps) {
       }
       markLaneActivity(lane.laneId);
       const items = v.events.map((e, i) => {
-        const payload = (e.event.payload ?? {}) as Json;
+        const payload = (e.payload ?? {}) as Json;
         return {
-          seq: i + 1, cursor: e.cursor, kind: e.event.type, source: "lane", guarantee: e.event.guarantee ?? "best_effort", untrusted: true,
+          seq: i + 1, cursor: e.cursor, kind: e.type, source: "lane", guarantee: e.guarantee ?? "best_effort", untrusted: true,
           text: typeof payload.text === "string" ? payload.text : typeof payload.delta === "string" ? payload.delta : undefined, payload,
         };
       });
-      return { data: { cursor: v.nextCursor, items }, untrusted: true };
+      return { data: { cursor: v.cursor, items }, untrusted: true };
     },
 
     async window_frame(args) {

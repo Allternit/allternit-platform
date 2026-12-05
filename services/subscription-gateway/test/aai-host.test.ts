@@ -76,6 +76,8 @@ describe("POST /aai/call", () => {
     const open = await call("agent.context.open", { agentId: "mem-agent" });
     const contextId = open.body.value.contextId;
     await call("agent.context.message", { contextId, correlationId: "c1", text: "hi" });
+    // MemoryProvider pushes two delayed delta events (10 and 20 ms); let them land so the cursor is the tail.
+    await new Promise((r) => setTimeout(r, 60));
     const first = await call("agent.events", { contextId });
     expect(first.body.ok).toBe(true);
     expect(typeof first.body.value.cursor).toBe("string");

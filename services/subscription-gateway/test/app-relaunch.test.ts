@@ -25,7 +25,7 @@ describe.each([
     const { deps, calls } = fake({ running: true, attached: false });
     const r = await run(undefined, deps);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.message).toContain("consent_required");
+    if (!r.ok) expect(r.error.humanMessage).toContain("consent_required");
     expect(calls).toEqual([]);
   });
   it("running without the port: quits, then relaunches", async () => {

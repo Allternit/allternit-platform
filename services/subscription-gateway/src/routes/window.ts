@@ -189,7 +189,7 @@ export function windowOps(deps: GatewayDeps) {
       if (!events || typeof body.rev !== "number") return { status: 400, body: { error: "bad_request" } };
       const existing = live.get(id);
       // Rule 2: only while the person is looking (a frame read under 5 s ago).
-      if (body.interacting !== true || !existing?.session || !existing.session.watched) return { status: 409, body: { error: "not_interacting" } };
+      if (body.interacting !== true || !existing?.session || existing.source !== source || !existing.session.watched) return { status: 409, body: { error: "not_interacting" } };
       try {
         const { s, cdp, rate } = await sessionFor(id, source);
         s.touch();
