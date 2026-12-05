@@ -424,7 +424,7 @@ async fn get_settings(State(state): State<Arc<AppState>>, Extension(user): Exten
     run(state, user, |ctx| {
         open(ctx, None, false)?;
         let conn = ctx.0.db.connect()?;
-        Ok(json!({ "dreaming_enabled": dream::dreaming_enabled(&conn, &ctx.1.user_id)?, "timezone": dream::timezone(&conn, &ctx.1.user_id)? }))
+        Ok(json!({ "dreaming_enabled": dream::dreaming_enabled(&conn, &ctx.1.user_id)?, "timezone": dream::timezone(&conn, &ctx.1.user_id)?, "auto_manage": dream::auto_manage(&conn, &ctx.1.user_id)? }))
     })
     .await
 }
@@ -433,6 +433,7 @@ async fn get_settings(State(state): State<Arc<AppState>>, Extension(user): Exten
 struct SettingsBody {
     dreaming_enabled: Option<bool>,
     timezone: Option<String>,
+    auto_manage: Option<bool>,
 }
 
 async fn put_settings(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<SettingsBody>) -> Response {
@@ -441,11 +442,14 @@ async fn put_settings(State(state): State<Arc<AppState>>, Extension(user): Exten
         if let Some(on) = b.dreaming_enabled {
             dream::set_dreaming(&ctx.0.db, &ctx.1.user_id, on)?;
         }
+        if let Some(on) = b.auto_manage {
+            dream::set_auto_manage(&ctx.0.db, &ctx.1.user_id, on)?;
+        }
         if let Some(tz) = b.timezone.as_deref().filter(|t| !t.is_empty()) {
             dream::set_timezone(&ctx.0.db, &ctx.1.user_id, tz)?;
         }
         let conn = ctx.0.db.connect()?;
-        Ok(json!({ "dreaming_enabled": dream::dreaming_enabled(&conn, &ctx.1.user_id)?, "timezone": dream::timezone(&conn, &ctx.1.user_id)? }))
+        Ok(json!({ "dreaming_enabled": dream::dreaming_enabled(&conn, &ctx.1.user_id)?, "timezone": dream::timezone(&conn, &ctx.1.user_id)?, "auto_manage": dream::auto_manage(&conn, &ctx.1.user_id)? }))
     })
     .await
 }

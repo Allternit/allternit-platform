@@ -21,6 +21,11 @@ use crate::AppState;
 
 pub fn memory_router() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/memory/summary", get(crate::memory_summary::summary_get))
+        .route("/memory/summary/regenerate", post(crate::memory_summary::summary_regenerate))
+        .route("/memory/summary/ask", post(crate::memory_summary::summary_ask))
+        .route("/memory/summary/undo", post(crate::memory_summary::summary_undo))
+        .route("/memory/saved", get(crate::memory_summary::saved_handler))
         .route("/memory/feedback-notes", get(proxy_feedback_notes_list))
         .route("/memory/feedback-notes/:id", delete(proxy_feedback_notes_delete))
         .route("/memory", get(list_memory))
