@@ -284,6 +284,7 @@ struct HistorySidebarView: View {
     @ObservedObject private var inbox = InboxStore.shared
     @ObservedObject private var botStore = BotModeStore.shared
     @ObservedObject private var botStatus = BotStatusStore.shared
+    @State private var botsGlyphPlay = 0
 
     private let spring = Animation.spring(response: 0.35, dampingFraction: 0.86, blendDuration: 0)
 
@@ -694,39 +695,43 @@ struct HistorySidebarView: View {
         }
     }
 
-    /// The A://BOTS row: the pixel A:// mark and BOTS, with the count of bots
-    /// waiting on you. Opens the Bots rail over the picked mode (the call has
-    /// no argument, so closing Bots returns to where you were, decision O6).
+    /// The Bots row: the animated Bots mode glyph and "Bots" in the drawer
+    /// row type (QuietSessionRow .nav), with the count of bots waiting on you.
+    /// Opens the Bots rail over the picked mode (the call has no argument, so
+    /// closing Bots returns to where you were, decision O6).
     private var botsRow: some View {
         let waiting = botStore.waitingCount
         return Button {
             Haptics.light()
+            botsGlyphPlay += 1
             withAnimation(spring) { modeStore.openBotsRail() }
         } label: {
-            HStack(spacing: 10) {
-                AProtocolMark(height: 11)
-                    .foregroundStyle(Color("TextPrimary"))
-                Text("BOTS")
-                    .font(.system(size: 15, weight: .semibold))
-                    .tracking(1)
-                    .foregroundColor(Color("TextPrimary"))
-                Spacer(minLength: 0)
-                if waiting > 0 {
-                    Text(waiting > 99 ? "99+" : "\(waiting)")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("OnAccent"))
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(Capsule().fill(PolishTokens.coral))
+            QuietSessionRow(
+                title: "Bots",
+                metrics: .nav,
+                leading: {
+                    ModeGlyphView(kind: .bots, size: 19, play: botsGlyphPlay)
+                        .foregroundStyle(Color("TextPrimary"))
+                        .frame(width: 24)
+                },
+                status: {
+                    if waiting > 0 {
+                        Text(waiting > 99 ? "99+" : "\(waiting)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color("OnAccent"))
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Capsule().fill(PolishTokens.coral))
+                    }
                 }
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
+            )
         }
         .buttonStyle(DrawerRowPressStyle())
         .drawerRow()
-        .accessibilityLabel(waiting > 0 ? "Bots, \(waiting) waiting on you" : "Bots")
+        .onAppear { botsGlyphPlay += 1 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(waiting > 0 ? "Bots, \(waiting) unread" : "Bots")
         .accessibilityIdentifier("drawerBotsRow")
     }
 
