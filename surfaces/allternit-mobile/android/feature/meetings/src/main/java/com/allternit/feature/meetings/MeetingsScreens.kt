@@ -108,7 +108,9 @@ fun MeetingsScreen(host: MeetingsHost, focusMeetingId: String? = null) {
     val scope = rememberCoroutineScope()
     val store = MeetingsStore
     val noticeContext = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(Unit) { MeetingsStore.installNotifier(noticeContext) }
+    // The live-meeting notifier belongs to the real screen, not an ACI home preview of it.
+    val isPreview = com.allternit.core.design.LocalIsViewPreview.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (!isPreview) MeetingsStore.installNotifier(noticeContext) }
     var route by remember { mutableStateOf<MeetingRoute?>(null) }
     var pasteOpen by remember { mutableStateOf(false) }
     var sendTarget by remember { mutableStateOf<Meeting?>(null) }
