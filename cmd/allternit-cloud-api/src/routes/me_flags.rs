@@ -56,6 +56,14 @@ pub(crate) const ALLOWED_FLAGS: &[&str] = &[
     "introAutomationSeenAt",
     "introCustomizeSeenAt",
     "introFreeweightsSeenAt",
+    // ACI view intros (Eoj 12-05): one first-visit sheet per view that had none.
+    "introBrowserSeenAt",
+    "introComputersSeenAt",
+    "introFilesSeenAt",
+    "introExtensionsSeenAt",
+    "introTeachSeenAt",
+    "introMeetingsSeenAt",
+    "introPhonesSeenAt",
     // "Set up your main bot" closed without picking: Bot Mode stops auto-opening it.
     "mainBotSetupSeenAt",
 ];
@@ -381,10 +389,12 @@ mod tests {
 
     #[test]
     fn intro_keys_are_allowed_and_null_clears() {
-        assert_eq!(ALLOWED_FLAGS.len(), 10);
+        assert_eq!(ALLOWED_FLAGS.len(), 17);
         for key in [
             "introHomeSeenAt", "introCodeSeenAt", "introAciSeenAt", "introProjectsSeenAt",
             "introArtifactsSeenAt", "introAutomationSeenAt", "introCustomizeSeenAt", "introFreeweightsSeenAt",
+            "introBrowserSeenAt", "introComputersSeenAt", "introFilesSeenAt", "introExtensionsSeenAt",
+            "introTeachSeenAt", "introMeetingsSeenAt", "introPhonesSeenAt",
         ] {
             let ok = validate_updates(&json!({ key: "2026-11-23T12:00:00Z" })).unwrap();
             assert_eq!(ok.get(key).unwrap(), "2026-11-23T12:00:00Z");
