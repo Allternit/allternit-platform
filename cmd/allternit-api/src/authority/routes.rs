@@ -228,6 +228,15 @@ async fn resolve(
         tracing::info!("kernel approvals: Desktop approve without a user-presence proof, refused");
         return with_kernel(&state, Some(super::kernel_scope(&user)), move |k| Err::<Value, _>(k.refuse_without_presence(&caller, &body))).await;
     }
+    // A held text is approved only from a full review surface (the inbox's text gate), never
+    // here: 409 before the kernel decides, so its row stays open for the review. Deny is allowed.
+    if caller.kind == CallerKind::Human && body.decision == Decision::Approve && super::adapters::gateway::text_hold(&state.db, &body.request_id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the full review to approve this text. You can deny it from here." })),
+        )
+            .into_response();
+    }
     // Plan step 11a: a kernel decision also closes the old store's row (factory approval, ACI
     // handoff, /beta/approvals record). The write-back never calls the kernel again: no loop, no
     // second receipt. Step 18: a decision made here also closes the phone's copy on cloud-api.
