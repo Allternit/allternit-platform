@@ -657,7 +657,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         },
         openInbox = { inboxOpen = true },
         nextTask = { aciNextTask(chatBackend) },
-        modeOrb = {
+        modeOrb = { onMenuOpenChange ->
             // Counts as a composer orb host, so the shell does not draw its own orb line over ACI home.
             DisposableEffect(Unit) {
                 composerOrbHosts++
@@ -665,6 +665,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             }
             var orbOpen by remember(mode) { mutableStateOf(false) }
             androidx.activity.compose.BackHandler(enabled = orbOpen) { orbOpen = false }
+            // ACI home hides its dock while this menu is open.
+            LaunchedEffect(orbOpen) { onMenuOpenChange(orbOpen) }
+            DisposableEffect(Unit) { onDispose { onMenuOpenChange(false) } }
             if (!hubOpen) {
                 ModeOrb(
                     mode, orbOpen, { orbOpen = it },
@@ -675,6 +678,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             } else androidx.compose.foundation.layout.Spacer(Modifier.size(ModeHubSpec.ORB_DP.dp))
         },
         keyLineOf = { id -> aciKeyLine(id, signedIn = account != null, context = context) },
+        usageWeek = {
+            when (val r = com.allternit.feature.settings.fetchUsageWeek()) {
+                is com.allternit.feature.settings.UsageWeekResult.Ready -> com.allternit.feature.computer.AciUsage.Ready(r.week.requests, r.week.costUsd)
+                com.allternit.feature.settings.UsageWeekResult.SignedOut -> com.allternit.feature.computer.AciUsage.SignedOut
+                com.allternit.feature.settings.UsageWeekResult.Unavailable -> com.allternit.feature.computer.AciUsage.Unavailable("Usage isn’t available right now.")
+            }
+        },
+        usageSheet = { onDismiss -> com.allternit.feature.settings.UsageHybridSheet(onDismiss = onDismiss) },
     )
 
     remember { com.allternit.feature.office.OfficeFeature.install() }
