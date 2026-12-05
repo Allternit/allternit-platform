@@ -84,7 +84,7 @@
     },
     {
       "name": "approval_allow3",
-      "note": "agent.approval.requested becomes a pending approval; vendor authority; options keep the vendor's words",
+      "note": "agent.approval.requested becomes a pending approval; vendor authority; options keep the vendor's words, except Always allow is dropped because posting as you (and a card hold) is never a standing allow (gateway_runner::never_standing)",
       "input": [
         {
           "type": "agent.approval.requested",
@@ -130,11 +130,6 @@
               "kind": "approve"
             },
             {
-              "id": "allow_always",
-              "label": "Always allow",
-              "kind": "approve_always"
-            },
-            {
               "id": "deny",
               "label": "Deny",
               "kind": "deny"
@@ -151,7 +146,7 @@
     },
     {
       "name": "approval_askfirst",
-      "note": "agent.approval.requested becomes a pending approval; vendor authority; options keep the vendor's words",
+      "note": "agent.approval.requested becomes a pending approval; vendor authority; options keep the vendor's words, except Always allow is dropped because posting as you (and a card hold) is never a standing allow (gateway_runner::never_standing)",
       "input": [
         {
           "type": "agent.approval.requested",
@@ -195,11 +190,6 @@
               "id": "allow_once",
               "label": "Allow once",
               "kind": "approve"
-            },
-            {
-              "id": "allow_always",
-              "label": "Always allow",
-              "kind": "approve_always"
             },
             {
               "id": "deny",

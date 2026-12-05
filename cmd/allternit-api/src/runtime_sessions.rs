@@ -255,7 +255,7 @@ pub(crate) fn resume_mode(entry: &RuntimeEntry) -> &'static str {
 
 /// `connect.kind` from the catalog (step 8), else derived from `adapter.kind`.
 fn connect_kind(entry: &RuntimeEntry) -> String {
-    if let Some(kind) = entry.extra.get("connect").and_then(|c| c.get("kind")).and_then(Value::as_str) {
+    if let Some(kind) = entry.connect.as_ref().and_then(|c| c.get("kind")).and_then(Value::as_str) {
         return kind.to_string();
     }
     match entry.adapter.kind.as_str() {
@@ -266,7 +266,7 @@ fn connect_kind(entry: &RuntimeEntry) -> String {
 }
 
 fn launch_url(entry: &RuntimeEntry) -> Option<String> {
-    let launch = entry.extra.get("connect")?.get("launch")?.as_object()?;
+    let launch = entry.connect.as_ref()?.get("launch")?.as_object()?;
     ["web", "mac", "win", "ios", "android"]
         .iter()
         .find_map(|k| launch.get(*k).and_then(Value::as_str).map(str::to_string))
@@ -302,14 +302,14 @@ pub(crate) fn connect_state(
     let kind = connect_kind(entry);
     if kind == "launch" || kind == "channel" {
         let message = entry
-            .extra
-            .get("connect")
+            .connect
+            .as_ref()
             .and_then(|c| c.get("note"))
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| format!("{} runs in its own app. Open it there.", entry.name));
         let mut block = connect_block("launch_only", message, "launch", launch_url(entry));
-        if let Some(preview) = entry.extra.get("connect").and_then(|c| c.get("preview")) {
+        if let Some(preview) = entry.connect.as_ref().and_then(|c| c.get("preview")) {
             block["preview"] = preview.clone();
         }
         return Some(block);
@@ -1062,15 +1062,13 @@ fn attached(record: &Value) -> Option<&str> {
 /// (plus the known resume argument for Claude Code and Codex, for a catalog
 /// without the `terminal` block).
 pub(crate) fn terminal_argv(entry: &RuntimeEntry, vendor_session: Option<&str>) -> Option<Vec<String>> {
-    let block = entry.extra.get("terminal");
+    // `terminal` is a typed catalog field (`RuntimeEntry::terminal`), not in `extra`.
+    let block = entry.terminal.as_ref();
     let list = |key: &str| -> Option<Vec<String>> {
-        let items: Vec<String> = block?
-            .get(key)?
-            .as_array()?
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
+        let items: Vec<String> = match key {
+            "resume" => block?.resume.clone()?,
+            _ => block?.argv.clone(),
+        };
         (!items.is_empty()).then_some(items)
     };
     let vendor = vendor_session.filter(|v| !v.is_empty() && resume_mode(entry) != "none");
@@ -2279,8 +2277,10 @@ mod tests {
         (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
     }
 
-    /// An outside client's OAuth token (valid on `/api`) gets `human_only`
-    /// from the router's layer, not the generic `use_mcp_runtimes`.
+    /// An outside client's OAuth token never answers an approval: since #3599
+    /// `auth_middleware` refuses every OAuth access token off `/mcp`
+    /// (`oauth_token_mcp_only`, naming mcp/runtimes) before the router's
+    /// `human_only` layer is reached. The approval stays pending.
     #[tokio::test]
     async fn runtime_sessions_respond_refuses_oauth_client_human_only() {
         use tower::ServiceExt;
@@ -2306,7 +2306,8 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         let status = resp.status();
         let out: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
-        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{out}");
+        assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("oauth_token_mcp_only")), "{out}");
+        assert!(out["message"].as_str().is_some_and(|m| m.contains("/mcp/runtimes")), "{out}");
         assert_eq!(approval_state(&state, "gap_card"), "pending");
     }
 
@@ -2381,8 +2382,9 @@ mod tests {
         }
     }
 
-    /// An outside client's OAuth token (valid on `/api`) gets `human_only` from
-    /// the router's layer on both allows routes.
+    /// An outside client's OAuth token is refused on both allows routes: since
+    /// #3599 `auth_middleware` refuses OAuth access tokens off `/mcp`
+    /// (`oauth_token_mcp_only`) before the router's `human_only` layer.
     #[tokio::test]
     async fn runtime_sessions_allows_routes_refuse_an_oauth_client_human_only() {
         use tower::ServiceExt;
@@ -2403,7 +2405,7 @@ mod tests {
             let resp = app.clone().oneshot(req).await.unwrap();
             let status = resp.status();
             let out: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
-            assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("human_only")), "{method}: {out}");
+            assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("oauth_token_mcp_only")), "{method}: {out}");
         }
     }
 
@@ -2770,7 +2772,9 @@ mod tests {
         assert_eq!(ev["state"], "live");
         let s1 = ev["seq"].as_u64().unwrap();
         assert!(s1 > s0, "seq moves on a state change: {s0} -> {s1}");
-        assert!(took < std::time::Duration::from_secs(2), "woken, not timed out: {took:?}");
+        // The poll waits up to 20 s; returning well before that is the wake. 2 s was
+        // below what a loaded full `cargo test` run takes for the snapshots (2.9-5.5 s seen).
+        assert!(took < std::time::Duration::from_secs(10), "woken, not timed out: {took:?}");
         let stopped = mark_stopped(&db, "u1", &id).unwrap();
         assert!(stopped["session"]["seq"].as_u64().unwrap() > s1);
         // A write that changes nothing watched leaves seq alone.

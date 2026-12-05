@@ -1751,14 +1751,21 @@ mod expiry_wait_tests {
             )
             .await
         });
-        tokio::time::advance(Duration::from_secs(60)).await;
+        // `advance` fires the due timers, but the test body (the `block_on`
+        // future) is polled again before the woken waiter task runs. One more
+        // yield lets the waiter run; the paused clock does not move meanwhile.
+        async fn advance(secs: u64) {
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            tokio::task::yield_now().await;
+        }
+        advance(60).await;
         assert_eq!(*sweeps.lock().unwrap(), 0, "nothing is swept before the deadline (a 60 s tick would have fired)");
         // New approval with an earlier deadline, announced by a write.
         pending.lock().unwrap().push(at(120_000));
         wake.notify_one();
-        tokio::time::advance(Duration::from_secs(61)).await;
+        advance(61).await;
         assert_eq!(pending.lock().unwrap().clone(), vec![at(600_000)], "the earlier approval expired after the write woke the waiter");
-        tokio::time::advance(Duration::from_secs(480)).await;
+        advance(480).await;
         assert!(pending.lock().unwrap().is_empty(), "the first approval expired on time, no sweep interval involved");
         task.abort();
     }

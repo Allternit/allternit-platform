@@ -380,15 +380,19 @@ pub struct ComputerClass {
 /// Words in a step label (read from the screen) that make a class one a
 /// grant may never cover. Screen text can only make a class stricter.
 fn never_word(label: &str) -> Option<&'static str> {
-    let words: Vec<String> = label.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
-    for (i, w) in words.iter().enumerate() {
-        match w.as_str() {
-            "delete" | "deleted" | "remove" | "trash" | "erase" | "destroy" => return Some("delete"),
-            "pay" | "payment" | "purchase" | "buy" | "checkout" | "order" | "transfer" => return Some("payment"),
-            "signature" | "esign" | "docusign" => return Some("sign"),
-            // "Sign" alone (sign a document), not "sign in / up / out".
-            "sign" if !matches!(words.get(i + 1).map(String::as_str), Some("in" | "up" | "out" | "into")) => return Some("sign"),
-            _ => {}
+    // Words are read per quoted part: in `click the button "Sign" in Docs` the
+    // `in` after the closing quote names the app, it does not make "Sign in".
+    for part in label.to_lowercase().split('"') {
+        let words: Vec<&str> = part.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        for (i, w) in words.iter().enumerate() {
+            match *w {
+                "delete" | "deleted" | "remove" | "trash" | "erase" | "destroy" => return Some("delete"),
+                "pay" | "payment" | "purchase" | "buy" | "checkout" | "order" | "transfer" => return Some("payment"),
+                "signature" | "esign" | "docusign" => return Some("sign"),
+                // "Sign" alone (sign a document), not "sign in / up / out".
+                "sign" if !matches!(words.get(i + 1).copied(), Some("in" | "up" | "out" | "into")) => return Some("sign"),
+                _ => {}
+            }
         }
     }
     None

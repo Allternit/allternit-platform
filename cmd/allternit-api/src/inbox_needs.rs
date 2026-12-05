@@ -1910,6 +1910,17 @@ mod tests {
         use crate::phone_messages as pm;
         let st = setup().await;
         let principal = pm::Principal::parse("bot:b1").unwrap();
+        // The phone allowed bot:b1 to send in chat c1: `create_send_job` refuses a send with no grant.
+        let grant = pm::Grant {
+            principal: "bot:b1".into(),
+            can_read: true,
+            can_send: true,
+            can_attachments: false,
+            conversation_ids: vec!["c1".into()],
+            updated_at: pm::ts(Utc::now() - chrono::Duration::hours(1)),
+            revoked: false,
+        };
+        pm::mirror_phone_grants(&st.db, "user-a", "phone-1", pm::GrantSource::Iphone, &[grant], None, Utc::now()).unwrap();
         let thread = pm::ThreadFacts { shared: true, has_history: true, is_group: false, title: Some("Sam".into()), channel: "imessage".into() };
         let new = pm::NewSend {
             owner: "user-a",

@@ -468,7 +468,7 @@ pub(crate) fn runtime_view(id: &str) -> Value {
 }
 
 fn connect_kind(entry: &RuntimeEntry) -> String {
-    if let Some(kind) = entry.extra.get("connect").and_then(|c| c.get("kind")).and_then(Value::as_str) {
+    if let Some(kind) = entry.connect.as_ref().and_then(|c| c.get("kind")).and_then(Value::as_str) {
         return kind.to_string();
     }
     match entry.adapter.kind.as_str() {

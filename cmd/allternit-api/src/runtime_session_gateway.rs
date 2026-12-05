@@ -353,7 +353,7 @@ pub(crate) fn decorate_new(record: &mut Value, entry: &RuntimeEntry, body: Optio
         "sources": sources,
     });
     record["windowLane"] = window_lane(&profile, &browser);
-    record["gatewayLaunch"] = entry.extra.get("connect").and_then(|c| c.get("launch")).cloned().unwrap_or(Value::Null);
+    record["gatewayLaunch"] = entry.connect.as_ref().and_then(|c| c.get("launch")).cloned().unwrap_or(Value::Null);
     record["gatewayAgents"] = json!(gateway["agents"].as_str().unwrap_or("many"));
     record["pause"] = Value::Null;
     record["block"] = Value::Null;
@@ -2832,8 +2832,10 @@ mod tests {
         assert!(get_one(&db, "u1", &id).unwrap()[WINDOW_READ_AT].is_i64());
         window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap().unwrap();
         assert_eq!(lane.calls.lock().unwrap().iter().filter(|c| c.ends_with("/window/start")).count(), 1);
-        // Any other refusal is still an error.
+        // Any other refusal is still an error: a closed window is 409 (`window_failure`), a lane fault 502.
         *lane.frame_error.lock().unwrap() = Some((502, json!({ "error": "window_unavailable" })));
+        assert_eq!(window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap_err().0, StatusCode::CONFLICT);
+        *lane.frame_error.lock().unwrap() = Some((502, json!({ "error": "lane_crashed" })));
         assert_eq!(window_frame(&db, &relay, &lane, &auth, "u1", &id, 0, 0).await.unwrap_err().0, StatusCode::BAD_GATEWAY);
     }
 

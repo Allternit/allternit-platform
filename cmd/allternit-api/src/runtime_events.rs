@@ -83,8 +83,6 @@ const DATA_KEYS: &[&str] = &[
     // An agent's message to its user (`agent_user_tools`, `agent.message.sent`): what it points at, and the
     // session's name when it has no bot.
     "ref", "sessionTitle",
-    // Factory bridge (`factory.node.updated`, `factory.run.completed`): which node or run, and where it ended up.
-    "dagId", "nodeId", "cause", "eventId", "nodes", "failed",
     // `intention.due` (`sleep::intentions::emit_due`): which reminder, and when it was due. The text goes in `title`.
     "intentionId", "dueAt",
 ];
@@ -97,6 +95,12 @@ const PHONE_KEYS: &[&str] = &[
     "status", "skill", "steps", "failed", "model_calls",
     "approval_id", "effect", "state", "held_ms", "holds",
 ];
+
+/// Extra keys a Factory bridge event (`factory.node.updated`,
+/// `factory.run.completed`, `factory_approvals::bridge_to_backbone`) carries:
+/// which node or run, and where it ended up. Only on those two kinds, so a
+/// Factory approval row (`approval.requested` with a `dagId`) does not leak them.
+const FACTORY_KEYS: &[&str] = &["dagId", "nodeId", "cause", "eventId", "nodes", "failed"];
 
 /// Extra keys a Files event (`files.inbox.dropped`, `files.task.result`,
 /// `files.conflict`) carries: the contract's `FilesEvent` fields
@@ -165,6 +169,13 @@ pub fn envelope(source: &str, row: &LedgerRow) -> Option<Value> {
     }
     if matches!(kind, Kind::FilesInboxDropped | Kind::FilesTaskResult | Kind::FilesConflict) {
         for k in FILES_KEYS {
+            if let Some(v) = p.get(*k).filter(|v| !v.is_null()) {
+                data.insert((*k).to_string(), v.clone());
+            }
+        }
+    }
+    if matches!(kind, Kind::FactoryNodeUpdated | Kind::FactoryRunCompleted) {
+        for k in FACTORY_KEYS {
             if let Some(v) = p.get(*k).filter(|v| !v.is_null()) {
                 data.insert((*k).to_string(), v.clone());
             }
@@ -569,7 +580,8 @@ mod tests {
             ("channel.message.sent", json!({}), None),
             ("bot.message.posted", json!({ "text": "Goldie sent you a message" }), Some("message.received")),
             ("channel.message.pending", json!({}), None),
-            ("call.started", json!({}), None),
+            // events_feed f624d2e817: an outbound call and routine failures/pauses are backbone events.
+            ("call.started", json!({}), Some("call.started")),
             ("call.transcript.delta", json!({}), None),
             ("call.summary", json!({}), None),
             ("call.ended", json!({ "reason": "hangup" }), Some("call.ended")),
@@ -594,8 +606,8 @@ mod tests {
             ("run.failed", json!({}), None),
             ("run.blocked", json!({}), None),
             ("routine.completed", json!({}), Some("agent.run.completed")),
-            ("routine.failed", json!({}), None),
-            ("routine.paused", json!({}), None),
+            ("routine.failed", json!({}), Some("routine.failed")),
+            ("routine.paused", json!({}), Some("routine.paused")),
             ("attention.opened", json!({}), Some("attention.opened")),
             ("attention.resolved", json!({}), Some("attention.resolved")),
             ("vendor.ticket.created", json!({ "ticketId": "T-1" }), Some("vendor.ticket.created")),
@@ -627,7 +639,7 @@ mod tests {
             assert_eq!(got, *want, "{ty} {payload}");
         }
         // The registry names this runtime emits are all in the agreed list.
-        let registry = ["approval.requested", "approval.resolved", "agent.run.completed", "thread.needs_user", "message.received", "call.ended", "inbox.item.created", "vendor.ticket.created", "subscription.login_needed", "subscription.signed_in", "usage.threshold", "attention.opened", "attention.resolved", "phone.step", "phone.run.completed", "phone.approval.requested", "phone.approval.resolved", "files.inbox.dropped", "files.task.result", "files.conflict", "agent.message.sent", "intention.due"];
+        let registry = ["approval.requested", "approval.resolved", "agent.run.completed", "thread.needs_user", "message.received", "call.ended", "inbox.item.created", "vendor.ticket.created", "subscription.login_needed", "subscription.signed_in", "usage.threshold", "attention.opened", "attention.resolved", "phone.step", "phone.run.completed", "phone.approval.requested", "phone.approval.resolved", "files.inbox.dropped", "files.task.result", "files.conflict", "agent.message.sent", "intention.due", "call.started", "routine.failed", "routine.paused", "factory.node.updated", "factory.run.completed"];
         for (_, _, want) in table {
             if let Some(w) = want {
                 assert!(registry.contains(w), "{w}");

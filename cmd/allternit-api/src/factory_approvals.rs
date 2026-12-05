@@ -847,7 +847,12 @@ fn bridged_events(events: &[AllternitEvent], by_dag: &BTreeMap<String, Vec<&Allt
         }
         let owned: Vec<AllternitEvent> = evs.iter().map(|e| (*e).clone()).collect();
         let dag = project_dag(&owned, dag_id);
-        let cards: Vec<_> = dag.nodes.values().filter(|n| n.parent_node_id.is_some()).collect();
+        // The cards are the nodes under the root plan node; a plan with no child
+        // nodes (one `plan_new` node doing the work) is its own only card.
+        let mut cards: Vec<_> = dag.nodes.values().filter(|n| n.parent_node_id.is_some()).collect();
+        if cards.is_empty() {
+            cards = dag.nodes.values().collect();
+        }
         if cards.is_empty() || !cards.iter().all(|n| matches!(n.status.as_str(), "DONE" | "CLOSED" | "FAILED" | "EXCEPTION" | "CANCELLED")) {
             continue;
         }

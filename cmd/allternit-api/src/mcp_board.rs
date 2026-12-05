@@ -688,7 +688,10 @@ mod tests {
             .db
             .connect()
             .unwrap()
-            .execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-a', 'user-a', 'Duet', 'm', 'p', 1, '{}')", [])
+            .execute_batch(
+                "INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-a', 'user-a', 'Duet', 'm', 'p', 1, '{}');
+                 INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-b', 'user-a', 'dots', 'm', 'p', 1, '{}');",
+            )
             .unwrap();
         state
     }
@@ -771,7 +774,12 @@ mod tests {
         let args = act_args(json!({ "action": "claim", "taskId": "t-1", "agentId": "bot-a" }));
         let out = bridge(&st, "user-a", &Origin::default(), "tools/call", &args).await.unwrap();
         assert_eq!(out["structuredContent"]["card"]["owner"]["id"], "bot-a", "{out}");
+        // The owner claiming again is the same answer (cowork_nodes::claim_task is idempotent for the holder).
         let out = bridge(&st, "user-a", &Origin::default(), "tools/call", &args).await.unwrap();
+        assert_eq!(out["structuredContent"]["card"]["owner"]["id"], "bot-a", "{out}");
+        // Another bot's claim is refused and names the owner.
+        let other = act_args(json!({ "action": "claim", "taskId": "t-1", "agentId": "bot-b" }));
+        let out = bridge(&st, "user-a", &Origin::default(), "tools/call", &other).await.unwrap();
         assert_eq!((out["isError"].as_bool(), out["structuredContent"]["error"].as_str()), (Some(true), Some("already_claimed")), "{out}");
         assert_eq!(out["structuredContent"]["owner"]["id"], "bot-a");
         // A path-shaped id never reaches another route.

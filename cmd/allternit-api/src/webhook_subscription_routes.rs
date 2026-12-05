@@ -1553,10 +1553,8 @@ mod tests {
         let event = json!({"type": "thinking_delta", "delta": "hello"});
         deliver_session_event(state.clone(), Some(org), "session-1", &event).await;
 
-        // Wait for the spawned HTTP delivery task.
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-        let received = received.lock().unwrap();
+        // Wait for the outbox worker's HTTP delivery (a fixed sleep raced it under a loaded test run).
+        let received = wait_for_received(&received, 1).await;
         assert_eq!(received.len(), 1);
         let req = &received[0];
         assert_eq!(req.body["event"], SESSION_EVENT);
@@ -1565,16 +1563,21 @@ mod tests {
         let signature = req.signature.as_ref().unwrap();
         assert!(verify_signature(secret, &req.body, signature));
 
-        // A delivery row should have been recorded.
+        // A delivery row should have been recorded (the worker marks it after the response).
         let conn = state.db.connect().unwrap();
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'delivered'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1);
+        let delivered = || -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'delivered'", [], |row| row.get(0)).unwrap()
+        };
+        for _ in 0..100 {
+            if delivered() >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(delivered(), 1);
+        // The inactive subscription got no delivery row at all.
+        let rows: i64 = conn.query_row("SELECT COUNT(*) FROM webhook_deliveries", [], |row| row.get(0)).unwrap();
+        assert_eq!(rows, 1);
 
         let _ = std::fs::remove_dir_all(&temp);
     }

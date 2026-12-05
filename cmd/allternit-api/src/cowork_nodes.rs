@@ -1566,13 +1566,18 @@ mod tests {
         let (ra, rb) = tokio::join!(claim_task(&state.rails, "user-a", "t-claim", &a), claim_task(&state.rails, "user-a", "t-claim", &b));
         let (ra, rb) = (ra.unwrap(), rb.unwrap());
         assert_eq!(ra.is_ok() as u8 + rb.is_ok() as u8, 1, "exactly one claim wins");
-        let loser = if ra.is_ok() { rb.unwrap_err() } else { ra.unwrap_err() };
+        // The refused claim answers with the owner that holds the task (the route's `already_claimed` names it).
+        let held = if ra.is_ok() { rb.unwrap_err() } else { ra.unwrap_err() };
+        let (winner, loser) = if held.id == "bot-a" { (&a, &b) } else { (&b, &a) };
         let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-claim").unwrap();
-        assert_ne!(state_of(&node, "claim_owner_id"), Some(loser.id.as_str()), "the loser is named, not stored");
+        assert_eq!(state_of(&node, "claim_owner_id"), Some(winner.id.as_str()), "the refusal names the stored owner");
+        assert_ne!(state_of(&node, "claim_owner_id"), Some(loser.id.as_str()), "the loser is not stored");
         // The winner claiming again is the same answer, not a second owner.
-        let winner = if loser.id == "bot-a" { &b } else { &a };
         assert!(claim_task(&state.rails, "user-a", "t-claim", winner).await.unwrap().is_ok());
+        let (_, node) = find(&ledger_events(&state.rails).await.unwrap(), "user-a", "t-claim").unwrap();
         assert_eq!(state_of(&node, "claim_owner_id"), Some(winner.id.as_str()));
+        // The loser claiming again is still refused, naming the owner.
+        assert_eq!(claim_task(&state.rails, "user-a", "t-claim", loser).await.unwrap().unwrap_err().id, winner.id);
     }
 
     #[tokio::test]
