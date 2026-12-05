@@ -410,6 +410,10 @@ export namespace SessionProcessor {
                         const act = inp.action === "delete" ? "deleted" : inp.id ? "updated" : "saved"
                         const title = typeof inp.text === "string" ? inp.text.slice(0, 80) : undefined
                         addMemoryRef({ id, title, action: act })
+                      } else if (match.tool === "memory_update" && !md.refused && md.about !== "self" && md.id) {
+                        // A bot's own memory (about: self) is not the user's, so no chip.
+                        const title = typeof inp.text === "string" ? inp.text.slice(0, 80) : undefined
+                        addMemoryRef({ id: String(md.id), title, action: inp.action === "forget" ? "deleted" : "updated" })
                       }
                     } catch {}
                     Bus.publish(MessageV2.Event.PartUpdated, {
