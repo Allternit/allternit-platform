@@ -180,7 +180,7 @@ class AgentLayersModel(
             if (fb != null) {
                 nextRef = modelRefOf(fb.providerId, fb.modelId)
                 access = fb.access
-                val provider = if (r.brains == null) fb.providerId else r.brains.firstOrNull() ?: fb.providerId
+                val provider = r.brains?.firstOrNull() ?: fb.providerId
                 note = "${r.name} runs ${providerName(provider)} models only, so the brain changed to ${fb.name}."
             } else {
                 nextRef = null
