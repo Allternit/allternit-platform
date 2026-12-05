@@ -233,7 +233,7 @@ fn no_engine() -> Response {
 }
 
 /// Call the user's engine. `Err(response)` is 503 no_engine when it cannot be
-/// reached, 502 when it answers with an error.
+/// reached or answers 503, 502 when it answers with any other error.
 async fn engine(headers: &HeaderMap, method: reqwest::Method, path: &str, body: Option<Value>, secs: u64) -> Result<Value, Response> {
     let client = crate::agent_session_routes::gizzi_client(headers);
     let mut req = client
@@ -245,6 +245,11 @@ async fn engine(headers: &HeaderMap, method: reqwest::Method, path: &str, body: 
     let res = req.send().await.map_err(|_| no_engine())?;
     let status = res.status();
     let text = res.text().await.unwrap_or_default();
+    // The engine answers 503 {error:"no_engine"} when it has no model to write
+    // with; pass that through so clients show "connect Gizzi", not a 502.
+    if status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        return Err(no_engine());
+    }
     if !status.is_success() {
         return Err((
             StatusCode::BAD_GATEWAY,
