@@ -1242,6 +1242,16 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             onOpenSession = { openInItsMode(it) },
                             onOpenProject = { entry -> page = ShellPage.Project(entry.id) },
                             onOpenBot = { page = ShellPage.Section(RailRow("bots", "Your bots", DesignR.drawable.ph_cpu)) },
+                            onOpenView = { openAciView(it) },
+                            onOpenComputer = { id ->
+                                if (mode != ShellMode.Aci) pickMode(ShellMode.Aci)
+                                page = ShellPage.Home
+                                com.allternit.feature.computer.AciNav.openComputer(id)
+                            },
+                            onNewChat = {
+                                chat.startNewSession()
+                                page = ShellPage.Home
+                            },
                         )
                     }
                     // Wave F1: the Code tools over a Code thread, and the full-screen Code tool screens.
