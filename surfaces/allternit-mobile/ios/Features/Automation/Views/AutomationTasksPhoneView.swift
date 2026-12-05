@@ -16,6 +16,7 @@ struct AutomationTasksPhoneView: View {
     @EnvironmentObject private var modeStore: AppModeStore
 
     @StateObject private var store = AutomationStore()
+    @Environment(\.isViewPreview) private var isViewPreview
     @State private var barHidden = false
     @State private var searching = false
     @State private var choosingNew = false
@@ -403,6 +404,8 @@ struct AutomationTasksPhoneView: View {
             AutomationRoutineDetailsSheet(routineId: picked.id, store: store, onClose: { selectedRoutine = nil })
         }
         .task {
+            // An ACI home live preview leaves the drawer's pending tab for the real screen.
+            if isViewPreview { await loadAll(); return }
             // The drawer's quick scheduled task lands here on heartbeats.
             switch modeStore.automationKind {
             case .cron: activeTab = .heartbeat

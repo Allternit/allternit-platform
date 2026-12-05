@@ -132,6 +132,8 @@ private struct FirstVisitIntro<Hero: View>: ViewModifier {
 
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// An ACI home live preview never shows (or marks seen) the intro.
+    @Environment(\.isViewPreview) private var isViewPreview
 
     func body(content: Content) -> some View {
         content
@@ -145,6 +147,7 @@ private struct FirstVisitIntro<Hero: View>: ViewModifier {
             }
             .animation(reduceMotion ? .easeOut(duration: 0.2) : PolishTokens.intro, value: shown)
             .task {
+                guard !isViewPreview else { return }
                 if await IntroSeenStore.shared.shouldShow(key) { shown = true }
             }
     }

@@ -19,6 +19,7 @@ struct MeetingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = MeetingsStore.shared
+    @Environment(\.isViewPreview) private var isViewPreview
     @State private var path = NavigationPath()
     @State private var isPastePresented = false
     @State private var sendTarget: Meeting?
@@ -90,6 +91,8 @@ struct MeetingsView: View {
             }
             .task {
                 await store.load(quiet: store.phase == .loaded)
+                // An ACI home live preview only reads: it never pushes a page.
+                guard !isViewPreview else { return }
                 await openFocus()
                 #if DEBUG
                 openDebugRoute()

@@ -100,6 +100,11 @@ struct OverviewCardItem: Identifiable {
     var meta: String? = nil
     /// Bottom line of a card ("12 messages", "2/5").
     var footer: String? = nil
+    /// Spans both Grid columns (ACI home's Big views). List and Deck ignore it.
+    var big: Bool = false
+    /// The card draws the overview's `art` (ACI home live previews) in place
+    /// of its text on Grid and Deck. List rows keep their text.
+    var hasArt: Bool = false
 }
 
 /// Deck cards are tall portrait cards in a sideways row, as on the web
@@ -124,14 +129,36 @@ enum OverviewDeck {
 
 /// The same three layouts every overview has: one-line rows, a two-column
 /// grid of cards, or a sideways deck of tall cards.
-struct OverviewCards<Leading: View>: View {
+struct OverviewCards<Leading: View, Art: View>: View {
     let items: [OverviewCardItem]
     let layout: OverviewLayout
     /// The working accent (a bot's colour; coral otherwise).
     var accent: Color = Theme.accentChat
     /// The face or icon before a row's / card's title.
-    @ViewBuilder var leading: (OverviewCardItem) -> Leading
+    let leading: (OverviewCardItem) -> Leading
+    /// What fills a Grid / Deck card whose item `hasArt` (ACI home's live
+    /// previews; it gets the card's size). nil on every other overview.
+    let art: ((OverviewCardItem, CGSize) -> Art)?
     let onOpen: (OverviewCardItem) -> Void
+
+    init(items: [OverviewCardItem], layout: OverviewLayout, accent: Color = Theme.accentChat,
+         @ViewBuilder leading: @escaping (OverviewCardItem) -> Leading,
+         @ViewBuilder art: @escaping (OverviewCardItem, CGSize) -> Art,
+         onOpen: @escaping (OverviewCardItem) -> Void) {
+        self.items = items
+        self.layout = layout
+        self.accent = accent
+        self.leading = leading
+        self.art = art
+        self.onOpen = onOpen
+    }
+
+    /// Grid card heights where a row holds art: a normal card, a Big one.
+    static var artCardHeight: CGFloat { 184 }
+    static var bigArtCardHeight: CGFloat { 220 }
+
+    /// Big spans or art: Grid packs its own rows (a LazyVGrid cell cannot span).
+    private var packsRows: Bool { items.contains { $0.big || ($0.hasArt && art != nil) } }
 
     var body: some View {
         switch layout {
@@ -142,6 +169,13 @@ struct OverviewCards<Leading: View>: View {
                         .buttonStyle(.plain)
                 }
             }
+        case .grid where packsRows:
+            LazyVStack(spacing: 12) {
+                ForEach(gridRows, id: \.self) { ids in
+                    gridRow(ids.compactMap { id in items.first { $0.id == id } })
+                }
+            }
+            .padding(.horizontal, 16)
         case .grid:
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(items) { item in
@@ -153,7 +187,13 @@ struct OverviewCards<Leading: View>: View {
         case .deck:
             LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
                 ForEach(items) { item in
-                    Button { onOpen(item) } label: { card(item, tall: true) }
+                    Button { onOpen(item) } label: {
+                        if item.hasArt, let art {
+                            artCard(item, size: CGSize(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight), art: art)
+                        } else {
+                            card(item, tall: true)
+                        }
+                    }
                         .buttonStyle(.plain)
                         .frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight)
                 }
@@ -161,6 +201,66 @@ struct OverviewCards<Leading: View>: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+    }
+
+    /// Grid rows in item order: a Big item gets a row of its own; the others
+    /// pair up (one left alone before a Big row keeps its half width).
+    private var gridRows: [[String]] {
+        var rows: [[String]] = []
+        var pending: [String] = []
+        for item in items {
+            if item.big {
+                if !pending.isEmpty { rows.append(pending); pending = [] }
+                rows.append([item.id])
+            } else {
+                pending.append(item.id)
+                if pending.count == 2 { rows.append(pending); pending = [] }
+            }
+        }
+        if !pending.isEmpty { rows.append(pending) }
+        return rows
+    }
+
+    @ViewBuilder
+    private func gridRow(_ row: [OverviewCardItem]) -> some View {
+        let isBig = row.count == 1 && row[0].big
+        let hasArt = art != nil && row.contains(where: \.hasArt)
+        let cells = HStack(alignment: .top, spacing: 12) {
+            ForEach(row) { item in
+                Button { onOpen(item) } label: {
+                    if item.hasArt, let art {
+                        GeometryReader { geo in artCard(item, size: geo.size, art: art) }
+                    } else {
+                        card(item, tall: false, fill: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            // A card left alone before a Big row keeps its half width.
+            if row.count == 1 && !isBig { Color.clear.frame(maxWidth: .infinity) }
+        }
+        if hasArt {
+            cells.frame(height: isBig ? Self.bigArtCardHeight : Self.artCardHeight)
+        } else {
+            // Text cards: the taller one sets the row (min 150), the other matches it.
+            cells.frame(minHeight: 150).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// A card filled by its art (the art draws the name and status line);
+    /// VoiceOver reads the title and preview.
+    private func artCard(_ item: OverviewCardItem, size: CGSize, art: (OverviewCardItem, CGSize) -> Art) -> some View {
+        art(item, size)
+            .frame(width: size.width, height: size.height)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(item.title)
+            .accessibilityValue(item.preview ?? "")
+            .accessibilityAddTraits(.isButton)
     }
 
     private func row(_ item: OverviewCardItem) -> some View {
@@ -195,7 +295,8 @@ struct OverviewCards<Leading: View>: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private func card(_ item: OverviewCardItem, tall: Bool) -> some View {
+    /// `fill`: take the row's full height (a text card beside art cards).
+    private func card(_ item: OverviewCardItem, tall: Bool, fill: Bool = false) -> some View {
         let working = item.tone == .working
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -235,7 +336,7 @@ struct OverviewCards<Leading: View>: View {
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: tall ? nil : 150, maxHeight: tall ? .infinity : nil, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: tall || fill ? nil : 150, maxHeight: tall || fill ? .infinity : nil, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -283,5 +384,19 @@ struct OverviewCards<Leading: View>: View {
             .padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.13)))
         }
+    }
+}
+
+extension OverviewCards where Art == EmptyView {
+    /// Every overview without art (bot Threads and Tasks, group chats).
+    init(items: [OverviewCardItem], layout: OverviewLayout, accent: Color = Theme.accentChat,
+         @ViewBuilder leading: @escaping (OverviewCardItem) -> Leading,
+         onOpen: @escaping (OverviewCardItem) -> Void) {
+        self.items = items
+        self.layout = layout
+        self.accent = accent
+        self.leading = leading
+        self.art = nil
+        self.onOpen = onOpen
     }
 }
