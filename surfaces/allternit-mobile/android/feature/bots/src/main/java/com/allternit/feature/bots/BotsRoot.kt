@@ -143,8 +143,10 @@ class BotsHost(
     val composer: @Composable (BotComposerSpec) -> Unit,
     /** The composer's picked model and effort, for the chat's error cards (ChatCallbacks.currentModel). */
     val currentModel: () -> Pair<String?, String?>,
-    /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope); "plain" draws the washed page. */
-    val backdrop: @Composable (botId: String, colorHex: String?) -> Unit,
+    /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope): the bot's look (`botProfile.stage`), else Settings; "plain" draws the washed page. */
+    val backdrop: @Composable (bot: BotRecord) -> Unit,
+    /** The Look sheet (Shell IA M4) from the bot's ⋯ menu: background colour + 22 looks; [onSaved] refreshes the bot. */
+    val lookSheet: @Composable (bot: BotRecord, onSaved: () -> Unit, onDismiss: () -> Unit) -> Unit,
     val openConnections: () -> Unit,
     val openSignIn: () -> Unit,
     val openArtifact: (ArtifactRecord) -> Unit,
