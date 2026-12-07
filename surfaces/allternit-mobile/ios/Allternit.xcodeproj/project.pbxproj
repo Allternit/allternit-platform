@@ -2477,7 +2477,7 @@
 			);
 			path = Previews;
 			sourceTree = "<group>";
-		}};
+		};
 		043FE374BFF2397B563A1CFB /* AgentActivity */ = {
 			isa = PBXGroup;
 			children = (
