@@ -2220,7 +2220,14 @@ struct AtMentionPicker: View {
     @ObservedObject private var artifacts = ArtifactLibraryStore.shared
     @ObservedObject private var bots = BotModeStore.shared
     @ObservedObject private var runtimes = RuntimeRegistryStore.shared
-    @State private var tab: MentionPickerTab = .all
+    @State private var tab: MentionPickerTab
+
+    init(query: String, onPick: @escaping (MentionPickerItem) -> Void, onOpenInBotMode: ((String?) -> Void)? = nil, initialTab: MentionPickerTab = .all) {
+        self.query = query
+        self.onPick = onPick
+        self.onOpenInBotMode = onOpenInBotMode
+        _tab = State(initialValue: initialTab)
+    }
 
     private var tabs: [MentionPickerTab] { MentionPickerTab.allCases }
     /// Fixed list height: the card does not jump while the query filters.

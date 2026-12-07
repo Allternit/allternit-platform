@@ -61,6 +61,14 @@ final class RuntimeSessionsClient: @unchecked Sendable {
         try await client.get(path: "runtime-sessions/\(Self.escape(id))/events?after=\(after)&wait=\(wait)")
     }
 
+    /// The server's own record of one approval (contract 4d), read by `approvalId` from the events feed.
+    /// The host confirm for `runtime_session_respond` draws from this and never from the card's words.
+    /// Nil when it is not in the feed.
+    func approval(sessionId: String, approvalId: String) async throws -> RuntimeSessionApproval? {
+        let events = try await events(id: sessionId, after: 0, wait: 0)
+        return events.items.reversed().compactMap(\.approval).first { $0.approvalId == approvalId }
+    }
+
     /// `POST /runtime-sessions/:id/terminal` `{ cols, rows }`: attach (starts the real CLI with resume).
     func attachTerminal(id: String, cols: Int, rows: Int) async throws -> String {
         let res: AttachResponse = try await client.post(
@@ -132,7 +140,8 @@ struct RuntimeSessionStart: Decodable, Sendable {
 /// The `connect` block of a session in state `connect`.
 struct RuntimeSessionConnect: Decodable, Equatable, Sendable {
     struct Action: Decodable, Equatable, Sendable {
-        /// install | sign_in | connect_computer | launch | none
+        /// install | sign_in | connect_computer | launch | none, and for a vendor bot
+        /// connect_account | pick_agent | relaunch_app
         var kind: String
         var url: String?
     }
@@ -140,7 +149,8 @@ struct RuntimeSessionConnect: Decodable, Equatable, Sendable {
         var label: String?
         var image: String?
     }
-    /// not_installed | not_signed_in | no_computer | launch_only | refused
+    /// not_installed | not_signed_in | no_computer | launch_only | refused, and for a vendor bot
+    /// not_connected | pick_agent | host_offline | app_not_running | no_plan
     var reason: String
     var message: String
     var action: Action?
@@ -152,6 +162,111 @@ struct RuntimeSessionBanner: Decodable, Equatable, Sendable {
     var model: String?
     var plan: String?
     var cwd: String?
+}
+
+/// `avatar` of a gateway session (contract 4b): `official` | `fighter` | `<packId>/<spriteId>`.
+/// The official icon is a corner badge whenever `choice` is not `official`.
+struct RuntimeSessionAvatar: Decodable, Equatable, Sendable {
+    var choice: String
+    var badge: Bool
+
+    private enum CodingKeys: String, CodingKey { case choice, badge }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        choice = ((try? c.decodeIfPresent(String.self, forKey: .choice)) ?? nil) ?? "official"
+        badge = ((try? c.decodeIfPresent(Bool.self, forKey: .badge)) ?? nil) ?? (choice != "official")
+    }
+}
+
+/// `gateway` of a vendor-bot session (contract 4b); the fields the app reads.
+struct RuntimeSessionGateway: Decodable, Equatable, Sendable {
+    var pack: String?
+    var adapterId: String?
+    var agentName: String?
+    /// exact | best_effort | read_only
+    var guarantee: String?
+    var verified: String?
+
+    private enum CodingKeys: String, CodingKey { case pack, adapterId, agentName, guarantee, verified }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pack = (try? c.decodeIfPresent(String.self, forKey: .pack)) ?? nil
+        adapterId = (try? c.decodeIfPresent(String.self, forKey: .adapterId)) ?? nil
+        agentName = (try? c.decodeIfPresent(String.self, forKey: .agentName)) ?? nil
+        guarantee = (try? c.decodeIfPresent(String.self, forKey: .guarantee)) ?? nil
+        verified = (try? c.decodeIfPresent(String.self, forKey: .verified)) ?? nil
+    }
+}
+
+/// `window` of a vendor-bot session: whether the Live window look exists and takes input.
+struct RuntimeSessionWindow: Decodable, Equatable, Sendable {
+    var available: Bool
+    var inputSupported: Bool
+
+    private enum CodingKeys: String, CodingKey { case available, input }
+    private struct Input: Decodable { var supported: Bool? }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = ((try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? nil) ?? false
+        inputSupported = (((try? c.decodeIfPresent(Input.self, forKey: .input)) ?? nil)?.supported) ?? false
+    }
+}
+
+/// An `approval` item (contract 4d). Human-only: only the owner's tap on the host confirm answers it.
+struct RuntimeSessionApproval: Equatable, Sendable {
+    struct Option: Decodable, Equatable, Sendable {
+        var id: String
+        var label: String
+        /// approve | approve_always | deny
+        var kind: String?
+    }
+    var approvalId: String
+    /// allow3 | askfirst | approve | handoff
+    var variant: String?
+    var title: String?
+    var detail: String?
+    var what: String?
+    var options: [Option]
+    /// pending | approved | denied | cancelled | expired
+    var status: String?
+}
+
+/// A `handoff` item (contract 4d): one bot-to-bot link, drawn as a strip row.
+struct RuntimeSessionHandoff: Equatable, Sendable, Identifiable {
+    struct Peer: Decodable, Equatable, Sendable {
+        var runtimeSessionId: String?
+        var name: String
+    }
+    var seq: Int
+    var linkId: String
+    /// out | in
+    var direction: String
+    var peer: Peer
+    /// sent | delivered | read | answered | failed (last receipt)
+    var state: String
+    var flagged: Int
+    var traceId: String?
+    var taskId: String?
+
+    var id: String { linkId }
+
+    /// "Sent to Muse · Delivered", or "Held for you" for a flagged payload (nothing was sent).
+    var line: String {
+        let to = direction == "out"
+        if flagged > 0 { return "\(to ? "To" : "From") \(peer.name) · Held for you. Nothing was sent" }
+        let label = ["sent": "Sent", "delivered": "Delivered", "read": "Read", "answered": "Answered", "failed": "Failed"][state] ?? state.capitalized
+        return "\(to ? "Sent to" : "From") \(peer.name) · \(label)"
+    }
+
+    /// One row per link: the newest item of each `linkId` wins.
+    static func latest(_ items: [RuntimeSessionItem]) -> [RuntimeSessionHandoff] {
+        var byLink: [String: RuntimeSessionHandoff] = [:]
+        for h in items.compactMap(\.handoff) where (byLink[h.linkId]?.seq ?? -1) <= h.seq { byLink[h.linkId] = h }
+        return byLink.values.sorted { $0.seq < $1.seq }
+    }
 }
 
 /// One runtime session (a card). Lenient: only `id` is required.
@@ -178,10 +293,18 @@ struct RuntimeSession: Decodable, Identifiable, Equatable, Sendable {
     var anchorSeq: Int
     var createdAt: String?
     var lastActiveAt: String?
+    /// Vendor-bot sessions only (`driver == "gateway"`, contract 4b).
+    var avatar: RuntimeSessionAvatar?
+    var gateway: RuntimeSessionGateway?
+    var window: RuntimeSessionWindow?
+
+    /// A vendor bot's card (a gateway lane), not a CLI runtime.
+    var isVendorBot: Bool { driver == "gateway" || gateway != nil }
 
     private enum CodingKeys: String, CodingKey {
         case id, runtimeId, name, host, sessionId, state, connect, driver, terminalId, resumable
         case vendorSessionId, resume, look, looks, banner, seq, anchorSeq, createdAt, lastActiveAt
+        case avatar, gateway, window
     }
 
     init(from decoder: Decoder) throws {
@@ -205,10 +328,13 @@ struct RuntimeSession: Decodable, Identifiable, Equatable, Sendable {
         anchorSeq = ((try? c.decodeIfPresent(Int.self, forKey: .anchorSeq)) ?? nil) ?? 0
         createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? nil
         lastActiveAt = (try? c.decodeIfPresent(String.self, forKey: .lastActiveAt)) ?? nil
+        avatar = (try? c.decodeIfPresent(RuntimeSessionAvatar.self, forKey: .avatar)) ?? nil
+        gateway = (try? c.decodeIfPresent(RuntimeSessionGateway.self, forKey: .gateway)) ?? nil
+        window = (try? c.decodeIfPresent(RuntimeSessionWindow.self, forKey: .window)) ?? nil
     }
 }
 
-/// One transcript item. `kind`: user | step | text (more may come).
+/// One transcript item. `kind`: user | step | text | approval | task | handoff | note | notice (more may come).
 struct RuntimeSessionItem: Decodable, Identifiable, Equatable, Sendable {
     var seq: Int
     var kind: String
@@ -219,11 +345,58 @@ struct RuntimeSessionItem: Decodable, Identifiable, Equatable, Sendable {
     /// running | done | error
     var status: String?
     var isFinal: Bool?
+    /// `approval` items (contract 4d).
+    var approvalId: String?
+    var variant: String?
+    var title: String?
+    var detail: String?
+    var what: String?
+    var options: [RuntimeSessionApproval.Option]?
+    /// `handoff` items (contract 4d).
+    var linkId: String?
+    var direction: String?
+    var peer: RuntimeSessionHandoff.Peer?
+    var receiptStates: [String]?
+    var flagged: Int?
+    var traceId: String?
+    var taskId: String?
 
     var id: Int { seq }
 
+    /// This item as an approval; nil for any other kind.
+    var approval: RuntimeSessionApproval? {
+        guard kind == "approval", let approvalId else { return nil }
+        return RuntimeSessionApproval(approvalId: approvalId, variant: variant, title: title, detail: detail,
+                                      what: what, options: options ?? [], status: status)
+    }
+
+    /// This item as a handoff; nil for any other kind.
+    var handoff: RuntimeSessionHandoff? {
+        guard kind == "handoff", let linkId, let peer else { return nil }
+        return RuntimeSessionHandoff(seq: seq, linkId: linkId, direction: direction ?? "out", peer: peer,
+                                     state: receiptStates?.last ?? "sent", flagged: flagged ?? 0,
+                                     traceId: traceId, taskId: taskId)
+    }
+
     private enum CodingKeys: String, CodingKey { case seq, kind, text, tool, arg, result, status
         case isFinal = "final"
+        case approvalId, variant, title, detail, what, options
+        case linkId, direction, peer, receipts, screened, traceId, taskId
+    }
+    private struct Receipt: Decodable { var state: String? }
+    private struct Screened: Decodable { var flagged: Int? }
+
+    /// A handoff item rebuilt from its row (the strip keeps rows, merges them with fresh items).
+    init(handoff h: RuntimeSessionHandoff) {
+        seq = h.seq
+        kind = "handoff"
+        linkId = h.linkId
+        direction = h.direction
+        peer = h.peer
+        receiptStates = [h.state]
+        flagged = h.flagged
+        traceId = h.traceId
+        taskId = h.taskId
     }
 
     init(from decoder: Decoder) throws {
@@ -236,6 +409,19 @@ struct RuntimeSessionItem: Decodable, Identifiable, Equatable, Sendable {
         result = (try? c.decodeIfPresent(String.self, forKey: .result)) ?? nil
         status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? nil
         isFinal = (try? c.decodeIfPresent(Bool.self, forKey: .isFinal)) ?? nil
+        approvalId = (try? c.decodeIfPresent(String.self, forKey: .approvalId)) ?? nil
+        variant = (try? c.decodeIfPresent(String.self, forKey: .variant)) ?? nil
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
+        detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? nil
+        what = (try? c.decodeIfPresent(String.self, forKey: .what)) ?? nil
+        options = (try? c.decodeIfPresent([RuntimeSessionApproval.Option].self, forKey: .options)) ?? nil
+        linkId = (try? c.decodeIfPresent(String.self, forKey: .linkId)) ?? nil
+        direction = (try? c.decodeIfPresent(String.self, forKey: .direction)) ?? nil
+        peer = (try? c.decodeIfPresent(RuntimeSessionHandoff.Peer.self, forKey: .peer)) ?? nil
+        receiptStates = ((try? c.decodeIfPresent([Receipt].self, forKey: .receipts)) ?? nil)?.compactMap(\.state)
+        flagged = ((try? c.decodeIfPresent(Screened.self, forKey: .screened)) ?? nil)?.flagged
+        traceId = (try? c.decodeIfPresent(String.self, forKey: .traceId)) ?? nil
+        taskId = (try? c.decodeIfPresent(String.self, forKey: .taskId)) ?? nil
     }
 }
 

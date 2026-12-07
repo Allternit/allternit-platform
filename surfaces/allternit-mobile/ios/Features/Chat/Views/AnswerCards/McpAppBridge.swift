@@ -20,6 +20,13 @@ import WebKit
 //                  ui/update-model-context (forwarded to the next turn), ping
 //   notifications  ui/notifications/initialized, ui/notifications/size-changed,
 //                  ui/notifications/request-teardown, notifications/message
+// First-party apps (the runtime card and `allternit-board`) skip the Allow strip
+// for their own buttons, except `runtime_session_respond`: an approval is answered
+// by a person only, so the host draws its own confirm from the server's approval
+// item (never the card's words) and sends nothing without it. Their `ui/open-link`
+// may also use two in-app links, `allternit://connect/<pack>` and
+// `allternit://runtime-card/<id>`; every other app's `allternit://` link stays blocked.
+// Live window frames are fetched only while the card is in view.
 // Host -> View: ui/notifications/tool-input, tool-result (read-only tools only),
 // host-context-changed (display mode + size), ui/resource-teardown.
 // Every other request gets JSON-RPC -32601.
@@ -169,6 +176,65 @@ struct McpAppAsk: Equatable, Sendable {
     let question: String
     var detail: String? = nil
     var allowLabel: String = "Allow"
+    /// A vendor bot's approval: the detail reads in full, in plain text.
+    var isApproval: Bool = false
+}
+
+// MARK: - First-party apps and their in-app links
+
+extension AnswerAppRegion {
+    /// The Team board connector (contract 4e): answered in-process, first-party like the runtimes card.
+    static let boardConnectorId = "allternit-board"
+
+    /// The runtime card and the Team board. Never clamped or labelled as a vendor app; the only
+    /// apps whose buttons skip Allow and whose `ui/open-link` may use `allternit://connect` and `allternit://runtime-card`.
+    var isFirstPartyApp: Bool { serverId == Self.runtimesConnectorId || serverId == Self.boardConnectorId }
+}
+
+/// The two `allternit://` links a first-party card may open (GAP 2). Both stay inside Allternit.
+enum McpInAppLink: Equatable, Sendable {
+    /// Connect kit / connections, at that vendor pack's sign-in.
+    case connect(pack: String)
+    /// The chat that holds that runtime card.
+    case runtimeCard(id: String)
+
+    /// `allternit://connect/<pack>` or `allternit://runtime-card/<id>`; nil for anything else, a pack the vendor
+    /// catalog does not carry (`isKnownPack`), or an id with characters outside `[A-Za-z0-9_-]`.
+    static func parse(_ raw: String, isKnownPack: (String) -> Bool) -> McpInAppLink? {
+        guard let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "allternit",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil,
+              let kind = parts.host?.lowercased(), kind == "connect" || kind == "runtime-card" else { return nil }
+        let id = parts.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !id.isEmpty, id.count <= 128, parts.percentEncodedPath.hasPrefix("/"),
+              id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }) else { return nil }
+        if kind == "connect" { return isKnownPack(id) ? .connect(pack: id) : nil }
+        return .runtimeCard(id: id)
+    }
+}
+
+/// What a card's `runtime_session_respond` call asks the person. Built from the server's approval item,
+/// so a card cannot dress up what the tap answers.
+enum McpRespondConfirm {
+    static let tool = "runtime_session_respond"
+
+    /// Nil when the approval is gone, not pending, a handoff (never answered in the card), or the option is unknown:
+    /// then nothing is sent.
+    static func ask(arguments: [String: JSONValue]?, approval: RuntimeSessionApproval?, botName: String) -> McpAppAsk? {
+        let optionId = arguments?["optionId"]?.jString ?? ""
+        guard let approval, approval.status == "pending", approval.variant != "handoff", !optionId.isEmpty,
+              let option = approval.options.first(where: { $0.id == optionId }) else { return nil }
+        let what = approval.what ?? approval.detail ?? ""
+        let verb = option.kind == "deny" ? "Deny" : option.kind == "approve_always" ? "Always allow" : "Allow"
+        let title = approval.title.flatMap { $0.isEmpty ? nil : $0 } ?? "this request"
+        let asked = what.isEmpty ? "\(botName) asked." : "\(botName) asked:\n\(what)"
+        return McpAppAsk(
+            question: "\(verb): \(title)?",
+            detail: "\(asked)\n\nYou chose “\(option.label)”. Nothing is sent until you confirm.",
+            allowLabel: option.label,
+            isApproval: true
+        )
+    }
 }
 
 /// The card that owns the bridge: size, display mode, Allow, the next turn.
@@ -188,6 +254,12 @@ protocol McpAppBridgeHost: AnyObject {
     func bridgeOpenTerminal(_ terminalId: String) -> Bool
     /// Shows Allow / Not now; true only when the person pressed Allow.
     func bridgeConfirm(_ ask: McpAppAsk) async -> Bool
+    /// `allternit://connect/<pack>` from a first-party card: Connections at that pack's sign-in. False when it can't.
+    func bridgeOpenConnect(pack: String) -> Bool
+    /// `allternit://runtime-card/<id>` from a first-party card: open or focus that card's chat. False when it can't.
+    func bridgeOpenRuntimeCard(id: String) async -> Bool
+    /// True while the card is on screen and the app is active; Live window frames are fetched only then.
+    var bridgeIsVisible: Bool { get }
 }
 
 /// One MCP App View in one `WKWebView`. The web view is created once and only
@@ -254,6 +326,22 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         initTimeout?.cancel()
         isInitialized = false
         let app = app
+        #if DEBUG
+        // Fixture preview (-RuntimeCardFixture): the bundled card page with its dev fixture, no server.
+        if let fixture = RuntimeCardGallery.load(for: app) {
+            RuntimeCardGallery.installConsoleForwarder(webView.configuration.userContentController)
+            webView.configuration.userContentController.addUserScript(
+                WKUserScript(source: fixture.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            webView.loadFileURL(fixture.url, allowingReadAccessTo: fixture.directory)
+            loadTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.isInitialized = true
+                self.host?.bridgeDidInitialize()
+            }
+            return
+        }
+        #endif
         loadTask = Task { [weak self] in
             do {
                 let resource = try await McpAppRuntime.readResource(connectorId: app.serverId, uri: app.resourceUri)
@@ -303,6 +391,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         sendNotification("ui/notifications/host-context-changed", params: .object([
             "displayMode": .string(host?.bridgeDisplayMode.rawValue ?? McpAppDisplayMode.inline.rawValue),
             "containerDimensions": containerDimensions(),
+            "visible": .bool(host?.bridgeIsVisible ?? true),
         ]))
     }
 
@@ -388,8 +477,18 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         case "tools/call":
             guard let name = params?.at("name")?.jString, !name.isEmpty else { throw RPCError.invalid("tools/call needs a name.") }
+            // A vendor bot's approval: the host's own confirm, drawn from the server's item; no first-party skip.
+            if app.serverId == AnswerAppRegion.runtimesConnectorId, name == McpRespondConfirm.tool {
+                return try await respondWithConfirm(params?.at("arguments")?.jObject)
+            }
+            // Live window: frames only while the card is in view; input only while it is, and only the owner's own card.
+            if app.serverId == AnswerAppRegion.runtimesConnectorId, Self.windowTools.contains(name), host?.bridgeIsVisible != true {
+                if name == "runtime_session_window_input" { throw RPCError(code: -32000, message: "The card isn’t in view.") }
+                return .object(["content": .array([]), "structuredContent": .object(["paused": .bool(true)])])
+            }
             // Every write asks first; only a tool the server marks read-only runs straight away.
-            if !(await isReadOnly(name)) {
+            // The runtime card and the Team board are Allternit's own: their buttons are the owner's click.
+            if !app.isFirstPartyApp, !(await isReadOnly(name)) {
                 let allowed = await host?.bridgeConfirm(McpAppAsk(question: "Allow \(app.title) to run \(Self.toolLabel(name))?")) ?? false
                 guard allowed else { throw RPCError.declined }
             }
@@ -410,11 +509,25 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .object([:])
 
         case "ui/open-link":
-            // The built-in runtime card's terminal link is handled in-app: no Allow, no Safari.
-            if app.isFirstParty, let raw = params?.at("url")?.jString, let id = Self.terminalLinkId(raw) {
-                // Optional `?title=Claude%20Code` names the Code tab; old links have none.
-                DeepLinkRouter.shared.pendingLiveTitle = Self.terminalLinkTitle(raw)
-                guard host?.bridgeOpenTerminal(id) == true else { return .object(["isError": .bool(true)]) }
+            // GAP 2: only the runtime card and the board may open allternit://connect and allternit://runtime-card.
+            // Any other allternit:// link, from any app, is blocked below (not https).
+            if let raw = params?.at("url")?.jString, raw.lowercased().hasPrefix("allternit:") {
+                guard app.isFirstPartyApp,
+                      let link = McpInAppLink.parse(raw, isKnownPack: Self.isKnownVendorPack) else {
+                    // The built-in runtime card's terminal link is handled in-app: no Allow, no Safari.
+                    if app.serverId == AnswerAppRegion.runtimesConnectorId, let id = Self.terminalLinkId(raw) {
+                        DeepLinkRouter.shared.pendingLiveTitle = Self.terminalLinkTitle(raw)
+                        guard host?.bridgeOpenTerminal(id) == true else { return .object(["isError": .bool(true)]) }
+                        return .object([:])
+                    }
+                    return .object(["isError": .bool(true)])
+                }
+                switch link {
+                case .connect(let pack):
+                    guard host?.bridgeOpenConnect(pack: pack) == true else { return .object(["isError": .bool(true)]) }
+                case .runtimeCard(let id):
+                    guard await host?.bridgeOpenRuntimeCard(id: id) == true else { return .object(["isError": .bool(true)]) }
+                }
                 return .object([:])
             }
             guard let raw = params?.at("url")?.jString, let url = AnswerLinks.https(raw) else {
@@ -480,6 +593,28 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// The Live window tools of the runtimes connector (contract 4c).
+    private static let windowTools: Set<String> = ["runtime_session_window", "runtime_session_window_input"]
+
+    /// A pack the vendor catalog carries: a gateway runtime of the registry names it.
+    @MainActor
+    static func isKnownVendorPack(_ pack: String) -> Bool {
+        RuntimeRegistryStore.shared.runtimes.contains { $0.adapter.kind == "gateway" && $0.gateway?.pack == pack }
+    }
+
+    /// Reads the approval from the server, shows the host confirm, and only then sends the answer.
+    private func respondWithConfirm(_ arguments: [String: JSONValue]?) async throws -> JSONValue {
+        let sessionId = arguments?["runtimeSessionId"]?.jString ?? app.toolInput?["runtimeSessionId"]?.jString ?? ""
+        let approvalId = arguments?["approvalId"]?.jString ?? ""
+        guard !sessionId.isEmpty, !approvalId.isEmpty else { throw RPCError.invalid("respond needs a session and an approval.") }
+        let approval = try? await RuntimeSessionsClient().approval(sessionId: sessionId, approvalId: approvalId)
+        guard let ask = McpRespondConfirm.ask(arguments: arguments, approval: approval, botName: app.title) else {
+            throw RPCError(code: -32000, message: "That approval is no longer pending.")
+        }
+        guard await host?.bridgeConfirm(ask) == true else { throw RPCError.declined }
+        return try await McpAppRuntime.callTool(connectorId: app.serverId, name: McpRespondConfirm.tool, arguments: arguments)
+    }
+
     private func isReadOnly(_ tool: String) async -> Bool {
         if readOnly == nil {
             readOnly = (try? await McpAppRuntime.readOnlyTools(connectorId: app.serverId)) ?? [:]
@@ -497,6 +632,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             "containerDimensions": containerDimensions(),
             "locale": .string(Locale.current.identifier(.bcp47)),
             "timeZone": .string(TimeZone.current.identifier),
+            "visible": .bool(host?.bridgeIsVisible ?? true),
             "platform": .string("mobile"),
             "userAgent": .string("allternit-ios"),
             "deviceCapabilities": .object(["touch": .bool(true), "hover": .bool(false)]),
@@ -527,6 +663,11 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .allow
         }
         if url == nil || url?.scheme == "about" { return .allow }
+        #if DEBUG
+        // The DEBUG fixture preview loads the card page with loadFileURL; that one navigation is ours.
+        if let url, url.isFileURL, url.lastPathComponent == "runtime-card.v1.html", navigationAction.navigationType == .other,
+           RuntimeCardGallery.isEnabled { return .allow }
+        #endif
         if navigationAction.navigationType == .linkActivated, let link = AnswerLinks.https(url?.absoluteString) {
             let ask = McpAppAsk(question: "Open \(link.host ?? link.absoluteString)?", detail: String(link.absoluteString.prefix(1000)), allowLabel: "Open link")
             if await host?.bridgeConfirm(ask) == true { _ = await UIApplication.shared.open(link) }
