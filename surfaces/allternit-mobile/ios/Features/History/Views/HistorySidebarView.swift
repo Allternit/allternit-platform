@@ -163,7 +163,15 @@ struct RailPullSearchButton: View {
     var body: some View {
         Group {
             if pull.distance < 2 && !pull.armed {
-                GlassCircleButton(systemImage: "magnifyingglass", label: Self.label, size: 40, action: action)
+                Button(action: action) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.label)
             } else {
                 // Reduced motion: no widening with the finger, only the pill.
                 let progress = reduceMotion ? (pull.armed ? 1 : 0) : min(1, pull.distance / RailPullModel.threshold)
@@ -878,9 +886,6 @@ struct HistorySidebarView: View {
     @ViewBuilder
     private var railTail: some View {
         railActionRow("Add to rail", glyph: "plus", id: "railAdd") { isEditRailPresented = true }
-        if modeStore.shellMode != .aci {
-            railActionRow("ACI", glyph: "square.grid.2x2", id: "railAci") { openAci() }
-        }
     }
 
     private func openAci() {
@@ -1144,9 +1149,13 @@ struct HistorySidebarView: View {
                 newPill
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            // Centre on the page's orb line (ShellOrbLine: bottom 6 + orb 41 / 2).
+            .padding(.bottom, ShellOrbLineMetrics.bottom + ModeHubSpec.orbSize / 2 - 22)
         }
         .padding(.top, 28)
+        // The drawer's own colour (WorkspaceShell paints BgPrimary), so rows
+        // never show through the buttons and there is no second-colour band.
+        .background(Color("BgPrimary").allowsHitTesting(false))
     }
 
     /// The one bottom row of the Home and Code rails: More opens ACI, which
@@ -1239,7 +1248,6 @@ struct HistorySidebarView: View {
                     .background(Circle().fill(Color("BorderStrong")))
             }
             .frame(width: 44, height: 44)
-            .polishGlass(cornerRadius: 22)
             .contentShape(Circle())
         }
         .buttonStyle(DrawerCirclePressStyle())
