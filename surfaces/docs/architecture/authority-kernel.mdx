@@ -165,6 +165,8 @@ When a request is for the computer's owner, the computer also sends it to cloud-
 | `POST /api/v1/kernel/relay/requests` | A paired computer (device-token signature) | Stores the request (`kernel_approval_relay`). The first time a pending request arrives, it sends one push (category `KERNEL_APPROVAL`: approve needs device unlock, deny is shown as destructive). If the same request is sent again with a new status (approved, denied, expired, closed), the stored copy is closed. |
 | `GET /api/v1/kernel/relay/approvals` | Your signed-in session only | Your pending, unexpired requests as `kernel_approval` rows, each with `runtimeId` and `resolveRoute`. |
 | `POST /api/v1/kernel/relay/approvals/:runtime_id/:request_id/resolve` | Your signed-in session only | Body `{decision: "approve"\|"deny", note?}`. Sends the decision to that computer's own `POST /api/v1/kernel/approvals/resolve` and returns what the computer says: the signed token on approve, the denied request on deny, or the computer's error. |
+| `GET /api/v1/kernel/relay/receipts` | Your signed-in session only | Your own cloud receipt chain, newest first, in the same row shape as the computer's `GET /api/v1/kernel/receipts`. Query: `limit` (default 50, at most 200), `before` (an `idx`, to page). See [Your cloud receipts](#your-cloud-receipts). |
+| `GET /api/v1/kernel/relay/receipts/verify` | Your signed-in session only | Recomputes every hash, link and signature of your cloud chain, in the same report shape as the computer's `/verify`. |
 
 Rules:
 
@@ -172,6 +174,33 @@ Rules:
 - **Never a bot.** A request that carries a run, agent, internal-service, MCP-client or computer credential is refused with `forbidden_caller` and a `relay_refused` receipt before anything else happens. API keys are refused too.
 - **Expiry.** A copy past its deadline reads as expired and drops out of the list, and resolve answers 409 `token_expired` without contacting the computer. If the computer is offline, resolve answers 503 `kernel_unavailable` and nothing changes.
 - **Receipts on both sides.** cloud-api writes `relay_received`, `relay_forwarded` (before the decision is sent) and `relay_result` to its own log. The computer writes its usual resolve receipt.
+
+### Your cloud receipts
+
+Phones call only cloud-api, so they read your cloud-side receipts there: relay hops, `check` decisions for chats with no computer, cloud approval resolves, phone holds and autonomy level changes. Receipts kept on a computer stay on that computer (`GET /api/v1/kernel/receipts` there).
+
+Who may call: the same two checks as the phone routes above. A run, agent, internal-service, MCP-client or computer credential, or an API key, gets 403 `person_required`; no sign-in gets 401. You only ever see your own chain. Nothing is written.
+
+`GET /api/v1/kernel/relay/receipts?limit=50&before=120` answers:
+
+```json
+{ "ok": true, "body": {
+  "receipts": [ {
+    "receipt_id": "rcpt_…", "run_id": "chat_1", "idx": 119, "kind": "check", "decision": "ask",
+    "schema_id": "allternit.os.PolicyCheck", "action": "send_invoice",
+    "payload": { "tool": "send_invoice", "action_class": "money", "kind": "check", "decision": "ask" },
+    "payload_hash": "sha256:…", "prev_hash": "sha256:…", "hash": "sha256:…",
+    "signature": "…", "key_id": "…", "created_at": "2026-12-06T15:04:05.123Z"
+  } ],
+  "next_before": 70
+} }
+```
+
+- `next_before` is the `before` value for the next page, or `null` when there are no older rows.
+- `payload_hash` is computed when listed (SHA-256 of the stored payload). cloud-api's row hash covers the payload itself, so the column is not stored.
+- `action` comes from the payload: the tool for a `check`, the effect for a phone hold (`pay`), `autonomy_level: ask_first → auto_low` for an autonomy change. Relay hops and resolves carry only a request id, so their `action` is `null`; it is never guessed.
+
+`GET /api/v1/kernel/relay/receipts/verify` answers `{ "ok": true, "body": { "ok", "rows", "first_bad", "signed_by_previous_key", "previous_key_ids" } }`. `first_bad` is `null` or `{ "receipt_id", "idx", "reason" }`, where `reason` is `hash_mismatch` (a field was edited, including a `kind` or `decision` column that no longer matches the hashed payload), `broken_link` or `bad_signature`. Rows signed by an earlier cloud kernel key still verify against the key stored on the row, and count as `signed_by_previous_key`, not as tampering.
 
 ## The kernel in cloud-api
 
