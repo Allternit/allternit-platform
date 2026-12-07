@@ -40,8 +40,11 @@
 //! counts the later ones at debug level, so a Desktop that has not handed over the key does not
 //! log on every tool call.
 //!
-//! **Autonomy.** No onboarding consent receipt exists yet (CONTRACT.md 4.4), so the level is
-//! `ask_first` for every account.
+//! **Autonomy.** The level is the account's stored one ([`super::autonomy::level_for`], set by a
+//! person through `PUT /api/v1/kernel/autonomy` with a consent receipt, CONTRACT.md 4.4), read
+//! per call; no row or a store error is `ask_first`. It only moves the `file_write` and `network`
+//! rows (section 4.2): the five human-only classes are `HumanOnly` at every level and always need
+//! a fresh token, and a standing grant never answers them.
 //!
 //! The older `permission_policy` gate in `tool_routes::execute_tool` still runs first on the HTTP
 //! route (its stores move onto the kernel in step 11). A call runs only when both allow it, so a
@@ -74,8 +77,6 @@ pub const CHECK_SCHEMA_ID: &str = "allternit.os.PolicyCheckV1";
 pub const APPROVAL_REQUIRED: &str = "approval_required";
 /// How long a person has to answer a request `check` creates.
 const REQUEST_DEADLINE_MINS: i64 = 60;
-/// The level used until onboarding writes a consent receipt (CONTRACT.md 4.4).
-const AUTONOMY: AutonomyLevel = AutonomyLevel::AskFirst;
 /// The class recorded for a tool the table does not know. The enum is closed, so an unknown tool
 /// is written down as `file_write` and its rule is forced to `ask` (never allow).
 const DEFAULT_ASK_CLASS: ActionClass = ActionClass::FileWrite;
@@ -486,7 +487,8 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
         return Decision::Allow { receipt_id: None };
     }
     let cl = classify(ctx, action);
-    let rule = if cl.forced_ask { Rule::Ask } else { class_rule_in(cl.class, AUTONOMY, cl.cond) };
+    let autonomy: AutonomyLevel = super::autonomy::level_for(&ctx.db, &ctx.user_id, &ctx.tenant);
+    let rule = if cl.forced_ask { Rule::Ask } else { class_rule_in(cl.class, autonomy, cl.cond) };
     let payload = action.payload();
     let hash = match tokens::action_hash(&payload) {
         Ok(h) => h,
@@ -502,7 +504,7 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
     let mut receipt = json!({
         "event": "check", "check_id": check_id, "tool": action.tool, "surface": action.source.as_str(),
         "action_class": enum_str(cl.class), "classified_by": cl.by, "rule": rule_str(rule),
-        "autonomy_level": enum_str(AUTONOMY), "action_hash": hash, "mode": mode.as_str(),
+        "autonomy_level": enum_str(autonomy), "action_hash": hash, "mode": mode.as_str(),
         "caller_kind": enum_str(ctx.caller_kind), "token_presented": ctx.approval_token.is_some(),
     });
     if let Some((_, reason)) = ctx.class_override {
@@ -719,6 +721,47 @@ mod tests {
         let rm = Action::new(Source::Native, "file.remove", &json!({ "path": "/tmp/x" }));
         let d = check_blocking(&ctx(&db), &rm, Mode::Enforce, signer(), t0());
         assert!(matches!(d, Decision::NeedsToken { action_class: ActionClass::Irreversible, .. }));
+    }
+
+    fn set_level(db: &DbHandle, level: AutonomyLevel) {
+        let change = super::super::autonomy::Change { user_id: USER, tenant: "default", level, person_proof: "session", presence_proof: false };
+        super::super::autonomy::set_with_consent(db, &signer(), change, t0()).unwrap();
+    }
+
+    fn last_autonomy(db: &DbHandle) -> String {
+        db.connect()
+            .unwrap()
+            .query_row("SELECT json_extract(payload, '$.autonomy_level') FROM kernel_receipts WHERE kind = 'check' ORDER BY idx DESC LIMIT 1", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn full_autonomy_still_refuses_deploy_and_every_human_only_class_without_a_token() {
+        let db = DbHandle::new_memory().unwrap();
+        set_level(&db, AutonomyLevel::Full);
+        // A standing grant for the tool does not help either.
+        crate::authority::standing::set(&db.connect().unwrap(), USER, "site.deploy", true).unwrap();
+        for class in [ActionClass::Deploy, ActionClass::Money, ActionClass::ClientMessage, ActionClass::SecretNewHost, ActionClass::Irreversible] {
+            let c = ctx(&db).service(class, "test");
+            let d = check_blocking(&c, &Action::new(Source::Native, "site.deploy", &json!({ "class": enum_str(class) })), Mode::Enforce, signer(), t0());
+            assert!(matches!(d, Decision::NeedsToken { action_class, .. } if action_class == class), "{class:?} at full: {d:?}");
+            assert_eq!(last_decision(&db), APPROVAL_REQUIRED);
+            assert_eq!(last_autonomy(&db), "full", "check read the stored level");
+        }
+    }
+
+    #[test]
+    fn the_stored_level_is_what_check_applies() {
+        let db = DbHandle::new_memory().unwrap();
+        let read = Action::new(Source::Native, "file.read", &json!({ "path": "/tmp/x" }));
+        let _ = check_blocking(&ctx(&db), &read, Mode::Shadow, signer(), t0());
+        assert_eq!(last_autonomy(&db), "ask_first", "no row is ask_first");
+        set_level(&db, AutonomyLevel::AskRisky);
+        let _ = check_blocking(&ctx(&db), &read, Mode::Shadow, signer(), t0());
+        assert_eq!(last_autonomy(&db), "ask_risky");
+        // Outside the profile scope a write still asks at the top level.
+        set_level(&db, AutonomyLevel::Full);
+        assert!(matches!(check_blocking(&ctx(&db), &write_action(), Mode::Enforce, signer(), t0()), Decision::NeedsToken { .. }));
     }
 
     #[test]

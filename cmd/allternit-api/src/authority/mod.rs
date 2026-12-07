@@ -11,6 +11,7 @@
 //! | [`presence`] | Desktop approve needs Electron main's user-presence proof (Touch ID / Windows Hello) |
 //! | [`audit`] | The receipt log: per (principal, tenant) hash chain, Ed25519 signed, `append` + `verify_chain`; the tenant is always [`kernel_scope`] |
 //! | [`approvals`] | [`approvals::SqlAuthority`]: request, resolve, redeem; receipts written before acting |
+//! | [`autonomy`] | The stored per-account autonomy level (`kernel_autonomy`, V338): `GET`/`PUT /api/v1/kernel/autonomy`, person only, consent receipt first; `ask_first` when unset |
 //! | [`check`] | `check` at every tool-execution path: classify, apply autonomy, redeem a token for ask/human-only classes, receipt first; `ALLTERNIT_KERNEL_CHECK=off\|shadow\|enforce` |
 //! | [`relay`] | Owner requests go up to cloud-api for the phone push; the phone's decision comes back through the runtime relay to [`routes`] (step 18) |
 //! | [`secrets`] | `secret.use`: bind a credential by handle, first use toward a new host is human-only `secret_new_host` (step 10) |
@@ -25,6 +26,7 @@
 pub mod adapters;
 pub mod approvals;
 pub mod audit;
+pub mod autonomy;
 pub mod budget;
 pub mod check;
 pub mod keystore;
