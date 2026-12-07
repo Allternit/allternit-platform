@@ -64,6 +64,8 @@ class BotsRailActions(
     val onNewInProject: (projectId: String) -> Unit,
     val onCreateBot: () -> Unit,
     val onOpenGroups: () -> Unit,
+    /** Opens ACI: the row under Group chats (Eoj 12-05, same as Desktop's Bots rail and iOS). Null hides the row. */
+    val onOpenAci: (() -> Unit)? = null,
 )
 
 class BotRailFolder(val projectId: String, val title: String, val botIds: List<String>, val lastActivityAt: Long)
@@ -162,6 +164,7 @@ fun LazyListScope.botsDrawerRail(context: Context, store: BotModeStore, actions:
 
     // ONE row at the very bottom; no chat rows in the rail.
     item(key = "rail-groups") { GroupChatsRow(actions) }
+    actions.onOpenAci?.let { openAci -> item(key = "rail-aci") { AciRailRow(openAci) } }
 }
 
 /**
@@ -283,6 +286,21 @@ private fun MainBotTile(main: BotRecord, store: BotModeStore, roster: List<BotRe
             Text("Promote", color = c.textSecondary, fontSize = 13.sp)
         }
         message?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+    }
+}
+
+/** ACI: one row under Group chats, the same size as it. A tap opens ACI. */
+@Composable
+private fun AciRailRow(onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("botsRailAci")
+            .clickable(role = Role.Button, onClickLabel = "Opens ACI, the Allternit Computer Interface", onClick = onOpen).padding(start = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+        Text("ACI", color = c.textPrimary, fontSize = 16.sp)
     }
 }
 

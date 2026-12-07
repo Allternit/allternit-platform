@@ -204,7 +204,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         }
     }
     // Item 8: no composer in ACI, so Add a computer is the dark New pill bottom-right; it hides while the page scrolls down.
-    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { pairOpen = true }
+    AciNewPill("Add computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { pairOpen = true }
     }
     if (pairOpen) AciPairComputerSheet { pairOpen = false }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }

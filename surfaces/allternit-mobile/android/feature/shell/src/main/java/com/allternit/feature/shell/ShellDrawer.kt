@@ -106,6 +106,8 @@ internal fun ShellDrawer(
     onRetry: () -> Unit,
     onSearch: () -> Unit,
     onViewAll: () -> Unit,
+    /** The drawer's Bots and ACI rows (they left the mode switcher, Eoj 12-05): closes the drawer and opens that mode. */
+    onOpenMode: (ShellMode) -> Unit = onPickMode,
     onInbox: () -> Unit = {},
     inboxCount: Int = 0,
     newOptions: List<NewOption> = emptyList(),
@@ -134,6 +136,13 @@ internal fun ShellDrawer(
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
     // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
     val context = LocalContext.current
+    // Recents preview: the setting, plus what "Show N more" opened (Desktop recentsExtra, iOS recentsExtra). Edit rail changes the setting.
+    var recentsCount by remember { androidx.compose.runtime.mutableIntStateOf(RailRecentsPrefs.count(context)) }
+    var recentsMore by remember { mutableStateOf(RailRecentsPrefs.more(context)) }
+    var recentsSeeAll by remember { mutableStateOf(RailRecentsPrefs.seeAll(context)) }
+    var recentsExtra by remember(mode, status, date) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var editRail by remember { mutableStateOf(false) }
+    val visibleRecents = recents.take(recentsCount + if (recentsMore) recentsExtra else 0)
     val live = com.allternit.feature.code.rememberComputerSessions(
         enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
     )
@@ -192,7 +201,6 @@ internal fun ShellDrawer(
                         date = date,
                         onStatus = { status = it },
                         onDate = { date = it },
-                        onViewAll = onViewAll,
                     )
                 }
                 when {
@@ -235,8 +243,22 @@ internal fun ShellDrawer(
                             onNew = onNew,
                         )
                     }
-                    else -> items(recents, key = { "s-${it.id}" }) { session ->
-                        RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
+                    else -> {
+                        items(visibleRecents, key = { "s-${it.id}" }) { session ->
+                            RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
+                        }
+                        // "Show N more" (N = min(10, left)), then "Show less", then "See all" (Eoj 12-05, Desktop R1, iOS). Each can be switched off in Edit rail.
+                        val remaining = recents.size - visibleRecents.size
+                        if (recentsMore && remaining > 0) item(key = "recents-more") {
+                            DrawerActionRow("Show ${minOf(RailRecentsPrefs.MORE_STEP, remaining)} more", DesignR.drawable.ph_caret_down, "recentsShowMore") {
+                                recentsExtra += RailRecentsPrefs.MORE_STEP
+                            }
+                        } else if (recentsMore && recentsExtra > 0) item(key = "recents-less") {
+                            DrawerActionRow("Show less", DesignR.drawable.ph_caret_up, "recentsShowLess") { recentsExtra = 0 }
+                        }
+                        if (recentsSeeAll) item(key = "recents-see-all") {
+                            DrawerActionRow("See all", DesignR.drawable.ph_list_bullets, "recentsSeeAll", trailing = recents.size.toString(), onClick = onViewAll)
+                        }
                     }
                 }
                 // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
@@ -258,6 +280,15 @@ internal fun ShellDrawer(
                         }
                     }
                 }
+                // The end of the drawer's sections: Add to rail (opens Edit rail), then the Bots and ACI rows
+                // (they left the mode switcher, Eoj 12-05). Taps only.
+                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { editRail = true } }
+                if (mode != ShellMode.Bots) item(key = "rail-bots") {
+                    DrawerActionRow("Bots", DesignR.drawable.ph_cpu, "railBots") { onOpenMode(ShellMode.Bots) }
+                }
+                if (mode != ShellMode.Aci) item(key = "rail-aci") {
+                    DrawerActionRow("ACI", DesignR.drawable.ph_squares_four, "railAci") { onOpenMode(ShellMode.Aci) }
+                }
               }
                 // Room for the floating footer.
                 item(key = "foot-space") { Spacer(Modifier.height(92.dp)) }
@@ -271,6 +302,83 @@ internal fun ShellDrawer(
             newOptions = newOptions,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+    if (editRail) EditRailSheet(
+        count = recentsCount,
+        more = recentsMore,
+        seeAll = recentsSeeAll,
+        onCount = { recentsCount = it; RailRecentsPrefs.setCount(context, it) },
+        onMore = { recentsMore = it; RailRecentsPrefs.setMore(context, it) },
+        onSeeAll = { recentsSeeAll = it; RailRecentsPrefs.setSeeAll(context, it) },
+        onDismiss = { editRail = false },
+    )
+}
+
+/** One drawer row the same size as a recent: glyph, title, optional trailing text (iOS railActionRow). */
+@Composable
+private fun DrawerActionRow(title: String, icon: Int, testTag: String, trailing: String = "", onClick: () -> Unit) {
+    val view = LocalView.current
+    com.allternit.core.design.QuietSessionRow(
+        title = title,
+        time = trailing,
+        testTag = testTag,
+        onClick = { PolishHaptic.perform(view, PolishHaptic.Kind.Light); onClick() },
+        leading = { com.allternit.core.design.QuietSessionGlyph(icon) },
+    )
+}
+
+/**
+ * Edit rail: opened by the drawer's "Add to rail" row (Desktop's Edit rail sheet, folded to what the phone drawer has;
+ * iOS EditRailSheet). Taps only: how many recents show, "Show more", "See all".
+ */
+@Composable
+private fun EditRailSheet(
+    count: Int,
+    more: Boolean,
+    seeAll: Boolean,
+    onCount: (Int) -> Unit,
+    onMore: (Boolean) -> Unit,
+    onSeeAll: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    ShellSheet(title = "Edit rail", onDismiss = onDismiss, testTag = "editRailSheet", trailing = SheetAction("Done", onDismiss, bold = true, testTag = "editRailDone")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Recents shown", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.semantics { heading() })
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral.copy(alpha = 0.5f)).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                RailRecentsPrefs.options.forEach { n ->
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (n == count) c.bgPrimary else Color.Transparent)
+                            .testTag("editRailCount$n")
+                            .clickable(role = Role.RadioButton, onClickLabel = "Show $n recents") { onCount(n) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("$n", color = c.textPrimary, fontSize = 15.sp, fontWeight = if (n == count) FontWeight.SemiBold else FontWeight.Normal) }
+                }
+            }
+            EditRailToggle("Show more in the drawer", more, "editRailMore", onMore)
+            EditRailToggle("See all", seeAll, "editRailSeeAll", onSeeAll)
+            Text(
+                "Bots and ACI sit at the bottom of the drawer. Home and Code are in the mode switcher.",
+                color = c.textSecondary, fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditRailToggle(label: String, on: Boolean, testTag: String, onChange: (Boolean) -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(testTag)
+            .clickable(role = Role.Switch, onClickLabel = label) { onChange(!on) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = c.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = null)
     }
 }
 
@@ -373,7 +481,7 @@ private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -
     }
 }
 
-/** Recents · View all › · filter (iOS recentsLabel). */
+/** Recents · filter (iOS recentsLabel; View all became the See all row, Eoj 12-05). */
 @Composable
 private fun RecentsLabel(
     filtered: Boolean,
@@ -381,7 +489,6 @@ private fun RecentsLabel(
     date: RecentsDateFilter,
     onStatus: (RecentsStatusFilter) -> Unit,
     onDate: (RecentsDateFilter) -> Unit,
-    onViewAll: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
@@ -391,19 +498,6 @@ private fun RecentsLabel(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text("Recents", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-        Row(
-            modifier = Modifier
-                .heightIn(min = 32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .testTag("recentsSeeAll")
-                .clickable(role = Role.Button, onClickLabel = "Shows all your chats", onClick = onViewAll)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text("View all", color = c.textSecondary, fontSize = 14.sp)
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_right), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(11.dp))
-        }
         Box {
             Box(
                 modifier = Modifier

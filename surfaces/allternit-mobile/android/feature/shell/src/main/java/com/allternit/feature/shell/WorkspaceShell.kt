@@ -1241,6 +1241,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onRetry = ::reload,
                     onSearch = { openPage(ShellPage.Search) },
                     onViewAll = { openPage(ShellPage.AllChats) },
+                    onOpenMode = { setDrawer(false); pickMode(it) },
                     onInbox = { inboxOpen = true },
                     inboxCount = inbox.badgeCount,
                     newOptions = newOptions(),
@@ -1261,6 +1262,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                     botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
                                     page = ShellPage.Home
                                 },
+                                onOpenAci = { setDrawer(false); pickMode(ShellMode.Aci) },
                             ),
                         )
                     },
