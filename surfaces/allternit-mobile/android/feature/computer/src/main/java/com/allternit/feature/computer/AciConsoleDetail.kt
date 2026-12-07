@@ -1,5 +1,8 @@
 package com.allternit.feature.computer
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,11 +39,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -54,12 +60,16 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.DeviceAuth
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.ChatBackend
+import com.allternit.feature.chat.ChatBackends
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -191,6 +201,16 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
     var tab by remember { mutableStateOf(DetailTab.Overview) }
     // The row with any whole-disk change the Settings switch made, so Files updates at once.
     var current by remember(computer) { mutableStateOf(computer) }
+    // Auth on open (D2-13j, decision 7). Null = still checking. This Mac / local starts clear and is never checked.
+    val context = LocalContext.current
+    val backend = remember { ChatBackends.create(context) }
+    var auth by remember(computer.id) { mutableStateOf<OpenAuth?>(if (AciOpenAuth.isLocal(computer)) OpenAuth.Clear else null) }
+    var authAttempt by remember(computer.id) { mutableIntStateOf(0) }
+    LaunchedEffect(computer.id, authAttempt) {
+        if (AciOpenAuth.isLocal(computer)) return@LaunchedEffect
+        auth = null
+        auth = AciOpenAuth.check(computer, backend)
+    }
     ModalBottomSheet(onDismissRequest = onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgPrimary) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).testTag("aciConsoleDetail")) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -201,11 +221,21 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
             // say so once instead of ten tabs of "not available" (W7 GAP, S0 §5 "No Allternit runtime on this computer").
             if (computer.group == SAVED_SERVER_GROUP) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp).testTag("aciConsoleSavedServer"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (val a = auth) {
+                        null -> CNote("Connecting…")
+                        is OpenAuth.Ssh -> SshOpenCard(computer, a, backend, onRetry = { authAttempt++ }, onResult = { auth = it })
+                        else -> Unit
+                    }
                     CCard {
                         CTitle("No Allternit runtime on this computer")
                         CText("Allternit reaches this server over SSH. Live health, services, files and settings show here once the Allternit runtime runs on it.")
                     }
                     About(computer, null)
+                }
+            } else if (auth == OpenAuth.SessionEnded) {
+                // The cloud answered 401: the existing sign-in screen, never an invented re-verify.
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SessionEndedCard(computer, onSignedOut = onDone)
                 }
             } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,6 +265,118 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
             }
         }
     }
+}
+
+/**
+ * A cloud computer whose Allternit session ended. Sign in again signs this phone out, and the app's own sign-in screen
+ * (MainActivity's auth gate, SignInScreen) takes over; after signing in the computer opens as usual.
+ */
+@Composable
+private fun SessionEndedCard(computer: ConsoleComputer, onSignedOut: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.testTag("aciConsoleSessionEnded")) {
+        CCard {
+            CTitle("Your session ended")
+            CText("Sign in to Allternit again to open ${computer.name}.")
+            error?.let { CText(it, color = AllternitStatic.StatusError) }
+            AciPillButton(if (busy) "Signing out…" else "Sign in again", "aciConsoleSignInAgain") {
+                if (busy) return@AciPillButton
+                busy = true
+                error = null
+                scope.launch {
+                    val r = AllternitAuth.signOut()
+                    busy = false
+                    if (r.ok) onSignedOut() else { error = r.error ?: "Couldn't sign out. Try again." }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A saved SSH server that did not connect on open. Host key changed: both keys and Trust new key, with the add sheet's
+ * words and call (platform #3756, POST ssh-connections/:id/trust-host-key, api #3747); trusting needs DeviceAuth.confirm
+ * (it sets DeviceAuth.inProgress, so the app lock does not count the prompt as leaving). Other outcomes: the reason and
+ * Try again.
+ */
+@Composable
+private fun SshOpenCard(computer: ConsoleComputer, auth: OpenAuth.Ssh, backend: ChatBackend, onRetry: () -> Unit, onResult: (OpenAuth) -> Unit) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val r = auth.result
+    var trustConfirm by remember(auth) { mutableStateOf(false) }
+    var trustBusy by remember(auth) { mutableStateOf(false) }
+    var trustRefused by remember(auth) { mutableStateOf<String?>(null) }
+    val host = computer.address?.takeIf { it.isNotBlank() } ?: computer.name
+
+    fun trust(fingerprint: String) {
+        if (trustBusy) return
+        val activity = context.findActivity()
+        if (activity == null || !DeviceAuth.isDeviceSecure(context)) {
+            trustRefused = "Set a screen lock on this phone to trust a new key."
+            return
+        }
+        trustBusy = true
+        DeviceAuth.confirm(activity, "Trust the new key", host) { ok ->
+            if (!ok) { trustBusy = false; return@confirm }
+            scope.launch {
+                when (val t = SshAddApi(backend).trustHostKey(auth.sshId, fingerprint)) {
+                    is SshTrustResult.Answer -> onResult(if (t.result.success) OpenAuth.Clear else OpenAuth.Ssh(auth.sshId, t.result))
+                    is SshTrustResult.Refused -> { trustConfirm = false; trustRefused = t.message }
+                    is SshTrustResult.Failed -> { trustConfirm = false; trustRefused = t.message }
+                }
+                trustBusy = false
+            }
+        }
+    }
+
+    Column(Modifier.testTag(if (r.status == "host_key_changed") "aciConsoleHostKeyChanged" else "aciConsoleSshFailed")) {
+        CCard {
+            CText(r.error.orEmpty(), color = if (r.status == "unreachable") AllternitStatic.StatusWarning else AllternitStatic.StatusError, size = 14)
+            if (r.status == "host_key_changed") {
+                r.fingerprint?.let { SshMono("Seen now $it", secondary = true) }
+                r.expectedFingerprint?.let { SshMono("Trusted $it") }
+                trustRefused?.let { CText(it, color = AllternitStatic.StatusError) }
+                val seen = r.fingerprint
+                if (trustConfirm && seen != null) {
+                    Column(Modifier.testTag("aciConsoleTrustConfirmCard"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Trust the new key for $host?", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        SshMono("New $seen", secondary = true)
+                        r.expectedFingerprint?.let { SshMono("Trusted now $it") }
+                        Text("Only trust it if you changed this server’s key.", color = c.textSecondary, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.alpha(if (trustBusy) 0.45f else 1f)) {
+                                AciPillButton(if (trustBusy) "Trusting…" else "Trust this key", "aciConsoleTrustConfirm") { trust(seen) }
+                            }
+                            AciPillButton("Cancel", "aciConsoleTrustCancel") { if (!trustBusy) trustConfirm = false }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (seen != null) AciPillButton("Trust new key", "aciConsoleTrustNewKey") { trustRefused = null; trustConfirm = true }
+                        AciPillButton("Try again", "aciConsoleSshRetry") { onRetry() }
+                    }
+                }
+            } else {
+                AciPillButton("Try again", "aciConsoleSshRetry") { onRetry() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SshMono(text: String, secondary: Boolean = false) {
+    val c = AllternitTheme.colors
+    Text(text, color = if (secondary) c.textSecondary else c.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

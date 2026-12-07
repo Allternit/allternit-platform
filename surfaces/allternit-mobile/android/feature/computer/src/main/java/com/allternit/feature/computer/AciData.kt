@@ -305,6 +305,14 @@ object AciApi {
     }
 
     /**
+     * The open check for a cloud-routed computer (D2-13j): one `GET {cloud}/api/v1/computers/:id/host/snapshot`.
+     * True only on a 401, which means the Allternit session ended. Offline, asleep, 404 or any other answer is false:
+     * the tabs show those themselves, so the live view is not held back for them.
+     */
+    internal suspend fun sessionEnded(id: String): Boolean =
+        rawCall(ApiCall.request("GET", consoleUrl(id, "host/snapshot", emptyMap()), null))?.first == 401
+
+    /**
      * `GET {cloud}/api/v1/computers/snippets`: `{snippets:[{id,name,command,description?}]}` or a bare array (iOS #2770).
      * 404/405/501 = [HostRead.Unavailable]. Not tied to one computer, so there is no asleep case.
      */
@@ -772,4 +780,52 @@ sealed interface AciComputerEvent {
 internal fun wholeDiskBody(on: Boolean): JsonObject = kotlinx.serialization.json.buildJsonObject {
     put("wholeDisk", kotlinx.serialization.json.JsonPrimitive(on))
     if (on) put("confirm", kotlinx.serialization.json.JsonPrimitive(true))
+}
+
+/**
+ * What opening one computer asks before its live view (D2 decision 7: boot only if stopped, then auth, then live view;
+ * the boot part is the tile's, D2-12e). Same three cases as iOS D2-13i and web D2-13d.
+ */
+internal sealed interface OpenAuth {
+    /** Nothing to ask: this Mac / local, a check that passed, or one that could not tell (the tabs show their own errors). */
+    data object Clear : OpenAuth
+    /** The cloud answered 401: the Allternit session ended, so the phone signs in again through the normal sign-in screen. */
+    data object SessionEnded : OpenAuth
+    /** A saved SSH server did not connect. [sshId] is its saved connection (`/api/v1/ssh-connections/:id`). */
+    data class Ssh(val sshId: String, val result: SshConnectResult) : OpenAuth
+}
+
+/**
+ * The saved SSH connection behind a "Your servers" row: a connection whose id is the row id or one of its aliases, else the
+ * only connection with the row's host. Null when none or several match (nothing is guessed). Pure; [rows] are the
+ * `GET /api/v1/ssh-connections` objects.
+ */
+internal fun sshConnectionFor(computer: ConsoleComputer, rows: List<JsonObject>): String? {
+    val ids = setOf(computer.id) + computer.aliases
+    rows.firstOrNull { it.str("id") in ids }?.str("id")?.let { return it }
+    val host = computer.address?.takeIf { it.isNotBlank() } ?: return null
+    return rows.filter { it.str("host") == host }.singleOrNull()?.str("id")
+}
+
+internal object AciOpenAuth {
+    /** This Mac / local computers ask nothing extra. */
+    fun isLocal(computer: ConsoleComputer): Boolean = computer.kind == "desktop"
+
+    /**
+     * The open check. Cloud-routed rows: one host read, 401 = [OpenAuth.SessionEnded]. Saved SSH servers: connect through the
+     * user's computer (the same `connect` the add sheet uses); anything but connected is [OpenAuth.Ssh]. No computer to dial
+     * from, or no saved connection found, is [OpenAuth.Clear]: the saved-server card already says what is missing.
+     */
+    suspend fun check(computer: ConsoleComputer, backend: ChatBackend): OpenAuth = when {
+        isLocal(computer) -> OpenAuth.Clear
+        computer.group == SAVED_SERVER_GROUP -> {
+            val rows = (backend.runtimeJson("GET", "/api/v1/ssh-connections") as? RuntimeCall.Ok)?.body.listUnder("connections", "items")
+            when (val sshId = sshConnectionFor(computer, rows)) {
+                null -> OpenAuth.Clear
+                else -> SshAddApi(backend).connect(sshId).let { r -> if (r.success) OpenAuth.Clear else OpenAuth.Ssh(sshId, r) }
+            }
+        }
+        AciApi.sessionEnded(computer.id) -> OpenAuth.SessionEnded
+        else -> OpenAuth.Clear
+    }
 }
