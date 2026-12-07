@@ -21,8 +21,18 @@ final class ACINavStore: ObservableObject {
     /// Teach open full screen over ACI.
     @Published var isTeachOpen = false
 
+    /// An agent tile the Computers pane should scroll to (a chat line's Open).
+    @Published var focusRunId: String? = nil
+
     func open(_ tab: ACITab) {
         self.tab = tab
+    }
+
+    /// Chat line "Open": Computers, scrolled to that agent's tile.
+    func focusAgent(runId: String) {
+        tab = .computers
+        focusRunId = runId
+        NotificationCenter.default.post(name: .openComputerAgent, object: nil)
     }
 
     /// Teach full screen over the ACI screen on show (ACI home from the home
@@ -51,4 +61,9 @@ enum ACIOnceNudge {
     static func remember(_ name: String) {
         UserDefaults.standard.set("1", forKey: key(name))
     }
+}
+
+extension Notification.Name {
+    /// Posted by `ACINavStore.focusAgent`; the shell switches to ACI.
+    static let openComputerAgent = Notification.Name("allternit.openComputerAgent")
 }

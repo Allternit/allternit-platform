@@ -248,12 +248,25 @@ final class ACIAgentClient: @unchecked Sendable {
     /// (`POST /api/aci/handoff/:approval_id/approve`). `scope: "run"` is
     /// "Allow for this run" (same credential name + domain, this run only);
     /// nil is once. Callers ask for Face ID / the passcode first.
+    ///
+    /// Returns the server's answer: `note` is set when it approved once although
+    /// "task" was asked (B3). A 403 `forbidden_caller` / `person_required` throws
+    /// `ACIApproveError.needsSignedInApp`.
+    @discardableResult
     func approveHandoff(approvalId: String, scope: String? = nil,
-                        runtimeId: String? = nil, bearer: String? = nil) async throws {
+                        runtimeId: String? = nil, bearer: String? = nil) async throws -> ACIApproveResult {
         var body: Data?
         if let scope { body = try JSONSerialization.data(withJSONObject: ["scope": scope]) }
-        _ = try await send(path: "aci/handoff/\(Self.escape(approvalId))/approve",
-                           runtimeId: runtimeId, bearer: bearer, body: body)
+        do {
+            let (data, _) = try await send(path: "aci/handoff/\(Self.escape(approvalId))/approve",
+                                           runtimeId: runtimeId, bearer: bearer, body: body)
+            let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return ACIApproveResult(scope: o?["scope"] as? String, note: (o?["note"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        } catch {
+            // 403 forbidden_caller / person_required: only the signed-in app may approve.
+            if case APIError.httpError(let status, _) = error, status == 403 { throw ACIApproveError.needsSignedInApp }
+            throw error
+        }
     }
 
     /// Denies it (`POST /api/aci/handoff/:approval_id/deny`). No auth prompt.
@@ -475,8 +488,45 @@ struct ACIApprovalRequest: Sendable, Equatable, Identifiable {
     let credentialName: String?
     let credentialDomain: String?
     let message: String?
+    /// Batch card (B3): one approval for a group of the same action. `title` is the
+    /// server's own sentence ("Ada wants to delete 10 items in Reminders"); the item
+    /// labels are text read from the screen and are only ever shown, never obeyed.
+    var isBatch = false
+    var count: Int? = nil
+    var title: String? = nil
+    var items: [ACIApprovalItem] = []
+    var actionClass: String? = nil
+    /// "For this task" is shown only when the server says it is offered
+    /// (never for delete, payment or signing).
+    var taskGrantOffered = false
 
     var isCredential: Bool { kind == "credential" && credentialName != nil }
+}
+
+/// One line of a batch approval: `label_source` is "screen" (read from the screen).
+struct ACIApprovalItem: Sendable, Equatable, Identifiable {
+    var id: String { actionHash.isEmpty ? label : actionHash }
+    let label: String
+    let actionHash: String
+    let labelSource: String
+}
+
+/// `computer.subtask {phase, run_id, parent_run_id, goal, message?}` (B4): a
+/// run_subtask / run_parallel child loop started, stepped or finished.
+struct ACISubtaskEvent: Sendable, Equatable {
+    enum Phase: String, Sendable { case started, step, finished, unknown }
+    let phase: Phase
+    let runId: String
+    let parentRunId: String?
+    let goal: String?
+    let message: String?
+}
+
+/// What an approve answer says. `note` is set when "For this task" was
+/// asked for but the server approved once (delete, pay and sign never get a grant).
+struct ACIApproveResult: Sendable, Equatable {
+    let scope: String?
+    let note: String?
 }
 
 /// The bot needs the owner to do something (sign in, solve a puzzle, type a secret).
@@ -491,6 +541,11 @@ struct ACIHumanRequest: Sendable, Equatable {
 }
 
 enum ACIRunError: Error { case computerUnavailable }
+
+enum ACIApproveError: Error, LocalizedError {
+    case needsSignedInApp
+    var errorDescription: String? { "Approve from your signed-in app." }
+}
 
 struct ACIRerunTarget: Sendable, Equatable, Identifiable {
     var id: String { computerId }
@@ -552,7 +607,17 @@ enum ACIComputerEvent: Sendable, Equatable {
                 runId: str("run_id"), computerId: str("computer_id"), approvalId: approvalId,
                 kind: str("kind") ?? "action",
                 credentialName: cred?["name"] as? String, credentialDomain: cred?["domain"] as? String,
-                message: str("message")))
+                message: str("message"),
+                isBatch: str("kind") == "batch",
+                count: (d["count"] as? NSNumber)?.intValue,
+                title: str("title"),
+                items: (d["items"] as? [[String: Any]] ?? []).compactMap { o in
+                    guard let label = o["label"] as? String, !label.isEmpty else { return nil }
+                    return ACIApprovalItem(label: label, actionHash: (o["action_hash"] as? String) ?? "",
+                                           labelSource: (o["label_source"] as? String) ?? "screen")
+                },
+                actionClass: str("action_class"),
+                taskGrantOffered: (d["task_grant_offered"] as? Bool) ?? false))
         case "computer.human_requested":
             let secret = (d["secret"] as? Bool) ?? (str("secret") != nil)
             self = .humanRequested(ACIHumanRequest(
