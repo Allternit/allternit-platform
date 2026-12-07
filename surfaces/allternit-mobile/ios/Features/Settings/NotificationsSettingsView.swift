@@ -167,7 +167,7 @@ enum NotificationPrefs {
 // MARK: - Cloud notification settings
 
 /// `GET/PUT` against cloud-api for the account-wide notification settings.
-private enum NotificationsCloud {
+enum NotificationsCloud {
     struct Preference: Codable, Equatable, Identifiable {
         let event: String
         let title: String

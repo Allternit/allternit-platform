@@ -290,9 +290,112 @@ private struct ClassicBackdropCanvas: View {
                 Gradient(colors: [.clear, pick(1).opacity(0.10 + 0.05 * k), pick(0).opacity(dark ? 0.30 : 0.24)]),
                 startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
             blob(&context, CGPoint(x: w / 2, y: h * 1.02), w * 0.5, pick(0), 0.28 + 0.08 * k, blur: 50)
+        case "sunrise":
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
+                Gradient(colors: [Color(hex: "#ffb86b").opacity(dark ? 0.30 : 0.42), pick(0).opacity(0.10), .clear]),
+                center: CGPoint(x: w / 2, y: h * 1.05), startRadius: 0, endRadius: m * 0.75))
+        case "paper":
+            hatch(&context, size, gap: max(3, 16 * scale), angle: 0, opacity: dark ? 0.10 : 0.12)
+        case "dots":
+            let gap = max(4, 18 * scale)
+            context.opacity = dark ? 0.22 : 0.20
+            var y = gap / 2
+            while y < h {
+                var x = gap / 2
+                while x < w {
+                    let r = max(0.6, 1.1 * max(scale, 0.5))
+                    context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(ink))
+                    x += gap
+                }
+                y += gap
+            }
+            context.opacity = 1
+        case "contours":
+            let rings = 9
+            for i in 1...rings {
+                let k = Double(i) / Double(rings)
+                let rect = CGRect(x: w * 0.5 - m * k * 0.62, y: h * 0.42 - m * k * 0.5, width: m * k * 1.24, height: m * k)
+                context.opacity = 0.10 + 0.14 * (1 - k)
+                context.stroke(Path(ellipseIn: rect), with: .color(pick(0)), lineWidth: max(0.6, 1.1 * max(scale, 0.5)))
+            }
+            context.opacity = 1
+        case "stripes":
+            let band = max(6, 36 * scale)
+            context.opacity = dark ? 0.16 : 0.12
+            var x = -h
+            while x < w {
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: h)); p.addLine(to: CGPoint(x: x + band, y: h))
+                p.addLine(to: CGPoint(x: x + band + h, y: 0)); p.addLine(to: CGPoint(x: x + h, y: 0))
+                p.closeSubpath()
+                context.fill(p, with: .color(pick(0)))
+                x += band * 2
+            }
+            context.opacity = 1
+        case "linen":
+            let gap = max(2.5, 7 * scale)
+            hatch(&context, size, gap: gap, angle: 0, opacity: dark ? 0.06 : 0.07)
+            hatch(&context, size, gap: gap, angle: 90, opacity: dark ? 0.06 : 0.07)
+        case "checker":
+            let cell = max(5, 28 * scale)
+            context.opacity = dark ? 0.07 : 0.06
+            var row = 0
+            var y = 0.0
+            while y < h {
+                var col = 0
+                var x = 0.0
+                while x < w {
+                    if (row + col) % 2 == 0 { context.fill(Path(CGRect(x: x, y: y, width: cell, height: cell)), with: .color(ink)) }
+                    x += cell; col += 1
+                }
+                y += cell; row += 1
+            }
+            context.opacity = 1
+        case "night":
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [Color(hex: "#080b1c"), Color(hex: "#1b2552")]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+            let rand = Ascii.seeded(31)
+            for i in 0..<(scale >= 0.5 ? 70 : 24) {
+                let x = rand() * w, y = rand() * h * 0.85, r = (0.5 + rand() * 1.1) * max(scale, 0.6)
+                let twinkle = still ? 1 : 0.6 + 0.4 * sin(t * (0.6 + rand()) + Double(i))
+                context.opacity = 0.35 + 0.6 * twinkle * rand()
+                context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white))
+            }
+            context.opacity = 1
+        case "rain":
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [Color(hex: "#11151b"), Color(hex: "#1e2631")]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+            let rand = Ascii.seeded(37)
+            for _ in 0..<(scale >= 0.5 ? 60 : 22) {
+                let x = rand() * w, y0 = rand() * h, len = (14 + rand() * 40) * max(scale, 0.4)
+                let y = still ? y0 : Ascii.wrap(y0 / h + t * 0.05 * (0.5 + rand()), 1) * h
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: x - len * 0.12, y: y + len))
+                context.opacity = 0.08 + 0.2 * rand()
+                context.stroke(p, with: .color(Color(hex: "#cfe0f5")), lineWidth: max(0.5, 1 * max(scale, 0.5)))
+            }
+            context.opacity = 1
         default:
             break
         }
+    }
+
+    /// Ink for patterns: white on a dark screen, near-black on a light one.
+    private var ink: Color { dark ? .white : Color(white: 0.12) }
+
+    /// Evenly spaced hairlines across the whole canvas (0 = horizontal, 90 = vertical).
+    private func hatch(_ context: inout GraphicsContext, _ size: CGSize, gap: Double, angle: Double, opacity: Double) {
+        var p = Path()
+        if angle == 0 {
+            var y = gap
+            while y < size.height { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)); y += gap }
+        } else {
+            var x = gap
+            while x < size.width { p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)); x += gap }
+        }
+        context.opacity = opacity
+        context.stroke(p, with: .color(ink), lineWidth: 0.6)
+        context.opacity = 1
     }
 }
 

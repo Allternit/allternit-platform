@@ -30,10 +30,12 @@ struct BotProfile: Codable, Sendable, Equatable, Hashable {
     var groupChatEnabled: Bool
     var defaultPresetId: String?
     var botCategory: BotCategory?
+    /// The bot's own screen look (`botProfile.stage`, platform #3760); nil until one is saved.
+    var stage: BotStage?
 
     enum CodingKeys: String, CodingKey {
         case displayName, tagline, welcomeMessage, starterPrompts, accentColor
-        case groupChatEnabled, defaultPresetId, botCategory
+        case groupChatEnabled, defaultPresetId, botCategory, stage
     }
 
     init(from decoder: Decoder) throws {
@@ -45,6 +47,7 @@ struct BotProfile: Codable, Sendable, Equatable, Hashable {
         accentColor = try container.decodeIfPresent(String.self, forKey: .accentColor)
         groupChatEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .groupChatEnabled)) ?? true
         defaultPresetId = try container.decodeIfPresent(String.self, forKey: .defaultPresetId)
+        stage = try? container.decodeIfPresent(BotStage.self, forKey: .stage)
         // Unknown category strings decode to nil rather than failing the row.
         if let raw = try container.decodeIfPresent(String.self, forKey: .botCategory) {
             botCategory = BotCategory(rawValue: raw)
@@ -57,7 +60,8 @@ struct BotProfile: Codable, Sendable, Equatable, Hashable {
     init(displayName: String, tagline: String? = nil, welcomeMessage: String? = nil,
          starterPrompts: [String] = [], accentColor: String? = nil,
          groupChatEnabled: Bool = true, defaultPresetId: String? = nil,
-         botCategory: BotCategory? = nil) {
+         botCategory: BotCategory? = nil, stage: BotStage? = nil) {
+        self.stage = stage
         self.displayName = displayName
         self.tagline = tagline
         self.welcomeMessage = welcomeMessage
@@ -67,6 +71,12 @@ struct BotProfile: Codable, Sendable, Equatable, Hashable {
         self.defaultPresetId = defaultPresetId
         self.botCategory = botCategory
     }
+}
+
+/// A bot's screen look: a backdrop variant and a background colour (hex), both optional.
+struct BotStage: Codable, Sendable, Equatable, Hashable {
+    var variant: String?
+    var color: String?
 }
 
 /// Bot categories — keys and copy mirror `BOT_CATEGORIES` in

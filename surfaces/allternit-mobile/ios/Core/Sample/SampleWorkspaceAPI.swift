@@ -52,6 +52,11 @@ enum SampleWorkspaceAPI {
             return meetings
         }
 
+        // Bot settings hub (triggers, abilities, Behavior), quiet hours, a Catalog page.
+        if namespace == .v1, let settings = SampleBotSettings.shared.answer(method: method, parts: parts, body: body) {
+            return settings
+        }
+
         // Connect kit: account rows (cloud) and the computer's rows (relay).
         if namespace == .v1, let connections = SampleConnections.shared.answer(method: method, url: url, parts: parts, body: body) {
             return connections
