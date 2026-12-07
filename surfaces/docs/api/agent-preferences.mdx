@@ -41,6 +41,7 @@ All requests must include a valid bearer token in the `Authorization` header.
 | `write_in_my_style` | boolean | Write in my style. `true` by default, including when no row exists. |
 | `writing_style` | string | The user's writing-style profile (markdown, max 4000 characters). Empty until learned or written. |
 | `writing_style_learned_at` | string or null | RFC 3339 time the profile was last learned, or `null`. |
+| `style` | object | Behavior: `warmth`, `enthusiasm`, `headers` (headers and lists), `emoji`, each `less`, `default` or `more`, plus `instructions` (string, max 4000 characters). GET always returns all five; never saved = all `default` and `""`. See [Behavior](#behavior). |
 | `updated_at` | string | ISO 8601 timestamp of the last update. |
 
 The profile fields are composed into agent chats as an "About the user" layer. When `write_in_my_style` is `true` and `writing_style` is not empty, a "Writing as the user" layer follows it. See [Write in my style](#write-in-my-style).
@@ -75,6 +76,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   "write_in_my_style": true,
   "writing_style": "",
   "writing_style_learned_at": null,
+  "style": { "warmth": "default", "enthusiasm": "default", "headers": "default", "emoji": "default", "instructions": "" },
   "updated_at": "2026-08-13T14:22:00Z"
 }
 ```
@@ -97,6 +99,7 @@ Updates the caller's preferences. Omitted fields are merged with existing values
 | `personal_preferences` | string | No | Max 4000 characters. |
 | `write_in_my_style` | boolean | No | Turn Write in my style on or off. Omitted keeps the stored value. |
 | `writing_style` | string | No | Hand-edited writing-style profile, trimmed, max 4000 characters. Omitted keeps the stored value. An empty string clears the profile and `writing_style_learned_at`. |
+| `style` | object | No | Behavior patch. Each field you send replaces the stored one, omitted fields keep theirs, `"instructions": ""` clears the instructions. An unknown stop value is rejected with `422`. |
 
 Clients that do not send the newer fields keep working; nothing they omit is reset.
 
@@ -174,6 +177,27 @@ Don't use this style for your own replies to them.
 ```
 
 `STYLE.md` gets the same text under a `## Writing as the User` heading so CLI brains reading the workspace follow it. When the setting is off or the profile is empty, neither is added. User guide: [Write in my style](/guides/write-in-my-style).
+
+## Behavior
+
+Behavior is how the assistant sounds, separate from the answer layout above. It has four three-stop controls and free-text instructions. Your own Behavior (for Gizzi, your default assistant) is stored per user (`runtime_settings` key `behavior_style`, no migration). A bot's Behavior lives in its `SOUL.md` front matter. See [Bot Soul](/guides/bot-soul#behavior) and `GET|PUT /api/v1/agents/:id/behavior` in [Agent Workspaces](/api/agent-workspaces#behavior).
+
+`default` adds nothing to the system prompt. Every other stop adds exactly one line:
+
+| Control | `less` | `more` |
+|---------|--------|--------|
+| `warmth` | Keep a neutral, matter-of-fact tone. | Be warm and personable. |
+| `enthusiasm` | Stay calm and low-key; skip exclamation marks. | Be upbeat and show enthusiasm. |
+| `headers` | Write in plain paragraphs; avoid headers and lists. | Use headers and lists to structure answers. |
+| `emoji` | Do not use emoji. | Use emoji where they fit. |
+
+Instructions are added word for word inside a `<behavior_instructions>` … `</behavior_instructions>` block. The lines go after "Writing as the user" and before a client-sent system prompt. In a bot's chat, each field the bot sets overrides yours, and each field it leaves unset uses yours.
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"style": {"warmth": "more", "emoji": "less", "instructions": "Use metric units."}}' \
+  http://127.0.0.1:8013/api/agent-preferences
+```
 
 ## STYLE.md format
 

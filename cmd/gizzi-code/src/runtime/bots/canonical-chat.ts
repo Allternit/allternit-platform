@@ -16,6 +16,7 @@
  * drivable from plain bun tests with only a sandboxed GIZZI_CONFIG_DIR.
  */
 import { readFile, stat } from "node:fs/promises"
+import { soulBody, soulStyle, styleBlock } from "@/runtime/bots/behavior-style"
 import { join } from "node:path"
 import {
   type Bot,
@@ -221,8 +222,16 @@ export async function buildPersonaInjection(
   ]
   if (bot.description) sections.push("", bot.description)
 
-  if (soul?.trim()) {
-    sections.push("", "## SOUL (standing instructions)", "", soul.trim())
+  // Behavior front matter is settings, not prose: inject the body, then the
+  // style lines (default stops add nothing). Local bots have no user style
+  // to inherit; app bot chats merge the user's in allternit-api.
+  const soulText = soul ? soulBody(soul) : ""
+  if (soulText.trim()) {
+    sections.push("", "## SOUL (standing instructions)", "", soulText.trim())
+  }
+  const behavior = soul ? styleBlock(soulStyle(soul)) : undefined
+  if (behavior) {
+    sections.push("", "## Behavior", "", behavior)
   }
 
   const memorySections: string[] = []

@@ -31,6 +31,102 @@ pub fn agent_workspace_router() -> Router<Arc<AppState>> {
             "/agents/:id/workspace/file",
             get(read_workspace_file).put(write_workspace_file),
         )
+        .route("/agents/:id/behavior", get(get_behavior).put(put_behavior))
+}
+
+// ─── GET|PUT /agents/:id/behavior ─────────────────────────────────────────────
+// The bot's Behavior (behavior_style.rs) lives in SOUL.md front matter. GET
+// returns the bot's own set fields (`style`; unset = inherits the user's) and
+// `effective` (bot over the user's style). PUT patches `style` (fields
+// present replace, omitted keep, instructions "" clears) and rewrites only
+// the front matter; the SOUL body is kept byte for byte.
+
+fn behavior_response(conn: &rusqlite::Connection, user_id: &str, bot: &crate::behavior_style::BehaviorStyle) -> serde_json::Value {
+    let user = crate::behavior_style::load_user_style(conn, user_id);
+    json!({ "style": bot, "effective": bot.over(&user).resolved() })
+}
+
+fn read_bot_behavior(conn: &rusqlite::Connection, agent_id: &str) -> crate::behavior_style::BehaviorStyle {
+    use crate::behavior_style::soul_style;
+    let dir = workspace_dir_for(agent_id);
+    unify_legacy_files(&dir);
+    let from_soul = std::fs::read_to_string(dir.join("SOUL.md")).ok().map(|s| soul_style(&s)).filter(|b| !b.is_empty());
+    from_soul
+        .or_else(|| {
+            // gizzi-synced bots carry SOUL.md as the agent's system_prompt.
+            conn.query_row("SELECT system_prompt FROM agents WHERE id = ?1", params![agent_id], |r| r.get::<_, Option<String>>(0))
+                .ok()
+                .flatten()
+                .map(|p| soul_style(&p))
+        })
+        .unwrap_or_default()
+}
+
+async fn get_behavior(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if let Some(resp) = authorize_agent(&state.db, user.user_id.clone(), id.clone()).await {
+        return resp;
+    }
+    let db = state.db.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        let bot = read_bot_behavior(&conn, &id);
+        Ok::<_, rusqlite::Error>(behavior_response(&conn, &user.user_id, &bot))
+    })
+    .await;
+    match result {
+        Ok(Ok(v)) => Json(v).into_response(),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "internal error"}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PutBehaviorBody {
+    style: crate::behavior_style::BehaviorStyle,
+}
+
+async fn put_behavior(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<PutBehaviorBody>,
+) -> impl IntoResponse {
+    if let Err(field) = crate::behavior_style::validate(&body.style) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "field_too_long", "field": format!("style.{field}"), "max_chars": crate::behavior_style::INSTRUCTIONS_MAX })),
+        )
+            .into_response();
+    }
+    if let Some(resp) = authorize_agent(&state.db, user.user_id.clone(), id.clone()).await {
+        return resp;
+    }
+    let db = state.db.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let conn = db.connect().map_err(|e| e.to_string())?;
+        let next = read_bot_behavior(&conn, &id).apply(&body.style);
+        let dir = workspace_dir_for(&id);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("SOUL.md");
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        let written = crate::behavior_style::write_soul_style(&current, &next);
+        let tmp = dir.join(".SOUL.md.behavior.tmp");
+        std::fs::write(&tmp, written.as_bytes()).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        Ok(behavior_response(&conn, &user.user_id, &next))
+    })
+    .await;
+    match result {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => {
+            warn!("behavior write failed: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response()
+        }
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "internal error"}))).into_response(),
+    }
 }
 
 
