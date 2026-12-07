@@ -61,6 +61,29 @@ pub struct SqlAuthority {
     tenant: String,
 }
 
+/// Candidate from the stored request only. The request receipt is the authoritative tenant:
+/// approval_requests predates tenant columns. Missing/ambiguous provenance offers no trust UI.
+/// Never export the payload itself to the inbox or relay.
+pub fn request_trust_candidate(conn: &Connection, owner: &str, request_id: &str) -> Option<String> {
+    let (class, payload): (String, String) = conn.query_row(
+        "SELECT action_class, action_payload FROM approval_requests
+         WHERE request_id = ?1 AND owner_user_id = ?2 AND status = 'open'",
+        params![request_id, owner], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).ok()?;
+    if class != "network" { return None; }
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT tenant FROM kernel_receipts WHERE principal = ?1 AND kind = 'approval'
+         AND decision = 'request' AND json_valid(payload)
+         AND json_extract(payload, '$.event') = 'request'
+         AND json_extract(payload, '$.request_id') = ?2",
+    ).ok()?;
+    let tenants = stmt.query_map(params![owner, request_id], |r| r.get::<_, String>(0)).ok()?
+        .collect::<rusqlite::Result<Vec<_>>>().ok()?;
+    let [tenant] = tenants.as_slice() else { return None; };
+    let payload: Value = serde_json::from_str(&payload).ok()?;
+    super::trusted_hosts::trust_candidate(conn, owner, tenant, &payload)
+}
+
 /// The kernel's view of the caller's pending approvals (CONTRACT.md 6.4): the inbox row and
 /// `GET /api/v1/kernel/approvals?state=pending` both build from this. Open, unexpired,
 /// assigned to `owner` or to the literal "owner". Newest first. Read-only.
@@ -82,11 +105,14 @@ pub fn pending_requests(conn: &Connection, owner: &str, now: DateTime<Utc>) -> r
         }
         // An unreadable class is treated as the strictest one, like `load`.
         let human_only = enum_from::<ActionClass>(&class).map_or(true, allternit_authority::policy::is_human_only);
-        out.push(json!({
+        let trust_host = request_trust_candidate(conn, owner, &request_id);
+        let mut kernel = json!({
             "requestId": request_id, "runId": run_id, "assignee": assignee, "actionClass": class,
             "actionSummary": summary, "actionHash": hash, "deadline": deadline, "humanOnly": human_only,
             "attentionId": attention_id, "createdAt": created_at,
-        }));
+        });
+        if let Some(host) = trust_host { kernel["trustHost"] = json!(host); }
+        out.push(kernel);
     }
     Ok(out)
 }
@@ -706,6 +732,45 @@ mod tests {
     fn kernel() -> SqlAuthority {
         let db = DbHandle::new_memory().expect("db");
         SqlAuthority::new(db, Arc::new(ReceiptSigner::from_seed([7u8; 32]))).at(t0())
+    }
+
+    #[test]
+    fn trust_offer_uses_stored_network_payload_and_request_receipt_tenant() {
+        let k = kernel().with_tenant(Some("org_one".into()));
+        let mut b = body(None);
+        b.action_class = ActionClass::Network;
+        b.action_payload = json!({"tool": "http.post", "args": {"url": "https://API.Example.com/path", "body": "private"}}).as_object().unwrap().clone();
+        let req = k.request(&run(), b).unwrap();
+        let id = req.request_id.as_deref().unwrap();
+        let c = k.db.connect().unwrap();
+        assert_eq!(request_trust_candidate(&c, OWNER, id), Some("api.example.com".into()));
+        assert_eq!(request_trust_candidate(&c, "someone_else", id), None);
+        let rows = pending_requests(&c, OWNER, t0()).unwrap();
+        assert_eq!(rows[0]["trustHost"], "api.example.com");
+        assert!(rows[0].get("action_payload").is_none());
+        // Trust in another tenant cannot hide this request's offer.
+        c.execute("INSERT INTO kernel_trusted_hosts (owner_user_id, tenant, host, from_request_id, consent_receipt_id, added_at) VALUES (?1, 'org_two', 'api.example.com', ?2, 'receipt', 'now')", params![OWNER, id]).unwrap();
+        assert!(request_trust_candidate(&c, OWNER, id).is_some());
+        c.execute("INSERT INTO kernel_trusted_hosts (owner_user_id, tenant, host, from_request_id, consent_receipt_id, added_at) VALUES (?1, 'org_one', 'api.example.com', ?2, 'receipt', 'now')", params![OWNER, id]).unwrap();
+        assert_eq!(request_trust_candidate(&c, OWNER, id), None);
+    }
+
+    #[test]
+    fn trust_offer_excludes_non_network_non_native_and_untrustable_urls() {
+        let k = kernel();
+        for (class, tool, url) in [
+            (ActionClass::Money, "http.get", "https://api.example.com/"),
+            (ActionClass::Network, "url_to_markdown", "https://api.example.com/"),
+            (ActionClass::Network, "http.get", "http://api.example.com/"),
+            (ActionClass::Network, "http.get", "https://localhost/"),
+        ] {
+            let mut b = body(None);
+            b.action_class = class;
+            b.action_payload = json!({"tool": tool, "args": {"url": url}}).as_object().unwrap().clone();
+            let req = k.request(&run(), b).unwrap();
+            assert_eq!(request_trust_candidate(&k.db.connect().unwrap(), OWNER, req.request_id.as_deref().unwrap()), None);
+        }
+        assert!(pending_requests(&k.db.connect().unwrap(), OWNER, t0()).unwrap().iter().all(|r| r.get("trustHost").is_none()));
     }
 
     fn human() -> Caller {

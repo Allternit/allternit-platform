@@ -213,7 +213,7 @@ async fn request(
     let (handle, owner) = (tokio::runtime::Handle::current(), user.user_id.clone());
     with_kernel(&state, Some(super::kernel_scope(&user)), move |k| {
         let created = k.request(&caller, body)?;
-        super::relay::notify(&handle, &created, &owner);
+        super::relay::notify(&handle, &created, &owner, &k.parts().0);
         Ok(created)
     })
     .await
@@ -247,7 +247,7 @@ async fn resolve(
         let resolved = k.resolve(&caller, body)?;
         match &resolved {
             Resolution::Approved(t) => super::relay::notify_closed(&handle, &t.request_id, "approved", &t.expires_at),
-            Resolution::Denied(r) => super::relay::notify(&handle, r, &caller.principal),
+            Resolution::Denied(r) => super::relay::notify(&handle, r, &caller.principal, &k.parts().0),
         }
         Ok(resolved)
     })
