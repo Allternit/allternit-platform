@@ -56,3 +56,15 @@ Phone row heights remain measured by the existing reorder gesture; no fixed-heig
 These source changes require a Desktop package update and web deployment to appear for users. The PWA requires its separate deployment. Deployment remains a separate approved action.
 
 See the [user guide](/guides/sidebar-navigation).
+
+## Push or overlay
+
+`resolveShellLayout` in `src/shell/layout/resolve-shell-layout.ts` returns one of three modes:
+
+- `off` when the rail is closed.
+- `overlay` when the rail is open and `railWidth + 520 + (side pane open ? paneWidth : 0) > shell width`.
+- `push` otherwise.
+
+The shell width comes from a ResizeObserver on the shell frame. In `overlay`, `ShellFrame.tsx` places the same rail element over the view with a scrim. Click outside, Escape, the sidebar shortcut or opening a view closes it. A closed rail is `visibility: hidden`, so it is out of the tab order. The side pane stays its own grid column at every width, and the main column is `minmax(0, 1fr)`.
+
+Touch sizing follows the pointer and width, not width alone: `useIsMobile` means a coarse pointer and a width under 768. The Tailwind variant `coarse:` uses the same query and replaces `max-md:` in the shell. The test is `resolve-shell-layout.test.ts`. The Desktop minimum window (600 x 400) must ship with the overlay rail, never before it.

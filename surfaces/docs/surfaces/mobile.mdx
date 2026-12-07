@@ -315,6 +315,7 @@ On ai.allternit.com on a phone and in the m.allternit.com app, the menu (tap **â
   - **Code:** Projects, Artifacts, Automation Tasks and More, then your recent code threads grouped by repository.
   - **ACI:** MCP Apps, ACI Extensions, Computers, Teach and More, then your pinned apps and recent agent runs.
   - **Bots:** the Desktop Bots rail, sized for touch. **Home** (the Bots home) and **â‹¯** at the top, your main bot as a big tile with a crown (tap it for its main chat), the **Promote** row, **Projects**, **Bots** (each with what it is doing; amber means it needs you) and **Group chats** pinned at the bottom above the New button.
+- **Same rows as Desktop.** Recents shows **Show N more**, **Show less** and **See all** (the same rail-model settings as Desktop). The Bots drawer has an **ACI** row under Group chats, and an **Add to rail** row opens the **Edit rail** sheet. The mode switcher lists Home and Code; ACI is reached from its drawer row. Rows keep the phone size (16.5 px labels, 44 px touch height); the 13 px row recipe is Desktop only.
 - **Bottom of the menu.** Your avatar with a ring that shows your cloud usage (tap it for Settings), **Phones**, and a floating **New** button: New chat in Home, New thread in Code and Bots, New session in ACI. Press and hold **New** for the other ways to start and **Quick task**.
 
 Developer notes: the mode list is shared with Desktop through `src/shell/mode-buttons.ts`. The phone keeps the active mode in `usePhoneNav().mode`. Opening a mode's own section (Chats, Bots, Code or ACI) sets the mode. Shared sections (Projects, Artifacts, Automation Tasks, Settings) keep the current mode. `setMode` switches modes from the Shelves hub (`ModeHubHost.tsx`). The drawer has no visible title bar; its title stays for screen readers. The Bots rail is the Desktop one: `PhoneDrawer` renders `ShellRail` with `embedded` and `mode="bot"` (`BotModeRail` reads `usePhoneSurface()` for touch sizes and turns off drag-to-promote). `phone.css` `.phone-bot-rail` scales its type and keeps **Group chats** above the floating footer.
@@ -363,6 +364,10 @@ The phone composer is the Desktop composer: the top deck, the message box and th
 - **Create bot.** A short sheet: a name, then [Look](/guides/bot-avatars#choose-a-look) with the same Library, Describe, Your photo and Initials as Desktop, then **Create**. Accent colour, role, instructions, brain and computer are under **More options**.
 - **Connections.** The apps button at the top of the Bots home opens the apps your bots can use: what is connected (with **Sign in** where a sign-in expired), apps by category with **Add**, and your subscriptions.
 - A bot's main chat is found again on every phone instead of being made again, so a bot has one **Main chat**.
+
+## Android and PWA drawer
+
+The Android app and the m.allternit.com PWA use the same drawer rows: Recents **Show more** and **See all**, the Bots drawer **ACI** row, **Add to rail**, and a Home and Code switcher. The first time you open an ACI view (Browser, Computers, Files, Extensions, Teach, Meetings), a short intro explains it, shown once per account on every device.
 
 ## Section screens and Settings
 

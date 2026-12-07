@@ -507,6 +507,25 @@ The selected mode, rail tab and **New** row have a translucent glass highlight w
 
 Developer notes: the controls are `RailControls` in `src/shell/FloatingWidgets.tsx`; the mode list is `src/shell/mode-buttons.ts`. `src/shell/titlebar-clearance.ts` owns the traffic-light offset (72px in Electron, 4px on the web and in full screen). It listens for the Desktop preload's `enter-full-screen` / `leave-full-screen` window events, and it updates `--titlebar-traffic-w` / `--titlebar-controls-w` for any top bar that pads past the controls. The sidebar wordmark is `src/shell/rail/RailWordmark.tsx`.
 
+## Window and panes
+
+The Desktop window can be as small as 600 x 400 (it was 1024 x 768). The window is still capped to your screen's work area.
+
+- **Rail over the view.** When the rail and the view do not both fit, the rail slides over the view with a dim layer behind it instead of squeezing the view. Click outside, press Escape, or press the sidebar shortcut to close it. Opening a view from the rail closes it too. With reduced motion there is no slide.
+- **Side pane.** The side pane keeps its own column. It never closes, resizes or moves because of window size. The view next to it shrinks to fit, with no sideways scroll at 600 wide.
+- **Small mouse windows keep desktop sizes.** A narrow window with a mouse keeps 28 px controls and the Desktop rail. The touch drawer is for touch screens.
+- **Drag the window** from any empty space in the title bar. Buttons, links and tabs in the bar still click.
+- **Rail footer.** More, Search and your account row stay at the bottom of the rail while the list scrolls.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘\ / Ctrl+\ | Show or hide the sidebar |
+| ⌘⇧\ / Ctrl+Shift+\ | Show or hide the side pane |
+
+Tooltips on both toggles show their shortcut. An empty side pane lists the panel kinds (Artifact, Changes, Activity) as buttons.
+
+Developer notes: `src/shell/layout/resolve-shell-layout.ts` decides the rail mode from the shell frame width (a ResizeObserver in `ShellFrame.tsx`). See [Sidebar layout](/architecture/sidebar-layout#push-or-overlay). The minimum size is set on the main window in `surfaces/allternit-desktop/src/main/unified-main.ts`.
+
 ## Approvals
 
 Requests that need your say-so appear in the inbox with the exact action. On a Mac the app asks for Touch ID before an approval is sent, and on Windows it asks for Windows Hello. Desktop on Linux, or a computer with no biometric, cannot approve: approve from the web or your phone. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
