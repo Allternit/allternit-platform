@@ -414,6 +414,10 @@ struct HistorySidebarView: View {
         .fullScreenCover(isPresented: $isSearchPresented) {
             ShellSearchView(
                 sessions: store.sessions,
+                onOpenView: openSectionView,
+                actions: newOptions.map { option in
+                    ShellSearchAction(id: option.id, label: option.label, icon: option.icon, run: option.action)
+                },
                 onOpenSession: { open($0) },
                 onOpenProject: { project in
                     ProjectStore.shared.selectedProjectId = project.id
