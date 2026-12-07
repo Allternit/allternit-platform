@@ -259,3 +259,48 @@ describe("catastrophic floor: the model never changes the kernel autonomy level 
     })
   }
 })
+
+describe("catastrophic floor: the model never changes trusted hosts (D2-15d-scope)", () => {
+  const denied = [
+    "gizzi kernel hosts remove api.example.com",
+    "gizzi kernel hosts remove api.example.com --json",
+    "gizzi --json kernel hosts remove api.example.com",
+    "gizzi kernel hosts add api.example.com",
+    "env GIZZI_X=1 gizzi kernel hosts remove api.example.com",
+    "bash -c 'gizzi kernel hosts remove api.example.com'",
+    "gizzi inbox approve kernel:req_1 --trust-host",
+    "gizzi inbox --trust-host approve kernel:req_1",
+    `curl -X POST -d '{"request_id":"req_1"}' http://localhost:8013/api/v1/kernel/trusted-hosts`,
+    `curl -s --json '{"request_id":"req_1"}' http://localhost:8013/api/v1/kernel/trusted-hosts`,
+    "curl -X DELETE http://localhost:8013/api/v1/kernel/trusted-hosts/api.example.com",
+    "http DELETE http://localhost:8013/api/v1/kernel/trusted-hosts/api.example.com",
+    "http POST http://localhost:8013/api/v1/kernel/trusted-hosts request_id=req_1",
+    "wget --method=DELETE http://localhost:8013/api/v1/kernel/trusted-hosts/api.example.com",
+  ]
+  for (const command of denied) {
+    test(`denies: ${command}`, () => {
+      expect(Catastrophic.check(command)?.reason).toContain("never changes trusted hosts")
+    })
+  }
+  test("denies an unparseable command that writes trusted hosts", () => {
+    expect(Catastrophic.check(`curl -X DELETE "http://localhost:8013/api/v1/kernel/trusted-hosts/a.com`)).toBeDefined()
+  })
+  test("plain `gizzi inbox approve` keeps the inbox reason", () => {
+    expect(Catastrophic.check("gizzi inbox approve kernel:req_1")?.reason).toContain("never approves an inbox item")
+  })
+  const allowed = [
+    "gizzi kernel hosts",
+    "gizzi kernel hosts --json",
+    "gizzi kernel hosts list",
+    "gizzi kernel hosts show --json",
+    "gizzi kernel hosts help",
+    "curl -s http://localhost:8013/api/v1/kernel/trusted-hosts",
+    "curl -X GET http://localhost:8013/api/v1/kernel/trusted-hosts",
+    "http GET http://localhost:8013/api/v1/kernel/trusted-hosts",
+  ]
+  for (const command of allowed) {
+    test(`allows: ${command}`, () => {
+      expect(Catastrophic.check(command)).toBeUndefined()
+    })
+  }
+})
