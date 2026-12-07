@@ -281,12 +281,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     val moreButton: @Composable () -> Unit = {
         LibraryIconButton(com.allternit.core.design.R.drawable.ph_dots_three, "Thread options", "botThreadMenu", enabled = !acting) { menuOpen = true }
     }
-    val startNewThread = { prefill = ""; deck = DeckTab.Threads }
     // The chat column; on Threads and Tasks it runs inside BotDockFrame, which gives the header the list's scroll.
     val chatColumn: @Composable ColumnScope.(Modifier) -> Unit = { dockMod ->
             if (framed) BotFrameHeader(
                 bot, tasks = deck == DeckTab.Tasks, frame = frame, waiting = store.waitingCount(bot.id),
-                onBack = nav::back, onNew = startNewThread, botPill = botPill, more = moreButton,
+                onBack = nav::back, botPill = botPill, more = moreButton,
             ) else {
             // The thread top (iOS threadTop): back, the bot chip, ⋯.
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -351,11 +350,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                         }
                     }
                     DeckTab.Threads -> Column(Modifier.fillMaxSize()) {
-                        BotThreadsOverview(store, bot.id, modifier = Modifier.weight(1f), frame = frame, onNew = startNewThread) { open(it) }
+                        BotThreadsOverview(store, bot.id, modifier = Modifier.weight(1f), frame = frame) { open(it) }
                         composer(false) { startThread(it.text) }
                     }
                     DeckTab.Tasks -> Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) { BotThreadTasks(store, bot, sessionId, frame = frame, onNew = startNewThread) { open(it) } }
+                        Box(Modifier.weight(1f)) { BotThreadTasks(store, bot, sessionId, frame = frame) { open(it) } }
                         composer(false) { req -> deck = DeckTab.Thread; vm.send(req) }
                     }
                     DeckTab.Bot -> Column(Modifier.fillMaxSize()) {
