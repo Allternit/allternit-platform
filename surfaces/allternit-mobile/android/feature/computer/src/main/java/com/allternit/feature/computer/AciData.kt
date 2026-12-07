@@ -662,22 +662,41 @@ class AciAgentClient(private val backend: ChatBackend) {
         }
     }
 
-    /** One frame of the computer's screen, or of one run's own display on Linux (`?run_id=`). Raw image bytes, or JSON holding a base64 image. */
-    suspend fun screenshot(computerId: String, runId: String? = null, target: String? = null): ByteArray? {
+    /** One frame of the computer's screen, or of one run's own display on Linux (`?run_id=`). Null unless a picture came back. */
+    suspend fun screenshot(computerId: String, runId: String? = null, target: String? = null): ByteArray? =
+        (screenshotResult(computerId, runId, target) as? AciScreenshot.Image)?.bytes
+
+    /**
+     * Same call with the reason kept (iOS computerStill): 404 / 409 / 501 are [AciScreenshot.NoScreen] (paired and SSH computers
+     * answer 409, an older server 404 or 501), so the tile can stop asking; no answer, any other non-2xx or an unreadable body is
+     * [AciScreenshot.Failed], so the tile asks again on its next tick.
+     */
+    suspend fun screenshotResult(computerId: String, runId: String? = null, target: String? = null): AciScreenshot {
         val path = computerPath(computerId, "screenshot") + (runId?.let { "?run_id=" + Uri.encode(it) } ?: "")
-        val (status, bytes) = backend.runtimeBytes(path, "image/png, application/json", target) ?: return null
-        if (status !in 200..299 || bytes.isEmpty()) return null
+        val (status, bytes) = backend.runtimeBytes(path, "image/png, application/json", target) ?: return AciScreenshot.Failed
+        if (status == 404 || status == 409 || status == 501) return AciScreenshot.NoScreen
+        if (status !in 200..299 || bytes.isEmpty()) return AciScreenshot.Failed
         if (bytes[0] == '{'.code.toByte()) {
-            val o = runCatching { ApiJson.default.parseToJsonElement(String(bytes)) }.getOrNull() as? JsonObject ?: return null
-            val b64 = o.str("image") ?: o.str("screenshot") ?: o.str("data") ?: return null
-            return runCatching { android.util.Base64.decode(b64.substringAfter(','), android.util.Base64.DEFAULT) }.getOrNull()
+            val o = runCatching { ApiJson.default.parseToJsonElement(String(bytes)) }.getOrNull() as? JsonObject ?: return AciScreenshot.Failed
+            val b64 = o.str("image") ?: o.str("screenshot") ?: o.str("data") ?: return AciScreenshot.Failed
+            val decoded = runCatching { android.util.Base64.decode(b64.substringAfter(','), android.util.Base64.DEFAULT) }.getOrNull()
+            return if (decoded != null && decoded.isNotEmpty()) AciScreenshot.Image(decoded) else AciScreenshot.Failed
         }
-        return bytes
+        return AciScreenshot.Image(bytes)
     }
 
     suspend fun approve(runId: String, deny: Boolean) {
         backend.runtimeJson("POST", "/api/aci/approve/" + Uri.encode(runId) + if (deny) "?deny=true" else "", "{}")
     }
+}
+
+/** What `GET /computers/:id/screenshot` came back with (iOS ComputerStill). */
+sealed interface AciScreenshot {
+    class Image(val bytes: ByteArray) : AciScreenshot
+    /** The computer has no screen picture to give (404 / 409 / 501): do not ask again. */
+    data object NoScreen : AciScreenshot
+    /** No answer or a bad one: try again later. */
+    data object Failed : AciScreenshot
 }
 
 /** Who is acting on a `computer.action` (the bot's name, avatar and colour). */

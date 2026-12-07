@@ -62,6 +62,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.EmptyBox
 import com.allternit.core.design.R as DesignR
+import com.allternit.core.rfb.ComputerBootView
 import com.allternit.core.rfb.ComputersApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -71,10 +72,12 @@ import kotlinx.coroutines.withContext
 /**
  * Computer screens (Shell IA D2-10c; iOS ComputerScreenTile / ACIComputerScreens, PR #3779; web ComputerScreenTile #1691).
  * Online computers show a real still from `GET /api/v1/computers/:id/screenshot`, refreshed every 30 s and only while the
- * tile is on screen and the app is resumed. No still (paired and SSH computers answer 409, an older server 404/501, and
- * [AciAgentClient.screenshot] reports every non-2xx as null): the wallpaper plus the status line, and the tile stops asking.
- * Stopped: a Start button using [ComputersApi.start], never for a saved SSH server. `bootSlot` is where step 12e puts the boot
- * view (the default is "Starting…").
+ * tile is on screen and the app is resumed. No screen (paired and SSH computers answer 409, an older server 404/501, which
+ * [AciAgentClient.screenshotResult] reports as [AciScreenshot.NoScreen]): the wallpaper plus "doesn't share a screen picture",
+ * and the tile stops asking. A failed ask (no answer, 5xx, unreadable body) shows "Couldn't load the picture" and asks again
+ * on the next 30 s tick, as iOS does.
+ * Stopped: a Start button, never for a saved SSH server. Start runs the in-tile boot (D2-12e; iOS 12d, web 12c): the A:// mark,
+ * the real phase from [ComputersApi.boot], the computer's real event lines if it has any, and a failure with Retry.
  */
 internal const val SCREEN_REFRESH_MS = 30_000L
 private const val SCREEN_ASPECT = 16f / 10f
@@ -91,6 +94,8 @@ private sealed interface ScreenStill {
     data object Loading : ScreenStill
     data object Ready : ScreenStill
     data class None(val message: String) : ScreenStill
+    /** The last ask failed; it asks again on the next tick. */
+    data object Error : ScreenStill
 }
 
 private fun ConsoleComputer.screenStatusWord(): String = when (status.lowercase()) {
@@ -112,8 +117,6 @@ internal fun ComputerScreenTile(
     onStarted: () -> Unit,
     /** Re-reads the still when the list reloads. */
     reloadKey: Int = 0,
-    /** Boot view while a stopped computer starts (12e). null = "Starting…". */
-    bootSlot: (@Composable (ConsoleComputer) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
@@ -122,7 +125,20 @@ internal fun ComputerScreenTile(
     var still by remember(computer.id) { mutableStateOf<ScreenStill>(ScreenStill.Idle) }
     var image by remember(computer.id) { mutableStateOf<ImageBitmap?>(null) }
     var starting by remember(computer.id) { mutableStateOf(false) }
-    var startError by remember(computer.id) { mutableStateOf<String?>(null) }
+    var bootPhase by remember(computer.id) { mutableStateOf("Starting") }
+    var bootLines by remember(computer.id) { mutableStateOf<List<String>>(emptyList()) }
+    var bootFailure by remember(computer.id) { mutableStateOf<String?>(null) }
+    fun startBoot() {
+        starting = true
+        bootFailure = null
+        bootLines = emptyList()
+        scope.launch {
+            when (val r = ComputersApi.boot(computer.id, { bootPhase = it }, { bootLines = it })) {
+                is ComputersApi.Result.Ok -> { starting = false; onStarted() }
+                is ComputersApi.Result.Failed -> { starting = false; bootFailure = r.message }
+            }
+        }
+    }
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -151,16 +167,20 @@ internal fun ComputerScreenTile(
         if (!watching) return@LaunchedEffect
         if (image == null) still = ScreenStill.Loading
         while (true) {
-            val bytes = withContext(Dispatchers.IO) { runCatching { client.screenshot(computer.id) }.getOrNull() }
-            val bmp = bytes?.let { b ->
-                withContext(Dispatchers.Default) { runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
-            }
-            if (bmp != null) {
-                image = bmp
-                still = ScreenStill.Ready
-            } else if (image == null) {
-                still = ScreenStill.None("This computer doesn't share a screen picture.")
-                return@LaunchedEffect // nothing to refresh
+            val got = withContext(Dispatchers.IO) { runCatching { client.screenshotResult(computer.id) }.getOrDefault(AciScreenshot.Failed) }
+            when (got) {
+                is AciScreenshot.Image -> {
+                    val bmp = withContext(Dispatchers.Default) {
+                        runCatching { BitmapFactory.decodeByteArray(got.bytes, 0, got.bytes.size)?.asImageBitmap() }.getOrNull()
+                    }
+                    if (bmp != null) { image = bmp; still = ScreenStill.Ready } else if (image == null) still = ScreenStill.Error
+                }
+                AciScreenshot.NoScreen -> {
+                    image = null
+                    still = ScreenStill.None("This computer doesn't share a screen picture.")
+                    return@LaunchedEffect // nothing to refresh
+                }
+                AciScreenshot.Failed -> if (image == null) still = ScreenStill.Error // asks again next tick
             }
             delay(SCREEN_REFRESH_MS)
         }
@@ -169,6 +189,7 @@ internal fun ComputerScreenTile(
     val line = when {
         !running -> statusWord
         still is ScreenStill.None -> (still as ScreenStill.None).message
+        still is ScreenStill.Error -> "Couldn't load the picture"
         else -> statusWord
     }
     val detail = listOf(computer.os, computer.address ?: computer.provider).filter { it.isNotBlank() }.joinToString(" · ")
@@ -206,26 +227,12 @@ internal fun ComputerScreenTile(
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canStart) {
-                            if (starting) {
-                                if (bootSlot != null) bootSlot(computer) else {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                                        Text("Starting…", color = Color.White, fontSize = 13.sp)
-                                    }
-                                }
+                            if (starting || bootFailure != null) {
+                                ComputerBootView(bootPhase, bootLines, bootFailure, onRetry = { startBoot() })
                             } else {
                                 Box(
                                     Modifier.heightIn(min = 44.dp).clip(CircleShape).background(Color.White)
-                                        .clickable(role = Role.Button, onClickLabel = "Start ${computer.name}") {
-                                            scope.launch {
-                                                starting = true
-                                                startError = null
-                                                when (val r = ComputersApi.start(computer.id)) {
-                                                    is ComputersApi.Result.Ok -> { starting = false; onStarted() }
-                                                    is ComputersApi.Result.Failed -> { starting = false; startError = r.message }
-                                                }
-                                            }
-                                        }
+                                        .clickable(role = Role.Button, onClickLabel = "Start ${computer.name}") { startBoot() }
                                         .padding(horizontal = 18.dp).testTag("aciScreenStart"),
                                     contentAlignment = Alignment.Center,
                                 ) { Text("Start", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
@@ -237,9 +244,6 @@ internal fun ComputerScreenTile(
                             }
                         } else {
                             Text(if (stopped) statusWord else "$statusWord…", color = Color.White, fontSize = 13.sp)
-                        }
-                        startError?.let {
-                            Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp))
                         }
                     }
                 }
