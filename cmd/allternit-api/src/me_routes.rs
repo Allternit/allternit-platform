@@ -1,6 +1,6 @@
 //! Current user profile routes.
 
-use axum::extract::Extension;
+use axum::extract::{Extension, Query};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -22,6 +22,7 @@ pub fn me_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/me", get(get_current_user))
         .route("/me/usage", get(get_my_usage))
+        .route("/me/usage/report", get(get_my_usage_report))
         .route("/me/usage/settings", get(get_my_usage_settings).put(put_my_usage_settings))
         .route("/me/organization", post(create_personal_organization))
 }
@@ -269,6 +270,117 @@ async fn proxy_usage_settings(
         }
         Err(e) => {
             warn!("Usage settings proxy unreachable: {}", e);
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "error": "usage_metering_unreachable",
+                    "message": format!("The usage metering service could not be reached: {e}"),
+                })),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Query keys the cloud usage report accepts. Anything else is dropped.
+const USAGE_REPORT_KEYS: [&str; 8] =
+    ["group_by", "from", "to", "scope", "project_id", "client", "model", "format"];
+/// `group_by` values the cloud report accepts (cloud-api me_usage.rs GroupBy).
+const USAGE_REPORT_GROUPS: [&str; 5] = ["day", "model", "project", "key", "client"];
+
+/// Pick the forwardable report params and reject a bad `group_by` the same
+/// way cloud-api does (400), so the local runtime never forwards junk.
+fn usage_report_query(
+    params: &std::collections::HashMap<String, String>,
+) -> Result<Vec<(String, String)>, String> {
+    if let Some(group) = params.get("group_by").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        if !USAGE_REPORT_GROUPS.contains(&group) {
+            return Err("group_by must be day, model, project, key or client.".to_string());
+        }
+    }
+    let mut out: Vec<(String, String)> = USAGE_REPORT_KEYS
+        .iter()
+        .filter_map(|k| {
+            params
+                .get(*k)
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| ((*k).to_string(), v.clone()))
+        })
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// `GET /me/usage/report` -- grouped usage rows. Usage is metered in the
+/// cloud (the same source `/me/usage` proxies), so this forwards to
+/// cloud-api's `/api/v1/me/usage/report` and returns its rows unchanged
+/// (`{object, group_by, from, to, rows:[{group, requests, prompt_tokens,
+/// completion_tokens, cost_usd}]}`).
+async fn get_my_usage_report(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> axum::response::Response {
+    let query = match usage_report_query(&params) {
+        Ok(q) => q,
+        Err(message) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "bad_request", "message": message })),
+            )
+                .into_response();
+        }
+    };
+    let Some(base_url) = state.config.cloud_api_url() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "usage_metering_unavailable",
+                "message": "Usage metering is not configured on this backend (no cloud API URL).",
+            })),
+        )
+            .into_response();
+    };
+    let url = format!("{}/api/v1/me/usage/report", base_url.trim_end_matches('/'));
+    let mut request = crate::net_client::client()
+        .get(&url)
+        .query(&query)
+        .header("x-allternit-user-id", &user.user_id);
+    if let Some(authorization) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    {
+        request = request.header(axum::http::header::AUTHORIZATION, authorization);
+    }
+    match request.send().await {
+        Ok(response) => {
+            let status = StatusCode::from_u16(response.status().as_u16())
+                .unwrap_or(StatusCode::BAD_GATEWAY);
+            let content_type = response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .cloned();
+            let disposition = response
+                .headers()
+                .get(axum::http::header::CONTENT_DISPOSITION)
+                .cloned();
+            match response.bytes().await {
+                Ok(bytes) => {
+                    let mut out = (status, bytes).into_response();
+                    if let Some(v) = content_type {
+                        out.headers_mut().insert(axum::http::header::CONTENT_TYPE, v);
+                    }
+                    if let Some(v) = disposition {
+                        out.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, v);
+                    }
+                    out
+                }
+                Err(_) => status.into_response(),
+            }
+        }
+        Err(e) => {
+            warn!("Usage report proxy unreachable: {}", e);
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({
@@ -541,5 +653,37 @@ async fn create_personal_organization(
             )
                 .into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod usage_report_tests {
+    use super::usage_report_query;
+    use std::collections::HashMap;
+
+    fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn report_query_keeps_known_keys_and_rejects_bad_group() {
+        let q = usage_report_query(&map(&[
+            ("group_by", "day"),
+            ("from", "2026-12-01"),
+            ("to", "2026-12-08"),
+            ("evil", "x"),
+            ("model", " "),
+        ]))
+        .unwrap();
+        assert_eq!(
+            q,
+            vec![
+                ("from".to_string(), "2026-12-01".to_string()),
+                ("group_by".to_string(), "day".to_string()),
+                ("to".to_string(), "2026-12-08".to_string()),
+            ]
+        );
+        assert!(usage_report_query(&map(&[("group_by", "weekday")])).is_err());
+        assert!(usage_report_query(&map(&[])).unwrap().is_empty());
     }
 }

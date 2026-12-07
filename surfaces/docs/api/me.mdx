@@ -21,6 +21,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 |--------|------|-------------|
 | GET | `/me` | Get the current user profile. |
 | GET | `/me/usage` | Get weekly usage metering for the caller. |
+| GET | `/me/usage/report` | Grouped usage rows (`group_by` day, model, project, key or client; `from`, `to`). Forwarded to the cloud API, same rows as the cloud report. |
 | POST | `/me/organization` | Create a personal organization (self-hosted/no-Clerk only). |
 | GET | `/me/flags` | Read the caller's account UI flags (Allternit Cloud). |
 | PUT | `/me/flags` | Set account UI flags (Allternit Cloud). |
