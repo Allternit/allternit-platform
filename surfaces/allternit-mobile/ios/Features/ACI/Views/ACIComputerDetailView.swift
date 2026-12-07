@@ -1,5 +1,7 @@
 import SwiftUI
 import AllternitFilesKit
+import ClerkKit
+import ClerkKitUI
 
 /// A computer's detail (design 4A): Desktop, Files and Inbox requests rows,
 /// then its status. Files is a row that pushes the Files screens; there is
@@ -434,6 +436,329 @@ struct ACIBrowserComputerCover: View {
         case "resetting": return "Resetting…"
         case "error": return "Problem"
         default: return "Stopped"
+        }
+    }
+}
+
+// MARK: - Auth on open (Shell IA D2-13i)
+
+/// What opening one computer asks before its detail (D2 decision 7: boot if
+/// stopped, then auth, then the live detail). Same cases as web D2-13d
+/// (ai `ComputerAuthCard.tsx`) and Android D2-13j (`AciConsoleDetail.kt`):
+/// a cloud-routed computer whose session ended, a saved SSH server whose
+/// host key changed, any other failure. This iPhone's own computers ask
+/// nothing extra: the app lock (D2-13f) already covers the app.
+enum ACIComputerOpenAuth: Equatable {
+    /// Nothing to ask (or a check that could not tell).
+    case clear
+    /// One host read answered 401, or there is no cloud session at all.
+    case sessionEnded
+    case hostKeyChanged(connectionId: String, newFingerprint: String, oldFingerprint: String?)
+    case failed(String)
+
+    static let hostKeyFallback = SSHConnectAnswer.fallback["host_key_changed"]
+        ?? "The host key is not the one seen last time, so Allternit did not sign in."
+
+    /// Running (online, not still starting): only then is anything checked; a
+    /// stopped or starting computer shows its own state first.
+    static func isRunning(_ c: ACIComputersClient.ConsoleComputer) -> Bool {
+        c.isOnline && !["starting", "creating", "booting"].contains(c.status.lowercased())
+    }
+
+    /// The saved SSH connection behind a "Your servers" row: its id or alias,
+    /// else the one connection on its host (web `findSshConnectionId`).
+    static func connectionId(for c: ACIComputersClient.ConsoleComputer, in connections: [SSHConnection]) -> String? {
+        let ids = Set([c.id] + c.aliases)
+        if let hit = connections.first(where: { ids.contains($0.id) }) { return hit.id }
+        guard let address = c.address else { return nil }
+        let onHost = connections.filter { $0.host == address }
+        return onHost.count == 1 ? onHost[0].id : nil
+    }
+
+    /// A connect answer as what the screen must ask for (web `needOfConnect`).
+    static func of(_ r: SSHConnectAnswer, connectionId: String) -> ACIComputerOpenAuth {
+        if r.success { return .clear }
+        if r.status == "host_key_changed", let seen = r.fingerprint {
+            return .hostKeyChanged(connectionId: connectionId, newFingerprint: seen, oldFingerprint: r.expectedFingerprint)
+        }
+        return .failed(r.error ?? (r.status == "host_key_changed" ? hostKeyFallback : "The server did not connect."))
+    }
+
+    /// The open check. Saved SSH server: connect (no matching connection =
+    /// nothing to ask). This iPhone's own desktop: nothing. Anything else:
+    /// one GET host/snapshot; 401 or no session = session ended, any other
+    /// answer = nothing to ask (the tabs show their own errors).
+    @MainActor static func check(_ c: ACIComputersClient.ConsoleComputer) async -> ACIComputerOpenAuth {
+        if ACISavedServers.isSaved(c) {
+            let api = SSHConnectionsClient()
+            guard let connections = try? await api.listConnections(),
+                  let id = connectionId(for: c, in: connections) else { return .clear }
+            return of(await api.connectAnswer(id: id), connectionId: id)
+        }
+        if c.kind == "desktop" { return .clear }
+        return await cloudSessionEnded(computerId: c.id) ? .sessionEnded : .clear
+    }
+
+    /// Only the status matters here: ACIComputersClient folds a 401 into a
+    /// plain server message, so this one read asks the cloud API directly.
+    @MainActor private static func cloudSessionEnded(computerId: String) async -> Bool {
+        let token: String?
+        do {
+            if let clerk = try await AuthManager.shared.getToken() { token = clerk } else { token = try await AuthManager.shared.effectiveToken() }
+        } catch {
+            return false
+        }
+        guard let token, !token.isEmpty else { return true }
+        let id = computerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? computerId
+        var request = URLRequest(url: AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v1/computers/\(id)/host/snapshot"))
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        // Offline or unreachable is not an auth answer.
+        guard let answer = try? await URLSession.shared.data(for: request) else { return false }
+        return (answer.1 as? HTTPURLResponse)?.statusCode == 401
+    }
+}
+
+/// Face ID / passcode before Trust new key, through the app lock's own check
+/// (D2-13f), so its cover does not fire for the prompt. Used by the open
+/// check below and by the add sheet's Trust new key (#3755).
+enum ACITrustOwnerCheck: Equatable {
+    case passed, cancelled, blocked(String)
+
+    @MainActor static func run(host: String) async -> ACITrustOwnerCheck {
+        switch await AppLockStore.shared.confirmOwner(reason: "Trust the new key for \(host)") {
+        case .success: return .passed
+        case .cancelled: return .cancelled
+        case .unavailable: return .blocked(AppLockStore.noPasscodeReason)
+        case .failed: return .blocked("Allternit couldn’t confirm it’s you. Try again.")
+        }
+    }
+}
+
+/// Runs the open check once the computer is running and shows the detail
+/// only when nothing is left to ask. A stopped or asleep computer shows the
+/// detail straight away (its own state; it is never woken here).
+struct ACIComputerAuthGate<Content: View>: View {
+    let computer: ACIComputersClient.ConsoleComputer
+    @ViewBuilder let content: () -> Content
+
+    @State private var need: ACIComputerOpenAuth? = nil
+    @State private var attempt = 0
+    @Environment(\.dismiss) private var dismiss
+
+    private var running: Bool { ACIComputerOpenAuth.isRunning(computer) }
+
+    var body: some View {
+        Group {
+            if !running || need == .some(.clear) {
+                content()
+            } else {
+                NavigationStack {
+                    ScrollView {
+                        card.padding(16)
+                    }
+                    .background(Color("BgPrimary"))
+                    .navigationTitle(computer.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+                }
+            }
+        }
+        .task(id: "\(computer.id)-\(attempt)-\(running)") {
+            guard running else { return }
+            need = nil
+            need = await ACIComputerOpenAuth.check(computer)
+        }
+    }
+
+    @ViewBuilder
+    private var card: some View {
+        switch need {
+        case nil, .some(.clear):
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Connecting to \(computer.name)…")
+                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 32)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("aciAuthChecking")
+        case .some(.sessionEnded):
+            ACIAuthSessionEndedCard(name: computer.name) { attempt += 1 }
+        case .some(.hostKeyChanged(let connectionId, let seen, let old)):
+            ACIAuthHostKeyCard(host: computer.address ?? computer.name, connectionId: connectionId,
+                               newFingerprint: seen, oldFingerprint: old,
+                               onNeed: { need = $0 }, onRetry: { attempt += 1 })
+                .id("\(connectionId)-\(seen)")
+        case .some(.failed(let message)):
+            consoleCard {
+                ACIAuthWarnLine(message)
+                ACIPillButton(title: "Try again") { attempt += 1 }
+                    .accessibilityIdentifier("aciAuthRetry")
+            }
+            .accessibilityIdentifier("aciAuthFailed")
+        }
+    }
+}
+
+private struct ACIAuthWarnLine: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.statusError)
+            Text(text).font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private func authMono(_ text: String, secondary: Bool = false) -> some View {
+    Text(text)
+        .font(.system(size: 12, design: .monospaced))
+        .foregroundColor(Color(secondary ? "TextSecondary" : "TextTertiary"))
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+}
+
+/// "Your session ended" + Sign in again: the app's own Clerk sign-in sheet
+/// (the same AuthView Settings uses when signed out). Closing it checks again.
+private struct ACIAuthSessionEndedCard: View {
+    let name: String
+    let onRetry: () -> Void
+    @ObservedObject private var auth = AuthManager.shared
+    @State private var isSigningIn = false
+
+    var body: some View {
+        consoleCard {
+            Text("Your session ended")
+                .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                .accessibilityAddTraits(.isHeader)
+            Text("Sign in to Allternit again to open \(name).")
+                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            ACIPillButton(title: "Sign in again") { isSigningIn = true }
+                .disabled(!auth.isClerkConfigured)
+                .accessibilityIdentifier("aciAuthSignInAgain")
+        }
+        .accessibilityIdentifier("aciAuthSessionEnded")
+        .sheet(isPresented: $isSigningIn, onDismiss: {
+            auth.refreshAuthState()
+            onRetry()
+        }) {
+            if auth.isClerkConfigured {
+                AuthView(mode: .signIn)
+                    .environment(Clerk.shared)
+            }
+        }
+    }
+}
+
+/// Host key changed on open: both keys, Trust new key, then a confirm step
+/// whose button also says Trust new key (#3755 words and call). Face ID /
+/// passcode runs before the trust is posted.
+private struct ACIAuthHostKeyCard: View {
+    let host: String
+    let connectionId: String
+    let newFingerprint: String
+    let oldFingerprint: String?
+    let onNeed: (ACIComputerOpenAuth) -> Void
+    let onRetry: () -> Void
+
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var refused: (message: String, seen: String?, given: String?)? = nil
+    @State private var ownerError: String? = nil
+
+    var body: some View {
+        consoleCard {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.statusError)
+                Text("The server’s key changed")
+                    .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Text(ACIComputerOpenAuth.hostKeyFallback)
+                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            if !confirming {
+                authMono("Seen now \(newFingerprint)", secondary: true)
+                if let old = oldFingerprint, !old.isEmpty { authMono("Trusted \(old)") }
+            }
+            if let r = refused {
+                VStack(alignment: .leading, spacing: 4) {
+                    ACIAuthWarnLine(r.message)
+                    if let f = r.seen { authMono("Server showed \(f)", secondary: true) }
+                    if let f = r.given { authMono("You trusted \(f)") }
+                }
+                .accessibilityIdentifier("aciAuthTrustRefused")
+            }
+            if confirming { confirmStep } else {
+                HStack(spacing: 8) {
+                    ACIPillButton(title: "Trust new key") { refused = nil; ownerError = nil; confirming = true }
+                        .accessibilityIdentifier("aciAuthTrustNewKey")
+                    ACIPillButton(title: "Try again", action: onRetry)
+                        .accessibilityIdentifier("aciAuthRetry")
+                }
+            }
+        }
+        .accessibilityIdentifier("aciAuthHostKeyChanged")
+    }
+
+    private var confirmStep: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Trust the new key for \(host)?")
+                .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            Text("Only trust it if you changed this server’s key. From now on Allternit signs in to \(host) only when it shows this key.")
+                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            authMono("New \(newFingerprint)", secondary: true)
+            if let old = oldFingerprint, !old.isEmpty { authMono("Trusted until now \(old)") }
+            Text("Allternit asks for \(AppLockStore.shared.unlockMethods) before it trusts the key.")
+                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            if let ownerError { ACIAuthWarnLine(ownerError) }
+            HStack(spacing: 8) {
+                ACIPillButton(title: busy ? "Trusting…" : "Trust new key") { trust() }
+                    .disabled(busy)
+                    .accessibilityIdentifier("aciAuthTrustConfirm")
+                ACIPillButton(title: "Cancel") { confirming = false; ownerError = nil }
+                    .disabled(busy)
+                    .accessibilityIdentifier("aciAuthTrustCancel")
+            }
+        }
+        .padding(12)
+        .background(Color("BgPrimary"))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aciAuthTrustConfirmCard")
+    }
+
+    private func trust() {
+        guard !busy else { return }
+        busy = true
+        ownerError = nil
+        Task {
+            switch await ACITrustOwnerCheck.run(host: host) {
+            case .passed: break
+            case .cancelled: busy = false; return
+            case .blocked(let message): ownerError = message; busy = false; return
+            }
+            switch await SSHConnectionsClient().trustHostKey(id: connectionId, fingerprint: newFingerprint) {
+            case .answer(let a):
+                onNeed(ACIComputerOpenAuth.of(a, connectionId: connectionId))
+            case .refused(let message, let seen, let given, _):
+                confirming = false
+                refused = (message, seen, given)
+            case .failed(let message):
+                confirming = false
+                refused = (message, nil, nil)
+            }
+            busy = false
         }
     }
 }

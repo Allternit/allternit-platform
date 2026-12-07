@@ -176,6 +176,18 @@ final class AppLockStore: ObservableObject {
         }
     }
 
+    /// A one-off owner check before a sensitive action (Trust new key on a
+    /// computer, D2-13i; kernel approve, D2-16i). The same Face ID / passcode
+    /// prompt and `authenticating` flag as the lock, so the cover never treats
+    /// it as leaving the app, and it never stacks on an unlock prompt. Works
+    /// whether or not the app lock is on; no passcode = `.unavailable`.
+    func confirmOwner(reason: String) async -> AuthResult {
+        guard !authenticating else { return .cancelled(interrupted: false) }
+        refreshDeviceSecure()
+        guard deviceSecure else { return .unavailable }
+        return await runAuthentication(reason: reason)
+    }
+
     /// Reads the device passcode state again (Settings appearing, app return).
     func refreshDeviceSecure() {
         let secure = Self.canAuthenticate()
