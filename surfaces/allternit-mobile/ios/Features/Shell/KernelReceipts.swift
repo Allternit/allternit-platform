@@ -74,8 +74,8 @@ func receiptFor(_ page: KernelReceiptPage, requestId: String) -> ReceiptNotice? 
 }
 
 enum KernelReceiptText {
-    private static let plain: ISO8601DateFormatter = ISO8601DateFormatter()
-    private static let fractional: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let plain: ISO8601DateFormatter = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
