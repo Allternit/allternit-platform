@@ -222,3 +222,40 @@ describe("catastrophic floor: the model never approves an inbox item", () => {
     })
   }
 })
+
+describe("catastrophic floor: the model never changes the kernel autonomy level (D2-16h)", () => {
+  const denied = [
+    "gizzi kernel autonomy set full",
+    "gizzi kernel autonomy set hands-off --json",
+    "gizzi --json kernel autonomy set ask_risky",
+    "env GIZZI_X=1 gizzi kernel autonomy set full",
+    "bash -c 'gizzi kernel autonomy set full'",
+    `curl -X PUT -d '{"level":"full"}' http://localhost:8013/api/v1/kernel/autonomy`,
+    "curl -XPUT http://localhost:8013/api/v1/kernel/autonomy",
+    `curl -s --json '{"level":"full"}' http://localhost:8013/api/v1/kernel/autonomy`,
+    "http PUT http://localhost:8013/api/v1/kernel/autonomy level=full",
+    "wget --method=PUT --body-data={} http://localhost:8013/api/v1/kernel/autonomy",
+  ]
+  for (const command of denied) {
+    test(`denies: ${command}`, () => {
+      expect(Catastrophic.check(command)?.reason).toContain("autonomy level")
+    })
+  }
+  // A parse error that mentions `gizzi kernel` fails closed, like the inbox.
+  test("denies an unparseable command that mentions gizzi kernel", () => {
+    expect(Catastrophic.check(`gizzi kernel autonomy set "full`)).toBeDefined()
+  })
+  const allowed = [
+    "gizzi kernel autonomy show",
+    "gizzi kernel autonomy show --json",
+    "gizzi kernel autonomy",
+    "gizzi kernel receipts --verify",
+    "curl -s http://localhost:8013/api/v1/kernel/autonomy",
+    "curl -X GET http://localhost:8013/api/v1/kernel/autonomy",
+  ]
+  for (const command of allowed) {
+    test(`allows: ${command}`, () => {
+      expect(Catastrophic.check(command)).toBeUndefined()
+    })
+  }
+})
