@@ -54,7 +54,7 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { checkUserPresence, kernelApproveRequestId, PRESENCE_PROOF_HEADER, presenceRefusal } from './presence.js';
+import { checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, registerPresenceIpc } from './presence.js';
 import { officeEngineManager } from './office-engine-manager.js';
 import { factoryEngineManager, bundledGizziBinary } from './factory-engine-manager.js';
 import { fabricWorkerManager, type FabricWorkerState } from './fabric-worker-manager.js';
@@ -1187,6 +1187,10 @@ async function quitToBackground(): Promise<void> {
 void app.whenReady().then(() => {
   powerMonitor.on('shutdown', () => {
     quitCompletely = true;
+  });
+  // D2-13a: lock-screen / unlock-screen / suspend / resume for the Desktop lock (preload presenceAPI).
+  forwardPresenceSystemEvents(powerMonitor, (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PRESENCE_IPC.systemEvent, event);
   });
 });
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -2739,6 +2743,15 @@ ipcMain.on('meetings:presence', (event, value: unknown) => {
   meetingPresence = next;
   void updateTrayMenu();
 });
+
+// ─── Presence bridge (D2-13a; preload presenceAPI, presence.ts) ─────────────
+// The app window may ask for Touch ID / Windows Hello (lock card). It gets
+// {ok, method} only; presence proofs stay in the protocol handler below.
+registerPresenceIpc(ipcMain, (event) => Boolean(
+  mainWindow && !mainWindow.isDestroyed()
+  && event.sender === mainWindow.webContents
+  && event.senderFrame === mainWindow.webContents.mainFrame,
+));
 
 async function updateTrayMenu(): Promise<void> {
   if (!tray) return;
