@@ -86,6 +86,34 @@ final class SSHConnectionsClient: @unchecked Sendable {
         }
     }
 
+    /// `POST /api/v1/ssh-connections/:id/trust-host-key {fingerprint}`: pins the
+    /// new host key, only if it is exactly the one the runtime saw on the last
+    /// host_key_changed attempt, then connects. 200 = the normal connect answer;
+    /// 409 (fingerprint_mismatch, host_key_not_seen, host_changed_since) =
+    /// `.refused` with the seen / given / trusted fingerprints. Never throws.
+    func trustHostKey(id: String, fingerprint: String) async -> SSHTrustResult {
+        do {
+            var request = try await client.authorizedRequest(path: "ssh-connections/\(Self.escape(id))/trust-host-key", method: "POST")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["fingerprint": fingerprint])
+            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            guard let http = response as? HTTPURLResponse else { return .failed(APIError.invalidResponse.localizedDescription) }
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if (200...299).contains(http.statusCode) { return .answer(SSHConnectAnswer(json: object)) }
+            if http.statusCode == 409 {
+                let parsed = APIErrorBody.parse(data)
+                let fallback = "The key changed again, so Allternit did not trust it. Try again."
+                return .refused(message: parsed.message.flatMap { $0.isEmpty ? nil : $0 } ?? fallback,
+                                seen: object?["seen_fingerprint"] as? String,
+                                given: object?["given_fingerprint"] as? String,
+                                trusted: object?["trusted_fingerprint"] as? String)
+            }
+            let parsed = APIErrorBody.parse(data)
+            return .failed(Self.runtimeFailure(status: http.statusCode, code: parsed.code, message: parsed.message).message)
+        } catch {
+            return .failed(Self.off(error).message)
+        }
+    }
+
     /// `GET /api/v1/ssh-keys`: the vault keys on that computer.
     func vaultKeys() async throws -> [SSHVaultKey] {
         let rows = Self.list(try await json("GET", "ssh-keys"), under: ["keys", "items"])
@@ -236,6 +264,13 @@ struct SSHRuntimeOff: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// The connect answer (W7 `SSHConnectResult`, A6 `SshConnectResult`).
+/// The result of Trust new key.
+enum SSHTrustResult: Equatable, Sendable {
+    case answer(SSHConnectAnswer)
+    case refused(message: String, seen: String?, given: String?, trusted: String?)
+    case failed(String)
+}
+
 struct SSHConnectAnswer: Equatable, Sendable {
     /// connected, auth_failed, unreachable, host_key_changed or error.
     let status: String
