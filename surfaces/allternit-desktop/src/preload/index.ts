@@ -916,6 +916,36 @@ const meetingsAPI = {
   },
 };
 
+// ─── Presence (main/presence.ts, D2-13a) ─────────────────────────────────────
+// The Desktop lock (allternit-ai D2-13c) asks the OS whether a person is here.
+// Narrow on purpose: availability, one confirm, and system lock/sleep events.
+// The renderer never receives a presence proof; main mints and attaches those
+// itself. Renderer type: allternit-ai src/lib/globals.d.ts `window.allternit.presence`.
+
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+export type PresenceConfirmResult =
+  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
+export type PresenceSystemEvent = { type: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'; at: number };
+export interface PresenceBridge {
+  /** Touch ID / Windows Hello / none, from the real platform check. No prompt. */
+  available(): Promise<{ method: PresenceMethod }>;
+  /** Shows the OS prompt with `reason` ("Allternit is trying to <reason>"). Rate-limited in main. */
+  confirm(reason: string): Promise<PresenceConfirmResult>;
+  /** OS screen lock/unlock and sleep/wake (Electron powerMonitor). Returns unsubscribe. */
+  onSystemEvent(callback: (event: PresenceSystemEvent) => void): () => void;
+}
+
+const presenceAPI: PresenceBridge = {
+  available: () => ipcRenderer.invoke('presence:available'),
+  confirm: (reason: string) => ipcRenderer.invoke('presence:confirm', reason),
+  onSystemEvent: (callback) => {
+    const listener = (_event: IpcRendererEvent, event: PresenceSystemEvent) => callback(event);
+    ipcRenderer.on('presence:system-event', listener);
+    return () => { ipcRenderer.removeListener('presence:system-event', listener); };
+  },
+};
+
 // ─── Voice provider keys (voice-keys-ipc.ts) ──────────────────────────────────
 // The renderer's KeyStore (allternit-ai src/lib/voice/byok/desktopStore.ts) caches
 // these in memory; main keeps them in secure-store. readClipboard backs the
@@ -1607,6 +1637,7 @@ const allternitDesktopAPI = {
   voice: voiceAPI,
   voiceKeys: voiceKeysAPI,
   meetings: meetingsAPI,
+  presence: presenceAPI,
   screenContext: screenContextAPI,
   shares: sharesAPI,
 };
