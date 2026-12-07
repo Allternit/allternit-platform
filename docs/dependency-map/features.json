@@ -4180,12 +4180,23 @@
         "allternit/cmd/allternit-api/src/skill_use.rs",
         "allternit/cmd/allternit-api/src/agent_workspace_routes.rs",
         "allternit/cmd/allternit-api/src/v1_routes.rs",
-        "allternit/cmd/allternit-api/migrations/V284__skill_use.sql"
+        "allternit/cmd/allternit-api/migrations/V284__skill_use.sql",
+        "allternit/cmd/allternit-api/src/mcp_events_client.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/bot.ts",
+        "allternit/cmd/gizzi-code/src/runtime/bots",
+        "allternit-ai/src/views/bots",
+        "allternit-ai/src/components/bots/look",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/CreateBot/BotLookEditor.swift"
       ],
       "decisions": [
         {
           "on": "2026-10-31",
           "note": "Eoj approved Hermes parity: the workspace root is canonical for SOUL.md, USER.md, AGENTS.md, TOOLS.md and HEARTBEAT.md (web Soul edits under .allternit/bot never reached chat). Legacy paths map to root; newer mtime wins and the loser is kept as .pre-unify. File GET returns a sha256 hash and PUT takes expected_hash (409 on mismatch). USER.md now joins the chat prompt after the instruction files; a root AGENTS.md also reaches the prompt. Skill use is recorded from the agent-chat stream (skill_use, V284) and feeds /bot-hub/:id/summary and /memory-map. Spend is not recorded, so Usage shows sessions."
+        },
+        {
+          "on": "2026-12-06",
+          "note": "Shell IA 12-04: bot settings hub (Limits with a Quiet hours row linking to the account setting), per-bot Behavior, Look sheet with Banner colour. Files still on unmerged branches, to be named here after the train: allternit-api bot_triggers_routes.rs and behavior_style.rs, gizzi-code runtime/bots/behavior-style.ts, allternit-ai src/views/bots/settings, Android BotSettingsHub.kt, BotAccentPalette.kt, backdrop/BotLookSheet.kt, iOS Features/Bots/Look."
         }
       ],
       "evidence": [
@@ -4625,12 +4636,22 @@
         "allternit-ai/src/lib/agents/memory-client.ts",
         "allternit/surfaces/allternit-mobile/ios/Features/Settings/MemorySettingsView.swift",
         "allternit/surfaces/allternit-mobile/ios/Core/API/MemoryFactsClient.swift",
-        "allternit/cmd/gizzi-code/src/cli/commands/memory.ts"
+        "allternit/cmd/gizzi-code/src/cli/commands/memory.ts",
+        "allternit/cmd/allternit-api/src/memory_*",
+        "allternit/cmd/gizzi-code/src/runtime/memory",
+        "allternit-ai/src/views/settings",
+        "allternit-ai/src/views/bots/BotMemoryTab.tsx",
+        "allternit/surfaces/allternit-mobile/android/feature/settings/src/main/java/com/allternit/feature/settings/MemoryPages.kt",
+        "allternit/surfaces/docs/guides/memory.mdx"
       ],
       "decisions": [
         {
           "on": "2026-11-12",
           "note": "Built on feat/frontier-lane1, not yet released."
+        },
+        {
+          "on": "2026-12-06",
+          "note": "Shell IA 12-04: Settings > Memory becomes a hub (status strip, Summary + Ask, Saved list, Behavior, Reflect) and bots get a Memory page (BotMemoryPage). New files land with the build train and are covered by these folders and globs: allternit-api memory_summary.rs and reflect_routes.rs, gizzi-code runtime/memory/summary.ts, runtime/reflect/, runtime/server/routes/reflect.ts, runtime/tools/builtins/memory-update.ts, allternit-ai src/views/settings/memory and src/views/bots/BotMemoryPage.tsx, Android feature/bots MemoryHub.kt. Name each file here once it is on main."
         }
       ],
       "evidence": [
