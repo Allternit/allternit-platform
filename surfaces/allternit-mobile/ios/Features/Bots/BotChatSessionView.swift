@@ -41,6 +41,8 @@ struct BotChatSessionView: View {
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isBackgroundPresented = false
     @State private var isEditFormPresented = false
+    @State private var isDetailsPresented = false
+    @State private var threadEnvironment: ThreadEnvironment? = nil
     @State private var isDeleteConfirmPresented = false
     @State private var deleteError: String?
     @State private var sessionId: String? = nil
@@ -129,6 +131,18 @@ struct BotChatSessionView: View {
             .environment(\.backdropUnderneath, backdropVariant != "plain")
             .publishesRailBackdrop(backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: [colors.hex(for: bot)].compactMap { $0 }, variant: backdropVariant, mode: .bots))
+            .sheet(isPresented: $isDetailsPresented) {
+                if let thread {
+                    BotThreadDetailsSheet(
+                        environment: threadEnvironment,
+                        resolvable: thread.kind == "task" && thread.group != "resolved" && thread.status != "proposed",
+                        acting: isActing,
+                        onResolve: { act(thread, .resolve) })
+                        .task(id: thread.id) {
+                            threadEnvironment = try? await ThreadsClient.shared.environment(threadId: thread.id)
+                        }
+                }
+            }
             .sheet(isPresented: $isEditFormPresented) {
                 EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
             }
@@ -556,26 +570,16 @@ struct BotChatSessionView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Back")
-                    if listDocked {
-                        BotAvatarView(bot: bot, size: Self.dockAvatar)
-                            .accessibilityHidden(true)
-                            .transition(.opacity)
-                        Spacer(minLength: 0)
+                    botChip
+                    Spacer(minLength: 0)
+                    // The standard top-right capsule, always in the top row.
+                    if isListTab {
                         listCapsule
-                            .transition(.opacity)
                     } else {
-                        Spacer(minLength: 0)
-                        botChip
-                            .transition(.opacity)
-                        Spacer(minLength: 0)
                         HStack(spacing: 6) {
-                            // Threads and Tasks rest exactly as ‹ · pill · ⋯;
-                            // Call moves into ⋯ there.
-                            if !isListTab { BotCallButton(botId: bot.id, style: .round) }
+                            BotCallButton(botId: bot.id, style: .round)
                             threadMenu
                         }
-                        .frame(minWidth: 40, alignment: .trailing)
-                        .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -619,8 +623,7 @@ struct BotChatSessionView: View {
     /// The capsule on the title's rest row, the header swap and the bot's
     /// backdrop running on under the header.
     private var listDockOptions: DockPageOptions {
-        DockPageOptions(restTrailing: AnyView(listCapsule.padding(.trailing, 12)),
-                        onDocking: { listDocking = $0 },
+        DockPageOptions(onDocking: { listDocking = $0 },
                         showsBackdrop: true)
     }
 
@@ -694,19 +697,25 @@ struct BotChatSessionView: View {
         }
     }
 
+    /// The bot pill: avatar and name only. On the Threads and Tasks tabs it
+    /// shrinks to the bare avatar once the title docks (the capsule on the
+    /// right never moves); with Reduce Motion the swap is instant.
     private var botChip: some View {
         let live = liveText
-        return HStack(spacing: 8) {
+        let compact = listDocked
+        return HStack(spacing: compact ? 0 : 8) {
             // The bot's spot in the thread top: empty while it stands on its
             // stage; once docked, a tap brings it back out.
             Button { undock() } label: {
-                BotAvatarView(bot: bot, size: 28)
+                BotAvatarView(bot: bot, size: compact ? Self.dockAvatar : 28)
                     .overlay(alignment: .bottomTrailing) {
-                        Circle()
-                            .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
-                            .offset(x: 2, y: 2)
+                        if !compact {
+                            Circle()
+                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
+                                .offset(x: 2, y: 2)
+                        }
                     }
                     .opacity(onStage ? 0 : 1)
                     .scaleEffect(onStage ? 0.4 : 1)
@@ -715,35 +724,27 @@ struct BotChatSessionView: View {
             .disabled(onStage)
             .accessibilityLabel("Show \(bot.botDisplayName)")
             .accessibilityHidden(onStage)
-            Button { deckTab = .bot } label: {
-                VStack(alignment: .leading, spacing: 0) {
+            if !compact {
+                Button { deckTab = .bot } label: {
                     BotNameText(bot.botDisplayName, size: 14)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(Color("TextPrimary"))
                         .lineLimit(1)
-                    HStack(spacing: 4) {
-                        if live.live {
-                            Circle()
-                                .fill(live.waiting ? Theme.statusWarning : Theme.statusInfo)
-                                .frame(width: 6, height: 6)
-                        }
-                        Text(live.text).lineLimit(1)
-                    }
-                    .font(.system(size: 11))
-                    .foregroundColor(live.waiting ? Theme.statusWarning : Color("TextTertiary"))
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open \(bot.botDisplayName), \(live.text)")
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open \(bot.botDisplayName), \(live.text)")
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 14)
+        .padding(.leading, compact ? 0 : 6)
+        .padding(.trailing, compact ? 0 : 14)
         .padding(.vertical, 4)
         .frame(minHeight: 40)
-        .background(Capsule().fill(Color("BgPanel").opacity(0.88)))
-        .overlay(Capsule().stroke(Color("BorderSubtle")))
-        .shadow(color: .black.opacity(0.06), radius: 4, y: 1)
+        .background(Capsule().fill(Color("BgPanel").opacity(compact ? 0 : 0.88)))
+        .overlay(Capsule().stroke(Color("BorderSubtle").opacity(compact ? 0 : 1)))
+        .shadow(color: .black.opacity(compact ? 0 : 0.06), radius: 4, y: 1)
+        .layoutPriority(-1)
     }
 
     /// ⋯: everything else — computer, switch thread, the stage, Go ahead /
@@ -770,9 +771,9 @@ struct BotChatSessionView: View {
                 if thread.status == "proposed" {
                     Button { act(thread, .approve) } label: { Label("Go ahead", systemImage: "play") }
                     Button { act(thread, .decline) } label: { Label("Not now", systemImage: "xmark") }
-                } else if thread.kind == "task" && thread.group != "resolved" {
-                    Button { act(thread, .resolve) } label: { Label("Resolve", systemImage: "checkmark.circle") }
                 }
+                // Runs on, Tools and Resolve live in Details, not the header (Shell IA D3).
+                Button { isDetailsPresented = true } label: { Label("Details", systemImage: "info.circle") }
             }
             Button { isBackgroundPresented = true } label: {
                 Label("Background", systemImage: "paintbrush")
