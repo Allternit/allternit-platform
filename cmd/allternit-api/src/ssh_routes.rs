@@ -28,6 +28,17 @@
 //! ([`authorized_keys_command`]), so later connects use the key. The answer
 //! carries `key_installed`. Host key pinning is unchanged. Decision O3b: the
 //! Allternit runtime is never installed on the host from here.
+//!
+//! ## Shell IA hostkey (2026-12-05, DECISIONS "host_key_changed")
+//!
+//! `POST /ssh-connections/:id/trust-host-key` with `{ "fingerprint": "SHA256:..." }`
+//! re-pins a host whose key changed. It only accepts the exact key this
+//! runtime saw on the last `host_key_changed` attempt for that connection
+//! ([`SeenKeys`], in memory, [`SEEN_KEY_TTL`]): a key the runtime has not
+//! seen is never pinned. Then it connects again and answers like `connect`.
+//! A different fingerprint, nothing seen, or a pin/address that changed
+//! since is HTTP 409 with `seen_fingerprint`, `given_fingerprint` and
+//! `trusted_fingerprint`.
 
 use axum::extract::Extension;
 use axum::{
@@ -41,8 +52,9 @@ use rusqlite::{params, OptionalExtension};
 use russh::client;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use crate::auth::AuthUser;
@@ -62,6 +74,7 @@ pub fn ssh_router() -> Router<Arc<AppState>> {
             get(get_ssh).put(update_ssh).delete(delete_ssh),
         )
         .route("/ssh-connections/:id/connect", post(connect_ssh))
+        .route("/ssh-connections/:id/trust-host-key", post(trust_host_key))
         .route("/ssh-connections/:id/disconnect", post(disconnect_ssh))
         .route("/ssh-connections/:id/execute", post(execute_ssh))
         .route("/ssh-connections/test", post(test_ssh))
@@ -508,7 +521,7 @@ impl ProbeOutcome {
             }
             Self::Unreachable { message } => message.clone(),
             Self::HostKeyChanged { expected, seen } => format!(
-                "This host's key changed (saved {expected}, now {seen}), so Allternit did not sign in. If you rebuilt the server, remove it and add it again."
+                "This host's key changed (saved {expected}, now {seen}), so Allternit did not sign in. If you changed the server's key, check the new one and trust it, or remove the server and add it again."
             ),
         }
     }
@@ -570,6 +583,90 @@ fn classify_connect_error(
         }
     }
     ProbeOutcome::Unreachable { message: format!("Couldn't reach {host}:{port}: {error}") }
+}
+
+// ─── Keys seen on a host_key_changed attempt ─────────────────────────────────
+
+/// How long a key seen on a `host_key_changed` attempt can be trusted.
+const SEEN_KEY_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// The key a connect saw when it refused a changed host key, with the pin
+/// and address it was checked against. Fingerprints only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SeenKey {
+    expected: String,
+    seen: String,
+    host: String,
+    port: u16,
+    at: Instant,
+}
+
+/// (user_id, connection id) -> the key seen on the last attempt, when that
+/// attempt was `host_key_changed`. Any other outcome clears it. In memory
+/// only: after a restart the user connects again before trusting.
+#[derive(Default)]
+struct SeenKeys(Mutex<HashMap<(String, String), SeenKey>>);
+
+impl SeenKeys {
+    fn global() -> &'static SeenKeys {
+        static SEEN: OnceLock<SeenKeys> = OnceLock::new();
+        SEEN.get_or_init(SeenKeys::default)
+    }
+
+    /// Record what a connect to `target` found.
+    fn record(&self, user_id: &str, id: &str, target: &SshTarget, outcome: &ProbeOutcome) {
+        let Ok(mut map) = self.0.lock() else { return };
+        let key = (user_id.to_string(), id.to_string());
+        match outcome {
+            ProbeOutcome::HostKeyChanged { expected, seen } => {
+                map.insert(
+                    key,
+                    SeenKey {
+                        expected: expected.clone(),
+                        seen: seen.clone(),
+                        host: target.host.clone(),
+                        port: target.port,
+                        at: Instant::now(),
+                    },
+                );
+            }
+            _ => {
+                map.remove(&key);
+            }
+        }
+    }
+
+    /// The key seen on the last attempt, if it is recent enough.
+    fn get(&self, user_id: &str, id: &str) -> Option<SeenKey> {
+        let map = self.0.lock().ok()?;
+        map.get(&(user_id.to_string(), id.to_string()))
+            .filter(|k| k.at.elapsed() <= SEEN_KEY_TTL)
+            .cloned()
+    }
+
+    fn forget(&self, user_id: &str, id: &str) {
+        if let Ok(mut map) = self.0.lock() {
+            map.remove(&(user_id.to_string(), id.to_string()));
+        }
+    }
+}
+
+/// Why a trust request is refused (all HTTP 409).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TrustRefusal {
+    /// No recent `host_key_changed` attempt: there is no seen key to trust.
+    NothingSeen,
+    /// The fingerprint given is not the one this runtime saw.
+    Mismatch { seen: String },
+}
+
+/// Accept `given` only if it is exactly the key seen on the last attempt.
+fn check_trust(seen: Option<&SeenKey>, given: &str) -> Result<SeenKey, TrustRefusal> {
+    let Some(seen) = seen else { return Err(TrustRefusal::NothingSeen) };
+    if given.trim() != seen.seen || seen.seen.is_empty() {
+        return Err(TrustRefusal::Mismatch { seen: seen.seen.clone() });
+    }
+    Ok(seen.clone())
 }
 
 // ─── Credentials ─────────────────────────────────────────────────────────────
@@ -1119,8 +1216,19 @@ async fn connect_ssh(
         Ok(b) => b.one_time_password.filter(|p| !p.is_empty()),
         Err(resp) => return resp,
     };
+    run_connect(&state, &user, id, one_time_password).await
+}
+
+/// Dial, sign in, record and answer: the body of `connect` (also used by
+/// `trust-host-key` after it re-pins).
+async fn run_connect(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    id: String,
+    one_time_password: Option<String>,
+) -> Response {
     let otp_given = one_time_password.is_some();
-    let target = match load_target(&state, &id, &user.user_id, one_time_password).await {
+    let target = match load_target(state, &id, &user.user_id, one_time_password).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
@@ -1151,6 +1259,7 @@ async fn connect_ssh(
         }
         Err(outcome) => outcome,
     };
+    SeenKeys::global().record(&user.user_id, &id, &target, &outcome);
     info!(
         connection = %id,
         status = outcome.status(),
@@ -1186,6 +1295,120 @@ async fn connect_ssh(
         body["message"] = json!(one_time_password_message(install.as_ref(), target.key_id.is_some()));
     }
     (StatusCode::OK, Json(body)).into_response()
+}
+
+/// Body of `POST /ssh-connections/:id/trust-host-key`.
+#[derive(Deserialize)]
+struct TrustHostKey {
+    fingerprint: String,
+}
+
+/// 409 for a trust request, with every fingerprint involved.
+fn trust_conflict(error: &str, message: String, seen: Option<&str>, given: &str, trusted: Option<&str>) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": error,
+            "message": message,
+            "seen_fingerprint": seen,
+            "given_fingerprint": given,
+            "trusted_fingerprint": trusted,
+        })),
+    )
+        .into_response()
+}
+
+/// Re-pin a host whose key changed, to the key this runtime saw on the last
+/// `host_key_changed` attempt, then connect again (module docs).
+async fn trust_host_key(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    _headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<TrustHostKey>,
+) -> impl axum::response::IntoResponse {
+    let given = body.fingerprint.trim().to_string();
+    if given.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "invalid_body", "Send the new key's fingerprint as {\"fingerprint\": \"SHA256:...\"}.");
+    }
+
+    // The saved host (also the 404 for another user's or a missing id).
+    let db = state.db.clone();
+    let (row_id, row_user) = (id.clone(), user.user_id.clone());
+    let current = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<Option<String>>> {
+        let conn = db.connect()?;
+        conn.query_row(
+            "SELECT host_key_fingerprint FROM ssh_connections WHERE id = ?1 AND user_id = ?2",
+            params![row_id, row_user],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+    })
+    .await;
+    let trusted = match current {
+        Ok(Ok(Some(row))) => row,
+        Ok(Ok(None)) => return json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(e)) => return internal_error("DB error loading ssh host for trust", e),
+        Err(e) => return internal_error("ssh trust task panicked", e),
+    };
+    let trusted = trusted.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+
+    let seen = match check_trust(SeenKeys::global().get(&user.user_id, &id).as_ref(), &given) {
+        Ok(seen) => seen,
+        Err(TrustRefusal::NothingSeen) => {
+            return trust_conflict(
+                "host_key_not_seen",
+                "This computer has not seen a new key for this server recently. Connect again, check the key it shows, then trust it.".into(),
+                None,
+                &given,
+                trusted.as_deref(),
+            )
+        }
+        Err(TrustRefusal::Mismatch { seen }) => {
+            return trust_conflict(
+                "fingerprint_mismatch",
+                format!("The server showed {seen}, not {given}. Nothing was trusted."),
+                Some(&seen),
+                &given,
+                trusted.as_deref(),
+            )
+        }
+    };
+
+    // Re-pin only if the pin and address are still the ones the seen key
+    // was checked against.
+    let db = state.db.clone();
+    let (row_id, row_user) = (id.clone(), user.user_id.clone());
+    let pin = seen.clone();
+    let updated = tokio::task::spawn_blocking(move || -> rusqlite::Result<usize> {
+        let conn = db.connect()?;
+        conn.execute(
+            "UPDATE ssh_connections SET host_key_fingerprint = ?1, host_key_pinned_at = CURRENT_TIMESTAMP, \
+                updated_at = CURRENT_TIMESTAMP \
+             WHERE id = ?2 AND user_id = ?3 AND host_key_fingerprint = ?4 AND host = ?5 AND port = ?6",
+            params![pin.seen, row_id, row_user, pin.expected, pin.host, pin.port as i64],
+        )
+    })
+    .await;
+    match updated {
+        Ok(Ok(1)) => {}
+        Ok(Ok(_)) => {
+            SeenKeys::global().forget(&user.user_id, &id);
+            return trust_conflict(
+                "host_changed_since",
+                "This server's saved key or address changed since the last connect. Connect again, check the key it shows, then trust it.".into(),
+                Some(&seen.seen),
+                &given,
+                trusted.as_deref(),
+            );
+        }
+        Ok(Err(e)) => return internal_error("DB error re-pinning ssh host key", e),
+        Err(e) => return internal_error("ssh trust task panicked", e),
+    }
+    SeenKeys::global().forget(&user.user_id, &id);
+    info!(connection = %id, old = %seen.expected, new = %seen.seen, "ssh host key re-pinned by the user");
+
+    run_connect(&state, &user, id, None).await
 }
 
 async fn disconnect_ssh(
@@ -1240,6 +1463,7 @@ async fn execute_ssh(
     let OpenSession { handle, fingerprint, .. } = match open_session_timed(&target).await {
         Ok(session) => session,
         Err(outcome) => {
+            SeenKeys::global().record(&user.user_id, &id, &target, &outcome);
             let (status, error) = match outcome {
                 ProbeOutcome::AuthFailed { .. } => (StatusCode::UNAUTHORIZED, "ssh_auth_failed"),
                 ProbeOutcome::HostKeyChanged { .. } => (StatusCode::CONFLICT, "host_key_changed"),
@@ -1792,5 +2016,132 @@ mod tests {
         assert_eq!(left, 0);
         let status: String = conn.query_row("SELECT status FROM computers WHERE id = ?1", [&computer_id], |r| r.get(0)).unwrap();
         assert_eq!(status, "deleted");
+    }
+
+    #[test]
+    fn trust_accepts_only_the_exact_seen_key() {
+        let seen = SeenKey {
+            expected: "SHA256:old".into(),
+            seen: "SHA256:new".into(),
+            host: "h".into(),
+            port: 22,
+            at: Instant::now(),
+        };
+        assert_eq!(check_trust(None, "SHA256:new"), Err(TrustRefusal::NothingSeen));
+        assert_eq!(
+            check_trust(Some(&seen), "SHA256:other"),
+            Err(TrustRefusal::Mismatch { seen: "SHA256:new".into() })
+        );
+        // Fingerprints are case-sensitive base64: no case folding.
+        assert!(check_trust(Some(&seen), "sha256:NEW").is_err());
+        // The old (trusted) key is not "the new key".
+        assert!(check_trust(Some(&seen), "SHA256:old").is_err());
+        assert_eq!(check_trust(Some(&seen), " SHA256:new ").unwrap().seen, "SHA256:new");
+    }
+
+    #[tokio::test]
+    async fn trust_host_key_repins_only_the_seen_key_then_connects() {
+        ensure_test_key();
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        let user = test_user("u-trust");
+        // A local port with nothing listening: the retry connect is `unreachable`.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let resp = create_ssh(
+            State(state.clone()),
+            Extension(user.clone()),
+            HeaderMap::new(),
+            Json(CreateSsh {
+                name: None,
+                host: "127.0.0.1".into(),
+                port: Some(port as i64),
+                username: "root".into(),
+                auth_type: None,
+                key_id: None,
+                private_key: None,
+                password: Some("hunter2".into()),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let id = body_json(resp).await["id"].as_str().unwrap().to_string();
+        let conn = state.db.connect().unwrap();
+        conn.execute("UPDATE ssh_connections SET host_key_fingerprint = 'SHA256:old' WHERE id = ?1", [&id]).unwrap();
+        let pin = || -> Option<String> {
+            conn.query_row("SELECT host_key_fingerprint FROM ssh_connections WHERE id = ?1", [&id], |r| r.get(0)).unwrap()
+        };
+        let trust = |who: AuthUser, fingerprint: &str| {
+            trust_host_key(
+                State(state.clone()),
+                Extension(who),
+                HeaderMap::new(),
+                Path(id.clone()),
+                Json(TrustHostKey { fingerprint: fingerprint.into() }),
+            )
+        };
+        let target = SshTarget {
+            host: "127.0.0.1".into(),
+            port,
+            username: "root".into(),
+            key_id: None,
+            pinned: Some("SHA256:old".into()),
+            signers: Vec::new(),
+            vault_public_key: None,
+        };
+
+        // Nothing seen yet: never pinned.
+        let resp = trust(user.clone(), "SHA256:new").await.into_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = body_json(resp).await;
+        assert_eq!(body["error"], "host_key_not_seen");
+        assert_eq!(body["seen_fingerprint"], Value::Null);
+        assert_eq!(body["given_fingerprint"], "SHA256:new");
+        assert_eq!(body["trusted_fingerprint"], "SHA256:old");
+        assert_eq!(pin().as_deref(), Some("SHA256:old"));
+
+        // The runtime saw SHA256:new on a host_key_changed attempt.
+        let changed = ProbeOutcome::HostKeyChanged { expected: "SHA256:old".into(), seen: "SHA256:new".into() };
+        SeenKeys::global().record("u-trust", &id, &target, &changed);
+
+        // Another user's request is a 404 and pins nothing.
+        let resp = trust(test_user("someone-else"), "SHA256:new").await.into_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // A key the runtime did not see: 409 with both fingerprints, pin unchanged.
+        let resp = trust(user.clone(), "SHA256:evil").await.into_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = body_json(resp).await;
+        assert_eq!(body["error"], "fingerprint_mismatch");
+        assert_eq!(body["seen_fingerprint"], "SHA256:new");
+        assert_eq!(body["given_fingerprint"], "SHA256:evil");
+        assert_eq!(pin().as_deref(), Some("SHA256:old"));
+
+        // The seen key: re-pinned, then connected again (normal connect answer).
+        let resp = trust(user.clone(), " SHA256:new ").await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_json(resp).await;
+        assert_eq!(body["status"], "unreachable");
+        assert_eq!(body["host_key_fingerprint"], "SHA256:new");
+        assert!(!body.to_string().contains("hunter2"));
+        assert_eq!(pin().as_deref(), Some("SHA256:new"));
+
+        // Used up: trusting again needs a new host_key_changed attempt.
+        let resp = trust(user.clone(), "SHA256:new").await.into_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        assert_eq!(body_json(resp).await["error"], "host_key_not_seen");
+
+        // Seen against a pin that is no longer saved: refused, pin unchanged.
+        let stale = ProbeOutcome::HostKeyChanged { expected: "SHA256:old".into(), seen: "SHA256:third".into() };
+        SeenKeys::global().record("u-trust", &id, &target, &stale);
+        let resp = trust(user.clone(), "SHA256:third").await.into_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        assert_eq!(body_json(resp).await["error"], "host_changed_since");
+        assert_eq!(pin().as_deref(), Some("SHA256:new"));
+
+        // Any other outcome clears what was seen.
+        SeenKeys::global().record("u-trust", &id, &target, &changed);
+        SeenKeys::global().record("u-trust", &id, &target, &ProbeOutcome::Unreachable { message: "down".into() });
+        assert_eq!(SeenKeys::global().get("u-trust", &id), None);
     }
 }
