@@ -542,9 +542,9 @@ internal fun BotFrameHeader(
     }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", "botsBack", onClick = onBack)
-        Spacer(Modifier.width(2.dp))
+        androidx.compose.foundation.layout.Spacer(Modifier.width(2.dp))
         botPill()
-        Spacer(Modifier.weight(1f))
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         com.allternit.feature.artifacts.HeaderCapsule(Modifier) { BotFrameIcons(frame, tasks) }
     }
 }
