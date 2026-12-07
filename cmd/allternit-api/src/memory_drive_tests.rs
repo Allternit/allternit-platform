@@ -861,3 +861,30 @@ fn copies_bring_changes_back_and_keep_conflicts() {
     assert_eq!(conn.query_row("SELECT schedule_expression FROM routines WHERE id='rt_1'", [], |r| r.get::<_, String>(0)).unwrap(), "0 7 * * *");
     std::env::remove_var("ALLTERNIT_LEDGER_SKILLS_DIR");
 }
+
+#[test]
+fn entry_edit_and_forget_by_id_keep_history_and_check_version() {
+    use crate::memory_drive_routes::{edit_entry, entry_version, forget_entry};
+    let f = fixture();
+    let o = obs(&f.db, "u1", None);
+    kernel::persist_facts(&f.db, "u1", None, &o, &["User likes tea.".into()]).unwrap();
+    let d = scopes::open(&f.db, &f.root, "u1", &DriveRef::personal("u1"), true).unwrap();
+    let snap = d.storage().unwrap().snapshot(None).unwrap();
+    let (_, entry) = service::entries(&snap).unwrap().into_iter().find(|(_, e)| e.text.contains("tea")).unwrap();
+    let edit = |text: &str, v: Option<String>| serde_json::from_value(serde_json::json!({ "text": text, "if_version": v })).unwrap();
+    // Stale version -> 409 (Conflict).
+    let stale = edit_entry(&f.db, "u1", &d, &entry.id, &edit("User likes coffee.", Some("000000000000".into())));
+    assert!(matches!(stale, Err(service::ServiceError::Drive(crate::memory_drive::DriveError::Conflict { .. }))));
+    // Right version -> edited in place, same id.
+    let ok = edit_entry(&f.db, "u1", &d, &entry.id, &edit("User likes coffee.", Some(entry_version(&entry).unwrap()))).unwrap();
+    assert_eq!(ok["entry_id"], entry.id.as_str());
+    assert!(drive_files(&f.db, "u1")["facts.md"].contains("User likes coffee."));
+    // Missing id -> 404 (NotFound).
+    assert!(matches!(edit_entry(&f.db, "u1", &d, "m-missing", &edit("x", None)), Err(service::ServiceError::NotFound)));
+    // Forget removes the line but keeps git history.
+    let before = commits(&f.db, "u1");
+    forget_entry(&f.db, "u1", &d, &entry.id).unwrap();
+    assert!(!drive_files(&f.db, "u1")["facts.md"].contains("coffee"));
+    assert!(commits(&f.db, "u1") > before);
+    assert!(matches!(forget_entry(&f.db, "u1", &d, &entry.id), Err(service::ServiceError::NotFound)));
+}

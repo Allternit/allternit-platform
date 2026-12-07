@@ -121,6 +121,19 @@ The server sets the id and date and picks the topic file from `memory_type` (`fa
 session's link; without it, a manual save from Settings. Returns
 `{ revision, fact_id, path, entry_id }` for the personal drive.
 
+### `PATCH /memory/drive/entries/:id`
+
+Edits one entry in place, keeping its id. Body `{ text?, type?, topic?, if_version? }`; `drive` is a query
+parameter. `type` sets the `memory_type` metadata, `topic` moves the entry to that topic file.
+`if_version` is the entry version you read (see above): a stale one returns 409 with
+`expected_revision` (yours) and `actual_revision` (current). Returns `{ revision, entry_id, path, version }`.
+404 when no entry has that id. Writes one `saved` activity row, "Edited a memory", with `detail.entry_id` and `detail.topic` (no memory text).
+
+### `DELETE /memory/drive/entries/:id`
+
+Forgets one entry by id. The change is a normal commit, so git history keeps the old line; use
+`purge` to erase it from history. Returns `{ revision, entry_id, forgotten: true }`. 404 when missing. Writes one `forgot` activity row, "Forgot a memory", with `detail.entry_id` and `detail.topic` (no memory text).
+
 ### `POST /memory/drive/import`
 
 Moves memories saved before the drive existed into it.
@@ -286,9 +299,9 @@ Query: `after` (follow new rows, oldest first), `before` (page back, newest firs
 
 | `kind` | Written by |
 |---|---|
-| `saved` | Every drive commit that adds lines (`memory_drive_writer::commit_facts`), and agents reporting `memory_write` saves |
+| `saved` | Every drive commit that adds lines (`memory_drive_writer::commit_facts`), `PATCH /memory/drive/entries/:id` ("Edited a memory"), and agents reporting `memory_write` saves |
 | `recalled` | `POST /memory/v2/recall` with a `session_id` that returned facts, and agents reporting `memory_recall` |
-| `forgot` | Commits that only remove lines, `forget-source`, agents reporting deletes |
+| `forgot` | Commits that only remove lines, `DELETE /memory/drive/entries/:id` ("Forgot a memory"), `forget-source`, agents reporting deletes |
 | `imported` | Imports and syncs (commit messages `Import memory from …` / `Sync memory from …`) |
 | `dream` | Each Dream step: `detail.step` is `gather`, `plan`, `check`, `done` or `undo`; `run` is the Dream id |
 | `vendor` | Reads of the owner's own vendor logins |
