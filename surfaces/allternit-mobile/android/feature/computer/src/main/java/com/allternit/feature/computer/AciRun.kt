@@ -768,6 +768,8 @@ internal fun AciWebBrowser(initialUrl: String, onExit: () -> Unit, onStartAgentR
                             canBack = view.canGoBack()
                             canForward = view.canGoForward()
                             url?.let { urlText = it }
+                            // ACI home's Browser card shows the last page (Shell IA 12-04 A5).
+                            url?.let { AciBrowserRecent.record(view.context, it, view.title) }
                         }
                         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                             canBack = view.canGoBack()

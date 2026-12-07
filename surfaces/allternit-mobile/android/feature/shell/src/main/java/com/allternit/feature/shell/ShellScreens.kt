@@ -161,31 +161,30 @@ internal fun PhoneHeader(
 /** The id of a mode's home in its Pages menu ([pagesMenuOf]). */
 internal const val MODE_HOME_PAGE = "home"
 
+/** The id of the More row in a Pages menu: it opens ACI, like the drawer's More row. */
+internal const val MODE_MORE_PAGE = "more"
+
 /**
- * The Pages button's list for a main mode (SPEC batch 2 section 2), with the drawer rail rows' destinations. Home: Chat,
- * Projects, Artifacts, Automation Tasks, Catalog (the Customize page), Phones, Meetings; Bots: none (its own capsule
- * menu, RAIL-SPEC section 5); Code: Code home, Projects, Artifacts, Automation Tasks; ACI: Computers, ACI Extensions,
- * Teach, in that order (RAIL-SPEC section 7: no ACI home row; ACI home opens from the mode switcher). [onHome] goes to the mode's home (clearing a pushed page or an open session); [onOpen] opens a rail page.
+ * The Pages button's list for a main mode. Shell IA 12-04 (Eoj: "fix it"): Home and Code no longer list views that
+ * ACI holds (Projects, Artifacts, Automation Tasks, Catalog, Phones, Meetings…). Their menu is the mode's home, then
+ * More, which opens ACI like the drawer's More row. The Bots rail (a scope, not a mode): none, it has its own
+ * capsule menu (RAIL-SPEC section 5). ACI: Computers, ACI Extensions, Teach, unchanged until the ACI header step (A5).
+ * [onHome] goes to the mode's home (clearing a pushed page or an open session); [onMore] opens ACI; [onOpen] opens a rail page.
  */
-internal fun pagesMenuOf(mode: ShellMode, meetings: Boolean, onHome: () -> Unit, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
-    val rows = when (mode) {
-        // Home also carries the pages the drawer footer buttons used to open: Phones and Meetings (with the account's flag).
-        ShellMode.Home -> railRows(mode).map { if (it.id == "customize") it.copy(label = "Catalog") else it } +
-            listOfNotNull(
-                RailRow("phones", "Phones", com.allternit.core.design.R.drawable.ph_device_mobile),
-                if (meetings) RailRow("meetings", "Meetings", com.allternit.core.design.R.drawable.ph_video_camera) else null,
-            )
-        // Bots: the pages live in Bots mode's own capsule menu (RAIL-SPEC section 5), so no shared rows here.
+internal fun pagesMenuOf(mode: ShellMode, onHome: () -> Unit, onMore: () -> Unit, onOpen: (RailRow) -> Unit): List<com.allternit.feature.artifacts.ModePage> {
+    return when (mode) {
+        ShellMode.Home, ShellMode.Code -> listOf(
+            if (mode == ShellMode.Home) {
+                com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "Chat", com.allternit.core.design.R.drawable.ph_chat_circle, onHome)
+            } else {
+                com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "${mode.label} home", com.allternit.core.design.R.drawable.ph_house, onHome)
+            },
+            com.allternit.feature.artifacts.ModePage(MODE_MORE_PAGE, "More", DesignR.drawable.ph_dots_three, onMore),
+        )
+        // ACI home opens from the mode switcher, not from a page row (RAIL-SPEC section 7).
+        ShellMode.Aci -> railRows(mode).map { row -> com.allternit.feature.artifacts.ModePage(row.id, row.label, row.icon) { onOpen(row) } }
         ShellMode.Bots -> emptyList()
-        else -> railRows(mode)
     }
-    val home = when (mode) {
-        ShellMode.Home -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "Chat", com.allternit.core.design.R.drawable.ph_chat_circle, onHome)
-        else -> com.allternit.feature.artifacts.ModePage(MODE_HOME_PAGE, "${mode.label} home", com.allternit.core.design.R.drawable.ph_house, onHome)
-    }
-    // ACI home opens from the mode switcher, not from a page row (RAIL-SPEC section 7); Bots has no home row either.
-    val homeRows = if (mode == ShellMode.Aci || mode == ShellMode.Bots) emptyList() else listOf(home)
-    return homeRows + rows.map { row -> com.allternit.feature.artifacts.ModePage(row.id, row.label, row.icon) { onOpen(row) } }
 }
 
 /** A 44dp header button (iOS PhoneIconButton). */

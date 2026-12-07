@@ -1,6 +1,7 @@
 package com.allternit.feature.shell
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,8 +28,12 @@ import kotlinx.serialization.json.contentOrNull
 import java.time.OffsetDateTime
 
 /**
- * The four phone modes (iOS `ShellMode`, Core/AppMode.swift). [raw] is the wire/test id:
+ * The phone shell's scopes (iOS `ShellMode`, Core/AppMode.swift). [raw] is the wire/test id:
  * the persisted mode value. Cowork is not a mode (a composer toggle in Home).
+ *
+ * Shell IA 2026-12-04 (handoffs/shell-ia-2026-12-04/DECISIONS.md "Modes"): the orb and the hub pick only
+ * Home · Code · ACI ([pickable], = ShellIA.ShellMode). [Bots] stays as the scope of the Bots rail (opened from the
+ * A://BOTS row, [ShellModeState.botsRail]); it is never a mode the user picks.
  */
 internal enum class ShellMode(val raw: String, val label: String, val glyph: com.allternit.core.design.ModeGlyphKind, val accent: Color) {
     Home("home", "Home", com.allternit.core.design.ModeGlyphKind.Home, ModeAccents.Chat.accent),
@@ -68,24 +73,101 @@ internal enum class ShellMode(val raw: String, val label: String, val glyph: com
             Aci -> "Your agent runs show up here."
         }
 
+    /** False for [Bots]: the Bots rail is not a mode. */
+    val isPickable: Boolean get() = this != Bots
+
     companion object {
-        /** Home · Bots · Code · ACI order. */
-        val fan: List<ShellMode> = entries
+        /** The modes the orb and the hub offer, in order: Home · Code · ACI (contract `SHELL_MODES`). */
+        val pickable: List<ShellMode> = ShellIA.ShellMode.entries.map { m -> entries.first { it.raw == m.id } }
 
         fun fromRaw(raw: String?): ShellMode = entries.firstOrNull { it.raw == raw } ?: Home
     }
 }
 
-/** Remembers the last mode, like iOS AppModeStore (UserDefaults). */
+/**
+ * The shell's mode state (iOS AppModeStore): `{ pickedMode: home|code|aci, botsRail }` (Shell IA PLAN.md decision 1).
+ * [mode] is the scope everything else reads: [ShellMode.Bots] while the Bots rail is open, else the picked mode.
+ * Every change is handed to [persist] (ShellModePrefs in the app).
+ */
+internal class ShellModeState(initial: ShellState, private val persist: (ShellState) -> Unit = {}) {
+    /** The mode the orb picked (Home · Code · ACI, never Bots). The Bots rail opens over it; closing comes back to it. */
+    var pickedMode by mutableStateOf(initial.picked.takeIf { it.isPickable } ?: ShellMode.Home)
+        private set
+
+    /** The Bots rail is open: the drawer shows BotsDrawerRail, the page the Bots root, and the orb lights no mode. */
+    var botsRail by mutableStateOf(initial.botsRail || !initial.picked.isPickable)
+        private set
+
+    /** The scope the drawer, wordmark, recents and New pill follow. */
+    val mode: ShellMode get() = if (botsRail) ShellMode.Bots else pickedMode
+
+    /** Orb / hub / a section that belongs to a mode: pick [next] and leave the Bots rail. A legacy Bots pick opens the rail. */
+    fun pick(next: ShellMode) {
+        if (!next.isPickable) { openBotsRail(); return }
+        if (pickedMode == next && !botsRail) return
+        pickedMode = next
+        botsRail = false
+        persist(ShellState(pickedMode, botsRail))
+    }
+
+    /**
+     * The A://BOTS row and in-app bot entries: open the Bots rail over the picked mode, so closing it comes back
+     * there (O6). [over] replaces the picked mode first: links and saved state pass Home (decision 2).
+     */
+    fun openBotsRail(over: ShellMode? = null) {
+        if (over != null && over.isPickable) pickedMode = over
+        botsRail = true
+        persist(ShellState(pickedMode, botsRail))
+    }
+
+    /** Close the Bots rail and go back to the picked mode. Returns that mode, or null when the rail was not open. */
+    fun closeBotsRail(): ShellMode? {
+        if (!botsRail) return null
+        botsRail = false
+        persist(ShellState(pickedMode, botsRail))
+        return pickedMode
+    }
+}
+
+/** A saved shell state: the picked mode (never Bots) and whether the Bots rail is open. */
+internal data class ShellState(val picked: ShellMode, val botsRail: Boolean = false)
+
+/**
+ * Remembers the shell state, like iOS AppModeStore (UserDefaults): the picked mode under `shell-mode`, the Bots rail
+ * under ShellIA.Keys.BOTS_OPEN. A saved `bots` (Bots was a mode before Shell IA 12-04) migrates to Home with the
+ * Bots rail and is written back once.
+ */
 internal object ShellModePrefs {
     private const val FILE = "allternit_shell"
-    private const val KEY = "shell-mode"
+    const val KEY = "shell-mode"
+    const val BOTS_RAIL_KEY = ShellIA.Keys.BOTS_OPEN
 
-    fun load(context: Context): ShellMode =
-        ShellMode.fromRaw(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null))
+    /** A saved value read through the migration. [writeBack]: the stored value was the old Bots mode. */
+    data class Migrated(val state: ShellState, val writeBack: Boolean)
 
-    fun save(context: Context, mode: ShellMode) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, mode.raw).apply()
+    /** Pure migration of a stored `shell-mode` value: `bots`/`bot` (any case) → Home + Bots rail; unknown → Home. */
+    fun migrate(raw: String?): Migrated = when {
+        raw == null -> Migrated(ShellState(ShellMode.Home), writeBack = false)
+        raw.lowercase() == "bots" || raw.lowercase() == "bot" -> Migrated(ShellState(ShellMode.Home, botsRail = true), writeBack = true)
+        else -> Migrated(ShellState(ShellMode.pickable.firstOrNull { it.raw == raw } ?: ShellMode.Home), writeBack = false)
+    }
+
+    fun load(context: Context): ShellState = load(context.getSharedPreferences(FILE, Context.MODE_PRIVATE))
+
+    fun load(prefs: SharedPreferences): ShellState {
+        val m = migrate(prefs.getString(KEY, null))
+        if (m.writeBack) {
+            // Write the migrated value back once; the next launch reads it plainly.
+            prefs.edit().putString(KEY, m.state.picked.raw).putBoolean(BOTS_RAIL_KEY, true).apply()
+        }
+        return m.state.copy(botsRail = m.state.botsRail || prefs.getBoolean(BOTS_RAIL_KEY, false))
+    }
+
+    fun save(context: Context, state: ShellState) = save(context.getSharedPreferences(FILE, Context.MODE_PRIVATE), state)
+
+    fun save(prefs: SharedPreferences, state: ShellState) {
+        val picked = state.picked.takeIf { it.isPickable } ?: ShellMode.Home
+        prefs.edit().putString(KEY, picked.raw).putBoolean(BOTS_RAIL_KEY, state.botsRail || !state.picked.isPickable).apply()
     }
 }
 
@@ -114,7 +196,7 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
             RailRow("browser-extensions", "ACI Extensions", DesignR.drawable.ph_puzzle_piece),
             RailRow("site-apis", "Teach", DesignR.drawable.ph_record_fill),
         )
-        // iOS shows the bots rail (BotsDrawerRail) here; Bots mode arrives in a later step.
+        // The Bots rail scope: the drawer shows BotsDrawerRail; these rows back launch links (`bots`).
         ShellMode.Bots -> listOf(RailRow("bots", "Your bots", DesignR.drawable.ph_cpu), projects)
     }
 }
@@ -473,5 +555,189 @@ internal object RailPinPrefs {
 
     fun set(context: Context, ids: Set<String>) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putStringSet(KEY, ids).apply()
+    }
+}
+
+/** One entry in a rail section: an ACI view (`kind` "view", id = ShellIA.aciViewIds) or a chat ("session"). */
+internal data class RailSectionItem(val kind: String, val id: String) {
+    val isView: Boolean get() = kind == KIND_VIEW
+
+    companion object {
+        const val KIND_VIEW = "view"
+        const val KIND_SESSION = "session"
+    }
+}
+
+/** A user-made rail section (Shell IA 12-04). Same JSON shape as web/iOS: `{id, name, items:[{kind,id}], open}`. */
+internal data class RailSection(val id: String, val name: String, val items: List<RailSectionItem> = emptyList(), val open: Boolean = true)
+
+/**
+ * Rail sections and the Recents count, device-local in SharedPreferences (keys `allternit:rail:sections` and
+ * `allternit:rail:recents-count`, [ShellIA.Keys]). Reading is safe: bad JSON, wrong types or an unknown count
+ * fall back to no sections / 10. Ships with no sections. The operations are pure so they can be tested.
+ */
+internal object RailSectionsPrefs {
+    const val FILE = "allternit_shell"
+    const val DEFAULT_NAME = "New section"
+
+    fun load(prefs: SharedPreferences): List<RailSection> = parse(prefs.getString(ShellIA.Keys.SECTIONS, null))
+
+    fun save(prefs: SharedPreferences, sections: List<RailSection>) {
+        prefs.edit().putString(ShellIA.Keys.SECTIONS, encode(sections)).apply()
+    }
+
+    fun recentsCount(prefs: SharedPreferences): Int {
+        val raw = prefs.all[ShellIA.Keys.RECENTS_COUNT]?.toString()?.trim()?.removeSuffix(".0")?.toIntOrNull()
+        return raw?.takeIf { it in ShellIA.recentsOptions } ?: ShellIA.RECENTS_DEFAULT
+    }
+
+    fun setRecentsCount(prefs: SharedPreferences, count: Int) {
+        if (count !in ShellIA.recentsOptions) return
+        prefs.edit().putString(ShellIA.Keys.RECENTS_COUNT, count.toString()).apply()
+    }
+
+    fun parse(raw: String?): List<RailSection> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val root = MiniJson.parse(raw) as? List<*> ?: return emptyList()
+        val seen = HashSet<String>()
+        return root.mapNotNull { node ->
+            val o = node as? Map<*, *> ?: return@mapNotNull null
+            val id = o["id"] as? String ?: return@mapNotNull null
+            val name = o["name"] as? String ?: return@mapNotNull null
+            if (!seen.add(id)) return@mapNotNull null
+            val items = (o["items"] as? List<*>).orEmpty().mapNotNull { i ->
+                val m = i as? Map<*, *> ?: return@mapNotNull null
+                val kind = m["kind"] as? String
+                val itemId = m["id"] as? String
+                if ((kind != RailSectionItem.KIND_VIEW && kind != RailSectionItem.KIND_SESSION) || itemId == null) null
+                else RailSectionItem(kind, itemId)
+            }.distinct()
+            RailSection(id, name, items, open = o["open"] != false)
+        }
+    }
+
+    fun encode(sections: List<RailSection>): String = sections.joinToString(",", "[", "]") { s ->
+        val items = s.items.joinToString(",", "[", "]") { """{"kind":${MiniJson.quote(it.kind)},"id":${MiniJson.quote(it.id)}}""" }
+        """{"id":${MiniJson.quote(s.id)},"name":${MiniJson.quote(s.name)},"items":$items,"open":${s.open}}"""
+    }
+
+    fun add(list: List<RailSection>, name: String, id: String = "sec-${System.currentTimeMillis().toString(36)}"): List<RailSection> =
+        list + RailSection(id, name.trim().ifEmpty { DEFAULT_NAME })
+
+    fun remove(list: List<RailSection>, id: String) = list.filter { it.id != id }
+
+    /** A blank name keeps the old one. */
+    fun rename(list: List<RailSection>, id: String, name: String): List<RailSection> {
+        val next = name.trim()
+        if (next.isEmpty()) return list
+        return list.map { if (it.id == id) it.copy(name = next) else it }
+    }
+
+    fun toggle(list: List<RailSection>, id: String) = list.map { if (it.id == id) it.copy(open = !it.open) else it }
+
+    fun move(list: List<RailSection>, from: Int, to: Int): List<RailSection> = moved(list, from, to)
+
+    fun moveItem(list: List<RailSection>, id: String, from: Int, to: Int): List<RailSection> =
+        list.map { if (it.id == id) it.copy(items = moved(it.items, from, to)) else it }
+
+    /** Adds the item once; adding it again changes nothing. */
+    fun addItem(list: List<RailSection>, id: String, item: RailSectionItem): List<RailSection> =
+        list.map { if (it.id == id && item !in it.items) it.copy(items = it.items + item) else it }
+
+    fun removeItem(list: List<RailSection>, id: String, item: RailSectionItem): List<RailSection> =
+        list.map { if (it.id == id) it.copy(items = it.items - item) else it }
+
+    private fun <T> moved(list: List<T>, from: Int, to: Int): List<T> {
+        if (from == to || from !in list.indices || to !in list.indices) return list
+        return list.toMutableList().also { it.add(to, it.removeAt(from)) }
+    }
+}
+
+/** A small JSON reader/writer (the unit tests run on the JVM, where org.json is a stub). Returns null on any error. */
+internal object MiniJson {
+    fun quote(s: String): String = buildString {
+        append('"')
+        for (ch in s) when {
+            ch == '"' -> append("\\\"")
+            ch == '\\' -> append("\\\\")
+            ch == '\n' -> append("\\n")
+            ch == '\r' -> append("\\r")
+            ch == '\t' -> append("\\t")
+            ch < ' ' -> append("\\u%04x".format(ch.code))
+            else -> append(ch)
+        }
+        append('"')
+    }
+
+    fun parse(text: String): Any? = try {
+        val r = Reader(text)
+        val v = r.value()
+        r.skip()
+        if (r.i == text.length) v else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private class Reader(val s: String) {
+        var i = 0
+        fun skip() { while (i < s.length && s[i].isWhitespace()) i++ }
+        fun value(): Any? {
+            skip()
+            return when (s[i]) {
+                '[' -> {
+                    i++
+                    val out = ArrayList<Any?>()
+                    skip()
+                    if (s[i] == ']') { i++; return out }
+                    while (true) {
+                        out.add(value()); skip()
+                        if (s[i] == ',') i++ else if (s[i] == ']') { i++; return out } else error("array")
+                    }
+                    out
+                }
+                '{' -> {
+                    i++
+                    val out = LinkedHashMap<String, Any?>()
+                    skip()
+                    if (s[i] == '}') { i++; return out }
+                    while (true) {
+                        skip()
+                        val k = string(); skip()
+                        if (s[i++] != ':') error("colon")
+                        out[k] = value(); skip()
+                        if (s[i] == ',') i++ else if (s[i] == '}') { i++; return out } else error("object")
+                    }
+                    out
+                }
+                '"' -> string()
+                else -> {
+                    val start = i
+                    while (i < s.length && s[i] !in ",]} \t\r\n") i++
+                    when (val w = s.substring(start, i)) {
+                        "true" -> true
+                        "false" -> false
+                        "null" -> null
+                        else -> w.toDoubleOrNull() ?: error("token")
+                    }
+                }
+            }
+        }
+        fun string(): String {
+            if (s[i++] != '"') error("string")
+            val sb = StringBuilder()
+            while (true) {
+                val ch = s[i++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> when (val e = s[i++]) {
+                        'n' -> sb.append('\n'); 'r' -> sb.append('\r'); 't' -> sb.append('\t')
+                        'b' -> sb.append('\b'); 'f' -> sb.append('\u000c')
+                        'u' -> { sb.append(s.substring(i, i + 4).toInt(16).toChar()); i += 4 }
+                        else -> sb.append(e)
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+        }
     }
 }

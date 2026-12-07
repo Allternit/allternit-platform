@@ -1,0 +1,41 @@
+package com.allternit.feature.computer
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The `allternit:aci:*` values are shared with web (rail-model.ts): the same JSON must read the same on both. */
+class AciHomePrefsTest {
+    @Test fun missingOrBrokenValuesFallBackToO5() {
+        val s = AciHomePrefs.parse(null, null, null)
+        assertEquals(AciViews.ids, s.order)
+        assertEquals(listOf("browser", "computers"), s.big)
+        assertEquals(AciHomeLayout.Grid, s.layout)
+        assertEquals(AciViews.defaultWidgets, s.widgets)
+        assertEquals(AciViewsState(), AciHomePrefs.parse("{not json", "tiles", "[1,2"))
+    }
+
+    @Test fun savedOrderComesFirstAndNewViewsKeepTheirO5Place() {
+        val s = AciHomePrefs.parse("""{"order":["phones","browser","nope","phones"],"hidden":["teach","x"],"big":[]}""", "deck", """["next-task","bogus"]""")
+        assertEquals(listOf("phones", "browser") + AciViews.ids.filter { it != "phones" && it != "browser" }, s.order)
+        assertEquals(listOf("teach"), s.hidden)
+        assertEquals(emptyList<String>(), s.big)
+        assertEquals(AciHomeLayout.Deck, s.layout)
+        assertEquals(listOf("next-task"), s.widgets)
+        assertEquals(s.order.filter { it != "teach" }, s.visible)
+    }
+
+    @Test fun encodeReadsBackTheSameState() {
+        val s = AciViewsState().move(0, 3).toggleHidden("files").toggleBig("projects").withLayout(AciHomeLayout.List).toggleWidget("needs-you")
+        assertEquals(s, AciHomePrefs.parse(AciHomePrefs.encodeViews(s), s.layout.raw, AciHomePrefs.encodeWidgets(s)))
+    }
+
+    /** A5 gap b: samples from several computers average per time bucket, oldest first; old and empty buckets drop out. */
+    @Test fun cpuBucketsAverageAcrossComputersAndSkipEmptyBuckets() {
+        val now = 86_400_000L * 10
+        val hour = 3_600_000L
+        val a = listOf((now - 23 * hour) to 10.0, (now - hour / 2) to 50.0, (now - 30 * hour) to 99.0)
+        val b = listOf((now - hour / 4) to 70.0)
+        assertEquals(listOf(10.0, 60.0), aciBucketCpu(listOf(a, b), now, columns = 24))
+        assertEquals(emptyList<Double>(), aciBucketCpu(emptyList(), now))
+    }
+}

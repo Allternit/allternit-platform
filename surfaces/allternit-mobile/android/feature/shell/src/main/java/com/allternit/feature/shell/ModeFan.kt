@@ -23,12 +23,13 @@ import com.allternit.core.design.AllternitStatic
 
 /**
  * The mode orb left the drawer (it is on every view, on the composer line). Kept as a no-op so ShellDrawer's
- * header compiles until A8 makes the drawer sessions-only.
+ * header compiles until A8 makes the drawer sessions-only. Shell IA 12-04: the orb picks Home · Code · ACI
+ * ([ModeHubSpec.modes]); [mode] is [ShellMode.Bots] while the Bots rail is open (no mode lit).
  */
 @Composable
 internal fun DrawerModeOrb(mode: ShellMode, botsWaiting: Int, onPickMode: (ShellMode) -> Unit) = Unit
 
-/** The red unread count on the dial, the Bots card and the shelf (`phone-mode-badge`): 16dp, "9+" past nine. */
+/** The red unread count (`phone-mode-badge`): waiting bots on the rest orb. 16dp, "9+" past nine. */
 @Composable
 internal fun ModeDialBadge(count: Int, modifier: Modifier = Modifier) {
     Box(

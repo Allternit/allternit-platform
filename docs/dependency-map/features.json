@@ -7011,6 +7011,38 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:aci-desktop",
+      "label": "ACI desktop (windows, snap zones, dock, lock)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "ACI as a desktop: a widget column (computers, needs-you, next-task, optional usage), a top band, snap zones from computeZones (60/40 three-zone, halves, full; zones below 400x300 are dropped), a dock, and device-local layout in allternit:aci:desktop and allternit:aci:dock. While any window is open the widget column folds into one Widgets button in the top band. Computer windows boot if stopped, then auth (session ended, host key changed, this Mac presence), then the live view; the desktop lock needs a surface proof (Touch ID, Windows Hello or the account session) and idles after 10 minutes. AllternitOS image windows show six boot gates read from the serial console. Behind it: per-account autonomy level (GET/PUT /api/v1/kernel/autonomy, person-only, consent receipt first), the receipts Done record and verify, and the usage report for the usage widget. Phones: Android and iPhone app lock on by default (30 s grace) and an Android Done section. Most of this is on open pull requests and ships with the next release.",
+      "touches": [
+        "allternit-ai/src/shell",
+        "allternit-ai/src/shell/mode-hub/contract.ts",
+        "allternit/cmd/allternit-api/src/authority",
+        "allternit/cmd/allternit-api/src/me_routes.rs",
+        "allternit/surfaces/allternit-mobile/ios/Core/Security/AppLockStore.swift",
+        "allternit/surfaces/allternit-mobile/android/core/auth/src/main/java/com/allternit/core/auth",
+        "surface:desktop",
+        "surface:ai",
+        "surface:ios",
+        "surface:android",
+        "surface:docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-06",
+          "note": "Eoj picked snap layout option d (a plus c): while any window is snapped the widget column folds into one glass Widgets button in the top band beside the A:// pill (widgets return when the last window closes, or open as an overlay on click), and the smallest window drops from 480x360 to 400x300 (MIN_WINDOW), so every view that opens as a window must work at 400x300 (ai #1708)."
+        }
+      ],
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit-ai/src/shell/mode-hub/contract.ts",
+        "allternit/surfaces/docs/api/aci.mdx",
+        "allternit/surfaces/docs/architecture/phone-shell-behaviour.mdx"
+      ]
     }
   ],
   "journeys": [
