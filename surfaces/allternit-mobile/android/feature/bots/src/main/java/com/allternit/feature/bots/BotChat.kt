@@ -284,8 +284,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     // The chat column; on Threads and Tasks it runs inside BotDockFrame, which gives the header the list's scroll.
     val chatColumn: @Composable ColumnScope.(Modifier) -> Unit = { dockMod ->
             if (framed) BotFrameHeader(
-                bot, tasks = deck == DeckTab.Tasks, frame = frame, waiting = store.waitingCount(bot.id),
-                onBack = nav::back, botPill = botPill, more = moreButton,
+                tasks = deck == DeckTab.Tasks, frame = frame,
+                onBack = nav::back, botPill = botPill,
             ) else {
             // The thread top (iOS threadTop): back, the bot chip, ⋯.
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
