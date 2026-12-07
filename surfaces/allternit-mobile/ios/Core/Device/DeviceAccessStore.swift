@@ -79,11 +79,15 @@ final class DeviceAccessStore: ObservableObject {
     /// Re-reads the iOS permission state (call when the app becomes active:
     /// the person may have changed it in the Settings app).
     func refresh() {
+        // Location is read off the main thread; a changed answer runs refresh again.
+        LocationAccessCache.shared.refresh { [weak self] in self?.refresh() }
         for kind in DeviceAccessKind.allCases {
             system[kind] = Self.systemAccess(kind)
         }
-        // A permission revoked in iOS Settings turns our switch off too.
+        // A permission revoked in iOS Settings turns our switch off too. Location
+        // waits for its first real answer, so launch never turns it off by mistake.
         for kind in DeviceAccessKind.allCases where enabled[kind] == true && system[kind] != .granted {
+            if kind == .location, LocationAccessCache.shared.cachedAccess == nil { continue }
             store(kind, false)
         }
         AppPhoneService.shared.deviceAccessChanged()
@@ -106,9 +110,11 @@ final class DeviceAccessStore: ObservableObject {
             refresh()
             return
         }
+        if kind == .location { _ = await LocationAccessCache.shared.reload() }
         var state = Self.systemAccess(kind)
         if state == .notDetermined {
             _ = await Self.request(kind)
+            if kind == .location { _ = await LocationAccessCache.shared.reload() }
             state = Self.systemAccess(kind)
         }
         store(kind, state == .granted)
@@ -145,14 +151,8 @@ final class DeviceAccessStore: ObservableObject {
         // Running a shortcut needs no iOS permission: the switch is the gate.
         case .shortcuts: return .granted
         case .home: return HomeAccessService.cachedAccess
-        case .location:
-            switch CLLocationManager().authorizationStatus {
-            case .authorizedWhenInUse, .authorizedAlways: return .granted
-            case .notDetermined: return .notDetermined
-            case .restricted: return .restricted
-            case .denied: return .denied
-            @unknown default: return .denied
-            }
+        // Never asked on the calling thread: see LocationAccessCache.
+        case .location: return LocationAccessCache.shared.cachedAccess ?? .notDetermined
         }
     }
 
@@ -176,6 +176,63 @@ final class DeviceAccessStore: ObservableObject {
         case .shortcuts: return true
         case .home: return await HomeAccessService.shared.requestAccess()
         case .location: return await DeviceLocator.shared.requestWhenInUse()
+        }
+    }
+}
+
+/// The location permission, read off the main thread. `CLLocationManager()
+/// .authorizationStatus` waits on a synchronous call to locationd, and
+/// `DeviceAccessStore.shared` is first built from `AppPhoneService.setForeground`
+/// at launch. A slow locationd parked the main thread there for good (12-06,
+/// busy Simulator: nothing on the main actor ran again, so the bot list never
+/// loaded). Like `HomeAccessService.cachedAccess`: callers read the last answer
+/// at once and a background read keeps it current.
+final class LocationAccessCache: @unchecked Sendable {
+    static let shared = LocationAccessCache()
+
+    private let lock = NSLock()
+    private var last: DeviceSystemAccess?
+    private let queue = DispatchQueue(label: "com.allternit.device-access.location", qos: .utility)
+
+    /// The last answer; nil until the first read finishes.
+    var cachedAccess: DeviceSystemAccess? {
+        lock.lock(); defer { lock.unlock() }
+        return last
+    }
+
+    /// Reads again in the background; `changed` runs on the main actor when
+    /// the answer differs from the last one.
+    func refresh(changed: (@MainActor @Sendable () -> Void)? = nil) {
+        queue.async { [self] in
+            let fresh = Self.read()
+            lock.lock()
+            let old = last
+            last = fresh
+            lock.unlock()
+            if fresh != old, let changed { Task { @MainActor in changed() } }
+        }
+    }
+
+    /// Reads now in the background and waits for the answer (after a prompt).
+    func reload() async -> DeviceSystemAccess {
+        await withCheckedContinuation { (continuation: CheckedContinuation<DeviceSystemAccess, Never>) in
+            queue.async { [self] in
+                let fresh = Self.read()
+                lock.lock()
+                last = fresh
+                lock.unlock()
+                continuation.resume(returning: fresh)
+            }
+        }
+    }
+
+    private static func read() -> DeviceSystemAccess {
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways: return .granted
+        case .notDetermined: return .notDetermined
+        case .restricted: return .restricted
+        case .denied: return .denied
+        @unknown default: return .denied
         }
     }
 }

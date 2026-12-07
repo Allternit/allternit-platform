@@ -113,7 +113,8 @@ struct BotLookSheet: View {
                         Circle()
                             .fill(item.hex.map { Color(hex: $0) } ?? Color("BgPrimary"))
                             .frame(width: 28, height: 28)
-                            .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
+                            // Strong ring: dark swatches on the dark card (and white on white) stay visible.
+                            .overlay(Circle().strokeBorder(Color("BorderStrong"), lineWidth: 1.5))
                             .overlay(Circle().stroke(Color("TextPrimary"), lineWidth: on ? 2 : 0).padding(-3))
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
