@@ -2233,6 +2233,35 @@
         "allternit/cmd/allternit-api/src/project_session_routes.rs",
         "allternit/surfaces/docs/architecture/project-sessions.mdx"
       ]
+    },
+    {
+      "source": "allternit-ai/src/shell",
+      "target": "allternit/cmd/allternit-api/src/authority",
+      "kind": "HTTP GET/PUT /api/v1/kernel/autonomy (the computer's stored autonomy level; Desktop sends x-allternit-presence-proof on PUT) and GET /api/v1/kernel/receipts and /receipts/verify (Activity window)",
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit/cmd/allternit-api/src/authority",
+        "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/shell",
+      "target": "allternit/cmd/allternit-cloud-api",
+      "kind": "HTTP with X-Allternit-Route: cloud: GET/PUT /api/v1/kernel/autonomy (the cloud's stored level) and GET /api/v1/kernel/relay/receipts and /relay/receipts/verify (Clerk session only)",
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/shell",
+      "target": "allternit/surfaces/allternit-desktop",
+      "kind": "Electron preload IPC: window.allternit.window.setFullScreen, isFullScreen, onFullScreenChange and window.allternit.presence (Touch ID / Windows Hello)",
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit/surfaces/allternit-desktop/src/preload/index.ts",
+        "allternit/surfaces/docs/api/aci.mdx"
+      ]
     }
   ]
 }

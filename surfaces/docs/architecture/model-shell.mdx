@@ -19,6 +19,10 @@ One model tool, `inbox`, with exactly four actions: `list`, `summarise`, `snooze
 
 An installed app registers a view with the id `app:` followed by its app id. `install_app` runs `check` for the `app_install` class, stores the view descriptor and mounts the app through the app host. `fork_app` copies a descriptor to a new app id. Each capability an app uses goes through `check` at the call.
 
+## Windows on the ACI desktop
+
+When the ACI desktop is mounted, the `shell` tool's `open`, `close`, `focus`, `arrange` and `get_state` commands act on its windows through the desktop executor, and an `arrange` that moves a window fires `aci:window-moved-by-agent` so the agent cursor can travel with it. Narrow layouts and other modes use the navigation store as before. The events and their shapes are in [ACI desktop contract](/api/aci#gizzi-window-commands-and-the-agent-cursor). A move changes layout only; it is never an approval.
+
 ## The model never approves
 
 The resolve route accepts only an authenticated human session. The Gizzi guard blocks `gizzi inbox approve` from the model's own shell. Human approval happens in the inbox on each surface.
