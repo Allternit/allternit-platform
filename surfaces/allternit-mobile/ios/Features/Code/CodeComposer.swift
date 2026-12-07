@@ -349,6 +349,11 @@ private struct CodePromptEdge: View {
             if terminalModel.switching { return "Switching…" }
             if let current = terminalModel.current { return current.label }
         }
+        // A session on a harness (Claude Code, Codex...) shows the pick only if that runtime can run it.
+        let harness = sessionRuntime.id
+        if harness != "gizzi", RuntimeChatBrain.modelId(runtimeId: harness, pick: modelStore.selectedModelId, in: registry.runtimes) == nil {
+            return "Runtime default"
+        }
         let name = ComposerModelLabel.label(modelStore)
         guard let provider = modelStore.selectedModel?.provider, !provider.isEmpty else { return name }
         let providerName = CodeProviderName.name(provider)

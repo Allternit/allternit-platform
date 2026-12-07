@@ -46,7 +46,7 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
         }
     }
 
-    let id: String
+    var id: String
     let role: String // "user" | "assistant" | "system"
     var content: String
     var reasoning: String = ""
@@ -68,6 +68,9 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
     var mcpTaskIds: [String] = []
     var mcpFormIds: [String] = []
     var artifacts: [ArtifactRecord] = []
+    /// Persisted `runtime_card` anchors (contract D-g): the built-in runtime card
+    /// each one draws, in order. Chat, bot and project transcripts share this.
+    var runtimeCards: [RuntimeCardAnchor] = []
     /// Structured stream/transport failure rendered as an inline error card
     /// (ChatErrorCardView) instead of raw backend text in the bubble.
     var error: ChatError? = nil
@@ -169,6 +172,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Set by an edit-resend so the branch list reloads once its reply lands.
     private var reloadBranchesAfterStream = false
     @Published var currentSessionId: String? = nil
+    /// The session `ensureSessionId` made for this model (nil when it joined an existing one).
+    private(set) var createdSession: AgentSession? = nil
     /// True only during the first message's session-create POST; the
     /// composer disables send on it so a slow create can't double-send.
     @Published var isCreatingSession: Bool = false
@@ -383,6 +388,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             reasoning: record.thinking ?? "",
             toolCalls: tools,
             artifacts: artifacts,
+            runtimeCards: parts.compactMap(RuntimeCardAnchor.init(part:)),
             createdAt: parseTimestamp(record.timestamp) ?? Date(),
             memoryRefs: Array((record.metadata?.memoryRefs ?? []).prefix(10))
         )
@@ -430,6 +436,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 : [:]
         )
         currentSessionId = session.id
+        createdSession = session
         return session.id
     }
 
@@ -617,6 +624,77 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return
         }
         startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments, userMessageId: userMessageId, clientLocation: location, personInitiated: personInitiated, imagePrompt: imagePrompt)
+    }
+
+    /// Starts (or brings back) the host chat's session on a runtime and anchors its card
+    /// in the thread. Creates the chat first when it has no session yet.
+    private func startAndAnchorRuntime(_ runtimeId: String) async throws -> RuntimeSession {
+        let hostId = try await ensureSessionId()
+        let kind: String
+        if sessionContext.agentId != nil { kind = "bot_thread" }
+        else if sessionContext.projectId != nil { kind = "project_thread" }
+        else if sessionContext.originSurface == "code" { kind = "code" }
+        else { kind = "chat" }
+        let started = try await RuntimeSessionsClient().start(runtimeId: runtimeId, host: RuntimeSessionHost(sessionId: hostId, kind: kind))
+        let session = started.session
+        let anchor = RuntimeCardAnchor(session: session)
+        let alreadyAnchored = messages.contains { m in m.runtimeCards.contains { c in c.runtimeSessionId == anchor.runtimeSessionId && c.anchorSeq == anchor.anchorSeq } }
+        if !alreadyAnchored {
+            messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
+        }
+        return session
+    }
+
+    /// Opening a runtime from Apps › Runtimes: a new chat that shows the runtime's card at once
+    /// (a `connect` state shows the connect card), before any message is sent.
+    func startRuntimeCard(runtimeId: String, onStarted: @escaping (AgentSession?) -> Void,
+                          onFailed: @escaping (String) -> Void) {
+        guard !isCreatingSession else { return }
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                _ = try await self.startAndAnchorRuntime(runtimeId)
+                onStarted(self.createdSession)
+            } catch {
+                onFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Contract E: a message to a runtime (after @ a runtime, or a bot thread
+    /// whose bot runs on one). Starts or brings back the host chat's runtime
+    /// session, then sends. A `connect` answer shows the card's connect state
+    /// (the card reads it from the session) and sends nothing, so it is never an error.
+    func sendToRuntime(_ text: String, runtimeId: String, onStarted: ((AgentSession?) -> Void)? = nil,
+                       onFailed: ((String) -> Void)? = nil) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
+        let userMessageId = UUID().uuidString
+        messages.append(MessageRecord(id: userMessageId, role: "user", content: trimmed))
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                let session = try await self.startAndAnchorRuntime(runtimeId)
+                onStarted?(self.createdSession)
+                guard session.state != "connect" else { return }
+                // The server stored the user's text as an ordinary message: swap the
+                // optimistic bubble to the stored id so a reload never shows it twice.
+                let sent = try await RuntimeSessionsClient().send(id: session.id, text: trimmed)
+                if let stored = sent.userMessageId, stored != userMessageId,
+                   let i = self.messages.firstIndex(where: { $0.id == userMessageId }) {
+                    self.messages[i].id = stored
+                }
+            } catch {
+                self.messages.removeAll { $0.id == userMessageId }
+                self.draftToRestore = trimmed
+                self.transientError = error.localizedDescription
+                onFailed?(error.localizedDescription)
+            }
+        }
     }
 
     /// The first message on a picked computer (Start anywhere, plan step 18).
@@ -1865,4 +1943,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 private extension String {
     /// No standing instructions: the field stays off the request.
     var nilIfBlankForChat: String? { isEmpty ? nil : self }
+}
+
+
+extension RuntimeCardAnchor {
+    /// The anchor the client draws right after a start, before the server's own part is read back.
+    init(session: RuntimeSession) {
+        runtimeSessionId = session.id
+        anchoredAt = nil
+        anchorSeq = session.anchorSeq
+    }
 }

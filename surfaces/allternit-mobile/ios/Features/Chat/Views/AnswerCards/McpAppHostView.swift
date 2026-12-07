@@ -229,7 +229,12 @@ final class McpAppHostController: ObservableObject, McpAppBridgeHost {
         self.app = app
         self.inlineHeight = CGFloat(app.resolvedHeight)
         self.bridge = McpAppBridge(app: app)
-        self.box = McpAppBoxView(webView: bridge.webView, title: app.title)
+        self.box = McpAppBoxView(
+            webView: bridge.webView,
+            title: app.title,
+            firstParty: app.isFirstParty,
+            logo: app.runtimeId.flatMap { RuntimeLogo.asset(for: $0) }.flatMap { UIImage(named: $0) }
+        )
         bridge.host = self
         box.onToggle = { [weak self] in
             guard let self else { return }
@@ -429,6 +434,15 @@ final class McpAppHostController: ObservableObject, McpAppBridgeHost {
         return true
     }
 
+    func bridgeOpenTerminal(_ terminalId: String) -> Bool {
+        guard app.isFirstParty else { return false }
+        // Same route as a blocked-pane link: Code takes the live target and
+        // attaches it through CodeTerminalStore.attach(sessionId:title:).
+        collapseImmediately()
+        DeepLinkRouter.shared.enqueue(.liveSession(.terminal(terminalId)))
+        return true
+    }
+
     func bridgeConfirm(_ ask: McpAppAsk) async -> Bool {
         guard let card else { return false }
         return await card.confirm(ask)
@@ -461,8 +475,12 @@ final class McpAppBoxView: UIView {
     private let retry = UIButton(type: .system)
     private var expanded = false
 
-    init(webView: WKWebView, title: String) {
+    private let logoView = UIImageView()
+    private let firstParty: Bool
+
+    init(webView: WKWebView, title: String, firstParty: Bool = false, logo: UIImage? = nil) {
         self.webView = webView
+        self.firstParty = firstParty
         super.init(frame: .zero)
         backgroundColor = UIColor(named: "BgPrimary")
         clipsToBounds = true
@@ -486,6 +504,13 @@ final class McpAppBoxView: UIView {
         subtitleLabel.textColor = UIColor(named: "TextTertiary")
         subtitleLabel.isAccessibilityElement = false
         titleLabel.accessibilityTraits = .header
+        // The built-in connector is first-party: no "MCP App" label; the runtime's logo leads the header.
+        subtitleLabel.isHidden = firstParty
+        logoView.image = logo
+        logoView.contentMode = .scaleAspectFit
+        logoView.isHidden = !firstParty || logo == nil
+        logoView.isAccessibilityElement = false
+        header.addSubview(logoView)
 
         toggle.tintColor = UIColor(named: "TextSecondary")
         toggle.addTarget(self, action: #selector(togglePressed), for: .touchUpInside)
@@ -535,8 +560,14 @@ final class McpAppBoxView: UIView {
         grabber.frame = CGRect(x: (width - 36) / 2, y: 6, width: 36, height: 4)
         let button: CGFloat = 44
         toggle.frame = CGRect(x: width - button - 4, y: grabberSpace + (McpAppHostController.headerHeight - button) / 2, width: button, height: button)
-        let textWidth = max(0, toggle.frame.minX - 12 - 4)
-        titleLabel.frame = CGRect(x: 12, y: grabberSpace + 8, width: textWidth, height: 18)
+        let logoSpace: CGFloat = logoView.isHidden ? 0 : 28
+        logoView.frame = CGRect(x: 12, y: grabberSpace + (McpAppHostController.headerHeight - 20) / 2, width: 20, height: 20)
+        let textWidth = max(0, toggle.frame.minX - 12 - logoSpace - 4)
+        if firstParty {
+            titleLabel.frame = CGRect(x: 12 + logoSpace, y: grabberSpace + (McpAppHostController.headerHeight - 18) / 2, width: textWidth, height: 18)
+        } else {
+            titleLabel.frame = CGRect(x: 12, y: grabberSpace + 8, width: textWidth, height: 18)
+        }
         subtitleLabel.frame = CGRect(x: 12, y: grabberSpace + 26, width: textWidth, height: 15)
         let body = CGRect(x: 0, y: headerHeight, width: width, height: max(0, bounds.height - headerHeight))
         webView.frame = body
@@ -898,5 +929,116 @@ struct AnswerAllowStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
         .accessibilityElement(children: .contain)
+    }
+}
+
+
+// MARK: - Built-in runtime card in a transcript (contract C, D-c, D-g)
+
+/// A persisted `runtime_card` part: `{ type, runtimeSessionId, anchoredAt, anchorSeq }`.
+struct RuntimeCardAnchor: Equatable, Sendable, Identifiable {
+    let runtimeSessionId: String
+    let anchoredAt: String?
+    /// The session's `anchorSeq` when this anchor was written.
+    let anchorSeq: Int?
+
+    var id: String { "\(runtimeSessionId):\(anchorSeq ?? -1):\(anchoredAt ?? "")" }
+
+    init?(part: AgentSessionMessage.Part) {
+        guard part.type == "runtime_card", let id = part.runtimeSessionId, !id.isEmpty else { return nil }
+        runtimeSessionId = id
+        anchoredAt = part.anchoredAt
+        anchorSeq = part.anchorSeq
+    }
+}
+
+/// Draws one `runtime_card` anchor as the built-in `allternit-runtimes` card.
+/// An anchor older than the session's latest one draws as a collapsed row.
+struct RuntimeCardPartView: View {
+    let anchor: RuntimeCardAnchor
+
+    @State private var session: RuntimeSession? = nil
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let session {
+                if let seq = anchor.anchorSeq, seq < session.anchorSeq {
+                    RuntimeCardCollapsedRow(session: session)
+                } else {
+                    RuntimeCardBody(session: session, anchor: anchor)
+                }
+            } else if failed {
+                Text("This runtime card isn’t available right now.")
+                    .font(.footnote)
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: anchor.runtimeSessionId) {
+            do {
+                session = try await RuntimeSessionsClient().get(id: anchor.runtimeSessionId)
+                failed = false
+            } catch {
+                if session == nil { failed = true }
+            }
+        }
+    }
+}
+
+private struct RuntimeCardCollapsedRow: View {
+    let session: RuntimeSession
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let image = RuntimeLogo.image(for: session.runtimeId) {
+                image.resizable().scaledToFit().frame(width: 16, height: 16)
+            }
+            Text("\(session.name) · earlier card")
+                .font(.footnote)
+                .foregroundColor(Color("TextSecondary"))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+        .background(Color("FillNeutral"))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The live card: the same app host as an answer card, with the built-in header.
+private struct RuntimeCardBody: View {
+    @StateObject private var state: AnswerCardState
+    @Environment(\.answerCardHost) private var host
+
+    init(session: RuntimeSession, anchor: RuntimeCardAnchor) {
+        let app = AnswerAppRegion(
+            serverId: AnswerAppRegion.runtimesConnectorId,
+            resourceUri: "ui://allternit/runtime-card.v1.html",
+            title: session.name,
+            toolName: "open_runtime_session",
+            toolInput: [
+                "runtimeSessionId": .string(session.id),
+                "anchorSeq": .number(Double(anchor.anchorSeq ?? session.anchorSeq)),
+            ],
+            height: 360,
+            runtimeId: session.runtimeId
+        )
+        let card = AnswerCardEnvelope(template: "runtime-card", title: session.name, payload: .other, app: app)
+        _state = StateObject(wrappedValue: AnswerCardState(card: card))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let app = state.app {
+                McpAppRegionView(controller: app)
+            }
+            AnswerCardFoot(state: state)
+        }
+        .onAppear { state.host = host }
     }
 }
