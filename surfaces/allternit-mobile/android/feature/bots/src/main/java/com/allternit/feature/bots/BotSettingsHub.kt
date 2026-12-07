@@ -158,11 +158,12 @@ internal data class BotAbilities(
     }
 }
 
-internal enum class BehaviorField(val wire: String, val label: String, val less: String, val more: String) {
-    Warmth("warmth", "Warmth", "Plain", "Warm"),
-    Enthusiasm("enthusiasm", "Enthusiasm", "Calm", "Upbeat"),
-    Headers("headers", "Headers and lists", "Fewer", "More"),
-    Emoji("emoji", "Emoji", "Fewer", "More"),
+/** The four three-stop controls in the web words (MemoryBehaviorView BEHAVIOR_CONTROLS, M8); short = the status line. */
+internal enum class BehaviorField(val wire: String, val label: String, val less: String, val more: String, val lessShort: String, val moreShort: String) {
+    Warmth("warmth", "Warmth", "Cooler", "Warmer", "Cooler", "Warmer"),
+    Enthusiasm("enthusiasm", "Enthusiasm", "Calmer", "Livelier", "Calmer", "Livelier"),
+    Headers("headers", "Headers and lists", "Fewer", "More", "Fewer lists", "More lists"),
+    Emoji("emoji", "Emoji", "Less", "More", "No emoji", "More emoji"),
 }
 
 private val STOPS = listOf("less", "default", "more")
@@ -171,8 +172,12 @@ internal data class BotBehavior(val stops: Map<BehaviorField, String>, val instr
     companion object {
         fun parse(o: JsonObject?): BotBehavior {
             val e = o?.child("effective")
-            return BotBehavior(BehaviorField.entries.associateWith { f -> e?.str(f.wire)?.takeIf { it in STOPS } ?: "default" }, e?.str("instructions").orEmpty())
+            return fromStyle(e)
         }
+
+        /** A `style` object (agent-preferences `style`, or a bot's `effective`): missing or unknown stops read as default. */
+        fun fromStyle(e: JsonObject?): BotBehavior =
+            BotBehavior(BehaviorField.entries.associateWith { f -> e?.str(f.wire)?.takeIf { it in STOPS } ?: "default" }, e?.str("instructions").orEmpty())
     }
 }
 
@@ -271,14 +276,18 @@ internal fun BotSettingsHubView(bot: BotRecord, store: BotModeStore, nav: BotNav
             Text(current.title, color = c.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (current) {
-                    BotSettingsPage.Memory -> BotMemoryView(bot, nav, host?.backend)
+                    BotSettingsPage.Memory -> BotMemoryView(
+                        bot, nav, host?.backend, signedIn = signedIn,
+                        onOpenBehavior = { page = BotSettingsPage.Behavior }, onOpenFiles = { page = BotSettingsPage.Knowledge },
+                        onOpenDrive = { host?.openSettingsPage("memory-drive") },
+                    )
                     else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                         when (current) {
                             BotSettingsPage.Behavior -> BehaviorPage(bot, store, signedIn)
                             BotSettingsPage.Abilities -> AbilitiesPage(bot, store, host, abilities, onChange = { abilities = it }, reload = { abilitiesTick++ })
                             BotSettingsPage.Triggers -> TriggersPage(bot, nav, signedIn, host?.openConnections)
                             BotSettingsPage.Knowledge -> KnowledgePage(bot, nav)
-                            BotSettingsPage.Limits -> LimitsPage(bot, abilities, onSaved = { abilities = it })
+                            BotSettingsPage.Limits -> LimitsPage(bot, abilities, signedIn, onSaved = { abilities = it }, onOpenQuietHours = host?.let { h -> { h.openSettingsPage("notifications") } })
                             BotSettingsPage.RunsOn -> RunsOnPage(bot, store, nav, host)
                             BotSettingsPage.Look -> LookPage(bot, store, host)
                             BotSettingsPage.Memory -> Unit
@@ -390,33 +399,8 @@ private fun BehaviorPage(bot: BotRecord, store: BotModeStore, signedIn: Boolean)
 
     if (!LoadStateBlock(state, "${bot.displayName}'s Behavior", EmptyArtKind.Model) { tick++ }) {
         val b = (state as BotLoad.Ready).data
-        RowGroup(Modifier.padding(top = 8.dp).testTag("botSettingsBehavior")) {
-            BehaviorField.entries.forEachIndexed { i, f ->
-                val v = b.stops[f] ?: "default"
-                val word = when (v) { "less" -> f.less; "more" -> f.more; else -> "Default" }
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Text(word, color = c.textSecondary, fontSize = 13.sp)
-                    }
-                    Slider(
-                        value = STOPS.indexOf(v).coerceAtLeast(0).toFloat(), valueRange = 0f..2f, steps = 1,
-                        onValueChange = { x ->
-                            val stop = STOPS[x.toInt().coerceIn(0, 2)]
-                            if (stop != v) save(buildJsonObject { put(f.wire, stop) }, b.copy(stops = b.stops + (f to stop)))
-                        },
-                        colors = SliderDefaults.colors(thumbColor = c.textPrimary, activeTrackColor = c.textPrimary, inactiveTrackColor = c.borderStrong, activeTickColor = c.bgPrimary, inactiveTickColor = c.textTertiary),
-                        modifier = Modifier.testTag("botBehavior_${f.wire}").semantics { contentDescription = f.label; stateDescription = word },
-                    )
-                    Row {
-                        Text(f.less, color = c.textTertiary, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
-                        Text("Default", color = c.textTertiary, fontSize = 11.5.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text(f.more, color = c.textTertiary, fontSize = 11.5.sp)
-                    }
-                }
-                if (i < BehaviorField.entries.lastIndex) Hairline()
-            }
+        BehaviorControls(b, "botBehavior", Modifier.padding(top = 8.dp).testTag("botSettingsBehavior")) { f, stop ->
+            save(buildJsonObject { put(f.wire, stop) }, b.copy(stops = b.stops + (f to stop)))
         }
         SectionHeader("Instructions")
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -451,6 +435,40 @@ private fun BehaviorPage(bot: BotRecord, store: BotModeStore, signedIn: Boolean)
         (r as? BotsResult.Failed)?.message
     }
     if (greetingOpen) GreetingEditorSheet(bot, onDismiss = { greetingOpen = false }) { greetingOpen = false; scope.launch { store.refreshAgents() } }
+}
+
+/** The four three-stop sliders (Less / Default / More), shared by a bot's Behavior page and Settings › Memory › Behavior. */
+@Composable
+internal fun BehaviorControls(b: BotBehavior, tagPrefix: String, modifier: Modifier = Modifier, onPick: (BehaviorField, String) -> Unit) {
+    val c = AllternitTheme.colors
+    RowGroup(modifier) {
+        BehaviorField.entries.forEachIndexed { i, f ->
+            val v = b.stops[f] ?: "default"
+            val word = when (v) { "less" -> f.less; "more" -> f.more; else -> "Default" }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(f.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(word, color = c.textSecondary, fontSize = 13.sp)
+                }
+                Slider(
+                    value = STOPS.indexOf(v).coerceAtLeast(0).toFloat(), valueRange = 0f..2f, steps = 1,
+                    onValueChange = { x ->
+                        val stop = STOPS[x.toInt().coerceIn(0, 2)]
+                        if (stop != v) onPick(f, stop)
+                    },
+                    colors = SliderDefaults.colors(thumbColor = c.textPrimary, activeTrackColor = c.textPrimary, inactiveTrackColor = c.borderStrong, activeTickColor = c.bgPrimary, inactiveTickColor = c.textTertiary),
+                    modifier = Modifier.testTag("${tagPrefix}_${f.wire}").semantics { contentDescription = f.label; stateDescription = word },
+                )
+                Row {
+                    Text(f.less, color = c.textTertiary, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                    Text("Default", color = c.textTertiary, fontSize = 11.5.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(f.more, color = c.textTertiary, fontSize = 11.5.sp)
+                }
+            }
+            if (i < BehaviorField.entries.lastIndex) Hairline()
+        }
+    }
 }
 
 // MARK: - Abilities
@@ -678,10 +696,21 @@ private fun TriggersPage(bot: BotRecord, nav: BotNavigator, signedIn: Boolean, o
 // MARK: - Limits
 
 @Composable
-private fun LimitsPage(bot: BotRecord, state: BotLoad<BotAbilities>, onSaved: (BotLoad<BotAbilities>) -> Unit) {
+private fun LimitsPage(bot: BotRecord, state: BotLoad<BotAbilities>, signedIn: Boolean, onSaved: (BotLoad<BotAbilities>) -> Unit, onOpenQuietHours: (() -> Unit)?) {
     val c = AllternitTheme.colors
     var behaviorOpen by remember { mutableStateOf(false) }
+    // Quiet hours are one account-wide setting (Eoj 12-06: no per-bot quiet hours); the row shows it and opens it.
+    var quiet by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(signedIn) {
+        quiet = if (!signedIn) "Sign in" else when (val r = MemoryApi.quietHours()) {
+            is ApiResult.Ok -> quietHoursLine(r.value.obj) ?: "Off"
+            else -> null
+        }
+    }
     RowGroup(Modifier.padding(top = 8.dp)) { PermissionLevelRow(bot, state, onSaved) }
+    SectionHeader("Quiet hours")
+    RowGroup { NavRow("Quiet hours", DesignR.drawable.ph_bell_slash, quiet, "botQuietHours") { onOpenQuietHours?.invoke() } }
+    Text("For your whole account: notifications from every bot wait until quiet hours end. Change them in Settings › Notifications.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
     // The bot's run limits (moved from the old read-only Behavior sheet).
     SectionHeader("Run limits")
     RowGroup { NavRow("Type, trust tier and iterations", DesignR.drawable.ph_sliders_horizontal, "View", "agentBehavior") { behaviorOpen = true } }

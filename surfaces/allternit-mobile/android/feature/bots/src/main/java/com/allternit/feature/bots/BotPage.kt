@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,10 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,6 +47,8 @@ import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.PillRow
 import com.allternit.feature.artifacts.listUnder
+import com.allternit.feature.artifacts.num
+import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ArtifactRecord
 import kotlinx.coroutines.async
@@ -183,7 +182,11 @@ internal fun BotHomeTabsScreen(bot: BotRecord, initial: BotHomeTab, host: BotsHo
                 }
                 BotHomeTab.Artifacts -> BotArtifactsList(bot, host)
                 BotHomeTab.Routines -> BotRoutinesView(bot)
-                BotHomeTab.Memory -> BotMemoryView(bot, nav, host.backend)
+                BotHomeTab.Memory -> BotMemoryView(
+                    bot, nav, host.backend, signedIn = host.signedIn,
+                    onOpenBehavior = { tab = BotHomeTab.Config }, onOpenFiles = { tab = BotHomeTab.Config },
+                    onOpenDrive = { host.openSettingsPage("memory-drive") },
+                )
                 BotHomeTab.Config -> AgentDetailView(bot, store, nav, host)
             }
         }
@@ -314,68 +317,58 @@ internal fun BotRoutinesView(bot: BotRecord) {
     }
 }
 
-/** iOS BotMemoryView: the impact map, Teach <bot>, and what it remembers (search, swipe-free Forget). */
+/**
+ * The bot's Memory page (Shell IA M6 option 1, allternit-ai BotMemoryPage #1710): the memory capsule scoped bot:<id>;
+ * Summary = tiles About <bot> / About you / Files / Behavior, Upkeep rows (Sleep, Memory Drive), "What <bot> knows";
+ * Saved = entries grouped About <bot> (Share with every bot) / About you, then the memory map and Tidy now (kept from
+ * the old page, with Teach now the capsule's Add). Opened from the bot's Memory tab and the settings hub's Memory row.
+ */
 @Composable
-internal fun BotMemoryView(bot: BotRecord, nav: BotNavigator, backend: com.allternit.feature.chat.ChatBackend? = null) {
+internal fun BotMemoryView(
+    bot: BotRecord,
+    nav: BotNavigator,
+    backend: com.allternit.feature.chat.ChatBackend? = null,
+    signedIn: Boolean = true,
+    onOpenBehavior: (() -> Unit)? = null,
+    onOpenFiles: (() -> Unit)? = null,
+    onOpenDrive: (() -> Unit)? = null,
+) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    var memories by remember { mutableStateOf<List<BotMemoryItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
-    var search by remember { mutableStateOf("") }
-    suspend fun load() {
-        loading = true
-        when (val r = BotsApi.listMemories(bot.id)) {
-            is BotsResult.Ok -> { memories = r.value; error = null }
-            is BotsResult.Failed -> error = r.message
-        }
-        loading = false
-    }
-    LaunchedEffect(bot.id) { load() }
-    val q = search.trim()
-    val filtered = if (q.isEmpty()) memories else memories.filter { it.content.contains(q, ignoreCase = true) }
+    var tidying by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var mapTick by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(bottom = 24.dp).testTag("botMemory")) {
-        LibrarySearchField(search, "Search memory", "botMemorySearch", Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { search = it }
-        ImpactMapView(bot.id, backend = backend, openAction = { item -> impactOpen(bot, nav, item) }, onChanged = { scope.launch { load() } })
-        SectionHeader("Teach ${bot.displayName}")
-        RowGroup {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
-                    if (draft.isEmpty()) Text("Something to remember", color = c.textTertiary, fontSize = 15.sp)
-                    BasicTextField(draft, { draft = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), cursorBrush = SolidColor(c.textPrimary), modifier = Modifier.fillMaxWidth().testTag("botMemoryDraft"))
+        MemoryHubImpl(
+            MemoryBotScope(bot.id, bot.displayName), signedIn, onOpenDrive = { onOpenDrive?.invoke() }, onAddComputer = null,
+            onOpenBehavior = onOpenBehavior, onOpenFiles = onOpenFiles,
+            botSaved = {
+                SectionHeader("Memory map and upkeep")
+                androidx.compose.runtime.key(mapTick) {
+                    ImpactMapView(bot.id, backend = backend, openAction = { item -> impactOpen(bot, nav, item) }, onChanged = {})
                 }
-                Pill("Add", "botMemoryAdd", enabled = draft.isNotBlank()) {
-                    val text = draft.trim()
-                    draft = ""
-                    scope.launch {
-                        when (val r = BotsApi.addMemory(bot.id, text)) {
-                            is BotsResult.Ok -> load()
-                            is BotsResult.Failed -> { error = r.message; draft = text }
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(if (tidying) "Tidying…" else "Tidy now", "botMemoryTidy", enabled = !tidying, icon = com.allternit.core.design.R.drawable.ph_sparkle) {
+                        tidying = true
+                        scope.launch {
+                            val r = MemoryApi.curate(bot.id)
+                            val o = (r as? com.allternit.core.api.ApiResult.Ok)?.value?.obj
+                            val merged = o.num("merged")?.toInt() ?: 0
+                            val dropped = o.num("dropped")?.toInt() ?: 0
+                            notice = when {
+                                r !is com.allternit.core.api.ApiResult.Ok -> "Couldn't tidy the memory right now."
+                                merged + dropped == 0 -> "Nothing to tidy."
+                                else -> "Tidied: $merged merged, $dropped removed."
+                            }
+                            tidying = false
+                            if (merged + dropped > 0) mapTick++
                         }
                     }
+                    notice?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f)) }
                 }
-            }
-        }
-        Gap(8.dp)
-        if (!ListState(loading, error, filtered.isEmpty() && memories.isEmpty(), "Couldn't load memory", "Nothing remembered yet.", com.allternit.core.design.EmptyArtKind.Sheets) { scope.launch { load() } }) {
-            if (filtered.isEmpty()) Text("No matches.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
-            else RowGroup {
-                filtered.forEachIndexed { i, m ->
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(m.content, color = c.textPrimary, fontSize = 14.sp)
-                            Text(listOfNotNull(m.type, m.source, botTimeRelative(m.createdAt).ifEmpty { null }).joinToString(" · "), color = c.textTertiary, fontSize = 11.5.sp)
-                        }
-                        Pill("Forget", "botMemoryForget${m.id}") {
-                            memories = memories.filter { it.id != m.id }
-                            scope.launch { if (BotsApi.forgetMemory(m.id) is BotsResult.Failed) load() }
-                        }
-                    }
-                    if (i < filtered.lastIndex) Hairline()
-                }
-            }
-        }
+            },
+            below = {},
+        )
     }
 }
 

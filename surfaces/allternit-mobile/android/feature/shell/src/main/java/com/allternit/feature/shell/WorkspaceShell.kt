@@ -651,6 +651,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openInbox = { inboxOpen = true },
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
+        openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
     )
 
     /** iOS newOptions: press and hold the New pill. */
