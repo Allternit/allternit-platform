@@ -22,6 +22,10 @@ import path from "path"
  *   - `gizzi kernel autonomy set <level>` and a curl/wget/http write to
  *     `/api/v1/kernel/autonomy` (CONTRACT 4.4, D2-16h): the model never changes
  *     how much the kernel lets it do; a person does
+ *   - `gizzi kernel hosts <write>` (anything but list, show, help),
+ *     `gizzi inbox approve --trust-host` and a curl/wget/http write to
+ *     `/api/v1/kernel/trusted-hosts` (CONTRACT 4.2a D7, D2-15d-scope): the model
+ *     never changes trusted hosts; a person does
  *   - `security find-generic-password` / `find-internet-password` /
  *     `dump-keychain` (macOS keychain reads)
  *
@@ -53,7 +57,7 @@ export namespace Catastrophic {
 
   /** Programs whose presence in an unparseable command means deny. */
   const GUARDED =
-    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\b(inbox|kernel)\b|\/api\/v1\/(inbox\/|kernel\/autonomy)/
+    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\b(inbox|kernel)\b|\/api\/v1\/(inbox\/|kernel\/(autonomy|trusted-hosts))/
   const FORK_BOMB = /([\w:.-]+)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*&?\s*\1\s*&/
 
   export function check(command: string, options: CheckOptions = {}): Verdict | undefined {
@@ -432,6 +436,9 @@ export namespace Catastrophic {
     }
     if (name === "init" && (args[0] === "0" || args[0] === "6")) return { reason: "init runlevel change stops the machine" }
     if (name === "git") return git(args)
+    // Before the inbox block, so `gizzi inbox approve --trust-host` gets the trusted-host reason.
+    const hosts = hostsVerdict(name, args)
+    if (hosts) return hosts
     const inbox = inboxVerdict(name, args)
     if (inbox) return inbox
     const autonomy = autonomyVerdict(name, args)
@@ -481,6 +488,30 @@ export namespace Catastrophic {
     }
     if (!HTTP_CLIENTS.includes(name) || !args.some((a) => AUTONOMY_URL.test(a))) return
     if (httpWrites(name, args)) return { reason: `a kernel autonomy change request: ${AUTONOMY_REFUSAL}` }
+    return
+  }
+
+  const HOSTS_REFUSAL =
+    "the model never changes trusted hosts; a person does that on an approval card or with `gizzi kernel hosts` at their own terminal"
+  const HOSTS_URL = /\/api\/v1\/kernel\/trusted-hosts\b/i
+
+  /**
+   * `gizzi kernel hosts <verb>` other than list, show or help (so `remove` and any later write),
+   * `gizzi inbox approve --trust-host`, and HTTP writes (POST, DELETE) to `/api/v1/kernel/trusted-hosts`.
+   * Reads pass: `gizzi kernel hosts [list|show] [--json]` and a plain GET.
+   */
+  function hostsVerdict(name: string, args: string[]): Verdict | undefined {
+    if (name === "gizzi" || name === "gizzi-code") {
+      const rest = args.filter((a) => !a.startsWith("-"))
+      const k = rest.findIndex((a, i) => a === "kernel" && rest[i + 1] === "hosts")
+      const verb = k >= 0 ? rest[k + 2] : undefined
+      if (verb !== undefined && !/^(list|show|help)$/i.test(verb)) return { reason: `gizzi kernel hosts ${verb}: ${HOSTS_REFUSAL}` }
+      const trust = args.some((a) => /^--trust-?host(=|$)/i.test(a))
+      if (trust && rest[0] === "inbox" && /^approve$/i.test(rest[1] ?? "")) return { reason: `gizzi inbox approve --trust-host: ${HOSTS_REFUSAL}` }
+      return
+    }
+    if (!HTTP_CLIENTS.includes(name) || !args.some((a) => HOSTS_URL.test(a))) return
+    if (httpWrites(name, args)) return { reason: `a trusted hosts change request: ${HOSTS_REFUSAL}` }
     return
   }
 

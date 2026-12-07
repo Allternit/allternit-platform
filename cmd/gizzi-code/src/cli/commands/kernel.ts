@@ -12,6 +12,14 @@
  * shell, and the catastrophic floor (tools/guard/permission/catastrophic.ts)
  * refuses `gizzi kernel autonomy set` from the model's shell before it runs, the
  * same way it refuses `gizzi inbox approve`.
+ *
+ * `gizzi kernel hosts [list] [--json]` and `gizzi kernel hosts remove <host>` (D2-15d-scope,
+ * CONTRACT 4.2a) — the hosts this computer's kernel trusts (`GET`/`DELETE
+ * /api/v1/kernel/trusted-hosts`). Trusted hosts live on the computer only, so these talk to
+ * this computer's runtime. A host is added by approving a web request with `gizzi inbox approve
+ * <id> --trust-host` (or "Approve and trust" on a card). Removing one is a person's decision:
+ * the runtime answers 403 `person_required` to anything else, and the catastrophic floor refuses
+ * `gizzi kernel hosts remove` and `--trust-host` from the model's shell.
  */
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
@@ -272,6 +280,132 @@ const AutonomyCommand = cmd({
   handler: () => {},
 })
 
+// ── trusted hosts ────────────────────────────────────────────────────────
+
+/** One row of `GET /api/v1/kernel/trusted-hosts` (CONTRACT 4.2a). */
+export type TrustedHost = { host: string; added_at: string; from_request_id: string; consent_receipt_id: string }
+
+/** `POST /api/v1/kernel/trusted-hosts` 200 body. */
+export type TrustedHostAdded = { ok: boolean; host: string; added_at: string; consent_receipt_id: string }
+
+const HOST_REASONS: Record<string, string> = {
+  http: "it is not an https address",
+  ip_literal: "it is an IP address, not a name",
+  private_name: "it is a local or private name",
+  port: "it uses a port other than 443",
+  unparseable: "its address can't be read",
+}
+
+/**
+ * Plain words for every trusted-hosts error code (CONTRACT 4.2a wire contract). The gateway's
+ * error carries the status and the body text, so the code is found in the message.
+ */
+export function hostsProblem(message: string): string {
+  if (/is not reachable/.test(message)) return message
+  if (/person_required/.test(message))
+    return "Only a person's own session can change trusted hosts. Run `gizzi login` at your own terminal, then try again."
+  if (/presence_invalid/.test(message)) return "The check that you are at this computer did not pass. Try again."
+  if (/request_not_found/.test(message)) return "That request is not on this computer, or it is not yours."
+  if (/not_approved/.test(message)) return "That request is not approved yet. Approve it first."
+  if (/already_trusted/.test(message)) return "That host is already trusted."
+  if (/list_full/.test(message))
+    return "The trusted host list is full (200 hosts). Remove one with `gizzi kernel hosts remove <host>`, then try again."
+  if (/not_network/.test(message)) return "Only a web request (http.get or http.post) can trust its host."
+  if (/host_not_trustable/.test(message)) {
+    const reason = /"reason"\s*:\s*"(\w+)"/.exec(message)?.[1]
+    return `That host can't be trusted${reason && HOST_REASONS[reason] ? `: ${HOST_REASONS[reason]}` : ""}.`
+  }
+  return kernelProblem(message, "trusted hosts")
+}
+
+const HOSTS_PATH = "/api/v1/kernel/trusted-hosts"
+
+export async function listTrustedHosts(): Promise<TrustedHost[]> {
+  const res = await gateway<{ ok: boolean; hosts?: TrustedHost[]; error?: string }>(HOSTS_PATH)
+  if (!res.ok) throw new Error(res.error ?? "kernel refused the trusted host list")
+  return res.hosts ?? []
+}
+
+/** Trust the host of an approved web request. The runtime reads the host from the stored request, never from here. */
+export async function trustHostFrom(requestId: string): Promise<TrustedHostAdded> {
+  const res = await gateway<TrustedHostAdded & { error?: string }>(HOSTS_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ request_id: requestId }),
+  })
+  if (!res.ok) throw new Error(res.error ?? "kernel refused to trust the host")
+  return res
+}
+
+/** Stored hosts are lowercase without a trailing dot (CONTRACT 4.2a D5); match that so `API.Example.com.` finds its row. */
+export function normalizeHost(input: string): string {
+  return input.trim().toLowerCase().replace(/\.+$/, "")
+}
+
+export async function removeTrustedHost(host: string): Promise<boolean> {
+  const res = await gateway<{ ok: boolean; removed?: boolean; error?: string }>(`${HOSTS_PATH}/${encodeURIComponent(host)}`, {
+    method: "DELETE",
+  })
+  if (!res.ok) throw new Error(res.error ?? "kernel refused to remove the host")
+  return !!res.removed
+}
+
+export function formatTrustedHosts(rows: TrustedHost[]): string {
+  if (!rows.length) return "No trusted hosts on this computer. Approve a web request with `gizzi inbox approve <id> --trust-host` to add one."
+  const head = ["HOST", "ADDED", "FROM REQUEST"]
+  const lines = rows.map((r) => [r.host, r.added_at, r.from_request_id])
+  const w = head.map((h, i) => Math.max(h.length, ...lines.map((l) => l[i].length)))
+  const fmt = (l: string[]) => l.map((c, i) => (i === l.length - 1 ? c : pad(c, w[i]))).join("  ")
+  return [fmt(head), ...lines.map(fmt), "", "Trusted hosts stop asking at Balanced and Hands-off."].join("\n")
+}
+
+const HostsListCommand = cmd({
+  command: ["list", "$0"],
+  describe: "list the hosts this computer's kernel trusts",
+  builder: (y: Argv) => y.option("json", { type: "boolean", describe: "print JSON" }),
+  handler: async (args) => {
+    try {
+      const hosts = await listTrustedHosts()
+      process.stdout.write((args.json ? JSON.stringify({ hosts }, null, 2) : formatTrustedHosts(hosts)) + "\n")
+    } catch (e) {
+      UI.error(hostsProblem((e as Error).message))
+      process.exitCode = 1
+    }
+  },
+})
+
+const HostsRemoveCommand = cmd({
+  command: "remove <host>",
+  describe: "stop trusting a host (a person's decision; the model cannot)",
+  builder: (y: Argv) =>
+    y
+      .positional("host", { type: "string", describe: "the host name, as `gizzi kernel hosts` lists it" })
+      .option("json", { type: "boolean", describe: "print JSON" }),
+  handler: async (args) => {
+    const host = normalizeHost(String(args.host ?? ""))
+    if (!host) {
+      UI.error("Name the host to remove, as `gizzi kernel hosts` lists it.")
+      process.exitCode = 1
+      return
+    }
+    try {
+      const removed = await removeTrustedHost(host)
+      if (args.json) process.stdout.write(JSON.stringify({ host, removed }, null, 2) + "\n")
+      else process.stdout.write((removed ? `Removed ${host}. Requests to it ask again.` : `${host} was not a trusted host. Nothing changed.`) + "\n")
+    } catch (e) {
+      UI.error(hostsProblem((e as Error).message))
+      process.exitCode = 1
+    }
+  },
+})
+
+const HostsCommand = cmd({
+  command: "hosts",
+  describe: "list the hosts this computer's kernel trusts, or remove one",
+  builder: (y: Argv) => y.command(HostsListCommand).command(HostsRemoveCommand),
+  handler: () => {},
+})
+
 const ReceiptsCommand = cmd({
   command: "receipts",
   describe: "list your kernel receipts (--verify checks the signed chain)",
@@ -300,8 +434,12 @@ const ReceiptsCommand = cmd({
 
 export const KernelCommand = cmd({
   command: "kernel",
-  describe: "the Allternit kernel: receipts of what it allowed or refused, and its autonomy level",
+  describe: "the Allternit kernel: receipts of what it allowed or refused, its autonomy level, and trusted hosts",
   builder: (yargs: Argv) =>
-    yargs.command(ReceiptsCommand).command(AutonomyCommand).demandCommand(1, "Specify a kernel command (receipts, autonomy)"),
+    yargs
+      .command(ReceiptsCommand)
+      .command(AutonomyCommand)
+      .command(HostsCommand)
+      .demandCommand(1, "Specify a kernel command (receipts, autonomy, hosts)"),
   handler: () => {},
 })
