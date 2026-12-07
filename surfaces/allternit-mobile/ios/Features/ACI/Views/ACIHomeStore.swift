@@ -22,8 +22,10 @@ final class ACIHomeStore: ObservableObject {
     @Published private(set) var big: [String]
     @Published private(set) var layout: OverviewLayout
     @Published private(set) var widgets: [String]
+    /// Pinned views in the glass dock (key allternit:aci:dock, JSON array of view ids).
+    @Published private(set) var dock: [String]
 
-    static let widgetIds = ["computers", "needs-you", "next-task"]
+    static let widgetIds = ["computers", "needs-you", "usage", "next-task"]
 
     private let defaults: UserDefaults
 
@@ -40,6 +42,11 @@ final class ACIHomeStore: ObservableObject {
         } else {
             widgets = ShellIA.aciDefaultWidgets
         }
+        if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciDock)) as? [Any] {
+            dock = Self.idList(saved)
+        } else {
+            dock = ShellIA.aciDockDefaultPins
+        }
     }
 
     // MARK: Reads
@@ -51,12 +58,22 @@ final class ACIHomeStore: ObservableObject {
     func isHidden(_ id: String) -> Bool { hidden.contains(id) }
     func isBig(_ id: String) -> Bool { big.contains(id) }
     func showsWidget(_ id: String) -> Bool { widgets.contains(id) }
+    /// Dock pins that still show (a hidden view leaves the dock too).
+    var dockPins: [String] { dock.filter { !hidden.contains($0) } }
+    /// The two widgets drawn as 2x2 tiles: the first two the user keeps on, in console order.
+    var homeWidgets: [String] { Array(Self.widgetIds.filter(widgets.contains).prefix(2)) }
 
     // MARK: Writes (each one saves all three keys, as writeAciViews does)
 
     func setLayout(_ value: OverviewLayout) {
         guard value != layout else { return }
         layout = value
+        save()
+    }
+
+    func toggleDock(_ id: String) {
+        guard ShellIA.aciViewIds.contains(id) else { return }
+        dock = Self.toggled(dock, id)
         save()
     }
 
@@ -90,6 +107,7 @@ final class ACIHomeStore: ObservableObject {
         big = ShellIA.aciDefaultBig
         layout = OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
         widgets = ShellIA.aciDefaultWidgets
+        dock = ShellIA.aciDockDefaultPins
         save()
     }
 
@@ -101,6 +119,9 @@ final class ACIHomeStore: ObservableObject {
         defaults.set(layout.rawValue, forKey: ShellIA.Keys.aciLayout)
         if let data = try? JSONSerialization.data(withJSONObject: widgets), let text = String(data: data, encoding: .utf8) {
             defaults.set(text, forKey: ShellIA.Keys.aciWidgets)
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: dock), let text = String(data: data, encoding: .utf8) {
+            defaults.set(text, forKey: ShellIA.Keys.aciDock)
         }
     }
 
@@ -179,6 +200,13 @@ final class ACIHomeLive: ObservableObject {
         let at: Date
     }
 
+    enum Usage: Equatable {
+        case loading
+        case ready(UsageStore.WeekReport)
+        case signedOut
+        case unavailable(String)
+    }
+
     enum Tasks: Equatable {
         case loading
         case ready([NextTask])
@@ -187,6 +215,7 @@ final class ACIHomeLive: ObservableObject {
 
     @Published private(set) var computers: Computers = .loading
     @Published private(set) var tasks: Tasks = .loading
+    @Published private(set) var usage: Usage = .loading
     /// True once the inbox answered or timed out (InboxStore holds the rows).
     @Published private(set) var inboxSettled = false
 
@@ -208,6 +237,19 @@ final class ACIHomeLive: ObservableObject {
         async let i: Void = loadInbox()
         _ = await (c, t, i)
         timeout.cancel()
+    }
+
+    /// Usage widget data; called only while that widget is on.
+    func refreshUsage() async {
+        guard AuthManager.shared.isSignedIn else { usage = .signedOut; return }
+        do {
+            usage = .ready(try await UsageStore.shared.fetchWeekReport())
+        } catch is CancellationError {
+        } catch APIError.httpError(let status, _) where status == 401 {
+            usage = .signedOut
+        } catch {
+            usage = .unavailable("Usage isn’t available right now.")
+        }
     }
 
     private func loadComputers() async {

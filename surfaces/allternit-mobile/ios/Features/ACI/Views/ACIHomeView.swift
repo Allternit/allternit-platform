@@ -127,26 +127,11 @@ struct ACIHomeView: View {
     @ObservedObject private var projects = ProjectStore.shared
     @ObservedObject private var artifacts = ArtifactLibraryStore.shared
     @ObservedObject private var meetings = MeetingsStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
     @State private var orbOpen = false
     @State private var orbLineId = UUID()
 
-
-    private var items: [OverviewCardItem] {
-        store.visible.map { id in
-            let art = ACIViewPreview.hasArt(id)
-            return OverviewCardItem(
-                id: id,
-                title: ACIViewMeta.label(id),
-                tone: id == "computers" && live.computers.hasOffline ? .waiting : .idle,
-                // List rows and art cards: the live line. Text cards: the blurb, the live line under it.
-                preview: art || store.layout == .list ? ACIViewLine.of(id, live: live) : ACIViewMeta.blurb(id),
-                footer: art || store.layout == .list ? nil : ACIViewLine.of(id, live: live),
-                big: store.isBig(id),
-                hasArt: art
-            )
-        }
-    }
 
     var body: some View {
         // No NavigationStack here: the live previews bring their own, and a stack
@@ -161,33 +146,20 @@ struct ACIHomeView: View {
                                                               leading: CodeGlassRoundButton.dockLeading),
                                options: DockPageOptions(showsBackdrop: true)) {
             VStack(alignment: .leading, spacing: 16) {
-                if !store.widgets.isEmpty {
+                if !store.homeWidgets.isEmpty {
                     ACIHomeWidgets(onOpenComputers: { onOpenView("computers") },
                                    onOpenInbox: onOpenInbox,
                                    onOpenAutomation: { onOpenView("automation") })
                         .padding(.horizontal, 2)
                 }
-                if items.isEmpty {
+                if store.visible.isEmpty {
                     Text("Every view is hidden. Use ✎ Edit to show them again.")
                         .font(.system(size: 14))
                         .foregroundColor(Color("TextSecondary"))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
                 } else {
-                    OverviewCards(items: items, layout: store.layout) { item in
-                        Image(systemName: ACIViewMeta.symbol(item.id))
-                            .font(.system(size: store.layout == .list ? 17 : 14))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(width: 24)
-                    } art: { item, size in
-                        ACIViewCardArt(id: item.id, keyLine: ACIViewLine.of(item.id, live: live), size: size,
-                                       large: item.big || store.layout == .deck)
-                    } onOpen: { item in
-                        Haptics.light()
-                        onOpenView(item.id)
-                    }
-                    // OverviewCards brings its own 16 pt sides; the page adds 14.
-                    .padding(.horizontal, -14)
+                    ACIHomeIconGrid(onOpen: onOpenView)
                 }
                 // Room under the last card for the floating orb and address bar.
                 Color.clear.frame(height: 72)
@@ -195,7 +167,7 @@ struct ACIHomeView: View {
             .padding(.top, 4)
         }
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: PhoneHeaderMetrics.barHeight + 4) }
-        .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 2) + 12)
+        .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 1) + 12)
         .background {
             // The ACI browser view's own background (Eoj 12-04): page colour and its dot grid.
             ZStack {
@@ -221,8 +193,6 @@ struct ACIHomeView: View {
             PhoneMenuButton(round: true, onOpen: onMenu)
             Spacer(minLength: 0)
             PhoneHeaderCapsule {
-                OverviewLayoutSwitch(value: Binding(get: { store.layout }, set: { store.setLayout($0) }))
-                    .frame(width: PhoneHeaderMetrics.capsuleIcon)
                 PhoneCapsuleIcon(systemName: "pencil", label: "Edit ACI home") { editing = true }
                     .accessibilityIdentifier("aciHomeEdit")
             }
@@ -231,40 +201,17 @@ struct ACIHomeView: View {
         .frame(height: PhoneHeaderMetrics.barHeight)
     }
 
-    /// The app's own bottom bar: the mode orb (bottom left) and an address bar
-    /// that opens the browser. No shortcut dock.
+    /// The app's own bottom bar: the mode orb (bottom left) and the glass dock of
+    /// pinned views beside it (the browser is pinned by default).
     private var bottomBar: some View {
         HStack(spacing: 8) {
-            ShellModeOrb(onOpenChange: { open in withAnimation(.easeOut(duration: 0.16)) { orbOpen = open } })
+            ShellModeOrb(onOpenChange: { open in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { orbOpen = open } })
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: {
                     ShellOrbLineTracker.shared.report(orbLineId, centerY: $0)
                 }
             if !orbOpen {
-                Button {
-                    Haptics.light()
-                    onOpenView("browser")
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15))
-                        Text("Search or enter URL")
-                            .font(.system(size: 15))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundColor(Color("TextTertiary"))
-                    .padding(.horizontal, 14)
-                    .frame(height: ModeHubSpec.orbSize)
-                    .background(Capsule().fill(Color("BgPanel")))
-                    .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.08), radius: 9, y: 4)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .transition(.opacity)
-                .accessibilityLabel("Search or enter URL")
-                .accessibilityHint("Opens the browser")
-                .accessibilityIdentifier("aciHomeAddress")
+                ACIHomeDock(onOpen: onOpenView)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
@@ -301,26 +248,44 @@ struct ACIHomeWidgets: View {
     var onOpenComputers: () -> Void
     var onOpenInbox: () -> Void
     var onOpenAutomation: () -> Void
+    @State private var showUsage = false
 
     @ObservedObject private var store = ACIHomeStore.shared
     @ObservedObject private var live = ACIHomeLive.shared
     @ObservedObject private var inbox = InboxStore.shared
 
     var body: some View {
-        let comp = store.showsWidget("computers")
-        let needs = store.showsWidget("needs-you")
-        let next = store.showsWidget("next-task")
         HStack(alignment: .top, spacing: 12) {
-            if comp { computersTile.frame(maxWidth: .infinity, maxHeight: .infinity) }
-            if needs || next {
-                VStack(spacing: 12) {
-                    if needs { needsTile.frame(maxHeight: .infinity) }
-                    if next { nextTile.frame(maxHeight: .infinity) }
+            ForEach(store.homeWidgets, id: \.self) { id in
+                Group {
+                    switch id {
+                    case "computers": computersTile
+                    case "needs-you": needsTile
+                    case "usage": usageTile
+                    default: nextTile
+                    }
                 }
+                .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
             }
+            // One widget on: keep it a 2x2 square, not a full-width bar.
+            if store.homeWidgets.count == 1 { Color.clear.frame(maxWidth: .infinity) }
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .sheet(isPresented: $showUsage) {
+            NavigationStack {
+                List {
+                    UsageHybridSheetContent()
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+                .navigationTitle("Usage")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .task(id: store.homeWidgets.contains("usage")) {
+            if store.homeWidgets.contains("usage") { await live.refreshUsage() }
+        }
     }
 
     private var computersTile: some View {
@@ -376,6 +341,46 @@ struct ACIHomeWidgets: View {
         }
     }
 
+    /// Usage: 7 bars = requests per day; headline = week cost, or the request
+    /// count when the week cost is 0 (web UsageHybridCard rows).
+    private var usageTile: some View {
+        tile(label: "Usage", action: { showUsage = true }) {
+            switch live.usage {
+            case .loading:
+                pulse(width: 70, height: 26)
+                pulse(width: 110, height: 24)
+            case .ready(let week):
+                let showCost = week.costUsd > 0
+                Text(showCost ? week.costUsd.formatted(.currency(code: "USD")) : "\(week.requests)")
+                    .font(.system(size: 28).monospacedDigit())
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if week.requests == 0 {
+                    sub("No requests in the last 7 days.", lines: 2)
+                } else {
+                    sub(showCost ? "Last 7 days" : "request\(week.requests == 1 ? "" : "s") in 7 days", lines: 1)
+                    let peak = max(week.days.map(\.requests).max() ?? 1, 1)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(week.days) { day in
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(day.requests > 0 ? Color("TextSecondary") : Color("FillNeutral"))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: max(3, 34 * CGFloat(day.requests) / CGFloat(peak)))
+                        }
+                    }
+                    .frame(height: 34, alignment: .bottom)
+                    .padding(.top, 4)
+                    .accessibilityHidden(true)
+                }
+            case .signedOut:
+                sub("Sign in to see your usage.", lines: 3)
+            case .unavailable(let message):
+                sub(message, lines: 3)
+            }
+        }
+    }
+
     private var nextTile: some View {
         tile(label: "Next task", action: onOpenAutomation) {
             switch live.tasks {
@@ -411,11 +416,10 @@ struct ACIHomeWidgets: View {
                 content()
                 Spacer(minLength: 0)
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassSurface(cornerRadius: 22)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)

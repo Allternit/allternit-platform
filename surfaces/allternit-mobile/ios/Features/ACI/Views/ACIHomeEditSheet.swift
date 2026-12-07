@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// ✎ Edit ACI home (Shell IA 12-04; web AciEditSheet): Layout (List · Grid ·
-/// Deck), Widgets on/off, Views (drag to reorder, Big, hide), Reset to the
+/// ✎ Edit ACI home (Shell IA 12-04; web AciEditSheet): Widgets on/off, Views (drag to reorder, Big, hide), Reset to the
 /// default order O5. The ACI drawer's "Views ⋯" opens the same sheet; both
 /// write ACIHomeStore, so ACI home and the drawer list stay one list.
 struct ACIHomeEditSheet: View {
@@ -12,27 +11,13 @@ struct ACIHomeEditSheet: View {
     private static let widgetLabels: [String: String] = [
         "computers": "Computers online",
         "needs-you": "Needs you",
+        "usage": "Usage",
         "next-task": "Next task",
     ]
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Layout") {
-                    HStack {
-                        Text("Show as \(store.layout.label)")
-                            .font(.system(size: 16))
-                            .foregroundColor(Color("TextPrimary"))
-                        Spacer(minLength: 0)
-                        // The one cycling control: shows the current layout, a tap goes to the next.
-                        OverviewLayoutSwitch(
-                            value: Binding(get: { store.layout }, set: { store.setLayout($0) })
-                        )
-                        .accessibilityIdentifier("aciEditLayoutSwitch")
-                    }
-                    .listRowBackground(Color("BgPanel"))
-                }
-
                 Section("Widgets") {
                     ForEach(ACIHomeStore.widgetIds, id: \.self) { id in
                         Toggle(Self.widgetLabels[id] ?? id, isOn: Binding(
@@ -53,7 +38,7 @@ struct ACIHomeEditSheet: View {
                 } header: {
                     Text("Views")
                 } footer: {
-                    Text("Drag to reorder. Big views get wide cards on ACI home and sit on top of the ACI list.")
+                    Text("Drag to reorder. Big views are wide cards at the top of the ACI drawer. Hidden views leave ACI home, the dock and the ACI list.")
                 }
 
                 Section {
@@ -74,7 +59,7 @@ struct ACIHomeEditSheet: View {
             .confirmationDialog("Reset ACI home?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) { store.reset() }
             } message: {
-                Text("Puts every view back in the default order, shows them all, makes Browser and Computers Big, and turns every widget on.")
+                Text("Puts every view back in the default order, shows them all, makes Browser and Computers Big, and turns the default widgets on.")
             }
         }
     }
@@ -105,7 +90,7 @@ struct ACIHomeEditSheet: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(big ? "Big, on" : "Big, off")
-            .accessibilityHint("Wide card on ACI home")
+            .accessibilityHint("Wide card in the ACI drawer")
             Menu {
                 Button("Move up") { store.move(id, by: -1) }
                 Button("Move down") { store.move(id, by: 1) }

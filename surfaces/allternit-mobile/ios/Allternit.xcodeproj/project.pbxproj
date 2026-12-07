@@ -206,6 +206,7 @@
 		301E658A7A9B6E1BC6A69B60 /* AutomationSchedulerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF7DDBEE21795D5EFC1390B /* AutomationSchedulerModel.swift */; };
 		30284AD93DE741661CFE2A5B /* AgentActivityListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49127E0CD8EAED365F17FDD6 /* AgentActivityListView.swift */; };
 		304A5A8AE672F19A13C08B90 /* TeachSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1FD05BF40A89E1456E0339 /* TeachSheets.swift */; };
+		A16E00000000000000000001 /* KernelReceipts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16E00000000000000000002 /* KernelReceipts.swift */; };
 		309D5604E84F1F42FA592285 /* InboxSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */; };
 		30A1E3E60D3BF988492D8AE6 /* FilesSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D316171613E5DBBAA2FB73 /* FilesSheets.swift */; };
 		310E1616E020396E27171F20 /* ActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1826C3FD74FF56E3B6B1BD7 /* ActivityIntents.swift */; };
@@ -833,6 +834,7 @@
 		BFCD0BF6609D7AFBAF76938F /* ConnectionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C9D57B7B80FB41DF4491F8C /* ConnectionCardView.swift */; };
 		BFF219CA3E0AB7C1E54CC77F /* ACINavStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */; };
 		5F70ECEE2F4D852F8469FB22 /* ACIViewPreviewCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */; };
+		A9D29B0001B2C3D4E5F60718 /* ACIHomeDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */; };
 		539553D8D3AEF47CFFCF3C81 /* ACIHomeEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */; };
 		D7D4E95A02772D0F2546B8FC /* ACIHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C4D69453D890C1100D5900 /* ACIHomeView.swift */; };
 		1EAC903AEBFCBE5B47489901 /* ACIHomeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 983552E1C0B9F1B415555499 /* ACIHomeStore.swift */; };
@@ -898,6 +900,7 @@
 		CE5C0D1CAD568747CB13871F /* OnDeviceStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7E6C4171698FB1EB345DDE /* OnDeviceStorage.swift */; };
 		CEBA5B0E5446EA915B95779D /* TalkIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E20F23087ED407F24BFE7C /* TalkIntents.swift */; };
 		CEC878A10BE82BA30FD64D28 /* ShellWordmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68770CA580D8EB085E9D933C /* ShellWordmark.swift */; };
+		D213F0A1B2C3D4E5F6A7B8C9 /* AppLockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D213F0A2B2C3D4E5F6A7B8C9 /* AppLockView.swift */; };
 		CF133711F3DABE67BF22605F /* BotFormModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04121F7ECE6C6C2E89B41C14 /* BotFormModel.swift */; };
 		CF3DDCF1ECA6987106D2BA7C /* agent-frame-fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 8132B6EA2B362BB5C668DF57 /* agent-frame-fixtures */; };
 		CF63F21A8B84B363D05AA23D /* TeamMapStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CEB554257920C782D7987E1 /* TeamMapStore.swift */; };
@@ -934,6 +937,7 @@
 		D71588443F0CE7D3B0997286 /* StatusIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AA47FC9C8EFA2D7A77BEF6 /* StatusIntents.swift */; };
 		D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B32E0565DA7953C599388DC /* ACIComputersPane.swift */; };
 		EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EB3FC8511029DDAE8ED076D /* HostParse.swift */; };
+		A9D29A0001B2C3D4E5F60718 /* ComputerScreenTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */; };
 		EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */; };
 		D793BAB2C6CA36C8B5B8D4FC /* CodeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5933541AB5CBF27334FF2068 /* CodeEditorView.swift */; };
 		D7A2B9701F22407C5FDF022F /* DoIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2E12B37432E8F967543E2B /* DoIntents.swift */; };
@@ -1402,6 +1406,7 @@
 		2AF4E33B63F88A2054537301 /* BudgetDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetDashboardView.swift; sourceTree = "<group>"; };
 		2B32E0565DA7953C599388DC /* ACIComputersPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIComputersPane.swift; sourceTree = "<group>"; };
 		5EB3FC8511029DDAE8ED076D /* HostParse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostParse.swift; sourceTree = "<group>"; };
+		A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerScreenTile.swift; sourceTree = "<group>"; };
 		46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIAddComputerSheet.swift; sourceTree = "<group>"; };
 		2B9519E9FB07A25AFD180DC8 /* BotLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLiveActivity.swift; sourceTree = "<group>"; };
 		2C74749389075E00DEF8A9CD /* FilesPackageManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPackageManifestTests.swift; sourceTree = "<group>"; };
@@ -1620,6 +1625,7 @@
 		66C69E9837A8CFB56C20C19E /* SetupSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSignals.swift; sourceTree = "<group>"; };
 		66D32A152B8E7658FE8E4F00 /* SessionDiffClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDiffClient.swift; sourceTree = "<group>"; };
 		66D32A152B8E7658FE8E4F01 /* TerminalModelClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalModelClient.swift; sourceTree = "<group>"; };
+		A16E00000000000000000002 /* KernelReceipts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelReceipts.swift; sourceTree = "<group>"; };
 		66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSheet.swift; sourceTree = "<group>"; };
 		6705087F95CB65F4CAFDBB53 /* BotActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotActivityAttributes.swift; sourceTree = "<group>"; };
 		6743296740D6A1D6EC4A6EF3 /* AllternitFilesKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AllternitFilesKit; path = Packages/AllternitFilesKit; sourceTree = SOURCE_ROOT; };
@@ -1631,6 +1637,7 @@
 		683D928817A8F0D03BBDAB8B /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		6873E8A44AEBA097FF065BFB /* FilesDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesDashboardView.swift; sourceTree = "<group>"; };
 		68770CA580D8EB085E9D933C /* ShellWordmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellWordmark.swift; sourceTree = "<group>"; };
+		D213F0A2B2C3D4E5F6A7B8C9 /* AppLockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLockView.swift; sourceTree = "<group>"; };
 		6878E4CDD256FFFAF91E6A26 /* LoopActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopActivityAttributes.swift; sourceTree = "<group>"; };
 		6898AC580AE4F2DA70B58BF8 /* pdf-templates.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "pdf-templates.js"; sourceTree = "<group>"; };
 		68A7DF64FF7D38E51B509122 /* VideoToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = VideoToolbox.framework; path = System/Library/Frameworks/VideoToolbox.framework; sourceTree = SDKROOT; };
@@ -2162,6 +2169,7 @@
 		F5E7E848E0B73554E572A561 /* BotZipImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotZipImport.swift; sourceTree = "<group>"; };
 		F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACINavStore.swift; sourceTree = "<group>"; };
 		CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIViewPreviewCard.swift; sourceTree = "<group>"; };
+		A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeDock.swift; sourceTree = "<group>"; };
 		345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeEditSheet.swift; sourceTree = "<group>"; };
 		97C4D69453D890C1100D5900 /* ACIHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeView.swift; sourceTree = "<group>"; };
 		983552E1C0B9F1B415555499 /* ACIHomeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeStore.swift; sourceTree = "<group>"; };
@@ -2719,12 +2727,14 @@
 				2B32E0565DA7953C599388DC /* ACIComputersPane.swift */,
 				5EB3FC8511029DDAE8ED076D /* HostParse.swift */,
 				46EC02D2B5CC305CC31E2965 /* ACIAddComputerSheet.swift */,
+				A9D29A0002B2C3D4E5F60718 /* ComputerScreenTile.swift */,
 				4776768AC72546905DC10A9B /* ACIConsoleTerminalFiles.swift */,
 				6CD577FADF6DABC75EFEE188 /* ACIExtensionsView.swift */,
 				C4AFF10DF855CBDB7FBCF289 /* ACIHoldButton.swift */,
 				D79BCB48BED6FF8FD50328A5 /* ACIMcpAppsView.swift */,
 				F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */,
 				CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */,
+				A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */,
 				345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */,
 				97C4D69453D890C1100D5900 /* ACIHomeView.swift */,
 				983552E1C0B9F1B415555499 /* ACIHomeStore.swift */,
@@ -2907,6 +2917,7 @@
 				061243EEA313C5F2D223A999 /* CatalogDetailView.swift */,
 				E44332C83123F7464F36D69E /* CustomizeViews.swift */,
 				66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */,
+				A16E00000000000000000002 /* KernelReceipts.swift */,
 				31F59AFBAC6D9F4B90BDD926 /* ModeArrivalView.swift */,
 				AB5C3EAC8540F8EE15999F62 /* ModeIntros.swift */,
 				C7897BA4CEED5704C356EB36 /* NativeSessionPickerSheet.swift */,
@@ -2927,6 +2938,7 @@
 				CC0FCE23EDD7E1E9117E5454 /* ShellSearchView.swift */,
 				EEA17DED9B0AFAA5D59A2E83 /* ShellSessionsStore.swift */,
 				68770CA580D8EB085E9D933C /* ShellWordmark.swift */,
+				D213F0A2B2C3D4E5F6A7B8C9 /* AppLockView.swift */,
 				281FE115C268C778621CA8D5 /* WorkspaceShell.swift */,
 				402BF862DE836568C255CC14 /* Backdrop */,
 				EE2F0E294EF37B64A79609DF /* ModeHub */,
@@ -4999,6 +5011,7 @@
 				D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */,
 				EE59DCED4F1EC61B7A6EF868 /* HostParse.swift in Sources */,
 				EE2F03C22F35C8DFBB6CEAB2 /* ACIAddComputerSheet.swift in Sources */,
+				A9D29A0001B2C3D4E5F60718 /* ComputerScreenTile.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,
 				8FC14EF1D85C458EC58EA0CE /* ACIExtensionsView.swift in Sources */,
@@ -5006,6 +5019,7 @@
 				AF8A87A3DFCA30D17D3A2793 /* ACIMcpAppsView.swift in Sources */,
 				BFF219CA3E0AB7C1E54CC77F /* ACINavStore.swift in Sources */,
 				5F70ECEE2F4D852F8469FB22 /* ACIViewPreviewCard.swift in Sources */,
+				A9D29B0001B2C3D4E5F60718 /* ACIHomeDock.swift in Sources */,
 				539553D8D3AEF47CFFCF3C81 /* ACIHomeEditSheet.swift in Sources */,
 				D7D4E95A02772D0F2546B8FC /* ACIHomeView.swift in Sources */,
 				1EAC903AEBFCBE5B47489901 /* ACIHomeStore.swift in Sources */,
@@ -5393,6 +5407,7 @@
 				AD0E2782A4159F113B222BB8 /* InappCallsClient.swift in Sources */,
 				CD44D03F1F83AC931E7034EA /* InboxClient.swift in Sources */,
 				309D5604E84F1F42FA592285 /* InboxSheet.swift in Sources */,
+				A16E00000000000000000001 /* KernelReceipts.swift in Sources */,
 				2D1337256108FD734CA46EAE /* InfrastructureSettingsView.swift in Sources */,
 				FBDC1AB7F6D03856C14C83A0 /* InstanceConnection.swift in Sources */,
 				DE0CED7365BEC06AFD91F875 /* InstanceStore.swift in Sources */,
@@ -5695,6 +5710,7 @@
 				F498763B791A4897EDCC5C49 /* ShellSearchView.swift in Sources */,
 				245B99D1CE7E7E24D84FF973 /* ShellSessionsStore.swift in Sources */,
 				CEC878A10BE82BA30FD64D28 /* ShellWordmark.swift in Sources */,
+				D213F0A1B2C3D4E5F6A7B8C9 /* AppLockView.swift in Sources */,
 				E949F4453779DBD9E7181285 /* SherpaOnnx.swift in Sources */,
 				AC0F80AEBAED5B2ECE689ED7 /* ShortcutBridge.swift in Sources */,
 				098FD67F022A9F67773644E2 /* SignFlight.swift in Sources */,

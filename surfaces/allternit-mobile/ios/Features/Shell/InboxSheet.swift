@@ -22,6 +22,51 @@ final class InboxStore: ObservableObject {
     @Published var focusedKernel: String?
     /// Ready-for-you drafts (`scope=ready`), listed first and drawn as answer cards.
     @Published private(set) var readyItems: [InboxItem] = []
+    /// Shell IA D2-16e: the cloud receipt chain, newest first (the "Done" section).
+    @Published private(set) var receipts: [KernelReceipt] = []
+    @Published private(set) var receiptsLoaded = false
+    @Published private(set) var receiptsNext: Int?
+    @Published private(set) var receiptsLoading = false
+    @Published private(set) var receiptsError: String?
+    @Published private(set) var receiptVerify: KernelVerify?
+    @Published private(set) var receiptVerifying = false
+    /// A receipt for the approval you just answered; the Island strip shows it once, then clears it.
+    @Published private(set) var receiptNotice: ReceiptNotice?
+    func clearReceiptNotice() { receiptNotice = nil }
+
+    /// First page (replaces the list) or, with `more`, the next page. A failure keeps what is shown and says why.
+    func loadReceipts(more: Bool = false) async {
+        guard !receiptsLoading else { return }
+        receiptsLoading = true
+        defer { receiptsLoading = false }
+        do {
+            let page = try await KernelReceiptClient.shared.list(before: more ? receiptsNext : nil)
+            let seen = more ? Set(receipts.map(\.receiptId)) : []
+            receipts = more ? receipts + page.receipts.filter { !seen.contains($0.receiptId) } : page.receipts
+            receiptsNext = page.nextBefore
+            receiptsError = nil
+        } catch is CancellationError {
+        } catch {
+            receiptsError = (error as? ReceiptError)?.message ?? "That didn't load. Try again."
+        }
+        receiptsLoaded = true
+    }
+
+    /// "Check the record": on demand only.
+    func verifyReceipts() async {
+        guard !receiptVerifying else { return }
+        receiptVerifying = true
+        receiptVerify = await KernelReceiptClient.shared.verify()
+        receiptVerifying = false
+    }
+
+    /// After an approve or deny: a receipt for this request, only if the list returns a row for it; otherwise the strip stays quiet.
+    func noteReceipt(requestId: String) async {
+        guard let page = try? await KernelReceiptClient.shared.list(limit: 20) else { return }
+        receiptNotice = receiptFor(page, requestId: requestId)
+        if receiptNotice != nil { receipts = page.receipts; receiptsNext = page.nextBefore; receiptsLoaded = true }
+    }
+
     /// Bumped when the new-chat sequence ends with a skip: the Inbox badge pulses once.
     @Published private(set) var badgePulse = 0
 
@@ -39,6 +84,7 @@ final class InboxStore: ObservableObject {
         do {
             try await client.resolveKernel(approval, approve: approve)
             kernelItems.removeAll { $0.id == approval.id }
+            await noteReceipt(requestId: approval.requestId)
             return nil
         } catch is CancellationError {
             return nil
@@ -58,6 +104,11 @@ final class InboxStore: ObservableObject {
     }
 
     private let client = InboxClient.shared
+
+    /// Only the kernel approvals (the Island strip's poll): no ready drafts, no runtime inbox.
+    func refreshKernel() async {
+        if let kernel = try? await client.kernelApprovals() { kernelItems = kernel }
+    }
 
     func refresh() async {
         // Kernel approvals come from the cloud, not the computer's runtime inbox;
@@ -133,7 +184,9 @@ struct InboxSheet: View {
                 .background(Color("BgPrimary").ignoresSafeArea())
         }
         .task {
+            async let done: Void = store.loadReceipts()
             await store.refresh()
+            await done
             // A hold's notification Review action lands here: open its pane.
             if let id = store.focusedId, let item = store.items.first(where: { $0.id == id }), item.isPhoneAction {
                 reviewing = item
@@ -160,6 +213,9 @@ struct InboxSheet: View {
     @ViewBuilder
     private var content: some View {
         if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty), !(store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty) {
+            list
+        } else if store.hasLoaded, !store.receipts.isEmpty {
+            // Nothing needs you, but the Done record has rows: keep the list so they show.
             list
         } else {
             DockingTitleScrollView(title: "Needs you", barSubtitle: barSubtitle, chrome: .navigationBar) { state }
@@ -256,8 +312,9 @@ struct InboxSheet: View {
                             .tint(.gray)
                         }
                 }
+                DoneSectionRows(store: store)
             }
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(); await store.loadReceipts() }
             .onAppear {
                 if let id = store.focusedId, store.items.contains(where: { $0.id == id }) {
                     proxy.scrollTo(id, anchor: .center)
@@ -459,7 +516,40 @@ private struct InboxRow: View {
 
 // MARK: - AllternitOS kernel approvals
 
-private enum KernelText {
+/// Shell IA D2-16i: Face ID / Touch ID / the iPhone passcode before a kernel
+/// approval is sent (Android twin D2-16j, KernelApproveAuth). Never a silent
+/// pass: an iPhone with no passcode keeps Approve off and says why
+/// (`noPasscode`); a cancelled or failed check approves nothing and the request
+/// stays (`cancelled`). Deny stays a plain tap. The check is the app lock's own
+/// (`AppLockStore.confirmOwner`), so the lock cover does not fire for it.
+enum KernelApproveAuth {
+    static let noPasscode = "Set a passcode on this iPhone to approve. Deny still works."
+    static let cancelled = "Not approved. It's still waiting for you."
+    private static let actionChars = 60
+
+    enum Result: Equatable { case passed, cancelled, noPasscode }
+
+    /// The prompt's reason, "Approve: <action>" (the action on one line, cut at `actionChars`).
+    static func reason(actionSummary: String?, actionClass: String?) -> String {
+        let flat = (actionSummary ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let action = flat.isEmpty ? KernelText.classLabel(actionClass) : flat
+        let short = action.count > actionChars
+            ? String(action.prefix(actionChars - 1)).trimmingCharacters(in: .whitespaces) + "…"
+            : action
+        return "Approve: \(short)"
+    }
+
+    /// One owner check for one approval. Only `.passed` may send the approval.
+    @MainActor static func confirm(reason: String) async -> Result {
+        switch await AppLockStore.shared.confirmOwner(reason: reason) {
+        case .success: return .passed
+        case .unavailable: return .noPasscode
+        case .cancelled, .failed: return .cancelled
+        }
+    }
+}
+
+enum KernelText {
     static func classLabel(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "Action" }
         let spaced = raw.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
@@ -534,13 +624,18 @@ private struct KernelApprovalRow: View {
 
 /// The exact action, never truncated, with Approve and Deny. Both call the
 /// relay with the signed-in session; neither is offered on a lock screen.
+/// Approve asks Face ID / passcode first (D2-16i); Deny is a plain tap.
 private struct KernelApprovalSheet: View {
     let approval: KernelApproval
 
     @ObservedObject private var store = InboxStore.shared
+    @ObservedObject private var appLock = AppLockStore.shared
     @Environment(\.dismiss) private var dismiss
+    /// nil = idle, true = approving (owner check, then the call), false = denying.
     @State private var working: Bool?
     @State private var failure: String?
+    /// The owner check was cancelled or failed: not approved, the request stays.
+    @State private var authCancelled = false
 
     private var stillPending: Bool { store.kernelItems.contains { $0.id == approval.id } }
 
@@ -580,12 +675,24 @@ private struct KernelApprovalSheet: View {
                             .font(.footnote)
                             .foregroundColor(Color("TextSecondary"))
                     }
+                    if stillPending && !appLock.deviceSecure {
+                        Text(KernelApproveAuth.noPasscode)
+                            .font(.footnote)
+                            .foregroundColor(Color("TextSecondary"))
+                            .accessibilityIdentifier("kernel-no-passcode")
+                    } else if stillPending && authCancelled {
+                        Text(KernelApproveAuth.cancelled)
+                            .font(.footnote)
+                            .foregroundColor(Color("TextSecondary"))
+                            .accessibilityIdentifier("kernel-auth-cancelled")
+                    }
                     HStack(spacing: 10) {
                         Button(working == false ? "Denying…" : "Deny") { answer(approve: false) }
                             .buttonStyle(.bordered)
                         Button(working == true ? "Approving…" : "Approve") { answer(approve: true) }
                             .buttonStyle(.borderedProminent)
                             .tint(Color("AccentPrimary"))
+                            .disabled(!appLock.deviceSecure)
                     }
                     .controlSize(.large)
                     .disabled(working != nil || !stillPending)
@@ -601,6 +708,7 @@ private struct KernelApprovalSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .onAppear { appLock.refreshDeviceSecure() }
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
@@ -617,9 +725,23 @@ private struct KernelApprovalSheet: View {
 
     private func answer(approve: Bool) {
         guard working == nil else { return }
+        if approve && !appLock.deviceSecure { return }
         working = approve
         failure = nil
+        authCancelled = false
         Task {
+            if approve {
+                let reason = KernelApproveAuth.reason(actionSummary: approval.kernel.actionSummary,
+                                                      actionClass: approval.kernel.actionClass)
+                switch await KernelApproveAuth.confirm(reason: reason) {
+                case .passed: break
+                case .cancelled: working = nil; authCancelled = true; return
+                // confirmOwner refreshed deviceSecure: Approve turns off with the reason.
+                case .noPasscode: working = nil; return
+                }
+                // Answered elsewhere while the prompt was up: send nothing.
+                guard stillPending else { working = nil; return }
+            }
             let error = await store.resolveKernel(approval, approve: approve)
             working = nil
             if let error { failure = error } else { dismiss() }

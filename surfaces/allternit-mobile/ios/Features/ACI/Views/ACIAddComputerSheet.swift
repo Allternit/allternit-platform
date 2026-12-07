@@ -722,6 +722,12 @@ struct ACIAddComputerSheet: View {
         guard let host = current, !busy, !trustBusy else { return }
         trustBusy = true
         Task {
+            // D2-13i: Face ID / passcode first, through the app lock's check (its cover stays down).
+            switch await ACITrustOwnerCheck.run(host: parsed?.host ?? target) {
+            case .passed: break
+            case .cancelled: trustBusy = false; return
+            case .blocked(let message): trustRefused = (message, nil, nil, nil); trustBusy = false; return
+            }
             switch await api.trustHostKey(id: host.id, fingerprint: fingerprint) {
             case .answer(let a):
                 trustRefused = nil
