@@ -29,6 +29,8 @@ The chain check covers the whole chain, not only the rows listed. If it fails, t
 
 The autonomy level says how much the kernel lets agents do without asking you first. It is the same setting as the shield in Control Center.
 
+Two levels are stored: one in Allternit Cloud and one on this computer. Control Center and the phone apps show one level and write both, Cloud first and then the computer. The command does the same. See [Autonomy level](/api/aci#autonomy-level) for the routes.
+
 ```bash
 gizzi kernel autonomy show
 gizzi kernel autonomy set balanced
@@ -47,9 +49,11 @@ Reading files, arranging the screen and controlling runs never ask, at any level
 
 Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level. No level turns that off. Both commands print this line.
 
-`show` reads `GET /api/v1/kernel/autonomy`. `set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }`. Before the level changes, the kernel writes a signed consent receipt. `show` prints when the level was set and which receipt records it, and `gizzi kernel receipts` lists that receipt.
+`show` reads `GET /api/v1/kernel/autonomy` from Cloud and from this computer. When the two agree it prints one level, and when they differ it prints both, labelled `Cloud` and `This computer`. `set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }` to Cloud first, then to this computer. Each change writes a signed consent receipt, and `show` prints when the level was set and which receipt records it. `gizzi kernel receipts` lists that receipt.
 
-With `--json`, both commands print the route's answer, `{ "ok", "level", "set_at", "consent_receipt_id" }`, plus `"always_ask"` (the line above). `set_at` and `consent_receipt_id` are `null` until someone sets a level.
+If one write fails, `set` still tries the other, says which write failed and why, prints both levels, and exits with status 1. `show` also exits with status 1 when it cannot read one of the two, and prints the one it could read.
+
+With `--json`, both commands print `{ "cloud", "computer", "agree", "always_ask" }`, plus `"level"` when both agree. `cloud` and `computer` each hold `{ "level", "set_at", "consent_receipt_id" }` or `{ "error" }`, and a store whose write failed also holds `"write_error"`. `set_at` and `consent_receipt_id` are `null` until someone sets a level.
 
 ### Only a person can set it
 
