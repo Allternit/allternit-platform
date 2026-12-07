@@ -149,6 +149,7 @@ private struct WaitingGamesWindow: View {
     @ObservedObject private var store = WaitingGamesStore.shared
     @StateObject private var engine: WaitingGamesEngine
     @State private var readyDismissed = false
+    @State private var windowSafeTop: CGFloat? = nil
     @State private var touching = false
     @State private var typed = WaitingGamesWindow.sentinel
     @FocusState private var typing: Bool
@@ -262,6 +263,7 @@ private struct WaitingGamesWindow: View {
             }
         }
         .padding(.top, store.expanded ? safeTop : 0)
+        .background(DockWindowSafeTopProbe { windowSafeTop = $0 })
         .background(Color(hex: "#0b1220"))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -291,9 +293,9 @@ private struct WaitingGamesWindow: View {
 
     private var hint: String { store.game.site?.hint ?? engine.hint }
 
-    private var safeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
+    /// Measured by DockWindowSafeTopProbe, never read from UIWindow in `body`
+    /// (that read caused an AttributeGraph cycle, I5b).
+    private var safeTop: CGFloat { windowSafeTop ?? DockWindowSafeTopProbe.lastTop }
 
     private var canvas: some View {
         let engine = engine

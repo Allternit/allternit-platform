@@ -469,6 +469,12 @@ struct BotProjectThreadPage: View {
 /// field, so it has no row. Rows without data hide; Resolve shows only for a
 /// task that is not resolved or proposed.
 struct BotThreadDetailsSheet: View {
+    enum LoadState { case loading, loaded, failed }
+    let title: String
+    let status: String
+    let kind: String
+    let botName: String
+    let environmentState: LoadState
     let environment: ThreadEnvironment?
     let resolvable: Bool
     let acting: Bool
@@ -483,6 +489,20 @@ struct BotThreadDetailsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                // Always present: before this, every section hid when the
+                // environment fetch had no data (or failed silently), so the
+                // sheet opened blank.
+                Section("Thread") {
+                    LabeledContent("Name", value: title)
+                    LabeledContent("Bot", value: botName)
+                    if !kind.isEmpty { LabeledContent("Type", value: kind.capitalized) }
+                    if !status.isEmpty { LabeledContent("Status", value: status.capitalized) }
+                }
+                if environmentState == .loading {
+                    Section { HStack(spacing: 8) { ProgressView(); Text("Loading details…").foregroundColor(.secondary) } }
+                } else if environmentState == .failed {
+                    Section { Text("Couldn't load where this runs and its tools. Close and reopen to try again.").foregroundColor(.secondary) }
+                }
                 if let on = environment?.runsOn {
                     Section("Runs on") {
                         HStack {
