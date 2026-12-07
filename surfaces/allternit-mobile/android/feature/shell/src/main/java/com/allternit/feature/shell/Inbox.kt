@@ -399,6 +399,48 @@ internal class InboxStore(internal val backend: ChatBackend) {
     /** AllternitOS kernel approvals waiting on you (cloud relay, not the computer's inbox). */
     var kernelItems by mutableStateOf<List<KernelApproval>>(emptyList())
         private set
+    /** Shell IA D2-16f: the cloud receipt chain, newest first (the "Done" section). */
+    var receipts by mutableStateOf<List<KernelReceipt>>(emptyList())
+        private set
+    var receiptsLoaded by mutableStateOf(false)
+        private set
+    var receiptsNext by mutableStateOf<Long?>(null)
+        private set
+    var receiptsLoad by mutableStateOf<ReceiptsLoad>(ReceiptsLoad.Idle)
+        private set
+    var receiptVerify by mutableStateOf<KernelVerify?>(null)
+        private set
+    var receiptVerifying by mutableStateOf(false)
+        private set
+    /** A receipt for the approval you just answered; the Island strip shows it once, then [clearReceiptNotice]. */
+    var receiptNotice by mutableStateOf<ReceiptNotice?>(null)
+        private set
+    fun clearReceiptNotice() { receiptNotice = null }
+
+    /** First page (replaces the list) or, with [more], the next page. A failure keeps what is shown and says why. */
+    suspend fun loadReceipts(more: Boolean = false) {
+        if (receiptsLoad is ReceiptsLoad.Loading) return
+        receiptsLoad = ReceiptsLoad.Loading
+        KernelReceiptClient.list(before = if (more) receiptsNext else null).fold(
+            onSuccess = { page ->
+                val seen = if (more) receipts.map { it.receiptId }.toSet() else emptySet()
+                receipts = if (more) receipts + page.receipts.filterNot { it.receiptId in seen } else page.receipts
+                receiptsNext = page.nextBefore
+                receiptsLoaded = true
+                receiptsLoad = ReceiptsLoad.Idle
+            },
+            onFailure = { receiptsLoaded = true; receiptsLoad = ReceiptsLoad.Failed(it.message ?: "That didn't load. Try again.") },
+        )
+    }
+
+    /** "Check the record": on demand only. */
+    suspend fun verifyReceipts() {
+        if (receiptVerifying) return
+        receiptVerifying = true
+        receiptVerify = KernelReceiptClient.verify()
+        receiptVerifying = false
+    }
+
     val failures = mutableStateMapOf<String, String>()
     val busy = mutableStateMapOf<String, Boolean>()
 
@@ -410,6 +452,8 @@ internal class InboxStore(internal val backend: ChatBackend) {
         when (val r = KernelApprovalClient.resolve(approval, approve)) {
             KernelResolve.Done -> {
                 kernelItems = kernelItems.filterNot { it.id == approval.id }
+                // D2-16f: a receipt for this request, only if the list returns a row for it; otherwise the strip stays quiet.
+                receiptNotice = KernelReceiptClient.list(limit = 20).getOrNull()?.let { receiptFor(it, approval.requestId) }
                 null
             }
             is KernelResolve.Failed -> {
@@ -636,6 +680,7 @@ internal fun InboxSheet(
     var teamMapOpen by remember { mutableStateOf(false) }
     LaunchedEffect(store) {
         store.refresh()
+        store.loadReceipts()
         focusedId?.let { id -> store.items.firstOrNull { it.id == id && it.isPhoneAction }?.let { reviewing = it } }
         // A KERNEL_APPROVAL push lands here: open its detail to read the action.
         focusedKernel?.let { key -> kernelDetail = store.kernelItems.firstOrNull { it.id == key } }
@@ -788,6 +833,12 @@ internal fun InboxSheet(
                             )
                             HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(start = 20.dp))
                         }
+                        doneSection(
+                            receipts = store.receipts, loaded = store.receiptsLoaded, load = store.receiptsLoad, nextBefore = store.receiptsNext,
+                            verify = store.receiptVerify, verifying = store.receiptVerifying,
+                            onMore = { scope.launch { store.loadReceipts(more = true) } },
+                            onVerify = { scope.launch { store.verifyReceipts() } },
+                        )
                         item(key = "foot") { Spacer(Modifier.heightIn(min = 24.dp)) }
                     }
                 }
