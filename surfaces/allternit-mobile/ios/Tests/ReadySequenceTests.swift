@@ -96,12 +96,38 @@ final class ReadySequenceTests: XCTestCase {
         let model = ReadySequenceModel(
             fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
             markSeen: { _ in },
-            resolve: { resolved.append(($0, $1)) }
+            resolve: { resolved.append(($0, $1)) },
+            confirmApprove: { _ in .passed }
         )
         await model.load()
         await model.answer()
         XCTAssertEqual(resolved.first?.0, "rq1")
         XCTAssertEqual(resolved.first?.1, true)
+    }
+
+    /// D2-16i: a cancelled Face ID / passcode check approves nothing; the card stays with a plain line.
+    /// Deny never asks.
+    func testKernelApproveNeedsTheOwnerCheckAndDenyDoesNot() async {
+        var resolved: [(String, Bool)] = []
+        var asked: [String] = []
+        let item = v2Item("k", kind: "kernel_approval", answer: "resolve", extra: ",\"kernel\":{\"requestId\":\"rq1\",\"actionSummary\":\"Deploy   site\",\"actionClass\":\"deploy\"}")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
+            markSeen: { _ in },
+            resolve: { resolved.append(($0, $1)) },
+            confirmApprove: { asked.append($0); return .cancelled }
+        )
+        await model.load()
+        await model.answer()
+        XCTAssertEqual(asked, ["Approve: Deploy site"])
+        XCTAssertTrue(resolved.isEmpty)
+        XCTAssertEqual(model.item?.id, "k")
+        XCTAssertEqual(model.kernelNote?.text, KernelApproveAuth.cancelled)
+        XCTAssertFalse(model.busy)
+
+        await model.denyCurrent()
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertEqual(resolved.first?.1, false)
     }
 
     func testConflictReloadsTheCardInsteadOfFailing() async {

@@ -36,6 +36,12 @@ final class ReadySequenceModel: ObservableObject {
     @Published private(set) var index = 0
     @Published private(set) var busy = false
     @Published private(set) var error: String?
+    /// The Face ID / passcode check before a kernel approve is up (D2-16i). `busy` is true too.
+    @Published private(set) var authing = false
+    /// A plain line under a kernel card after its owner check did not pass (cancelled, failed,
+    /// no passcode). Tied to the card it belongs to, so the next card never shows it.
+    @Published private(set) var kernelNote: KernelNote?
+    struct KernelNote: Equatable { let itemId: String; let text: String }
 
     private(set) var answered = 0
     private(set) var skipped = 0
@@ -54,6 +60,8 @@ final class ReadySequenceModel: ObservableObject {
     private let reply: (String, String) async throws -> Void
     /// resolve: (kernel request id, approve) goes through the kernel resolve route.
     private let resolve: (String, Bool) async throws -> Void
+    /// The owner check before a kernel approve (reason in, result out). Deny never asks.
+    private let confirmApprove: (String) async -> KernelApproveAuth.Result
     private let snooze: (String) async throws -> Void
     private let dismiss: (String) async throws -> Void
     /// Fires once per sequence, as it starts to glide home.
@@ -74,6 +82,9 @@ final class ReadySequenceModel: ObservableObject {
         resolve: @escaping (String, Bool) async throws -> Void = { id, approve in
             try await InboxClient.shared.resolveKernelRequest(id, approve: approve)
         },
+        confirmApprove: @escaping (String) async -> KernelApproveAuth.Result = { reason in
+            await KernelApproveAuth.confirm(reason: reason)
+        },
         snooze: @escaping (String) async throws -> Void = { try await InboxClient.shared.snooze($0) },
         dismiss: @escaping (String) async throws -> Void = { try await InboxClient.shared.dismiss($0) }
     ) {
@@ -83,6 +94,7 @@ final class ReadySequenceModel: ObservableObject {
         self.deny = deny
         self.reply = reply
         self.resolve = resolve
+        self.confirmApprove = confirmApprove
         self.snooze = snooze
         self.dismiss = dismiss
     }
@@ -127,7 +139,21 @@ final class ReadySequenceModel: ObservableObject {
         case .approve: await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
         case .resolve:
             guard let kernel = item.kernel else { return }
-            await perform(item) { try await self.resolve(kernel.requestId, true) }
+            // D2-16i: Face ID / passcode first; only a passed check sends the approval.
+            kernelNote = nil
+            busy = true
+            authing = true
+            let result = await confirmApprove(KernelApproveAuth.reason(actionSummary: kernel.actionSummary,
+                                                                        actionClass: kernel.actionClass))
+            authing = false
+            busy = false
+            // The card must still be the one on screen.
+            guard self.item?.id == item.id else { return }
+            switch result {
+            case .passed: await perform(item) { try await self.resolve(kernel.requestId, true) }
+            case .cancelled: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.cancelled)
+            case .noPasscode: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.noPasscode)
+            }
         case .reply, .open: return
         }
     }
@@ -388,10 +414,18 @@ struct ReadyKindCard: View {
     let item: InboxItem
     @State private var text = ""
     @FocusState private var replyFocused: Bool
+    @ObservedObject private var appLock = AppLockStore.shared
 
     private var kind: ReadyAnswerKind {
         // A reply card needs its thread; without one it can only be opened.
         item.answerKind == .reply && item.threadId == nil ? .open : item.answerKind
+    }
+
+    /// No passcode on the iPhone (Approve is off), or the last owner check on this card did not pass.
+    private var kernelAuthLine: String? {
+        if !appLock.deviceSecure { return KernelApproveAuth.noPasscode }
+        if let note = model.kernelNote, note.itemId == item.id { return note.text }
+        return nil
     }
 
     private var denyLabel: String {
@@ -407,6 +441,13 @@ struct ReadyKindCard: View {
                 head
             }
             if kind == .reply { replyBox }
+            if kind == .resolve, item.kernel != nil, let line = kernelAuthLine {
+                Text(line)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextSecondary"))
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityIdentifier("ready-kernel-auth-line")
+            }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12.5))
@@ -481,7 +522,8 @@ struct ReadyKindCard: View {
                 Task { await model.sendReply(t) }
             }
         case .resolve:
-            primary(item.kernel == nil ? "Open" : "Approve") {
+            primary(item.kernel == nil ? "Open" : model.authing ? "Approving…" : "Approve",
+                    disabled: item.kernel != nil && !appLock.deviceSecure) {
                 if item.kernel == nil { model.openCurrent() } else { Task { await model.answer() } }
             }
             if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
