@@ -6,7 +6,8 @@ import UIKit
 /// bot tile (Home, Office and the old ⋯ moved to the Pages menu, the "+" on
 /// BOTS and the Bots gallery, R75), the promoted row, the bots in project
 /// folders (R76, bot-rail-groups.ts) and "Not in a project", and one Group
-/// chats row (count + "+") pinned at the bottom above the drawer's footer.
+/// chats row (count + "+") mounted at the bottom above the drawer's footer,
+/// no divider, the list fading out above it.
 struct BotsDrawerRail: View {
     /// Opens a Bots screen and closes the drawer (nil route = the Bots home).
     let onOpen: (BotRoute?) -> Void
@@ -556,7 +557,6 @@ struct BotsDrawerRail: View {
     /// unread (hidden at 0, 99+), "+". No chat rows; a tap opens Group chats.
     private var groupsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
             HStack(spacing: 0) {
                 Button { onOpen(.groups) } label: {
                     HStack(spacing: QuietSessionRowMetrics.session.gap) {
@@ -595,6 +595,15 @@ struct BotsDrawerRail: View {
             }
         }
         .padding(.horizontal, 6)
+        // No divider: the list fades out above the row (Shell IA 12-04).
+        .background(Color("BgPrimary"))
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [Color("BgPrimary").opacity(0), Color("BgPrimary")],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 22)
+                .offset(y: -22)
+                .allowsHitTesting(false)
+        }
     }
 
     /// ACI: one row under Group chats, the same size as every drawer row. A tap opens ACI.
