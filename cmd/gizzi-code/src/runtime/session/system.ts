@@ -338,6 +338,7 @@ export namespace SystemPrompt {
         "## Memory tools",
         "- Use `memory_recall` before assuming a preference or convention, and to find a memory's id before changing it",
         "- \"remember X\" → `memory_write`; \"forget X\" → find it with `memory_recall`, then `memory_write` with action delete",
+        "- A fact that is already saved changed → `memory_update` with its id and version, never a second save",
         "",
         PROMPT_MEMORY_USE.trim(),
       ].join("\n")

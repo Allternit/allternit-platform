@@ -1,0 +1,14 @@
+Change or forget ONE memory that already exists, by its id. Use it instead of memory_write's save when the fact is already saved, so the memory is updated in place and never written twice.
+
+Recall first: find the memory with memory_list or memory_recall (or the Memory Drive index in your context) and take its id and version. If you find nothing to change, save a new memory with memory_write instead.
+
+- action update (default): pass `text` (the whole new fact, one plain sentence), `type`, `topic`, or any of them. Text you leave out stays; type alone never blanks the memory. `topic` moves the memory to another topic file.
+- action forget: removes that one memory. The rest of its topic stays.
+
+`if_version` is required for memories about the user: the version memory_list or memory_recall gave you. If the memory changed since you read it, nothing is written and you get its current text and version. Check your change still applies, then retry with the new version. Never retry blindly.
+
+about:
+- "user" (default): a memory about the user, in their Memory Drive.
+- "self": only when you are running as a bot. A memory the bot keeps about itself (its own Memory tab). Pass the id; if it is not one of your own memories, nothing changes and you get your own memories with their ids to pick from. `topic` and `if_version` do not apply.
+
+The same rules as memory_write apply to the new text: never save credentials, ID numbers, sensitive history or your own guesses about the user.
