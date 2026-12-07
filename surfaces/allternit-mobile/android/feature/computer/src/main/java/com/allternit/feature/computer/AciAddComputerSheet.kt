@@ -734,11 +734,11 @@ private fun ResultCard(
                 Column(Modifier.testTag("aciAddTrustConfirmCard"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Trust the new key for $host?", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Mono("New $seen", secondary = true)
-                    r.expectedFingerprint?.let { Mono("Trusted now $it") }
+                    r.expectedFingerprint?.let { Mono("Trusted until now $it") }
                     Text("Only trust it if you changed this server’s key.", color = c.textSecondary, fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.alpha(if (trustBusy) 0.45f else 1f)) {
-                            AciPillButton(if (trustBusy) "Trusting…" else "Trust this key", "aciAddTrustConfirm") { if (!trustBusy) onTrust(seen) }
+                            AciPillButton(if (trustBusy) "Trusting…" else "Trust new key", "aciAddTrustConfirm") { if (!trustBusy) onTrust(seen) }
                         }
                         AciPillButton("Cancel", "aciAddTrustCancel") { if (!trustBusy) onTrustCancel() }
                     }
