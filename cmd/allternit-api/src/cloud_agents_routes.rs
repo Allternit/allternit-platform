@@ -788,19 +788,28 @@ async fn create_cloud_session(
         // so both the session JSON and the worker lease payload can read it.
         let effective_permissions = match agent_id.as_deref() {
             Some(aid) => {
-                let agent_columns: Option<(Option<String>, Option<String>)> = tx
+                let agent_columns: Option<(Option<String>, Option<String>, Option<String>)> = tx
                     .query_row(
-                        "SELECT tools, tool_permissions FROM agents WHERE id = ?1 AND user_id = ?2",
+                        "SELECT tools, tool_permissions, config FROM agents WHERE id = ?1 AND user_id = ?2",
                         params![aid, user_id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     )
                     .optional()?;
                 match agent_columns {
-                    Some((tools, tool_permissions)) => compute_effective_permissions(
-                        tools.as_deref(),
-                        tool_permissions.as_deref(),
-                        permission_for_db.as_deref(),
-                    ),
+                    Some((tools, tool_permissions, config)) => {
+                        // A bot set to "Ask every time" (PUT /bots/:id/abilities)
+                        // asks for every tool whatever mode the session asked
+                        // for; other levels keep the session mode as it was.
+                        let config = config
+                            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                            .unwrap_or(Value::Null);
+                        let mode = if crate::agent_routes::stored_permission_level(&config) == Some("ask") {
+                            Some("always_ask")
+                        } else {
+                            permission_for_db.as_deref()
+                        };
+                        compute_effective_permissions(tools.as_deref(), tool_permissions.as_deref(), mode)
+                    }
                     None => json!({}),
                 }
             }
