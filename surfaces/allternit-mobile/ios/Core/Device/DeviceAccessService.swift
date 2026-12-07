@@ -26,9 +26,18 @@ import UIKit
 /// phone: sends, purchases and Home security changes are approved on the
 /// person's computer before the request is sent (phone-tools.ts
 /// `phoneUseApproval`, the same gate as calendar and reminder writes).
+///
+/// Native capabilities (Native Bridge contract §10): `device.<capability>.*`
+/// methods with a registered provider (`device.messages.*` first) go to
+/// `NativeCapabilityRegistry` before this type's own switch. The registry
+/// checks the principal, the capability's switch and the provider's grants.
 @MainActor
 enum DeviceAccessService {
-    static func handle(method: String, params: [String: Any]) async throws -> Any {
+    static func handle(method: String, params: [String: Any],
+                       registry: NativeCapabilityRegistry = .shared) async throws -> Any {
+        if registry.handles(method) {
+            return try await registry.handle(method: method, params: params)
+        }
         // Reads with no switch: what this phone can do, and the screen.
         switch method {
         case "device.describe": return describe()
@@ -354,6 +363,8 @@ enum DeviceAccessService {
             "home": ["available": store.isAllowed(.home)],
             "broadcast": AppPhoneSharedState.isLive,
             "access": store.allowedSnapshot,
+            // Native capabilities: availability, methods, execution modes (contract §10).
+            "capabilities": NativeCapabilityRegistry.shared.describeSnapshot,
             "catalog": [
                 "built": catalog.built,
                 "actions_shortcut": [
