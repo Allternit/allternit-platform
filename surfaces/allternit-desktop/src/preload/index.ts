@@ -204,6 +204,15 @@ type WindowState = {
   bounds: WindowBounds;
 };
 
+/** Full-screen slice of window.allternit.window (D2-14a). allternit-ai types it in src/lib/globals.d.ts (D2-14c). */
+export interface WindowFullScreenBridge {
+  /** Resolves with the state after the call; false when the caller is not the main app window. */
+  setFullScreen(on: boolean): Promise<boolean>;
+  isFullScreen(): Promise<boolean>;
+  /** Fires on enter and leave (including leaving with Esc or the green button). Returns unsubscribe. */
+  onFullScreenChange(callback: (fullscreen: boolean) => void): () => void;
+}
+
 const windowAPI = {
   minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
   maximize: (): Promise<{ maximized: boolean }> => ipcRenderer.invoke('window:maximize'),
@@ -216,6 +225,20 @@ const windowAPI = {
     ipcRenderer.invoke('window:fullscreen', enabled),
   setAlwaysOnTop: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('window:set-always-on-top', enabled),
+  // D2-14a: native full screen for the app window (Desktop lock, ACI). Main accepts these
+  // from the main app window's main frame only. Renderer type: WindowFullScreenBridge below.
+  setFullScreen: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:set-full-screen', on === true),
+  isFullScreen: (): Promise<boolean> => ipcRenderer.invoke('window:is-full-screen'),
+  onFullScreenChange: (callback: (fullscreen: boolean) => void): (() => void) => {
+    const enter = () => callback(true);
+    const leave = () => callback(false);
+    ipcRenderer.on('window:event:enter-full-screen', enter);
+    ipcRenderer.on('window:event:leave-full-screen', leave);
+    return () => {
+      ipcRenderer.removeListener('window:event:enter-full-screen', enter);
+      ipcRenderer.removeListener('window:event:leave-full-screen', leave);
+    };
+  },
   getState: (): Promise<WindowState> => ipcRenderer.invoke('window:get-state'),
   /** This window's number, tint slot and the open-window count (null outside a main window). */
   getIdentity: (): Promise<{ number: number; tintIndex: number; count: number } | null> =>

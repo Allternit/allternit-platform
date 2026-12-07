@@ -5640,6 +5640,20 @@ ipcMain.handle('window:fullscreen', (_event, enabled?: boolean) => {
   return { fullscreen: next };
 });
 
+// D2-14a: full screen for the main app window only. The Island, pill and cursor windows are
+// fullscreenable:false and never match this sender check.
+const isAppWindowMainFrame = (event: Electron.IpcMainInvokeEvent): boolean => Boolean(
+  mainWindow && !mainWindow.isDestroyed()
+  && event.sender === mainWindow.webContents
+  && event.senderFrame === mainWindow.webContents.mainFrame,
+);
+ipcMain.handle('window:set-full-screen', (event, on: unknown) => {
+  if (!isAppWindowMainFrame(event) || !mainWindow) return false;
+  mainWindow.setFullScreen(on === true);
+  return on === true;
+});
+ipcMain.handle('window:is-full-screen', (event) => (isAppWindowMainFrame(event) && mainWindow ? mainWindow.isFullScreen() : false));
+
 ipcMain.handle('window:set-always-on-top', (_event, enabled: boolean) => {
   mainWindow?.setAlwaysOnTop(enabled);
 });
