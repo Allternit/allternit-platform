@@ -16,37 +16,78 @@ struct MessagesAccessRequestSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+            List {
+                Section {
                     header
-                    SettingsSectionHeading(text: "It asks to")
-                    SettingsCardBox {
-                        ForEach(request.scopes, id: \.self) { scope in
-                            Label(MessagesWords.scope(scope), systemImage: icon(scope))
-                                .font(.system(size: 14))
-                                .foregroundColor(Color("TextPrimary"))
-                        }
-                    }
-                    if let reason = request.reason, !reason.isEmpty {
-                        SettingsDescription(text: "It says: \u{201C}\(reason)\u{201D}")
-                    }
-
-                    SettingsSectionHeading(text: "Chats it can read")
-                    chatPicker
-
-                    if asksToSend {
-                        SettingsCardBox {
-                            SettingsSwitchRow(title: "Send texts (asks you every time)",
-                                              detail: "It can write texts to these chats. Each one waits for you to tap Send.",
-                                              isOn: $allowSend)
-                        }
-                    }
-
-                    buttons
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    chips
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .padding(EdgeInsets(top: 8, leading: 16, bottom: 32, trailing: 16))
+
+                Section {
+                    if model.conversations.isEmpty {
+                        Text("No chats on this iPhone yet. Run the \(MessagesProvider.importShortcutName) shortcut, then come back.")
+                            .font(.caption)
+                            .foregroundColor(Color("TextSecondary"))
+                    } else {
+                        ForEach(model.conversations, id: \.id) { chat in
+                            Toggle(isOn: Binding(
+                                get: { picked.contains(chat.id) },
+                                set: { on in if on { picked.insert(chat.id) } else { picked.remove(chat.id) } })) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(chat.title)
+                                        .font(.subheadline)
+                                        .foregroundColor(Color("TextPrimary"))
+                                    if chat.isGroup {
+                                        Text("Group")
+                                            .font(.caption)
+                                            .foregroundColor(Color("TextSecondary"))
+                                    }
+                                }
+                            }
+                            .tint(Color("AccentPrimary"))
+                        }
+                    }
+                } header: {
+                    Text("Chats it can read")
+                } footer: {
+                    if !model.conversations.isEmpty {
+                        Text("Pick only the chats it needs. You can change this later on its page.")
+                            .font(.caption)
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                }
+
+                if asksToSend {
+                    Section("Sending") {
+                        Toggle(isOn: $allowSend) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ask to send texts")
+                                    .font(.subheadline)
+                                    .foregroundColor(Color("TextPrimary"))
+                                Text("Each text waits for you to tap Send.")
+                                    .font(.caption)
+                                    .foregroundColor(Color("TextSecondary"))
+                            }
+                        }
+                        .tint(Color("AccentPrimary"))
+                    }
+                }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .background(Color("BgPrimary").ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                buttons
+                    .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    .frame(maxWidth: .infinity)
+                    .background(Color("BgPrimary"))
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+                    }
+            }
             .navigationTitle("Messages access")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -59,38 +100,43 @@ struct MessagesAccessRequestSheet: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(MessagesWords.agentKind(request.principal).uppercased())
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
-            Text("\(MessagesWords.agentName(request.principal)) wants to use Messages on your iPhone")
+            Text("\(MessagesWords.agentName(request.principal)) wants to use Messages")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
                 .fixedSize(horizontal: false, vertical: true)
+            Text(MessagesWords.agentKind(request.principal)
+                 + ((request.reason ?? "").isEmpty ? "" : " · It says: \u{201C}\(request.reason ?? "")\u{201D}"))
+                .font(.subheadline)
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
             Text(request.principal)
-                .font(.system(size: 12).monospaced())
+                .font(.system(size: 11).monospaced())
                 .foregroundColor(Color("TextSecondary"))
                 .textSelection(.enabled)
         }
-        .padding(.bottom, 4)
     }
 
-    @ViewBuilder
-    private var chatPicker: some View {
-        if model.conversations.isEmpty {
-            SettingsDescription(text: "No chats on this iPhone yet. Run the \(MessagesProvider.importShortcutName) shortcut, then come back.")
-        } else {
-            SettingsDescription(text: "Pick only the chats it needs. You can change this later on its page.")
-            SettingsCardBox {
-                ForEach(model.conversations, id: \.id) { chat in
-                    SettingsLabeledRow(title: chat.title, detail: chat.isGroup ? "Group" : nil) {
-                        Toggle(chat.title, isOn: Binding(
-                            get: { picked.contains(chat.id) },
-                            set: { on in if on { picked.insert(chat.id) } else { picked.remove(chat.id) } }))
-                            .labelsHidden()
-                            .tint(Color("BrandAccent"))
-                    }
-                }
+    /// The scopes as chips: one row when they fit, else stacked.
+    private var chips: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { chipList; Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 6) { chipList }
+        }
+    }
+
+    private var chipList: some View {
+        ForEach(request.scopes, id: \.self) { scope in
+            HStack(spacing: 6) {
+                Image(systemName: icon(scope))
+                Text(MessagesWords.scope(scope))
             }
+                .font(.system(size: 12.5))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 
@@ -122,7 +168,6 @@ struct MessagesAccessRequestSheet: View {
             .buttonStyle(.plain)
             .disabled(picked.isEmpty)
         }
-        .padding(.top, 8)
     }
 
     private func icon(_ scope: String) -> String {

@@ -43,34 +43,52 @@ struct TextSendReviewView: View {
         return title.isEmpty ? "A chat on your iPhone" : title
     }
 
+    @State private var earlier: [StoredMessage] = []
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             header
-            recipientCard
-            bodyCard
-            if item.provenance?.tainted == true {
-                provenanceLine
+                .padding(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
+            thread
+            VStack(alignment: .leading, spacing: 12) {
+                if item.provenance?.tainted == true {
+                    provenanceLine
+                }
+                outcomeOrButtons
             }
-            outcomeOrButtons
+            .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color("BgPrimary"))
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
+            }
         }
-        .padding(16)
         .background(Color("BgPrimary"))
+        .task { await loadEarlier() }
     }
 
     // MARK: Parts
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("TEXT · FROM YOUR IPHONE")
-                .font(.system(size: 11, weight: .semibold))
+        VStack(spacing: 4) {
+            Text(summaryLine)
+                .font(.subheadline)
                 .foregroundColor(Color("TextSecondary"))
-            Text("\(item.botName) wants to send this text")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(Color("TextPrimary"))
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             countdown
         }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+    }
+
+    private var summaryLine: String {
+        var parts = [item.botName, "to \(recipient)"]
+        if detail?.isGroup == true {
+            parts.append(detail?.groupLabel?.isEmpty == false ? detail!.groupLabel! : "Group chat")
+        }
+        parts.append(detail?.channel == "sms" ? "SMS" : "iMessage")
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -84,40 +102,71 @@ struct TextSendReviewView: View {
         }
     }
 
-    private var recipientCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            row("To", recipient)
-            if detail?.isGroup == true {
-                row("Group", detail?.groupLabel?.isEmpty == false ? detail!.groupLabel! : "Group chat")
+    private var thread: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                if !earlier.isEmpty {
+                    Text("Earlier in this chat")
+                        .font(.caption)
+                        .foregroundColor(Color("TextSecondary"))
+                    ForEach(earlier, id: \.id) { message in
+                        bubble(message.body, mine: message.fromMe)
+                    }
+                }
+                Text("\(item.botName)'s draft")
+                    .font(.caption)
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.top, earlier.isEmpty ? 0 : 6)
+                if let text {
+                    // The draft: a sent-style bubble inside a dashed ring, so it reads as not sent yet.
+                    Text(text)
+                        .font(.system(size: 15))
+                        .foregroundColor(.white)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.blue, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(2)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.leading, 48)
+                        .accessibilityLabel("Draft, not sent: \(text)")
+                } else {
+                    Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't Send.")
+                        .font(.footnote)
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            row("Via", detail?.channel == "sms" ? "SMS" : "iMessage")
+            .padding(16)
+            .frame(maxWidth: .infinity)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .defaultScrollAnchor(.bottom)
     }
 
-    private var bodyCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Message")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
-            if let text {
-                Text(text)
-                    .font(.system(size: 15))
-                    .foregroundColor(Color("TextPrimary"))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't Send.")
-                    .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+    private func bubble(_ body: String, mine: Bool) -> some View {
+        Text(body)
+            .font(.system(size: 15))
+            .foregroundColor(mine ? .white : Color("TextPrimary"))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(mine ? Color.blue : Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .padding(mine ? .leading : .trailing, 48)
+    }
+
+    /// The last three messages of this one chat, only when the owner shared it.
+    /// A locked store or an unshared chat shows just the draft.
+    private func loadEarlier() async {
+        guard let id = detail?.conversationId, !id.isEmpty else { return }
+        let found: [StoredMessage] = await Task.detached {
+            guard let chat = try? MessageStore.shared.conversation(id: id), chat.shared,
+                  let rows = try? MessageStore.shared.messages(conversationId: id, before: nil, limit: 3) else { return [] }
+            return Array(rows.reversed()).filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }.value
+        earlier = found
     }
 
     private var provenanceLine: some View {
@@ -129,19 +178,6 @@ struct TextSendReviewView: View {
                  ? "Written after reading your messages."
                  : "Written after reading your messages, including ones from people not in your contacts. Check it says what you mean.")
                 .font(.footnote)
-                .foregroundColor(Color("TextPrimary"))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 52, alignment: .leading)
-            Text(value)
-                .font(.system(size: 15, weight: .medium))
                 .foregroundColor(Color("TextPrimary"))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -293,7 +329,7 @@ struct TextSendReviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView { TextSendReviewView(item: item) }
+            TextSendReviewView(item: item)
                 .background(Color("BgPrimary").ignoresSafeArea())
                 .navigationTitle("Review text")
                 .navigationBarTitleDisplayMode(.inline)
