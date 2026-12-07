@@ -418,7 +418,7 @@ push:` and the reason. After an accepted push the index is rebuilt.
 
 | Route | What it does |
 | --- | --- |
-| `GET /memory/drive/settings` / `PUT` | `{ dreaming_enabled, timezone }`. Dreaming is on by default; `timezone` is an IANA name (e.g. `America/Chicago`) and decides when the Dream runs (02:00–06:00 local). `PUT` takes either field. |
+| `GET /memory/drive/settings` / `PUT` | `{ dreaming_enabled, timezone, auto_manage }`. `auto_manage` (off by default) is the Auto-manage memory switch. Dreaming is on by default; `timezone` is an IANA name (e.g. `America/Chicago`) and decides when the Dream runs (02:00–06:00 local). `PUT` takes any of the fields. |
 | `GET /memory/drive/dreams?limit=` | `{ dreams: [{ id, date, status, revision, base_revision, report, summary, error, undo_revision, created_at }] }` |
 | `POST /memory/drive/dreams/run` | Runs today's Dream now. Once per day; a second call returns today's result. |
 | `POST /memory/drive/dreams/:id/undo` | `{ undone: true, revision, dream }`. 409 with `conflicts: [paths]` when you edited a line the Dream changed. |
@@ -442,3 +442,21 @@ For team, project and swarm drives. Questions and answers live in `questions.md`
 through the MCP tools `memory_questions`, `memory_ask` and `memory_answer` (with `drive`), using
 their owner's membership. Concurrent askers and
 answerers never overwrite each other: each change is retried on the latest version.
+
+## Memory summary and saved list
+
+The summary is written by your runtime engine (SUMMARY.md in the drive, or `bots/<id>/SUMMARY.md`
+with `?bot=<id>`). The API forwards to it and adds your v2 facts and, for a bot, that bot's own
+memory rows. Every call needs sign-in (`401` otherwise). Each regenerate or ask spends model tokens on your brain; nothing runs on a timer.
+
+| Route | Body | Returns |
+| --- | --- | --- |
+| `GET /memory/summary?bot=` | | The current summary |
+| `POST /memory/summary/regenerate?bot=` | | A new summary |
+| `POST /memory/summary/ask?bot=` | `{ text }` | Applies add, edit or forget changes and returns an undo token (valid 15 minutes) |
+| `POST /memory/summary/undo?bot=` | `{ token }` | Reverts that change |
+| `GET /memory/saved?bot=` | | `{ entries: [{ store, id, ref, text, created_at }], count }` |
+
+`store` is `drive`, `facts` or `bot`; `ref` is `store:id` and stays stable, so a client sends an
+edit or delete to the right store. With no running computer or Allternit Cloud brain, the summary
+routes answer `503 { error: "no_engine", message }`.
