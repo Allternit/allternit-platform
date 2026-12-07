@@ -87,7 +87,7 @@ final class InboxStore: ObservableObject {
             await noteReceipt(requestId: approval.requestId)
             return nil
         } catch is CancellationError {
-            return nil
+            return "The answer wasn't confirmed. Refresh the Inbox before trying again."
         } catch {
             if let known = error as? KernelResolveError, known == .tokenExpired {
                 kernelItems.removeAll { $0.id == approval.id }
@@ -636,6 +636,16 @@ private struct KernelApprovalSheet: View {
     @State private var failure: String?
     /// The owner check was cancelled or failed: not approved, the request stays.
     @State private var authCancelled = false
+    @State private var trustTarget: TrustedHostsClient.Target?
+    @State private var approved = false
+    @State private var trustResult: String?
+    @ObservedObject private var environment = EnvironmentStore.shared
+    @ObservedObject private var relay = RuntimeRelayStore.shared
+    @ObservedObject private var auth = AuthManager.shared
+
+    private var trustScope: String {
+        "\(auth.currentUserId ?? ""):\(auth.isSignedIn):\(environment.environment.rawValue):\(environment.pairedRuntimeId ?? ""):\(relay.activeRuntimeId ?? "")"
+    }
 
     private var stillPending: Bool { store.kernelItems.contains { $0.id == approval.id } }
 
@@ -670,7 +680,11 @@ private struct KernelApprovalSheet: View {
                             .foregroundColor(.red)
                             .accessibilityLabel("Could not answer: \(failure)")
                     }
-                    if !stillPending && working == nil {
+                    if let trustResult {
+                        Text(trustResult).font(.footnote).foregroundColor(Color("TextPrimary"))
+                            .accessibilityIdentifier("kernel-trust-result")
+                    }
+                    if !stillPending && !approved && working == nil {
                         Text(NotificationStrings.alreadyHandled)
                             .font(.footnote)
                             .foregroundColor(Color("TextSecondary"))
@@ -686,6 +700,14 @@ private struct KernelApprovalSheet: View {
                             .foregroundColor(Color("TextSecondary"))
                             .accessibilityIdentifier("kernel-auth-cancelled")
                     }
+                    if let host = k.trustHost, !host.isEmpty, trustTarget != nil, !approved {
+                        Text(TrustedHostsClient.askFirstNote)
+                            .font(.footnote).foregroundColor(Color("TextSecondary"))
+                        Button("Approve and trust \(host)") { answer(approve: true, trust: true) }
+                            .buttonStyle(.bordered)
+                            .disabled(working != nil || !stillPending || !appLock.deviceSecure)
+                            .accessibilityIdentifier("kernel-approve-trust")
+                    }
                     HStack(spacing: 10) {
                         Button(working == false ? "Denying…" : "Deny") { answer(approve: false) }
                             .buttonStyle(.bordered)
@@ -695,7 +717,7 @@ private struct KernelApprovalSheet: View {
                             .disabled(!appLock.deviceSecure)
                     }
                     .controlSize(.large)
-                    .disabled(working != nil || !stillPending)
+                    .disabled(working != nil || !stillPending || approved)
                     .padding(.top, 4)
                 }
                 .padding(20)
@@ -709,6 +731,10 @@ private struct KernelApprovalSheet: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear { appLock.refreshDeviceSecure() }
+        .task(id: trustScope) {
+            trustTarget = nil
+            trustTarget = await TrustedHostsClient().approvalTarget(approval)
+        }
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
@@ -723,8 +749,10 @@ private struct KernelApprovalSheet: View {
         }
     }
 
-    private func answer(approve: Bool) {
-        guard working == nil else { return }
+    private func answer(approve: Bool, trust: Bool = false) {
+        guard working == nil, !approved else { return }
+        let picked = trustTarget
+        if trust && picked == nil { return }
         if approve && !appLock.deviceSecure { return }
         working = approve
         failure = nil
@@ -742,9 +770,29 @@ private struct KernelApprovalSheet: View {
                 // Answered elsewhere while the prompt was up: send nothing.
                 guard stillPending else { working = nil; return }
             }
+            if trust {
+                guard let picked, await TrustedHostsClient().approvalTarget(approval) == picked else {
+                    working = nil
+                    failure = "Your active computer changed. Review the request again."
+                    return
+                }
+            }
             let error = await store.resolveKernel(approval, approve: approve)
-            working = nil
-            if let error { failure = error } else { dismiss() }
+            if let error { working = nil; failure = error; return }
+            if trust, let picked {
+                approved = true
+                let host = approval.kernel.trustHost ?? "this host"
+                do {
+                    try await TrustedHostsClient().trust(approval, on: picked)
+                    trustResult = "Approved and trusted \(host)."
+                } catch {
+                    trustResult = "Approved. Couldn't trust \(host): \(error.localizedDescription)"
+                }
+                working = nil
+            } else {
+                working = nil
+                dismiss()
+            }
         }
     }
 }

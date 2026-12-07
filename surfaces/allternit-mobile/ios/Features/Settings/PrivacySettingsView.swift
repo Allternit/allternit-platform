@@ -64,6 +64,7 @@ struct PrivacySettingsView: View {
             .onAppear { appLock.refreshDeviceSecure() }
 
             AutonomySection()
+            TrustedHostsSection()
 
             Section {
                 Toggle(isOn: $settings.improveModel) {
@@ -272,7 +273,7 @@ enum Autonomy {
         AutonomyLevel(api: "ask_risky", label: "Balanced", detail: "Meant for routine work inside the folder an agent is working in."),
         AutonomyLevel(api: "full", label: "Hands-off", detail: "Meant for agents you trust to work on their own."),
     ]
-    static let today = "Today every level still asks before file changes and network calls."
+    static let today = "On your computer, Balanced and Hands-off let agents change files in their run's project folder and call hosts you trust without asking. Other file changes and new hosts still ask."
     static let alwaysAsk = "Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level."
     static let needsPasscode = "Needs a passcode on this iPhone. Set one in Settings first, then you can change this."
     static let readFailed = "Couldn't read this setting. Check your connection and try again."
@@ -417,6 +418,109 @@ private struct AutonomySection: View {
         case .noComputer: message = "Saved for your Allternit Cloud. Your computer isn't connected, so it still says \(old)."
         case .http(let status, let code): message = "Saved for your Allternit Cloud. Your computer didn't take it: \(Autonomy.failure(status: status, code: code))"
         case .unreachable: message = "Saved for your Allternit Cloud. Your computer couldn't be reached, so it still says \(old)."
+        }
+    }
+}
+
+
+// Kept in Privacy: no new navigation destination or rail tab.
+private struct TrustedHostsSection: View {
+    @ObservedObject private var auth = AuthManager.shared
+    @ObservedObject private var environment = EnvironmentStore.shared
+    @ObservedObject private var relay = RuntimeRelayStore.shared
+    @ObservedObject private var appLock = AppLockStore.shared
+    @State private var hosts: [TrustedHost] = []
+    @State private var target: TrustedHostsClient.Target?
+    @State private var loading = false
+    @State private var removing: String?
+    @State private var message: String?
+    @State private var loaded = false
+    @State private var generation = UUID()
+    private let client = TrustedHostsClient()
+
+    private var scopeKey: String {
+        "\(auth.isSignedIn):\(auth.currentUserId ?? ""):\(environment.environment.rawValue):\(environment.pairedRuntimeId ?? ""):\(relay.activeRuntimeId ?? "")"
+    }
+
+    var body: some View {
+        Section {
+            if !auth.isSignedIn {
+                Text(TrustedHostsClient.signedOut)
+            } else if loading {
+                HStack { ProgressView(); Text("Loading trusted hosts…") }
+            } else if loaded, hosts.isEmpty, target != nil, message == nil {
+                Text("No trusted hosts yet. Approve a network call and choose Trust this host.")
+                    .foregroundColor(Color("TextSecondary"))
+            }
+            if auth.isSignedIn {
+                ForEach(hosts) { host in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(host.host).font(.subheadline).textSelection(.enabled)
+                            Text(host.addedLabel).font(.caption).foregroundColor(Color("TextSecondary"))
+                        }
+                        Spacer(minLength: 8)
+                        Button(removing == host.host ? "Removing…" : "Remove", role: .destructive) {
+                            Task { await remove(host) }
+                        }
+                        .disabled(loading || removing != nil || !appLock.deviceSecure)
+                        .accessibilityLabel("Remove trust for \(host.host)")
+                    }
+                }
+                if let message { Text(message).font(.footnote).foregroundColor(Theme.statusError) }
+                Button("Refresh trusted hosts") { Task { await load() } }
+                    .disabled(loading || removing != nil)
+            }
+        } header: {
+            Text("Trusted hosts")
+        } footer: {
+            Text("Stored on your active computer. Removing a host makes its network calls ask again. \(TrustedHostsClient.askFirstNote)")
+            if !appLock.deviceSecure { Text("Set a passcode on this iPhone to remove trusted hosts.") }
+        }
+        .task(id: scopeKey) { await load() }
+    }
+
+    @MainActor private func load() async {
+        let revision = UUID()
+        generation = revision
+        hosts = []
+        target = nil
+        message = nil
+        loading = true
+        loaded = false
+        defer { if generation == revision { loading = false; loaded = true } }
+        do {
+            let picked = try await client.target()
+            let rows = try await client.list(on: picked)
+            try Task.checkCancellation()
+            guard generation == revision, try await client.target() == picked else { return }
+            hosts = rows
+            target = picked
+        } catch is CancellationError {
+        } catch {
+            guard generation == revision else { return }
+            message = error.localizedDescription
+        }
+    }
+
+    @MainActor private func remove(_ host: TrustedHost) async {
+        guard removing == nil, let picked = target else { return }
+        let revision = generation
+        removing = host.host
+        message = nil
+        defer { removing = nil }
+        switch await appLock.confirmOwner(reason: "Remove trust for \(host.host)") {
+        case .success: break
+        case .unavailable: message = "Set a passcode on this iPhone to remove trusted hosts."; return
+        case .cancelled, .failed: return
+        }
+        do {
+            try await client.remove(host.host, on: picked)
+            guard generation == revision else { return }
+            hosts.removeAll { $0.host == host.host }
+        } catch {
+            guard generation == revision else { return }
+            message = "Couldn't remove \(host.host): \(error.localizedDescription)"
         }
     }
 }
