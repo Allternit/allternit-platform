@@ -232,20 +232,8 @@ struct MainWorkspaceView: View {
             setSidebar(false)
             NotificationCenter.default.post(name: .shellNewChat, object: nil)
         }
-        // Universal Links + push taps (DeepLinkRouter) and the Meet your bots intro.
-        .modifier(DeepLinkHost())
-        // The in-app island bar (Features/IslandBar): pill at the top of the
-        // app, `allternit://bar`, "Do with Allternit". No rail tab.
-        .islandBar()
-        // The Island strip (D2-15h): idle / working / approval card under the status bar. No rail tab.
-        .islandStrip()
-        // Allternit calls: ring polling + the incoming / live call screens.
-        .modifier(InappCallHost())
-        .modifier(MeetYourBotsHost())
-        // First-visit intro for each mode, driven by the shell mode store (D2).
-        .modeIntros()
-        // Team + bot arrivals follow the intros (I13).
-        .modeArrivals()
+        // Host overlays (deep links, island bar + strip, calls, intros, arrivals), one modifier so the body chain type-checks.
+        .modifier(ShellHostOverlays())
         .onReceive(NotificationCenter.default.publisher(for: .openChatSession)) { note in
             // Bot Home / quick task post this: land on Chats with that
             // session loaded, from whichever section is showing.
@@ -271,69 +259,74 @@ struct MainWorkspaceView: View {
             if launchArgumentEnabled("sidebar") {
                 isSidebarOpen = true
             }
-            #if DEBUG
-            // `-mode <chat|cowork|code|browser>` (DEBUG only): pre-select a
-            // mode for UI testing — launch args land in UserDefaults.
-            if let modeArg = UserDefaults.standard.string(forKey: "mode"),
-               let mode = AppMode(rawValue: modeArg) {
-                modeStore.selectBarItem(ModeBarItem.tab(for: mode))
-                modeStore.mode = mode
-            }
-            // `-shell-mode <home|code|aci>` (DEBUG only): pick the orb mode. A legacy
-            // `bots` opens Home with the Bots rail (Shell IA decision 2, setShellMode).
-            if let shellArg = UserDefaults.standard.string(forKey: "shell-mode"),
-               let shell = ShellMode(rawValue: shellArg) {
-                modeStore.setShellMode(shell)
-            }
-            // `-open-<section>` (DEBUG only): land on a section directly
-            // (no tap injection in simctl). `-open-settings` and friends are
-            // handled by the drawer, which owns the Settings sheet.
-            if launchArgumentEnabled("open-projects") || launchArgumentEnabled("calm-projects-pill")
-                || launchArgumentEnabled("calm-projects-explainer") || launchArgumentEnabled("calm-new-project") {
-                modeStore.selectBarItem(.projects)
-            }
-            if launchArgumentEnabled("open-artifacts") || launchArgumentValue("calm-artifacts-filter") != nil
-                || launchArgumentEnabled("calm-artifacts-list") || CalmArtifactLaunch.isActive {
-                modeStore.selectBarItem(.artifacts)
-            }
-            if launchArgumentEnabled("open-automation") {
-                modeStore.selectBarItem(.automation)
-            }
-            if launchArgumentEnabled("open-customize") {
-                modeStore.selectBarItem(.customize)
-            }
-            // `-customize-mcp-apps` / `-open-mcp-maker`: Catalog › MCP › MCP Apps
-            // (the maker sheet opens from ACIMcpAppsView).
-            if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps")
-                || UserDefaults.standard.string(forKey: "open-mcp-app") != nil {
-                CatalogTabRequest.open(.mcp, page: .mcpApps)
-                modeStore.selectBarItem(.customize)
-            }
-            if launchArgumentEnabled("open-tasks") {
-                modeStore.selectBarItem(.tasks)
-            }
-            if launchArgumentEnabled("open-models") {
-                modeStore.selectBarItem(.models)
-            }
-            if launchArgumentEnabled("open-agent-hub") || launchArgumentEnabled("open-bots") {
-                // The Bots root opens the Bots rail over Home (Shell IA decision 2).
-                modeStore.selectBarItem(.agents)
-            }
-            if launchArgumentEnabled("open-aci") {
-                modeStore.selectBarItem(.aci)
-            }
-            // `-open-aci-teach`: ACI with Teach open over the Agent.
-            if launchArgumentEnabled("open-aci-teach") {
-                modeStore.selectBarItem(.aci)
-                ACINavStore.shared.openTeach()
-            }
-            // `-open-code-filter` (DEBUG only): land on Code — CodeModeView
-            // presents the Phase-8 status filter sheet itself.
-            if launchArgumentEnabled("open-code-filter") {
-                modeStore.selectBarItem(.code)
-            }
-            #endif
+            applyDebugLaunchArguments()
         }
+    }
+
+    /// DEBUG-only launch arguments (`-mode`, `-shell-mode`, `-open-<section>`), kept out of `body` so the closure type-checks.
+    private func applyDebugLaunchArguments() {
+        #if DEBUG
+        // `-mode <chat|cowork|code|browser>` (DEBUG only): pre-select a
+        // mode for UI testing — launch args land in UserDefaults.
+        if let modeArg = UserDefaults.standard.string(forKey: "mode"),
+           let mode = AppMode(rawValue: modeArg) {
+            modeStore.selectBarItem(ModeBarItem.tab(for: mode))
+            modeStore.mode = mode
+        }
+        // `-shell-mode <home|code|aci>` (DEBUG only): pick the orb mode. A legacy
+        // `bots` opens Home with the Bots rail (Shell IA decision 2, setShellMode).
+        if let shellArg = UserDefaults.standard.string(forKey: "shell-mode"),
+           let shell = ShellMode(rawValue: shellArg) {
+            modeStore.setShellMode(shell)
+        }
+        // `-open-<section>` (DEBUG only): land on a section directly
+        // (no tap injection in simctl). `-open-settings` and friends are
+        // handled by the drawer, which owns the Settings sheet.
+        if launchArgumentEnabled("open-projects") || launchArgumentEnabled("calm-projects-pill")
+            || launchArgumentEnabled("calm-projects-explainer") || launchArgumentEnabled("calm-new-project") {
+            modeStore.selectBarItem(.projects)
+        }
+        if launchArgumentEnabled("open-artifacts") || launchArgumentValue("calm-artifacts-filter") != nil
+            || launchArgumentEnabled("calm-artifacts-list") || CalmArtifactLaunch.isActive {
+            modeStore.selectBarItem(.artifacts)
+        }
+        if launchArgumentEnabled("open-automation") {
+            modeStore.selectBarItem(.automation)
+        }
+        if launchArgumentEnabled("open-customize") {
+            modeStore.selectBarItem(.customize)
+        }
+        // `-customize-mcp-apps` / `-open-mcp-maker`: Catalog › MCP › MCP Apps
+        // (the maker sheet opens from ACIMcpAppsView).
+        if launchArgumentEnabled("customize-mcp-apps") || launchArgumentEnabled("open-mcp-maker") || launchArgumentEnabled("mcp-sample-apps")
+            || UserDefaults.standard.string(forKey: "open-mcp-app") != nil {
+            CatalogTabRequest.open(.mcp, page: .mcpApps)
+            modeStore.selectBarItem(.customize)
+        }
+        if launchArgumentEnabled("open-tasks") {
+            modeStore.selectBarItem(.tasks)
+        }
+        if launchArgumentEnabled("open-models") {
+            modeStore.selectBarItem(.models)
+        }
+        if launchArgumentEnabled("open-agent-hub") || launchArgumentEnabled("open-bots") {
+            // The Bots root opens the Bots rail over Home (Shell IA decision 2).
+            modeStore.selectBarItem(.agents)
+        }
+        if launchArgumentEnabled("open-aci") {
+            modeStore.selectBarItem(.aci)
+        }
+        // `-open-aci-teach`: ACI with Teach open over the Agent.
+        if launchArgumentEnabled("open-aci-teach") {
+            modeStore.selectBarItem(.aci)
+            ACINavStore.shared.openTeach()
+        }
+        // `-open-code-filter` (DEBUG only): land on Code — CodeModeView
+        // presents the Phase-8 status filter sheet itself.
+        if launchArgumentEnabled("open-code-filter") {
+            modeStore.selectBarItem(.code)
+        }
+        #endif
     }
 
     /// Item 60: picking a mode, the one on screen included, lands on that
@@ -721,4 +714,25 @@ final class ShellOrbLineTracker {
 struct TerminalChromeKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// The shell's host overlays, grouped so `WorkspaceShell.body` stays inside the compiler's type-check budget.
+private struct ShellHostOverlays: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            // Universal Links + push taps (DeepLinkRouter) and the Meet your bots intro.
+            .modifier(DeepLinkHost())
+            // The in-app island bar (Features/IslandBar): pill at the top of the
+            // app, `allternit://bar`, "Do with Allternit". No rail tab.
+            .islandBar()
+            // The Island strip (D2-15h): idle / working / approval card under the status bar. No rail tab.
+            .islandStrip()
+            // Allternit calls: ring polling + the incoming / live call screens.
+            .modifier(InappCallHost())
+            .modifier(MeetYourBotsHost())
+            // First-visit intro for each mode, driven by the shell mode store (D2).
+            .modeIntros()
+            // Team + bot arrivals follow the intros (I13).
+            .modeArrivals()
+    }
 }
