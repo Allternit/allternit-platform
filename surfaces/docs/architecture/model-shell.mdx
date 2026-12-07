@@ -21,7 +21,7 @@ An installed app registers a view with the id `app:` followed by its app id. `in
 
 ## The model never approves
 
-The resolve route accepts only an authenticated human session. The Gizzi guard blocks `gizzi inbox approve` from the model's own shell. Human approval happens in the inbox on each surface.
+The resolve route accepts only an authenticated human session. The Gizzi guard blocks `gizzi inbox approve` and `gizzi kernel autonomy set` from the model's own shell, and refuses writes to `/api/v1/kernel/autonomy` through curl, wget or httpie. The runtime also refuses an autonomy change from any caller that is not a person's own session. Human approval happens in the inbox on each surface.
 
 ## Protected screens
 
