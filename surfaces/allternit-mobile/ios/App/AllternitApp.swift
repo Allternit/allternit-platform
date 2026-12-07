@@ -74,6 +74,8 @@ struct AllternitApp: App {
                 if RuntimeCardGallery.isEnabled {
                     // -RuntimeCardFixture / -TasksFixture: vendor cards without a signed-in session.
                     RuntimeCardGalleryView()
+                } else if let name = McpWatchFixtureRender.outputName {
+                    Color.white.task { McpWatchFixtureRender.renderAndExit(name) }
                 } else if CalmGallery.isEnabled {
                     // -calm-gallery: glass, haptics and motion presets (phone calm I1).
                     CalmGalleryView()

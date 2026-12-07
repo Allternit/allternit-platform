@@ -11,6 +11,7 @@
 		38B2E491161AD7EFFACB656B /* ReadySequenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */; };
 		CAE600C5ABA4DAC0F944CA18 /* ReadySequenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */; };
 		84A9B25EBA6EE4EA1B14E785 /* McpCodeModeLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCA3210FB179716ADA1A8F7 /* McpCodeModeLifecycleTests.swift */; };
+		84A9B25EBA6EE4EA1B14E786 /* McpEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCA3210FB179716ADA1A8F6 /* McpEventsTests.swift */; };
 		003C9CE96A759EB1EC94861D /* BYOCStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E833C0D51467E65C4A3040EC /* BYOCStore.swift */; };
 		00798A3522A4D670733D87BA /* BrainGitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EF8244489CC0664EF5D30B3 /* BrainGitClient.swift */; };
 		0079E98776F0118F9A4104B4 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879AEECFFCCDD7AD3D79A2CA /* AppGroupStore.swift */; };
@@ -523,6 +524,7 @@
 		7A8A041B3D2EB92063AC4836 /* DeepLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D1CF76A3B4AF38B5A019D23 /* DeepLinkTests.swift */; };
 		7A8A0C22A4971DEF10ACFA61 /* DotFieldView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6CD2CF08022250DBF7F0766 /* DotFieldView.swift */; };
 		7AD2D5F67E9BBFA6A5D7A352 /* McpWatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F57989C57FCC203E6AB2C9 /* McpWatchViews.swift */; };
+		7AD2D5F67E9BBFA6A5D7A353 /* McpEventsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F57989C57FCC203E6AB2C8 /* McpEventsViews.swift */; };
 		7ADF0E7083F1F8E131D1701B /* AppearanceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FE600559876CC86842DEFD /* AppearanceClient.swift */; };
 		7ADFFEEB387A91AAF7DACA2C /* PhoneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 856F61ACB40C279586500F11 /* PhoneIntents.swift */; };
 		7AE84CEABE55FCAB51EF6257 /* CronJobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE71084378D6D46400C9AC6 /* CronJobStore.swift */; };
@@ -1242,6 +1244,7 @@
 		8466F61DE72CF92D847C08AE /* ReadySequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceTests.swift; sourceTree = "<group>"; };
 		AE5FA4E87A6009ACDDCF190D /* ReadySequenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadySequenceView.swift; sourceTree = "<group>"; };
 		5BCA3210FB179716ADA1A8F7 /* McpCodeModeLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpCodeModeLifecycleTests.swift; sourceTree = "<group>"; };
+		5BCA3210FB179716ADA1A8F6 /* McpEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpEventsTests.swift; sourceTree = "<group>"; };
 		0024821EF27E7A461509D10C /* MeetingActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingActivityAttributes.swift; sourceTree = "<group>"; };
 		016D2B4BBA74B1288077A913 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		01952C2C099D7536A35E0A3D /* OnYourComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourComputer.swift; sourceTree = "<group>"; };
@@ -1963,6 +1966,7 @@
 		B88709AC7BC1F72F5AB364B7 /* BotHomeTabsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotHomeTabsView.swift; sourceTree = "<group>"; };
 		B88B65FA4B5A3288485C10A4 /* MeshClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshClient.swift; sourceTree = "<group>"; };
 		B8F57989C57FCC203E6AB2C9 /* McpWatchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpWatchViews.swift; sourceTree = "<group>"; };
+		B8F57989C57FCC203E6AB2C8 /* McpEventsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpEventsViews.swift; sourceTree = "<group>"; };
 		B956454065B71CF6860BD416 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B9BE54FA8D5553D022653635 /* V2ArtifactEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V2ArtifactEditorView.swift; sourceTree = "<group>"; };
 		BA1F5C46AE2770C71DDB998A /* LoopDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopDetailView.swift; sourceTree = "<group>"; };
@@ -3243,6 +3247,7 @@
 				8EC97BEAC1CDE9F1E7225FFE /* KeyboardModeTests.swift */,
 				171D5808AEEEBB1DA45D9EC0 /* LinkBoardDecodingTests.swift */,
 				5BCA3210FB179716ADA1A8F7 /* McpCodeModeLifecycleTests.swift */,
+				5BCA3210FB179716ADA1A8F6 /* McpEventsTests.swift */,
 				4D3988B903632B3ADBE8074A /* LiveActivityManagerTests.swift */,
 				CC5D775373BFF7F9137FD15E /* MemorySleepTests.swift */,
 				FD8B49B37F98609F680978B5 /* MessageDraftCardTests.swift */,
@@ -3930,6 +3935,7 @@
 				131D69C7DE019BCE01177D2A /* McpToolMeta.swift */,
 				9201CB4529B5F355A8D6F0F1 /* McpToolRows.swift */,
 				B8F57989C57FCC203E6AB2C9 /* McpWatchViews.swift */,
+				B8F57989C57FCC203E6AB2C8 /* McpEventsViews.swift */,
 				A60CD52CC3F28779324DF680 /* UseAllternitElsewhereSection.swift */,
 			);
 			path = McpUi;
@@ -5015,6 +5021,7 @@
 				48A676ACD7FE23AE89509C3A /* KeyboardModeTests.swift in Sources */,
 				F145B9FC8506FF516F81359D /* LinkBoardDecodingTests.swift in Sources */,
 				84A9B25EBA6EE4EA1B14E785 /* McpCodeModeLifecycleTests.swift in Sources */,
+				84A9B25EBA6EE4EA1B14E786 /* McpEventsTests.swift in Sources */,
 				D3F8D1E73F813E13DAAFF1D2 /* LiveActivityManagerTests.swift in Sources */,
 				54A0FB94C8C1171AEE9145AA /* MemorySleepTests.swift in Sources */,
 				1A50A4EF874CED28EA26C293 /* MessageDraftCardTests.swift in Sources */,
@@ -5529,6 +5536,7 @@
 				31623F84F45E2AD387040787 /* McpToolMeta.swift in Sources */,
 				7C5ADB30046193B643D4A493 /* McpToolRows.swift in Sources */,
 				7AD2D5F67E9BBFA6A5D7A352 /* McpWatchViews.swift in Sources */,
+				7AD2D5F67E9BBFA6A5D7A353 /* McpEventsViews.swift in Sources */,
 				B413B477AD207286FBBF3BC0 /* MeetBotCatalog.swift in Sources */,
 				E2AE7FA5AED5C265C9913FB3 /* MeetBotCatalogData.swift in Sources */,
 				F14CA18B4E7DEDEDAA44F97C /* MeetVendorPanel.swift in Sources */,
