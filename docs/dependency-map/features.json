@@ -7019,7 +7019,7 @@
       "status": "building",
       "description": "ACI as a desktop: a widget column (computers, needs-you, next-task, optional usage), a top band, snap zones from computeZones (60/40 three-zone, halves, full; zones below 400x300 are dropped), a dock, and device-local layout in allternit:aci:desktop and allternit:aci:dock. While any window is open the widget column folds into one Widgets button in the top band. Computer windows boot if stopped, then auth (session ended, host key changed, this Mac presence), then the live view; the desktop lock needs a surface proof (Touch ID, Windows Hello or the account session) and idles after 10 minutes. AllternitOS image windows show six boot gates read from the serial console. Behind it: per-account autonomy level (GET/PUT /api/v1/kernel/autonomy, person-only, consent receipt first), the receipts Done record and verify, and the usage report for the usage widget. Phones: Android and iPhone app lock on by default (30 s grace) and an Android Done section. Most of this is on open pull requests and ships with the next release.",
       "touches": [
-        "allternit-ai/src/shell/desktop",
+        "allternit-ai/src/shell",
         "allternit-ai/src/shell/mode-hub/contract.ts",
         "allternit/cmd/allternit-api/src/authority",
         "allternit/cmd/allternit-api/src/me_routes.rs",
@@ -7038,7 +7038,7 @@
         }
       ],
       "evidence": [
-        "allternit-ai/src/shell/desktop",
+        "allternit-ai/src/shell",
         "allternit-ai/src/shell/mode-hub/contract.ts",
         "allternit/surfaces/docs/api/aci.mdx",
         "allternit/surfaces/docs/architecture/phone-shell-behaviour.mdx"
