@@ -82,6 +82,8 @@ Still asks at every level:
 - installing an app;
 - Gizzi's own bash, edit and web fetch prompts, which the kernel does not gate.
 
+A permission policy set for your account or company runs before these rules. If that policy asks for file writes or for network calls, they still ask at Balanced and Hands-off. With no policy set, nothing extra asks.
+
 A trusted host never follows a redirect to another host. If the host answers with a redirect to a different host, or from https to http, the call stops and the agent gets the redirect to ask about.
 
 ### Trust a host
