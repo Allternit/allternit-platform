@@ -637,6 +637,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         noComputer = { store.noComputer },
         backdrop = { bot -> com.allternit.feature.shell.backdrop.BotLookBackdrop(bot) },
         lookSheet = { bot, onSaved, onDismiss -> com.allternit.feature.shell.backdrop.BotLookSheet(bot, onSaved, onDismiss) },
+        lookColorHex = { bot ->
+            // The look's background colour as drawn (Look sheet draft, synced look, device fallback), for readable chat text.
+            val ctx = LocalContext.current
+            val stores = remember(ctx) { StageBackdropStore.get(ctx) }
+            com.allternit.feature.shell.backdrop.BotLookStore.resolve(ctx, stores, bot).color
+        },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
         openSignIn = { page = ShellPage.Settings },

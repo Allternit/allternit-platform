@@ -165,6 +165,8 @@ class BotsHost(
     val noComputer: () -> Boolean = { false },
     /** Pages menu "Replay intro": the shell shows Bots mode's intro sheet again. */
     val replayIntro: () -> Unit = {},
+    /** The background colour (hex) the bot's look draws behind its chat, null for the theme colour; the chat picks readable text for it. */
+    val lookColorHex: @Composable (bot: BotRecord) -> String? = { it.stageColor },
 )
 
 /**
