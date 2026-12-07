@@ -232,20 +232,8 @@ struct MainWorkspaceView: View {
             setSidebar(false)
             NotificationCenter.default.post(name: .shellNewChat, object: nil)
         }
-        // Universal Links + push taps (DeepLinkRouter) and the Meet your bots intro.
-        .modifier(DeepLinkHost())
-        // The in-app island bar (Features/IslandBar): pill at the top of the
-        // app, `allternit://bar`, "Do with Allternit". No rail tab.
-        .islandBar()
-        // The Island strip (D2-15h): idle / working / approval card under the status bar. No rail tab.
-        .islandStrip()
-        // Allternit calls: ring polling + the incoming / live call screens.
-        .modifier(InappCallHost())
-        .modifier(MeetYourBotsHost())
-        // First-visit intro for each mode, driven by the shell mode store (D2).
-        .modeIntros()
-        // Team + bot arrivals follow the intros (I13).
-        .modeArrivals()
+        // Host overlays (deep links, island bar + strip, calls, intros, arrivals), one modifier so the body chain type-checks.
+        .modifier(ShellHostOverlays())
         .onReceive(NotificationCenter.default.publisher(for: .openChatSession)) { note in
             // Bot Home / quick task post this: land on Chats with that
             // session loaded, from whichever section is showing.
@@ -721,4 +709,25 @@ final class ShellOrbLineTracker {
 struct TerminalChromeKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// The shell's host overlays, grouped so `WorkspaceShell.body` stays inside the compiler's type-check budget.
+private struct ShellHostOverlays: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            // Universal Links + push taps (DeepLinkRouter) and the Meet your bots intro.
+            .modifier(DeepLinkHost())
+            // The in-app island bar (Features/IslandBar): pill at the top of the
+            // app, `allternit://bar`, "Do with Allternit". No rail tab.
+            .islandBar()
+            // The Island strip (D2-15h): idle / working / approval card under the status bar. No rail tab.
+            .islandStrip()
+            // Allternit calls: ring polling + the incoming / live call screens.
+            .modifier(InappCallHost())
+            .modifier(MeetYourBotsHost())
+            // First-visit intro for each mode, driven by the shell mode store (D2).
+            .modeIntros()
+            // Team + bot arrivals follow the intros (I13).
+            .modeArrivals()
+    }
 }
