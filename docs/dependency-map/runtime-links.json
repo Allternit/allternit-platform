@@ -2246,6 +2246,16 @@
     },
     {
       "source": "allternit-ai/src/shell",
+      "target": "allternit/cmd/allternit-api/src/authority",
+      "kind": "HTTP GET/POST /api/v1/kernel/trusted-hosts and DELETE /api/v1/kernel/trusted-hosts/:host (the computer's trusted https hosts; writes are person-only with a consent receipt, Approve and trust on approval cards sends request_id)",
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit/cmd/allternit-api/src/authority",
+        "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/shell",
       "target": "allternit/cmd/allternit-cloud-api",
       "kind": "HTTP with X-Allternit-Route: cloud: GET/PUT /api/v1/kernel/autonomy (the cloud's stored level) and GET /api/v1/kernel/relay/receipts and /relay/receipts/verify (Clerk session only)",
       "evidence": [

@@ -1,11 +1,11 @@
 ---
 title: gizzi kernel
-description: "List the signed receipts the Allternit kernel wrote for your account, check the chain, and show or set the kernel autonomy level"
+description: "List the signed receipts the Allternit kernel wrote for your account, check the chain, show or set the kernel autonomy level, and list or remove trusted hosts"
 ---
 
 ## Overview
 
-`gizzi kernel` is the command group for the Allternit kernel. It has two commands: `receipts` and `autonomy`.
+`gizzi kernel` is the command group for the Allternit kernel. It has three commands: `receipts`, `autonomy` and `hosts`.
 
 `gizzi kernel receipts` lists your own kernel receipts, newest first, from the runtime's `GET /api/v1/kernel/receipts`. Each row is one decision the kernel recorded (what it allowed or refused), with its hash and signature.
 
@@ -41,7 +41,7 @@ gizzi kernel autonomy set ask_first --json
 | --- | --- | --- |
 | `ask_first` | ask-first | Every file write and network call asks first. This is the default when you have never changed it. |
 | `ask_risky` | balanced | File writes inside the profile's scope and network calls to hosts you already trust run without asking. Other writes and calls still ask. |
-| `full` | hands-off | Today the same rules as `balanced`. |
+| `full` | hands-off | The same rules as `balanced`. It does not do more. |
 
 Reading files, arranging the screen and controlling runs never ask, at any level. Installing an app asks at every level for now.
 
@@ -63,6 +63,30 @@ Changing the level is your decision, made at your own terminal or in Control Cen
 - The runtime answers `403 {"ok": false, "error": "person_required"}` to a run token, an agent or the model shell. The command then says only a person's own session can change the level.
 
 Anyone signed in to the account can read the level with `show`. A run can read the level it runs under.
+
+## Trusted hosts
+
+Trusted hosts are the https hosts that agents may call without asking at Balanced and Hands-off. They live on this computer. See [Profile scope and trusted hosts](/api/aci#profile-scope-and-trusted-hosts) for the routes and rules.
+
+```bash
+gizzi kernel hosts
+gizzi kernel hosts --json
+gizzi kernel hosts remove api.example.com
+```
+
+`hosts` lists each host with the date it was added. `--json` prints the runtime's `{ ok, hosts }` body. `hosts remove` takes the host name, calls `DELETE /api/v1/kernel/trusted-hosts` for it, and says if the host was not on the list. Both talk to this computer only, and each error prints in plain words for its code, such as `person_required` or `presence_invalid`.
+
+You can't add a host by name. A host gets on the list from an approved network request. To approve and trust in one step:
+
+```bash
+gizzi inbox approve <id> --trust-host
+```
+
+It approves the request, then adds its host. If the approval works and the trust step fails, it prints `Approved. Couldn't trust <host>: <reason>.` and exits with code 1. A host that is already trusted exits with code 0. A request that is not a network call is refused before anything is approved.
+
+`gizzi inbox approve` also approves kernel requests directly: it resolves a `kernel:` item through `POST /api/v1/kernel/approvals/resolve`. Before this release it could not, because the inbox route answers `409 USE_KERNEL_ROUTE` for those items.
+
+Only a person at a terminal can change the list. Gizzi's guard refuses `gizzi kernel hosts remove` and `gizzi inbox approve --trust-host` from an agent's own shell, and refuses a curl, wget or httpie write to `/api/v1/kernel/trusted-hosts`. The runtime answers `403 person_required` to anything but a person's session.
 
 ## Errors
 

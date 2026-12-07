@@ -65,7 +65,34 @@ Each one needs your approval. No level skips it.
 
 Only you can change the level, from a signed-in session. A bot, an API key, or a tool can't change it. On Allternit Desktop, the change also asks for Touch ID or Windows Hello. Each change is written to the activity record as a consent entry.
 
-For now every level still asks the same way. Choosing Balanced or Hands-off does not yet mean fewer prompts, and Allternit makes no promise about how many prompts you will see.
+### What Balanced and Hands-off skip
+
+On your computer, Balanced and Hands-off let agents change files in their run's project folder and call hosts you trust without asking. Other file changes and new hosts still ask. Balanced and Hands-off skip the same two things. Hands-off does not do more than Balanced. Ask first asks for both. Allternit makes no promise about how many prompts you will see.
+
+- **File changes in the run's folder.** A run that belongs to a project writes freely inside that project's folder. A run with no project gets its own run folder on your computer and writes freely inside it. The folder is set by the runtime when the run starts and does not change during the run. An agent cannot pick its own folder.
+- **Calls to trusted hosts.** An https call to a host you trusted runs without asking. Matching is exact: trusting `api.example.com` does not trust `example.com` or `files.example.com`.
+
+Never in scope, even inside the folder: the `.git` folder and files that hold credentials. A folder that is too broad (your home folder or a parent of it, the root of the disk, a system folder, or Allternit's own data folder) is not used. The run gets its own run folder instead. A path that reaches outside the folder, through `..` or through a link, still asks.
+
+Still asks at every level:
+
+- file changes through the computer contract (computer file writes);
+- shell commands, bash and code execution;
+- URL to markdown and API capture and replay;
+- installing an app;
+- Gizzi's own bash, edit and web fetch prompts, which the kernel does not gate.
+
+A trusted host never follows a redirect to another host. If the host answers with a redirect to a different host, or from https to http, the call stops and the agent gets the redirect to ask about.
+
+### Trust a host
+
+Every network approval card that can be trusted shows **Approve and trust** with the host name next to the usual **Approve**. It approves this one call, then adds the host to your trusted list. On Allternit Desktop it is one Touch ID or Windows Hello prompt. If the approval works but the trust step fails, the card says "Approved. Couldn't trust" followed by the host and the reason. The button shows at every level. At Ask first the card adds "Trusted hosts stop asking at Balanced and Hands-off.", because trusting a host changes nothing until you raise the level.
+
+Only https hosts on the standard port can be trusted. These can't: IP addresses, `localhost`, names ending in `.local` or `.internal`, and one-word names. The list holds up to 200 hosts, and it is kept on your computer. You can't type a host in by hand; a host gets on the list only from an approved call.
+
+To see the list, open Control Center, under **Agents on their own**, or Settings, Security. Each row shows the host, the date it was added and **Remove**. In the iPhone and Android apps the list is under Settings, Privacy, and reads the paired computer. With no computer paired, the list says trusted hosts are kept on your computer.
+
+Only you can add or remove a host, from a signed-in session. A bot, API key or tool can't. Each add and each remove writes a consent entry to the activity record first. From a terminal, see [gizzi kernel](/cli/kernel#trusted-hosts).
 
 ## Approving a request on the desktop
 

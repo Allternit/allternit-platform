@@ -296,6 +296,45 @@ The key is the per-launch human-proof secret shared by Electron main and alltern
 
 This level is not the per-bot autonomy mode. See [Autonomy modes](/guides/autonomy-modes) and [Bot autonomy](/guides/bot-autonomy) for those.
 
+### Profile scope and trusted hosts
+
+At `ask_risky` and `full` the kernel stops asking for two things: a native `file.write` inside the run's scope root, and an https `http.get` or `http.post` to a trusted host. `ask_risky` and `full` have the same rows. Ask first asks for both. The scope root is set by the runtime from the session (`session_id`, else `run_id`): the session's project folder, or a per-run folder when the run has no project. It is frozen for the run. The `check` receipt carries `scope_root` (a path or null) and `scope_source` (`project`, `run_folder` or `none`). A run with neither id, such as an MCP `tools/call`, has no root and writes ask.
+
+Never in scope: the `.git` subtree and credential files. A root that is `/`, the home folder or a parent of it, the data folder, a system folder or not an existing directory falls back to the run folder. A path must be absolute, must not escape the root through `..`, and must not end at a symlink; `file_write` checks again right before it writes. When a write is refused as out of scope, the refusal carries `scope_root` (a path or null). The native `http.get` and `http.post` client does not follow a redirect to another host or from https to http; it returns the 3xx status and `Location` to the agent.
+
+```http
+GET /api/v1/kernel/trusted-hosts
+POST /api/v1/kernel/trusted-hosts
+DELETE /api/v1/kernel/trusted-hosts/{host}
+```
+
+The list is per account and tenant on the computer's runtime. There is no cloud copy.
+
+`GET` answers any signed-in session with `{ "ok": true, "hosts": [{ "host", "added_at", "from_request_id", "consent_receipt_id" }] }`.
+
+`POST` takes `{ "request_id": "..." }`. The host is read from the stored approval request, never from the body. The request must be yours, class `network`, tool `http.get` or `http.post`, and already approved. It answers `{ "ok": true, "host", "added_at", "consent_receipt_id" }`. Checks run in this order: person, presence, request, network, host, approved, list.
+
+`DELETE` takes the host in the path and answers `{ "ok": true, "removed": true|false }`. A consent receipt is written only when a row was removed.
+
+| Status | Error | Meaning |
+|--------|-------|---------|
+| `403` | `person_required` | The caller is not a person's session (run token, agent, API key, MCP client, model shell). Nothing changes. |
+| `403` | `presence_invalid` | A presence proof was sent and did not verify. Applies to POST and DELETE. Presence is not required. |
+| `404` | `request_not_found` | No such request for this caller. |
+| `409` | `not_approved` | The request has not been approved yet. |
+| `409` | `already_trusted` | The host is on the list. |
+| `409` | `list_full` | The list holds 200 hosts. |
+| `422` | `not_network` | The request is not class `network`, or its tool is not `http.get` or `http.post`. |
+| `422` | `host_not_trustable` | The host can't be trusted. `reason` is `http` (not https), `ip_literal`, `private_name` (`localhost`, `.local`, `.internal`, one-word names), `port` (not 443) or `unparseable`. |
+
+Hosts are lowercased, punycode DNS names with no trailing dot, and match exactly with no wildcards.
+
+**Proof binding.** Writes use the same presence proof as the autonomy level, bound to the method, the path and the subject. POST binds `POST`, `/api/v1/kernel/trusted-hosts` and the `request_id`. DELETE binds `DELETE`, `/api/v1/kernel/trusted-hosts/` plus the host, and the host. A proof for one never verifies for another, and an approval or autonomy proof never verifies here.
+
+Each write puts a consent receipt first, in the same transaction: kind `approval`, event `consent`, subject `trusted_host`, `op` add or remove, the host, `from_request_id`, and the person and presence proofs. If the receipt fails, nothing changes.
+
+**`trustHost` on the kernel object.** A pending network approval in the inbox, in `GET /api/v1/kernel/approvals` and in the phone relay body has an optional `trustHost` string. The runtime fills it only when the request could be trusted and the host is not already on the list. Cloud passes it through without storing it.
+
 ### Receipts
 
 The Done record lists the signed receipts for an account.
