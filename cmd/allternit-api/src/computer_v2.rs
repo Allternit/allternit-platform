@@ -206,7 +206,7 @@ pub async fn execute_v2(
         // secret.use (plan step 10): record the (credential, target) pair once a person approved
         // its first use, receipt every later use.
         if member == "use_credential" {
-            let receipt = match &decision { crate::authority::check::Decision::Allow { receipt_id } => receipt_id.clone(), _ => None };
+            let receipt = match &decision { crate::authority::check::Decision::Allow { receipt_id, .. } => receipt_id.clone(), _ => None };
             if let Err(refusal) = crate::authority::secrets::bind_computer_credential(&ctx, &args, receipt).await {
                 return Err(Fail { message: refusal, browser_state: None, code: Some("approval_required") });
             }
