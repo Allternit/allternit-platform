@@ -16,9 +16,19 @@ import { getSessionId } from '../../bootstrap/state.js';
 import { isAutoMemPath, isAutoMemoryEnabled, isMemoryDriveActive } from '../../memdir/paths.js';
 import { MemoryDrive } from '../../../../../runtime/memory/drive/drive.js';
 import { sleepApi, sleepStatusLine } from '../../../../../runtime/memory/sleep/client.js';
+import { MEMORY_VERBS_USAGE, platformMemoryApi, runMemoryVerb, type UndoSlot } from '../../../../../runtime/memory/commands.js';
 import { formatFileView, formatHistory, formatOverview, syncLine } from '../../../../../runtime/memory/drive/report.js';
 
 type OnDone = (result?: string, options?: { display?: CommandResultDisplay }) => void;
+
+// The last /memory ask's undo token, kept for the session (the engine holds the undo for 15 minutes).
+let lastUndoToken: string | undefined;
+const sessionUndo: UndoSlot = {
+  get: async () => lastUndoToken,
+  set: async token => {
+    lastUndoToken = token;
+  },
+};
 
 const USAGE = [
   'Usage: /memory                 show your Memory Drive and edit memory files',
@@ -29,6 +39,7 @@ const USAGE = [
   '       /memory sync            commit edits in the checkout and sync now',
   '       /memory sleep           open Sleep (last and next run, last report)',
   '       /memory sleep on|off    switch Sleep on or off',
+  ...MEMORY_VERBS_USAGE.map(l => `       /memory ${l.trim()}`),
 ].join('\n');
 
 function MemoryCommand({ onDone, driveSummary }: { onDone: OnDone; driveSummary?: string }): React.ReactNode {
@@ -94,6 +105,7 @@ function MemoryCommand({ onDone, driveSummary }: { onDone: OnDone; driveSummary?
             <Text>{driveSummary}</Text>
             <Text dimColor>/memory view &lt;path&gt; shows a file · /memory sync syncs now</Text>
             <Text dimColor>/memory search &lt;words&gt; · /memory add &lt;note&gt; · Sleep: /memory sleep</Text>
+            <Text dimColor>/memory summary · /memory ask "…" · /memory list · /memory edit &lt;ref&gt; · /memory forget &lt;ref&gt;</Text>
           </Box>
         ) : null}
         <React.Suspense fallback={null}>
@@ -174,6 +186,12 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
     // The Sleep view is its own command (PR #3235); builds without it keep the text summary below.
     const sleepView = (context.options?.commands ?? []).find(c => c.name === SLEEP_COMMAND_NAME);
     if (sleepView?.type === 'local-jsx') return (await sleepView.load()).call(onDone, context, '');
+  }
+  // summary / ask / undo / list / edit / forget: shared with `gizzi memory …`.
+  const verbText = await runMemoryVerb(String(args ?? ''), platformMemoryApi, sessionUndo);
+  if (verbText !== undefined) {
+    onDone(verbText, { display: 'system' });
+    return null;
   }
   const text = await memoryDriveSubcommand(String(args ?? '')).catch((error) => `Memory Drive error: ${error instanceof Error ? error.message : String(error)}`);
   if (text !== undefined) {
