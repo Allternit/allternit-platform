@@ -1290,8 +1290,9 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
   // is 1280x720, and 1366x768 laptops lose height to the taskbar. Larger
   // minimums pushed the bottom of the app (composer, wizard buttons) off-screen.
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const minWidth = Math.min(1024, workArea.width);
-  const minHeight = Math.min(768, workArea.height);
+  // Smallest window is 600 x 400 (Eoj 12-05); the shell slides the rail over the view at that width (ai #1706).
+  const minWidth = Math.min(600, workArea.width);
+  const minHeight = Math.min(400, workArea.height);
 
   log.info(`[Main] Creating window with bounds:`, bounds);
 
