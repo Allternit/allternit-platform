@@ -36,6 +36,8 @@ struct ACITabView: View {
     @State private var suppressNextNilChange = false
     @State private var pairSeen = ACIOnceNudge.seen("pair-computer")
     @State private var teachSeen = ACIOnceNudge.seen("aci-teach")
+    /// A view intro is open on one of the panes: the orb hides and the rest of the screen blurs (Projects pattern).
+    @State private var introShowing = false
 
     init(isSidebarOpen: Binding<Bool>, selectedSessionId: Binding<String?>) {
         self._isSidebarOpen = isSidebarOpen
@@ -73,12 +75,14 @@ struct ACITabView: View {
                 ACIPhoneHeader(showsWordmark: nav.tab == .agent && isLanding) {
                     isSidebarOpen.toggle()
                 }
+                .introDimmed(introShowing)
             }
             if nav.tab == .agent && isLanding && !relay.devices.isEmpty {
                 ACIAgentTargetPicker()
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
                     .padding(.bottom, 10)
+                    .introDimmed(introShowing)
             }
             VStack(spacing: 0) {
                 if showPairNudge && (nav.tab != .agent || isLanding) {
@@ -94,6 +98,7 @@ struct ACITabView: View {
                             nav.open(.computers)
                         }
                     )
+                    .introDimmed(introShowing)
                 }
                 if showTeachNudge {
                     ACINudgeCard(
@@ -108,6 +113,7 @@ struct ACITabView: View {
                             nav.openTeach()
                         }
                     )
+                    .introDimmed(introShowing)
                 }
                 Group {
                     switch nav.tab {
@@ -131,10 +137,11 @@ struct ACITabView: View {
         // modes) and hold (Shelves). The browser and a run bring their own
         // bottom bars; a browser chat's composer carries the orb.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsHeader {
+            if showsHeader && !introShowing {
                 ShellOrbLine()
             }
         }
+        .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary"))
         .task { await relay.refresh() }
         .onAppear {
@@ -634,5 +641,14 @@ final class ACIShortcutsStore: ObservableObject {
 
     func remove(_ id: String) {
         items.removeAll { $0.id == id }
+    }
+}
+
+private extension View {
+    /// Blurs and disables a part of the ACI screen outside the open view intro.
+    func introDimmed(_ on: Bool) -> some View {
+        blur(radius: on ? PolishTokens.introScrimBlur : 0)
+            .allowsHitTesting(!on)
+            .accessibilityHidden(on)
     }
 }
