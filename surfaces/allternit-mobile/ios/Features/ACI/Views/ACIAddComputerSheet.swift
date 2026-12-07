@@ -470,12 +470,12 @@ struct ACIAddComputerSheet: View {
                         Text("Trust the new key for \(host)?")
                             .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                         mono("New \(seen)", secondary: true)
-                        if let f = r.expectedFingerprint { mono("Trusted now \(f)") }
+                        if let f = r.expectedFingerprint { mono("Trusted until now \(f)") }
                         Text("Only trust it if you changed this server’s key.")
                             .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
-                            ACIPillButton(title: trustBusy ? "Trusting…" : "Trust this key") { trustNewKey(seen) }
+                            ACIPillButton(title: trustBusy ? "Trusting…" : "Trust new key") { trustNewKey(seen) }
                                 .disabled(trustBusy)
                                 .accessibilityIdentifier("aciAddTrustConfirm")
                             ACIPillButton(title: "Cancel") { trustConfirm = false }
