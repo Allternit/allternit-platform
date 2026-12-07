@@ -92,6 +92,8 @@ class SettingsHost(
     val startChat: ((String) -> Unit)? = null,
     /** Catalog > MCP Apps > "Build and review apps": opens the full-screen app manager (Build, Review, Apps shelf). Null hides the row. */
     val openAppManager: (() -> Unit)? = null,
+    /** Memory and Reflect's "Add a computer" (no running computer): opens Computers, where Add a computer pairs one. Null hides the action. */
+    val openComputers: (() -> Unit)? = null,
 )
 
 /** One page in Settings (iOS SettingsPageID + `phone: {section, order}`). */

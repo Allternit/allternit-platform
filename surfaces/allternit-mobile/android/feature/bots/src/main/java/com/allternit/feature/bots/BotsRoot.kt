@@ -169,6 +169,8 @@ class BotsHost(
     val lookColorHex: @Composable (bot: BotRecord) -> String? = { it.stageColor },
     /** Opens a Settings page by id (`notifications` for the account's quiet hours, `memory-drive`), from bot settings and the bot Memory page. */
     val openSettingsPage: (String) -> Unit = {},
+    /** The bot Memory page's and Reflect's "Add a computer" (no running computer): opens Computers. Null hides the action. */
+    val openComputers: (() -> Unit)? = null,
 )
 
 /**

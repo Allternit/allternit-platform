@@ -41,7 +41,7 @@ internal fun MemoryPage(host: SettingsHost, back: () -> Unit, push: (String) -> 
     var generate by remember { mutableStateOf(SettingsPrefs.flag(context, "generateMemory", true)) }
     val (docs, reloadDocs) = rememberLoad("docs") { Net.get("memory/documents").toLoad("load your documents") }
     SPage("Memory", tag = "settingsMemory", onBack = back) {
-        MemoryHub(scope = null, signedIn = host.account != null, onOpenDrive = { push("memory-drive") }) {
+        MemoryHub(scope = null, signedIn = host.account != null, onOpenDrive = { push("memory-drive") }, onAddComputer = host.openComputers) {
             SLabel("History")
             SCard {
                 SToggleRow("Generate memory from chat history", "memory_generate", generate, detail = "Let Allternit learn from your chats to personalize replies. Saved on this phone.",

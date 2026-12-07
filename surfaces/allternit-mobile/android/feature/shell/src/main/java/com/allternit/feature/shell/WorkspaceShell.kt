@@ -652,6 +652,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
         openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
+        openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
     )
 
     /** iOS newOptions: press and hold the New pill. */
@@ -1115,6 +1116,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Files & devices → Open Cowork workspace (iOS sets the mode to Cowork; Android opens the Cowork section).
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
                                 startChat = startChatWithPrompt,
+                                // Memory / Reflect "Add a computer": Computers, the same place the no-computer card, ChatRuntime.onPair and Meetings go.
+                                openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(

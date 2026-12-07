@@ -159,6 +159,7 @@ private fun BotSummaryTiles(s: BotSummary?) {
 internal fun BotHomeTabsScreen(bot: BotRecord, initial: BotHomeTab, host: BotsHost, store: BotModeStore, nav: BotNavigator) {
     val c = AllternitTheme.colors
     var tab by remember { mutableStateOf(initial) }
+    var memoryPage by remember(bot.id) { mutableStateOf<BotSettingsPage?>(null) }
     BotDockFrame { dockContent -> Column(Modifier.fillMaxSize().statusBarsPadding().testTag("botHomeTabs")) {
         LibraryHeader(title = bot.displayName, onBack = nav::back, backTag = "botsBack")
         Spacer(Modifier.height(48.dp))
@@ -182,11 +183,17 @@ internal fun BotHomeTabsScreen(bot: BotRecord, initial: BotHomeTab, host: BotsHo
                 }
                 BotHomeTab.Artifacts -> BotArtifactsList(bot, host)
                 BotHomeTab.Routines -> BotRoutinesView(bot)
-                BotHomeTab.Memory -> BotMemoryView(
-                    bot, nav, host.backend, signedIn = host.signedIn,
-                    onOpenBehavior = { tab = BotHomeTab.Config }, onOpenFiles = { tab = BotHomeTab.Config },
-                    onOpenDrive = { host.openSettingsPage("memory-drive") },
-                )
+                // The Files and Behavior tiles open those settings pages in place (as from the settings hub's Memory page);
+                // their back returns to the Memory tab.
+                BotHomeTab.Memory -> when (val p = memoryPage) {
+                    null -> BotMemoryView(
+                        bot, nav, host.backend, signedIn = host.signedIn,
+                        onOpenBehavior = { memoryPage = BotSettingsPage.Behavior }, onOpenFiles = { memoryPage = BotSettingsPage.Knowledge },
+                        onOpenDrive = { host.openSettingsPage("memory-drive") },
+                        onAddComputer = host.openComputers,
+                    )
+                    else -> BotSettingsHubView(bot, store, nav, host, openPage = p, onPageClosed = { memoryPage = null })
+                }
                 BotHomeTab.Config -> AgentDetailView(bot, store, nav, host)
             }
         }
@@ -332,6 +339,7 @@ internal fun BotMemoryView(
     onOpenBehavior: (() -> Unit)? = null,
     onOpenFiles: (() -> Unit)? = null,
     onOpenDrive: (() -> Unit)? = null,
+    onAddComputer: (() -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
@@ -340,7 +348,7 @@ internal fun BotMemoryView(
     var mapTick by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(bottom = 24.dp).testTag("botMemory")) {
         MemoryHubImpl(
-            MemoryBotScope(bot.id, bot.displayName), signedIn, onOpenDrive = { onOpenDrive?.invoke() }, onAddComputer = null,
+            MemoryBotScope(bot.id, bot.displayName), signedIn, onOpenDrive = { onOpenDrive?.invoke() }, onAddComputer = onAddComputer,
             onOpenBehavior = onOpenBehavior, onOpenFiles = onOpenFiles,
             botSaved = {
                 SectionHeader("Memory map and upkeep")
