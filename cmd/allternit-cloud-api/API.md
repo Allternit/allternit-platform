@@ -986,8 +986,15 @@ time string, or `null` when unset), plus the read-only server booleans
 | `introProjectsSeenAt` | Projects mode intro |
 | `introArtifactsSeenAt` | Artifacts mode intro |
 | `introAutomationSeenAt` | Automation mode intro |
-| `introCustomizeSeenAt` | Customize mode intro |
+| `introCustomizeSeenAt` | Catalog intro (was Customize) |
 | `introFreeweightsSeenAt` | Freeweights (models) mode intro |
+| `introBrowserSeenAt` | ACI Browser view intro |
+| `introComputersSeenAt` | ACI Computers view intro |
+| `introFilesSeenAt` | ACI Files view intro |
+| `introExtensionsSeenAt` | ACI Extensions view intro |
+| `introTeachSeenAt` | ACI Teach view intro |
+| `introMeetingsSeenAt` | ACI Meetings view intro |
+| `introPhonesSeenAt` | ACI Phones view intro |
 | `mainBotSetupSeenAt` | "Set up your main bot" closed without picking; Bot Mode stops opening it by itself |
 
 `PUT` takes a non-empty JSON object of those keys and returns the same shape
