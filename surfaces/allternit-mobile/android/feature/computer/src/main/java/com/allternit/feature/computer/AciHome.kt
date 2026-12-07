@@ -7,52 +7,42 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -64,12 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
-import com.allternit.core.design.OverviewCardSizes
 import com.allternit.core.design.PixelWordmark
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.str
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
@@ -99,7 +87,11 @@ class AciHomeHost(
     /** The soonest scheduled runs (automation routines). */
     val nextTask: suspend () -> AciNextTask,
     /** The shell's mode orb (tap: Home · Code · ACI, hold: the hub). */
-    val modeOrb: @Composable () -> Unit,
+    val modeOrb: @Composable (onMenuOpenChange: (Boolean) -> Unit) -> Unit,
+    /** Last 7 UTC days of usage for the Usage widget (settings' fetchUsageWeek); null = not wired, the tile says unavailable. */
+    val usageWeek: (suspend () -> AciUsage)? = null,
+    /** The Usage screen as a sheet (settings' UsageHybridSheet); a tap on the Usage tile opens it. */
+    val usageSheet: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
     /**
      * The live key line of a view whose data lives outside feature:computer ([AciKeyLines.SHELL_VIEWS]: "15 projects",
      * "Nothing installed yet"), read from the same client its screen uses; null when the shell has none for [viewId].
@@ -125,6 +117,14 @@ object AciKeyLines {
             is AciApi.Result.Failed -> "Couldn’t load phones"
         }
     }
+}
+
+/** The Usage widget's data: [requests] = the last 7 UTC days oldest first (missing days 0), [costUsd] = week cost. */
+sealed interface AciUsage {
+    data object Loading : AciUsage
+    data class Ready(val requests: List<Long>, val costUsd: Double) : AciUsage
+    data object SignedOut : AciUsage
+    data class Unavailable(val message: String) : AciUsage
 }
 
 data class AciNeedsYou(val loaded: Boolean, val available: Boolean, val count: Int, val top: String?)
@@ -253,6 +253,21 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
     val computers = AciComputersStore.state
     val needsYou = home?.needsYou?.invoke()
     var nextTask by remember { mutableStateOf<AciNextTask>(AciNextTask.Loading) }
+    var usage by remember { mutableStateOf<AciUsage>(AciUsage.Loading) }
+    var usageOpen by remember { mutableStateOf(false) }
+    var orbMenuOpen by remember { mutableStateOf(false) }
+    val usageOn = AciViews.WIDGET_USAGE in views.homeWidgets
+    val loadUsage by androidx.compose.runtime.rememberUpdatedState(home?.usageWeek)
+    // Only while the widget is on (off by default): no report call otherwise.
+    LaunchedEffect(host.signedIn, usageOn) {
+        if (!usageOn) return@LaunchedEffect
+        val load = loadUsage
+        usage = when {
+            !host.signedIn -> AciUsage.SignedOut
+            load == null -> AciUsage.Unavailable("Usage isn’t available right now.")
+            else -> runCatching { load() }.getOrElse { AciUsage.Unavailable("Usage isn’t available right now.") }
+        }
+    }
     LaunchedEffect(host.signedIn) { AciComputersStore.refresh(host.signedIn) }
     // The shell makes a new host on each of its recompositions: read the latest, load once per sign-in change.
     val loadNext by androidx.compose.runtime.rememberUpdatedState(home?.nextTask)
@@ -322,8 +337,8 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
                 }
                 if (views.homeWidgets.isNotEmpty()) item(key = "widgets", span = { GridItemSpan(maxLineSpan) }) {
                     AciHomeWidgets(
-                        ids = views.homeWidgets, computers = computers, needsYou = needsYou, nextTask = nextTask,
-                        onComputers = { open("computers") }, onInbox = { home?.openInbox?.invoke() }, onAutomation = { open("automation") },
+                        ids = views.homeWidgets, computers = computers, needsYou = needsYou, nextTask = nextTask, usage = usage,
+                        onComputers = { open("computers") }, onInbox = { home?.openInbox?.invoke() }, onAutomation = { open("automation") }, onUsage = { usageOpen = true },
                     )
                 }
                 if (shown.isEmpty()) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -341,11 +356,13 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (home != null) home.modeOrb() else host.composerControls(false) {}
-            AciHomeDock(views.dockPins, onOpen = ::open, modifier = Modifier.weight(1f))
+            if (home != null) home.modeOrb { orbMenuOpen = it } else host.composerControls(false) {}
+            // The orb's mode menu grows up from the orb over the dock: hide the dock while it is open (iOS does the same).
+            if (!orbMenuOpen) AciHomeDock(views.dockPins, onOpen = ::open, modifier = Modifier.weight(1f))
         }
     }
     if (editing) AciHomeEditSheet(onDismiss = { editing = false })
+    if (usageOpen) home?.usageSheet?.invoke { usageOpen = false }
 }
 
 private const val VIEW_KEY = "view:"
@@ -393,7 +410,7 @@ internal fun AciDotGrid(modifier: Modifier = Modifier) {
 
 /**
  * The two 2x2 glass widgets above the icon grid (iOS ACIHomeWidgets): Computers x/y online and Needs you by default;
- * the first two the user keeps on, in console order (Edit sheet). Each is a square, so one widget stays a square.
+ * the first two the user keeps on, in console order (Edit sheet; Usage and Next task are off by default). Each is a square, so one widget stays a square.
  */
 @Composable
 private fun AciHomeWidgets(
@@ -401,9 +418,11 @@ private fun AciHomeWidgets(
     computers: AciComputers,
     needsYou: AciNeedsYou?,
     nextTask: AciNextTask,
+    usage: AciUsage,
     onComputers: () -> Unit,
     onInbox: () -> Unit,
     onAutomation: () -> Unit,
+    onUsage: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ids.forEach { id ->
@@ -411,6 +430,7 @@ private fun AciHomeWidgets(
             when (id) {
                 AciViews.WIDGET_COMPUTERS -> ComputersTile(computers, onComputers, m)
                 AciViews.WIDGET_NEEDS_YOU -> NeedsYouTile(needsYou, onInbox, m)
+                AciViews.WIDGET_USAGE -> UsageTile(usage, onUsage, m)
                 else -> NextTaskTile(nextTask, onAutomation, m)
             }
         }
@@ -484,6 +504,43 @@ private fun NeedsYouTile(n: AciNeedsYou?, onClick: () -> Unit, modifier: Modifie
             else -> {
                 Text("${n.count}", color = c.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.Medium)
                 Sub(n.top ?: "Nothing needs you", 1)
+            }
+        }
+    }
+}
+
+/** Usage: 7 bars = requests per day; headline = week cost, or the request count when the week cost is 0 (iOS usageTile). */
+@Composable
+private fun UsageTile(u: AciUsage, onClick: () -> Unit, modifier: Modifier) {
+    val c = AllternitTheme.colors
+    GlassTile("Usage", onClick, "aciWidgetUsage", modifier) {
+        when (u) {
+            AciUsage.Loading -> { Pulse(70.dp, 26.dp); Pulse(110.dp, 24.dp) }
+            AciUsage.SignedOut -> Sub("Sign in to see your usage.", 3)
+            is AciUsage.Unavailable -> Sub(u.message, 3)
+            is AciUsage.Ready -> {
+                val total = u.requests.sum()
+                val showCost = u.costUsd > 0
+                Text(
+                    if (showCost) String.format(java.util.Locale.US, "$%.2f", u.costUsd) else "$total",
+                    color = c.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                )
+                if (total == 0L) Sub("No requests in the last 7 days.", 2) else {
+                    Sub(if (showCost) "Last 7 days" else "request${if (total == 1L) "" else "s"} in 7 days", 1)
+                    val peak = maxOf(u.requests.max(), 1L)
+                    Row(
+                        Modifier.fillMaxWidth().height(34.dp).padding(top = 4.dp).clearAndSetSemantics {},
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        u.requests.forEach { n ->
+                            Box(
+                                Modifier.weight(1f).height(maxOf(3f, 30f * n / peak).dp).clip(RoundedCornerShape(2.dp))
+                                    .background(if (n > 0) c.textSecondary else c.fillNeutral),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

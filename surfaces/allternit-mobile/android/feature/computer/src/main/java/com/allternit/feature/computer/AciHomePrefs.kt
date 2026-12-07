@@ -37,10 +37,10 @@ object AciViews {
     )
     val defaultBig: List<String> = listOf("browser", "computers")
     val defaultWidgets: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_NEXT_TASK)
-    /** Every widget id the shared key may hold, in console order (iOS ACIHomeStore.widgetIds). Usage is drawn by D2-10b. */
+    /** Every widget id the shared key may hold, in console order (iOS ACIHomeStore.widgetIds). */
     val widgetIds: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_USAGE, WIDGET_NEXT_TASK)
     /** The widgets this build draws on the home. */
-    val drawnWidgetIds: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_NEXT_TASK)
+    val drawnWidgetIds: List<String> = widgetIds
     /** Default dock pins, in dock order (ModeHubSpec ShellIA.aciDockDefaultPins; web ACI_DOCK_DEFAULT_PINS). */
     val dockDefaultPins: List<String> = listOf("browser", "computers", "projects", "automation", "artifacts", "files", "catalog")
 
@@ -49,7 +49,7 @@ object AciViews {
     const val WIDGET_NEXT_TASK = "next-task"
     const val WIDGET_USAGE = "usage"
     val widgetLabels: List<Pair<String, String>> = listOf(
-        WIDGET_COMPUTERS to "Computers", WIDGET_NEEDS_YOU to "Needs you", WIDGET_NEXT_TASK to "Next task",
+        WIDGET_COMPUTERS to "Computers", WIDGET_NEEDS_YOU to "Needs you", WIDGET_USAGE to "Usage", WIDGET_NEXT_TASK to "Next task",
     )
 
     // Icons: the nearest Phosphor drawables core/design has (no Shapes, Timer, Barbell or Files yet; ModeHubSpec notes the gap).
