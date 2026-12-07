@@ -5,8 +5,9 @@
  *
  * `gizzi kernel autonomy show|set <level>` (D2-16h) — the stored kernel autonomy
  * levels (`GET`/`PUT /api/v1/kernel/autonomy`). There are two: Allternit Cloud's
- * (cloud-api) and this computer's (allternit-api). Like Control Center and the
- * phones, `show` reads both and `set` writes Cloud first, then this computer. Setting it is a person's decision:
+ * (cloud-api) and this computer's (allternit-api). `show` reads both. `set`
+ * writes this computer only: Cloud's PUT takes a person's Clerk session, which the terminal's device
+ * token is not (403 person_required), so Cloud's level changes in Control Center or the phone app. Setting it is a person's decision:
  * the runtime answers 403 `person_required` to a run token, an agent or the model
  * shell, and the catastrophic floor (tools/guard/permission/catastrophic.ts)
  * refuses `gizzi kernel autonomy set` from the model's shell before it runs, the
@@ -130,12 +131,12 @@ export function parseAutonomyLevel(input: string): AutonomyLevel | undefined {
   return undefined
 }
 
-/** Where a level is stored. Control Center, the iPhone and Android show one level and write both. */
+/** Where a level is stored. Control Center and the phones write both; the terminal can only write this computer. */
 export type AutonomyStore = "cloud" | "computer"
 export const STORE_LABELS: Record<AutonomyStore, string> = { cloud: "Cloud", computer: "This computer" }
 
-type StoreResult = { ok: true; state: AutonomyState; writeError?: string } | { ok: false; error: string; writeError?: string }
-export type AutonomyReport = Record<AutonomyStore, StoreResult>
+/** The computer's level is always known (a failure throws). The cloud's is `undefined` when the terminal cannot read it. */
+export type AutonomyReport = { computer: AutonomyState; cloud?: AutonomyState }
 
 async function computerAutonomy(level?: AutonomyLevel): Promise<AutonomyState> {
   const res = await gateway<AutonomyState & { error?: string }>(
@@ -148,141 +149,100 @@ async function computerAutonomy(level?: AutonomyLevel): Promise<AutonomyState> {
   return res
 }
 
-/** Allternit Cloud's own stored level (cloud-api `/api/v1/kernel/autonomy`, D2-15d-cloud), with this machine's sign-in. */
-async function cloudAutonomy(level?: AutonomyLevel): Promise<AutonomyState> {
-  const cfg = await config()
-  const res = await fetch(`${cloudBase()}/api/v1/kernel/autonomy`, {
-    method: level ? "PUT" : "GET",
-    headers: {
-      "X-Allternit-Route": "cloud",
-      ...(level ? { "content-type": "application/json" } : {}),
-      ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}),
-    },
-    body: level ? JSON.stringify({ level }) : undefined,
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => {
-    throw new Error(`Allternit Cloud at ${cloudBase()} is not reachable.`)
-  })
-  const text = await res.text()
-  let body: (AutonomyState & { error?: string | { code?: string; message?: string } }) | undefined
-  try {
-    body = JSON.parse(text)
-  } catch {}
-  if (!res.ok || !body?.level) {
-    const err = typeof body?.error === "string" ? body.error : (body?.error?.code ?? "")
-    throw new Error(`autonomy failed: ${res.status} ${err}`.trim())
-  }
-  return body
-}
-
-const settle = async (p: Promise<AutonomyState>): Promise<StoreResult> =>
-  p.then(
-    (state): StoreResult => ({ ok: true, state }),
-    (e): StoreResult => ({ ok: false, error: (e as Error).message }),
-  )
-
-/** After a failed write: the store's current value, tagged with why the write failed. */
-async function reread(failed: StoreResult, read: Promise<AutonomyState>): Promise<StoreResult> {
-  const writeError = "error" in failed ? failed.error : "write failed"
-  const r = await settle(read)
-  return r.ok ? { ...r, writeError } : { ...r, writeError }
-}
-
-/** Read both stores. */
-export async function getAutonomy(): Promise<AutonomyReport> {
-  const [cloud, computer] = await Promise.all([settle(cloudAutonomy()), settle(computerAutonomy())])
-  return { cloud, computer }
-}
-
-/** Write the cloud first, then this computer. Each write is tried even if the other failed; a failed store is re-read so both values can be shown. */
-export async function setAutonomy(level: AutonomyLevel): Promise<AutonomyReport> {
-  const cloud = await settle(cloudAutonomy(level))
-  const computer = await settle(computerAutonomy(level))
-  return {
-    cloud: cloud.ok ? cloud : await reread(cloud, cloudAutonomy()),
-    computer: computer.ok ? computer : await reread(computer, computerAutonomy()),
-  }
-}
-
-const stores: AutonomyStore[] = ["cloud", "computer"]
-
-/** Plain wording for one store's failure. */
-function storeProblem(r: StoreResult, store: AutonomyStore): string {
-  return kernelProblem("error" in r ? r.error : "", `the ${STORE_LABELS[store]} autonomy level`)
-}
-
 /**
- * One level when both stores agree; both, labelled, when they differ or one could not be read.
- * `wrote` lists stores a set just wrote; a store that failed its write is named.
+ * Allternit Cloud's stored level (cloud-api `GET /api/v1/kernel/autonomy`, D2-15d-cloud), read with this
+ * machine's device token. Cloud accepts a Clerk session or an `allternit_*` API key for the read, and
+ * only a person's Clerk session for a change, so the terminal never writes it (PUT answers 403
+ * `person_required`). Any failure here is "can't be read from the terminal", never an error exit.
  */
-export function formatAutonomy(rep: AutonomyReport, changed = false, requested?: AutonomyLevel): string {
-  const label = (l: AutonomyLevel) => `${l} (${AUTONOMY_LABELS[l] ?? l})`
-  const ok = stores.filter((s) => rep[s].ok)
+async function cloudAutonomy(): Promise<AutonomyState | undefined> {
+  try {
+    const cfg = await config()
+    const res = await fetch(`${cloudBase()}/api/v1/kernel/autonomy`, {
+      headers: {
+        "X-Allternit-Route": "cloud",
+        ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}),
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) return undefined
+    const body = (await res.json()) as AutonomyState
+    return body?.level ? body : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Read this computer's level and, if the terminal can, Cloud's. Throws when this computer's cannot be read. */
+export async function getAutonomy(): Promise<AutonomyReport> {
+  const [computer, cloud] = await Promise.all([computerAutonomy(), cloudAutonomy()])
+  return { computer, cloud }
+}
+
+/** Write this computer's level only, then read Cloud's for the comparison. Throws when the write fails. */
+export async function setAutonomy(level: AutonomyLevel): Promise<AutonomyReport> {
+  const computer = await computerAutonomy(level)
+  return { computer, cloud: await cloudAutonomy() }
+}
+
+const label = (l: AutonomyLevel) => `${l} (${AUTONOMY_LABELS[l] ?? l})`
+
+/** One level when Cloud agrees; both, labelled, when they differ; this computer plus a note when Cloud cannot be read. */
+export function formatAutonomy(rep: AutonomyReport, changed = false): string {
+  const c = rep.computer
+  const since = c.set_at ? `Set ${c.set_at}, consent receipt ${c.consent_receipt_id}.` : "Never changed: the default is ask_first."
   const lines: string[] = []
-  const levels = new Set(ok.map((s) => (rep[s] as { ok: true; state: AutonomyState }).state.level))
-  const failed = stores.filter((s) => !rep[s].ok)
-  if (ok.length === 2 && levels.size === 1 && !stores.some((s) => rep[s].writeError)) {
-    const l = [...levels][0]
-    lines.push(`${changed ? "Autonomy level set to" : "Autonomy level:"} ${label(l)}`)
-    const st = (rep.computer as { ok: true; state: AutonomyState }).state
-    lines.push(st.set_at ? `Set ${st.set_at}, consent receipt ${st.consent_receipt_id}.` : "Never changed: the default is ask_first.")
+  if (!rep.cloud) {
+    lines.push(`${changed ? "Autonomy level set to" : "Autonomy level:"} ${label(c.level)}`, since, "Cloud level: can't be read from the terminal.")
+  } else if (rep.cloud.level === c.level) {
+    lines.push(`${changed ? "Autonomy level set to" : "Autonomy level:"} ${label(c.level)}`, since)
   } else {
-    if (changed && requested) lines.push(`Could not set ${label(requested)} everywhere.`)
-    else lines.push("The two stored levels differ.")
-    for (const s of stores) {
-      const r = rep[s]
-      lines.push(`  ${pad(STORE_LABELS[s] + ":", 15)}${r.ok ? label(r.state.level) : `unknown (${storeProblem(r, s)})`}`)
-    }
-    const wf = stores.filter((s) => rep[s].writeError)
-    if (changed && wf.length) lines.push(...wf.map((s) => `The write to ${STORE_LABELS[s]} failed: ${storeProblem({ ok: false, error: rep[s].writeError! }, s)}`))
-    if (!changed && failed.length === 0) lines.push("Run `gizzi kernel autonomy set <level>` to write one level to both.")
+    lines.push(
+      changed ? `Autonomy level on this computer set to ${label(c.level)}` : "The two stored levels differ.",
+      `  ${pad("Cloud:", 15)}${label(rep.cloud.level)}`,
+      `  ${pad("This computer:", 15)}${label(c.level)}`,
+      since,
+      `Allternit Cloud is still ${rep.cloud.level}. Change it in Control Center or the phone app.`,
+    )
   }
   lines.push(ALWAYS_ASK_LINE)
   return lines.join("\n")
 }
 
-/** JSON for --json: both stores, plus `level` when they agree. */
+/** JSON for --json: this computer, Cloud (or `null` when the terminal cannot read it), `agree`, and `level` when they agree. */
 export function autonomyJson(rep: AutonomyReport) {
-  const out: Record<string, unknown> = { always_ask: ALWAYS_ASK_LINE }
-  for (const s of stores) {
-    const r = rep[s]
-    out[s] = {
-      ...(r.ok ? { level: r.state.level, set_at: r.state.set_at, consent_receipt_id: r.state.consent_receipt_id } : { error: storeProblem(r, s) }),
-      ...(r.writeError ? { write_error: storeProblem({ ok: false, error: r.writeError }, s) } : {}),
-    }
+  const pick = (s?: AutonomyState) => (s ? { level: s.level, set_at: s.set_at, consent_receipt_id: s.consent_receipt_id } : null)
+  const agree = !!rep.cloud && rep.cloud.level === rep.computer.level
+  return {
+    computer: pick(rep.computer),
+    cloud: pick(rep.cloud),
+    cloud_readable: !!rep.cloud,
+    agree,
+    ...(agree ? { level: rep.computer.level } : {}),
+    ...(!rep.cloud ? { cloud_note: "Cloud level can't be read from the terminal." } : {}),
+    ...(rep.cloud && !agree ? { cloud_note: `Allternit Cloud is still ${rep.cloud.level}. Change it in Control Center or the phone app.` } : {}),
+    always_ask: ALWAYS_ASK_LINE,
   }
-  const ls = stores.map((s) => (rep[s].ok ? (rep[s] as { ok: true; state: AutonomyState }).state.level : undefined))
-  out.agree = ls[0] !== undefined && ls[0] === ls[1] && !stores.some((s) => rep[s].writeError)
-  if (out.agree) out.level = ls[0]
-  return out
-}
-
-/** Both stores unreadable for the same reason (signed out): one line, like before. */
-function allFailed(rep: AutonomyReport): string | undefined {
-  if (rep.cloud.ok || rep.computer.ok) return undefined
-  return storeProblem(rep.computer, "computer")
 }
 
 const AutonomyShowCommand = cmd({
   command: "show",
-  describe: "show the kernel autonomy level (Cloud and this computer)",
+  describe: "show the kernel autonomy level (this computer, and Cloud when the terminal can read it)",
   builder: (y: Argv) => y.option("json", { type: "boolean", describe: "print JSON with both levels" }),
   handler: async (args) => {
-    const rep = await getAutonomy()
-    const dead = allFailed(rep)
-    if (dead) {
-      UI.error(dead)
+    try {
+      const rep = await getAutonomy()
+      process.stdout.write((args.json ? JSON.stringify(autonomyJson(rep), null, 2) : formatAutonomy(rep)) + "\n")
+    } catch (e) {
+      UI.error(kernelProblem((e as Error).message, "the kernel autonomy level"))
       process.exitCode = 1
-      return
     }
-    process.stdout.write((args.json ? JSON.stringify(autonomyJson(rep), null, 2) : formatAutonomy(rep)) + "\n")
-    if (!rep.cloud.ok || !rep.computer.ok) process.exitCode = 1
   },
 })
 
 const AutonomySetCommand = cmd({
   command: "set <level>",
-  describe: "set the kernel autonomy level in Cloud, then on this computer (a person's decision; the model cannot)",
+  describe: "set this computer's kernel autonomy level (a person's decision; the model cannot). Cloud's is changed in Control Center or the phone app",
   builder: (y: Argv) =>
     y
       .positional("level", { type: "string", describe: "ask_first | ask_risky | full (or ask-first | balanced | hands-off)" })
@@ -294,16 +254,13 @@ const AutonomySetCommand = cmd({
       process.exitCode = 1
       return
     }
-    const rep = await setAutonomy(level)
-    const dead = allFailed(rep)
-    if (dead) {
-      UI.error(dead)
+    try {
+      const rep = await setAutonomy(level)
+      process.stdout.write((args.json ? JSON.stringify(autonomyJson(rep), null, 2) : formatAutonomy(rep, true)) + "\n")
+    } catch (e) {
+      UI.error(kernelProblem((e as Error).message, "the kernel autonomy level"))
       process.exitCode = 1
-      return
     }
-    process.stdout.write((args.json ? JSON.stringify(autonomyJson(rep), null, 2) : formatAutonomy(rep, true, level)) + "\n")
-    const wrote = stores.every((s) => rep[s].ok && (rep[s] as { ok: true; state: AutonomyState }).state.level === level)
-    if (!wrote) process.exitCode = 1
   },
 })
 
