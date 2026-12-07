@@ -94,6 +94,12 @@ Every chat's composer shows two chips where the model pill was: **Runtime** (how
 
 For developers: the chip and pages live in `feature/bots/.../runtimes/` (`ChatRuntime.kt`, `RuntimeDetail.kt`). A chat started on another runtime sends `metadata.runtime` and `metadata.botBrain` (the normalized bot-record shape from the Harness & Bots 2.0 contract) on `POST agent-sessions`. The runtime check uses the chat relay, then `GET /api/v1/native-sessions/harnesses` on the computer.
 
+## App lock
+
+The app locks when you open it, and again when you come back after more than 30 seconds away. The lock is on by default. You unlock with your fingerprint, face or the phone's screen lock. Allternit keeps no passcode of its own. Open sheets are covered too, and the recent-apps preview is hidden while the lock is on.
+
+Turn the lock on or off in Settings under **Lock Allternit**. Either change asks for your fingerprint, face or screen lock. A phone with no screen lock can't use it. The switch stays off and Settings says to set a PIN, pattern or password first, with a link to the phone's settings. Coming with the next release. See also [The ACI desktop](/guides/aci-desktop#phone-app-lock).
+
 ## Rating the app
 
 If you installed Allternit from Google Play, the app may show Google Play's in-app review card when you open it, after you have used it several times over a few days. The app opens right after, whether or not you rate. Google Play decides whether the card shows. The app installed from allternit.com/android has no rating prompt.
