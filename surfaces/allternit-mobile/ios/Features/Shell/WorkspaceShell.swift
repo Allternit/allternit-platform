@@ -515,7 +515,7 @@ struct MainWorkspaceView: View {
         case .automation:
             AutomationTasksPhoneView(isSidebarOpen: $isSidebarOpen)
         case .customize:
-            CustomizeScreen(isSidebarOpen: $isSidebarOpen)
+            CustomizeSheet(isSidebarOpen: $isSidebarOpen)
         case .tasks:
             TasksBoardScreen(isSidebarOpen: $isSidebarOpen)
         case .models:
