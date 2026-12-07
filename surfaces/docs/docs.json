@@ -562,6 +562,7 @@
           {
             "group": "Tools & ACI",
             "pages": [
+              "guides/aci-home",
               "tools/overview",
               "tools/tool-belt",
               "tools/artifact-tools",

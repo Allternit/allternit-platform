@@ -1,6 +1,6 @@
 ---
 title: 'Memory page'
-description: 'Settings, Memory: what Allternit knows about you, one searchable list of memories you can edit or delete, and your Memory Drive.'
+description: 'Settings, Memory: status lines, a Summary you can ask to change, one searchable Saved list, Behavior, Reflect, and your Memory Drive.'
 ---
 
 Open **Settings, Memory** on Desktop, ai.allternit.com (including the phone layout) and the m.allternit.com app. On iPhone it is **Settings, Memory**. **Customize, Skills** also has a **Memory** card that opens it.
@@ -9,14 +9,50 @@ Open **Settings, Memory** on Desktop, ai.allternit.com (including the phone layo
 
 Your twin profile, plus **What Allternit knows about you**: a short summary built from your twin context. See [Your twin](/guides/your-twin).
 
-## Memories
+## The top of the page
 
-One list holds everything remembered about you:
+Under the title, a strip of short lines shows what is going on, and each line opens its own card:
 
-- Items from your twin, marked **Twin**.
-- Facts learned from your chats, marked **Learned**.
+- **Sleep**: the nightly tidy-up. Opens the Sleep card. See [Sleep](/guides/sleep).
+- **Memory Drive**: the notes Allternit keeps for you. Opens the Drive card. See [Memory Drive](/guides/memory-drive).
+- **Behavior**: how Gizzi talks to you, for example "Warmer, No emoji", or "Default".
+- **Reflect**: a short story of the themes in your recent chats.
 
-You can search the list, edit an item and delete it. Editing a learned fact replaces it with a new one, so its id changes.
+On Desktop and ai.allternit.com a card opens in a dialog in the middle of the page. On a phone, and in the m.allternit.com app, it opens as a sheet from the bottom.
+
+At the top right of the page is one small bar with **Search**, a switch between **Summary** and **Saved**, **Regenerate**, and **Ask** (on Saved it becomes **Add**). On a phone the Ask and Add button shows only its icon.
+
+## Summary
+
+**Summary** shows what Allternit has written about you. **Regenerate** rebuilds it.
+
+To change it, tap **Ask** and type what you want, for example a correction or something to remember. Allternit updates your memory and shows **Changed N** with an **Undo** link. Undo puts back what that request changed.
+
+If your Allternit runtime is too old for summaries, the page says so instead of showing an empty summary.
+
+## Saved
+
+**Saved** is one list of everything remembered about you: notes from your Memory Drive, facts learned from your chats, and notes your bots keep. **Search** in the top bar filters it.
+
+- **Edit** changes an entry in place.
+- **Forget** removes it. The row asks you to confirm first. There is no button that wipes a whole topic.
+- **Add** saves a new note.
+
+Below the list, **Learned from your chats** shows the people and projects Allternit has picked up. You can read it, not edit it. Twin memories and items a bot proposes stay in [Your twin](/guides/your-twin); a **Review** line links there.
+
+## Behavior
+
+**Behavior** opens a card with an instructions box and four controls with three stops each: **Warmth**, **Enthusiasm**, **Headers and lists**, and **Emoji**. Your choices are saved as you set them. If a save fails, the control goes back and the card says so. Each bot can have its own Behavior; a bot with none inherits Gizzi's. See [Bot settings](/guides/bot-page).
+
+## Reflect
+
+**Reflect** opens in place, with a back arrow. The bar becomes a period chip (**Past month**, **3 months**, **Past year**) and a refresh button.
+
+- Opening Reflect, or changing the period, only reads what was stored. Allternit writes a new reflection only when you tap refresh or **Write reflection**, because writing uses your model tokens.
+- While it writes, the page shows a drawing and "Surfacing themes and patterns...". When you refresh, the old story stays until the new one is ready.
+- **Delete stored reflections** asks first, in place, then removes every stored reflection.
+- With no computer to run it on, Reflect says so and offers **Add a computer**.
+- On an older runtime it says "Reflect needs a newer Allternit".
 
 ## Search and reference chats
 
