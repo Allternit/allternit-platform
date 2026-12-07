@@ -95,7 +95,7 @@ struct ComputerScreenTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .onAppear { visible = true }
-        .onDisappear { visible = false; bootTask?.cancel(); bootTask = nil; if starting { starting = false } }
+        .onDisappear { visible = false }
         .task(id: watching) { await refreshLoop() }
         .onChange(of: eligible) { _, now in
             if !now { image = nil; still = .idle }
