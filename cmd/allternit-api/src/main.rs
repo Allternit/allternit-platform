@@ -1181,6 +1181,7 @@ async fn main() {
         .merge(allternit_api::tag_routes::tag_router())
         .merge(inference_router_router())
         .merge(bot_event_router())
+        .merge(allternit_api::bot_triggers_routes::bot_triggers_router())
         .merge(allternit_api::floor_routes::floor_router())
         .merge(allternit_api::thread_routes::thread_router())
         .merge(allternit_api::bot_routing::bot_routing_router())

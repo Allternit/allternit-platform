@@ -75,6 +75,7 @@ pub mod bot_desktop_snapshots;
 pub mod bot_desktop_admin;
 pub mod bot_desktop_stream;
 pub mod bot_event_routes;
+pub mod bot_triggers_routes;
 pub mod pr_ledger;
 pub mod events_feed;
 pub mod ledger_signal;

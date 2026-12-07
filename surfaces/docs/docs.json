@@ -968,6 +968,7 @@
                   "api/openship-integration",
                   "api/connector-events",
                   "api/webhook-triggers",
+                  "api/bot-triggers",
                   "api/design-connector",
                   "api/automation",
                   "api/library",
