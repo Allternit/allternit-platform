@@ -140,6 +140,7 @@ struct SettingsView: View {
             .onChange(of: plan.planName) { _, _ in rememberActivePlan() }
             .onAppear {
                 #if DEBUG
+                if launchArgumentEnabled("open-settings-privacy") { path.append(SettingsPageID.privacy) }
                 if launchArgumentEnabled("open-settings-memory") { path.append(SettingsPageID.memory) }
                 if launchArgumentEnabled("open-settings-connections") { path.append(SettingsPageID.subscriptions) }
                 if launchArgumentEnabled("open-settings-platform") { isPlatformPresented = true }

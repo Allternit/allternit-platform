@@ -17,6 +17,7 @@ final class ModelStore: ObservableObject {
     @Published var selectedModelId: String? {
         didSet {
             defaults.set(selectedModelId, forKey: Keys.selectedModelId)
+            if let id = selectedModelId, id != oldValue { ProductActivity.track("model.switched", ["model_id": id]) }
             if Self.cloudAlias(selectedModelId) != nil { lastCloudModelId = selectedModelId }
         }
     }

@@ -820,6 +820,7 @@ struct MeetingPasteLinkSheet: View {
             defer { busy = nil }
             do {
                 let (meeting, session) = try await store.addLink(link, joinNow: joinNow)
+                if joinNow { ProductActivity.track("meeting.joined") }
                 dismiss()
                 onDone(meeting, session)
             } catch {

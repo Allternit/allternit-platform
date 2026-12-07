@@ -120,8 +120,10 @@ struct AllternitApp: App {
                     Task { await VoiceKeySync.shared.sync() }
                     // Pending asks (incl. async ones that arrived while closed).
                     Task { await AgentAskStore.shared.refreshAll() }
+                    ProductActivity.track("app.opened")
                 } else if newPhase == .background {
                     BackgroundRefreshManager.scheduleNextRefresh()
+                    ProductActivity.flush()
                 }
             }
             .onOpenURL { url in
@@ -256,6 +258,7 @@ struct AllternitApp: App {
         launchArgumentEnabled("autosend")
             || launchArgumentEnabled("open-settings")
             || launchArgumentEnabled("open-settings-memory")
+            || launchArgumentEnabled("open-settings-privacy")
             || launchArgumentEnabled("open-settings-connections")
             || launchArgumentEnabled("open-settings-platform")
             || launchArgumentEnabled("open-settings-data")

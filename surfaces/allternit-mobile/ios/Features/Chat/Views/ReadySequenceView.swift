@@ -81,6 +81,7 @@ final class ReadySequenceModel: ObservableObject {
         },
         resolve: @escaping (String, Bool) async throws -> Void = { id, approve in
             try await InboxClient.shared.resolveKernelRequest(id, approve: approve)
+            ProductActivity.track("approval.answered", ["decision": approve ? "approve" : "deny"])
         },
         confirmApprove: @escaping (String) async -> KernelApproveAuth.Result = { reason in
             await KernelApproveAuth.confirm(reason: reason)
