@@ -1,11 +1,11 @@
 ---
 title: gizzi kernel
-description: "List the signed receipts the Allternit kernel wrote for your account, and check the chain"
+description: "List the signed receipts the Allternit kernel wrote for your account, check the chain, and show or set the kernel autonomy level"
 ---
 
 ## Overview
 
-`gizzi kernel` is the command group for the Allternit kernel. Today it has one command, `receipts`.
+`gizzi kernel` is the command group for the Allternit kernel. It has two commands: `receipts` and `autonomy`.
 
 `gizzi kernel receipts` lists your own kernel receipts, newest first, from the runtime's `GET /api/v1/kernel/receipts`. Each row is one decision the kernel recorded (what it allowed or refused), with its hash and signature.
 
@@ -15,7 +15,7 @@ gizzi kernel receipts --verify
 gizzi kernel receipts --json
 ```
 
-## Flags
+## Receipts flags
 
 | Flag | What it does |
 | --- | --- |
@@ -25,7 +25,44 @@ gizzi kernel receipts --json
 
 The chain check covers the whole chain, not only the rows listed. If it fails, the failing row is marked `BAD` with the reason, the rows after it are `unchecked`, and the command exits with code 2.
 
+## Autonomy
+
+The autonomy level says how much the kernel lets agents do without asking you first. It is the same setting as the shield in Control Center.
+
+```bash
+gizzi kernel autonomy show
+gizzi kernel autonomy set balanced
+gizzi kernel autonomy set ask_first --json
+```
+
+| Level | Control Center name | What it means |
+| --- | --- | --- |
+| `ask_first` | ask-first | Every file write and network call asks first. This is the default when you have never changed it. |
+| `ask_risky` | balanced | File writes inside the profile's scope and network calls to hosts you already trust run without asking. Other writes and calls still ask. |
+| `full` | hands-off | Today the same rules as `balanced`. |
+
+Reading files, arranging the screen and controlling runs never ask, at any level. Installing an app asks at every level for now.
+
+`set` takes either the level or its Control Center name: `ask_first`, `ask_risky` or `full`, or `ask-first`, `balanced` or `hands-off`.
+
+Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level. No level turns that off. Both commands print this line.
+
+`show` reads `GET /api/v1/kernel/autonomy`. `set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }`. Before the level changes, the kernel writes a signed consent receipt. `show` prints when the level was set and which receipt records it, and `gizzi kernel receipts` lists that receipt.
+
+With `--json`, both commands print the route's answer, `{ "ok", "level", "set_at", "consent_receipt_id" }`, plus `"always_ask"` (the line above). `set_at` and `consent_receipt_id` are `null` until someone sets a level.
+
+### Only a person can set it
+
+Changing the level is your decision, made at your own terminal or in Control Center. Agents cannot change it:
+
+- Gizzi's guard refuses `gizzi kernel autonomy set` from an agent's own shell before it runs, and refuses a curl, wget or httpie write to `/api/v1/kernel/autonomy`. No permission mode or setting turns that off. It works the same way as the block on `gizzi inbox approve`.
+- The runtime answers `403 {"ok": false, "error": "person_required"}` to a run token, an agent or the model shell. The command then says only a person's own session can change the level.
+
+Anyone signed in to the account can read the level with `show`. A run can read the level it runs under.
+
 ## Errors
 
-- Signed out, or called with a machine credential: the command says to run `gizzi login`. Only a person's session can read the receipt log.
+- Signed out, or called with a machine credential: the command says to run `gizzi login`. Only a person's session can read the receipt log or change the autonomy level.
+- The runtime is too old to have the route (404): the command says to update Allternit Desktop.
+- An unknown level: `set` lists the levels it takes and exits with code 1.
 - Runtime not reachable: the command tells you to open Allternit Desktop or set `ALLTERNIT_API_URL`.
