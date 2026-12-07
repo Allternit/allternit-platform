@@ -29,6 +29,19 @@ class AciHomePrefsTest {
         assertEquals(s, AciHomePrefs.parse(AciHomePrefs.encodeViews(s), s.layout.raw, AciHomePrefs.encodeWidgets(s)))
     }
 
+    /** D2-10a: the dock key and the four widget ids are the shared contract (web #1683, iOS #3774). */
+    @Test fun dockAndWidgetIdsMatchTheSharedContract() {
+        assertEquals("allternit:aci:dock", AciHomePrefs.KEY_DOCK)
+        assertEquals(listOf("browser", "computers", "projects", "automation", "artifacts", "files", "catalog"), AciViewsState().dock)
+        val s = AciHomePrefs.parse(null, null, """["usage","next-task","bogus"]""", """["files","nope","files","browser"]""")
+        assertEquals(listOf("usage", "next-task"), s.widgets)
+        assertEquals(listOf("files", "browser"), s.dock)
+        // Usage is not drawn yet: the home shows the first two drawn widgets that are on.
+        assertEquals(listOf("next-task"), s.homeWidgets)
+        assertEquals(listOf("computers", "needs-you"), AciViewsState().homeWidgets)
+        assertEquals(listOf("browser"), s.copy(hidden = listOf("files")).dockPins)
+    }
+
     /** A5 gap b: samples from several computers average per time bucket, oldest first; old and empty buckets drop out. */
     @Test fun cpuBucketsAverageAcrossComputersAndSkipEmptyBuckets() {
         val now = 86_400_000L * 10

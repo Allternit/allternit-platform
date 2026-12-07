@@ -230,6 +230,8 @@ internal object ShellIA {
     val aciDefaultHidden: List<String> = emptyList()
     val aciDefaultLayout: AciLayout = AciLayout.Grid
     val aciDefaultWidgets: List<String> = listOf("computers", "needs-you", "next-task")
+    /** Default dock pins (web ACI_DOCK_DEFAULT_PINS; iOS ShellIA.aciDockDefaultPins), in dock order. */
+    val aciDockDefaultPins: List<String> = listOf("browser", "computers", "projects", "automation", "artifacts", "files", "catalog")
 
     val recentsOptions: List<Int> = listOf(3, 5, 10)
     const val RECENTS_DEFAULT: Int = 10
@@ -254,6 +256,7 @@ internal object ShellIA {
         const val ACI_VIEWS = "allternit:aci:views"
         const val ACI_LAYOUT = "allternit:aci:layout"
         const val ACI_WIDGETS = "allternit:aci:widgets"
+        const val ACI_DOCK = "allternit:aci:dock"
         const val PINNED = "allternit:rail:pinned"
     }
 
