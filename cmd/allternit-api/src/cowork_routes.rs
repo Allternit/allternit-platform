@@ -73,7 +73,7 @@ pub fn cowork_router() -> Router<Arc<AppState>> {
             get(search_memory_get).post(search_memory),
         )
         .route("/cowork/memory/health", get(memory_health))
-        .route("/cowork/memory/:id", delete(delete_memory))
+        .route("/cowork/memory/:id", delete(delete_memory).patch(update_memory))
         .route("/cowork/connectors", get(list_connectors))
         .route("/cowork/approvals", get(list_approvals).post(decide_approval))
         .route(
@@ -2006,6 +2006,48 @@ async fn delete_memory(
         Ok(Ok(false)) => (StatusCode::NOT_FOUND, Json(json!({"error": "memory not found"}))).into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting memory: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "internal error"}))).into_response()
+        }
+        Err(e) => {
+            warn!("DB task panicked: {}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "internal error"}))).into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateMemoryBody {
+    content: Option<String>,
+    #[serde(rename = "type")]
+    type_: Option<String>,
+}
+
+/// Edit one memory entry in place (`PATCH /cowork/memory/:id`): new text
+/// and/or type, same id. Drive-backed entries change in one drive commit,
+/// never as delete + re-add.
+async fn update_memory(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateMemoryBody>,
+) -> impl IntoResponse {
+    if body.content.is_none() && body.type_.is_none() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "send content or type"}))).into_response();
+    }
+    let db = state.db.clone();
+    let user_id = user.user_id;
+    let result = tokio::task::spawn_blocking(move || {
+        crate::memory_drive_cowork::update(&db, &user_id, &id, body.content.as_deref(), body.type_.as_deref())
+    })
+    .await;
+    match result {
+        Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(false)) => (StatusCode::NOT_FOUND, Json(json!({"error": "memory not found"}))).into_response(),
+        Ok(Err(crate::memory_drive_service::ServiceError::Provenance(msg))) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": msg}))).into_response()
+        }
+        Ok(Err(e)) => {
+            warn!("Error updating memory: {}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "internal error"}))).into_response()
         }
         Err(e) => {
