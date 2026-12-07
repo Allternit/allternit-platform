@@ -145,6 +145,44 @@ final class UsageStore: ObservableObject {
         fetchUsageIfNeeded(force: true)
     }
 
+    // MARK: - Week report (ACI home Usage widget)
+
+    /// Last 7 UTC days, oldest first, from `GET /api/v1/me/usage/report?group_by=day`
+    /// (same rows as cloud-api me_usage.rs ReportRow and the web UsageHybridCard).
+    /// Days the server leaves out count as zero. Throws on a failed fetch.
+    struct WeekReport: Equatable {
+        struct Day: Equatable, Identifiable {
+            let date: String
+            let requests: Int
+            var id: String { date }
+        }
+        let days: [Day]
+        let costUsd: Double
+        var requests: Int { days.reduce(0) { $0 + $1.requests } }
+    }
+
+    private static func utcDay(_ date: Date) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let p = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", p.year ?? 0, p.month ?? 0, p.day ?? 0)
+    }
+
+    func fetchWeekReport(now: Date = Date()) async throws -> WeekReport {
+        let dayStarts = (0..<7).map { now.addingTimeInterval(-Double(6 - $0) * 86_400) }
+        let from = Self.utcDay(dayStarts[0])
+        let to = Self.utcDay(now.addingTimeInterval(86_400)) // `to` is exclusive
+        let reply: UsageReportReply = try await APIClient.shared.get(
+            path: "me/usage/report?group_by=day&from=\(from)&to=\(to)")
+        let byDay = Dictionary(reply.rows.map { (String($0.group.prefix(10)), $0) }, uniquingKeysWith: { a, _ in a })
+        let days = dayStarts.map { d -> WeekReport.Day in
+            let key = Self.utcDay(d)
+            return WeekReport.Day(date: key, requests: byDay[key]?.requests ?? 0)
+        }
+        let cost = days.compactMap { byDay[$0.date]?.costUsd }.reduce(0, +)
+        return WeekReport(days: days, costUsd: cost)
+    }
+
     // MARK: - Derived state
 
     /// Percent of the metering window consumed (0…∞); nil when unmetered.
