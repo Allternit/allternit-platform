@@ -63,6 +63,8 @@ struct PrivacySettingsView: View {
             }
             .onAppear { appLock.refreshDeviceSecure() }
 
+            AutonomySection()
+
             Section {
                 Toggle(isOn: $settings.improveModel) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -249,5 +251,172 @@ struct SettingsRowLabel: View {
             }
         }
         .contentShape(Rectangle())
+    }
+}
+
+
+// MARK: - How much agents do on their own (Shell IA D2-15j)
+
+/// One level the person can pick: the API value and the words they see.
+struct AutonomyLevel: Equatable {
+    let api: String
+    let label: String
+    let detail: String
+}
+
+/// Wording, parsing and error lines for the autonomy row. Android twin: D2-15k
+/// (`AutonomyRow.kt`); keep the words identical.
+enum Autonomy {
+    static let levels: [AutonomyLevel] = [
+        AutonomyLevel(api: "ask_first", label: "Ask first", detail: "Agents check with you before they act."),
+        AutonomyLevel(api: "ask_risky", label: "Balanced", detail: "Meant for routine work inside the folder an agent is working in."),
+        AutonomyLevel(api: "full", label: "Hands-off", detail: "Meant for agents you trust to work on their own."),
+    ]
+    static let today = "Today every level still asks before file changes and network calls."
+    static let alwaysAsk = "Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level."
+    static let needsPasscode = "Needs a passcode on this iPhone. Set one in Settings first, then you can change this."
+    static let readFailed = "Couldn't read this setting. Check your connection and try again."
+    static let path = "kernel/autonomy"
+
+    static func label(_ api: String?) -> String? { levels.first { $0.api == api }?.label }
+
+    /// `level` from the flat `{ok, level, set_at, consent_receipt_id}` reply, only when it is one of the three.
+    static func parseLevel(_ data: Data) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let level = object["level"] as? String,
+              levels.contains(where: { $0.api == level }) else { return nil }
+        return level
+    }
+
+    /// Plain words for a failed change (nothing changed).
+    static func failure(status: Int, code: String?) -> String {
+        if code == "person_required" { return "Only you can change this, signed in on this phone." }
+        if code == "presence_invalid" || code == "presence_not_confirmed" { return "Allternit couldn't confirm it's you. Try again." }
+        if status == 401 { return "Your sign-in ran out. Sign in again, then try again." }
+        if status == 403 { return "Only you can change this, signed in on this phone." }
+        return "That didn't go through. Nothing changed."
+    }
+}
+
+/// Reads and writes the two stored levels: the cloud's (signed-in session,
+/// `GET/PUT /api/v1/kernel/autonomy`) and the paired computer's (same path over
+/// the relay). One control; a change writes the cloud first, then the computer.
+struct AutonomyClient {
+    enum Outcome { case ok(String?), http(Int, String?), noComputer, unreachable }
+
+    private func call(_ method: String, level: String?, computer: Bool) async -> Outcome {
+        do {
+            var request = try await APIClient.shared.authorizedRequest(path: Autonomy.path, method: method)
+            if let level { request.httpBody = try JSONSerialization.data(withJSONObject: ["level": level]) }
+            let (data, response): (Data, URLResponse)
+            if computer {
+                (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: APIClient.shared.session)
+            } else {
+                (data, response) = try await APIClient.shared.session.data(for: request)
+            }
+            guard let http = response as? HTTPURLResponse else { return .unreachable }
+            if (200...299).contains(http.statusCode) { return .ok(Autonomy.parseLevel(data)) }
+            return .http(http.statusCode, APIErrorBody.parse(data).code)
+        } catch RuntimeRelayError.noComputer {
+            return .noComputer
+        } catch {
+            return .unreachable
+        }
+    }
+
+    func cloud(_ method: String, level: String? = nil) async -> Outcome { await call(method, level: level, computer: false) }
+    func computer(_ method: String, level: String? = nil) async -> Outcome { await call(method, level: level, computer: true) }
+}
+
+private struct AutonomySection: View {
+    @ObservedObject private var appLock = AppLockStore.shared
+    @State private var cloud: String?
+    @State private var computer: String?
+    @State private var computerPaired = false
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var message: String?
+    private let client = AutonomyClient()
+
+    var body: some View {
+        Section {
+            ForEach(Autonomy.levels, id: \.api) { level in
+                Button { Task { await change(to: level) } } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(level.label)
+                                .font(.subheadline)
+                                .foregroundColor(Color("TextPrimary"))
+                            Text(level.detail)
+                                .font(.caption)
+                                .foregroundColor(Color("TextSecondary"))
+                        }
+                        Spacer()
+                        if cloud == level.api {
+                            Image(systemName: "checkmark")
+                                .foregroundColor(Color("AccentPrimary"))
+                                .accessibilityLabel("On")
+                        }
+                    }
+                }
+                .disabled(!appLock.deviceSecure || !loaded || busy || cloud == level.api)
+                .accessibilityIdentifier("privacyAutonomy_\(level.api)")
+            }
+        } header: {
+            Text("How much agents do on their own")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Autonomy.today)
+                Text(Autonomy.alwaysAsk)
+                if !appLock.deviceSecure { Text(Autonomy.needsPasscode) }
+                if loaded, computerPaired, let computer, computer != cloud {
+                    Text("Cloud: \(Autonomy.label(cloud) ?? "unknown"). Your computer: \(Autonomy.label(computer) ?? "unknown").")
+                }
+                if let message { Text(message).foregroundColor(Theme.statusError) }
+            }
+        }
+        .task { await load() }
+    }
+
+    @MainActor private func load() async {
+        switch await client.cloud("GET") {
+        case .ok(let level): cloud = level
+        default: message = Autonomy.readFailed
+        }
+        switch await client.computer("GET") {
+        case .ok(let level): computerPaired = true; computer = level
+        case .http, .unreachable: computerPaired = true
+        case .noComputer: computerPaired = false
+        }
+        loaded = true
+    }
+
+    @MainActor private func change(to level: AutonomyLevel) async {
+        message = nil
+        busy = true
+        defer { busy = false }
+        // Face ID / passcode first. Cancelled or unavailable = no change.
+        switch await AppLockStore.shared.confirmOwner(reason: "Change how much agents do on their own to \(level.label)") {
+        case .success: break
+        case .unavailable: message = Autonomy.needsPasscode; return
+        case .cancelled, .failed: return
+        }
+        // Cloud first. If it fails nothing changed, so the computer is left alone.
+        switch await client.cloud("PUT", level: level.api) {
+        case .ok(let saved): cloud = saved ?? level.api
+        case .http(let status, let code): message = Autonomy.failure(status: status, code: code); return
+        case .noComputer, .unreachable: message = "You're offline or Allternit couldn't be reached. Nothing changed."; return
+        }
+        guard computerPaired else {
+            message = "Saved for your Allternit Cloud. No computer is paired, so only the cloud level changed."
+            return
+        }
+        let old = Autonomy.label(computer) ?? "its old level"
+        switch await client.computer("PUT", level: level.api) {
+        case .ok(let saved): computer = saved ?? level.api
+        case .noComputer: message = "Saved for your Allternit Cloud. Your computer isn't connected, so it still says \(old)."
+        case .http(let status, let code): message = "Saved for your Allternit Cloud. Your computer didn't take it: \(Autonomy.failure(status: status, code: code))"
+        case .unreachable: message = "Saved for your Allternit Cloud. Your computer couldn't be reached, so it still says \(old)."
+        }
     }
 }
