@@ -152,15 +152,9 @@ impl CredentialStoreError {
 /// Strict seal: encrypts `plain` or fails. Unlike `token_crypto::seal` there
 /// is no plaintext fallback — credentials must never be stored unsealed.
 fn seal_strict(plain: &str) -> Result<String, CredentialStoreError> {
-    if !crate::token_crypto::encryption_enabled() {
-        return Err(CredentialStoreError::EncryptionUnavailable);
-    }
-    let sealed = crate::token_crypto::seal(plain);
-    if sealed.starts_with(SEALED_PREFIX) {
-        Ok(sealed)
-    } else {
-        Err(CredentialStoreError::EncryptionUnavailable)
-    }
+    crate::token_crypto::seal_strict(plain)
+        .filter(|sealed| sealed.starts_with(SEALED_PREFIX))
+        .ok_or(CredentialStoreError::EncryptionUnavailable)
 }
 
 fn validate_name(name: &str) -> Result<(), CredentialStoreError> {

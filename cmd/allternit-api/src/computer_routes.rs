@@ -1254,6 +1254,12 @@ fn sync_cloud_desktop_from_sandbox(
 
 pub(crate) const THIS_DEVICE_PROVIDER: &str = "host";
 
+/// A saved SSH host (ssh_routes.rs) is listed as a `byo_vps` computer with
+/// this provider; its `native_id` is the `ssh_connections` id. Clients show
+/// the provider as text and the kind as "Your server". Not `fabric` (that is
+/// a mesh-paired machine, and the paired sync deletes rows it doesn't know).
+pub const SSH_PROVIDER: &str = "ssh";
+
 pub(crate) fn is_this_device(computer: &ComputerResponse) -> bool {
     computer.kind == ComputerKind::Local && computer.provider == THIS_DEVICE_PROVIDER
 }
@@ -2455,10 +2461,42 @@ async fn delete_computer(
         ComputerKind::CloudDesktop | ComputerKind::Local => {
             delete_cloud_desktop(&state, &computer).await
         }
+        ComputerKind::ByoVps if computer.provider == SSH_PROVIDER => {
+            delete_ssh_host_computer(&state, &user, &computer).await
+        }
         _ => error_response(
             StatusCode::NOT_IMPLEMENTED,
             "delete not supported for this kind",
         ),
+    }
+}
+
+/// Deleting a saved SSH host's computer forgets the host too: the
+/// `ssh_connections` row (with its sealed key/password) goes with it.
+async fn delete_ssh_host_computer(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+) -> Response {
+    let db = state.db.clone();
+    let computer_id = computer.id.clone();
+    let ssh_id = computer.native_id.clone();
+    let user_id = user.user_id.clone();
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+        if let Some(ssh_id) = ssh_id.filter(|s| !s.is_empty()) {
+            let mut conn = db.connect()?;
+            crate::ssh_routes::delete_ssh_host(&mut conn, &ssh_id, &user_id)?;
+        }
+        mark_computer_deleted(&db, &computer_id)
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("database error: {e}"),
+        ),
+        Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
 }
 
