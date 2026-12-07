@@ -19,6 +19,9 @@ import path from "path"
  *   - `gizzi inbox approve|deny` and a curl/wget/http write to
  *     `/api/v1/inbox/<id>/approve|deny|resolve|dismiss` (AllternitOS CONTRACT 4.3, 7.2):
  *     the model never approves an inbox item, a person does
+ *   - `gizzi kernel autonomy set <level>` and a curl/wget/http write to
+ *     `/api/v1/kernel/autonomy` (CONTRACT 4.4, D2-16h): the model never changes
+ *     how much the kernel lets it do; a person does
  *   - `security find-generic-password` / `find-internet-password` /
  *     `dump-keychain` (macOS keychain reads)
  *
@@ -50,7 +53,7 @@ export namespace Catastrophic {
 
   /** Programs whose presence in an unparseable command means deny. */
   const GUARDED =
-    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\binbox\b|\/api\/v1\/inbox\//
+    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\b(inbox|kernel)\b|\/api\/v1\/(inbox\/|kernel\/autonomy)/
   const FORK_BOMB = /([\w:.-]+)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*&?\s*\1\s*&/
 
   export function check(command: string, options: CheckOptions = {}): Verdict | undefined {
@@ -431,6 +434,8 @@ export namespace Catastrophic {
     if (name === "git") return git(args)
     const inbox = inboxVerdict(name, args)
     if (inbox) return inbox
+    const autonomy = autonomyVerdict(name, args)
+    if (autonomy) return autonomy
     if (name === "security") {
       const sub = args.find((a) => !a.startsWith("-"))
       if (sub && ["find-generic-password", "find-internet-password", "dump-keychain"].includes(sub)) {
@@ -456,6 +461,46 @@ export namespace Catastrophic {
       if (args.some((a) => INBOX_URL.test(a))) return { reason: `an inbox approve, deny or resolve request: ${INBOX_REFUSAL}` }
     }
     return
+  }
+
+  const AUTONOMY_REFUSAL =
+    "the model never changes the kernel autonomy level; a person does that in Control Center or with `gizzi kernel autonomy set` at their own terminal"
+  const AUTONOMY_URL = /\/api\/v1\/kernel\/autonomy\b/i
+  const WRITE_METHOD = /^(PUT|POST|PATCH|DELETE)$/i
+  const HTTP_CLIENTS = ["curl", "wget", "http", "https", "xh", "xhs", "fetch"]
+
+  /** `gizzi kernel autonomy set <level>` and HTTP writes to `/api/v1/kernel/autonomy`. Reads (`show`, a plain GET) pass. */
+  function autonomyVerdict(name: string, args: string[]): Verdict | undefined {
+    if (name === "gizzi" || name === "gizzi-code") {
+      // A global option's value can sit before `kernel`, so look for the `kernel autonomy` pair anywhere.
+      const rest = args.filter((a) => !a.startsWith("-"))
+      const k = rest.findIndex((a, i) => a === "kernel" && rest[i + 1] === "autonomy")
+      const verb = k >= 0 ? rest[k + 2] : undefined
+      if (verb !== undefined && !/^(show|help)$/i.test(verb)) return { reason: `gizzi kernel autonomy ${verb}: ${AUTONOMY_REFUSAL}` }
+      return
+    }
+    if (!HTTP_CLIENTS.includes(name) || !args.some((a) => AUTONOMY_URL.test(a))) return
+    if (httpWrites(name, args)) return { reason: `a kernel autonomy change request: ${AUTONOMY_REFUSAL}` }
+    return
+  }
+
+  /** Whether an HTTP client call sends anything but a GET/HEAD. Unclear forms count as a write. */
+  function httpWrites(name: string, args: string[]): boolean {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (WRITE_METHOD.test(a)) return true
+      const method = /^(?:-X|--request|--method)(?:=)?(.*)$/.exec(a)
+      if (method) {
+        const value = method[1] || args[i + 1] || ""
+        if (!/^(GET|HEAD)$/i.test(value)) return true
+        continue
+      }
+      if (/^--(data(-\w+)?|json|upload-file|form(-string)?|post-data|post-file|body-data|body-file)(=|$)/.test(a)) return true
+      if (name === "curl" && /^-[a-zA-Z]*[dTF]/.test(a) && !a.startsWith("--")) return true
+      // httpie / xh request items: `level=full`, `level:=...`, `@file`.
+      if (name !== "curl" && name !== "wget" && (/^[A-Za-z_][\w.-]*:?=/.test(a) || a.startsWith("@"))) return true
+    }
+    return false
   }
 
   function rm(args: string[], home: string): Verdict | undefined {

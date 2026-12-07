@@ -536,6 +536,7 @@
               "cli/tasks",
               "cli/doctor",
               "cli/status",
+              "cli/kernel",
               "cli/context",
               "cli/code-intelligence",
               "cli/usage",

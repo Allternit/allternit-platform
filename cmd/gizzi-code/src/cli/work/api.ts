@@ -50,7 +50,7 @@ let configPromise: Promise<AllternitApiConfig> | undefined
  * origin; the work views then read the local gateway Desktop runs, which is
  * where Desktop itself reads them.
  */
-function config(): Promise<AllternitApiConfig> {
+export function config(): Promise<AllternitApiConfig> {
   configPromise ??= getAllternitApiConfigWithDeviceToken().catch(async () => {
     const { Pairing } = await import("@/runtime/services/pairing/pairing")
     const device = await Pairing.load().catch(() => undefined)
