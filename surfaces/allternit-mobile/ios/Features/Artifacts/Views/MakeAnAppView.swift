@@ -238,11 +238,10 @@ struct MakeAnAppView: View {
             Text("Start from a template")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    tab(nil, "All")
-                    ForEach(AppTemplate.Category.allCases, id: \.self) { tab($0, $0.rawValue) }
-                }
+            // One organized chip row that wraps, never cut off at the edge (Eoj 12-07).
+            PillFlowLayout(spacing: 8) {
+                tab(nil, "All")
+                ForEach(AppTemplate.Category.allCases, id: \.self) { tab($0, $0.rawValue) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Template groups")

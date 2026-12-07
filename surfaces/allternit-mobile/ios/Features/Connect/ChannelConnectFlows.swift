@@ -775,7 +775,7 @@ struct GiveBotPhoneSheet: View {
                                 } label: {
                                     HStack(spacing: 12) {
                                         BotAvatarView(bot: bot, size: 28)
-                                        Text(bot.botDisplayName).foregroundColor(Color("TextPrimary"))
+                                        BotNameText(bot.botDisplayName, size: 17)
                                         Spacer()
                                         if target == bot.id {
                                             Image(systemName: "checkmark").foregroundColor(Color("AccentPrimary"))
@@ -813,7 +813,7 @@ struct GiveBotPhoneSheet: View {
                             .accessibilityLabel("\(provider.label). \(provider.blurb)")
                         }
                     } header: {
-                        Text("How people reach \(target.flatMap { botStore.bot($0)?.botDisplayName } ?? "your bot")")
+                        BotNameText("How people reach \(target.flatMap { botStore.bot($0)?.botDisplayName } ?? "your bot")", size: 13, ink: "TextSecondary")
                     }
                 }
             }

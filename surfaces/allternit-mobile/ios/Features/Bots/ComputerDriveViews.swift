@@ -448,7 +448,7 @@ struct BotComputerView: View {
                         }
                     }
                 } else {
-                    Text("\(bot.botDisplayName) has no desktop running.")
+                    BotNameText("\(bot.botDisplayName) has no desktop running.", size: 15, ink: "TextSecondary")
                         .foregroundColor(Color("TextSecondary"))
                     Button(entry?.isProvisioning == true ? "Starting…" : "Start a desktop") {
                         Task { await desktop.provision(botId: bot.id) }

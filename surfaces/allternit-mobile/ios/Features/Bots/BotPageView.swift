@@ -377,7 +377,7 @@ struct BotRoutinesView: View {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load routines",
                                   message: error, actionTitle: "Retry", action: { Task { await load() } })
             } else if routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
-                Text("\(bot.botDisplayName) has no routines yet.")
+                BotNameText("\(bot.botDisplayName) has no routines yet.", size: 13, ink: "TextSecondary")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             } else {

@@ -387,7 +387,7 @@ struct NewGroupChatSheet: View {
             HStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 32)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(bot.botDisplayName).font(.system(size: 14, weight: .medium))
+                    BotNameText(bot.botDisplayName, size: 14).font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text("@\(BotModeStore.slugify(bot.botDisplayName))").font(.system(size: 12))
                         .foregroundColor(Color("TextTertiary")).lineLimit(1)
@@ -653,7 +653,7 @@ struct GroupChatView: View {
                     if let speakingBotId, let bot = store.bot(speakingBotId) {
                         HStack(spacing: 8) {
                             BotAvatarView(bot: bot, size: 22, live: true)
-                            Text("\(bot.botDisplayName) is typing…")
+                            BotNameText("\(bot.botDisplayName) is typing…", size: 13)
                                 .font(.caption)
                                 .foregroundColor(Color("TextSecondary"))
                         }
@@ -1156,7 +1156,7 @@ struct AddGroupMembersSheet: View {
                                 HStack(spacing: 10) {
                                     BotAvatarView(bot: bot, size: 30)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(bot.botDisplayName).foregroundColor(Color("TextPrimary"))
+                                        BotNameText(bot.botDisplayName, size: 17)
                                         if let vendor = vendors[bot.id] {
                                             Text("Runs on \(vendor)")
                                                 .font(.caption)

@@ -607,18 +607,17 @@ struct ConnectionsBrowseView: View {
     private func reload() { Task { await model.reset(group: group, q: query) } }
 
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip("All", selected: group == nil) { group = nil }
-                ForEach(ConnGroup.allCases, id: \.self) { g in
-                    let n = model.counts[g.rawValue] ?? store.catalogCounts?[g.rawValue] ?? 0
-                    if n > 0 || group == g {
-                        chip("\(g.title) \(n)", selected: group == g) { group = g }
-                    }
+        // Wraps like every chip row (FilterPills), never cut off at the edge.
+        PillFlowLayout(spacing: 8) {
+            chip("All", selected: group == nil) { group = nil }
+            ForEach(ConnGroup.allCases, id: \.self) { g in
+                let n = model.counts[g.rawValue] ?? store.catalogCounts?[g.rawValue] ?? 0
+                if n > 0 || group == g {
+                    chip("\(g.title) \(n)", selected: group == g) { group = g }
                 }
             }
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 

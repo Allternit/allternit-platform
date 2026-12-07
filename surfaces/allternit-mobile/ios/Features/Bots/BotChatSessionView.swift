@@ -374,7 +374,7 @@ struct BotChatSessionView: View {
             VStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 72, live: true)
                 ProgressView()
-                Text("Opening \(bot.botDisplayName)…")
+                BotNameText("Opening \(bot.botDisplayName)…", size: 13, ink: "TextSecondary")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             }

@@ -218,6 +218,12 @@ struct CustomizeSheet: View {
         }()
         return Section {
             VStack(alignment: .leading, spacing: 6) {
+                // The Desktop Catalog's hero loop (Reduce Motion: its poster).
+                ACICardPreview(id: "catalog")
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+                    .padding(.bottom, 8)
+                    .accessibilityHidden(true)
                 // The real A://TERNIT pixel wordmark, not typed text.
                 PixelWordmark(height: 11, suffix: String(copy.lockup.dropFirst("A://TERNIT ".count)), ink: Color("TextSecondary"))
                     .accessibilityLabel(copy.lockup)
