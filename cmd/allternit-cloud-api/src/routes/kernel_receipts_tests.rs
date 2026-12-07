@@ -137,3 +137,31 @@ fn action_is_null_when_the_payload_names_none() {
     assert_eq!(action_of("allternit.os.ApprovalRelay", &json!({ "request_id": "apr_1", "tool": "  " })), None);
     assert_eq!(action_of("allternit.os.PolicyCheck", &json!({ "tool": "web_search" })).as_deref(), Some("web_search"));
 }
+
+#[tokio::test]
+async fn relay_receipts_take_the_action_summary_from_the_owners_relay_row() {
+    let state = setup().await;
+    let relay = |req: &'static str, owner: &'static str, summary: &'static str| {
+        let db = state.db.clone();
+        async move {
+            sqlx::query("INSERT INTO kernel_approval_relay (request_id, runtime_id, owner_user_id, kernel, deadline) VALUES ($1, 'rt', $2, $3, now() + interval '1 hour')")
+                .bind(req)
+                .bind(owner)
+                .bind(json!({ "requestId": req, "actionSummary": summary }))
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+    relay("apr_1", OWNER, "Send invoice in_1 for $40.00").await;
+    relay("apr_3", OTHER, "Someone else's summary").await;
+    put(&state.db, OWNER, "relay_received", "allternit.os.ApprovalRelay", json!({ "request_id": "apr_1", "runtime_id": "rt" })).await;
+    put(&state.db, OWNER, "resolve", "allternit.os.ApprovalResolve", json!({ "request_id": "apr_1", "store": "platform_approvals" })).await;
+    put(&state.db, OWNER, "relay_received", "allternit.os.ApprovalRelay", json!({ "request_id": "apr_2", "runtime_id": "rt" })).await;
+    put(&state.db, OWNER, "resolve", "allternit.os.ApprovalResolve", json!({ "request_id": "apr_3" })).await;
+    let (_, v) = read(list_for(&state, &session(OWNER), ListQuery::default()).await).await;
+    let actions: Vec<Value> = v["body"]["receipts"].as_array().unwrap().iter().map(|r| r["action"].clone()).collect();
+    // newest first: apr_3 (another owner's row: null), apr_2 (no row: null), apr_1 x2 (summary).
+    assert_eq!(actions, vec![Value::Null, Value::Null, json!("Send invoice in_1 for $40.00"), json!("Send invoice in_1 for $40.00")]);
+    assert!(!v.to_string().contains("Someone else's summary"));
+}

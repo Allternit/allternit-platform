@@ -19,8 +19,9 @@
 //! **Differences from allternit-api.** cloud-api's rows have no stored `payload_hash` (the row
 //! hash covers the payload itself, see [`crate::kernel`]), so `payload_hash` here is computed:
 //! `sha256:` + hex SHA-256 of the stored canonical payload text, the same definition. Each row
-//! also carries `action` (see [`action_of`]) and the page carries `next_before`.
+//! also carries `action` (see [`action_of`]; for receipts with only a request id, the owner's `kernel_approval_relay` row's `actionSummary`) and the page carries `next_before`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
@@ -114,7 +115,8 @@ fn non_empty(v: &Value) -> Option<&str> {
 }
 
 /// The action a receipt is about, read from the payload schemas cloud-api writes. `None` when the
-/// payload names none (relay hops and cloud resolves carry only a request id): never guessed.
+/// payload names none (relay hops and cloud resolves carry only a request id; `list_rows` then
+/// fills it from the owner's relay row, see [`relay_summaries`]): never guessed.
 /// * `allternit.os.PolicyCheck` (`kind` `check`): the tool, e.g. `send_invoice`.
 /// * `allternit.os.ApprovalHold` (`hold_resolved`): the hold's effect, e.g. `pay`.
 /// * `allternit.os.AutonomyConsentV1` (#3792): `autonomy_level: <from> → <to>`.
@@ -130,15 +132,47 @@ pub fn action_of(schema_id: &str, payload: &Value) -> Option<String> {
     non_empty(&payload["tool"]).or_else(|| non_empty(&payload["effect"])).map(str::to_string)
 }
 
-fn row_json(r: &Row) -> Value {
+/// `relay` maps request id -> the relay row's `kernel.actionSummary` (see [`relay_summaries`]); it
+/// fills `action` only when the payload itself names none.
+fn row_json(r: &Row, relay: &HashMap<String, String>) -> Value {
     let payload: Value = serde_json::from_str(&r.payload).unwrap_or(Value::Null);
+    let action = action_of(&r.schema_id, &payload).or_else(|| non_empty(&payload["request_id"]).and_then(|id| relay.get(id).cloned()));
     json!({
         "receipt_id": r.receipt_id, "run_id": r.run_id, "idx": r.idx, "kind": r.kind, "decision": r.decision,
-        "schema_id": r.schema_id, "action": action_of(&r.schema_id, &payload), "payload": payload,
+        "schema_id": r.schema_id, "action": action, "payload": payload,
         "payload_hash": sha256_tagged(r.payload.as_bytes()), "prev_hash": r.prev_hash, "hash": r.hash,
         "signature": r.signature, "key_id": r.key_id,
         "created_at": r.created_at.to_rfc3339_opts(SecondsFormat::Millis, true),
     })
+}
+
+/// One batch query per page: the owner's relay rows for the request ids the page's receipts carry
+/// but whose payload names no action (relay hops and resolves). Maps request id to the non-empty
+/// `kernel.actionSummary`. A request id with no row of the owner's is simply absent.
+async fn relay_summaries(db: &PgPool, owner: &str, rows: &[Row]) -> Result<HashMap<String, String>, sqlx::Error> {
+    let ids: Vec<String> = rows
+        .iter()
+        .filter_map(|r| {
+            let payload: Value = serde_json::from_str(&r.payload).ok()?;
+            if action_of(&r.schema_id, &payload).is_some() {
+                return None;
+            }
+            non_empty(&payload["request_id"]).map(str::to_string)
+        })
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let found: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (request_id) request_id, btrim(kernel->>'actionSummary') FROM kernel_approval_relay
+         WHERE owner_user_id = $1 AND request_id = ANY($2) AND btrim(coalesce(kernel->>'actionSummary', '')) <> ''
+         ORDER BY request_id, created_at DESC",
+    )
+    .bind(owner)
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 /// The owner's receipts, newest first, and the cursor for the next page (`None` = no more).
@@ -152,7 +186,8 @@ pub(crate) async fn list_rows(db: &PgPool, owner: &str, q: &ListQuery) -> Result
         .fetch_all(db)
         .await?;
     let next = (rows.len() as i64 == limit).then(|| rows.last().map(|r| r.idx)).flatten().filter(|i| *i > 0);
-    Ok((rows.iter().map(row_json).collect(), next))
+    let relay = relay_summaries(db, owner, &rows).await?;
+    Ok((rows.iter().map(|r| row_json(r, &relay)).collect(), next))
 }
 
 /// `GET /api/v1/kernel/relay/receipts`.

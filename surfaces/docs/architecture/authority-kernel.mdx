@@ -198,7 +198,7 @@ Who may call: the same two checks as the phone routes above. A run, agent, inter
 
 - `next_before` is the `before` value for the next page, or `null` when there are no older rows.
 - `payload_hash` is computed when listed (SHA-256 of the stored payload). cloud-api's row hash covers the payload itself, so the column is not stored.
-- `action` comes from the payload: the tool for a `check`, the effect for a phone hold (`pay`), `autonomy_level: ask_first → auto_low` for an autonomy change. Relay hops and resolves carry only a request id, so their `action` is `null`; it is never guessed.
+- `action` comes from the payload: the tool for a `check`, the effect for a phone hold (`pay`), `autonomy_level: ask_first → auto_low` for an autonomy change. Relay hops and resolves carry only a request id, so for those `action` is the `kernel.actionSummary` of your own relay row with that request id (for example `Send invoice in_1 for $40.00`), found with one extra query per page. It stays `null` when no relay row of yours matches (for example a cloud resolve whose request is not in the relay); it is never guessed.
 
 `GET /api/v1/kernel/relay/receipts/verify` answers `{ "ok": true, "body": { "ok", "rows", "first_bad", "signed_by_previous_key", "previous_key_ids" } }`. `first_bad` is `null` or `{ "receipt_id", "idx", "reason" }`, where `reason` is `hash_mismatch` (a field was edited, including a `kind` or `decision` column that no longer matches the hashed payload), `broken_link` or `bad_signature`. Rows signed by an earlier cloud kernel key still verify against the key stored on the row, and count as `signed_by_previous_key`, not as tampering.
 
