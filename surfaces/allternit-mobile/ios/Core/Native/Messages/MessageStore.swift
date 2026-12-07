@@ -51,6 +51,9 @@ final class MessageStore: @unchecked Sendable {
         if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
     }
 
+    /// Posted (on the importing thread) after an import added messages.
+    static let didIngest = Notification.Name("MessageStore.didIngest")
+
     /// Bumps on every import that added a message (`read` with `wait_s` polls it).
     var revision: Int { lock.withLock { _revision } }
 
@@ -80,6 +83,14 @@ final class MessageStore: @unchecked Sendable {
     /// Writes one batch in one transaction: all of it or none of it.
     /// Returns how many were new and how many were already stored.
     func ingest(_ batch: [MessageImportRecord]) throws -> (added: Int, duplicates: Int) {
+        let result = try ingestLocked(batch)
+        // After the lock is released: the send lane reads the store to check
+        // new outgoing messages as evidence (contract §4).
+        if result.added > 0 { NotificationCenter.default.post(name: Self.didIngest, object: self) }
+        return result
+    }
+
+    private func ingestLocked(_ batch: [MessageImportRecord]) throws -> (added: Int, duplicates: Int) {
         try withOpen { db, crypto in
             var added: [StoredMessage] = []
             var duplicates = 0
@@ -89,10 +100,11 @@ final class MessageStore: @unchecked Sendable {
                 // Chats first (the last record of each chat carries its newest metadata).
                 for record in batch { touched[crypto.conversationId(record.conversationKey)] = record }
                 let upsert = try db.prepare("""
-                    INSERT INTO conversations (id, title_sealed, is_group, service, is_contact, shared, message_count, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+                    INSERT INTO conversations (id, title_sealed, is_group, service, is_contact, shared, message_count, updated_at, handle_sealed)
+                    VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?8)
                     ON CONFLICT(id) DO UPDATE SET
                         title_sealed = CASE WHEN ?7 = 1 THEN excluded.title_sealed ELSE conversations.title_sealed END,
+                        handle_sealed = excluded.handle_sealed,
                         is_group = MAX(conversations.is_group, excluded.is_group),
                         service = excluded.service,
                         is_contact = excluded.is_contact,
@@ -108,6 +120,9 @@ final class MessageStore: @unchecked Sendable {
                     upsert.bind(5, record.isContact ? 1 : 0)
                     upsert.bind(6, now)
                     upsert.bind(7, record.conversationTitle == nil ? 0 : 1)
+                    // The chat's own handle, sealed: the send lane's compose
+                    // sheet needs the exact recipient (D10). Never handed to agents.
+                    upsert.bind(8, try crypto.seal(record.conversationKey, context: "conv|\(cid)|handle"))
                     try upsert.stepDone()
                 }
                 let insert = try db.prepare("""
@@ -232,6 +247,19 @@ final class MessageStore: @unchecked Sendable {
                     try stmt.stepDone()
                 }
             }
+        }
+    }
+
+    /// The exact handle (phone number or Apple ID) of a one-to-one chat, for
+    /// the send lane only (compose sheet / send shortcut recipient). nil for a
+    /// group (its key is a chat id, not a recipient) or a chat imported before
+    /// the handle was kept. Never returned to an agent.
+    func recipientHandle(conversationId: String) throws -> String? {
+        try withOpen { db, crypto in
+            let stmt = try db.prepare("SELECT handle_sealed, is_group FROM conversations WHERE id = ?")
+            stmt.bind(1, conversationId)
+            guard try stmt.step(), !stmt.isNull(0), stmt.int64(1) == 0 else { return nil }
+            return try crypto.open(stmt.blob(0), context: "conv|\(conversationId)|handle")
         }
     }
 
@@ -439,6 +467,7 @@ final class MessageStore: @unchecked Sendable {
         try conn.exec("PRAGMA temp_store = MEMORY")
         try conn.exec("PRAGMA foreign_keys = ON")
         try conn.exec(Self.schema)
+        try Self.migrate(conn)
         try Self.protect(fileURL)
         db = conn
         crypto = MessageCrypto(rootKey: key)
@@ -477,7 +506,8 @@ final class MessageStore: @unchecked Sendable {
             shared INTEGER NOT NULL DEFAULT 0,
             last_message_at INTEGER,
             message_count INTEGER NOT NULL DEFAULT 0,
-            updated_at INTEGER NOT NULL);
+            updated_at INTEGER NOT NULL,
+            handle_sealed BLOB);
         CREATE TABLE IF NOT EXISTS messages (
             id TEXT PRIMARY KEY,
             conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -502,6 +532,16 @@ final class MessageStore: @unchecked Sendable {
             reason TEXT,
             requested_at INTEGER NOT NULL);
         """
+
+    /// Additive columns for stores created before they existed.
+    private static func migrate(_ db: MessageSQLite) throws {
+        let info = try db.prepare("PRAGMA table_info(conversations)")
+        var columns: Set<String> = []
+        while try info.step() { columns.insert(info.text(1)) }
+        if !columns.contains("handle_sealed") {
+            try db.exec("ALTER TABLE conversations ADD COLUMN handle_sealed BLOB")
+        }
+    }
 
     private func meta(_ db: MessageSQLite, _ key: String) throws -> String? {
         let stmt = try db.prepare("SELECT value FROM meta WHERE key = ?")

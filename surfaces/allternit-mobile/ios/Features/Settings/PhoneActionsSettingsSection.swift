@@ -19,7 +19,7 @@ struct PhoneActionsSettingsSection: View {
 
     var body: some View {
         SettingsSectionHeading(text: "iPhone actions")
-        SettingsDescription(text: "Bots use Apple's own actions on this iPhone before anything else: shortcuts you add here, and Home. Sending a message, mail or call, buying something, and unlocking a door always need your approval on your computer.")
+        SettingsDescription(text: "Bots use Apple's own actions on this iPhone before anything else: shortcuts you add here, and Home. Sending a message, mail or call, buying something, and unlocking a door always need your approval. A text from Messages on your iPhone is approved only on its full review screen, never from a notification.")
 
         homeCard
 
@@ -32,6 +32,18 @@ struct PhoneActionsSettingsSection: View {
                 detail: "Messages, Mail, calls, Notes, Reminders, Calendar, Maps, Music, timers and phone settings. Built-in Apple actions only.",
                 name: catalog.actions.name,
                 link: catalog.actions.linkURL)
+        }
+
+        SettingsCardBox {
+            NavigationLink {
+                MessagesShortcutSetupView()
+            } label: {
+                SettingsLabeledRow(title: "Messages on your iPhone",
+                                   detail: "The import and send shortcuts for Messages, and the automation that keeps chats fresh.") {
+                    PhoneRowChevron()
+                }
+            }
+            .buttonStyle(.plain)
         }
 
         if !catalog.apps.isEmpty {

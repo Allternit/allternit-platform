@@ -14,6 +14,10 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     struct Provenance: Decodable, Equatable, Sendable {
         let trust: String?
         let sourceKind: String?
+        /// Native Bridge (contract §6.2 taint): the text was written in a turn
+        /// that read the owner's messages.
+        let tainted: Bool?
+        let source: String?
     }
 
     let id: String
@@ -50,6 +54,10 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     let card: LossyAnswerCard?
     /// false = Answer must not approve from the sequence (open the item instead).
     let approveInline: Bool?
+    /// Text holds: the hash the review sheet shows and sends back with Send.
+    let payloadHash: String?
+    /// Text holds: the hold's deadline (ISO 8601).
+    let expiresAt: String?
 
     struct ReadyKernel: Decodable, Equatable, Sendable {
         let requestId: String
@@ -77,6 +85,26 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
 
     struct Detail: Decodable, Equatable, Sendable {
         let phone: PhoneHoldDetail?
+        /// A text an agent wants to send from the owner's iPhone (`subkind: "text_send"`).
+        let textSend: TextSendDetail?
+        /// An outside app asking to read Messages (`messages_access`).
+        let messagesAccess: MessagesAccessDetail?
+
+        private enum CodingKeys: String, CodingKey { case phone, textSend, messagesAccess }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // One unreadable part must not hide the whole row.
+            phone = try? c.decodeIfPresent(PhoneHoldDetail.self, forKey: .phone)
+            textSend = try? c.decodeIfPresent(TextSendDetail.self, forKey: .textSend)
+            messagesAccess = try? c.decodeIfPresent(MessagesAccessDetail.self, forKey: .messagesAccess)
+        }
+
+        init(phone: PhoneHoldDetail?, textSend: TextSendDetail? = nil, messagesAccess: MessagesAccessDetail? = nil) {
+            self.phone = phone
+            self.textSend = textSend
+            self.messagesAccess = messagesAccess
+        }
     }
 
     var canApprove: Bool { actions.contains("approve") }
@@ -84,6 +112,12 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     var isPeerHeld: Bool { attentionKind == "peer_held" }
     var isCritical: Bool { kind == "attention" && severity == "critical" }
     var isPhoneAction: Bool { subkind == "phone_action" }
+    /// A text hold (Native Bridge): approved only on the full text review sheet.
+    var isTextSend: Bool { subkind == "text_send" }
+    /// An outside app asking for Messages access: answered on this iPhone's own screen.
+    var isMessagesAccess: Bool { subkind == "messages_access" || kind == "messages_access" }
+    /// Never approved from a row, a notification, a widget or Siri.
+    var needsReviewScreen: Bool { isPhoneAction || isTextSend || isMessagesAccess }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
 }
@@ -104,6 +138,70 @@ struct ReadyCounts: Decodable, Equatable, Sendable {
 struct ReadyInbox: Equatable, Sendable {
     let items: [InboxItem]
     let counts: ReadyCounts
+}
+
+/// `detail.textSend` of a text hold (contract §5.1). The text stays on the
+/// owner's runtime and phone; the push carries none of it.
+struct TextSendDetail: Decodable, Equatable, Sendable {
+    let jobId: String?
+    let phoneId: String?
+    let principal: String?
+    let conversationId: String?
+    let conversationTitle: String?
+    let isGroup: Bool?
+    let groupLabel: String?
+    let channel: String?
+    let text: String?
+    let payloadHash: String?
+    let expiresAt: String?
+}
+
+/// `detail.messagesAccess` of a "Grant messages access" item (contract §5.2).
+struct MessagesAccessDetail: Decodable, Equatable, Sendable {
+    let principal: String?
+    let client: String?
+    let phoneId: String?
+    let scopes: [String]?
+    let expiresAt: String?
+}
+
+/// Why Send on the text review sheet did not go through (contract §3.3).
+enum TextSendApproveError: Error, Equatable, LocalizedError {
+    /// 409 `changed`: the text or recipient changed after it was shown.
+    case changed
+    /// 409 `expired`: the 30 minutes ran out.
+    case expired
+    /// 409 `review_required`: this screen did not count as a full review.
+    case reviewRequired
+    /// 429 `rate_limited`: more than 5 texts to this chat in an hour.
+    case rateLimited
+    /// 404: already answered somewhere else.
+    case alreadyHandled
+    case other(String?)
+
+    var errorDescription: String? {
+        switch self {
+        case .changed: return "This text changed after you opened it. Close this and review the new text."
+        case .expired: return "This text waited more than 30 minutes, so it ran out of time. Nothing was sent."
+        case .reviewRequired: return "This text can only be approved on its full review screen. Nothing was sent."
+        case .rateLimited: return "Your agents already sent 5 texts to this chat in the last hour. Try again later. Nothing was sent."
+        case .alreadyHandled: return "This text was already answered on another screen."
+        case .other(let message): return message ?? "That didn't go through. Try again."
+        }
+    }
+
+    /// Reads the runtime's answer. The status decides when the body has no code.
+    static func from(status: Int, code: String?, message: String?) -> TextSendApproveError {
+        switch (code, status) {
+        case ("changed", _): return .changed
+        case ("expired", _): return .expired
+        case ("review_required", _): return .reviewRequired
+        case ("rate_limited", _), (_, 429): return .rateLimited
+        case (_, 404): return .alreadyHandled
+        case (_, 409): return .changed
+        default: return .other(message)
+        }
+    }
 }
 
 /// `detail.phone` of a phone approval hold. Every field is optional: the
@@ -336,6 +434,26 @@ final class InboxClient: @unchecked Sendable {
               !line.isEmpty else { return nil }
         return line
     }
+    /// Send on the text review sheet (contract §5.1): `surface: "ios_sheet"` and
+    /// the `payloadHash` the sheet showed. Throws `TextSendApproveError` with
+    /// the runtime's code, so the sheet can say exactly what happened.
+    func approveTextSend(_ id: String, payloadHash: String) async throws {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        var request = try await client.authorizedRequest(path: "inbox/\(escaped)/approve", method: "POST")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["surface": "ios_sheet", "payloadHash": payloadHash])
+        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            let body = APIErrorBody.parse(data)
+            throw TextSendApproveError.from(status: http.statusCode, code: body.code, message: body.calmMessage)
+        }
+    }
+
+    /// Don't Send on the text review sheet. Deny works from any surface.
+    func denyTextSend(_ id: String) async throws {
+        try await act(id, "approve", body: ["decision": "deny", "surface": "ios_sheet"])
+    }
+
     /// Deny from a Ready card, pinned by the same content hash as Approve (a changed item answers 409).
     func denyReviewed(_ id: String, contentHash: String?) async throws {
         var body: [String: Any] = ["surface": "app", "decision": "deny"]

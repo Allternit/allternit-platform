@@ -173,6 +173,11 @@ struct InboxSheet: View {
     @State private var isConnectOpen = false
     /// A kernel approval open in its detail (the exact action, whole).
     @State private var kernelDetail: KernelApproval?
+    /// A text hold open on its full review sheet (Native Bridge; Send only there).
+    @State private var textReview: InboxItem?
+    /// An outside app's Messages access request, answered on this iPhone.
+    @State private var accessRequest: MessageAccessRequest?
+    @State private var accessNote: String?
 
     var body: some View {
         NavigationStack {
@@ -189,8 +194,8 @@ struct InboxSheet: View {
             await store.refresh()
             await done
             // A hold's notification Review action lands here: open its pane.
-            if let id = store.focusedId, let item = store.items.first(where: { $0.id == id }), item.isPhoneAction {
-                reviewing = item
+            if let id = store.focusedId, let item = store.items.first(where: { $0.id == id }), item.needsReviewScreen {
+                review(item)
             }
             // A KERNEL_APPROVAL push lands here: open its detail to read the action.
             if let key = store.focusedKernel {
@@ -199,6 +204,13 @@ struct InboxSheet: View {
         }
         .sheet(item: $kernelDetail) { KernelApprovalSheet(approval: $0) }
         .sheet(item: $reviewing) { PhoneHoldReviewSheet(item: $0) }
+        .sheet(item: $textReview) { TextSendReviewSheet(item: $0) }
+        .sheet(item: $accessRequest) { MessagesAccessRequestSheet(request: $0) }
+        .alert("Messages access", isPresented: Binding(get: { accessNote != nil }, set: { if !$0 { accessNote = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(accessNote ?? "")
+        }
         .sheet(isPresented: $isConnectOpen) { ConnectComputerSheet() }
         .onDisappear { store.focusedId = nil; store.focusedKernel = nil }
     }
@@ -296,11 +308,11 @@ struct InboxSheet: View {
                         .listRowBackground(approval.id == store.focusedKernel ? Color("AccentPrimary").opacity(0.12) : Color("BgPrimary"))
                 }
                 ForEach(store.plainItems) { item in
-                    InboxRow(item: item, onOpen: { open(item) }, onReview: { reviewing = item })
+                    InboxRow(item: item, onOpen: { open(item) }, onReview: { review(item) })
                         .id(item.id)
                         .listRowBackground(item.id == store.focusedId ? Color("AccentPrimary").opacity(0.12) : Color("BgPrimary"))
                         .swipeActions(edge: .leading) {
-                            Button(item.isPhoneAction ? "Review" : item.primary.label) { primary(item) }
+                            Button(item.needsReviewScreen ? "Review" : item.primary.label) { primary(item) }
                                 .tint(Color("AccentPrimary"))
                         }
                         .swipeActions(edge: .trailing) {
@@ -336,14 +348,35 @@ struct InboxSheet: View {
     }
 
     private func primary(_ item: InboxItem) {
-        if item.isPhoneAction {
-            reviewing = item
+        if item.needsReviewScreen {
+            review(item)
         } else if item.primary.action == "approve", item.canApprove {
             store.act(item) { try await $0.approve(item.id) }
         } else if item.primary.action == "retry", item.canRetry {
             store.act(item) { try await $0.retry(item.id) }
         } else {
             open(item)
+        }
+    }
+
+    /// Review-only items: a phone hold, a text hold, or a Messages access
+    /// request (answered on this iPhone's own sheet, never from the row).
+    private func review(_ item: InboxItem) {
+        if item.isTextSend {
+            textReview = item
+        } else if item.isMessagesAccess {
+            let model = MessagesSettingsModel.shared
+            model.reload()
+            let principal = item.detail?.messagesAccess?.principal ?? ""
+            if let request = model.adoptInboxRequest(principal: principal, scopes: item.detail?.messagesAccess?.scopes ?? []) {
+                accessRequest = request
+            } else if model.grant(for: principal) != nil {
+                accessNote = "You already answered this app. Change its access in Settings > Device Access > Messages on your iPhone."
+            } else {
+                accessNote = "Open this on the iPhone that has your messages: Settings > Device Access > Messages on your iPhone."
+            }
+        } else {
+            reviewing = item
         }
     }
 
@@ -418,7 +451,8 @@ private struct InboxRow: View {
         let busy = store.busy.contains(item.id)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text((item.isPeerHeld ? "Other agent" : item.isPhoneAction ? "Approval · Phone" : Self.words[item.kind] ?? item.kind).uppercased()
+                Text((item.isPeerHeld ? "Other agent" : item.isTextSend ? "Text · iPhone" : item.isMessagesAccess ? "Messages access"
+                      : item.isPhoneAction ? "Approval · Phone" : Self.words[item.kind] ?? item.kind).uppercased()
                      + (item.isCritical ? " · URGENT" : ""))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(item.isCritical ? .red : Color("TextSecondary"))
@@ -454,12 +488,12 @@ private struct InboxRow: View {
                     .foregroundColor(.red)
             }
             HStack(spacing: 8) {
-                Button(busy ? "Working…" : (item.isPhoneAction ? "Review" : item.primary.label)) { primaryTapped() }
+                Button(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label)) { primaryTapped() }
                     .buttonStyle(.borderedProminent)
                     .tint(Color("AccentPrimary"))
                     .controlSize(.small)
                     .disabled(busy)
-                if item.isPhoneAction || (item.canApprove && item.primary.action == "approve") {
+                if item.needsReviewScreen || (item.canApprove && item.primary.action == "approve") {
                     Button(denyLabel) {
                         store.act(item) { client in
                             if item.isPeerHeld { try await client.dismiss(item.id) } else { try await client.deny(item.id) }
@@ -479,7 +513,10 @@ private struct InboxRow: View {
         switch item.kind {
         case "email_draft": return "Don't send"
         case "suggestion": return "Not now"
-        default: return item.isPeerHeld ? "Refuse" : "Deny"
+        default:
+            if item.isTextSend { return "Don't Send" }
+            if item.isMessagesAccess { return "Don't Allow" }
+            return item.isPeerHeld ? "Refuse" : "Deny"
         }
     }
 
@@ -491,7 +528,7 @@ private struct InboxRow: View {
     }
 
     private func primaryTapped() {
-        if item.isPhoneAction {
+        if item.needsReviewScreen {
             onReview()
         } else if item.primary.action == "approve", item.canApprove {
             store.act(item) { try await $0.approve(item.id) }

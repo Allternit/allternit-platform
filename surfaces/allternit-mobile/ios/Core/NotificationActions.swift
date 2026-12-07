@@ -28,6 +28,11 @@ enum NotificationCategoryID {
     /// the app first, never approved from the lock screen.
     static let kernelApproval = "KERNEL_APPROVAL"
 
+    /// A text an agent wants to send from the iPhone, or an app asking for
+    /// Messages access (Native Bridge). Review and Deny only: a text is
+    /// approved on its full review screen, never from a notification.
+    static let textHold = "TEXT_HOLD"
+
     static let allACI: Set<String> = [aciApproval, aciHuman, aciBlocked]
 
     /// MCP app events (platform #3645/#3661, contract C6). Event and watch
@@ -71,6 +76,7 @@ enum NotificationStrings {
     static let signedOut = String(localized: "Open Allternit to sign in, then try again.")
     static let failed = String(localized: "That didn't go through. Open Allternit to try again.")
     static let alreadyHandled = String(localized: "Already handled")
+    static let reviewInApp = String(localized: "Open Allternit to review the exact text before it is sent.")
 }
 
 // MARK: - Categories
@@ -134,6 +140,8 @@ enum NotificationCategories {
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.mcpWatch,
                                    actions: [open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: NotificationCategoryID.textHold,
+                                   actions: [review, deny], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.needsFix,
                                    actions: [button(.retry, NotificationStrings.retry, auth),
                                              button(.snooze, NotificationStrings.snooze, auth)],
@@ -213,6 +221,21 @@ enum NotificationActions {
             return .reply(sessionId: sessionId, text: text)
         case .review, .open, .continueRun, .stop: return nil
         }
+    }
+
+    /// Approve from a notification is refused for review-only items: text
+    /// holds (`subkind: "text_send"`), Messages access requests, any push in
+    /// the TEXT_HOLD category or marked `approveInline: false`, even when the
+    /// server sent them under a category with an Approve button. Pure, tested.
+    static func approveAllowed(category: String, data: [String: Any]) -> Bool {
+        if category == NotificationCategoryID.textHold { return false }
+        let subkind = data["subkind"] as? String
+        let kind = data["kind"] as? String
+        if subkind == "text_send" || subkind == "messages_access" || kind == "text_send" || kind == "messages_access" {
+            return false
+        }
+        if let inline = data["approveInline"] as? Bool, !inline { return false }
+        return true
     }
 
     // MARK: Agent browser buttons (ACI_APPROVAL / ACI_HUMAN)
@@ -424,6 +447,10 @@ enum NotificationActions {
         }
         let inboxId = data["inboxId"] as? String ?? ""
         let reply = (response as? UNTextInputNotificationResponse)?.userText
+        if action == .approve, !approveAllowed(category: category, data: data) {
+            await apply(.notify(NotificationStrings.reviewInApp), request: request, inboxId: inboxId, userInfo: userInfo)
+            return
+        }
 
         let assertion = await BackgroundAssertion.begin(name: "notification-\(action.rawValue)")
         defer { Task { await assertion.end() } }

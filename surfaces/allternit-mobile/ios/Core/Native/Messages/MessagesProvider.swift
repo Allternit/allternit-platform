@@ -19,14 +19,23 @@ protocol MessagesSendHandling: AnyObject {
 /// - a chat that is not shared, or not in the principal's grant, gets the
 ///   same `permission_denied` as a chat that does not exist (no oracle).
 ///
-/// Who may read with no grant row: the owner's own agents (`bot:`,
-/// `workflow:`, `local:`) may read every chat the owner shared; outside
-/// clients (`mcp:`, `runtime:`) may read nothing until the owner allows them
-/// on the iPhone. Sending always needs an explicit `can_send` set on the iPhone.
+/// No grant row means no access, for every principal: the owner's own agents
+/// (`bot:`, `workflow:`, `local:`) and outside clients (`mcp:`, `runtime:`)
+/// alike. The owner allows each agent, chat by chat, on the iPhone
+/// (Settings > Device Access > Messages on your iPhone, plan I4). Sending
+/// always needs an explicit `can_send` set there too.
 /// Access widens only on the iPhone (D4): `permissions.reduce` refuses any `true`.
 @MainActor
 final class MessagesProvider: NativeCapabilityProvider {
-    static let shared = MessagesProvider(store: .shared)
+    static let shared: MessagesProvider = {
+        let provider = MessagesProvider(store: .shared)
+        provider.sendHandler = SendExecutor.shared
+        return provider
+    }()
+
+    /// Posted on the main queue when an agent asked for access, so the
+    /// iPhone's screens can show the request (plan I4).
+    static let accessRequestsChanged = Notification.Name("MessagesProvider.accessRequestsChanged")
 
     /// The shortcut `sync.request` runs when the person installed it (plan I3).
     static let importShortcutName = "Allternit Messages Import"
@@ -343,10 +352,21 @@ final class MessagesProvider: NativeCapabilityProvider {
         guard let scopes = p["scopes"] as? [String], !scopes.isEmpty, scopes.allSatisfy(known.contains) else {
             throw bad("scopes must list messages:read, messages:draft, messages:send or messages:attachments.")
         }
+        // Repeats from the same app are ignored: one open request per app,
+        // and an app the owner already answered (Allow or Don't Allow leaves a
+        // grant row) does not get to ask again. The owner can still change it
+        // on the agent's page.
+        if try storeCall({ try self.store.grant(for: caller.principal) }) != nil {
+            return ["requested": false, "answered": true]
+        }
+        if try storeCall({ try self.store.accessRequests() }).contains(where: { $0.principal == caller.principal }) {
+            return ["requested": true]
+        }
         let reason = (p["reason"] as? String).map { String($0.prefix(500)) }
         let request = MessageAccessRequest(principal: caller.principal, scopes: Array(Set(scopes)).sorted(),
                                            reason: reason, requestedAt: now())
         try storeCall { try self.store.addAccessRequest(request) }
+        NotificationCenter.default.post(name: Self.accessRequestsChanged, object: nil)
         return ["requested": true]
     }
 
@@ -373,12 +393,10 @@ final class MessagesProvider: NativeCapabilityProvider {
 
     // MARK: - Grant checks (every call)
 
-    /// The stored grant, or the default for the owner's own agents, or nil.
+    /// The stored grant, or nil. No row means no access for every principal,
+    /// the owner's own agents included: the owner grants each one on the iPhone.
     func effectiveGrant(_ caller: NativeCaller) throws -> MessageGrant? {
-        if let row = try storeCall({ try self.store.grant(for: caller.principal) }) { return row }
-        guard caller.isOwnAgent else { return nil }
-        return MessageGrant(principal: caller.principal, canRead: true, canSend: false, canAttachments: false,
-                            conversationIds: nil, updatedAt: Date(timeIntervalSince1970: 0), revoked: false)
+        try storeCall { try self.store.grant(for: caller.principal) }
     }
 
     /// Chats this caller may read right now: shared by the owner AND in its grant.
