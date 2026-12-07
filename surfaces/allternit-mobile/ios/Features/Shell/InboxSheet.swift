@@ -59,6 +59,11 @@ final class InboxStore: ObservableObject {
 
     private let client = InboxClient.shared
 
+    /// Only the kernel approvals (the Island strip's poll): no ready drafts, no runtime inbox.
+    func refreshKernel() async {
+        if let kernel = try? await client.kernelApprovals() { kernelItems = kernel }
+    }
+
     func refresh() async {
         // Kernel approvals come from the cloud, not the computer's runtime inbox;
         // a failure here leaves the last list rather than hiding the rest.
@@ -459,7 +464,7 @@ private struct InboxRow: View {
 
 // MARK: - AllternitOS kernel approvals
 
-private enum KernelText {
+enum KernelText {
     static func classLabel(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "Action" }
         let spaced = raw.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")

@@ -237,6 +237,8 @@ struct MainWorkspaceView: View {
         // The in-app island bar (Features/IslandBar): pill at the top of the
         // app, `allternit://bar`, "Do with Allternit". No rail tab.
         .islandBar()
+        // The Island strip (D2-15h): idle / working / approval card under the status bar. No rail tab.
+        .islandStrip()
         // Allternit calls: ring polling + the incoming / live call screens.
         .modifier(InappCallHost())
         .modifier(MeetYourBotsHost())
