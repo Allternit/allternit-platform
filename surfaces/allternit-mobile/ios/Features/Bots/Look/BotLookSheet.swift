@@ -16,13 +16,27 @@ struct BotLookSheet: View {
     @State private var custom = Color.gray
     @State private var busy = false
     @State private var seeded = false
+    /// The last Save came back without the server keeping `stage`: the look is on this device only.
+    @State private var savedDeviceOnly = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    // 11 colours + the custom-colour well = 12 cells: two full rows of 6, no lonely last row.
+    private let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 6)
+
+    /// Same meaning as the web toast: this bot's look lives on this device because the profile
+    /// does not carry `stage` (older server). Shown while that is the case, and right after a Save.
+    private var deviceOnly: Bool {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "bot-look-device-only") != nil { return true }
+        #endif
+        return savedDeviceOnly || (bot.botProfile?.stage?.variant == nil && looks.hasDeviceLook(botId: bot.id))
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if deviceOnly { deviceNotice }
                     colourBlock
                     ForEach(BotLookGroups.groups, id: \.label) { group in
                         VStack(alignment: .leading, spacing: 8) {
@@ -77,8 +91,13 @@ struct BotLookSheet: View {
     private func commit(reset: Bool) async {
         busy = true
         // `.deviceOnly` (an older server that drops `stage`) still keeps the look on this device.
-        _ = await looks.save(bot: bot, look: reset ? nil : BotLook(variant: variant, color: color))
+        let result = await looks.save(bot: bot, look: reset ? nil : BotLook(variant: variant, color: color))
         busy = false
+        if result == .deviceOnly && !reset {
+            // Say where it was kept before the sheet goes.
+            savedDeviceOnly = true
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+        }
         dismiss()
     }
 
@@ -87,7 +106,7 @@ struct BotLookSheet: View {
     private var colourBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Background colour").font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            ProjectChipWrap(spacing: 2) {
+            LazyVGrid(columns: swatchColumns, spacing: 0) {
                 ForEach(BotLookGroups.colours, id: \.name) { item in
                     let on = (color?.lowercased()) == item.hex?.lowercased()
                     Button { color = item.hex; if let h = item.hex { custom = Color(hex: h) } } label: {
@@ -96,25 +115,40 @@ struct BotLookSheet: View {
                             .frame(width: 28, height: 28)
                             .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
                             .overlay(Circle().stroke(Color("TextPrimary"), lineWidth: on ? 2 : 0).padding(-3))
-                            .frame(width: 44, height: 44)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.name)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
+                // The twelfth cell: any colour, in the same circle size.
+                ColorPicker("Pick any colour", selection: $custom, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityLabel("Pick any colour")
+                    .onChange(of: custom) { _, value in
+                        let hex = BotAccentPalette.hex(value)
+                        if hex != color?.lowercased() { color = hex }
+                    }
             }
-            ColorPicker("Pick any colour", selection: $custom, supportsOpacity: false)
-                .font(.system(size: 14))
-                .foregroundColor(Color("TextPrimary"))
-                .frame(minHeight: 44)
-                .onChange(of: custom) { _, value in
-                    let hex = BotAccentPalette.hex(value)
-                    if hex != color?.lowercased() { color = hex }
-                }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("FillNeutral")))
+    }
+
+    private var deviceNotice: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "iphone").font(.system(size: 13, weight: .medium)).padding(.top, 1)
+            Text("Saved on this device only. It syncs once the server keeps looks.")
+                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundColor(Color("TextSecondary"))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Look tiles

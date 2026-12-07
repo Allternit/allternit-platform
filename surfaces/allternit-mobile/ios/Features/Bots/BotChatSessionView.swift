@@ -114,9 +114,17 @@ struct BotChatSessionView: View {
     /// The bot's look: the open Look sheet's draft, else `botProfile.stage`, else the device copy.
     private var look: BotLook { looks.resolve(bot: bot, backdrops: backdrops) }
     private var backdropVariant: String { look.variant }
+    private var lookScheme: ColorScheme {
+        guard let own = look.color else { return systemScheme }
+        return BotAccentPalette.prefersLightText(on: own) ? .dark : .light
+    }
+    @Environment(\.colorScheme) private var systemScheme
 
     var body: some View {
         content
+            // A Look background colour decides the text: light text on a dark colour, dark text
+            // on a light one, whatever the app theme (a light Mist page in dark mode stays readable).
+            .environment(\.colorScheme, lookScheme)
             // The bot's colour: a wash at the top of its chat (and its bar), your
             // bubbles, and the drawer while this chat is open. With a stage
             // background the screens above draw only the wash over it.

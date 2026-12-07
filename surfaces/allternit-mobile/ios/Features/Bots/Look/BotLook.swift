@@ -48,6 +48,9 @@ final class BotLookStore: ObservableObject {
         return BotLook(variant: backdrops.variant(for: .bot, scope: .bot(bot.id)), color: localColor(bot.id))
     }
 
+    /// True when a colour is kept on this device for the bot (the sync path may not have it).
+    func hasDeviceLook(botId: String) -> Bool { localColor(botId) != nil }
+
     enum SaveResult { case synced, deviceOnly }
 
     /// Saves (or, with nil, resets to Settings) this bot's look: device-local first, then the
