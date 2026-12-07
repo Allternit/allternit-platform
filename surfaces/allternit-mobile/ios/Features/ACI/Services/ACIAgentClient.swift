@@ -383,6 +383,28 @@ final class ACIAgentClient: @unchecked Sendable {
         return data
     }
 
+    /// What a computer's still gave (Shell IA D2-9a). `none` = this computer has no still to give
+    /// (paired and SSH computers answer 409, an older server 404/501): the tile shows its status
+    /// line and stops asking. `failed` keeps whatever still is on screen and tries again later.
+    enum ComputerStill: Sendable {
+        case image(Data)
+        case none(String)
+        case failed(String)
+    }
+
+    func computerStill(computerId: String, runtimeId: String? = nil) async -> ComputerStill {
+        do {
+            guard let data = try await screenshot(computerId: computerId, runtimeId: runtimeId), !data.isEmpty else {
+                return .none("No picture of this screen yet.")
+            }
+            return .image(data)
+        } catch let APIError.httpError(status, _) where [404, 409, 501].contains(status) {
+            return .none("This computer doesn't share a screen picture.")
+        } catch {
+            return .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't load the picture")
+        }
+    }
+
     /// Live agent events for one computer: SSE
     /// `/api/v1/computers/:id/toolset/events`. Every frame is named
     /// `computer.action`; the real kind is `type` in the JSON. Finishes when

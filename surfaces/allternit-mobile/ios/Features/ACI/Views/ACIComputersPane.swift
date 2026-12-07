@@ -80,6 +80,20 @@ struct ACIComputersPane: View {
 
     private var loading: Bool { relay.availability == .unknown }
 
+    /// Grid and Deck show computer screens when the console is on; List is today's screen.
+    private var screensLayout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
+
+    /// Search text and Status filter for the screens (same rule as the list: not offline / asleep / stopped = online).
+    private func screenMatches(_ c: ACIComputersClient.ConsoleComputer) -> Bool {
+        switch statusFilter {
+        case .all: break
+        case .online: if !c.isOnline { return false }
+        case .offline: if c.isOnline { return false }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || c.name.localizedCaseInsensitiveContains(q)
+    }
+
     private static func isOnline(_ device: RelayRuntimeDevice) -> Bool { device.status != "offline" }
 
     /// The paired computers after search and the Status filter.
@@ -117,9 +131,18 @@ struct ACIComputersPane: View {
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
                     // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
                     if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
-                    if consoleOn { ACIConsoleSection(reloadKey: consoleReload, readsSavedServers: !isViewPreview) }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
-                    machines
+                    if consoleOn && screensLayout != .list {
+                        // Grid and Deck: each computer as its screen (D2-9a).
+                        ACIComputerScreens(layout: screensLayout, reloadKey: consoleReload,
+                                           readsSavedServers: !isViewPreview,
+                                           filter: screenMatches,
+                                           isFiltering: statusFilter != .all || !query.isEmpty,
+                                           onAdd: { addRequest = AddRequest(text: "") })
+                    } else {
+                        if consoleOn { ACIConsoleSection(reloadKey: consoleReload, readsSavedServers: !isViewPreview) }
+                        machines
+                    }
                     ACILinkedPhonesSection()
                         .padding(.top, 24)
                     ACICloudBackupsSection()
@@ -161,7 +184,7 @@ struct ACIComputersPane: View {
                         .accessibilityLabel("Search computers")
                         PhoneFilterSlotButton(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
                                               accessibilityLabelText: "Filter computers")
-                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
+                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: OverviewLayout.allCases)
                             .frame(width: 44, height: 44)
                     }
                 }
