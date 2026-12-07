@@ -1,0 +1,69 @@
+---
+title: 'Reflect API'
+description: 'Your time with Gizzi: activity stats from your own chats, plus an optional written reflection from your engine.'
+---
+
+## Overview
+
+Reflect backs Settings, Memory, Reflect. The numbers are computed by the API from your own usage records. The written reflection and its topic percentages come from your engine (Gizzi on your computer) and are stored in your memory drive under `reflections/`. You can delete them at any time.
+
+All endpoints need a Bearer token (see [Authentication](/api/authentication)) and only ever return the signed-in user's own data. Signed out returns `401`.
+
+## Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/reflect?period=30d` | Stats and series for `30d`, `90d` or `365d`, plus the stored reflection or `null`. Optional `tz_offset_minutes` (for example `-360`) so days and hours follow your clock. |
+| POST | `/api/v1/reflect/generate` | Body `{"period": "30d", "tz_offset_minutes": -360}`. Sends the stats and topic inputs to your engine and returns the same shape with the new reflection. `503 no_engine` when no engine is reachable or it has no model. |
+| DELETE | `/api/v1/reflect` | Deletes every stored reflection through your engine. `503 no_engine` when no engine is reachable or it has no model. |
+
+## Response
+
+```json
+{
+  "period": "30d",
+  "stats": {
+    "most_active_day": "Friday",
+    "peak_hour": 15,
+    "conversations": 42,
+    "days_active": 12,
+    "days_in_period": 30,
+    "time_spent_estimate_minutes": 310
+  },
+  "series": {
+    "conversations_per_day": [{ "day": "2026-11-06", "value": 2 }],
+    "messages_per_conversation": [{ "day": "2026-11-06", "value": 7.5 }],
+    "time_spent_per_day": [{ "day": "2026-11-06", "value": 18 }]
+  },
+  "reflection": null,
+  "generated_at": "2026-12-05T18:00:00Z"
+}
+```
+
+Each series has one entry per day of the period, oldest first, with zeros for quiet days. A new account, or one with no chats, gets zeros, `null` for `most_active_day` and `peak_hour`, empty-valued series and `"reflection": null`. It is not an error.
+
+## Which chats count
+
+A conversation is one chat session that has at least one model call recorded in your usage ledger. That covers chats on Allternit Cloud and every Gizzi chat that reports its model calls. A message is one such model call, which is one assistant reply, not each thing you type. Chats that never reach the ledger are not counted.
+
+## How time spent is estimated
+
+Time spent is an estimate from timestamps, not a stopwatch. Within one conversation the API sorts the reply times. A gap of 10 minutes or less counts in full. A longer gap counts as zero, because you had left. Each conversation adds 30 seconds for reading its last reply. The total is shown in minutes, and `time_spent_per_day` assigns each gap to the day it began.
+
+`peak_hour` is the local hour (0 to 23) with the most replies. `most_active_day` is the weekday on which the most conversations started; ties go to the earlier weekday.
+
+## Engine contract
+
+The API calls the engine at `{TERMINAL_SERVER_URL}/reflect*` (gizzi-code):
+
+| Call | Request | Response |
+| --- | --- | --- |
+| `GET /reflect?period=30d` | none | `{"reflection": null or {"period","text","topics":[{"label","percent"}],"generated_at"}}` |
+| `POST /reflect/generate` | `{period, tz_offset_minutes, stats, series, inputs:{by_bot[], by_surface[]}}` | `{"reflection": {...}}` |
+| `DELETE /reflect` | none | `{"deleted": <count>}` |
+
+`inputs.by_bot` and `inputs.by_surface` list `{key, conversations}` for the period. The engine reads your memory for topics and returns percentages that add up to about 100. A failed `GET` shows no reflection instead of an error.
+
+## Usage summary additions
+
+`GET /api/v1/usage/summary` accepts two more `group_by` values, `hour` (`00` to `23`) and `weekday` (`0` for Sunday to `6`), using the same `tz_offset_minutes` as `day`.

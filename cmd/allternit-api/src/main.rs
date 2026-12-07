@@ -1177,6 +1177,7 @@ async fn main() {
         .merge(allternit_api::connector_routes::connector_router())
         .merge(allternit_api::cloud_credentials_routes::cloud_credentials_router())
         .merge(allternit_api::usage_routes::usage_router())
+        .merge(allternit_api::reflect_routes::reflect_router())
         .merge(allternit_api::upload_routes::upload_router())
         .merge(allternit_api::tag_routes::tag_router())
         .merge(inference_router_router())
