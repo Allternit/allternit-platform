@@ -164,3 +164,30 @@ extension View {
         modifier(FirstVisitIntro(key: key, hero: hero))
     }
 }
+
+/// A small native hero for the ACI view intros: the view's eyebrow as block
+/// type, a glyph in a neutral tile and two placeholder lines. Static, so it
+/// needs no Reduce Motion variant.
+struct ACIIntroHero: View {
+    let key: IntroKey
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.systemBackground))
+                .overlay(Image(systemName: symbol).font(.system(size: 26, weight: .regular)).foregroundStyle(PolishTokens.ink))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PolishTokens.glassBorder, lineWidth: 1))
+                .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 8) {
+                BlockText(key.copy.eyebrow, height: 8)
+                Capsule().fill(PolishTokens.glassBorder).frame(height: 7)
+                Capsule().fill(PolishTokens.glassBorder).frame(width: 90, height: 7)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background(PolishTokens.neutralFill)
+    }
+}
