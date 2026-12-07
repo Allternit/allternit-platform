@@ -73,9 +73,12 @@ Response:
   "host_key_fingerprint": null,
   "computer_id": "cmp_9b1e0c…",
   "created_at": "2026-12-04 18:00:00",
-  "updated_at": "2026-12-04 18:00:00"
+  "updated_at": "2026-12-04 18:00:00",
+  "reused": false
 }
 ```
+
+A server is one `user@host:port` per account. If you already saved that server, the call returns the existing row (`200`, same `id`, `"reused": true`) instead of a duplicate, so its pinned host key stays and a changed key reaches `host_key_changed`. Credentials sent again replace the saved ones; none sent keeps them.
 
 ## Connect
 
