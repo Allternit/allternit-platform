@@ -1376,7 +1376,7 @@ enum RailRecentsPrefs {
     static let moreKey = "allternit-rail-recents-more"
     static let seeAllKey = "allternit-rail-recents-see-all"
     static let options = [3, 5, 10]
-    static let defaultCount = 5
+    static let defaultCount = 10
     /// How many rows one "Show more" opens.
     static let moreStep = 10
 }

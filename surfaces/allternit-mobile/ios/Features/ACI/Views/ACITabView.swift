@@ -111,9 +111,15 @@ struct ACITabView: View {
                 }
                 Group {
                     switch nav.tab {
-                    case .agent: agentPane
-                    case .computers: ACIComputersPane(onMenu: { isSidebarOpen.toggle() })
-                    case .extensions: ACIExtensionsView(onMenu: { isSidebarOpen.toggle() })
+                    case .agent:
+                        agentPane
+                            .firstVisitIntro(key: .browser, hero: { ACIIntroHero(key: .browser, symbol: "globe") })
+                    case .computers:
+                        ACIComputersPane(onMenu: { isSidebarOpen.toggle() })
+                            .firstVisitIntro(key: .computers, hero: { ACIIntroHero(key: .computers, symbol: "desktopcomputer") })
+                    case .extensions:
+                        ACIExtensionsView(onMenu: { isSidebarOpen.toggle() })
+                            .firstVisitIntro(key: .extensions, hero: { ACIIntroHero(key: .extensions, symbol: "puzzlepiece.extension") })
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -186,6 +192,7 @@ struct ACITabView: View {
                 nav.open(.agent)
                 destination = .agent(prompt)
             })
+            .firstVisitIntro(key: .teach, hero: { ACIIntroHero(key: .teach, symbol: "graduationcap") })
         }
     }
 

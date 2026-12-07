@@ -120,6 +120,10 @@ struct FilesRootsScreen: View {
     @State private var openingDisk: String?
 
     var body: some View {
+        list.firstVisitIntro(key: .files, hero: { ACIIntroHero(key: .files, symbol: "folder") })
+    }
+
+    private var list: some View {
         List {
             if model.isAsleep {
                 Section { FilesAsleepBanner(model: model) { model.askToWake() } }

@@ -25,6 +25,10 @@ struct MeetingsView: View {
     @State private var focusHandled = false
 
     var body: some View {
+        stack.firstVisitIntro(key: .meetings, hero: { ACIIntroHero(key: .meetings, symbol: "video") })
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
