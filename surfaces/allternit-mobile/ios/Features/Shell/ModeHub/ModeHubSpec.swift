@@ -225,7 +225,7 @@ enum ShellIA {
     ]
 
     /// Modes that can be added to ACI home and the drawer list as items (ids "mode.<mode>"),
-    /// Big or not. Opt-in: hidden until the user shows them in Edit.
+    /// Big or not. Shown by default (12-07); the user can hide them in Edit.
     static let aciModeItemIds: [String] = ["mode.home", "mode.bots", "mode.code"]
     /// Every id the ACI views store keeps: the 12 views, then the mode items.
     static let aciItemIds: [String] = aciViewIds + aciModeItemIds

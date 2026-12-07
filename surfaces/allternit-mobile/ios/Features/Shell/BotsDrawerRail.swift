@@ -18,6 +18,8 @@ struct BotsDrawerRail: View {
     var pull: RailPullModel? = nil
     /// Opens ACI: the row under Group chats (Eoj 12-05, same as Desktop's Bots rail).
     var onOpenAci: (() -> Void)? = nil
+    /// Opens a Big preview's view (the drawer's section opener; closes the drawer).
+    var onOpenView: ((String) -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
@@ -131,6 +133,10 @@ struct BotsDrawerRail: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let onOpenView {
+                        RailBigPreviews(onOpen: onOpenView)
+                            .padding(.top, 6)
+                    }
                     mainBotTile
                     promotedRow
                     botsSection

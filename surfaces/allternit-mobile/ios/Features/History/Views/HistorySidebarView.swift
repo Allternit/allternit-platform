@@ -219,6 +219,8 @@ struct HistorySidebarView: View {
     @StateObject private var pinsStore = RailPinsStore.shared
     /// The user's own sections and the Recents count (Shell IA I3).
     @ObservedObject private var railSections = RailSectionsStore.shared
+    /// Big previews: a Big item hides its own row.
+    @ObservedObject private var aciBig = ACIHomeStore.shared
     @ObservedObject private var store = ShellSessionsStore.shared
     @ObservedObject private var usage = UsageStore.shared
 
@@ -615,7 +617,16 @@ struct HistorySidebarView: View {
             .listRowBackground(Color.clear)
             .accessibilityHidden(true)
 
-            botsRow
+            // Up to 2 Big previews on top of Home and Code (ACI draws them inside its list).
+            if modeStore.shellMode != .aci {
+                RailBigPreviews(onOpen: openSectionView)
+                    .drawerRow()
+            }
+
+            // A row never repeats a Big preview (Eoj 12-07: Bots big + Bots row = two).
+            if !aciBig.isBig("mode.bots", in: modeStore.shellMode) {
+                botsRow
+            }
 
             if modeStore.shellMode == .aci {
                 // ACI has no sessions (Shell IA 12-04): every view, Big ones as cards on top.
@@ -1124,7 +1135,8 @@ struct HistorySidebarView: View {
         BotsDrawerRail(
             onOpen: { openBotRoute($0) },
             onOpenBot: { openBotChat($0) },
-            pull: pull
+            pull: pull,
+            onOpenView: { openSectionView($0) }
         )
     }
 
@@ -1694,10 +1706,13 @@ struct EditRailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var sections = RailSectionsStore.shared
     @ObservedObject private var pins = RailPinsStore.shared
+    @ObservedObject private var aciStore = ACIHomeStore.shared
     @AppStorage(RailRecentsPrefs.countKey) private var count = RailRecentsPrefs.defaultCount
     @AppStorage(RailRecentsPrefs.moreKey) private var more = true
     @AppStorage(RailRecentsPrefs.seeAllKey) private var seeAll = true
 
+    @State private var bigSlot = 0
+    @State private var bigPickerOpen = false
     @State private var pickerSectionId: String? = nil
     @State private var renameId: String? = nil
     @State private var renameDraft = ""
@@ -1715,6 +1730,10 @@ struct EditRailSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    BigPreviewSlots { bigSlot = $0; bigPickerOpen = true }
+                }
+
                 Section {
                     ForEach(Array(sections.sections.enumerated()), id: \.element.id) { index, section in
                         sectionRow(section, index: index)
@@ -1770,6 +1789,7 @@ struct EditRailSheet: View {
             }
             .navigationTitle("Edit rail")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $bigPickerOpen) { BigPreviewPickerView(slot: bigSlot) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

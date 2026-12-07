@@ -115,7 +115,7 @@ final class ACIViewSheetTracker: ObservableObject {
 
 /// Presents the sheet views of ACI (Files, Meetings, Phones) from ACI home and
 /// the ACI drawer list, and tells the tracker which one is up.
-private struct ACIViewSheetHost: ViewModifier {
+struct ACIViewSheetHost: ViewModifier {
     @Binding var sheet: ACIViewRoute.LocalSheet?
     @EnvironmentObject private var modeStore: AppModeStore
 
@@ -152,7 +152,7 @@ private struct ACIViewSheetHost: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func aciViewSheets(_ sheet: Binding<ACIViewRoute.LocalSheet?>) -> some View {
         modifier(ACIViewSheetHost(sheet: sheet))
     }
@@ -584,8 +584,8 @@ struct ACIDrawerViewList: View {
     }
 
     var body: some View {
-        let bigIds = store.visibleBig
-        let rest = store.visible.filter { !bigIds.contains($0) }
+        // Every Big preview (views and modes) drops out of the row list, so nothing shows twice.
+        let rest = store.visible.filter { !store.isBig($0, in: modeStore.shellMode) }
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 Text("Views")
@@ -610,14 +610,8 @@ struct ACIDrawerViewList: View {
             .padding(.leading, 12)
             .padding(.top, 10)
 
-            // Big views: cards, two to a row.
-            ForEach(Array(stride(from: 0, to: bigIds.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 8) {
-                    bigCard(bigIds[i])
-                    if i + 1 < bigIds.count { bigCard(bigIds[i + 1]) } else { Color.clear.frame(maxWidth: .infinity) }
-                }
-                .padding(.bottom, 4)
-            }
+            // Big views: the shared rail previews (same in every drawer).
+            RailBigPreviews(onOpen: onOpen)
 
             ForEach(rest, id: \.self) { id in
                 Button {
@@ -646,65 +640,8 @@ struct ACIDrawerViewList: View {
                 .accessibilityIdentifier("aciDrawerView\(id)")
             }
         }
-        // The Big cards' live lines: load once if ACI home has not yet.
-        .task { if live.computers == .loading { await live.refresh() } }
         .aciViewSheets($viewSheet)
     }
 
     private func lit(_ id: String) -> Bool { ACIViewRoute.isOnScreen(id, store: modeStore, nav: nav) }
-
-    private func bigCard(_ id: String) -> some View {
-        Button {
-            Haptics.light()
-            open(id)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                if ACIViewMeta.mode(id) != nil {
-                    ACIModeCardHero(id: id)
-                } else {
-                    ACICardPreview(id: id)
-                }
-                ACIViewIcon(id: id, size: 16)
-                    .foregroundColor(Color("TextPrimary"))
-                Text(ACIViewMeta.label(id))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .lineLimit(1)
-                Text(ACIViewLine.of(id, live: live))
-                    .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(lit(id) ? Color("FillNeutral") : Color("BgPanel"))
-            )
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(lit(id) ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("aciDrawerBig\(id)")
-    }
-}
-
-/// The Big card's picture for a mode item: the mode has no preview video, so its glyph on a still.
-struct ACIModeCardHero: View {
-    let id: String
-
-    var body: some View {
-        Color("FillNeutral")
-            .aspectRatio(ACICardPreviewAsset.aspect, contentMode: .fit)
-            .overlay {
-                if let mode = ACIViewMeta.mode(id) {
-                    ModeGlyphView(kind: mode.glyph, size: 56, weight: .light)
-                        .foregroundColor(Color("TextPrimary"))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .accessibilityHidden(true)
-    }
 }

@@ -20,6 +20,11 @@ final class ACIHomeStore: ObservableObject {
     @Published private(set) var order: [String]
     @Published private(set) var hidden: [String]
     @Published private(set) var big: [String]
+    /// Per-mode Big previews (Home, Code, Bots, ACI), keyed by ShellMode raw value.
+    /// A mode without an entry uses the shared `big`.
+    @Published private(set) var bigOverrides: [String: [String]]
+    /// Which scope the Edit rail's Big previews editor is changing (nil = all modes). UI state only.
+    @Published var bigEditScope: ShellMode?
     @Published private(set) var layout: OverviewLayout
     @Published private(set) var widgets: [String]
     /// Pinned views in the glass dock (key allternit:aci:dock, JSON array of view ids).
@@ -35,11 +40,20 @@ final class ACIHomeStore: ObservableObject {
         let savedOrder = (views?["order"] as? [Any]).map(Self.idList)
         order = savedOrder.map(Self.normalizeOrder) ?? ShellIA.aciItemIds
         var hiddenIds = (views?["hidden"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultHidden
-        // Mode items are opt-in: one the saved order has never seen starts hidden.
-        let seen = Set(savedOrder ?? [])
-        for id in ShellIA.aciModeItemIds where !seen.contains(id) && !hiddenIds.contains(id) { hiddenIds.append(id) }
+        // Mode items show by default (Eoj 12-07). One-time: a saved list that hid them
+        // (the old opt-in default) shows them; after that the user's choice sticks.
+        if !defaults.bool(forKey: Self.modesShownKey) {
+            hiddenIds.removeAll { ShellIA.aciModeItemIds.contains($0) }
+        }
         hidden = hiddenIds
         big = Array((views?["big"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultBig).suffix(ShellIA.aciMaxBig).map { $0 }
+        var overrides: [String: [String]] = [:]
+        if let raw = views?["bigByMode"] as? [String: Any] {
+            for (k, v) in raw where ShellMode(rawValue: k) != nil {
+                if let list = v as? [Any] { overrides[k] = Array(Self.idList(list).prefix(ShellIA.aciMaxBig)) }
+            }
+        }
+        bigOverrides = overrides
         layout = (defaults.string(forKey: ShellIA.Keys.aciLayout)).flatMap(OverviewLayout.init(stored:))
             ?? OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciWidgets)) as? [Any] {
@@ -62,6 +76,18 @@ final class ACIHomeStore: ObservableObject {
     var visibleBig: [String] { visible.filter(big.contains) }
     func isHidden(_ id: String) -> Bool { hidden.contains(id) }
     func isBig(_ id: String) -> Bool { big.contains(id) }
+    /// The Big previews a mode shows: its own list, else the shared one.
+    func big(for mode: ShellMode) -> [String] { bigOverrides[mode.rawValue] ?? big }
+    func isBig(_ id: String, in mode: ShellMode) -> Bool { big(for: mode).contains(id) }
+    func hasOverride(_ mode: ShellMode) -> Bool { bigOverrides[mode.rawValue] != nil }
+    /// The list the editor shows for a scope (nil = all modes).
+    func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
+    /// Back to the shared previews for `mode`.
+    func clearOverride(_ mode: ShellMode) {
+        guard bigOverrides[mode.rawValue] != nil else { return }
+        bigOverrides[mode.rawValue] = nil
+        save()
+    }
     func showsWidget(_ id: String) -> Bool { widgets.contains(id) }
     /// Dock pins that still show (a hidden view leaves the dock too).
     var dockPins: [String] { dock.filter { !hidden.contains($0) } }
@@ -97,6 +123,33 @@ final class ACIHomeStore: ObservableObject {
         save()
         return true
     }
+    /// Put `id` in Big slot `slot` (0 or 1), replacing what was there. If it sat in the other slot, the two swap.
+    /// `mode` nil edits the shared list; a mode edits (and creates) its own override.
+    func setBig(slot: Int, id: String, mode: ShellMode? = nil) {
+        guard (0..<ShellIA.aciMaxBig).contains(slot) else { return }
+        var arr = bigList(scope: mode)
+        let old: String? = slot < arr.count ? arr[slot] : nil
+        if let j = arr.firstIndex(of: id) {
+            if j == slot { return }
+            if let old { arr[j] = old; arr[slot] = id } else { arr.remove(at: j); arr.append(id) }
+        } else if old != nil {
+            arr[slot] = id
+        } else {
+            arr.append(id)
+        }
+        writeBig(Array(arr.prefix(ShellIA.aciMaxBig)), mode: mode)
+    }
+    /// Empty Big slot `slot`; a later slot moves up.
+    func removeBig(_ slot: Int, mode: ShellMode? = nil) {
+        var arr = bigList(scope: mode)
+        guard arr.indices.contains(slot) else { return }
+        arr.remove(at: slot)
+        writeBig(arr, mode: mode)
+    }
+    private func writeBig(_ list: [String], mode: ShellMode?) {
+        if let mode { bigOverrides[mode.rawValue] = list } else { big = list }
+        save()
+    }
     func toggleWidget(_ id: String) {
         guard Self.widgetIds.contains(id) else { return }
         widgets = Self.toggled(widgets, id)
@@ -121,16 +174,21 @@ final class ACIHomeStore: ObservableObject {
     /// Reset to O5: order, hidden, Big, layout and widgets.
     func reset() {
         order = ShellIA.aciItemIds
-        hidden = ShellIA.aciDefaultHidden + ShellIA.aciModeItemIds
+        hidden = ShellIA.aciDefaultHidden
         big = ShellIA.aciDefaultBig
+        bigOverrides = [:]
         layout = OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
         widgets = ShellIA.aciDefaultWidgets
         dock = ShellIA.aciDockDefaultPins
         save()
     }
 
+    /// Set on the first save after the modes-shown migration, so a later hide sticks.
+    private static let modesShownKey = "allternit:aci:modesShown1207"
+
     private func save() {
-        let views: [String: Any] = ["order": order, "hidden": hidden, "big": big]
+        defaults.set(true, forKey: Self.modesShownKey)
+        let views: [String: Any] = ["order": order, "hidden": hidden, "big": big, "bigByMode": bigOverrides]
         if let data = try? JSONSerialization.data(withJSONObject: views), let text = String(data: data, encoding: .utf8) {
             defaults.set(text, forKey: ShellIA.Keys.aciViews)
         }

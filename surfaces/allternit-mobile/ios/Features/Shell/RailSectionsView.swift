@@ -27,6 +27,7 @@ struct RailSectionsView<SessionRow: View>: View {
     @Binding var renamingId: String?
     let onNewSection: () -> Void
 
+    @EnvironmentObject private var modeStore: AppModeStore
     @State private var confirmDelete: String?
     @ReducedMotion private var reduceMotion
 
@@ -214,7 +215,10 @@ struct RailSectionsView<SessionRow: View>: View {
             .onMove { from, to in store.moveItems(in: section.id, fromOffsets: from, toOffset: to) }
         } else {
             ForEach(section.items, id: \.self) { item in
-                if item.kind == .view, RailViewMeta.isView(item.id) {
+                // A view that is a Big preview shows only as its card at the top.
+                if item.kind == .view, ACIHomeStore.shared.isBig(item.id, in: modeStore.shellMode) {
+                    EmptyView()
+                } else if item.kind == .view, RailViewMeta.isView(item.id) {
                     Button {
                         Haptics.light()
                         onOpenView(item.id)
