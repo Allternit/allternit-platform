@@ -100,6 +100,11 @@ fn kernel_object(k: &Value) -> Option<(String, DateTime<Utc>, Value)> {
         "actionClass": clip(&k["actionClass"], 32), "actionSummary": clip(&k["actionSummary"], 500),
         "actionHash": clip(&k["actionHash"], 80), "deadline": k["deadline"], "humanOnly": k["humanOnly"].as_bool().unwrap_or(true),
     });
+    let mut obj = obj;
+    let trust_host = clip(&k["trustHost"], 253);
+    if !trust_host.is_empty() {
+        obj["trustHost"] = Value::String(trust_host);
+    }
     Some((request_id, deadline, obj))
 }
 

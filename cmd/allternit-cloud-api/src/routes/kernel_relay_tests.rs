@@ -32,6 +32,7 @@ fn body(request_id: &str, deadline_secs: i64) -> ReceiveBody {
         kernel: json!({
             "requestId": request_id, "runId": "run_1", "assignee": "owner", "actionClass": "money",
             "actionSummary": "Send invoice in_1 for $40.00", "actionHash": "sha256:abc", "deadline": deadline, "humanOnly": true,
+            "trustHost": "api.example.com",
             "actionPayload": { "secret": "never relayed" },
         }),
         attention_id: Some("att_1".into()),
@@ -77,6 +78,7 @@ async fn new_request_is_stored_pushed_once_and_listed_with_the_kernel_object() {
     assert_eq!(items.len(), 1);
     let k = &items[0]["kernel"];
     assert_eq!((k["requestId"].as_str(), k["actionClass"].as_str(), k["humanOnly"].as_bool()), (Some("apr_1"), Some("money"), Some(true)));
+    assert_eq!(k["trustHost"], "api.example.com", "relay passes trustHost through");
     assert_eq!(items[0]["runtimeId"], RUNTIME);
     // Someone else's computer cannot see it.
     assert!(pending_items(&state.db, "user_other").await.unwrap().is_empty());
