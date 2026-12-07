@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +137,8 @@ internal fun ShellDrawer(
     botsBottom: (@Composable () -> Unit)? = null,
     /** The "+" on the BOTS label: create a bot. */
     onCreateBot: (() -> Unit)? = null,
+    /** True while the drawer is settled open (Shell IA 3A1): the ACI rail's Big card previews play only then. */
+    settledOpen: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
@@ -210,6 +213,17 @@ internal fun ShellDrawer(
     var armed by remember { mutableStateOf(false) }
     val openSearch by androidx.compose.runtime.rememberUpdatedState(onSearch)
     val listState = rememberLazyListState()
+    // Shell IA 3A1 (M11): the ACI rail's Big cards show their poster while the list scrolls and play their loop once
+    // it has been still for ACI_CARD_STILL_MS, for cards at least a quarter on screen, while the drawer is open;
+    // animations off = poster only.
+    val aciReduceMotion = com.allternit.core.design.rememberReducedMotion()
+    var aciListStill by remember { mutableStateOf(true) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) aciListStill = false
+        else { kotlinx.coroutines.delay(ACI_CARD_STILL_MS); aciListStill = true }
+    }
+    val aciOnScreen by remember(listState) { androidx.compose.runtime.derivedStateOf { aciRowsOnScreen(listState.layoutInfo) } }
+    val aciPlayKeys: Set<Any> = if (mode == ShellMode.Aci && settledOpen && aciListStill && !aciReduceMotion) aciOnScreen else emptySet()
     val pullConnection = remember(thresholdPx, listState) {
         object : NestedScrollConnection {
             // Handled before the list (and Compose's overscroll effect) sees the drag, so it works on a
@@ -258,6 +272,7 @@ internal fun ShellDrawer(
                     views = aciViews,
                     editing = aciEditing,
                     active = aciActiveView,
+                    playKeys = aciPlayKeys,
                     onEditing = { aciEditing = it },
                     onOpen = onOpenView,
                     onChange = { change -> com.allternit.feature.computer.AciViewsStore.update(pinContext, change) },
@@ -452,13 +467,15 @@ private val ShellMode.seeAllLabel: String
  * The ACI rail's views (A5; web src/shell/rail/AciRailViews.tsx): "Views ⋯", the Big cards two to a row (live line:
  * "Recent: host" for Browser, "2 of 3 online" for Computers), then every other shown view in the user's order, the one
  * on screen lit. ⋯ edits the same store as ACI home's ✎ sheet: show / hide, Big, Move up / down, Done.
- * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciDone`, `drawerAciBig_<id>`, `drawerAciRow_<id>`,
+ * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciDone`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`,
  * `drawerAciEditRow_<id>`, `drawerAciHide_<id>`, `drawerAciBigToggle_<id>`, `drawerAciUp_<id>`, `drawerAciDown_<id>`.
  */
 private fun LazyListScope.aciRailViews(
     views: com.allternit.feature.computer.AciViewsState,
     editing: Boolean,
     active: String?,
+    /** The rows whose Big cards play their preview loop now (Shell IA 3A1); empty = posters. */
+    playKeys: Set<Any>,
     onEditing: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
     onChange: ((com.allternit.feature.computer.AciViewsState) -> com.allternit.feature.computer.AciViewsState) -> Unit,
@@ -506,12 +523,13 @@ private fun LazyListScope.aciRailViews(
     val shown = views.visible
     val big = shown.filter { it in views.big }
     big.chunked(2).forEachIndexed { i, pair ->
-        item(key = "aci-big-$i") {
+        val rowKey = "aci-big-$i"
+        item(key = rowKey) {
             Row(
                 Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                pair.forEach { id -> AciBigCard(id, lit = active == id, onClick = { onOpen(id) }, modifier = Modifier.weight(1f).fillMaxHeight()) }
+                pair.forEach { id -> AciBigCard(id, lit = active == id, play = rowKey in playKeys, onClick = { onOpen(id) }, modifier = Modifier.weight(1f).fillMaxHeight()) }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -521,9 +539,12 @@ private fun LazyListScope.aciRailViews(
     }
 }
 
-/** A Big card on the ACI rail: icon, name and one live line. */
+/**
+ * A Big card on the ACI rail: the view's hero preview (poster, or the muted loop while [play]; Shell IA 3A1), then
+ * icon, name and one live line. A tap opens the view.
+ */
 @Composable
-private fun AciBigCard(id: String, lit: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun AciBigCard(id: String, lit: Boolean, play: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val meta = com.allternit.feature.computer.AciViews.meta(id)
@@ -548,6 +569,13 @@ private fun AciBigCard(id: String, lit: Boolean, onClick: () -> Unit, modifier: 
             .testTag("drawerAciBig_$id"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (hasAciCardPreview(id)) {
+            AciCardPreview(
+                id, play,
+                Modifier.fillMaxWidth().aspectRatio(ACI_CARD_PREVIEW_RATIO).clip(RoundedCornerShape(8.dp)).testTag("drawerAciBigPreview_$id"),
+            )
+            Spacer(Modifier.height(2.dp))
+        }
         Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
         Text(meta.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(line, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

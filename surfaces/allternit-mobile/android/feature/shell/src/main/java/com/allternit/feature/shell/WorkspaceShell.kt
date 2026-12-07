@@ -1405,6 +1405,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     botsRail = { botsDrawerRail(context, botsStore, botsRailActions) },
                     botsBottom = { com.allternit.feature.bots.BotsGroupChatsRow(botsRailActions) },
                     onCreateBot = ::createBotFromDrawer,
+                    // ACI Big card previews (3A1) play only while the drawer is settled open.
+                    settledOpen = drawer.settledValue == DrawerValue.Open && drawer.targetValue == DrawerValue.Open,
                 )
             }
         }
