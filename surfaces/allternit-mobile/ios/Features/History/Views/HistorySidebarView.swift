@@ -255,6 +255,12 @@ struct HistorySidebarView: View {
     @State private var isPhonesPresented = false
     @State private var isMeetingsPresented = false
     @State private var isCustomizePresented = false
+    @State private var isEditRailPresented = false
+    /// Recents rows past the preview that "Show N more" has opened (Desktop recentsExtra).
+    @State private var recentsExtra = 0
+    @AppStorage(RailRecentsPrefs.countKey) private var recentsCount = RailRecentsPrefs.defaultCount
+    @AppStorage(RailRecentsPrefs.moreKey) private var recentsMore = true
+    @AppStorage(RailRecentsPrefs.seeAllKey) private var recentsSeeAll = true
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
     @State private var cliPickerSurface: CLIPickerSurface? = nil
@@ -345,6 +351,9 @@ struct HistorySidebarView: View {
         }
         .sheet(isPresented: $isCustomizePresented) {
             CustomizeSheet()
+        }
+        .sheet(isPresented: $isEditRailPresented) {
+            EditRailSheet()
         }
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
@@ -468,6 +477,7 @@ struct HistorySidebarView: View {
             statusFilter = .all
             dateFilter = .all
             typeFilter = []
+            recentsExtra = 0
         }
         .onReceive(NotificationCenter.default.publisher(for: .historyMutated)) { _ in
             Task { await store.load() }
@@ -564,6 +574,8 @@ struct HistorySidebarView: View {
 
             if modeStore.shellMode == .code { onThisComputerGroup }
 
+            railTail
+
             // Room for the floating footer.
             Color.clear.frame(height: 84).drawerRow()
         }
@@ -623,23 +635,6 @@ struct HistorySidebarView: View {
             Text("Recents")
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            // "View all ›" opens the existing session overview (D7), whose ⋯
-            // menu holds Select chats and the All / Pinned / Archived views.
-            Button {
-                Haptics.light()
-                NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
-            } label: {
-                HStack(spacing: 3) {
-                    Text("View all")
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                }
-                .frame(minHeight: 32)
-                .padding(.horizontal, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("recentsSeeAll")
-            .accessibilityHint("Shows all your chats")
             recentsFilterMenu
         }
         .font(.system(size: 14))
@@ -676,13 +671,75 @@ struct HistorySidebarView: View {
         } else if recentSessions.isEmpty && pinnedSessions.isEmpty {
             emptyState.drawerRow()
         } else {
-            ForEach(recentSessions) { recentRow($0) }
+            ForEach(visibleRecents) { recentRow($0) }
                 .onMove { from, to in
-                    var ids = recentSessions.map(\.id)
+                    var ids = visibleRecents.map(\.id)
                     ids.move(fromOffsets: from, toOffset: to)
                     manualOrderRaw = ids.joined(separator: ",")
                 }
+            recentsMoreRows
         }
+    }
+
+    /// What Recents shows: the preview count, plus what "Show N more" opened.
+    private var visibleRecents: [AgentSession] {
+        Array(recentSessions.prefix(recentsCount + (recentsMore ? recentsExtra : 0)))
+    }
+
+    /// One drawer row, the same size as a recent: glyph, title, optional trailing text.
+    private func railActionRow(_ title: String, glyph: String, trailing: String = "", id: String,
+                               hint: String? = nil, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            QuietSessionRow(title: title, glyph: glyph, time: trailing) { EmptyView() }
+        }
+        .buttonStyle(DrawerRowPressStyle())
+        .drawerRow()
+        .accessibilityIdentifier(id)
+        .accessibilityLabel(title)
+        .accessibilityHint(hint ?? "")
+    }
+
+    /// "Show N more" (N = min(10, left)), then "Show less", then "See all" (Eoj 12-05, Desktop R1).
+    /// Each can be switched off in Edit rail.
+    @ViewBuilder
+    private var recentsMoreRows: some View {
+        let total = recentSessions.count
+        let remaining = total - visibleRecents.count
+        if recentsMore, remaining > 0 {
+            railActionRow("Show \(min(RailRecentsPrefs.moreStep, remaining)) more", glyph: "chevron.down",
+                          id: "recentsShowMore") {
+                recentsExtra += RailRecentsPrefs.moreStep
+            }
+        } else if recentsMore, recentsExtra > 0 {
+            railActionRow("Show less", glyph: "chevron.up", id: "recentsShowLess") { recentsExtra = 0 }
+        }
+        if recentsSeeAll {
+            railActionRow("See all", glyph: "list.bullet", trailing: total > 0 ? "\(total)" : "",
+                          id: "recentsSeeAll", hint: "Shows all your chats") {
+                NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
+            }
+        }
+    }
+
+    /// The end of the drawer's sections: Add to rail (opens Edit rail), then the Bots and ACI rows
+    /// (they left the mode switcher, Eoj 12-05). Taps only.
+    @ViewBuilder
+    private var railTail: some View {
+        railActionRow("Add to rail", glyph: "plus", id: "railAdd") { isEditRailPresented = true }
+        if modeStore.shellMode != .bots {
+            railActionRow("Bots", glyph: "person.2", id: "railBots") { go(.agents) }
+        }
+        if modeStore.shellMode != .aci {
+            railActionRow("ACI", glyph: "square.grid.2x2", id: "railAci") { openAci() }
+        }
+    }
+
+    private func openAci() {
+        ACINavStore.shared.open(.agent)
+        go(.aci)
     }
 
     /// The Arc empty state: icon tile, title, line, and the mode's New button.
@@ -917,7 +974,8 @@ struct HistorySidebarView: View {
                 go(.agents)
             },
             onOpenBot: { openBotChat($0) },
-            pull: pull
+            pull: pull,
+            onOpenAci: { openAci() }
         )
     }
 
@@ -1306,5 +1364,58 @@ extension Notification {
     var openChatSessionId: String? {
         guard let id = userInfo?["sessionId"] as? String, !id.isEmpty else { return nil }
         return id
+    }
+}
+
+// MARK: - Edit rail
+
+/// Recents choices for the drawer (Desktop rail-model recentsCount / recentsMore / recentsSeeAll,
+/// per device).
+enum RailRecentsPrefs {
+    static let countKey = "allternit-rail-recents-count"
+    static let moreKey = "allternit-rail-recents-more"
+    static let seeAllKey = "allternit-rail-recents-see-all"
+    static let options = [3, 5, 10]
+    static let defaultCount = 5
+    /// How many rows one "Show more" opens.
+    static let moreStep = 10
+}
+
+/// Edit rail: opened by the drawer's "Add to rail" row (Desktop's Edit rail sheet, folded to what
+/// the phone drawer has). Taps only: how many recents show, "Show more", "See all".
+struct EditRailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(RailRecentsPrefs.countKey) private var count = RailRecentsPrefs.defaultCount
+    @AppStorage(RailRecentsPrefs.moreKey) private var more = true
+    @AppStorage(RailRecentsPrefs.seeAllKey) private var seeAll = true
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Recents shown", selection: $count) {
+                        ForEach(RailRecentsPrefs.options, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("editRailCount")
+                    Toggle("Show more in the drawer", isOn: $more)
+                        .accessibilityIdentifier("editRailMore")
+                    Toggle("See all", isOn: $seeAll)
+                        .accessibilityIdentifier("editRailSeeAll")
+                } header: {
+                    Text("Recents")
+                } footer: {
+                    Text("Bots and ACI sit at the bottom of the drawer. Home and Code are in the mode switcher.")
+                }
+            }
+            .navigationTitle("Edit rail")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

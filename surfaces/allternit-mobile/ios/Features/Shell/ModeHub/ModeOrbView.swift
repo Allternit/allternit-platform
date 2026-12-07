@@ -100,7 +100,7 @@ struct ModeOrbView: View {
         GlassContainer(spacing: 12) {
             HStack(spacing: 2) {
                 if open {
-                    ForEach(ShellMode.allCases, id: \.self) { m in pillItem(m) }
+                    ForEach(ShellMode.switcherModes, id: \.self) { m in pillItem(m) }
                 } else {
                     orb
                 }
@@ -205,7 +205,7 @@ struct ModeOrbView: View {
 
     // MARK: Lens
 
-    private var framesReady: Bool { itemFrames.count == ShellMode.allCases.count }
+    private var framesReady: Bool { itemFrames.count == ShellMode.switcherModes.count }
 
     @ViewBuilder
     private var lensOverlay: some View {

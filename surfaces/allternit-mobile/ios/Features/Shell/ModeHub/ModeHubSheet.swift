@@ -204,7 +204,7 @@ struct ModeHubSheet: View {
 
     private var modeBar: some View {
         HStack(spacing: 2) {
-            ForEach(ShellMode.allCases, id: \.self) { m in
+            ForEach(ShellMode.switcherModes, id: \.self) { m in
                 let on = m == shownMode
                 Button {
                     if on {
