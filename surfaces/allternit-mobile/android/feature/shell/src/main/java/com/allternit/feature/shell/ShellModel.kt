@@ -126,7 +126,7 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
 internal object RailRecentsPrefs {
     private const val FILE = "allternit_shell"
     val options = listOf(3, 5, 10)
-    const val DEFAULT_COUNT = 5
+    const val DEFAULT_COUNT = 10
     /** How many rows one "Show more" opens. */
     const val MORE_STEP = 10
 

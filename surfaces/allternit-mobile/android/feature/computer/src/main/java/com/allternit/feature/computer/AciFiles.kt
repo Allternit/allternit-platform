@@ -190,6 +190,8 @@ internal fun AciComputerFilesScreen(device: AciDevice, onClose: () -> Unit, embe
     // Open, save, upload, scan, Share with… and the wake sheet (iOS FilesComputerModel + FilesSheets).
     val actions = rememberAciFileActions(device)
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // First-visit sheet; a computer's files are only reachable signed in (the host shows nothing without the shell's store).
+        com.allternit.core.design.AciViewIntroHost(com.allternit.core.design.AciViewIntro.Files, signedIn = true)
         // Two panes on wide screens (>= 700 dp, iOS regular size class): roots on the left, the open folder on the right.
         val wide = embedded && maxWidth >= 700.dp
         if (wide) {

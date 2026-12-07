@@ -247,6 +247,15 @@ fun AciRoot(host: AciHost) {
                 })
                 AciTab.Extensions -> AciExtensionsView()
             }
+            // First-visit sheets, once per account (iOS ACITabView firstVisitIntro).
+            com.allternit.core.design.AciViewIntroHost(
+                when (tab) {
+                    AciTab.Agent -> com.allternit.core.design.AciViewIntro.Browser
+                    AciTab.Computers -> com.allternit.core.design.AciViewIntro.Computers
+                    AciTab.Extensions -> com.allternit.core.design.AciViewIntro.Extensions
+                },
+                host.signedIn,
+            )
         }
         // ACI has no composer, so its mode orb sits at the bottom of the screens under the ACI header
         // (iOS ACITabView): tap shows the four modes, hold opens Shelves. The browser and a run carry it in their bars.
@@ -259,11 +268,14 @@ fun AciRoot(host: AciHost) {
     }
     if (AciNav.teachOpen) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { AciNav.teachOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            AciTeachScreen(host, onRun = { prompt ->
-                AciNav.teachOpen = false
-                AciNav.open(AciTab.Agent)
-                destination = AciDestination.Agent(prompt)
-            }, onBack = { AciNav.teachOpen = false })
+            Box(Modifier.fillMaxSize()) {
+                AciTeachScreen(host, onRun = { prompt ->
+                    AciNav.teachOpen = false
+                    AciNav.open(AciTab.Agent)
+                    destination = AciDestination.Agent(prompt)
+                }, onBack = { AciNav.teachOpen = false })
+                com.allternit.core.design.AciViewIntroHost(com.allternit.core.design.AciViewIntro.Teach, host.signedIn)
+            }
         }
     }
 }
