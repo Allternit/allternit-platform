@@ -78,11 +78,16 @@ pub fn notify_closed(handle: &tokio::runtime::Handle, request_id: &str, status: 
 
 /// Send `req` to cloud-api on the current runtime, without waiting. No-op for a request that is
 /// not for `owner`.
-pub fn notify(handle: &tokio::runtime::Handle, req: &ApprovalRequestV1, owner: &str) {
+pub fn notify(handle: &tokio::runtime::Handle, req: &ApprovalRequestV1, owner: &str, db: &crate::db::DbHandle) {
     if !for_owner(req, owner) {
         return;
     }
-    send(handle, body(req).to_string().into_bytes());
+    let mut payload = body(req);
+    if let Some(host) = db.connect().ok().and_then(|conn|
+        super::approvals::request_trust_candidate(&conn, owner, req.request_id.as_deref()?)) {
+        payload["kernel"]["trustHost"] = json!(host);
+    }
+    send(handle, payload.to_string().into_bytes());
 }
 
 #[cfg(test)]

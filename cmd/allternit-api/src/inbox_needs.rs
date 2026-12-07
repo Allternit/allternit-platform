@@ -382,6 +382,7 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             "requestId": k["requestId"], "runId": k["runId"], "assignee": k["assignee"], "actionClass": k["actionClass"],
             "actionSummary": k["actionSummary"], "actionHash": k["actionHash"], "deadline": k["deadline"], "humanOnly": k["humanOnly"],
         });
+        if let Some(host) = k["trustHost"].as_str() { it["kernel"]["trustHost"] = json!(host); }
         out.push(it);
     }
 
