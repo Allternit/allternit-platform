@@ -151,6 +151,14 @@ internal fun connectResultOf(o: JsonObject?): SshConnectResult {
     )
 }
 
+/** The result of Trust new key. */
+internal sealed interface SshTrustResult {
+    data class Answer(val result: SshConnectResult) : SshTrustResult
+    /** 409: the runtime's words (they name the key the server showed and the one given). */
+    data class Refused(val message: String) : SshTrustResult
+    data class Failed(val message: String) : SshTrustResult
+}
+
 internal data class VaultKey(val id: String, val name: String)
 internal data class FoundComputer(val name: String, val host: String, val port: Int, val address: String?)
 internal data class ConfigHost(val alias: String, val hostname: String, val user: String?, val port: Int)
@@ -184,6 +192,20 @@ internal class SshAddApi(private val backend: ChatBackend) {
         when (val r = call("POST", "/api/v1/ssh-connections/${esc(id)}/connect", buildJsonObject { if (oneTimePassword != null) put("one_time_password", oneTimePassword) }) { it.obj }) {
             is RuntimeRead.Ok -> connectResultOf(r.value)
             is RuntimeRead.Off -> SshConnectResult(success = false, status = "error", error = r.message)
+        }
+
+    /**
+     * POST /api/v1/ssh-connections/:id/trust-host-key {fingerprint}: pins the new key only if it is exactly the one the
+     * computer saw on the last host_key_changed attempt, then connects (200 = the normal connect answer). 409 = refused.
+     */
+    suspend fun trustHostKey(id: String, fingerprint: String): SshTrustResult =
+        when (val r = backend.runtimeJson("POST", "/api/v1/ssh-connections/${esc(id)}/trust-host-key", buildJsonObject { put("fingerprint", fingerprint) }.toString())) {
+            is RuntimeCall.Ok -> SshTrustResult.Answer(connectResultOf(r.body.obj))
+            RuntimeCall.NoComputer -> SshTrustResult.Failed(NO_COMPUTER_COPY)
+            is RuntimeCall.Http ->
+                if (r.status == 409) SshTrustResult.Refused(r.message?.takeIf { it.isNotBlank() } ?: "The key changed again, so Allternit did not trust it. Try again.")
+                else SshTrustResult.Failed(runtimeFailure(r.status, r.code, r.message).message)
+            is RuntimeCall.Failed -> SshTrustResult.Failed(r.message)
         }
 
     /** GET /api/v1/ssh-keys: the vault keys on that computer. */
@@ -354,6 +376,10 @@ internal fun AciAddComputerSheet(backend: ChatBackend, initial: String, onDismis
     var requestError by remember { mutableStateOf<String?>(null) }
     var otp by remember { mutableStateOf("") }
     var copy by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    // Trust new key: the confirm step is open / its request is running / the 409 words it got.
+    var trustConfirm by remember { mutableStateOf(false) }
+    var trustBusy by remember { mutableStateOf(false) }
+    var trustRefused by remember { mutableStateOf<String?>(null) }
 
     // Scan and read only while the sheet is open (S0 §8: no background scanning).
     LaunchedEffect(scanNonce) { found = null; found = api.discover() }
@@ -378,6 +404,8 @@ internal fun AciAddComputerSheet(backend: ChatBackend, initial: String, onDismis
     }
 
     suspend fun connect(id: String, password: String? = null) {
+        trustConfirm = false
+        trustRefused = null
         phase = AddPhase.Connecting
         requestError = null
         result = api.connect(id, password)
@@ -404,6 +432,21 @@ internal fun AciAddComputerSheet(backend: ChatBackend, initial: String, onDismis
                 }
                 is RuntimeRead.Off -> { phase = AddPhase.Idle; requestError = r.message }
             }
+        }
+    }
+
+    /** Pin the key the server showed, then continue the connect flow with its answer. */
+    fun trustNewKey(fingerprint: String) {
+        val host = current ?: return
+        if (busy || trustBusy) return
+        trustBusy = true
+        scope.launch {
+            when (val t = api.trustHostKey(host.id, fingerprint)) {
+                is SshTrustResult.Answer -> { trustRefused = null; trustConfirm = false; result = t.result; phase = AddPhase.Done; onSaved() }
+                is SshTrustResult.Refused -> { trustConfirm = false; trustRefused = t.message }
+                is SshTrustResult.Failed -> { trustConfirm = false; trustRefused = t.message }
+            }
+            trustBusy = false
         }
     }
 
@@ -515,6 +558,9 @@ internal fun AciAddComputerSheet(backend: ChatBackend, initial: String, onDismis
                 shown != null -> ResultCard(
                     shown, parsed?.host.orEmpty(), hasKey = current?.keyId != null, otp = otp, onOtp = { otp = it }, copy = copy,
                     onSignInOnce = { signInOnce() }, onCopyKey = { copyPublicKey() }, onRetry = { saveAndConnect() },
+                    trustConfirm = trustConfirm, trustBusy = trustBusy, trustRefused = trustRefused,
+                    onTrustOpen = { trustRefused = null; trustConfirm = true }, onTrustCancel = { trustConfirm = false },
+                    onTrust = { fp -> trustNewKey(fp) },
                 )
             }
             if (shown?.success == true) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { AciPillButton("Done", "aciAddDone") { onDismiss() } }
@@ -634,6 +680,8 @@ private fun Mono(text: String, secondary: Boolean = false) {
 private fun ResultCard(
     r: SshConnectResult, host: String, hasKey: Boolean, otp: String, onOtp: (String) -> Unit, copy: Pair<Boolean, String>?,
     onSignInOnce: () -> Unit, onCopyKey: () -> Unit, onRetry: () -> Unit,
+    trustConfirm: Boolean = false, trustBusy: Boolean = false, trustRefused: String? = null,
+    onTrustOpen: () -> Unit = {}, onTrustCancel: () -> Unit = {}, onTrust: (String) -> Unit = {},
 ) {
     val c = AllternitTheme.colors
     when {
@@ -680,7 +728,27 @@ private fun ResultCard(
             Warn(r.error.orEmpty(), AllternitStatic.StatusError)
             r.fingerprint?.let { Mono("Seen now $it", secondary = true) }
             r.expectedFingerprint?.let { Mono("Trusted $it") }
-            AciPillButton("Try again", "aciAddRetry") { onRetry() }
+            trustRefused?.let { Warn(it, AllternitStatic.StatusError) }
+            val seen = r.fingerprint
+            if (trustConfirm && seen != null) {
+                Column(Modifier.testTag("aciAddTrustConfirmCard"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Trust the new key for $host?", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Mono("New $seen", secondary = true)
+                    r.expectedFingerprint?.let { Mono("Trusted until now $it") }
+                    Text("Only trust it if you changed this server’s key.", color = c.textSecondary, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.alpha(if (trustBusy) 0.45f else 1f)) {
+                            AciPillButton(if (trustBusy) "Trusting…" else "Trust new key", "aciAddTrustConfirm") { if (!trustBusy) onTrust(seen) }
+                        }
+                        AciPillButton("Cancel", "aciAddTrustCancel") { if (!trustBusy) onTrustCancel() }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (seen != null) AciPillButton("Trust new key", "aciAddTrustNewKey") { onTrustOpen() }
+                    AciPillButton("Try again", "aciAddRetry") { onRetry() }
+                }
+            }
         }
         else -> StateCard(if (r.status == "unreachable") "aciAddStateUnreachable" else "aciAddStateError") {
             Warn(r.error.orEmpty(), if (r.status == "unreachable") AllternitStatic.StatusWarning else AllternitStatic.StatusError)
