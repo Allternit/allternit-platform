@@ -72,6 +72,8 @@ import {
   parseHostOrThrow,
   parseSelection,
   formatHost,
+  trustNewKey,
+  describeTrust,
   type AddResult,
   type ParsedHost,
 } from "@/cli/work/add-computer"
@@ -713,8 +715,23 @@ const ComputersAddCommand = cmd({
       .option("copy-public-key", { type: "boolean", describe: "print the public key to put on the host if the sign-in is refused" })
       .option("import-ssh-config", { type: "boolean", describe: "pick hosts from your ~/.ssh/config" })
       .option("discover", { type: "boolean", describe: "pick from SSH servers found on your network" })
+      .option("trust-new-key", {
+        type: "string",
+        describe: "the host key changed and you changed it yourself: trust this new fingerprint (SHA256:...) for the saved server, then connect",
+      })
       .option("json", { type: "boolean", describe: "print the result as JSON (no prompts)" }),
   handler: (args) => guard(async () => {
+    if (args.trustNewKey !== undefined) {
+      if (!args.target || args.importSshConfig || args.discover)
+        throw new Error("Use --trust-new-key with one saved server: gizzi computers add user@host[:port] --trust-new-key SHA256:...")
+      const parsed = parseHostOrThrow(String(args.target))
+      const label = formatHost(parsed)
+      const result = await trustNewKey(parsed, String(args.trustNewKey))
+      if (args.json) process.stdout.write(JSON.stringify({ ...result, target: label }, null, 2) + "\n")
+      else describeTrust(result, label).forEach((line) => process.stdout.write(line + "\n"))
+      if (result.state !== "connected" || result.trustRefused) process.exitCode = 1
+      return
+    }
     const targets: AddTarget[] = []
     if (args.importSshConfig) {
       const cfg = await listConfigHosts()

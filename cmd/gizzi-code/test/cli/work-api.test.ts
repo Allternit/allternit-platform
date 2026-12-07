@@ -270,6 +270,49 @@ describe("computers add", () => {
     expect(calls[1].body).toMatchObject({ host: "fe80::1", port: 2200, username: "deploy", auth_type: "key", key_id: "key_1" })
   })
 
+  test("--trust-new-key connects first, trusts only the key the server shows, prints both fingerprints", async () => {
+    const saved = [{ id: "ssh_1", host: "box", port: 22, username: "root", key_id: "key_1", host_key_fingerprint: "SHA256:old" }]
+    const changed = { id: "ssh_1", status: "host_key_changed", fingerprint: "SHA256:new", expected_fingerprint: "SHA256:old" }
+    reply = (url) => {
+      if (url.endsWith("/api/v1/ssh-connections")) return json(saved)
+      if (url.endsWith("/connect")) return json(changed)
+      return json({ id: "ssh_1", status: "connected", success: true, fingerprint: "SHA256:new" })
+    }
+    const { trustNewKey, describeTrust, parseHost } = await add()
+    const ok = await trustNewKey(parseHost("root@box")!, " SHA256:new ")
+    expect(ok.state).toBe("connected")
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://gw.test/api/v1/ssh-connections",
+      "POST http://gw.test/api/v1/ssh-connections/ssh_1/connect",
+      "POST http://gw.test/api/v1/ssh-connections/ssh_1/trust-host-key",
+    ])
+    expect(calls[2].body).toEqual({ fingerprint: "SHA256:new" })
+    expect(describeTrust(ok, "root@box").join("\n")).toContain("SHA256:new")
+
+    // A different fingerprint is never sent to trust-host-key.
+    calls.length = 0
+    const wrong = await trustNewKey(parseHost("root@box")!, "SHA256:evil")
+    expect(wrong.trustRefused).toMatchObject({ code: "fingerprint_mismatch", seenFingerprint: "SHA256:new", givenFingerprint: "SHA256:evil" })
+    expect(calls.some((c) => c.url.endsWith("/trust-host-key"))).toBe(false)
+    const text = describeTrust(wrong, "root@box").join("\n")
+    expect(text).toContain("SHA256:new")
+    expect(text).toContain("SHA256:evil")
+
+    // The runtime's 409 is a refusal with its fingerprints.
+    calls.length = 0
+    reply = (url) => {
+      if (url.endsWith("/api/v1/ssh-connections")) return json(saved)
+      if (url.endsWith("/connect")) return json(changed)
+      return json({ error: "host_key_not_seen", message: "Connect again first.", seen_fingerprint: null, given_fingerprint: "SHA256:new", trusted_fingerprint: "SHA256:old" }, 409)
+    }
+    const refused = await trustNewKey(parseHost("root@box")!, "SHA256:new")
+    expect(refused.trustRefused).toMatchObject({ code: "host_key_not_seen", givenFingerprint: "SHA256:new", trustedFingerprint: "SHA256:old" })
+
+    // No pinned saved server: a plain reason.
+    reply = () => json([{ ...saved[0], host_key_fingerprint: null }])
+    await expect(trustNewKey(parseHost("root@box")!, "SHA256:new")).rejects.toThrow(/no trusted key yet/)
+  })
+
   test("one-time password goes only in the connect body", async () => {
     reply = () => json({ id: "ssh_1", status: "connected", success: true, key_installed: true })
     const { connectConnection } = await add()
