@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,10 +13,15 @@ vi.mock('electron', () => ({ systemPreferences: { canPromptTouchID: os.canPrompt
 vi.mock('child_process', () => ({ execFile: os.execFile }));
 
 import {
+  autonomyPresenceProof,
+  autonomyPresenceRefusal,
   createPresenceBridge,
   forwardPresenceSystemEvents,
   kernelApproveRequestId,
+  KERNEL_AUTONOMY_PATH,
   KERNEL_RESOLVE_PATH,
+  kernelAutonomyPutLevel,
+  mintAutonomyPresenceProof,
   mintPresenceProof,
   PRESENCE_CONFIRM_LIMIT,
   PRESENCE_CONFIRM_WINDOW_MS,
@@ -23,6 +29,7 @@ import {
   PRESENCE_IPC,
   PRESENCE_REASON_MAX,
   presenceReasonText,
+  presenceSecretFromHumanProof,
   registerPresenceIpc,
 } from './presence.js';
 
@@ -154,5 +161,100 @@ describe('renderer presence bridge (D2-13a)', () => {
       { type: 'suspend', at: clock },
       { type: 'resume', at: clock },
     ]);
+  });
+});
+
+describe('autonomy level change presence proof (D2-15e)', () => {
+  const realPlatform = process.platform;
+  const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
+  const NOW = 1_800_000_000;
+  const nowUnix = () => NOW;
+
+  // What allternit-api must check (GAP: authority/presence.rs has no autonomy verifier yet):
+  // HMAC(secret, "allternit.presence.autonomy.v1\n<METHOD>\n<path>\n<level>\n<expires>").
+  const verifies = (proof: string, method: string, path: string, level: string, now = NOW) => {
+    const [v, exp, mac] = proof.split('.');
+    const expires = Number(exp);
+    if (v !== 'v1' || !Number.isInteger(expires) || expires < now || expires > now + 120) return false;
+    return mac === createHmac('sha256', SECRET).update(`allternit.presence.autonomy.v1\n${method}\n${path}\n${level}\n${expires}`).digest('hex');
+  };
+
+  beforeEach(() => {
+    os.canPromptTouchID.mockReset().mockReturnValue(true);
+    os.promptTouchID.mockReset().mockResolvedValue(undefined);
+    os.execFile.mockReset();
+  });
+  afterEach(() => { setPlatform(realPlatform); });
+
+  it('fixed vector for allternit-api to match', () => {
+    expect(mintAutonomyPresenceProof(SECRET, 'PUT', KERNEL_AUTONOMY_PATH, 'full', 1_800_000_060)).toBe(
+      'v1.1800000060.a233a2b1113c0f4dabd818eeba2e30bde2cb627d8e7775b33838aadef50365d6',
+    );
+  });
+
+  it('a proof for one level is not valid for another level, method, path, or as an approval proof', () => {
+    const proof = mintAutonomyPresenceProof(SECRET, 'put', KERNEL_AUTONOMY_PATH, 'ask_risky', NOW + 60);
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'ask_risky')).toBe(true);
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'full')).toBe(false);
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'ask_first')).toBe(false);
+    expect(verifies(proof, 'POST', KERNEL_AUTONOMY_PATH, 'ask_risky')).toBe(false);
+    expect(verifies(proof, 'PUT', '/api/v1/kernel/approvals/resolve', 'ask_risky')).toBe(false);
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'ask_risky', NOW + 61)).toBe(false);
+    // Separate domain: never the same MAC as an approval proof for a look-alike request id.
+    expect(proof).not.toBe(mintPresenceProof(SECRET, `PUT\n${KERNEL_AUTONOMY_PATH}\nask_risky`, NOW + 60));
+  });
+
+  it('gates only a PUT of a known level to the autonomy route', () => {
+    expect(kernelAutonomyPutLevel('PUT', KERNEL_AUTONOMY_PATH, body({ level: 'full' }))).toBe('full');
+    expect(kernelAutonomyPutLevel('put', KERNEL_AUTONOMY_PATH, body({ level: 'ask_first' }))).toBe('ask_first');
+    expect(kernelAutonomyPutLevel('GET', KERNEL_AUTONOMY_PATH, undefined)).toBeNull();
+    expect(kernelAutonomyPutLevel('POST', KERNEL_AUTONOMY_PATH, body({ level: 'full' }))).toBeNull();
+    expect(kernelAutonomyPutLevel('PUT', '/api/v1/autonomy', body({ level: 'full' }))).toBeNull();
+    expect(kernelAutonomyPutLevel('PUT', KERNEL_AUTONOMY_PATH, body({ level: 'everything' }))).toBeNull();
+    expect(kernelAutonomyPutLevel('PUT', KERNEL_AUTONOMY_PATH, new TextEncoder().encode('{').buffer as ArrayBuffer)).toBeNull();
+  });
+
+  it('macOS: main runs its own Touch ID prompt naming the new level and mints a proof for that level only', async () => {
+    setPlatform('darwin');
+    const outcome = await autonomyPresenceProof({ secret: SECRET, method: 'PUT', pathname: KERNEL_AUTONOMY_PATH, level: 'full', nowUnix });
+    expect(os.promptTouchID).toHaveBeenCalledWith('set how much agents may do on their own to "Hands-off"');
+    expect(outcome.kind).toBe('proof');
+    const proof = outcome.kind === 'proof' ? outcome.proof : '';
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'full')).toBe(true);
+    expect(verifies(proof, 'PUT', KERNEL_AUTONOMY_PATH, 'ask_risky')).toBe(false);
+  });
+
+  it('no Touch ID / Hello (Mac without it, Linux): no prompt and no proof, the PUT goes on', async () => {
+    setPlatform('darwin');
+    os.canPromptTouchID.mockReturnValue(false);
+    expect(await autonomyPresenceProof({ secret: SECRET, method: 'PUT', pathname: KERNEL_AUTONOMY_PATH, level: 'full', nowUnix }))
+      .toEqual({ kind: 'no-proof', detail: 'Touch ID is not available on this Mac.' });
+    setPlatform('linux');
+    expect(await autonomyPresenceProof({ secret: SECRET, method: 'PUT', pathname: KERNEL_AUTONOMY_PATH, level: 'ask_risky', nowUnix }))
+      .toMatchObject({ kind: 'no-proof' });
+    expect(os.promptTouchID).not.toHaveBeenCalled();
+  });
+
+  it('a cancelled prompt refuses the change with a 403 that says nothing changed', async () => {
+    setPlatform('darwin');
+    os.promptTouchID.mockRejectedValue(new Error('cancelled'));
+    const outcome = await autonomyPresenceProof({ secret: SECRET, method: 'PUT', pathname: KERNEL_AUTONOMY_PATH, level: 'full', nowUnix });
+    expect(outcome.kind).toBe('refused');
+    if (outcome.kind !== 'refused') return;
+    const res = autonomyPresenceRefusal(outcome.result);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: 'Touch ID did not confirm it was you. The autonomy level was not changed.',
+      presence: 'cancelled',
+    });
+  });
+
+  it('takes the secret only from main\'s own desktop human proof', () => {
+    expect(presenceSecretFromHumanProof(`desktop:${SECRET}`)).toBe(SECRET);
+    expect(presenceSecretFromHumanProof('desktop:')).toBeNull();
+    expect(presenceSecretFromHumanProof(SECRET)).toBeNull();
+    expect(presenceSecretFromHumanProof(null)).toBeNull();
   });
 });

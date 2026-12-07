@@ -54,7 +54,7 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, registerPresenceIpc } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc } from './presence.js';
 import { officeEngineManager } from './office-engine-manager.js';
 import { factoryEngineManager, bundledGizziBinary } from './factory-engine-manager.js';
 import { fabricWorkerManager, type FabricWorkerState } from './fabric-worker-manager.js';
@@ -3392,6 +3392,29 @@ app.whenReady().then(async () => {
         if (proof) headers.set(PRESENCE_PROOF_HEADER, proof);
       }
 
+      // D2-15e: a person changing the kernel autonomy level (PUT
+      // /api/v1/kernel/autonomy, person-only) gets main's own Touch ID / Hello
+      // prompt naming the new level; the proof is bound to method + path +
+      // level. No Touch ID / Hello here: sent with no proof (allternit-api
+      // records "no proof"). Cancelled or busy: the change is refused.
+      const personWindow = Boolean(desktopProof) && headers.get(HUMAN_PROOF_HEADER) === desktopProof;
+      const autonomyLevel = personWindow ? kernelAutonomyPutLevel(request.method, url.pathname, requestBody) : null;
+      const presenceSecret = autonomyLevel ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (autonomyLevel && presenceSecret) {
+        const outcome = await autonomyPresenceProof({
+          secret: presenceSecret,
+          method: request.method,
+          pathname: url.pathname,
+          level: autonomyLevel,
+        });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] Autonomy change refused: presence ${outcome.result.reason}`);
+          return autonomyPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info('[Protocol] Autonomy change sent without a presence proof: no Touch ID / Windows Hello');
+      }
+
       const response = await fetch(targetUrl, {
         method: request.method,
         headers,
@@ -5563,13 +5586,6 @@ ipcMain.handle('window:close', (event) => {
 });
 
 ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false);
-
-ipcMain.handle('window:fullscreen', (_event, enabled?: boolean) => {
-  if (!mainWindow) return { fullscreen: false };
-  const next = enabled !== undefined ? enabled : !mainWindow.isFullScreen();
-  mainWindow.setFullScreen(next);
-  return { fullscreen: next };
-});
 
 // D2-14a: full screen for the main app window only. The Island, pill and cursor windows are
 // fullscreenable:false and never match this sender check.
