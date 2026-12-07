@@ -3,13 +3,6 @@ package com.allternit.feature.computer
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,7 +59,6 @@ import com.allternit.core.design.LocalDockLeadState
 import com.allternit.core.design.LocalDockOffset
 import com.allternit.core.design.LocalIsViewPreview
 import com.allternit.core.design.PixelWordmark
-import com.allternit.core.design.rememberReducedMotion
 import com.allternit.core.design.R as DesignR
 import kotlin.math.roundToInt
 
@@ -99,18 +90,8 @@ internal val ACI_TEXT_ONLY_VIEWS = setOf("teach", "files", "phones")
 @Composable
 internal fun AciLivePreview(id: String, keyLine: String, live: Boolean, content: @Composable () -> Unit, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
-    val reduced = rememberReducedMotion()
     Box(modifier.fillMaxSize().clipToBounds().background(c.fillNeutral).clearAndSetSemantics {}) {
         if (live) {
-            // Fade in and settle from 1.02 when the screen mounts (300 ms); at once when animations are off.
-            val appear = remember { Animatable(if (reduced) 1f else 0f) }
-            LaunchedEffect(Unit) { if (!reduced) appear.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
-            // A slow vertical pan (12 s each way, at most 48 dp, never past the screen's own edge); none when animations are off.
-            val drift = if (reduced) null else rememberInfiniteTransition(label = "aciPreviewDrift").animateFloat(
-                initialValue = 0f, targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(12_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "aciPreviewDriftValue",
-            )
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val boxW = constraints.maxWidth.toFloat()
@@ -119,7 +100,6 @@ internal fun AciLivePreview(id: String, keyLine: String, live: Boolean, content:
                 val scale = if (boxW > 0f) boxW / vwPx else 0f
                 // A tall box (Deck, Big) gets a taller window rather than empty room under the screen.
                 val vhPx = if (scale > 0f) maxOf(with(density) { PREVIEW_VIEW_H.dp.toPx() }, boxH / scale) else 0f
-                val travel = if (scale > 0f) minOf(with(density) { 48.dp.toPx() }, maxOf(0f, vhPx * scale - boxH)) else 0f
                 if (scale > 0f) {
                     Box(
                         Modifier
@@ -127,12 +107,9 @@ internal fun AciLivePreview(id: String, keyLine: String, live: Boolean, content:
                                 val p = measurable.measure(Constraints.fixed(vwPx.roundToInt(), vhPx.roundToInt()))
                                 layout(cons.maxWidth, cons.maxHeight) {
                                     p.placeWithLayer(0, 0) {
-                                        val settle = 1.02f - 0.02f * appear.value
                                         transformOrigin = TransformOrigin(0f, 0f)
-                                        scaleX = scale * settle
-                                        scaleY = scale * settle
-                                        alpha = appear.value
-                                        translationY = if (travel >= 4f) -travel * (drift?.value ?: 0f) else 0f
+                                        scaleX = scale
+                                        scaleY = scale
                                     }
                                 }
                             }
