@@ -20,6 +20,7 @@ struct BotPageView: View {
     @State private var channelNames: [String]? = nil
     @StateObject private var summary = BotSummaryModel()
     @State private var isEditFormPresented = false
+    @State private var isLookPresented = false
 
     /// The bot's own colour (given, or read from its art).
     private var accent: Color? {
@@ -42,6 +43,10 @@ struct BotPageView: View {
         .sheet(isPresented: $isEditFormPresented) {
             EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
         }
+        // The hub's Look row: the same Look sheet as ⋯ › Look (banner colour lives there).
+        .sheet(isPresented: $isLookPresented) {
+            BotLookSheet(bot: bot, accent: colors.hex(for: bot))
+        }
         .task {
             desktop.fetchStatusIfNeeded(botId: bot.id)
             async let contacts: Void = InappCallStore.shared.loadCallableContacts(botId: bot.id)
@@ -55,14 +60,29 @@ struct BotPageView: View {
     private var embedded: Bool { onOpenThreads != nil }
 
     private var pageColumn: some View {
+        ScrollViewReader { proxy in
         VStack(spacing: 16) {
             banner
             BotSummaryTiles(bot: bot, model: summary)
             rows
+            // The bot settings hub rows (Shell IA M1): tiles lead, rows follow.
+            BotSettingsHubCard(bot: bot, memoryValue: summary.summary?.memory?.count.map { "\($0) saved" }) {
+                isLookPresented = true
+            }
+            .id("bot-settings-hub")
             BotReportCardSection(bot: bot)
             recentActivity
         }
         .padding(.bottom, 32)
+        #if DEBUG
+        // `-scroll-bot-settings 1`: scroll the Settings card into view (screenshots).
+        .task {
+            guard UserDefaults.standard.string(forKey: "scroll-bot-settings") != nil else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            proxy.scrollTo("bot-settings-hub", anchor: .top)
+        }
+        #endif
+        }
     }
 
     private var banner: some View {
