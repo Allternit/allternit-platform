@@ -111,24 +111,6 @@ private struct BotGroupRecord: Codable {
     let updated_at: String
 }
 
-/// `GET /api/v1/cowork/memory?bot=` row (lib/bots/bot-memory-server.ts).
-struct BotMemoryItem: Decodable, Identifiable, Hashable, Sendable {
-    let id: String
-    let content: String
-    let type: String
-    let source: String?
-    let createdAt: String
-
-    enum CodingKeys: String, CodingKey {
-        case id, content, type, source
-        case createdAt = "created_at"
-    }
-}
-
-private struct BotMemoryListResponse: Decodable {
-    let memories: [BotMemoryItem]?
-}
-
 /// `GET /api/v1/gateway/bots/:id/channels` row (lib/gateway/api.ts BotChannel).
 struct BotChannel: Decodable, Identifiable, Hashable, Sendable {
     let accountId: String
@@ -401,12 +383,7 @@ final class BotModeClient: @unchecked Sendable {
 
     // MARK: Memory (cowork memory, scoped by bot)
 
-    func listMemories(botId: String) async throws -> [BotMemoryItem] {
-        let response: BotMemoryListResponse = try await client.get(
-            path: "cowork/memory?bot=\(Self.query(botId))&limit=200"
-        )
-        return response.memories ?? []
-    }
+    // The bot's saved list comes from MemoryHubClient.listSaved(botId:) (GET /memory/saved?bot=).
 
     func addMemory(botId: String, content: String, type: String = "fact", source: String = "user") async throws {
         try await client.post(path: "cowork/memory", body: AddMemoryBody(bot: botId, content: content, type: type, source: source))

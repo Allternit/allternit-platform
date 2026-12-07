@@ -136,18 +136,36 @@ enum BehaviorField: String, CaseIterable, Identifiable {
         case .emoji: return "Emoji"
         }
     }
+    // Words match web BEHAVIOR_CONTROLS (MemoryBehaviorView), used by the
+    // bot's Behavior and by Settings › Memory › Behavior.
     var less: String {
         switch self {
-        case .warmth: return "Plain"
-        case .enthusiasm: return "Calm"
-        case .headers, .emoji: return "Fewer"
+        case .warmth: return "Cooler"
+        case .enthusiasm: return "Calmer"
+        case .headers: return "Fewer"
+        case .emoji: return "Less"
         }
     }
     var more: String {
         switch self {
-        case .warmth: return "Warm"
-        case .enthusiasm: return "Upbeat"
+        case .warmth: return "Warmer"
+        case .enthusiasm: return "Livelier"
         case .headers, .emoji: return "More"
+        }
+    }
+    /// The status line's words ("Fewer lists", "No emoji").
+    var lessShort: String {
+        switch self {
+        case .headers: return "Fewer lists"
+        case .emoji: return "No emoji"
+        default: return less
+        }
+    }
+    var moreShort: String {
+        switch self {
+        case .headers: return "More lists"
+        case .emoji: return "More emoji"
+        default: return more
         }
     }
     func word(_ stop: BehaviorStop) -> String {
@@ -162,14 +180,19 @@ enum BehaviorField: String, CaseIterable, Identifiable {
 struct BotBehavior: Decodable {
     var stops: [BehaviorField: BehaviorStop]
     var instructions: String
+    /// The bot sets something of its own (`style`); false = it inherits Gizzi.
+    var setsOwn: Bool
 
     private struct Effective: Decodable {
         var warmth: String?; var enthusiasm: String?; var headers: String?; var emoji: String?; var instructions: String?
     }
-    private enum CodingKeys: String, CodingKey { case effective }
+    private enum CodingKeys: String, CodingKey { case effective, style }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let own = (try? c.decodeIfPresent(Effective.self, forKey: .style)) ?? nil
+        setsOwn = [own?.warmth, own?.enthusiasm, own?.headers, own?.emoji].contains { ($0 ?? "default") != "default" }
+            || !(own?.instructions ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let e = (try? c.decodeIfPresent(Effective.self, forKey: .effective)) ?? nil
         func stop(_ raw: String?) -> BehaviorStop { raw.flatMap(BehaviorStop.init(rawValue:)) ?? .default }
         stops = [.warmth: stop(e?.warmth), .enthusiasm: stop(e?.enthusiasm), .headers: stop(e?.headers), .emoji: stop(e?.emoji)]

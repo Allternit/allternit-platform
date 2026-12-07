@@ -41,6 +41,9 @@ enum EmptyArtKind: CaseIterable {
     case network
     /// Calendar, schedules, events.
     case calendar
+    /// A page that writes itself: something is being written (Reflect
+    /// generating). Shell IA M9; web empty-art.tsx `writing`, own 4.8 s loop.
+    case writing
     /// The real Gizzi mascot walking (agent and terminal screens).
     case gizzi
     /// The Connect sheet scene, fixed at `asleep` (no status call).
@@ -250,6 +253,7 @@ private struct EmptyArtPainter {
         case .flow: flow(c)
         case .network: network(c)
         case .calendar: calendar(c)
+        case .writing: writing(c)
         // Not line drawings: EmptyArt renders these as views.
         case .gizzi, .connectScene: break
         }
@@ -814,6 +818,44 @@ private struct EmptyArtPainter {
         layer(c, sx: cloudSX, sy: cloudSY, origin: pt(72.408, 16.111), opacity: cloudO) { c in
             solid(c, svg("M64 18 a4 4 0 0 1 4 -6 a5 5 0 0 1 9 0 a4 4 0 0 1 3 7 a3.5 3.5 0 0 1 -4 4 h-9 a3.5 3.5 0 0 1 -3 -5 Z"))
             stroke(c, svg("M71.5 12.5 v4 M69.5 14.5 h4"))
+        }
+    }
+
+    // MARK: 18. Writing
+
+    /// Reflect generating: "a page that writes itself" (web WritingArt, new
+    /// for Shell IA M9). Its own 4.8 s loop: line 1 draws 0-17 %, line 2
+    /// 20-37 %, line 3 40-57 %, line 4 60-72 % while the quill follows; the
+    /// page holds to 86 %, the lines fade by 95 %, the quill returns. The nib
+    /// wiggles (0.32 s, alternate) while it writes.
+    /// Still frame: the page written, the quill at the end of line 4.
+    func writing(_ c: GraphicsContext) {
+        let d = Ease.std, io = Ease.io
+        let dur = 4.8
+        func line(_ start: Double, _ end: Double) -> (trim: Double, opacity: Double) {
+            let trim = v([(0, 0, d), (start, 0, d), (end, 1, d), (100, 1, d)], still: 1, dur: dur)
+            let o = v([(0, 1, d), (86, 1, d), (95, 0, d), (100, 0, d)], still: 1, dur: dur)
+            return (trim, o)
+        }
+        let l1 = line(0, 17), l2 = line(20, 37), l3 = line(40, 57), l4 = line(60, 72)
+        let qx = v([(0, 35, d), (17, 61, d), (20, 35, d), (37, 61, d), (40, 35, d), (57, 61, d), (60, 35, d), (72, 52, d), (86, 52, d), (100, 35, d)], still: 52, dur: dur)
+        let qy = v([(0, 36, d), (17, 36, d), (20, 44, d), (37, 44, d), (40, 52, d), (57, 52, d), (60, 60, d), (72, 60, d), (86, 60, d), (100, 36, d)], still: 60, dur: dur)
+        // ewr-nib: rotate -5 -> 4 deg, 0.32 s, alternate (a 0.64 s there-and-back).
+        let nib = v([(0, -5, io), (50, 4, io), (100, -5, io)], still: 0, dur: 0.64)
+
+        solid(c, oval(48, 80, 26, 4))
+        solid(c, svg("M29 18 H58 L68 28 V78 H29 Z"))
+        stroke(c, svg("M58 18 V28 H68"))
+        layer(c, opacity: l1.opacity) { c in stroke(c, svg("M35 36 H61"), trim: l1.trim) }
+        layer(c, opacity: l2.opacity) { c in stroke(c, svg("M35 44 H61"), trim: l2.trim) }
+        layer(c, opacity: l3.opacity) { c in stroke(c, svg("M35 52 H61"), trim: l3.trim) }
+        layer(c, opacity: l4.opacity) { c in stroke(c, svg("M35 60 H52"), trim: l4.trim) }
+        layer(c, tx: qx, ty: qy) { c in
+            layer(c, rot: nib) { c in
+                stroke(c, svg("M0 0 L16 -18"))
+                solid(c, svg("M3 -4 C 6 -15, 15 -23, 24 -26 C 22 -17, 15 -8, 3 -4 Z"))
+                layer(c, opacity: 0.6) { c in stroke(c, svg("M9 -10 l6 -2 M12 -14 l6 -2 M15 -18 l5 -2")) }
+            }
         }
     }
 
