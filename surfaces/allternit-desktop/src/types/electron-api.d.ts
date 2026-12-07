@@ -148,18 +148,7 @@ export interface WindowState {
 }
 
 export interface WindowAPI {
-  minimize(): Promise<void>;
-  maximize(): Promise<{ maximized: boolean }>;
-  close(): Promise<void>;
-  isMaximized(): Promise<boolean>;
-  setAlwaysOnTop(enabled: boolean): Promise<void>;
   getState(): Promise<WindowState>;
-  getBounds(): Promise<WindowBounds>;
-  setBounds(bounds: Partial<WindowBounds>): Promise<void>;
-  center(): Promise<void>;
-  hide(): Promise<void>;
-  show(): Promise<void>;
-  minimizeToTray(): Promise<void>;
   onEvent(event: string, handler: (payload: unknown) => void): () => void;
 }
 

@@ -167,11 +167,13 @@ import { isProvisionedMode } from './provisioned-bootstrap.js';
 import { startIdleApply } from './provisioned-runtime-apply.js';
 import { buildAppMenu, type AppMenuCommand } from './app-menu.js';
 import { registerScreenContextIpc } from './screen-context.js';
+import { senderMainWindow, senderWindow } from './window-controls.js';
 import {
   broadcastToMainWindows,
   getFocusedMainWindow,
   listMainWindows,
   mainWindowIdentity,
+  getMainWindowEntry,
   sendMainWindowIdentities,
   noteMainWindowFocused,
   onMainWindowsChanged,
@@ -5637,68 +5639,34 @@ handleGuarded('auth:sign-out', async () => {
 // IPC: Window Controls
 // ============================================================================
 
-ipcMain.handle('window:minimize', () => { mainWindow?.minimize(); });
+// D2-15e-ipc: every window-control call acts on the window that sent it, from its main frame
+// (window-controls.ts). The renderer only reads state, identity and full screen; minimize, maximize,
+// close, always-on-top, bounds, center, hide, show and minimize-to-tray had no caller and are gone.
+const fromSender = (sender: never): BrowserWindow | null => BrowserWindow.fromWebContents(sender);
+const isWorkspaceWindow = (win: BrowserWindow): boolean => getMainWindowEntry(win) !== undefined;
 
-ipcMain.handle('window:maximize', () => {
-  if (!mainWindow) return { maximized: false };
-  if (mainWindow.isMaximized()) {
-    mainWindow.unmaximize();
-    return { maximized: false };
-  }
-  mainWindow.maximize();
-  return { maximized: true };
-});
-
-ipcMain.handle('window:close', (event) => {
-  log.warn('[Main] window:close invoked by renderer at', event.sender.getURL());
-  mainWindow?.close();
-});
-
-ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false);
-
-// D2-14a: full screen for the main app window only. The Island, pill and cursor windows are
-// fullscreenable:false and never match this sender check.
-const isAppWindowMainFrame = (event: Electron.IpcMainInvokeEvent): boolean => Boolean(
-  mainWindow && !mainWindow.isDestroyed()
-  && event.sender === mainWindow.webContents
-  && event.senderFrame === mainWindow.webContents.mainFrame,
-);
 ipcMain.handle('window:set-full-screen', (event, on: unknown) => {
-  if (!isAppWindowMainFrame(event) || !mainWindow) return false;
-  mainWindow.setFullScreen(on === true);
+  const win = senderMainWindow(event, fromSender, isWorkspaceWindow);
+  if (!win) return false;
+  win.setFullScreen(on === true);
   return on === true;
 });
-ipcMain.handle('window:is-full-screen', (event) => (isAppWindowMainFrame(event) && mainWindow ? mainWindow.isFullScreen() : false));
+ipcMain.handle('window:is-full-screen', (event) => senderMainWindow(event, fromSender, isWorkspaceWindow)?.isFullScreen() ?? false);
 
-ipcMain.handle('window:set-always-on-top', (_event, enabled: boolean) => {
-  mainWindow?.setAlwaysOnTop(enabled);
-});
+ipcMain.handle('window:get-identity', (event) => mainWindowIdentity(senderWindow(event, fromSender)));
 
-ipcMain.handle('window:get-identity', (event) => mainWindowIdentity(BrowserWindow.fromWebContents(event.sender)));
-
-ipcMain.handle('window:get-state', () => {
-  if (!mainWindow) return null;
+ipcMain.handle('window:get-state', (event) => {
+  const win = senderWindow(event, fromSender);
+  if (!win) return null;
   return {
-    maximized: mainWindow.isMaximized(),
-    minimized: mainWindow.isMinimized(),
-    fullscreen: mainWindow.isFullScreen(),
-    focused: mainWindow.isFocused(),
-    bounds: mainWindow.getBounds(),
+    maximized: win.isMaximized(),
+    minimized: win.isMinimized(),
+    fullscreen: win.isFullScreen(),
+    focused: win.isFocused(),
+    bounds: win.getBounds(),
   };
 });
 
-ipcMain.handle('window:get-bounds', () => mainWindow?.getBounds());
-
-ipcMain.handle('window:set-bounds', (_event, bounds: Partial<{ x: number; y: number; width: number; height: number }>) => {
-  if (mainWindow && bounds) {
-    mainWindow.setBounds({ ...mainWindow.getBounds(), ...bounds });
-  }
-});
-
-ipcMain.handle('window:center', () => { mainWindow?.center(); });
-ipcMain.handle('window:hide', () => { mainWindow?.hide(); });
-ipcMain.handle('window:show', () => { showOrReopenMainWindow(); });
-ipcMain.handle('window:minimize-to-tray', () => { mainWindow?.hide(); });
 ipcMain.on('mini-window:hide', () => { miniWindow?.hide(); });
 ipcMain.on('mini-window:toggle', () => toggleMiniWindow());
 

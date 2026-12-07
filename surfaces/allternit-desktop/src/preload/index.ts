@@ -214,15 +214,6 @@ export interface WindowFullScreenBridge {
 }
 
 const windowAPI = {
-  minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
-  maximize: (): Promise<{ maximized: boolean }> => ipcRenderer.invoke('window:maximize'),
-  close: (): Promise<void> => {
-    console.warn('[preload] window.close() invoked from renderer', new Error('trace').stack);
-    return ipcRenderer.invoke('window:close');
-  },
-  isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
-  setAlwaysOnTop: (enabled: boolean): Promise<void> =>
-    ipcRenderer.invoke('window:set-always-on-top', enabled),
   // D2-14a: native full screen for the app window (Desktop lock, ACI). Main accepts these
   // from the main app window's main frame only. Renderer type: WindowFullScreenBridge below.
   setFullScreen: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:set-full-screen', on === true),
@@ -241,13 +232,6 @@ const windowAPI = {
   /** This window's number, tint slot and the open-window count (null outside a main window). */
   getIdentity: (): Promise<{ number: number; tintIndex: number; count: number } | null> =>
     ipcRenderer.invoke('window:get-identity'),
-  getBounds: (): Promise<WindowBounds> => ipcRenderer.invoke('window:get-bounds'),
-  setBounds: (bounds: Partial<WindowBounds>): Promise<void> =>
-    ipcRenderer.invoke('window:set-bounds', bounds),
-  center: (): Promise<void> => ipcRenderer.invoke('window:center'),
-  hide: (): Promise<void> => ipcRenderer.invoke('window:hide'),
-  show: (): Promise<void> => ipcRenderer.invoke('window:show'),
-  minimizeToTray: (): Promise<void> => ipcRenderer.invoke('window:minimize-to-tray'),
   onEvent: (event: string, handler: (payload: unknown) => void): (() => void) => {
     const listener = (_: IpcRendererEvent, payload: unknown) => handler(payload);
     ipcRenderer.on(`window:event:${event}`, listener);
