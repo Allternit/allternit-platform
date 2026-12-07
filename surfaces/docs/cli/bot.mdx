@@ -12,10 +12,14 @@ description: "Create and edit terminal bots, including the runtime and brain eac
 | `create <name>` | Create a bot profile |
 | `list` | List bots |
 | `show <name>` | Show a bot's identity, runtime, SOUL preview and memory count |
-| `edit <name>` | Change the title, description, runtime or brain |
+| `edit <name>` | Change the title, description, runtime, brain or accent colour |
 | `clone <source> <new-name>` | Copy a bot (never its chat) |
 | `delete <name>` | Delete a bot profile |
 | `chat <name>` | Open the bot's chat |
+| `triggers <name>` | List what wakes the bot: schedules, webhooks, connector events |
+| `abilities <name>` | List the Catalog items the bot has; `abilities add\|remove <name> <kind>:<id>` |
+| `permission <name> [level]` | Show or set how often the bot asks first |
+| `style <name>` | Show or set the bot's Behavior |
 | `pause` / `resume` | Pause or resume all bots (see [Work](/cli/work)) |
 
 ## Runtime and brain
@@ -36,6 +40,7 @@ gizzi agents bot edit reviewer --brain ""      # clear the brain; the runtime pi
 | `--model <provider/model>` | create, edit | The same as `--brain`, kept for older scripts. If you pass both and they differ, the command stops with an error |
 | `--title`, `--description` | create, edit | Display title and description |
 | `--soul <file>` | create | A SOUL.md file to start the persona from |
+| `--accent <hex>` | create, edit | The bot's accent colour as a 6-digit hex, for example `#3D6BFF`. It syncs to the bot's profile on your account |
 
 Without `--runtime`, `--brain` (or `--model`) only sets the model, the same as before runtimes existed.
 
@@ -66,6 +71,27 @@ This is a Connected bot. OpenAI runs its runtime and brain.
 ```
 
 Gizzi checks this with your Allternit account (the bot's `botKind`). A bot that was never registered on your account, or a check made while signed out or offline, is treated as a normal bot.
+
+## Workspace settings
+
+These commands change the same settings as the bot's page in the app. A bot made with `gizzi agents bot create` is registered on your account the first time you use one (sign in with `gizzi login`). You can also pass a bot id from your account instead of a name.
+
+```bash
+gizzi agents bot triggers research-buddy
+gizzi agents bot abilities research-buddy
+gizzi agents bot abilities add research-buddy skill:research
+gizzi agents bot abilities remove research-buddy connector:mcp_1
+gizzi agents bot permission research-buddy            # show
+gizzi agents bot permission research-buddy ask        # set
+gizzi agents bot style research-buddy --warmth more --emoji less
+```
+
+- `triggers` lists Schedule, Webhook and Connector event triggers in one list. Routines you added with `bot routine add` show under Schedule. Signed out, only those local routines are listed. Triggers are read-only here. Change them where they are made: schedules with `bot routine`, webhooks and connector events in the app.
+- `abilities` lists Connectors, Skills, Plugins and Tools. `add` and `remove` take `<kind>:<id>` where kind is `connector`, `skill`, `plugin` or `tool`.
+- `permission` takes `ask` (Ask every time), `low_risk` (Allow low-risk) or `all` (Allow all). A bot with none set runs at Allow low-risk.
+- `style` sets the bot's Behavior: `--warmth`, `--enthusiasm`, `--headers`, `--emoji` (each `less`, `default` or `more`) and `--instructions "..."` (an empty string clears them). With no flag it prints the current style. A local bot keeps its style in the front matter of its `SOUL.md`; fields it leaves unset inherit yours. See [Bot SOUL](/guides/bot-soul).
+
+Errors are one line, for example `'yolo' is not a permission level. Use ask, low_risk or all.`
 
 ## What is stored
 

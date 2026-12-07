@@ -97,6 +97,8 @@ export const BotSchema = z.object({
   platform: BotPlatformLinkSchema.nullable().optional(),
   /** Absent until a runtime is picked with `--runtime` / `--brain`. */
   botBrain: BotBrainSchema.nullable().optional(),
+  /** The bot's accent colour, `#RRGGBB`; absent = the app's default. */
+  accent: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -115,6 +117,8 @@ export interface BotPatch {
   model?: string | null
   /** Runtime + brain record; pass null to clear it. */
   botBrain?: BotBrain | null
+  /** `#RRGGBB`; pass null to clear it. */
+  accent?: string | null
 }
 
 /* -------------------------------------------------------------------------- */
@@ -137,6 +141,10 @@ export const RESERVED_BOT_NAMES = new Set([
   "delete",
   "chat",
   "routine",
+  "triggers",
+  "abilities",
+  "permission",
+  "style",
   "help",
   "new",
   "config",
@@ -247,6 +255,8 @@ export interface CreateBotInput {
   description?: string
   model?: string | null
   botBrain?: BotBrain | null
+  /** `#RRGGBB` accent colour. */
+  accent?: string | null
   /** Content for SOUL.md; a starter template is written when omitted. */
   soul?: string
 }
@@ -289,6 +299,7 @@ export async function createBot(
     canonicalSession: null,
     capabilityEpoch: null,
     ...(input.botBrain ? { botBrain: input.botBrain } : {}),
+    ...(input.accent ? { accent: input.accent } : {}),
     createdAt: now,
     updatedAt: now,
   }
@@ -353,6 +364,7 @@ export async function updateBot(
     bot.model = patch.model
   }
   if (patch.botBrain !== undefined) bot.botBrain = patch.botBrain
+  if (patch.accent !== undefined) bot.accent = patch.accent
   bot.updatedAt = (opts.now ?? new Date()).toISOString()
   await writeJsonAtomic(await botJsonPath(dir), bot)
   return bot
