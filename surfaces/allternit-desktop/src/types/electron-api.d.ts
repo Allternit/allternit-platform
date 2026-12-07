@@ -152,7 +152,6 @@ export interface WindowAPI {
   maximize(): Promise<{ maximized: boolean }>;
   close(): Promise<void>;
   isMaximized(): Promise<boolean>;
-  fullscreen(enabled?: boolean): Promise<{ fullscreen: boolean }>;
   setAlwaysOnTop(enabled: boolean): Promise<void>;
   getState(): Promise<WindowState>;
   getBounds(): Promise<WindowBounds>;

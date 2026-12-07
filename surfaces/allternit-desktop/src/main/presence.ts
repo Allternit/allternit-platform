@@ -133,14 +133,128 @@ export function presenceRefusal(result: Extract<PresenceResult, { ok: false }>):
   );
 }
 
+// ─── Autonomy level change (D2-15e) ──────────────────────────────────────────
+// A person changing the kernel autonomy level from this window (PUT
+// /api/v1/kernel/autonomy, allternit-api authority/autonomy.rs, D2-15d) gets
+// the same OS presence check as an approve. Main mints a proof bound to the
+// method, path and the NEW level, so a proof for "Balanced" cannot be replayed
+// to set "Hands-off". The renderer's presence.confirm() result is never a
+// proof: main always runs its own prompt here.
+//
+//   x-allternit-presence-proof: v1.<expires unix secs>.<hex HMAC-SHA256>
+//   HMAC key  = the per-launch human-proof secret (same as approvals)
+//   HMAC data = "allternit.presence.autonomy.v1\n<METHOD>\n<path>\n<level>\n<expires>"
+//
+// The separate domain keeps an autonomy proof from ever verifying as an
+// approval proof and the other way round. Where no Touch ID / Hello exists the
+// PUT goes on with no proof and allternit-api records "no proof" (D2-15d does
+// not require it yet). A cancelled or busy prompt refuses the change.
+
+export const KERNEL_AUTONOMY_PATH = '/api/v1/kernel/autonomy';
+const AUTONOMY_DOMAIN = 'allternit.presence.autonomy.v1';
+
+export const AUTONOMY_LEVELS = ['ask_first', 'ask_risky', 'full'] as const;
+export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
+/** The names the person sees (PLAN-D2 §2.5): Ask first / Balanced / Hands-off. */
+export const AUTONOMY_LEVEL_LABELS: Record<AutonomyLevel, string> = {
+  ask_first: 'Ask first',
+  ask_risky: 'Balanced',
+  full: 'Hands-off',
+};
+
+/** `v1.<expires>.<hex HMAC-SHA256>` bound to one method + path + new autonomy level. */
+export function mintAutonomyPresenceProof(
+  secret: string,
+  method: string,
+  pathname: string,
+  level: AutonomyLevel,
+  expiresUnix: number,
+): string {
+  const mac = crypto
+    .createHmac('sha256', Buffer.from(secret, 'utf8'))
+    .update(`${AUTONOMY_DOMAIN}\n${method.toUpperCase()}\n${pathname}\n${level}\n${expiresUnix}`)
+    .digest('hex');
+  return `v1.${expiresUnix}.${mac}`;
+}
+
+/** The new level when this is a PUT to the kernel autonomy route with a known level, else null. */
+export function kernelAutonomyPutLevel(method: string, pathname: string, body: ArrayBuffer | undefined): AutonomyLevel | null {
+  if (method.toUpperCase() !== 'PUT' || pathname !== KERNEL_AUTONOMY_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { level?: unknown };
+    return (AUTONOMY_LEVELS as readonly unknown[]).includes(parsed.level) ? (parsed.level as AutonomyLevel) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** OS prompt text ("Allternit is trying to …") naming the new level. */
+export function autonomyPresenceReason(level: AutonomyLevel): string {
+  return `set how much agents may do on their own to "${AUTONOMY_LEVEL_LABELS[level]}"`;
+}
+
+/**
+ * The per-launch secret inside main's own human proof (`desktop:<secret>`,
+ * backend-manager.ts getHumanProof), or null for anything else.
+ */
+export function presenceSecretFromHumanProof(humanProof: string | null): string | null {
+  if (!humanProof || !humanProof.startsWith(DESKTOP_HUMAN_PROOF_PREFIX)) return null;
+  const secret = humanProof.slice(DESKTOP_HUMAN_PROOF_PREFIX.length);
+  return secret.length > 0 ? secret : null;
+}
+const DESKTOP_HUMAN_PROOF_PREFIX = 'desktop:';
+
+export type AutonomyPresenceOutcome =
+  /** Person confirmed: send this header value. */
+  | { kind: 'proof'; proof: string; method: 'touch-id' | 'windows-hello' }
+  /** No Touch ID / Hello on this computer: send the PUT without a proof. */
+  | { kind: 'no-proof'; detail: string }
+  /** The prompt was cancelled or another one is open: do not send the PUT. */
+  | { kind: 'refused'; result: Extract<PresenceResult, { ok: false }> };
+
+/** Run main's own OS prompt for an autonomy change and mint the bound proof. */
+export async function autonomyPresenceProof(input: {
+  secret: string;
+  method: string;
+  pathname: string;
+  level: AutonomyLevel;
+  check?: (reason: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const check = input.check ?? checkUserPresence;
+  const result = await check(autonomyPresenceReason(input.level));
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  return {
+    kind: 'proof',
+    method: result.method,
+    proof: mintAutonomyPresenceProof(input.secret, input.method, input.pathname, input.level, expires),
+  };
+}
+
+/** The refusal the window gets when the person did not confirm an autonomy change (flat, like D2-15d's 403). */
+export function autonomyPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} The autonomy level was not changed.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
+}
+
 // ─── Renderer presence bridge (D2-13a; preload `presenceAPI`) ─────────────────
 // The renderer may ask whether Touch ID / Windows Hello exists and ask the OS
 // to confirm a person is here (the Desktop lock card, D2-13c). It gets only
 // {ok, method}: never a proof token. Proof minting (mintPresenceProof) and
 // header injection (unified-main.ts protocol handler) stay main-only, and a
 // renderer confirm() never unlocks a kernel approve by itself.
-// Later bridge steps (D2-15e autonomy proof) add channels to PRESENCE_IPC and
-// handlers to registerPresenceIpc; keep the renderer surface narrow.
+// The autonomy-change proof (D2-15e, above) is minted in the protocol handler
+// too, with main's own prompt; it adds no IPC channel. Keep this surface narrow.
 
 export const PRESENCE_IPC = {
   available: 'presence:available',

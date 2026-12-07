@@ -221,8 +221,6 @@ const windowAPI = {
     return ipcRenderer.invoke('window:close');
   },
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
-  fullscreen: (enabled?: boolean): Promise<{ fullscreen: boolean }> =>
-    ipcRenderer.invoke('window:fullscreen', enabled),
   setAlwaysOnTop: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('window:set-always-on-top', enabled),
   // D2-14a: native full screen for the app window (Desktop lock, ACI). Main accepts these
