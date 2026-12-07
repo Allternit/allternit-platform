@@ -19,6 +19,9 @@
 //! `GET|PUT /api/v1/kernel/autonomy` reads and sets the stored autonomy level ([`super::autonomy`]);
 //! the PUT uses the same two gates as resolve and writes a consent receipt first.
 //!
+//! `GET|POST /api/v1/kernel/trusted-hosts` and `DELETE /api/v1/kernel/trusted-hosts/:host` list,
+//! add and remove trusted hosts ([`super::trusted_hosts`]); POST and DELETE use the same gates.
+//!
 //! 3. CONTRACT.md 12.3: when the person proof was Desktop's window proof, an approve also needs
 //!    Electron main's user-presence proof for that request ([`super::presence`]), or it is
 //!    refused with `forbidden_caller` and a receipt. Deny needs none.
@@ -56,6 +59,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/v1/kernel/secrets/use", post(super::secrets::use_handler))
         .route("/api/v1/kernel/standing-grants", axum::routing::put(super::standing::sync_handler))
         .route("/api/v1/kernel/autonomy", get(super::autonomy::get_handler).put(super::autonomy::put_handler))
+        .route("/api/v1/kernel/trusted-hosts", get(super::trusted_hosts::list_handler).post(super::trusted_hosts::add_handler))
+        .route("/api/v1/kernel/trusted-hosts/:host", axum::routing::delete(super::trusted_hosts::remove_handler))
         .route("/api/v1/kernel/budget/reserve", post(super::budget::reserve_handler))
         .route("/api/v1/kernel/budget/commit", post(super::budget::commit_handler))
         .route("/api/v1/kernel/budget/release", post(super::budget::release_handler))
