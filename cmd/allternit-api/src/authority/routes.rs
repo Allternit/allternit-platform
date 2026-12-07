@@ -16,6 +16,9 @@
 //!
 //! `GET /api/v1/kernel/approvals?state=pending` lists the caller's own open requests (person's session only).
 //!
+//! `GET|PUT /api/v1/kernel/autonomy` reads and sets the stored autonomy level ([`super::autonomy`]);
+//! the PUT uses the same two gates as resolve and writes a consent receipt first.
+//!
 //! 3. CONTRACT.md 12.3: when the person proof was Desktop's window proof, an approve also needs
 //!    Electron main's user-presence proof for that request ([`super::presence`]), or it is
 //!    refused with `forbidden_caller` and a receipt. Deny needs none.
@@ -52,6 +55,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/v1/kernel/leases", get(super::leases::list_handler))
         .route("/api/v1/kernel/secrets/use", post(super::secrets::use_handler))
         .route("/api/v1/kernel/standing-grants", axum::routing::put(super::standing::sync_handler))
+        .route("/api/v1/kernel/autonomy", get(super::autonomy::get_handler).put(super::autonomy::put_handler))
         .route("/api/v1/kernel/budget/reserve", post(super::budget::reserve_handler))
         .route("/api/v1/kernel/budget/commit", post(super::budget::commit_handler))
         .route("/api/v1/kernel/budget/release", post(super::budget::release_handler))
@@ -102,7 +106,7 @@ pub(super) async fn caller_for(state: &AppState, headers: &HeaderMap, user: &Aut
 }
 
 /// [`caller_for`], plus which person proof passed (`None` for a machine caller).
-async fn caller_and_proof(
+pub(super) async fn caller_and_proof(
     state: &AppState,
     headers: &HeaderMap,
     user: &AuthUser,
