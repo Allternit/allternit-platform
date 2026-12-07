@@ -66,6 +66,7 @@ struct SettingsView: View {
     @State private var isBrainSpikePresented = false
     @State private var isMeetingsPresented = false
     #endif
+    @State private var isNBProbePresented = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -123,6 +124,7 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $isBrainSpikePresented) { BrainSpikeView() }
             .navigationDestination(isPresented: $isMeetingsPresented) { MeetingsSettingsView() }
             #endif
+            .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .sheet(isPresented: $isCustomizePresented) { CustomizeSheet() }
             .sheet(isPresented: $isConnectorsPresented) { ConnectorsListView() }
             .task {
@@ -840,6 +842,11 @@ struct SettingsView: View {
                 ) { PhoneRowChevron() }
             }
             .buttonStyle(SettingsRowPress())
+            if NBProbeStore.isAvailable {
+                // Native Bridge P0 probe: Debug + TestFlight only (never App Store installs).
+                PhoneCardDivider()
+                actionRow("Messages probe (TestFlight)", systemImage: "tray.and.arrow.down") { isNBProbePresented = true }
+            }
             if filesDrive.isEnabled {
                 // Files drive dashboard: devices + wake setting, shares, audit.
                 PhoneCardDivider()
