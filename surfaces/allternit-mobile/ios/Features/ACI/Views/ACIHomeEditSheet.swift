@@ -38,7 +38,7 @@ struct ACIHomeEditSheet: View {
                 } header: {
                     Text("Views")
                 } footer: {
-                    Text("Drag to reorder. Big views are wide cards at the top of the ACI drawer. Hidden views leave ACI home, the dock and the ACI list.")
+                    Text("Drag to reorder. Big views are wide cards at the top of the ACI drawer. Up to 2 big cards. Hidden views leave ACI home, the dock and the ACI list. Home, Bots and Code are modes you can add here.")
                 }
 
                 Section {
@@ -59,7 +59,7 @@ struct ACIHomeEditSheet: View {
             .confirmationDialog("Reset ACI home?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) { store.reset() }
             } message: {
-                Text("Puts every view back in the default order, shows them all, makes Browser and Computers Big, and turns the default widgets on.")
+                Text("Puts every view back in the default order, shows them all, makes Browser and Computers Big, hides the Home, Bots and Code items, and turns the default widgets on.")
             }
         }
     }
@@ -67,9 +67,9 @@ struct ACIHomeEditSheet: View {
     private func viewRow(_ id: String) -> some View {
         let hidden = store.isHidden(id)
         let big = store.isBig(id)
+        let capped = !big && !store.canAddBig
         return HStack(spacing: 10) {
-            Image(systemName: ACIViewMeta.symbol(id))
-                .font(.system(size: 15))
+            ACIViewIcon(id: id)
                 .foregroundColor(Color(hidden ? "TextTertiary" : "TextSecondary"))
                 .frame(width: 24)
             Text(ACIViewMeta.label(id))
@@ -83,14 +83,15 @@ struct ACIHomeEditSheet: View {
             } label: {
                 Text("Big")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(big ? "OnAccent" : "TextSecondary"))
+                    .foregroundColor(Color(big ? "OnAccent" : (capped ? "TextTertiary" : "TextSecondary")))
                     .padding(.horizontal, 10)
                     .frame(height: 28)
                     .background(Capsule().fill(big ? Color("TextPrimary") : Color("FillNeutral")))
             }
             .buttonStyle(.borderless)
+            .disabled(capped)
             .accessibilityLabel(big ? "Big, on" : "Big, off")
-            .accessibilityHint("Wide card in the ACI drawer")
+            .accessibilityHint(capped ? "Up to 2 big cards. Turn one off first." : "Wide card in the ACI drawer")
             Menu {
                 Button("Move up") { store.move(id, by: -1) }
                 Button("Move down") { store.move(id, by: 1) }

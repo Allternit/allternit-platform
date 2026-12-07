@@ -218,8 +218,9 @@ struct CustomizeSheet: View {
         }()
         return Section {
             VStack(alignment: .leading, spacing: 6) {
-                Text(copy.lockup).font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(1.2)
-                    .foregroundColor(Color("TextSecondary"))
+                // The real A://TERNIT pixel wordmark, not typed text.
+                PixelWordmark(height: 11, suffix: String(copy.lockup.dropFirst("A://TERNIT ".count)), ink: Color("TextSecondary"))
+                    .accessibilityLabel(copy.lockup)
                 Text(copy.title).font(.title3.weight(.semibold)).foregroundColor(Color("TextPrimary"))
                 Text(copy.line).font(.subheadline).foregroundColor(Color("TextSecondary"))
             }

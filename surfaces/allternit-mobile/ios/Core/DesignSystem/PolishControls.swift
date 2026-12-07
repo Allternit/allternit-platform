@@ -95,6 +95,38 @@ struct GlassPill: View {
     }
 }
 
+/// Wrapping left-aligned flow: children fill a line, then wrap to the next.
+struct PillFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> (positions: [CGPoint], size: CGSize) {
+        var pts: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxW: CGFloat = 0
+        for v in subviews {
+            let sz = v.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            pts.append(CGPoint(x: x, y: y))
+            x += sz.width + spacing
+            rowH = max(rowH, sz.height)
+            maxW = max(maxW, x - spacing)
+        }
+        return (pts, CGSize(width: maxW, height: y + rowH))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? .infinity
+        let r = rows(subviews, width: w)
+        return CGSize(width: proposal.width ?? r.size.width, height: r.size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = rows(subviews, width: bounds.width)
+        for (i, v) in subviews.enumerated() {
+            v.place(at: CGPoint(x: bounds.minX + r.positions[i].x, y: bounds.minY + r.positions[i].y), proposal: .unspecified)
+        }
+    }
+}
+
 /// Filter pills: the picked pill is an ink chip that slides to the new pick.
 /// An item may carry an SF Symbol `icon` shown before the title.
 struct FilterPills<ID: Hashable>: View {
@@ -114,17 +146,11 @@ struct FilterPills<ID: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(items) { item in pill(item) }
-                }
-                .padding(.horizontal, 14)
-            }
-            .onChange(of: selection) { _, id in
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
-            }
+        PillFlowLayout(spacing: 8) {
+            ForEach(items) { item in pill(item) }
         }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func pill(_ item: Item) -> some View {

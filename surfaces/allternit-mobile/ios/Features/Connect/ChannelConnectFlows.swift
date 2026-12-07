@@ -718,10 +718,30 @@ struct GiveBotPhoneSheet: View {
     @ObservedObject private var botStore = BotModeStore.shared
     @State private var pickedBot: String?
     @State private var flow: ConnectFlow?
+    /// No bot yet: the row tapped waits while a bot is made first.
+    @State private var creatingBotFor: ChannelProvider?
 
-    private var target: String? { botId ?? pickedBot }
+    private var target: String? { botId ?? pickedBot ?? botStore.bots.first?.id }
 
+    /// The connect flow runs in this same sheet (no nested sheet), in place of the list.
     var body: some View {
+        if let flow {
+            ConnectWizardView(flow: flow) { self.flow = nil }
+                .transition(.move(edge: .trailing))
+        } else {
+            picker
+        }
+    }
+
+    private func start(_ provider: ChannelProvider) {
+        if botStore.bots.isEmpty && botId == nil {
+            creatingBotFor = provider
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { flow = provider.flow(botId: target) }
+        }
+    }
+
+    private var picker: some View {
         NavigationStack {
             List {
                 if !auth.isSignedIn {
@@ -746,7 +766,7 @@ struct GiveBotPhoneSheet: View {
                     if botId == nil {
                         Section("Which bot?") {
                             if botStore.bots.isEmpty {
-                                Text("You don’t have a bot yet. Make one in Bots first.")
+                                Text("You don’t have a bot yet. Pick a way below and you’ll make one first.")
                                     .font(.footnote).foregroundColor(Color("TextSecondary"))
                             }
                             ForEach(botStore.bots, id: \.id) { bot in
@@ -770,26 +790,27 @@ struct GiveBotPhoneSheet: View {
                     }
                     Section {
                         ForEach(ChannelProvider.allCases) { provider in
-                            Button {
-                                flow = provider.flow(botId: target)
-                            } label: {
-                                HStack(alignment: .top, spacing: 12) {
+                            Button { start(provider) } label: {
+                                HStack(spacing: 12) {
                                     Image(systemName: provider.icon)
-                                        .font(.system(size: 15))
+                                        .font(.system(size: 16, weight: .medium))
                                         .foregroundColor(Color("TextPrimary"))
-                                        .frame(width: 32, height: 32)
-                                        .background(Circle().fill(Color("BgSecondary")))
+                                        .frame(width: 36, height: 36)
+                                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("BgSecondary")))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(provider.label).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
                                         Text(provider.blurb).font(.caption).foregroundColor(Color("TextSecondary"))
+                                            .lineLimit(2).multilineTextAlignment(.leading)
                                     }
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right").font(.caption).foregroundColor(Color("TextSecondary"))
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(Color("TextTertiary"))
                                 }
+                                .padding(.vertical, 6)
+                                .frame(minHeight: 56)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(botStore.bots.isEmpty)
+                            .accessibilityLabel("\(provider.label). \(provider.blurb)")
                         }
                     } header: {
                         Text("How people reach \(target.flatMap { botStore.bot($0)?.botDisplayName } ?? "your bot")")
@@ -803,8 +824,15 @@ struct GiveBotPhoneSheet: View {
                 if pickedBot == nil { pickedBot = botStore.bots.first?.id }
                 await relay.refresh()
             }
-            .sheet(item: $flow) { flow in
-                ConnectWizardView(flow: flow) { self.flow = nil }
+            .sheet(item: $creatingBotFor) { provider in
+                NewBotSheet { outcome in
+                    AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
+                    pickedBot = outcome.botIds.first
+                    creatingBotFor = nil
+                    DispatchQueue.main.async {
+                        withAnimation(.easeOut(duration: 0.2)) { flow = provider.flow(botId: pickedBot) }
+                    }
+                }
             }
         }
     }

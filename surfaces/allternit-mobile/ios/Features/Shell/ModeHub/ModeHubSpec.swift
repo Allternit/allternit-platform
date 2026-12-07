@@ -224,7 +224,16 @@ enum ShellIA {
         "files", "freeweights", "extensions", "teach", "meetings", "phones",
     ]
 
-    /// iOS screen per ACI view (CONTRACT.md "View target table"). Files has no standalone screen.
+    /// Modes that can be added to ACI home and the drawer list as items (ids "mode.<mode>"),
+    /// Big or not. Opt-in: hidden until the user shows them in Edit.
+    static let aciModeItemIds: [String] = ["mode.home", "mode.bots", "mode.code"]
+    /// Every id the ACI views store keeps: the 12 views, then the mode items.
+    static let aciItemIds: [String] = aciViewIds + aciModeItemIds
+    /// Most Big cards at once.
+    static let aciMaxBig = 2
+
+    /// iOS screen per ACI view (CONTRACT.md "View target table"). Files has no per-computer
+    /// screen across computers; it opens the Files dashboard (FilesDashboardView) as a sheet.
     static let aciViewTargets: [String: String] = [
         "browser": "ACIWebBrowserView",
         "computers": "ACIComputersPane",
@@ -232,7 +241,7 @@ enum ShellIA {
         "artifacts": "ArtifactsLibraryView",
         "automation": "AutomationTasksPhoneView",
         "catalog": "CustomizeScreen",
-        "files": "ACIComputerDetailView Files",
+        "files": "FilesDashboardView",
         "freeweights": "FreeweightsBrowseView",
         "extensions": "ACIExtensionsView",
         "teach": "TeachView",

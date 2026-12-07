@@ -24,8 +24,7 @@ struct ArtifactsShowChips: View {
     var onChange: (ArtifactShowChip) -> Void = { _ in }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        PillFlowLayout(spacing: 8) {
                 ForEach(ArtifactShowChip.allCases) { chip in
                     let active = chip == value
                     Button {
@@ -47,7 +46,7 @@ struct ArtifactsShowChips: View {
                     .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
                 }
             }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Show")
     }

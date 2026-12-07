@@ -21,36 +21,83 @@ struct ModelsTabView: View {
     @EnvironmentObject private var modeStore: AppModeStore
     @StateObject private var browse = FreeweightsBrowseStore()
     @AppStorage("allternit-models-segment") private var segment: Segment = .catalog
+    @AppStorage("allternit-models-catalog-face") private var face = "grid"
     @State private var isProvidersPresented = false
-    @Environment(\.isViewPreview) private var isViewPreview
+    @State private var searching = false
+    @State private var filterOpen = false
+
+    private var segmentPicker: some View {
+        Picker("Models view", selection: $segment) {
+            ForEach(Segment.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                header
-                Picker("Models view", selection: $segment) {
-                    ForEach(Segment.allCases) { Text($0.rawValue).tag($0) }
+        ZStack(alignment: .bottom) {
+            NavigationStack {
+                Group {
+                    switch segment {
+                    case .catalog:
+                        FreeweightsCatalogView(store: browse, face: $face, top: AnyView(segmentPicker))
+                            .phoneTopSearch(active: $searching, query: $browse.query, placeholder: "Search Freeweights")
+                    case .device:
+                        OnThisIPhoneView(onBrowse: { segment = .catalog }, onRun: openChat, top: AnyView(segmentPicker))
+                    }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-
-                switch segment {
-                case .catalog: FreeweightsCatalogView(store: browse)
-                case .device: OnThisIPhoneView(onBrowse: { segment = .catalog }, onRun: openChat)
+                .background(Color("BgPrimary").ignoresSafeArea())
+                // The docked title sits between the menu button and the three-icon capsule.
+                .phoneToolbarDock(icons: 3)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        // Tap opens the drawer; hold fans the modes out (step 24).
+                        PhoneMenuButton(round: true, onOpen: {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.86, blendDuration: 0)) { isSidebarOpen.toggle() }
+                        })
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // Search · Filter · Layout (one cycling button).
+                        HStack(spacing: 8) {
+                            if segment == .catalog {
+                                Button {
+                                    Haptics.light()
+                                    filterOpen = false
+                                    searching = true
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 17))
+                                        .foregroundColor(Color("TextPrimary"))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Search Freeweights")
+                            }
+                            PhoneFilterSlotButton(open: $filterOpen, dot: segment == .catalog && browse.filter != .fits,
+                                                  accessibilityLabelText: "Filter and options")
+                            if segment == .catalog {
+                                PhoneViewButton(raw: $face, fallback: .grid, options: [.grid, .list, .deck])
+                                    .frame(width: 44, height: 44)
+                            }
+                        }
+                    }
+                }
+                .freeweightsDetailSheet(browse)
+                .sheet(isPresented: $isProvidersPresented) {
+                    NavigationStack {
+                        ModelManagementView()
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) { Button("Done") { isProvidersPresented = false } }
+                            }
+                    }
                 }
             }
-            .background(Color("BgPrimary"))
-            .freeweightsDetailSheet(browse)
-            .sheet(isPresented: $isProvidersPresented) {
-                NavigationStack {
-                    ModelManagementView()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) { Button("Done") { isProvidersPresented = false } }
-                        }
-                }
+            if !(searching || !browse.query.isEmpty) {
+                PhoneFilterMenu(open: $filterOpen, dot: segment == .catalog && browse.filter != .fits,
+                                accessibilityLabelText: "Filter and options", inHeader: true) { filterMenuRows }
             }
         }
+        .background(Color("BgPrimary").ignoresSafeArea())
         .onAppear { browse.onRun = openChat }
         .task {
             #if DEBUG
@@ -59,55 +106,27 @@ struct ModelsTabView: View {
         }
     }
 
+    @ViewBuilder
+    private var filterMenuRows: some View {
+        if segment == .catalog {
+            PhoneFilterGroupTitle(title: "Show")
+            PhoneFilterRow(title: "Fits this iPhone", icon: "iphone", selected: browse.filter == .fits) { browse.filter = .fits }
+            PhoneFilterRow(title: "Everything", icon: "square.grid.2x2", selected: browse.filter == .everything) { browse.filter = .everything }
+            PhoneFilterRow(title: "Phone collection", icon: "tray.full", selected: browse.filter == .phone) { browse.filter = .phone }
+        }
+        PhoneFilterGroupTitle(title: "Models")
+        PhoneFilterRow(title: "Providers and default model", icon: "slider.horizontal.3", selected: false) { isProvidersPresented = true }
+        PhoneFilterRow(title: "Refresh models", icon: "arrow.clockwise", selected: false) {
+            Task { await browse.reload() }
+            OnDeviceRuntime.shared.refreshInstalls()
+        }
+    }
+
     /// Run: the model is already selected; switch to a fresh chat.
     private func openChat(_ id: String) {
         ModelStore.shared.userSelectedModel(id)
         modeStore.selectBarItem(.chats)
         NotificationCenter.default.post(name: .shellNewChat, object: nil)
-    }
-
-    // Header bar (matches AgentHubView's/ArtifactsLibraryView's chrome).
-    private var header: some View {
-        HStack {
-            // Tap opens the drawer; hold fans the modes out (step 24).
-            PhoneMenuButton {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86, blendDuration: 0)) { isSidebarOpen.toggle() }
-            }
-
-            // An ACI home preview shows the dot-word FREEWEIGHTS title only; the
-            // serif "Models" title drew over it inside the miniature (I5b).
-            Text(isViewPreview ? "" : "Models")
-                .accessibilityIdentifier("modelsTitle")
-                .font(.system(.title3, design: .serif))
-                .fontWeight(.medium)
-                .foregroundColor(Color("TextPrimary"))
-
-            Spacer()
-
-            circleButton("slider.horizontal.3", label: "Providers and default model") { isProvidersPresented = true }
-            circleButton("arrow.clockwise", label: "Refresh models") {
-                Task { await browse.reload() }
-                OnDeviceRuntime.shared.refreshInstalls()
-            }
-            .disabled(browse.isLoading)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-    }
-
-    private func circleButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: {
-            Haptics.light()
-            action()
-        }) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 32, height: 32)
-                .background(Color("BgPanel"))
-                .clipShape(Circle())
-        }
-        .accessibilityLabel(label)
     }
 }
 
@@ -119,7 +138,9 @@ struct ModelsTabView: View {
 struct FreeweightsCatalogView: View {
     @ObservedObject var store: FreeweightsBrowseStore
     @ObservedObject private var rt = OnDeviceRuntime.shared
-    @AppStorage("allternit-models-catalog-face") private var face = "grid"
+    @Binding var face: String
+    /// The Catalog / On this iPhone picker, drawn under the title.
+    var top: AnyView = AnyView(EmptyView())
 
     var body: some View {
         let ids = store.filter == .everything ? store.results.map(\.id) : store.localIds
@@ -130,7 +151,7 @@ struct FreeweightsCatalogView: View {
             introKey: .freeweights,
             hero: { FreeweightsIntroHero() }
         ) {
-            searchRow
+            top
             chips
             content(ids)
         }
@@ -146,59 +167,19 @@ struct FreeweightsCatalogView: View {
         }
     }
 
-    private var searchRow: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
-                TextField("Search Freeweights", text: $store.query)
-                    .font(.system(size: 15))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                if !store.query.isEmpty {
-                    Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextSecondary")) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 10))
-
-            HStack(spacing: 2) {
-                faceButton("list.bullet", "list", "List")
-                faceButton("square.grid.2x2", "grid", "Grid")
-                faceButton("rectangle.portrait", "deck", "Deck")
-            }
-            .padding(2)
-            .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-
-    private func faceButton(_ icon: String, _ value: String, _ label: String) -> some View {
-        Button { face = value } label: {
-            Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextPrimary"))
-                .frame(width: 34, height: 30)
-                .background(face == value ? Color("BgPrimary") : .clear, in: RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(face == value ? [.isSelected] : [])
-    }
-
+    /// One wrapping row: never cut off at the edge.
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(FreeweightsBrowseStore.Filter.allCases) { f in
-                    Button { store.filter = f } label: {
-                        Text(f.rawValue)
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .foregroundColor(store.filter == f ? Color("BgPrimary") : Color("TextPrimary"))
-                            .background(store.filter == f ? Color("TextPrimary") : Color("FillNeutral"), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(store.filter == f ? [.isSelected] : [])
+        ProjectChipWrap(spacing: 6) {
+            ForEach(FreeweightsBrowseStore.Filter.allCases) { f in
+                Button { store.filter = f } label: {
+                    Text(f.rawValue)
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .foregroundColor(store.filter == f ? Color("BgPrimary") : Color("TextPrimary"))
+                        .background(store.filter == f ? Color("TextPrimary") : Color("FillNeutral"), in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(store.filter == f ? [.isSelected] : [])
             }
         }
     }
@@ -279,26 +260,19 @@ struct FreeweightsCatalogView: View {
         .accessibilityHint("Opens the model, its builds and Download")
     }
 
-    /// Deck (the site's third face): one large identity face per page,
-    /// swiped sideways, with the fit label under it.
+    /// Deck: large identity faces in one vertical scroll, fit label under each.
     private func deck(_ ids: [String]) -> some View {
-        TabView {
-            ForEach(ids, id: \.self) { id in
-                let fit = store.fit(id)
-                Button { store.selected = store.summary(for: id) } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        FwIdentityFace(model: faceModel(id, fit))
-                        FitLabel(fit: fit)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 2)
+        VerticalDeck(ids: ids) { id in
+            let fit = store.fit(id)
+            Button { store.selected = store.summary(for: id) } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    FwIdentityFace(model: faceModel(id, fit))
+                    FitLabel(fit: fit)
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens the model, its builds and Download")
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the model, its builds and Download")
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .frame(height: 380)
     }
 
     private func listRow(_ id: String) -> some View {
@@ -351,6 +325,8 @@ struct FreeweightsCatalogView: View {
 struct OnThisIPhoneView: View {
     var onBrowse: () -> Void
     var onRun: (String) -> Void
+    /// The Catalog / On this iPhone picker, first row under the nav bar.
+    var top: AnyView = AnyView(EmptyView())
 
     @ObservedObject private var rt = OnDeviceRuntime.shared
     @ObservedObject private var downloads = OnDeviceDownloads.shared
@@ -358,6 +334,7 @@ struct OnThisIPhoneView: View {
 
     var body: some View {
         List {
+            Section { top.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)) }
             memorySection
             enginesSection
             if !downloads.active.isEmpty || !downloads.errors.isEmpty { downloadsSection }
@@ -366,6 +343,8 @@ struct OnThisIPhoneView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color("BgPrimary"))
+        .navigationTitle("Freeweights")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { rt.refreshInstalls() }
         .confirmationDialog("Remove this model from your iPhone?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible, presenting: confirmRemove) { i in
             Button("Remove \(FwText.deviceSize(Double(i.sizeBytes)))", role: .destructive) { Task { await rt.delete(i) } }

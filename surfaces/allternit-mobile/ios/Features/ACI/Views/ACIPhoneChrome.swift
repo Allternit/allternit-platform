@@ -29,7 +29,6 @@ struct ACIPhoneHeader: View {
                     PhoneCapsuleIcon(systemName: "desktopcomputer", label: "Computers") {
                         ACINavStore.shared.open(.computers)
                     }
-                    PhonePagesButton(mode: .aci)
                 }
                 .padding(.trailing, 10)
             }

@@ -414,7 +414,7 @@ struct CustomizeScreen: View {
                 .foregroundColor(active ? Color("BgPrimary") : Color("TextSecondary"))
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(Capsule().fill(active ? Color("TextPrimary") : Color("FillNeutral")))
+                .background(Capsule().fill(active ? Color("TextPrimary") : Color("BgPanel")))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
@@ -535,8 +535,7 @@ struct CustomizeScreen: View {
     @ViewBuilder
     private var landing: some View {
         if showsHero, let hero = tab.hero {
-            CatalogTabHero(suffix: hero.suffix, title: hero.title, line: hero.line,
-                           spots: spots(for: tab), fallback: fallbackScene(for: tab))
+            CatalogVideoHero(suffix: hero.suffix, title: hero.title, line: hero.line)
                 .padding(.bottom, 28)
         }
         switch tab {
@@ -691,7 +690,7 @@ struct CustomizeScreen: View {
                             .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 30)
-                            .background(Capsule().fill(on ? Color("FillNeutral") : .clear))
+                            .background(Capsule().fill(on ? Color("BgPanel") : .clear))
                             .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: on ? 0 : 1))
                     }
                     .buttonStyle(.plain)
@@ -1138,7 +1137,8 @@ struct CustomizeScreen: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
         .padding(.top, 32)
     }
 

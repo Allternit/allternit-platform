@@ -284,7 +284,7 @@ struct McpEventsListView: View {
             let (official, community) = McpEventsListView.split(all)
             Section {
                 ForEach(official) { templateRow($0) }
-            } header: { Text("A://TERNIT OFFICIAL") }
+            } header: { PixelWordmark(height: 10, suffix: "OFFICIAL", ink: Color("TextSecondary")).accessibilityLabel("A://TERNIT OFFICIAL") }
             Section {
                 if community.isEmpty {
                     Text("No community templates yet.").font(.subheadline).foregroundColor(Color("TextSecondary"))

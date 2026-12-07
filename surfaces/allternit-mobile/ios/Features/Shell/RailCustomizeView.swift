@@ -231,3 +231,57 @@ struct RailAddToSectionSheet: View {
         .accessibilityAddTraits(isIn ? .isSelected : [])
     }
 }
+
+/// The one bottom row of every drawer (Home, Code and Bots): "ACI" with its subtitle opens ACI,
+/// the ⋯ opens Edit rail. Shared so the three drawers sit at the same height.
+struct DrawerAciRow: View {
+    let onOpenAci: () -> Void
+    let onMore: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                Haptics.light()
+                onOpenAci()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("ACI")
+                            .font(.system(size: 16))
+                        Text("Allternit Computer Interface")
+                            .font(.system(size: 11))
+                            .foregroundColor(Color("TextTertiary"))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(Color("TextPrimary"))
+                .padding(.leading, 12)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DrawerRowPressStyle())
+            .accessibilityHint("Opens ACI, where every view lives")
+            .accessibilityIdentifier("drawerMore")
+
+            Button {
+                Haptics.light()
+                onMore()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color("TextTertiary"))
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 64, minHeight: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DrawerRowPressStyle())
+            .accessibilityLabel("Edit rail")
+            .accessibilityHint("Add sections, views and pinned chats, and set how many recents show")
+            .accessibilityIdentifier("drawerMoreCustomize")
+        }
+        .padding(.horizontal, 8)
+    }
+}
