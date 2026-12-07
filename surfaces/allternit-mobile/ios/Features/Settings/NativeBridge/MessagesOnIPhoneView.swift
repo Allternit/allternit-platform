@@ -11,30 +11,52 @@ struct MessagesOnIPhoneView: View {
     @State private var answering: MessageAccessRequest?
 
     var body: some View {
-        PhoneSettingsPage(title: "Messages on your iPhone") {
-            SettingsDescription(text: "Your agents can read only the chats you pick here, and every text they want to send waits for you to tap Send on a full review screen.")
-
+        DockingTitleList(title: "Messages",
+                         description: "Your agents can read only the chats you pick here, and every text they want to send waits for you to tap Send on a full review screen.") {
             switch model.state {
             case .loading:
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12) }
             case .locked:
-                SettingsErrorBanner(message: "Unlock your iPhone to see your messages settings.")
+                Section {
+                    Text("Unlock your iPhone to see your messages settings.")
+                        .font(.subheadline)
+                        .foregroundColor(Color("TextSecondary"))
+                }
             case .failed(let message):
-                SettingsErrorBanner(message: message)
-                Button("Try again") { model.reload() }.buttonStyle(SettingsQuietButtonStyle())
+                Section {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundColor(Theme.statusError)
+                    Button("Try again") { model.reload() }
+                        .font(.subheadline)
+                }
             case .notSetUp:
-                statusCard
-                notSetUpCard
-                shortcutsLink
+                statusSection
+                Section {
+                    Text("Set up in three steps")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(Color("TextPrimary"))
+                    ForEach(Array(MessagesProvider.shared.availability().setupSteps.enumerated()), id: \.offset) { index, step in
+                        Text("\(index + 1). \(step)")
+                            .font(.caption)
+                            .foregroundColor(Color("TextSecondary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                setupSection
             case .loaded:
-                if !model.requests.isEmpty { requestsCard }
-                statusCard
-                chatsCard
-                agentsCard
-                shortcutsLink
+                statusSection
+                Section("Chats") {
+                    NavigationLink {
+                        MessagesSelectChatsView()
+                    } label: {
+                        SettingsRowLabel(title: "Chats your agents can read", systemImage: "text.bubble",
+                                         value: "\(model.sharedConversations.count) of \(model.conversations.count)")
+                    }
+                }
+                agentsSection
+                setupSection
             }
-
-            storageNote
         }
         .onAppear { model.reload() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { model.reload() } }
@@ -47,25 +69,63 @@ struct MessagesOnIPhoneView: View {
 
     private var switchOn: Bool { access.enabled[.messages] == true }
 
-    private var statusCard: some View {
-        SettingsCardBox {
-            SettingsLabeledRow(title: "Messages access", detail: switchOn
-                               ? "On. Agents you allow can use the chats below while the Allternit app is open."
-                               : "Off. No agent can read or send texts. Turn it on in Device Access.") {
-                Text(switchOn ? "On" : "Off")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+    private var statusSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { access.enabled[.messages] == true },
+                set: { on in Task { await access.setEnabled(.messages, on) } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Messages access")
+                        .font(.subheadline)
+                        .foregroundColor(Color("TextPrimary"))
+                    Text(switchOn
+                         ? "Agents you allow can use the chats you pick, while the app is open."
+                         : "Off. No agent can read or send texts.")
+                        .font(.caption)
+                        .foregroundColor(Color("TextSecondary"))
+                }
             }
-            SettingsLabeledRow(title: "Last sync", detail: syncDetail) {
+            .tint(Color("AccentPrimary"))
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Last sync")
+                        .font(.subheadline)
+                        .foregroundColor(Color("TextPrimary"))
+                    Text(syncDetail)
+                        .font(.caption)
+                        .foregroundColor(Color("TextSecondary"))
+                }
+                Spacer(minLength: 8)
                 Button("Sync now") { model.syncNow() }
                     .buttonStyle(SettingsQuietButtonStyle())
                     .accessibilityHint("Runs the \(MessagesProvider.importShortcutName) shortcut")
             }
             if let note = model.syncNote {
                 Text(note)
-                    .font(.system(size: 13))
+                    .font(.caption)
                     .foregroundColor(Color("TextSecondary"))
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if case .loaded = model.state {
+                ForEach(model.requests, id: \.principal) { request in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(MessagesWords.agentName(request.principal)) asks for access")
+                                .font(.subheadline)
+                                .foregroundColor(Color("TextPrimary"))
+                            Text(request.scopes.map(MessagesWords.scope).joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundColor(Color("TextSecondary"))
+                        }
+                        Spacer(minLength: 8)
+                        Button("Review") { answering = request }
+                            .buttonStyle(SettingsQuietButtonStyle())
+                    }
+                    .listRowBackground(Color("FillNeutral"))
+                }
             }
         }
     }
@@ -78,66 +138,33 @@ struct MessagesOnIPhoneView: View {
         return "\(when.prefix(1).uppercased() + when.dropFirst()), \(how)." + (stale ? " Agents are told this may be out of date." : "")
     }
 
-    private var notSetUpCard: some View {
-        SettingsCardBox {
-            Text("Set up in three steps")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(Color("TextPrimary"))
-            ForEach(Array(MessagesProvider.shared.availability().setupSteps.enumerated()), id: \.offset) { index, step in
-                Text("\(index + 1). \(step)")
-                    .font(.system(size: 14))
+    // MARK: Agents and setup
+
+    @ViewBuilder
+    private var agentsSection: some View {
+        if model.agents.isEmpty {
+            Section {
+            } header: {
+                Text("Agents")
+            } footer: {
+                Text("No agent can read your messages yet. When an agent or app asks, you'll see it here and choose its chats.")
+                    .font(.caption)
                     .foregroundColor(Color("TextSecondary"))
-                    .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-
-    // MARK: Requests
-
-    private var requestsCard: some View {
-        SettingsCardBox {
-            ForEach(model.requests, id: \.principal) { request in
-                SettingsLabeledRow(title: "\(MessagesWords.agentName(request.principal)) asks for access",
-                                   detail: request.scopes.map(MessagesWords.scope).joined(separator: " · ")) {
-                    Button("Review") { answering = request }
-                        .buttonStyle(SettingsQuietButtonStyle())
-                }
-            }
-        }
-    }
-
-    // MARK: Chats and agents
-
-    private var chatsCard: some View {
-        SettingsCardBox {
-            NavigationLink {
-                MessagesSelectChatsView()
-            } label: {
-                SettingsLabeledRow(title: "Chats your agents can read",
-                                   detail: "\(model.sharedConversations.count) of \(model.conversations.count) chats") {
-                    PhoneRowChevron()
-                }
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var agentsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeading(text: "Agents")
-            if model.agents.isEmpty {
-                SettingsDescription(text: "No agent can read your messages yet. When an agent or app asks, you'll see it here and choose its chats.")
-            } else {
-                SettingsCardBox {
-                    ForEach(model.agents, id: \.principal) { grant in
-                        NavigationLink {
-                            MessagesAgentView(principal: grant.principal)
-                        } label: {
-                            SettingsLabeledRow(title: MessagesWords.agentName(grant.principal), detail: agentSummary(grant)) {
-                                PhoneRowChevron()
-                            }
+        } else {
+            Section("Agents") {
+                ForEach(model.agents, id: \.principal) { grant in
+                    NavigationLink {
+                        MessagesAgentView(principal: grant.principal)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(MessagesWords.agentName(grant.principal))
+                                .font(.subheadline)
+                                .foregroundColor(Color("TextPrimary"))
+                            Text(agentSummary(grant))
+                                .font(.caption)
+                                .foregroundColor(Color("TextSecondary"))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -151,22 +178,20 @@ struct MessagesOnIPhoneView: View {
         return grant.canSend ? "\(base) · can ask to send texts" : "\(base) · read only"
     }
 
-    private var shortcutsLink: some View {
-        SettingsCardBox {
+    private var setupSection: some View {
+        Section {
             NavigationLink {
                 MessagesShortcutSetupView()
             } label: {
-                SettingsLabeledRow(title: "Shortcuts and automation",
-                                   detail: "Add the Allternit shortcuts that bring in your messages and send the texts you approve.") {
-                    PhoneRowChevron()
-                }
+                SettingsRowLabel(title: "Shortcuts and automation", systemImage: "bolt")
             }
-            .buttonStyle(.plain)
+        } header: {
+            Text("Setup")
+        } footer: {
+            Text("Stored only on this iPhone, sealed with a key that never leaves it and is not in backups. Allternit's servers never keep your messages. Agents get only the chats you allowed, while the app is open.")
+                .font(.caption)
+                .foregroundColor(Color("TextSecondary"))
         }
-    }
-
-    private var storageNote: some View {
-        SettingsDescription(text: "Stored only on this iPhone, sealed with a key that never leaves it and is not in backups. Allternit's servers never keep your messages. Agents get only the chats you allowed, while the app is open.")
     }
 }
 
@@ -290,6 +315,9 @@ import UIKit
     }
 
     static var textHold: InboxItem {
+        // The seeded "Sam Rivera" chat, so the review sheet shows its earlier texts.
+        let samId = (try? MessageStore.shared.conversations(sharedOnly: false))?
+            .first(where: { $0.title == "Sam Rivera" })?.id ?? "c_demo"
         let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(9 * 60))
         let json = """
         {"id":"text:tx1","kind":"approval","botId":"errand","botName":"Errand bot","threadId":"t1",
@@ -297,7 +325,7 @@ import UIKit
          "primary":{"action":"open","label":"Review"},"actions":["open","deny"],"subkind":"text_send",
          "approveInline":false,"payloadHash":"sha256:demo","expiresAt":"\(expires)",
          "provenance":{"tainted":true,"source":"messages"},
-         "detail":{"textSend":{"jobId":"job1","principal":"bot:errand","conversationId":"c_demo",
+         "detail":{"textSend":{"jobId":"job1","principal":"bot:errand","conversationId":"\(samId)",
           "conversationTitle":"Sam Rivera","isGroup":false,"channel":"imessage",
           "text":"Hi Sam, the invoice is attached in your email. Thanks for your patience!",
           "payloadHash":"sha256:demo","expiresAt":"\(expires)"}}}
@@ -314,10 +342,8 @@ private struct MessagesBridgeGalleryPage: View {
         switch page {
         case "review":
             NavigationStack {
-                ScrollView {
-                    TextSendReviewView(item: MessagesBridgeGallery.textHold,
-                                       source: TextSendSource(approve: { _, _ in }, deny: { _ in }))
-                }
+                TextSendReviewView(item: MessagesBridgeGallery.textHold,
+                                   source: TextSendSource(approve: { _, _ in }, deny: { _ in }))
                 .background(Color("BgPrimary").ignoresSafeArea())
                 .navigationTitle("Review text")
                 .navigationBarTitleDisplayMode(.inline)
