@@ -12,6 +12,7 @@ import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
 import { ComputersCommand } from "@/cli/commands/computers"
+import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
 import { FilesCommand } from "@/cli/commands/files"
@@ -138,6 +139,7 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  KernelCommand,
   StartCommand,
   SpawnCommand,
   // Files drive: your computers' files (ls, put, share, mount …), contracts/files-drive.
