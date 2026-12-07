@@ -16,6 +16,8 @@ pub mod error;
 /// AllternitOS kernel embedded in cloud-api: receipts, shadow `check` (plan step 18).
 pub mod kernel;
 pub mod kernel_approvals;
+/// The stored kernel autonomy level (migration 178): GET/PUT /api/v1/kernel/autonomy.
+pub mod kernel_autonomy;
 /// Tool to action-class table for the tools cloud-api runs itself.
 pub mod kernel_tools;
 pub mod middleware;
@@ -643,6 +645,10 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // AllternitOS kernel approval relay to phones (step 18): runtime signature on
         // /requests, Clerk session only on the phone routes; self-authenticating.
         .merge(routes::kernel_relay::routes())
+        // The cloud kernel's stored autonomy level (D2-15d-cloud): GET for any caller of the
+        // account, PUT a person's Clerk session only (403 person_required) with a consent
+        // receipt in the same transaction; self-authenticating.
+        .merge(kernel_autonomy::routes())
         // API keys verify the Clerk session per-request and store only hashes.
         .merge(routes::api_keys::routes())
         // Allternit Platform API (/v1/accounts, /v1/usage, … plus console

@@ -117,13 +117,34 @@ pub struct ReceiptIn<'a> {
     pub idempotency_key: Option<&'a str>,
 }
 
+/// Take the transaction-scoped advisory lock that serialises appends to `principal`'s chain.
+/// Taking it again in the same transaction is a no-op, so a caller may hold it across a read
+/// and the [`append_in_tx`] that follows.
+pub async fn lock_chain(conn: &mut sqlx::PgConnection, principal: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("kernel_receipts:{principal}:{DEFAULT_TENANT}"))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Append one receipt to the principal's chain (tenant `default`). Returns the receipt id. An
 /// idempotency key seen before returns the original receipt id.
 pub async fn append(db: &PgPool, key: &KernelKey, input: ReceiptIn<'_>) -> Result<String, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let receipt_id = append_in_tx(&mut *tx, key, input).await?;
+    tx.commit().await?;
+    Ok(receipt_id)
+}
+
+/// [`append`] inside a transaction the caller owns, so a write that depends on the receipt (a
+/// consent receipt and the level it allows, [`crate::kernel_autonomy`]) commits with it or not
+/// at all. Takes the chain's advisory lock for the rest of the caller's transaction.
+pub async fn append_in_tx(conn: &mut sqlx::PgConnection, key: &KernelKey, input: ReceiptIn<'_>) -> Result<String, sqlx::Error> {
     if let Some(k) = input.idempotency_key {
         let seen: Option<String> = sqlx::query_scalar("SELECT receipt_id FROM kernel_receipts WHERE idempotency_key = $1")
             .bind(k)
-            .fetch_optional(db)
+            .fetch_optional(&mut *conn)
             .await?;
         if let Some(id) = seen {
             return Ok(id);
@@ -142,17 +163,13 @@ pub async fn append(db: &PgPool, key: &KernelKey, input: ReceiptIn<'_>) -> Resul
     let payload = Value::Object(payload);
     let payload_text = canonical(&payload);
 
-    let mut tx = db.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(format!("kernel_receipts:{}:{}", input.principal, DEFAULT_TENANT))
-        .execute(&mut *tx)
-        .await?;
+    lock_chain(&mut *conn, input.principal).await?;
     let head: Option<(i64, String)> = sqlx::query_as(
         "SELECT idx, hash FROM kernel_receipts WHERE principal = $1 AND tenant = $2 ORDER BY idx DESC LIMIT 1",
     )
     .bind(input.principal)
     .bind(DEFAULT_TENANT)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     let (idx, prev_hash) = head.map_or((0, GENESIS_HASH.to_string()), |(i, h)| (i + 1, h));
     let hash = sha256_tagged(
@@ -187,9 +204,8 @@ pub async fn append(db: &PgPool, key: &KernelKey, input: ReceiptIn<'_>) -> Resul
     .bind(&key.public_b64)
     .bind(input.idempotency_key)
     .bind(Utc::now())
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    tx.commit().await?;
     Ok(receipt_id)
 }
 
@@ -316,8 +332,10 @@ impl Checked {
 /// as `kernel_approval_token`, or the token minted when a person approved this principal's
 /// request for the same `action_hash`). Otherwise it opens an approval request
 /// ([`crate::kernel_approvals`]) and refuses with its id. Shadow mode records the decision (and a
-/// dry request row) and proceeds. Autonomy is `ask_first` (no consent receipt exists for cloud
-/// chats, CONTRACT.md 4.4).
+/// dry request row) and proceeds. Autonomy is the principal's stored level
+/// ([`crate::kernel_autonomy::level_for`], set by a person through
+/// `PUT /api/v1/kernel/autonomy` with a consent receipt, CONTRACT.md 4.4), read per call; no row
+/// or a store error is `ask_first`. The five human-only classes are `human_only` at every level.
 pub async fn check(db: &PgPool, principal: &str, run_id: &str, tool: &Tool<'_>) -> Checked {
     check_in(db, key_from_env(), mode(), principal, run_id, tool).await
 }
@@ -325,12 +343,13 @@ pub async fn check(db: &PgPool, principal: &str, run_id: &str, tool: &Tool<'_>) 
 /// [`check`] with the key and mode supplied (tests).
 pub async fn check_in(db: &PgPool, key: Result<KernelKey, String>, mode: Mode, principal: &str, run_id: &str, tool: &Tool<'_>) -> Checked {
     use crate::kernel_approvals::{self as ka, Redeem};
+    let autonomy: AutonomyLevel = crate::kernel_autonomy::level_for(db, principal).await;
     let policy = if tool.approved_by.is_some() {
         "allow"
     } else if !tool.known {
         "ask"
     } else {
-        match class_rule(tool.class, AutonomyLevel::AskFirst) {
+        match class_rule(tool.class, autonomy) {
             Rule::Allow => "allow",
             Rule::Ask => "ask",
             Rule::HumanOnly => "human_only",
@@ -383,7 +402,7 @@ pub async fn check_in(db: &PgPool, key: Result<KernelKey, String>, mode: Mode, p
     };
     let mut payload = json!({
         "tool": tool.name, "action_class": class_name, "classified": if tool.known { "table" } else { "default_ask" },
-        "autonomy_level": "ask_first", "mode": mode_name, "surface": tool.surface, "action_hash": action_hash,
+        "autonomy_level": crate::kernel_autonomy::level_str(autonomy), "mode": mode_name, "surface": tool.surface, "action_hash": action_hash,
         "policy": policy,
     });
     if let Some(by) = tool.approved_by {
