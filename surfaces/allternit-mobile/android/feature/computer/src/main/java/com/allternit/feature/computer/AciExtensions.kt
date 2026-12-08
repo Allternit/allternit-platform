@@ -215,7 +215,7 @@ internal fun AciExtensionsView() {
                     Text(e.permissions.joinToString(", "), color = c.textSecondary, fontSize = 13.sp)
                 }
                 e.storeUrl?.let { u -> AciPillButton("Open store page", "aciExtStore") { openExternal(context, u) } }
-                if (saved != null && !saved.owned) AciPillButton("Remove", "aciExtRemove") { store.remove(saved.id); detail = null }
+                if (saved != null && !saved.owned) com.allternit.core.design.LocalDeleteAction("Remove extension", "extension:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${saved.id}") { store.remove(saved.id); detail = null }
                 AciPillButton("Back", "aciExtBack") { detail = null }
             }
         }

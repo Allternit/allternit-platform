@@ -1,3 +1,5 @@
+import { guardHostDelete } from './host-delete-binding.js';
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /** IPC for the Settings → Computers → Phones UI. All channels are trusted-sender guarded by the caller. */
 
 import { BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron';
@@ -253,7 +255,7 @@ export function registerPhoneIpc(handle: Guarded): void {
     if (snapshot.available && snapshot.phones.some((p) => p.status === 'running')) wire(await phoneService.ensureReady());
     return snapshot;
   });
-  handle('phone:forget', async (_e, id: unknown) => (await phoneService.ensureReady()).forget(String(id)));
+  handle('phone:forget', async (_e, id: unknown, binding?: HostDeleteBinding) => { const check = guardHostDelete(binding); const manager = await phoneService.ensureReady(); check(); return manager.forget(String(id)); });
   handle('phone:scrcpy-start', async (_e, serial: unknown) => (await phoneService.ensureReady()).startScrcpy(String(serial)));
   handle('phone:scrcpy-stop', async (_e, serial: unknown) => (await phoneService.ensureReady()).stopScrcpy(String(serial)));
   handle('phone:try-open-app', (_e, serial: unknown, app: unknown) => phoneService.tryOpenApp(String(serial), String(app)));
@@ -286,7 +288,7 @@ export function registerPhoneIpc(handle: Guarded): void {
   // App maps + Explore (contract phone-app-map §4). Args are one object; results are { ok, … } with contract error codes.
   handle('phone:maps-list', (_e, args: unknown) => phoneService.mapsCall('list', args));
   handle('phone:maps-get', (_e, args: unknown) => phoneService.mapsCall('get', args));
-  handle('phone:maps-forget', (_e, args: unknown) => phoneService.mapsCall('forget', args));
+  handle('phone:maps-forget', (_e, args: unknown, binding?: HostDeleteBinding) => { const check = guardHostDelete(binding); return phoneService.mapsCall('forget', args, check); });
   handle('phone:maps-explore', (_e, args: unknown) => phoneService.mapsCall('explore', args));
   handle('phone:maps-stop', (_e, args: unknown) => phoneService.mapsCall('stop', args));
   handle('phone:app-phones', () => phoneService.appPhones());
@@ -361,7 +363,7 @@ export function registerPhoneIpc(handle: Guarded): void {
   });
   handle('phone:usb-calibrate', async (_e, boardId: unknown) => (await usb()).calibrate(String(boardId)));
   handle('phone:usb-stop', async (_e, boardId: unknown) => (await usb()).stop(String(boardId)));
-  handle('phone:usb-forget', async (_e, boardId: unknown) => (await usb()).forget(String(boardId)));
+  handle('phone:usb-forget', async (_e, boardId: unknown, binding?: HostDeleteBinding) => { const check = guardHostDelete(binding); const manager = await usb(); check(); return manager.forget(String(boardId)); });
 
   // Phone Use: each route's health for one iPhone and the one a tap would use (the connect kit's route list).
   handle('phone:routes', (_e, serial: unknown) => phoneService.phoneRoutes(serial));

@@ -508,6 +508,9 @@ async fn main() {
     // from gizzi's global event stream, whether or not a client is on
     // `/agent-sessions/sync`.
     allternit_api::code_session_status::spawn(db.clone());
+    // Projects redesign §1: Recently deleted keeps items 30 days; an hourly
+    // in-process sweep hard-deletes older ones (rows, blobs, engine sessions).
+    allternit_api::trash::spawn_purge_task(db.clone());
     // Consumer-packaged Cowork P4.2: routines tick — due routines fire one
     // canonical intent each onto Fabric Transport (claimed/leased like any
     // other run).
@@ -1074,6 +1077,7 @@ async fn main() {
         // Files drive v2 (`/api/v1/files/v2`, contracts/files-drive). Off unless
         // ALLTERNIT_FILES_DRIVE=1; nothing is created on disk until first use.
         .merge(allternit_api::files_v2::router(&state.data_dir, state.db.clone()))
+        .merge(allternit_api::drive_mounts::router())
         .merge(memory_router())
         // Allternit Sleep (`/memory/sleep/*`, `/memory/disputes*`); every stage off by default.
         .merge(allternit_api::sleep::routes::sleep_router())
@@ -1093,6 +1097,7 @@ async fn main() {
         .merge(allternit_api::al_persona_routes::al_persona_router())
         .merge(allternit_api::deliverable_routes::deliverable_router())
         .merge(allternit_api::routine_routes::routine_router())
+        .merge(allternit_api::trash::trash_router())
         .merge(allternit_api::rails::routes_cowork::cowork_routes())
         .merge(allternit_api::rails::fabric_transport_routes::fabric_transport_routes())
         .merge(agent_router())
@@ -1207,6 +1212,7 @@ async fn main() {
         .merge(allternit_api::coordinator_routes::coordinator_router())
         .merge(allternit_api::thread_environment::thread_environment_router())
         .merge(allternit_api::project_share::project_share_router())
+        .merge(allternit_api::project_space::project_space_router())
         .merge(allternit_api::project_actions::project_actions_router())
         .merge(allternit_api::project_activity::project_activity_router())
         .merge(allternit_api::delegate_routes::delegate_router())
@@ -1310,7 +1316,10 @@ async fn main() {
         .merge(automation_router())
         .merge(brain_router())
         .merge(memory_drive_router())
-        .merge(hud_router());
+        .merge(hud_router())
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(), allternit_api::trash::hide_trashed,
+        ));
 
     // Gateway control plane (virtual-key management + admin observability,
     // `/api/v1/gateway/*`): merged for roles that serve the control plane,
@@ -1639,6 +1648,7 @@ async fn main() {
     let combined = combined.nest("/terminal", terminal_router());
     let mut app = combined.with_state(state.clone());
     // Automation Tasks routines with execution_domain = 'local' run here.
+    allternit_api::drive_mounts::spawn(state.clone());
     allternit_api::routine_local_scheduler::spawn(state.clone());
     allternit_api::netops::spawn(state.clone());
     // gizzi enforces bots' spend limits; bring its copy up to date (P8.1).

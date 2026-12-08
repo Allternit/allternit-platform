@@ -491,7 +491,10 @@ internal fun ConfirmSheet(title: String, message: String, action: String, testTa
     val c = AllternitTheme.colors
     LibrarySheet(title = title, testTag = testTag, onDismiss = onDismiss, leading = LibrarySheetAction("Cancel", onClick = onDismiss)) {
         Text(message, color = c.textSecondary, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-        Box(Modifier.padding(16.dp)) { com.allternit.feature.artifacts.LibraryRowButton(action, DesignR.drawable.ph_trash, "${testTag}Action", destructive = true, onClick = onConfirm) }
+        Box(Modifier.padding(16.dp)) {
+            if (action in setOf("Delete", "Forget", "Remove")) com.allternit.core.design.RecordDeleteAction(action, "${testTag}Action", onCommit = onConfirm)
+            else com.allternit.core.design.HoldButton("Hold to ${action.lowercase()} · can't undo", "${testTag}Action", danger = true, deferDelete = false, onHeld = onConfirm)
+        }
     }
 }
 

@@ -128,14 +128,14 @@ struct AgentHubView: View {
             isPresented: $isDeleteConfirmPresented,
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
-                if let agent = agentPendingDeletion {
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = agentPendingDeletion] in
+                if let agent = pendingTarget {
                     deleteAgent(agent)
                 }
             }
             Button("Cancel", role: .cancel) { agentPendingDeletion = nil }
         } message: {
-            Text("This permanently deletes the agent. This can't be undone.")
+            Text("This permanently deletes the agent. You have 10 seconds to Undo before deletion starts.")
         }
         .task {
             hubStore.fetchAgentsIfNeeded()
@@ -463,7 +463,7 @@ struct AgentHubView: View {
                             ForEach(primaryAgents) { agent in
                                 agentRow(agent)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
+                                        Button(holdRole: .destructive) {
                                             agentPendingDeletion = agent
                                             isDeleteConfirmPresented = true
                                         } label: {
@@ -483,7 +483,7 @@ struct AgentHubView: View {
                             ForEach(crewAgents) { agent in
                                 agentRow(agent)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
+                                        Button(holdRole: .destructive) {
                                             agentPendingDeletion = agent
                                             isDeleteConfirmPresented = true
                                         } label: {

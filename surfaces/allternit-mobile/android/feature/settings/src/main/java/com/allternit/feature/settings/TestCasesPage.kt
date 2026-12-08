@@ -40,7 +40,7 @@ import com.allternit.feature.chat.EvalOutcome
 import com.allternit.feature.chat.EvalReportView
 import com.allternit.feature.chat.EvalRun
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 
 private const val SUITE = "my-cases"
@@ -108,7 +108,7 @@ internal fun TestCasesPage(host: SettingsHost, back: () -> Unit) {
             title = { Text("Delete this test case?") },
             text = { Text(case.title.ifEmpty { "Test case" }) },
             confirmButton = {
-                TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton( onClick = {
                     pendingDelete = null
                     scope.launch {
                         when (val r = eval.deleteCase(case.id)) {
@@ -144,7 +144,7 @@ private fun CaseRow(case: EvalCase, onDelete: () -> Unit) {
             }
             Text("Last result: $last · $size", color = c.textSecondary, fontSize = 13.sp)
         }
-        SButton("Delete", tag = "testCaseDelete_${case.id}", destructive = true, onClick = onDelete)
+        SButton("Delete", tag = "testCaseDelete_${case.id}", destructive = true, confirmNavigation = true, onClick = onDelete)
     }
 }
 

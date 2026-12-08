@@ -71,7 +71,7 @@ struct SelfHostedSettingsView: View {
                         .buttonStyle(SettingsPrimaryButtonStyle())
                         .disabled(store.phase == .connecting || !canConnect)
                     if store.isConfigured {
-                        Button("Disconnect") {
+                        Button(holdTitle: "Disconnect", irreversible: true) {
                             store.disconnect(); urlText = ""; keyText = ""; editingKey = false
                         }
                         .buttonStyle(SettingsQuietButtonStyle())

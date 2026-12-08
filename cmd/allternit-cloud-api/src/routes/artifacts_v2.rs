@@ -343,8 +343,18 @@ pub(crate) async fn load_with_access(db: &PgPool, id: &str, caller: &Caller) -> 
     let shares = fetch_shares(db, std::slice::from_ref(&row.id)).await?;
     let grants: Vec<ShareGrant> = shares.iter().map(ShareRow::grant).collect();
     let now = Utc::now();
-    let access =
-        compute_access(&row.facts(), caller, &grants, now).ok_or_else(ArtifactError::not_found)?;
+    let access = match compute_access(&row.facts(), caller, &grants, now) {
+        Some(access) => access,
+        // Spaces beta (migration 181): an artifact its owner placed in a team
+        // space is viewable by that space's members. Strict deny on any error
+        // (before 181 is applied the tables are missing).
+        None => {
+            let in_space = crate::routes::spaces::artifact_in_members_space(db, &row.id, &row.owner_id, &caller.id)
+                .await
+                .unwrap_or(false);
+            if in_space { Access::View } else { return Err(ArtifactError::not_found()) }
+        }
+    };
     if access != Access::Owner {
         if let Some(email) = caller.email.as_deref() {
             let pending = grants.iter().any(|g| {

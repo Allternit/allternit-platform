@@ -56,6 +56,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,7 +90,7 @@ import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
@@ -314,12 +315,16 @@ fun ArtifactsLibraryScreen(
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { ArtifactLibraryStore() }
+    val store = remember(WorkspaceRuntime.accountKey) { ArtifactLibraryStore() }
     var layout by remember { mutableStateOf(LibraryLayout.load(context, LAYOUT_KEY)) }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
     var openId by remember { mutableStateOf(initialArtifactId) }
     var officeOpen by remember { mutableStateOf(false) }
+    var trashOpen by remember { mutableStateOf(false) }
+    if (trashOpen) { RecentlyDeletedScreen(onBack = { trashOpen = false }); return }
+    val deletionRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
+    LaunchedEffect(deletionRevision) { if (signedIn && deletionRevision > 0) store.load() }
     var actionsFor by remember { mutableStateOf<ArtifactSummary?>(null) }
     var studio by remember { mutableStateOf(initialStudio) }
     var launching by remember { mutableStateOf<StudioKind?>(null) }
@@ -356,7 +361,7 @@ fun ArtifactsLibraryScreen(
         if (owner != store.owner) { store.owner = owner; reload() }
     }
 
-    LaunchedEffect(signedIn) {
+    LaunchedEffect(store, signedIn) {
         if (signedIn) {
             DeckPins.load(context)
             store.load()
@@ -458,6 +463,9 @@ fun ArtifactsLibraryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+            if (signedIn) item(key = "workspace-data", span = full) {
+                Column { TextButton(onClick = { trashOpen = true }) { Text("Recently deleted") }; DriveMountEntry() }
+            }
             item(key = "title", span = full) {
                 Box(Modifier.fillMaxWidth()) {
                     TabPage(

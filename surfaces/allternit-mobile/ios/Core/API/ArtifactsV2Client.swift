@@ -643,6 +643,7 @@ final class ArtifactsV2Client: @unchecked Sendable {
     }
 
     private func request(path: String, query: [URLQueryItem] = [], method: String, body: Data?) async throws -> URLRequest {
+        try await NativeDeleteContext.checkBinding()
         guard var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
             throw APIError.invalidResponse
         }
@@ -663,10 +664,12 @@ final class ArtifactsV2Client: @unchecked Sendable {
     }
 
     private func perform(_ request: URLRequest) async throws -> Data {
+        try await NativeDeleteContext.checkBinding()
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
+            try await NativeDeleteContext.checkBinding()
         } catch {
             throw APIError.transport(error)
         }

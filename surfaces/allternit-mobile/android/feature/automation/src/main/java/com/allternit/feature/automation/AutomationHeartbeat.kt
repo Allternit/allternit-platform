@@ -37,7 +37,7 @@ import androidx.activity.compose.BackHandler
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -330,10 +330,13 @@ private fun HeartbeatScheduler(store: AutomationStore, agent: BotLite, onClose: 
             title = { Text("Remove ${row.name}?") },
             text = { Text("The agent stops running it and it leaves HEARTBEAT.md.") },
             confirmButton = {
-                TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(onClick = {
                     pendingDelete = null
-                    fileTasks.removeAll { it.name == row.name }
-                    act(row.id, "Couldn't remove ${row.name}.") { row.job?.let { store.api.delete(it) } ?: AResult.Ok(Unit) }
+                    act(row.id, "Couldn't remove ${row.name}.") {
+                        val outcome = row.job?.let { store.api.delete(it) } ?: AResult.Ok(Unit)
+                        if (outcome.problem() == null) fileTasks.removeAll { it.name == row.name }
+                        outcome
+                    }
                 }, modifier = Modifier.testTag("heartbeatRemoveConfirm")) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },

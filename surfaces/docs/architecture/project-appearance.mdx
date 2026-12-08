@@ -160,3 +160,12 @@ The sheet's geometry is inline style on purpose, because `cn` only joins classes
 
 Bot-mode create paths (`BotProjectsRail`, `BotProjectsListView`, `ProjectView` bot category) use `views/bots/NewBotProjectSheet.tsx`. Purpose goes into `createBotProject(name, [], purpose)`, which is the project `description` that `primeBotProjectContext` gives bots.
 
+
+
+## H2 view capability (unreleased)
+
+The Projects redesign extends the v1 pad view with `al`. Supporting runtimes advertise `supported_views: ["pad", "list", "al"]` alongside `pad` in successful pad responses. Other fields and old `pad` and `list` records stay valid. Unknown view values remain invalid.
+
+A client must determine support on the selected runtime. With an older runtime, it sends Al as Pad and retains its Al choice locally. Do not infer cross-device Al sync from a successful legacy save. New runtimes store the actual Al value; clients must not let a stale local fallback replace a newer server selection. Native clients that lack an Al tab must handle the additive value safely.
+
+This contract is under implementation review. See [Projects redesign preview](/guides/projects-redesign-preview) for the full availability limits.

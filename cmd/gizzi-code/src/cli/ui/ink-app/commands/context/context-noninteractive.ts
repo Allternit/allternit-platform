@@ -1,3 +1,4 @@
+import { driveInContext, wantsDriveInContext } from './drive-in-context'
 import { feature } from 'bun:bundle'
 import { filesInContext, wantsFilesInContext } from './files-in-context'
 import { microcompactMessages } from '../../services/compact/microCompact'
@@ -74,6 +75,7 @@ export async function call(
   args: string,
   context: ToolUseContext,
 ): Promise<{ type: 'text'; value: string }> {
+  if (wantsDriveInContext(args)) return { type: 'text' as const, value: await driveInContext(args) }
   // `/context files`: the old `/files` list (that name now belongs to the Files drive).
   if (wantsFilesInContext(args)) return { type: 'text' as const, value: filesInContext(context) }
   const data = await collectContextData(context)

@@ -133,7 +133,7 @@ struct BotChatSessionView: View {
                 EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
             }
             .confirmationDialog("Delete \(bot.botDisplayName)?", isPresented: $isDeleteConfirmPresented, titleVisibility: .visible) {
-                Button("Delete bot", role: .destructive) { deleteBot() }
+                Button(holdTitle: "Delete bot", role: .destructive) { deleteBot() }
             } message: {
                 Text("Its chats, routines and files go with it. This can't be undone.")
             }

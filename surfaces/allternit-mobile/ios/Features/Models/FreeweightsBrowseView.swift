@@ -1019,7 +1019,7 @@ struct OnDeviceRunPanel: View {
         }
         #endif
         .confirmationDialog("Remove this model from your iPhone?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible, presenting: confirmRemove) { i in
-            Button("Remove \(FwText.deviceSize(Double(i.sizeBytes)))", role: .destructive) { Task { await rt.delete(i) } }
+            Button(holdTitle: "Remove \(FwText.deviceSize(Double(i.sizeBytes)))", role: .destructive) { Task { await rt.delete(i) } }
         } message: { _ in Text("You can download it again from the catalog.") }
     }
 

@@ -7011,6 +7011,39 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:projects-redesign-h2",
+      "label": "Projects redesign H2, shared delete and Spaces beta",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Preserve the project card and pad while adding Al/Pad/List tabs, split Threads, hold plus Undo and Recently deleted, optional Spaces beta and Drive sources without a paid Google assessment. Source recovery only; not released or verified on all surfaces.",
+      "touches": [
+        "allternit-ai/src/views/project",
+        "allternit-ai/src/components/projects",
+        "allternit-ai/src/components/arc",
+        "allternit/cmd/allternit-api/src/runtime_settings_routes.rs",
+        "allternit/cmd/allternit-api/src/drive_mounts",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit/cmd/gizzi-code/src/runtime/tools",
+        "allternit-ai/src/lib/trash",
+        "allternit-ai/src/lib/spaces",
+        "allternit-ai/src/components/spaces",
+        "allternit-ai/src/components/delete",
+        "allternit/cmd/allternit-api/src/trash.rs",
+        "allternit/cmd/allternit-api/src/project_space.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-08",
+          "note": "Eoj approved H2 preserving the pad, shared hold-to-delete with 10-second Undo and 30-day trash, and Spaces beta off by default. Eoj rejected paying for Google assessment; restricted Google scopes and paid verification are excluded. Native and engine integrations remain required; source recovery is not release acceptance."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/projects-redesign-preview.mdx"
+      ]
     }
   ],
   "journeys": [

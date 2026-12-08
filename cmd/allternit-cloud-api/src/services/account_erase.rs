@@ -87,6 +87,14 @@ pub const ERASE: &[(&str, &str)] = &[
     // Computer projects listed to an organization (migration 172); copies
     // other members made are their own account_projects rows and stay.
     ("project_listings", USER),
+    // Spaces beta (migration 181). The person's own placements, their private
+    // folders and the folders of spaces they made, their memberships, then the
+    // spaces they made (other members' placements there cascade, which puts
+    // those items back in their owners' private spaces).
+    ("space_items", OWNER_USER),
+    ("space_folders", "(owner_user_id = $1 AND space_id IS NULL) OR space_id IN (SELECT id FROM spaces WHERE owner_user_id = $1)"),
+    ("space_members", "user_id = $1 OR space_id IN (SELECT id FROM spaces WHERE owner_user_id = $1)"),
+    ("spaces", OWNER_USER),
     // Copilot grants (migration 142). Revoked at GitHub in release_computers first.
     ("copilot_grants", USER),
     // Linked Claude organization (migration 151). REVOKE disconnects it first.
@@ -322,6 +330,10 @@ const SCRUB: &[&str] = &[
     "UPDATE approval_requests SET responded_by = NULL WHERE responded_by = $1",
     "UPDATE task_assignments SET assigned_by = NULL WHERE assigned_by = $1",
     "UPDATE kernel_approval_relay SET resolved_by = NULL WHERE resolved_by = $1",
+    // Spaces beta: a folder made in someone else's space stays with that
+    // space; a co-owner's delete stamp on a space they did not make goes.
+    "UPDATE space_folders SET owner_user_id = 'deleted' WHERE owner_user_id = $1",
+    "UPDATE spaces SET deleted_by = NULL WHERE deleted_by = $1",
     "UPDATE audit_log SET user_email = NULL, ip_address = NULL, user_agent = NULL WHERE user_id = $1",
     "UPDATE audit_logs SET ip_address = NULL WHERE user_id = $1",
     "UPDATE oauth_audit_log SET actor = 'deleted', ip = NULL, ua = NULL WHERE actor = $1",

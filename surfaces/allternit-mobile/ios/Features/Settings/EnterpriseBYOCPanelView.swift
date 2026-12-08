@@ -58,8 +58,8 @@ struct EnterpriseBYOCPanelView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Revoke", role: .destructive) {
-                if let credential = credentialToRevoke {
+            Button(holdTitle: "Revoke", role: .destructive, irreversible: true) { [pendingTarget = credentialToRevoke] in
+                if let credential = pendingTarget {
                     revoke(credential)
                 }
             }

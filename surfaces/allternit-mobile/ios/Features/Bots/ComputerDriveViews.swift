@@ -99,6 +99,8 @@ struct ComputerDriveView: View {
     var body: some View {
         VStack(spacing: 0) {
             controlBar
+            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "computer", targetId: computer.id) }
+                .font(.footnote).frame(minHeight: 44)
             ZStack {
                 Color.black
                 if !running {

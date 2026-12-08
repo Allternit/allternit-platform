@@ -181,7 +181,7 @@ private fun LocalDetail(
             info.forEach { (k, v) -> InfoRow(k, v.replaceFirstChar { it.uppercase() }, if (k == "State") stateColor(state) else null) }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionPill(runLabel, "${tag}Run", filled = true, enabled = state != "running", onClick = onRun)
-                ActionPill("Delete", "${tag}Delete", destructive = true) { confirm = true }
+                ActionPill("Delete", "${tag}Delete", destructive = true, deferDelete = false) { confirm = true }
             }
             body()
         }

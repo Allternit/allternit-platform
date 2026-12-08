@@ -128,10 +128,19 @@ struct PadEditSheet: View {
                 .accessibilityHint("Drag to reorder. Swipe up or down for actions.")
                 .accessibilityAction(named: "Move up") { move(index, by: -1) }
                 .accessibilityAction(named: "Move down") { move(index, by: 1) }
-                .accessibilityAction(named: "Remove") { remove(IndexSet(integer: index)) }
+                 .accessibilityAction(named: "Remove") {
+                    NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove tile"))) {
+                        remove(IndexSet(tiles.indices.filter { tiles[$0].id == tile.id }))
+                    }
+                }
             }
             .onMove { from, to in store.save { $0.tiles.move(fromOffsets: from, toOffset: to) } }
-            .onDelete(perform: remove)
+            .onDelete { offsets in
+                let ids = Set(offsets.compactMap { tiles.indices.contains($0) ? tiles[$0].id : nil })
+                NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove tiles"))) {
+                    remove(IndexSet(tiles.indices.filter { ids.contains(tiles[$0].id) }))
+                }
+            }
 
             Menu {
                 ForEach(addable) { id in

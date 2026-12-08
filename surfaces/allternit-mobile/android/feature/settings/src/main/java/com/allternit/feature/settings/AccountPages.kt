@@ -65,7 +65,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
@@ -139,7 +139,7 @@ internal fun DeleteAccountPage(host: SettingsHost, back: () -> Unit, onGone: () 
             SField("Type DELETE", confirm, "delete_confirm", { confirm = it }, enabled = !deleting)
             SNote("Type DELETE in capitals to turn on the button.")
             SCard {
-                SRow(if (deleting) "Deleting..." else "Delete my account", "delete_button", icon = DesignR.drawable.ph_trash, destructive = confirmed && !deleting,
+                SRow(if (deleting) "Deleting..." else "Delete my account", "delete_button", icon = DesignR.drawable.ph_trash, destructive = true,
                     enabled = confirmed && !deleting && host.account != null, chevron = false, onClick = {
                         deleting = true
                         error = null
@@ -233,6 +233,7 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
         }
         SNote("Outside apps you approved to use your Allternit credits.")
         SLabel("Your data")
+        SCard { SRow("Recently deleted", "privacy_trash", onClick = { push("recently-deleted") }) }
         SCard {
             SRow("Archive all chats", "privacy_archive", enabled = !working && host.account != null, onClick = { confirm = "archive" })
             SDivider()
@@ -248,9 +249,9 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirm = null },
                 title = { Text(if (verb == "archive") "Archive all chats?" else "Delete all chats?") },
-                text = { Text(if (verb == "archive") "Archived chats are hidden from your history but kept on the server." else "This permanently deletes every conversation. This can't be undone.") },
+                text = { Text(if (verb == "archive") "Archived chats are hidden from your history but kept on the server." else "Supported runtimes keep deleted chats in Recently deleted. Older or private-chat runtimes may delete permanently.") },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
+                    com.allternit.core.design.HoldDeleteButton(onClick = {
                         confirm = null
                         working = true
                         result = null
@@ -558,7 +559,7 @@ private fun ConnectedAppSheet(grant: OAuthGrant, scope: CoroutineScope, onSaved:
             title = { Text("Revoke ${grant.appName}?") },
             text = { Text("${grant.appName} stops working with your account right away. You can approve it again later.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmRevoke = false; revoke() }, modifier = Modifier.testTag("connected-app-revoke-confirm")) {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { confirmRevoke = false; revoke() }, modifier = Modifier.testTag("connected-app-revoke-confirm")) {
                     Text("Revoke access", color = Danger)
                 }
             },

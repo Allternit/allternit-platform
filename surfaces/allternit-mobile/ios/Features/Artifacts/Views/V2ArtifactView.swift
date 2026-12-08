@@ -88,7 +88,7 @@ struct V2ArtifactView: View {
                 }
             }
             .confirmationDialog("Delete this artifact for everyone?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { Task { await deleteArtifact() } }
+                Button(holdTitle: "Delete", role: .destructive) { Task { await deleteArtifact() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("People it's shared with lose access too. This can't be undone.")

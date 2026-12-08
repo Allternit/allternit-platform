@@ -1,3 +1,5 @@
+import { guardHostDelete } from './host-delete-binding.js';
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /** IPC for Phone Link setup (phone-link.ts). All channels are trusted-sender guarded by the caller. */
 
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron';
@@ -125,8 +127,9 @@ export function registerPhoneLinkIpc(handleGuarded: Guarded): PhoneLinkManager {
   // Read-only: the app's own account screen → account, plan, usage windows. Never types or toggles.
   handleGuarded('phone-link:read-account', (_event, opts?: unknown) => phoneService.readLinkedAccount(opts));
   handleGuarded('phone-link:handover-targets', () => phoneService.handoverTargets());
-  handleGuarded('phone-link:remove', (_event, deviceId?: unknown) => {
+  handleGuarded('phone-link:remove', (_event, deviceId?: unknown, binding?: HostDeleteBinding) => {
     if (typeof deviceId !== 'string' || !deviceId) throw new Error('deviceId is required');
+    guardHostDelete(binding)();
     return phoneService.removeLinked(deviceId);
   });
   handleGuarded('phone-link:handover', (_event, opts?: { deviceId?: unknown; computerId?: unknown }) => {

@@ -19,6 +19,9 @@ struct ProjectsListView: View {
     var onOpenSidebar: (() -> Void)? = nil
 
     @StateObject private var projectStore = ProjectStore.shared
+    @AppStorage("allternit.spaces.beta") private var spacesEnabled = false
+    @State private var spaceSelection = "private"
+    @State private var teamProjectIds: Set<String> = []
     @State private var barHidden = false
     @StateObject private var library = ProjectsLibraryStore.shared
     @ObservedObject private var auth = AuthManager.shared
@@ -118,6 +121,7 @@ struct ProjectsListView: View {
     private var filteredProjects: [LibraryProject] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allProjects
+            .filter { !spacesEnabled || !teamProjectIds.contains($0.canonicalProjectId) }
             .filter { project in
                 if !showArchived && project.isArchived { return false }
                 if pinnedOnly && !project.isFavorite { return false }
@@ -270,12 +274,12 @@ struct ProjectsListView: View {
         }
         .alert("Delete Project", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let project = deleting { delete(project) }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deleting] in
+                if let project = pendingTarget { delete(project) }
                 deleting = nil
             }
         } message: {
-            Text(deleting.map { "Delete \"\($0.title)\"? This cannot be undone." } ?? "")
+            Text(deleting.map { "Delete \"\($0.title)\"? Supported projects move to Recently deleted; other items can only be cancelled before deletion starts." } ?? "")
         }
         .task { await library.load() }
         .task { await loadOrg() }
@@ -409,6 +413,11 @@ struct ProjectsListView: View {
     @ViewBuilder
     private var pageContent: some View {
         let projects = filteredProjects
+        if spacesEnabled {
+            NativeSpacesShelf(projects: allProjects, selection: $spaceSelection, teamProjectIds: $teamProjectIds)
+                .padding(.bottom, 12)
+        }
+        if !spacesEnabled || spaceSelection == "private" {
         // A-H: the hero sits at the top; everything below stays as it was.
         if onRoot && searchText.isEmpty {
             MakeAProjectHero(busy: heroBusy) { title, templateId in
@@ -440,6 +449,7 @@ struct ProjectsListView: View {
                     proxy.scrollTo(Self.scopeAnchor, anchor: PinnedRow.jumpAnchor)
                 }
             }
+        }
         }
         }
     }

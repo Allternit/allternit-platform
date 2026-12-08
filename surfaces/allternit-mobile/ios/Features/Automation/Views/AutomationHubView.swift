@@ -304,7 +304,7 @@ struct RoutineRunRowView: View {
             }
         }
         .confirmationDialog("Delete \(routine.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { await store.delete(routine) } }
+            Button(holdTitle: "Delete", role: .destructive) { Task { await store.delete(routine) } }
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $editDraft) { draft in
@@ -527,7 +527,7 @@ struct GoalsListView: View {
                                 Task { await store.setGoalStatus(goal, goal.status == "paused" ? "active" : "paused") }
                             }
                             Spacer()
-                            Button(role: .destructive, action: { Task { await store.deleteGoal(goal) } }) {
+                            Button(holdRole: .destructive, action: { Task { await store.deleteGoal(goal) } }) {
                                 Image(systemName: "trash")
                             }
                             .accessibilityLabel("Delete goal")

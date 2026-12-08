@@ -58,7 +58,7 @@ struct BrainSpikeView: View {
                 Button(action: { Task { _ = await git.push(dir: cloneDir, username: "allternit", token: token) } }) {
                     Label("Push", systemImage: "arrow.up.to.line")
                 }
-                Button("Clear log", role: .destructive) { git.clearLog() }
+                Button(holdTitle: "Clear log", role: .destructive) { git.clearLog() }
             } header: {
                 Text("Steps")
             }

@@ -68,7 +68,8 @@ import com.allternit.feature.artifacts.relativeTime
 import com.allternit.feature.artifacts.str
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -183,34 +184,59 @@ fun padAccent(colors: String): Color =
 // MARK: - Store (GET/PUT project-pad/<scope>, local copy, 400 ms debounce, last write wins)
 
 class ProjectPadStore(private val context: Context, private val scope: String, private val mode: ProjectMode) {
-    var pad by mutableStateOf(defaultPad(mode)); private set
+    var pad by mutableStateOf(defaultPad(mode).copy(view = "al")); private set
     var status by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var signedOut by mutableStateOf(false); private set
     private var pending: Job? = null
+    private var supportsAl = false
+    private val owner = com.allternit.feature.artifacts.WorkspaceRuntime.accountKey
+    private val selection = com.allternit.feature.artifacts.WorkspaceRuntime.selection
+    private val accountEpoch = com.allternit.core.api.DeletionReceipts.epoch()
+    private var runtimeId: String? = null
     private val prefs get() = context.getSharedPreferences("allternit_pads", Context.MODE_PRIVATE)
-    private val localKey get() = "allternit.pad.v1.$scope"
-
+    private val legacyKey get() = "allternit.pad.v1.$scope"
+    private val localKey get() = "allternit.pad.v2.${owner.orEmpty()}.${runtimeId.orEmpty()}.$scope"
+    val localDeleteScope get() = "$owner:$scope:${runtimeId ?: selection}"
     private val path get() = "project-pad/" + java.net.URLEncoder.encode(scope, "UTF-8").replace("+", "%20")
+    private fun currentContext() = owner != null && owner == com.allternit.feature.artifacts.WorkspaceRuntime.accountKey && selection == com.allternit.feature.artifacts.WorkspaceRuntime.selection && accountEpoch == com.allternit.core.api.DeletionReceipts.epoch()
+    private fun cached(key: String) = prefs.getString(key, null)?.let { runCatching { ApiJson.default.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+    private suspend fun bind(): Boolean {
+        if (!currentContext()) return false
+        if (runtimeId != null) return true
+        val result = com.allternit.feature.artifacts.WorkspaceRuntime.resolveRuntime?.invoke()
+        if (!currentContext()) return false
+        runtimeId = (result as? ApiResult.Ok)?.value
+        return runtimeId != null
+    }
+    private suspend fun request(method: String, body: JsonObject? = null): ApiResult<kotlinx.serialization.json.JsonElement> {
+        if (!currentContext() || runtimeId == null) return ApiResult.HttpError(409, "context_changed", "The account or selected computer changed. Reopen the project.")
+        return com.allternit.feature.artifacts.WorkspaceRuntime.onRuntime(runtimeId, method, path, body)
+    }
 
     suspend fun load() {
-        val local = prefs.getString(localKey, null)?.let { runCatching { ApiJson.default.parseToJsonElement(it) as? JsonObject }.getOrNull() }?.let { ProjectPad.from(it) }
-        local?.let { pad = it }
-        when (val r = LibraryNet.get(path)) {
+        pending?.cancel()
+        supportsAl = false // Every load/restart/downgrade re-negotiates; never reuse another computer's capability.
+        if (!bind()) { status = "Connect and select your computer to load its pad."; return }
+        val localRaw = cached(localKey)
+        localRaw?.let { ProjectPad.from(it) }?.let { pad = it }
+        when (val r = request("GET")) {
             is ApiResult.Ok -> {
+                if (!currentContext()) return
                 signedOut = false
-                val remote = ProjectPad.from(r.value.obj.child("pad"))
-                if (remote != null) {
-                    pad = remote; writeLocal(remote); status = null
-                } else if (r.value.obj?.get("pad") != null && r.value.obj?.get("pad") !is JsonNull) {
-                    error = "The runtime sent a pad this app could not read."
-                } else {
-                    // Nothing on the runtime yet: upload this device's copy (or the default).
-                    put(local ?: pad)
-                }
+                supportsAl = (r.value.obj?.get("supported_views") as? JsonArray)?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "al" } == true
+                val raw = r.value.obj.child("pad")
+                if (raw != null) {
+                    // An unbound legacy cache may only supply a view preference after the complete remote echo confirms its data.
+                    val merged = ProjectPadNegotiation.merge(localRaw ?: cached(legacyKey), raw, supportsAl)
+                    val remote = ProjectPad.from(merged)
+                    if (remote != null) { pad = remote; writeLocal(remote); status = null; error = null }
+                    else error = "The runtime sent a pad this app could not read."
+                } else if (r.value.obj?.get("pad") != null && r.value.obj?.get("pad") !is JsonNull) error = "The runtime sent a pad this app could not read."
+                else put(pad) // Never upload an unbound legacy cache into a different account/runtime.
             }
-            is ApiResult.HttpError -> setStatus(r.status, loading = true)
-            else -> status = "Saved on this device only. Connect a computer to sync."
+            is ApiResult.HttpError -> if (currentContext()) setStatus(r.status, loading = true)
+            else -> if (currentContext()) status = "Saved on this device only. Connect a computer to sync."
         }
     }
 
@@ -227,7 +253,7 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
 
     /** Shows the change at once, keeps it locally, PUTs it 400 ms later (the newest change wins). */
     fun save(next: ProjectPad, launcher: kotlinx.coroutines.CoroutineScope) {
-        if (signedOut) return
+        if (signedOut || !currentContext() || runtimeId == null) return
         val stamped = next.copy(updatedAt = System.currentTimeMillis())
         pad = stamped
         writeLocal(stamped)
@@ -236,10 +262,22 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
     }
 
     private suspend fun put(p: ProjectPad) {
-        when (val r = LibraryNet.send("PUT", path, buildJsonObject { put("pad", p.toJson()) })) {
-            is ApiResult.Ok -> { status = null; error = null }
-            is ApiResult.HttpError -> setStatus(r.status, loading = false)
-            else -> status = "Saved on this device only. Connect a computer to sync."
+        supportsAl = false
+        if (!currentContext() || !bind()) return
+        // A supporting runtime can restart/downgrade while this screen stays open: negotiate again before every PUT.
+        val capability = request("GET")
+        if (!currentContext()) return
+        if (capability !is ApiResult.Ok) {
+            if (capability is ApiResult.HttpError) setStatus(capability.status, loading = false)
+            else status = "Saved on this device only. Connect a computer to sync."
+            return
+        }
+        supportsAl = (capability.value.obj?.get("supported_views") as? JsonArray)?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "al" } == true
+        val wire = ProjectPadNegotiation.wire(p.toJson(), supportsAl)
+        when (val r = request("PUT", buildJsonObject { put("pad", wire) })) {
+            is ApiResult.Ok -> if (currentContext()) { status = null; error = null }
+            is ApiResult.HttpError -> if (currentContext()) setStatus(r.status, loading = false)
+            else -> if (currentContext()) status = "Saved on this device only. Connect a computer to sync."
         }
     }
 
@@ -286,7 +324,8 @@ fun ProjectPadCard(
                 Text(title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(mode.label, color = c.textSecondary, fontSize = 12.sp)
             }
-            PillRow(listOf("pad", "list"), pad.view, { if (it == "pad") "Pad" else "List" }, { "projectPadView$it" }) { v -> store.save(pad.copy(view = v), scope) }
+            // Preserve a synced Al choice in the model while this pad-only card displays Pad.
+            PillRow(listOf("pad", "list"), if (pad.view == "al") "pad" else pad.view, { if (it == "pad") "Pad" else "List" }, { "projectPadView$it" }) { v -> store.save(pad.copy(view = v), scope) }
             if (!store.signedOut) {
                 Text(
                     "Edit", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
@@ -383,7 +422,7 @@ private fun PadTileCard(tile: PadTile, pad: ProjectPad, store: ProjectPadStore, 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(l.title, color = c.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).heightIn(min = 44.dp).clickable { onOpenLink(l.url) }.padding(vertical = 12.dp))
-                        if (!readOnly) LibraryIconButton(DesignR.drawable.ph_x, "Remove link ${l.title}", iconSize = 14) { store.save(store.pad.copy(links = store.pad.links.filterIndexed { j, _ -> j != i }), scope) }
+                        if (!readOnly) LibraryIconButton(DesignR.drawable.ph_x, "Remove link ${l.title}", iconSize = 14, localCancellationKey = "${store.localDeleteScope}:link:${l.url}:${l.title}") { store.save(store.pad.copy(links = store.pad.links.toMutableList().apply { remove(l) }), scope) }
                     }
                 }
                 if (!readOnly) AddLinkRow(pad.links.size >= 20) { title, url -> store.save(store.pad.copy(links = store.pad.links + PadLink(title.ifBlank { url }, url)), scope) }
@@ -521,7 +560,7 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit, section: String?
                             Text(tile.id.title, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
                             LibraryIconButton(DesignR.drawable.ph_arrow_up, "Move up", enabled = i > 0, iconSize = 16) { store.save(pad.copy(tiles = pad.tiles.toMutableList().apply { add(i - 1, removeAt(i)) }), scope) }
                             LibraryIconButton(DesignR.drawable.ph_arrow_down, "Move down", enabled = i < pad.tiles.size - 1, iconSize = 16) { store.save(pad.copy(tiles = pad.tiles.toMutableList().apply { add(i + 1, removeAt(i)) }), scope) }
-                            LibraryIconButton(DesignR.drawable.ph_trash, "Remove", iconSize = 16) { store.save(pad.copy(tiles = pad.tiles.filterIndexed { j, _ -> j != i }), scope) }
+                            LibraryIconButton(DesignR.drawable.ph_trash, "Remove ${tile.id.title}", iconSize = 16, localCancellationKey = "${store.localDeleteScope}:tile:${tile.id.raw}:${tile.size}") { store.save(store.pad.copy(tiles = store.pad.tiles.toMutableList().apply { remove(tile) }), scope) }
                         }
                         PillRow(PadSize.entries, tile.size, { it.label }, { "padSize${tile.id.raw}${it.name}" }) { s ->
                             store.save(pad.copy(tiles = pad.tiles.mapIndexed { j, t -> if (j == i) t.copy(size = s) else t }), scope)

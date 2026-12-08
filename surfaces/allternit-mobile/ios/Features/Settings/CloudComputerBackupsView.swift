@@ -164,7 +164,7 @@ private struct ComputerBackupSection: View {
                         Button("Restore") { confirmRestore = point }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.bordered)
-                        Button(action: { Task { await remove(point) } }) {
+                        Button(holdRole: .destructive, action: { Task { await remove(point) } }) {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.bordered)

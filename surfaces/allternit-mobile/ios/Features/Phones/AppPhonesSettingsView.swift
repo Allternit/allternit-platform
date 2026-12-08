@@ -57,7 +57,7 @@ struct AppPhonesSettingsView: View {
             if phone.credentials != nil { await loadBoards(); await loadMaps() }
         }
         .confirmationDialog("Unpair this iPhone?", isPresented: $isUnpairConfirmPresented, titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) {
+            Button(holdTitle: "Unpair", role: .destructive, irreversible: true) {
                 Task {
                     await phone.unpair()
                     await loadRuntimes()

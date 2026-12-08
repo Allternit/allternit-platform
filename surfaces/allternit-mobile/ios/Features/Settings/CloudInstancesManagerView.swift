@@ -195,7 +195,7 @@ struct CloudInstancesManagerView: View {
                     .buttonStyle(.plain)
                 }
 
-                Button(action: { deleteSession(session.id) }) {
+                Button(holdRole: .destructive, action: { deleteSession(session.id) }) {
                     Image(systemName: "trash")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(Theme.statusError)

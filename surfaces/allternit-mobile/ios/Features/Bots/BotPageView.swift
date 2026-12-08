@@ -56,6 +56,8 @@ struct BotPageView: View {
 
     private var pageColumn: some View {
         VStack(spacing: 16) {
+            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "bot", targetId: bot.id) }
+                .font(.footnote).frame(minHeight: 44)
             banner
             BotSummaryTiles(bot: bot, model: summary)
             rows
@@ -504,7 +506,7 @@ struct BotMemoryView: View {
                                 .foregroundColor(Color("TextTertiary"))
                         }
                         .swipeActions {
-                            Button("Forget", role: .destructive) { forget(memory) }
+                            Button(holdTitle: "Forget", role: .destructive) { forget(memory) }
                         }
                     }
                 }

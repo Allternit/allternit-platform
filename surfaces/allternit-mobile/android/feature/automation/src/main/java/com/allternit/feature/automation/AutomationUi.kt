@@ -129,7 +129,8 @@ internal fun Loading(modifier: Modifier = Modifier) {
 
 /** A small rounded button (Run now, Delete, Create). */
 @Composable
-internal fun ActionPill(label: String, testTag: String, modifier: Modifier = Modifier, filled: Boolean = false, destructive: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun ActionPill(label: String, testTag: String, modifier: Modifier = Modifier, filled: Boolean = false, destructive: Boolean = false, enabled: Boolean = true, deferDelete: Boolean = true, onClick: () -> Unit) {
+    if (destructive) { com.allternit.core.design.HoldButton("Hold to ${label.lowercase()}", testTag, modifier, danger = true, enabled = enabled, deferDelete = deferDelete, onHeld = onClick); return }
     val c = AllternitTheme.colors
     val view = LocalView.current
     val accent = if (destructive) AllternitStatic.StatusError else c.accentCode

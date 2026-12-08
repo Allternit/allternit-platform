@@ -625,6 +625,14 @@ export class DesktopAuthManager {
   }
 
   /** Main-process-only snapshot for narrow request brokering. */
+  private deletionSessionEpoch = 0;
+  getDeletionSessionEpoch(): number { return this.deletionSessionEpoch; }
+
+  getDeletionSessionIdentity(): { sessionId: string; organizationId: string | null; userId: string } | null {
+    const saved = this.readStoredClerkSession();
+    return saved ? { ...saved } : null;
+  }
+
   getSessionSnapshot(): DesktopAuthSession | null {
     return this.session ? { ...this.session, capabilities: [...this.session.capabilities] } : null;
   }
@@ -1242,6 +1250,7 @@ export class DesktopAuthManager {
     const stored = this.readStoredClerkSession();
     if (stored && stored.sessionId === info.sessionId && stored.organizationId === info.organizationId && stored.userId === userId) return;
     const next = { sessionId: info.sessionId, organizationId: info.organizationId, userId };
+    this.deletionSessionEpoch += 1;
     try {
       fs.mkdirSync(path.dirname(this.clerkSessionPath), { recursive: true });
       fs.writeFileSync(this.clerkSessionPath, this.encodeSecret(JSON.stringify(next), this.clerkSessionPath), { mode: 0o600 });
@@ -1646,6 +1655,8 @@ export class DesktopAuthManager {
   }
 
   private persistIdentity(identity: PersistedRuntimeIdentity): void {
+    if (!this.session || this.session.userId !== identity.userId || this.session.organizationId !== identity.organizationId
+      || this.session.runtimeId !== identity.runtimeId || this.session.clientId !== identity.clientId) this.deletionSessionEpoch += 1;
     this.runtimeIdentity = identity;
     this.session = this.toSession(identity);
     fs.mkdirSync(path.dirname(this.identityPath), { recursive: true });
@@ -1710,6 +1721,7 @@ export class DesktopAuthManager {
   }
 
   private clearSession(): void {
+    this.deletionSessionEpoch += 1;
     this.session = null;
     this.runtimeIdentity = null;
     if (this.heartbeatTimer) {

@@ -757,6 +757,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
         .route("/api/v1/runtime-relay/connect/:id", get(connect_runtime))
         .route("/api/v1/runtime-devices/:id/proxy", post(proxy_to_runtime))
+        .route("/api/v1/runtime-devices/:id/proxy/no-wake", post(proxy_projects_no_wake))
         .route(
             "/api/v1/runtime-devices/:id/socket-ticket",
             post(create_socket_ticket),
@@ -1502,6 +1503,28 @@ async fn runtime_socket(socket: WebSocket, state: Arc<ApiState>, expected_id: St
             1012,
             "Runtime disconnected".to_string(),
         ));
+    }
+}
+
+/// Explicit endpoint so older clouds fail closed instead of ignoring a no-wake hint.
+/// Limited to the Projects contracts; it grants neither filesystem nor wake access.
+async fn proxy_projects_no_wake(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(runtime_id): Path<String>,
+    Json(request): Json<BrowserProxyRequest>,
+) -> Result<Response, ApiError> {
+    let user_id = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?.id;
+    let bare = request.path.split('?').next().unwrap_or_default();
+    let allowed = ["/api/v1/trash", "/api/v1/drive", "/api/v1/bot-routing/drive", "/api/v1/agent-sessions"]
+        .iter().any(|prefix| bare == *prefix || bare.starts_with(&format!("{prefix}/")));
+    if !allowed { return Err(ApiError::Forbidden("Unsupported no-wake Projects route".to_string())); }
+    let relay = RelayRequest { method: request.method, path: request.path, headers: request.headers,
+        body: request.body, body_encoding: request.body_encoding };
+    match relay_request_no_wake(&state.db, &user_id, &runtime_id, relay, HashMap::new()).await? {
+        NoWakeRelay::Response(response) => Ok(response),
+        NoWakeRelay::Offline => Ok((StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":{"code":"runtime_offline","message":"The original computer is offline. Open it yourself and retry; nothing was woken."}}))).into_response()),
     }
 }
 

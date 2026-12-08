@@ -47,7 +47,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.artifacts.long
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonObject
 
 /** One Files root (`GET /roots`), a folder item (`GET /roots/:id/list`) and an inbox task (`/inbox/tasks`). */
@@ -72,6 +72,7 @@ internal data class FilesFreshness(val state: String, val snapshotAt: String?, v
  * the read side plus inbox approval, through the same `/api/v1/files/v2` routes.
  */
 internal class FilesApi(private val runtimeId: String) {
+    var driveMounts by mutableStateOf<List<com.allternit.feature.artifacts.DriveLocation>>(emptyList()); private set
     sealed interface Out<out T> {
         data class Ok<T>(val value: T) : Out<T>
         data class Failed(val message: String, val gate: Boolean = false, /** 403 `whole_disk_off`: the message is the server's. */ val wholeDiskOff: Boolean = false) : Out<Nothing>
@@ -116,9 +117,12 @@ internal class FilesApi(private val runtimeId: String) {
     }
 
     suspend fun roots(): Out<Pair<List<FilesRoot>, FilesFreshness?>> = when (val r = run("GET", "/roots")) {
-        is Out.Ok -> Out.Ok(r.value.list("roots").mapNotNull { o ->
+        is Out.Ok -> {
+            driveMounts = r.value.list("drive_mounts").mapNotNull { com.allternit.feature.artifacts.DriveLocation.from(it) }
+            Out.Ok(r.value.list("roots").mapNotNull { o ->
             FilesRoot(o.str("id") ?: return@mapNotNull null, o.str("kind").orEmpty(), o.str("name").orEmpty(), o.str("root_item_id").orEmpty(), o.str("path_hint"))
         }.sortedWith(compareBy({ rootOrder(it.kind) }, { it.name.lowercase() })) to r.value.freshness())
+        }
         is Out.Failed -> r
     }
 
@@ -248,6 +252,9 @@ private fun AciFilesRoots(device: AciDevice, api: FilesApi, actions: AciFileActi
             AciTopBar("Files", device.displayName, onBack)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("aciFilesRoots")) {
+                    api.driveMounts.forEach { mount ->
+                        com.allternit.feature.artifacts.DriveMountEntry("computer", "selected", runtimeId = device.id, initialMountId = mount.id, label = "${mount.name} · Read only · ${mount.status}")
+                    }
                     fresh?.let { Text(it.line, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("aciFilesState")) }
                     val e = error
                     val list = roots
