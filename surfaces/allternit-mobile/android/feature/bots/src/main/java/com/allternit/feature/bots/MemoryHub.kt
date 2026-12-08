@@ -87,7 +87,7 @@ import com.allternit.core.design.R as DesignR
  *    Files / Behavior, then Upkeep rows (Sleep, Memory Drive), then "What <bot> knows"; Saved grouped About <bot> /
  *    About you, the memory map and Tidy now under it.
  * Routes (relative to /api/v1, web memory-api.ts): memory/saved, memory/drive/entries/:id, memory/v2/facts/:id,
- * cowork/memory/:id, memory/summary(+/regenerate, /ask, /undo), reflect(+/generate), agent-preferences, memory/sleep/*.
+ * cowork/memory/:id, memory/summary(+/regenerate, /ask, /undo), reflect(+/generate), agent-preferences, memory/sleep/... .
  * Summary, Ask and Reflect spend model tokens: they run only on a tap, never on open.
  */
 

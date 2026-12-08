@@ -63,7 +63,8 @@ private fun DriveMountContent(targetKind: String, targetId: String, onBack: () -
         val mounted = driveCall("GET", "$path?target_kind=${LibraryNet.escape(targetKind)}" + (if (targetKind == "computer" && targetId == "selected") "" else "&target_id=${LibraryNet.escape(targetId)}"))
         val config = driveCall("GET", "drive/google/config")
         pickerConfigured = (config as? ApiResult.Ok)?.value.obj.bool("configured") == true
-        if (source is ApiResult.Ok && source.value is JsonArray) sources = source.value.mapNotNull { it.obj }
+        val sourceList = (source as? ApiResult.Ok)?.value as? JsonArray
+        if (sourceList != null) sources = sourceList.mapNotNull { it.obj }
         else { sources = emptyList(); error = if (source is ApiResult.Ok) "Unsupported Drive source response. Update the runtime." else source.friendly("load Drive sources") }
         if (mounted is ApiResult.Ok && mounted.value.obj?.get("mounts") is JsonArray) mounts = mounted.value.listUnder("mounts")
         else { mounts = emptyList(); error = if (mounted is ApiResult.Ok) "Unsupported Drive mount response. Update the runtime." else mounted.friendly("load Drive mounts") }

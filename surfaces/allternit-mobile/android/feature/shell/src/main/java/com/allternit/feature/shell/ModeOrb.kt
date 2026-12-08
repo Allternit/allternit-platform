@@ -435,6 +435,7 @@ internal fun ModeOrb(
             Popup(alignment = popupAlignment, onDismissRequest = { onExpandedChange(false) }, properties = PopupProperties(focusable = true)) {
                 OrbPill(
                     mode = mode,
+                    modes = modes,
                     reduced = reduced,
                     scrub = scrub,
                     glass = glass,
@@ -450,6 +451,8 @@ internal fun ModeOrb(
 private fun OrbPill(
     /** The current scope; [ShellMode.Bots] (the Bots rail) is not in the pill, so nothing is lit. */
     mode: ShellMode,
+    /** The modes the pill shows, in the order Edit > Modes set. */
+    modes: List<ShellMode>,
     reduced: Boolean,
     scrub: LensScrub,
     glass: Modifier,
