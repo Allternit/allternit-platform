@@ -195,7 +195,7 @@ fn canonical_targets(conn: &Connection, owner: &str, targets: &mut [Target]) -> 
 /// Additive Files roots envelope: virtual mounts deliberately use their own
 /// read-only APIs rather than mutable filesystem roots. A normal Files
 /// mutation can never resolve these IDs to an engine root/item.
-pub(crate) fn file_views(db: &DbHandle, caller: &str) -> Vec<Value> {
+pub(crate) fn file_views(db: &DbHandle, caller: &str) -> Vec<allternit_files_core::DriveMountView> {
     let Ok(owner) = local_owner(caller) else {
         return Vec::new();
     };
@@ -207,11 +207,17 @@ pub(crate) fn file_views(db: &DbHandle, caller: &str) -> Vec<Value> {
         .filter(|m| current_dir(&conn, m).is_ok())
         .map(|m| {
             let label = crate::files_v2::routing::safe_file_name(&m.label, "Drive");
-            json!({"id": m.id, "name": m.label, "kind": "gdrive_local", "read_only": true,
-                "path_hint": format!("~/Google Drive/{label}"), "status": m.status,
-                "files_url": format!("/api/v1/files/v2/drive/mounts/{}/files", m.id),
-                "search_url": format!("/api/v1/files/v2/drive/mounts/{}/search", m.id),
-                "text_url_template": format!("/api/v1/files/v2/drive/mounts/{}/files/{{file_id}}/text", m.id)})
+            allternit_files_core::DriveMountView {
+                files_url: format!("/api/v1/files/v2/drive/mounts/{}/files", m.id),
+                search_url: format!("/api/v1/files/v2/drive/mounts/{}/search", m.id),
+                text_url_template: format!("/api/v1/files/v2/drive/mounts/{}/files/{{file_id}}/text", m.id),
+                id: m.id,
+                name: m.label,
+                kind: "gdrive_local".to_string(),
+                read_only: true,
+                path_hint: format!("~/Google Drive/{label}"),
+                status: m.status,
+            }
         }).collect()
 }
 

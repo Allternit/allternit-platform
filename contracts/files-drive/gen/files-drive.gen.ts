@@ -191,6 +191,24 @@ export interface DeleteResponse {
 export type DeviceId = string;
 
 /**
+ * A read-only Drive mount shown beside the roots. Its IDs never resolve to an engine root or item.
+ */
+export interface DriveMountView {
+  id: string;
+  name: string;
+  /** gdrive_local */
+  kind: string;
+  read_only: boolean;
+  /** Display path, e.g. ~/Google Drive/<label>. */
+  path_hint: string;
+  status: string;
+  files_url: string;
+  search_url: string;
+  /** Contains {file_id}. */
+  text_url_template: string;
+}
+
+/**
  * Sealed with XChaCha20-Poly1305. AAD is the UTF-8 string "afc1|<v>|<cipher>|<key_id>|<locator>|<plaintext_size>" (decimal integers), so changing any header field fails to open.
  */
 export interface EncryptedChunkHeader {
@@ -843,6 +861,8 @@ export interface RootsResponse {
   computer_id: ComputerId;
   roots: Root[];
   freshness: Freshness;
+  /** Google Drive folders mounted on this computer for the caller (owner only, never guests). Read-only views with their own routes, never engine roots. */
+  drive_mounts?: DriveMountView[];
 }
 
 export interface SearchHit {

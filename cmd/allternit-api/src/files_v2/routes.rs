@@ -186,7 +186,7 @@ async fn whoami(Extension(files): Files, req: Req) -> Res<WhoAmIResponse> {
     .await
 }
 
-async fn list_roots(Extension(files): Files, req: Req) -> Res<serde_json::Value> {
+async fn list_roots(Extension(files): Files, req: Req) -> Res<RootsResponse> {
     run(&files, move |v| {
         roots::refresh_providers(v)?;
         if let Err(e) = memory::sync_view(v, &req.user_id) {
@@ -202,10 +202,7 @@ async fn list_roots(Extension(files): Files, req: Req) -> Res<serde_json::Value>
         let drive_mounts = if req.guest.is_none() {
             v.cfg.memory_db.as_ref().map(|db| crate::drive_mounts::file_views(db, &req.user_id)).unwrap_or_default()
         } else { Vec::new() };
-        let mut response = serde_json::to_value(RootsResponse { computer_id: v.cfg.computer_id.clone(), roots: out, freshness: live() })
-            .map_err(|_| ApiError::internal())?;
-        response["drive_mounts"] = serde_json::json!(drive_mounts);
-        Ok(Json(response))
+        Ok(Json(RootsResponse { computer_id: v.cfg.computer_id.clone(), roots: out, freshness: live(), drive_mounts: Some(drive_mounts) }))
     })
     .await
 }

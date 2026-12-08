@@ -281,6 +281,23 @@ pub struct DeleteResponse {
 /// One of the user's own devices: a phone, Mac, PC or browser profile (dev_...), or a computer under its cloud-api runtime device id (rt_...), which is how a computer appears in the Files key device list and in placement.
 pub type DeviceId = String;
 
+/// A read-only Drive mount shown beside the roots. Its IDs never resolve to an engine root or item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveMountView {
+    pub id: String,
+    pub name: String,
+    /// gdrive_local
+    pub kind: String,
+    pub read_only: bool,
+    /// Display path, e.g. ~/Google Drive/<label>.
+    pub path_hint: String,
+    pub status: String,
+    pub files_url: String,
+    pub search_url: String,
+    /// Contains {file_id}.
+    pub text_url_template: String,
+}
+
 /// Sealed with XChaCha20-Poly1305. AAD is the UTF-8 string "afc1|<v>|<cipher>|<key_id>|<locator>|<plaintext_size>" (decimal integers), so changing any header field fails to open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EncryptedChunkHeader {
@@ -1439,6 +1456,9 @@ pub struct RootsResponse {
     pub computer_id: ComputerId,
     pub roots: Vec<Root>,
     pub freshness: Freshness,
+    /// Google Drive folders mounted on this computer for the caller (owner only, never guests). Read-only views with their own routes, never engine roots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_mounts: Option<Vec<DriveMountView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
