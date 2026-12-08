@@ -29,6 +29,8 @@ The chain check covers the whole chain, not only the rows listed. If it fails, t
 
 The autonomy level says how much the kernel lets agents do without asking you first. It is the same setting as the shield in Control Center.
 
+Two levels are stored: one in Allternit Cloud and one on this computer. Control Center and the phone apps show one level and write both, Cloud first and then the computer. The terminal can only write this computer's level, because Cloud accepts a change from a person's signed-in session only. `show` reads both. See [Autonomy level](/api/aci#autonomy-level) for the routes.
+
 ```bash
 gizzi kernel autonomy show
 gizzi kernel autonomy set balanced
@@ -47,9 +49,11 @@ Reading files, arranging the screen and controlling runs never ask, at any level
 
 Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level. No level turns that off. Both commands print this line.
 
-`show` reads `GET /api/v1/kernel/autonomy`. `set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }`. Before the level changes, the kernel writes a signed consent receipt. `show` prints when the level was set and which receipt records it, and `gizzi kernel receipts` lists that receipt.
+`show` reads `GET /api/v1/kernel/autonomy` from this computer and from Cloud. When the two agree it prints one level, and when they differ it prints both, labelled `Cloud` and `This computer`. If the terminal cannot read Cloud's level, `show` prints this computer's level and `Cloud level: can't be read from the terminal.`, and still exits with status 0.
 
-With `--json`, both commands print the route's answer, `{ "ok", "level", "set_at", "consent_receipt_id" }`, plus `"always_ask"` (the line above). `set_at` and `consent_receipt_id` are `null` until someone sets a level.
+`set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }` to this computer only. It never writes Cloud's level: Cloud answers a change from the terminal with `403 person_required`. After the write, `set` reads Cloud's level. When it differs it adds `Allternit Cloud is still <level>. Change it in Control Center or the phone app.` `set` exits with status 0 when this computer's write succeeds. Each change writes a signed consent receipt, and `show` prints when the level was set and which receipt records it. `gizzi kernel receipts` lists that receipt.
+
+With `--json`, both commands print `{ "computer", "cloud", "cloud_readable", "agree", "always_ask" }`, plus `"level"` when both agree and `"cloud_note"` when Cloud differs or cannot be read. `computer` and `cloud` each hold `{ "level", "set_at", "consent_receipt_id" }`, and `cloud` is `null` when the terminal cannot read it. `set_at` and `consent_receipt_id` are `null` until someone sets a level.
 
 ### Only a person can set it
 
