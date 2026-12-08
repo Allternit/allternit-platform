@@ -36,6 +36,7 @@ pub mod presence;
 pub mod relay;
 pub mod redact;
 pub mod routes;
+pub mod scope;
 pub mod secrets;
 pub mod standing;
 pub mod tokens;

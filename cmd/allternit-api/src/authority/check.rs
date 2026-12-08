@@ -158,6 +158,7 @@ pub struct CheckCtx {
     /// Host code only, never from a request: a fixed class for a call whose human step happened
     /// elsewhere, with the reason written to the receipt.
     pub class_override: Option<(ActionClass, &'static str)>,
+    pub scope: Option<super::scope::ScopeRoot>,
     mode: Option<Mode>,
 }
 
@@ -173,6 +174,7 @@ impl CheckCtx {
             run_id: None,
             approval_token: None,
             class_override: None,
+            scope: None,
             mode: None,
         }
     }
@@ -184,6 +186,11 @@ impl CheckCtx {
 
     pub fn with_run_id(mut self, run_id: Option<String>) -> Self {
         self.run_id = run_id.filter(|r| !r.trim().is_empty());
+        self
+    }
+
+    pub fn with_scope(mut self, scope: Option<super::scope::ScopeRoot>) -> Self {
+        self.scope = scope;
         self
     }
 
@@ -258,16 +265,15 @@ pub struct Classified {
 }
 
 impl Classified {
-    fn known(class: ActionClass, by: &'static str) -> Self {
-        Self { class, cond: Condition::NONE, by, forced_ask: false }
+    fn known(class: ActionClass, cond: Condition, by: &'static str) -> Self {
+        Self { class, cond, by, forced_ask: false }
     }
     fn unknown() -> Self {
         Self { class: DEFAULT_ASK_CLASS, cond: Condition::NONE, by: "default_ask", forced_ask: true }
     }
 }
 
-/// `execute_tool_internal`'s tools. Conditions stay `NONE` (nothing here knows a path is in the
-/// profile scope or a host is trusted), so `file_write` and `network` ask.
+/// Native classification; only file.write and http.get/http.post can receive conditions.
 fn native_class(tool: &str) -> Option<ActionClass> {
     use ActionClass::*;
     Some(match tool {
@@ -305,7 +311,7 @@ fn computer_class(member: &str, risk: Option<&str>) -> Classified {
             None => return Classified::unknown(),
         },
     };
-    Classified::known(class, "computer_contract")
+    Classified::known(class, Condition::NONE, "computer_contract")
 }
 
 /// The agents and agent-interface MCP tools. `agent_send` reaches one of the caller's own bots
@@ -328,7 +334,7 @@ fn agent_interface_class(ctx: &CheckCtx, action: &Action) -> Classified {
         }
         _ => return Classified::unknown(),
     };
-    Classified::known(class, "agent_interface_table")
+    Classified::known(class, Condition::NONE, "agent_interface_table")
 }
 
 /// The bot is one of `ctx.user_id`'s agents. A store error counts as not owned (stricter class).
@@ -350,15 +356,30 @@ fn owns_bot(ctx: &CheckCtx, bot_id: Option<&str>) -> bool {
 
 pub fn classify(ctx: &CheckCtx, action: &Action) -> Classified {
     if let Some((class, _)) = ctx.class_override {
-        return Classified::known(class, "host_override");
+        return Classified::known(class, Condition::NONE, "host_override");
     }
     match action.source {
-        Source::Native => native_class(&action.tool).map_or_else(Classified::unknown, |c| Classified::known(c, "native_table")),
+        // CONTRACT 4.2a: only native `file.write` (inside the server-resolved run scope, D1-D3) and
+        // native `http.get` / `http.post` (to a host this owner and tenant trusted, D4-D5) can carry
+        // a condition. Shell, code, computer writes, url_to_markdown and api_capture_replay keep
+        // `NONE`. A missing scope, an untrustable URL or a store error is false (the call asks).
+        Source::Native => native_class(&action.tool).map_or_else(Classified::unknown, |c| {
+            let mut cond = Condition::NONE;
+            if action.tool == "file.write" {
+                cond.in_profile_scope = ctx.scope.as_ref().zip(action.args["path"].as_str()).is_some_and(|(s, p)| s.contains(p));
+            } else if matches!(action.tool.as_str(), "http.get" | "http.post") {
+                cond.trusted_host = action.args["url"].as_str()
+                    .and_then(|u| super::trusted_hosts::normalize_trustable(u).ok())
+                    .zip(ctx.db.connect().ok())
+                    .is_some_and(|(host, conn)| super::trusted_hosts::contains(&conn, &ctx.user_id, &ctx.tenant, &host));
+            }
+            Classified::known(c, cond, "native_table")
+        }),
         Source::Computer if action.tool == "use_credential" => super::secrets::classify_credential_use(ctx, &action.args),
         Source::Computer => computer_class(&action.tool, action.risk.as_deref()),
         Source::Mcp => match action.tool.split_once('.').map(|(_, t)| t) {
             // An app's checkout fulfilment moves an order to paid: money, human-only.
-            Some("complete_checkout") => Classified::known(ActionClass::Money, "mcp_table"),
+            Some("complete_checkout") => Classified::known(ActionClass::Money, Condition::NONE, "mcp_table"),
             _ => Classified::unknown(),
         },
         Source::ServerTool => Classified::unknown(),
@@ -366,7 +387,7 @@ pub fn classify(ctx: &CheckCtx, action: &Action) -> Classified {
         // A model turn or a usage read: compute, nothing written outside the account.
         Source::Builtin => match action.tool.as_str() {
             "inference.execute_routed_turn" | "inference.get_routed_usage" => {
-                Classified::known(ActionClass::Read, "builtin_table")
+                Classified::known(ActionClass::Read, Condition::NONE, "builtin_table")
             }
             _ => Classified::unknown(),
         },
@@ -377,11 +398,11 @@ pub fn classify(ctx: &CheckCtx, action: &Action) -> Classified {
 #[derive(Clone, Debug)]
 pub enum Decision {
     /// Run the tool. `receipt_id` is `None` only in `off` mode or when shadow mode could not write.
-    Allow { receipt_id: Option<String> },
+    Allow { receipt_id: Option<String>, scope_guard: Option<super::scope::ScopeRoot> },
     /// Do not run it.
     Deny(AuthorityError),
     /// Do not run it: a person has to approve this exact action first.
-    NeedsToken { request_id: Option<String>, action_hash: String, action_class: ActionClass, receipt_id: String },
+    NeedsToken { request_id: Option<String>, action_hash: String, action_class: ActionClass, receipt_id: String, scope_root: Option<PathBuf> },
 }
 
 fn enum_str<T: Serialize>(v: T) -> String {
@@ -402,7 +423,7 @@ impl Decision {
                 "code": enum_str(e.code), "error": "denied by the authority kernel", "message": e.message,
                 "receipt_id": e.receipt_id,
             })),
-            Decision::NeedsToken { request_id, action_hash, action_class, receipt_id } => {
+            Decision::NeedsToken { request_id, action_hash, action_class, receipt_id, scope_root } => {
                 let message = match request_id {
                     Some(id) => format!("This action needs a person's approval. Approve request {id} in Allternit, then retry the same call with approval_token set to the token it returns."),
                     None => "This action needs a person's approval. Request one with POST /api/v1/kernel/approvals/request for this action_hash, then retry with approval_token.".to_string(),
@@ -411,6 +432,7 @@ impl Decision {
                     "code": APPROVAL_REQUIRED, "error": APPROVAL_REQUIRED, "message": message,
                     "approval_request_id": request_id, "action_hash": action_hash, "action_class": enum_str(*action_class),
                     "receipt_id": receipt_id, "retry_with": "approval_token",
+                    "scope_root": scope_root,
                 }))
             }
         }
@@ -452,7 +474,7 @@ fn failure_counted(mode: Mode, e: AuthorityError, counter: &AtomicU64, what: &st
     } else {
         tracing::debug!(code = ?e.code, error = %e.message, count = n, "{what} (shadow mode: tool runs)");
     }
-    Decision::Allow { receipt_id: None }
+    Decision::Allow { receipt_id: None, scope_guard: None }
 }
 
 fn rule_str(rule: Rule) -> &'static str {
@@ -468,7 +490,7 @@ fn rule_str(rule: Rule) -> &'static str {
 pub async fn check(ctx: &CheckCtx, action: &Action) -> Decision {
     let mode = ctx.mode();
     if mode == Mode::Off {
-        return Decision::Allow { receipt_id: None };
+        return Decision::Allow { receipt_id: None, scope_guard: None };
     }
     let signer = match tokens::kernel_signer(&ctx.data_dir()) {
         Ok(s) => s,
@@ -484,7 +506,7 @@ pub async fn check(ctx: &CheckCtx, action: &Action) -> Decision {
 /// The decision itself, with mode, signer and clock supplied.
 pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<ReceiptSigner>, now: DateTime<Utc>) -> Decision {
     if mode == Mode::Off {
-        return Decision::Allow { receipt_id: None };
+        return Decision::Allow { receipt_id: None, scope_guard: None };
     }
     let cl = classify(ctx, action);
     let autonomy: AutonomyLevel = super::autonomy::level_for(&ctx.db, &ctx.user_id, &ctx.tenant);
@@ -506,6 +528,8 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
         "action_class": enum_str(cl.class), "classified_by": cl.by, "rule": rule_str(rule),
         "autonomy_level": enum_str(autonomy), "action_hash": hash, "mode": mode.as_str(),
         "caller_kind": enum_str(ctx.caller_kind), "token_presented": ctx.approval_token.is_some(),
+        "scope_root": ctx.scope.as_ref().map(|s| &s.root),
+        "scope_source": ctx.scope.as_ref().map_or("none", |s| s.source.as_str()),
     });
     if let Some((_, reason)) = ctx.class_override {
         receipt["override_reason"] = json!(reason);
@@ -531,7 +555,7 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
     };
     // Write before act: no receipt, no allow (enforce); shadow logs and runs.
     let allow = |decision: &str, payload: Value| match write(decision, payload) {
-        Ok(rid) => Decision::Allow { receipt_id: Some(rid) },
+        Ok(rid) => Decision::Allow { receipt_id: Some(rid), scope_guard: if cl.cond.in_profile_scope { ctx.scope.clone() } else { None } },
         Err(e) => failure(mode, e),
     };
 
@@ -606,7 +630,7 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
     };
     receipt["approval_request_id"] = json!(request_id);
     match write(APPROVAL_REQUIRED, receipt) {
-        Ok(receipt_id) => Decision::NeedsToken { request_id, action_hash: hash, action_class: cl.class, receipt_id },
+        Ok(receipt_id) => Decision::NeedsToken { request_id, action_hash: hash, action_class: cl.class, receipt_id, scope_root: ctx.scope.as_ref().map(|s| s.root.clone()) },
         Err(e) => Decision::Deny(e),
     }
 }
@@ -701,7 +725,7 @@ mod tests {
     fn enforce_ask_class_without_token_is_denied_with_a_receipt_and_a_request() {
         let db = DbHandle::new_memory().unwrap();
         let d = check_blocking(&ctx(&db), &write_action(), Mode::Enforce, signer(), t0());
-        let Decision::NeedsToken { request_id, action_hash, action_class, receipt_id } = d.clone() else {
+        let Decision::NeedsToken { request_id, action_hash, action_class, receipt_id, .. } = d.clone() else {
             panic!("expected approval_required, got {d:?}")
         };
         assert_eq!(action_class, ActionClass::FileWrite);
@@ -781,11 +805,54 @@ mod tests {
     }
 
     #[test]
+    fn scope_only_allows_native_writes_at_balanced_and_full() {
+        let db = DbHandle::new_memory().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let c = ctx(&db).with_scope(Some(super::super::scope::ScopeRoot { root: root.clone(), source: "project".into() }));
+        let write = Action::new(Source::Native, "file.write", &json!({ "path": root.join("new.txt"), "content": "x" }));
+        assert!(matches!(check_blocking(&c, &write, Mode::Enforce, signer(), t0()), Decision::NeedsToken { .. }));
+        for level in [AutonomyLevel::AskRisky, AutonomyLevel::Full] {
+            set_level(&db, level);
+            assert!(matches!(check_blocking(&c, &write, Mode::Enforce, signer(), t0()), Decision::Allow { scope_guard: Some(_), .. }));
+            for (source, tool) in [(Source::Native, "computer_file_write"), (Source::Native, "shell.exec"), (Source::Computer, "act"), (Source::ServerTool, "file.write")] {
+                assert!(matches!(check_blocking(&c, &Action::new(source, tool, &write.args), Mode::Enforce, signer(), t0()), Decision::NeedsToken { .. }));
+            }
+            let refusal = check_blocking(&c, &write_action(), Mode::Enforce, signer(), t0()).refusal().unwrap();
+            assert_eq!(refusal["scope_root"], json!(root));
+        }
+    }
+
+    #[test]
+    fn trusted_network_conditions_are_native_exact_and_tenant_scoped() {
+        let db = DbHandle::new_memory().unwrap();
+        db.connect().unwrap().execute(
+            "INSERT INTO kernel_trusted_hosts (owner_user_id, tenant, host, from_request_id, consent_receipt_id, added_at) VALUES (?1, 'default', 'api.example.com', 'apr_x', 'rcpt_x', 'now')", [USER],
+        ).unwrap();
+        let action = Action::new(Source::Native, "http.get", &json!({ "url": "https://api.example.com/x" }));
+        assert!(matches!(check_blocking(&ctx(&db), &action, Mode::Enforce, signer(), t0()), Decision::NeedsToken { .. }));
+        for level in [AutonomyLevel::AskRisky, AutonomyLevel::Full] {
+            set_level(&db, level);
+            assert!(check_blocking(&ctx(&db), &action, Mode::Enforce, signer(), t0()).allowed());
+            let other = CheckCtx::new(db.clone(), USER, Some("other"));
+            assert!(!classify(&other, &action).cond.trusted_host);
+            let other = CheckCtx::new(db.clone(), "other", None);
+            assert!(!classify(&other, &action).cond.trusted_host);
+            for tool in ["url_to_markdown", "api_capture_replay"] {
+                assert!(!classify(&ctx(&db), &Action::new(Source::Native, tool, &action.args)).cond.trusted_host);
+            }
+            for url in ["http://api.example.com/", "https://api.example.com:444/", "https://sub.api.example.com/"] {
+                assert!(!classify(&ctx(&db), &Action::new(Source::Native, "http.post", &json!({"url": url}))).cond.trusted_host);
+            }
+        }
+    }
+
+    #[test]
     fn allow_class_passes_with_a_receipt() {
         let db = DbHandle::new_memory().unwrap();
         let read = Action::new(Source::Native, "file.read", &json!({ "path": "/tmp/x" }));
         let d = check_blocking(&ctx(&db), &read, Mode::Enforce, signer(), t0());
-        assert!(matches!(d, Decision::Allow { receipt_id: Some(_) }), "{d:?}");
+        assert!(matches!(d, Decision::Allow { receipt_id: Some(_), .. }), "{d:?}");
         assert_eq!(last_decision(&db), "allow");
         assert_eq!(count(&db, "SELECT COUNT(*) FROM approval_requests"), 0);
     }
@@ -794,7 +861,7 @@ mod tests {
     fn shadow_mode_passes_but_writes_a_receipt() {
         let db = DbHandle::new_memory().unwrap();
         let d = check_blocking(&ctx(&db), &write_action(), Mode::Shadow, signer(), t0());
-        assert!(matches!(d, Decision::Allow { receipt_id: Some(_) }), "{d:?}");
+        assert!(matches!(d, Decision::Allow { receipt_id: Some(_), .. }), "{d:?}");
         assert_eq!(last_decision(&db), "shadow_would_ask");
         assert_eq!(count(&db, "SELECT COUNT(*) FROM approval_requests"), 0, "shadow mode opens no requests");
     }
@@ -803,7 +870,7 @@ mod tests {
     fn off_mode_writes_nothing() {
         let db = DbHandle::new_memory().unwrap();
         let d = check_blocking(&ctx(&db), &write_action(), Mode::Off, signer(), t0());
-        assert!(matches!(d, Decision::Allow { receipt_id: None }));
+        assert!(matches!(d, Decision::Allow { receipt_id: None, scope_guard: None }));
         assert_eq!(count(&db, "SELECT COUNT(*) FROM kernel_receipts"), 0);
     }
 
@@ -829,7 +896,7 @@ mod tests {
 
         // The approved payload runs, once.
         let d = check_blocking(&with, &write_action(), Mode::Enforce, signer(), t0());
-        assert!(matches!(d, Decision::Allow { receipt_id: Some(_) }), "{d:?}");
+        assert!(matches!(d, Decision::Allow { receipt_id: Some(_), .. }), "{d:?}");
         let d = check_blocking(&with, &write_action(), Mode::Enforce, signer(), t0());
         assert!(matches!(&d, Decision::Deny(e) if e.code == ErrorCode::TokenReplayed), "{d:?}");
     }
@@ -860,7 +927,7 @@ mod tests {
         assert_eq!(native.tenant, computer.tenant);
         let read = Action::new(Source::Native, "file.read", &json!({ "path": "/tmp/x" }));
         let d = check_blocking(&native, &read, Mode::Shadow, signer(), t0());
-        let Decision::Allow { receipt_id: Some(rid) } = d.clone() else { panic!("expected an allow receipt, got {d:?}") };
+        let Decision::Allow { receipt_id: Some(rid), .. } = d.clone() else { panic!("expected an allow receipt, got {d:?}") };
         let scope = super::super::routes::receipt_scope(user.user_id.clone(), &user);
         let rows = super::super::audit::list(&db.connect().unwrap(), &scope, 100, None).unwrap();
         assert!(rows.iter().any(|r| r.to_string().contains(&rid)), "check receipt {rid} missing from {rows:?}");
@@ -894,7 +961,7 @@ mod tests {
         for _ in 0..3 {
             let e = AuthorityError::kernel_unavailable("kernel signing key: not handed over");
             let d = failure_counted(Mode::Shadow, e, &SHADOW_NO_KEY, "kernel signing key unavailable");
-            assert!(matches!(d, Decision::Allow { receipt_id: None }));
+            assert!(matches!(d, Decision::Allow { receipt_id: None, scope_guard: None }));
         }
         assert!(shadow_failure_counts().0 >= before + 3);
         let e = AuthorityError::kernel_unavailable("x");
