@@ -315,7 +315,7 @@ private struct AutopilotRuleEditor: View {
 
                 if !isNew {
                     Section {
-                        Button("Delete rule", role: .destructive) {
+                        Button(holdTitle: "Delete rule", role: .destructive) {
                             onDelete()
                             dismiss()
                         }

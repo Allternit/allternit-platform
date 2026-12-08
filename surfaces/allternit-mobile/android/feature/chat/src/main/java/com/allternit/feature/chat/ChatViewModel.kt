@@ -25,7 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -486,11 +486,10 @@ class ChatViewModel(
     fun deleteCurrentSession(onDone: () -> Unit) {
         val id = currentSessionId ?: return
         if (browserImages?.request?.session == id) browserImages?.cancel()
-        localImages?.delete(id); refreshLocalImages()
-        if (id.startsWith("android-local-")) { startNewSession(); onSessionsChanged(); onDone(); return }
+        if (id.startsWith("android-local-")) { localImages?.delete(id); refreshLocalImages(); startNewSession(); onSessionsChanged(); onDone(); return }
         if (PlanThreadClient.isThreadId(id)) {
             scope.launch {
-                if (backend.planThreads.delete(id)) { startNewSession(); onSessionsChanged(); onDone() }
+                if (backend.planThreads.delete(id)) { localImages?.delete(id); refreshLocalImages(); startNewSession(); onSessionsChanged(); onDone() }
                 else transientError = "Couldn't delete this chat: Something went wrong on our side. Try again."
             }
             return

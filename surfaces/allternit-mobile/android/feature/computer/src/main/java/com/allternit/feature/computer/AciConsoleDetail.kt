@@ -72,7 +72,7 @@ import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.ChatBackends
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -813,7 +813,7 @@ internal fun AciBrowserComputerDetail(onDone: () -> Unit) {
         title = { Text("Reset this computer's disk?") },
         text = { Text("Everything on its disk is deleted. This can't be undone.") },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
+            com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                 confirmReset = false
                 val id = computerId
                 if (id != null) scope.launch {

@@ -243,7 +243,7 @@ struct ConnectorsListView: View {
         if pendingConnectorId == connector.id {
             ProgressView().frame(width: 72, height: 30)
         } else if connector.isConnected {
-            Button(action: { Task { await performDisconnect(connector) } }) {
+            Button(holdRole: .destructive, irreversible: true, action: { Task { await performDisconnect(connector) } }) {
                 Text("Connected")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.statusSuccess)

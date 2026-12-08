@@ -248,7 +248,7 @@ private struct ConnectedAppDetailSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .confirmationDialog("Revoke \(current.appName)?", isPresented: $confirmRevoke, titleVisibility: .visible) {
-                Button("Revoke access", role: .destructive) { Task { await revoke() } }
+                Button(holdTitle: "Revoke access", role: .destructive, irreversible: true) { Task { await revoke() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("\(current.appName) stops working with your account right away. You can approve it again later.")

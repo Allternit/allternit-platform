@@ -20,6 +20,7 @@ import { ShellTool } from "@/runtime/tools/builtins/shell"
 import { InboxTool } from "@/runtime/tools/builtins/inbox"
 import { CurrentTimeTool } from "@/runtime/tools/builtins/current-time"
 import { LookupTool } from "@/runtime/tools/builtins/lookup"
+import { DriveSearchTool, DriveReadTool, driveToolsAvailable } from "@/runtime/tools/builtins/drive"
 import { SendUserMessageTool } from "@/runtime/tools/builtins/send-user-message"
 import { AutomationTool } from "@/runtime/tools/builtins/automation"
 import { AskUserLaterTool } from "@/runtime/tools/builtins/ask-user-later"
@@ -412,7 +413,12 @@ export namespace ToolRegistry {
     sessionID?: string,
     turn?: TurnOptions,
   ) {
-    const tools = await all(turn)
+    const baseTools = await all(turn)
+    // The base catalog may be cached. Never add session-scoped tools to it:
+    // another session could inherit them, and repeated calls would duplicate them.
+    const tools = await driveToolsAvailable(sessionID)
+      ? [...baseTools, DriveSearchTool, DriveReadTool]
+      : baseTools
     const result = await Promise.all(
       tools
         .filter((t) => {

@@ -1,3 +1,4 @@
+import { driveInContext, wantsDriveInContext } from './drive-in-context';
 import { feature } from 'bun:bundle';
 import * as React from 'react';
 import type { LocalJSXCommandContext } from '../../commands';
@@ -20,6 +21,7 @@ function toApiView(messages: Message[]): Message[] {
   return getMessagesAfterCompactBoundary(messages);
 }
 export async function call(onDone: LocalJSXCommandOnDone, context: LocalJSXCommandContext, args?: string): Promise<React.ReactNode> {
+  if (wantsDriveInContext(args)) { onDone(await driveInContext(args!)); return null; }
   // `/context files`: the old `/files` list (that name now belongs to the Files drive).
   if (wantsFilesInContext(args)) {
     onDone(filesInContext(context as any));

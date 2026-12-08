@@ -77,7 +77,7 @@ import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 internal enum class DrawerValue { Closed, Open }
 
@@ -325,6 +325,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
 
     // Wave E: Bots mode (iOS BotsModeRootView), with the shell's chat backend, composer and backdrop.
     val botsStore = remember { com.allternit.feature.bots.BotModeStore(context) }
+    val nativeDeleteRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
+    LaunchedEffect(nativeDeleteRevision, account?.userId) {
+        if (account != null && nativeDeleteRevision > 0) { store.load(); botsStore.refreshAll() }
+    }
     var botsLaunch by remember { mutableStateOf(com.allternit.feature.bots.BotsLaunch()) }
     // Wave I2: a widget, tile or shortcut link (allternit://bot/<id>/chat, allternit://routines) while the workspace is up.
     LaunchedEffect(launch.nonce) {
@@ -600,6 +604,49 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 }
             },
         )
+    }
+    androidx.compose.runtime.DisposableEffect(chatBackend, account?.userId) {
+        val transport: suspend (String, String, kotlinx.serialization.json.JsonElement?) -> com.allternit.core.api.ApiResult<kotlinx.serialization.json.JsonElement> = { method, path, body ->
+            when (val r = chatBackend.runtimeJson(method, path, body?.toString())) {
+                is com.allternit.feature.chat.RuntimeCall.Ok -> com.allternit.core.api.ApiResult.Ok(r.body)
+                com.allternit.feature.chat.RuntimeCall.NoComputer -> com.allternit.core.api.ApiResult.HttpError(503, "no_runtime", "Connect and select a computer.")
+                is com.allternit.feature.chat.RuntimeCall.Http -> com.allternit.core.api.ApiResult.HttpError(r.status, r.code, r.message)
+                is com.allternit.feature.chat.RuntimeCall.Failed -> com.allternit.core.api.ApiResult.HttpError(503, "runtime_unavailable", r.message)
+            }
+        }
+        val targeted: suspend (String, String, kotlinx.serialization.json.JsonElement?, String) -> com.allternit.core.api.ApiResult<kotlinx.serialization.json.JsonElement> = { method, path, body, runtimeId ->
+            if (account == null) com.allternit.core.api.ApiResult.HttpError(401, "signed_out", "Sign in to continue.")
+            else when (val r = chatBackend.runtimeJson(method, path, body?.toString(), runtimeId)) {
+                is com.allternit.feature.chat.RuntimeCall.Ok -> com.allternit.core.api.ApiResult.Ok(r.body)
+                com.allternit.feature.chat.RuntimeCall.NoComputer -> com.allternit.core.api.ApiResult.HttpError(503, "no_runtime", "Connect the owner computer.")
+                is com.allternit.feature.chat.RuntimeCall.Http -> com.allternit.core.api.ApiResult.HttpError(r.status, r.code, r.message)
+                is com.allternit.feature.chat.RuntimeCall.Failed -> com.allternit.core.api.ApiResult.HttpError(503, "runtime_unavailable", r.message)
+            }
+        }
+        com.allternit.feature.artifacts.WorkspaceRuntime.call = if (account == null) { _, _, _ -> com.allternit.core.api.ApiResult.HttpError(401, "signed_out", "Sign in to continue.") } else transport
+        com.allternit.feature.artifacts.WorkspaceRuntime.targetedCall = targeted
+        com.allternit.core.api.DeferredDeleteContext.accountLookup = { (com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account?.userId }
+        com.allternit.core.api.DeferredDeleteContext.runtimeLookup = { com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId ?: chatBackend.relay.activeRuntimeId }
+        com.allternit.feature.artifacts.WorkspaceRuntime.resolveRuntime = {
+            if (account == null) com.allternit.core.api.ApiResult.HttpError(401, "signed_out", "Sign in to continue.")
+            else when (val pick = chatBackend.relay.resolve()) {
+                is com.allternit.feature.chat.RelayPick.Computer -> com.allternit.core.api.ApiResult.Ok(pick.runtimeId)
+                else -> com.allternit.core.api.ApiResult.HttpError(503, "no_runtime", "Connect and select a computer.")
+            }
+        }
+        onDispose {
+            if (com.allternit.feature.artifacts.WorkspaceRuntime.targetedCall === targeted) com.allternit.feature.artifacts.WorkspaceRuntime.targetedCall = null
+            com.allternit.feature.artifacts.WorkspaceRuntime.call = null
+            com.allternit.feature.artifacts.WorkspaceRuntime.resolveRuntime = null
+            com.allternit.core.api.DeferredDeleteContext.accountLookup = null
+            com.allternit.core.api.DeferredDeleteContext.runtimeLookup = null
+            com.allternit.core.api.DeletionReceipts.clear()
+        }
+    }
+    androidx.compose.runtime.SideEffect {
+        com.allternit.feature.artifacts.WorkspaceRuntime.accountKey = account?.userId
+        com.allternit.feature.artifacts.WorkspaceRuntime.selection = com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId
+        com.allternit.core.api.DeferredDeleteContext.current = com.allternit.core.api.DeleteOwner(account?.userId, com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId ?: chatBackend.relay.activeRuntimeId, com.allternit.core.api.DeletionReceipts.epoch())
     }
     // Artifacts redesign 6.2: the composer's artifact mode + Send starts that kind's artifact session
     // (start, then send the text as its first message), and the library opens straight into it.
@@ -980,7 +1027,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     is ShellPage.Section -> p.row.id
                     else -> null
                 }
-                CompositionLocalProvider(com.allternit.feature.artifacts.LocalModePageMenu provides com.allternit.feature.artifacts.ModePageMenu(pagesOfMode, currentPageId)) {
+                CompositionLocalProvider(
+                    com.allternit.feature.artifacts.LocalModePageMenu provides com.allternit.feature.artifacts.ModePageMenu(pagesOfMode, currentPageId),
+                    com.allternit.feature.chat.LocalDriveCitationBackend provides chatBackend,
+                ) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
                         ShellPage.Home -> if (mode == ShellMode.Bots) {
@@ -1419,6 +1469,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     )
                 }
             }
+
+            com.allternit.feature.artifacts.DeleteUndoHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
 
             // Left-edge pan opens the drawer. It starts under the header so ☰ keeps its taps,
             // and sits outside the moving page so drag deltas are not measured in a moving frame.

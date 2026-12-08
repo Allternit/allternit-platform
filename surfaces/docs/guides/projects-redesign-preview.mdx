@@ -1,0 +1,53 @@
+---
+title: Projects redesign
+description: The new project card and Threads pane, hold-to-delete with Undo and Recently deleted, the Spaces beta, and Google Drive folders.
+---
+
+<Note>
+This update is rolling out to Desktop, ai.allternit.com, m.allternit.com, iPhone, Android and Gizzi Code. If you don't see it yet, update the app.
+</Note>
+
+## Project card and threads
+
+The project card keeps the pad, saved layouts and list you already use. Projects with a coordinator get three tabs in the card: **Al**, **Pad** and **List**. Al holds the project conversation and its composer.
+
+On wide screens the **Threads** pane sits to the right of the card. It opens on your first visit; if you close it, it stays closed. Each row starts with the question or approval that needs you. The view menu groups threads by status, date or worker, sorts them by last update, creation time or name, and shows or hides resolved threads and the **Artifacts** strip at the top of the pane. Open a thread to fill the window; the thread list stays at the left.
+
+On phones the tabs are **Al**, **Pad** and **Threads**.
+
+Unread marks and view choices are saved on each device. See [The project pad](/guides/project-pad) and [Project coordination](/guides/project-coordination) for the rest of the project page.
+
+## Hold to delete, then Undo
+
+Every delete in the app works the same way:
+
+1. Hold the delete button until it fills.
+2. A **Deleted · Undo** bar shows for 10 seconds. Tap **Undo** to put the item back.
+3. After that the item goes to **Recently deleted** for 30 days. Restore it from there, or hold **Delete forever**.
+4. After 30 days it is removed for good.
+
+Some things can't be undone and don't go to Recently deleted: API keys, connected accounts, cloud computers and your account itself. For these the hold is the only confirmation.
+
+A routine you restore comes back paused. Turn it back on when you're ready.
+
+Recently deleted is in **Settings** and in the **Library**. If the cloud can't be reached, the list shows what this device has and **Empty** stays off until the full list loads.
+
+## Spaces (beta)
+
+Spaces group projects, folders and artifacts so a team can find them in one place. Turn them on in **Settings → Labs → Spaces · Beta**. They are off by default.
+
+- **Private** is your own space and the default for everything.
+- A **team space** has members you invite. Members see the projects placed there, but only what each project already shares: putting a project in a space doesn't open its private threads or files.
+- A deleted space goes to Recently deleted for 30 days like anything else.
+
+## Google Drive folders
+
+Add folders from **Google Drive for desktop** on your Mac to a project, a bot, a computer or the Library. Allternit reads them; it never changes your files. No Google sign-in is needed: the folder is read from your own computer, so that computer has to be on and paired.
+
+- Text, Markdown and CSV files can be read and searched. PDFs, Office files and Google Docs show as names only for now.
+- Files over 20 MB show as names only.
+- Agents in that project, bot or computer can search and read the folder. In Gizzi Code, `gizzi files drive` lists added folders and `/context drive` adds one to the session.
+- Answers that use a Drive file cite it. If the file changed since it was read, the citation says so.
+- Windows and Linux folders are not supported yet.
+
+Text you attach is sent to the chat's model, like any other file. See [Files drive](/guides/files-drive) for other computer files.

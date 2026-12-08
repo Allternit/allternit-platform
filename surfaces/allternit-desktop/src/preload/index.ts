@@ -1,3 +1,4 @@
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /**
  * Allternit Desktop — Preload Script
  *
@@ -708,7 +709,7 @@ const officeAddinsAPI = {
   getStatus: () => ipcRenderer.invoke('office-addins:get-status'),
   install: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:install', product),
   repair: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:repair', product),
-  remove: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:remove', product),
+  remove: (product: 'word' | 'excel' | 'powerpoint', binding?: HostDeleteBinding) => ipcRenderer.invoke('office-addins:remove', product, binding),
 };
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
@@ -884,7 +885,7 @@ const phoneLinkAPI = {
   handoverTargets: (): Promise<unknown> => ipcRenderer.invoke('phone-link:handover-targets'),
   handover: (opts: { deviceId: string; computerId: string }): Promise<unknown> => ipcRenderer.invoke('phone-link:handover', opts),
   /** Forget a linked phone on this Desktop (record + pairing secret); true when one was removed. */
-  remove: (deviceId: string): Promise<boolean> => ipcRenderer.invoke('phone-link:remove', deviceId),
+  remove: (deviceId: string, binding?: HostDeleteBinding): Promise<boolean> => ipcRenderer.invoke('phone-link:remove', deviceId, binding),
   /** Connections wizard: open a catalog app (phone-app-catalog.json id) on a linked phone so the person can sign in there. */
   openApp: (opts: { deviceId: string; app: string }): Promise<unknown> => ipcRenderer.invoke('phone-link:open-app', opts),
   /** Connections wizard: read that app's screen; { ok, signedIn: true | false | null, account?, error? }. */
@@ -972,13 +973,13 @@ const phonesAPI = {
   /** The signed-in account's cloud phones (GET /api/v1/cloud-phones), adding any running ones by address. */
   cloudPhones: (): Promise<unknown> => ipcRenderer.invoke('phone:cloud-phones'),
   cancelPairing: (): Promise<void> => ipcRenderer.invoke('phone:pair-cancel'),
-  forget: (id: string): Promise<void> => ipcRenderer.invoke('phone:forget', id),
+  forget: (id: string, binding?: HostDeleteBinding): Promise<void> => ipcRenderer.invoke('phone:forget', id, binding),
   startScrcpy: (serial: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('phone:scrcpy-start', serial),
   stopScrcpy: (serial: string): Promise<void> => ipcRenderer.invoke('phone:scrcpy-stop', serial),
   /** App maps: { platform? } → { ok, maps: Summary[] }. Errors: { ok:false, error, message } (unsupported = old or stopped local API). */
   mapsList: (args?: { platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-list', args ?? {}),
   mapsGet: (args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-get', args),
-  mapsForget: (args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-forget', args),
+  mapsForget: (args: { app: string; platform?: 'android' | 'ios' }, binding?: HostDeleteBinding): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-forget', args, binding),
   /** Starts Explore (Android only): { app, serial, minutes?, max_screens? } → { ok, run_id, status } or an error code (money_app, phone_busy, explore_running…). */
   mapsExplore: (args: { app: string; serial: string; minutes?: number; max_screens?: number }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-explore', args),
   /** Stops a task, skill or Explore run by run_id. */
@@ -1135,7 +1136,7 @@ const phonesAPI = {
   usbFirmware: (): Promise<unknown> => ipcRenderer.invoke('phone:usb-firmware'),
   usbCalibrate: (boardId: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke('phone:usb-calibrate', boardId),
   usbStop: (boardId: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke('phone:usb-stop', boardId),
-  usbForget: (boardId: string): Promise<void> => ipcRenderer.invoke('phone:usb-forget', boardId),
+  usbForget: (boardId: string, binding?: HostDeleteBinding): Promise<void> => ipcRenderer.invoke('phone:usb-forget', boardId, binding),
   onUsbDevices: (handler: (boards: unknown) => void): (() => void) => {
     const listener = (_: IpcRendererEvent, boards: unknown) => handler(boards);
     ipcRenderer.on('phone:usb-devices', listener);

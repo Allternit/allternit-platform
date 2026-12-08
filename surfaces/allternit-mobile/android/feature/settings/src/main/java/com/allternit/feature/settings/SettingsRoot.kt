@@ -68,7 +68,7 @@ import com.allternit.core.design.AllternitRadii
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.ThemeMode
 import com.allternit.feature.chat.ChatBackend
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 
 /** What the shell gives Settings: the account, the relay, and the screens that live in other modules. */
@@ -107,6 +107,9 @@ internal val ALL_PAGES: List<SPageInfo> = listOf(
     SPageInfo("appearance", "General", DesignR.drawable.ph_gear, "assistant", 3),
     SPageInfo("signin", "Account", DesignR.drawable.ph_user, "account", 6),
     SPageInfo("organization", "Organization & access", DesignR.drawable.ph_buildings, "account", 7),
+    SPageInfo("recently-deleted", "Recently deleted", DesignR.drawable.ph_trash, "account", 9),
+    SPageInfo("labs", "Labs", DesignR.drawable.ph_flask, "assistant", 8),
+    SPageInfo("drive-mounts", "Drive", DesignR.drawable.ph_folder, "computers", 9),
     SPageInfo("privacy", "Privacy", DesignR.drawable.ph_lock, "account", 5),
     SPageInfo("subscriptions", "Connections", DesignR.drawable.ph_graph, "bots", 1),
     SPageInfo("billing", "Billing", DesignR.drawable.ph_credit_card, "account", 2),
@@ -168,10 +171,10 @@ private sealed interface RootRow {
 }
 
 private val ROOT_GROUPS: List<Pair<String, List<RootRow>>> = listOf(
-    "Account" to listOf(RootRow.Page("profile"), RootRow.Page("billing"), RootRow.Page("usage"), RootRow.Page("notifications"), RootRow.Page("privacy"), RootRow.Feedback, RootRow.Changelog),
+    "Account" to listOf(RootRow.Page("profile"), RootRow.Page("billing"), RootRow.Page("usage"), RootRow.Page("notifications"), RootRow.Page("privacy"), RootRow.Page("recently-deleted"), RootRow.Feedback, RootRow.Changelog),
     "Assistant" to listOf(RootRow.Customize, RootRow.Page("memory"), RootRow.Page("voice", "Voice and dictation")),
     "Bots and computers" to listOf(RootRow.Page("subscriptions"), RootRow.Page("computers", "Computers and devices"), RootRow.Page("agent-rules"), RootRow.Page("test-cases")),
-    "App" to listOf(RootRow.OpenLinks, RootRow.Haptics, RootRow.ReduceMotion),
+    "App" to listOf(RootRow.Page("labs"), RootRow.OpenLinks, RootRow.Haptics, RootRow.ReduceMotion),
 )
 
 private val ADVANCED_SECTIONS = listOf(
@@ -271,6 +274,9 @@ fun SettingsRoot(host: SettingsHost) {
             "signin" -> ProfilePage(host, back, push)
             "organization" -> OrganizationPage(host, back)
             "privacy" -> PrivacyPage(host, back, push)
+            "labs" -> ProjectsLabsPage(back)
+            "recently-deleted" -> if (host.account == null) SPage("Recently deleted", "trashSignedOut", onBack = back) { SNote("Sign in to view your deleted items.") } else com.allternit.feature.artifacts.RecentlyDeletedScreen(back)
+            "drive-mounts" -> if (host.account == null) SPage("Drive", "driveSignedOut", onBack = back) { SNote("Sign in and connect a computer to mount Drive.") } else com.allternit.feature.artifacts.DriveMountScreen(onBack = back)
             "connected-apps" -> ConnectedAppsPage(back)
             "notifications" -> NotificationsPage(host, back)
             "subscriptions" -> host.connections(back)

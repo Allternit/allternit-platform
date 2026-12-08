@@ -80,7 +80,7 @@ struct MeetingsSettingsView: View {
                 PhoneSettingsRowContent(title: "Zoom", systemImage: "video.badge.checkmark",
                                         value: store.zoomConnected == true ? "Connected" : nil) {
                     if store.zoomConnected == true {
-                        Button("Disconnect") { Task { await store.disconnectZoom() } }
+                        Button(holdTitle: "Disconnect Zoom", irreversible: true) { Task { await store.disconnectZoom() } }
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(Color("TextSecondary"))
                     } else {
@@ -99,7 +99,7 @@ struct MeetingsSettingsView: View {
         .confirmationDialog("Disconnect this calendar?", isPresented: Binding(
             get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }
         ), titleVisibility: .visible, presenting: confirmRemove) { connection in
-            Button("Disconnect", role: .destructive) { Task { await store.removeConnection(connection) } }
+            Button(holdTitle: "Disconnect", role: .destructive, irreversible: true) { Task { await store.removeConnection(connection) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Gizzi stops joining calls from it. Calls already on your list stay.")

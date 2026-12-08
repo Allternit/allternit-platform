@@ -1,3 +1,4 @@
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /**
  * Phone Link: the contract between Desktop main and the setup UI (onboarding
  * "Your AI" step and the standalone PhoneLinkSetup window in allternit-ai).
@@ -200,6 +201,7 @@ export interface PhoneLinkAPI {
   continue(): Promise<PhoneLinkStatus>;
   submitAppleId(creds: { appleId: string; password: string }): Promise<PhoneLinkStatus>;
   submitTwoFactor(code: string): Promise<PhoneLinkStatus>;
+  remove?(deviceId: string, binding?: HostDeleteBinding): Promise<boolean>;
   retry(): Promise<PhoneLinkStatus>;
   /** The person's Sessions computer, when one is bound (empty list otherwise). */
   handoverTargets(): Promise<PhoneLinkHandoverTarget[]>;

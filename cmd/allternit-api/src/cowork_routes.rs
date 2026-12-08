@@ -317,6 +317,8 @@ async fn create_session(
     _headers: HeaderMap,
     Json(body): Json<CreateSessionBody>,
 ) -> impl IntoResponse {
+    let _activity = crate::trash::activity_lease(&state.db).await;
+
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -772,6 +774,11 @@ async fn delete_session(
     _headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "cowork_sessions", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
     let db = state.db.clone();
     let user_id = user.user_id;
     let session_id = id.clone();
@@ -793,18 +800,49 @@ async fn delete_session(
         warn!("session run finalize failed: {}", e);
     }
 
+    // Recently deleted (Projects redesign §1).
     let result = tokio::task::spawn_blocking(move || {
+        let _quiet = _quiet;
         let conn = db.connect()?;
-        conn.execute(
-            "DELETE FROM cowork_sessions WHERE id = ?1 AND user_id = ?2",
-            params![id, user_id],
+        let tx = conn.unchecked_transaction()?;
+        let undo = crate::trash::take_tree(&tx, "cowork_sessions", "id = ?1 AND user_id = ?2", params![id, user_id])?;
+        let Some(crate::trash::Undo::Row { row, .. }) = undo.first() else { return Ok(None) };
+        let name = row.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let parent = match row.get("project_id").and_then(|v| v.as_str()) {
+            Some(project_id) => tx
+                .query_row(
+                    "SELECT title FROM cowork_projects WHERE id = ?1 AND user_id = ?2 AND COALESCE(json_extract(metadata, '$.workspaceDeleted'), 0) <> 1 AND NOT EXISTS (SELECT 1 FROM trash_items t WHERE t.kind = 'project' AND t.item_id = cowork_projects.id)",
+                    params![project_id, user_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|name| crate::trash::Parent { kind: "project".into(), id: project_id.to_string(), name }),
+            None => None,
+        };
+        let stamp = crate::trash::put(
+            &tx,
+            crate::trash::Entry {
+                kind: "session".into(),
+                id: id.clone(),
+                owner: user_id.clone(),
+                name,
+                parent,
+                undo,
+                ..Default::default()
+            },
         )?;
-        Ok::<_, rusqlite::Error>(())
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(Some(stamp))
     })
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "not_found", "message": "Session not found"}})),
+        )
+            .into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting session: {}", e);
             (
@@ -1254,6 +1292,8 @@ pub(crate) fn insert_project(
     git_remote: Option<&str>,
     default_branch: Option<&str>,
 ) -> rusqlite::Result<CreateOutcome> {
+    if crate::trash::is_trashed(conn, &["project"], id) { return Ok(CreateOutcome::Taken); }
+
     let inserted = conn.execute(
         "INSERT OR IGNORE INTO cowork_projects (id, user_id, title, description, instructions, metadata, git_remote, default_branch)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -1339,7 +1379,7 @@ async fn get_project(
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
             "SELECT id, user_id, title, description, instructions, metadata, git_remote, default_branch, created_at, updated_at
-             FROM cowork_projects WHERE id = ?1 AND user_id = ?2"
+             FROM cowork_projects WHERE id = ?1 AND user_id = ?2 AND COALESCE(json_extract(metadata, '$.workspaceDeleted'), 0) <> 1 AND NOT EXISTS (SELECT 1 FROM trash_items t WHERE t.kind = 'project' AND t.item_id = cowork_projects.id)"
         )?;
         let row = stmt.query_row(params![id, user_id], |row| {
             Ok(ProjectRow {
@@ -1631,6 +1671,13 @@ async fn close_project_status(
 /// at a project that no longer existed. Returns whether a project was deleted.
 pub(crate) fn delete_project_rows(conn: &rusqlite::Connection, id: &str, user_id: &str) -> rusqlite::Result<bool> {
     let tx = conn.unchecked_transaction()?;
+    let deleted = remove_project_rows(&tx, id, user_id)?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
+/// The removal itself, inside the caller's transaction.
+fn remove_project_rows(tx: &rusqlite::Connection, id: &str, user_id: &str) -> rusqlite::Result<bool> {
     // A registered workspace (a code or design project a browser holds) keeps
     // an empty row with only its key: that browser re-registers it whenever its
     // page opens, and a removed row would come back on every other device.
@@ -1646,7 +1693,7 @@ pub(crate) fn delete_project_rows(conn: &rusqlite::Connection, id: &str, user_id
         scrubbed
     } else {
         tx.execute(
-            "DELETE FROM cowork_projects WHERE id = ?1 AND user_id = ?2",
+            "DELETE FROM cowork_projects WHERE id = ?1 AND user_id = ?2 AND COALESCE(json_extract(metadata, '$.workspaceDeleted'), 0) <> 1 AND NOT EXISTS (SELECT 1 FROM trash_items t WHERE t.kind = 'project' AND t.item_id = cowork_projects.id)",
             params![id, user_id],
         )?
     };
@@ -1666,8 +1713,54 @@ pub(crate) fn delete_project_rows(conn: &rusqlite::Connection, id: &str, user_id
             params![id, user_id],
         )?;
     }
-    tx.commit()?;
     Ok(deleted > 0)
+}
+
+/// `DELETE /cowork/projects/:id` for a person (Projects redesign §1): the same
+/// removal as [`delete_project_rows`], with every row it deletes or changes
+/// recorded in the trash ledger so Restore puts the project, its bots, its
+/// Delegate subagents, its messages and its threads' links back. Account sync
+/// still calls `delete_project_rows` (the account already deleted it).
+pub(crate) fn trash_project_rows(
+    conn: &rusqlite::Connection,
+    id: &str,
+    user_id: &str,
+) -> rusqlite::Result<Option<crate::trash::Stamp>> {
+    use crate::trash::{read_rows, take_rows, take_tree, Undo};
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if crate::trash::is_trashed(&tx, &["project"], id) { return Ok(None); }
+    let Some(row) = read_rows(&tx, "cowork_projects", "id = ?1 AND user_id = ?2", params![id, user_id])?.pop() else {
+        return Ok(None);
+    };
+    let name = row.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    // Snapshot threads before removing the subagents that own some of them.
+    // All of these children live in the parent's one ledger entry and share
+    // its deletion/restore boundary; independently trashed children stay out.
+    let threads = take_tree(&tx, "bot_threads", "project_id = ?1 AND user_id = ?2", params![id, user_id])?;
+    let mut agents = take_tree(&tx, "agents", "type = 'project-subagent' AND parent_agent_id = ?1 AND user_id = ?2", params![format!("project-worker-{id}"), user_id])?;
+    let mut undo = vec![Undo::Row { table: "cowork_projects".into(), row, replace: true }];
+    // Restore parent, worker bots, then threads and generation links.
+    undo.append(&mut agents);
+    undo.extend(threads);
+    undo.extend(take_rows(&tx, "project_bots", "project_id = ?1", params![id])?);
+    undo.extend(take_rows(&tx, "project_messages", "project_id = ?1 AND user_id = ?2", params![id, user_id])?);
+    undo.extend(take_tree(&tx, "cowork_sessions", "project_id = ?1 AND user_id = ?2", params![id, user_id])?);
+    undo.extend(take_rows(&tx, "cowork_project_files", "project_id = ?1 AND user_id = ?2", params![id, user_id])?);
+    undo.extend(take_rows(&tx, "project_session_memberships", "project_id = ?1 AND user_id = ?2", params![id, user_id])?);
+    if !remove_project_rows(&tx, id, user_id)? { return Ok(None); }
+    let stamp = crate::trash::put(
+        &tx,
+        crate::trash::Entry {
+            kind: "project".into(),
+            id: id.to_string(),
+            owner: user_id.to_string(),
+            name,
+            undo,
+            ..Default::default()
+        },
+    )?;
+    tx.commit()?;
+    Ok(Some(stamp))
 }
 
 async fn delete_project(
@@ -1676,17 +1769,28 @@ async fn delete_project(
     _headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "cowork_projects", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
     let db = state.db.clone();
     let user_id = user.user_id;
 
     let result = tokio::task::spawn_blocking(move || {
+        let _quiet = _quiet;
         let conn = db.connect()?;
-        delete_project_rows(&conn, &id, &user_id).map(|_| ())
+        trash_project_rows(&conn, &id, &user_id)
     })
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "not_found", "message": "Project not found"}})),
+        )
+            .into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting project: {}", e);
             (
@@ -1847,18 +1951,51 @@ async fn delete_project_file(
     let db = state.db.clone();
     let user_id = user.user_id;
 
+    // Recently deleted (Projects redesign §1). The blob behind `upload_id`
+    // was never removed with the row (uploads can be shared), so neither the
+    // trash nor its purge touches it.
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        conn.execute(
-            "DELETE FROM cowork_project_files WHERE id = ?1 AND project_id = ?2 AND user_id = ?3",
+        let tx = conn.unchecked_transaction()?;
+        let project_name: Option<String> = tx
+            .query_row(
+                "SELECT title FROM cowork_projects WHERE id = ?1 AND user_id = ?2 AND COALESCE(json_extract(metadata, '$.workspaceDeleted'), 0) <> 1 AND NOT EXISTS (SELECT 1 FROM trash_items t WHERE t.kind = 'project' AND t.item_id = cowork_projects.id)",
+                params![project_id, user_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let undo = crate::trash::take_rows(
+            &tx,
+            "cowork_project_files",
+            "id = ?1 AND project_id = ?2 AND user_id = ?3",
             params![file_id, project_id, user_id],
         )?;
-        Ok::<_, rusqlite::Error>(())
+        let Some(crate::trash::Undo::Row { row, .. }) = undo.first() else { return Ok(None) };
+        let name = row.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let stamp = crate::trash::put(
+            &tx,
+            crate::trash::Entry {
+                kind: "file".into(),
+                id: file_id.clone(),
+                owner: user_id.clone(),
+                name,
+                parent: project_name.map(|name| crate::trash::Parent { kind: "project".into(), id: project_id.clone(), name }),
+                undo,
+                ..Default::default()
+            },
+        )?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(Some(stamp))
     })
     .await;
 
     match result {
-        Ok(Ok(())) => Json(json!({"success": true})).into_response(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "not_found", "message": "File not found"}})),
+        )
+            .into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting project file: {}", e);
             (

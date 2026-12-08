@@ -77,6 +77,10 @@ struct SettingsView: View {
                         ForEach(Array(SettingsRoot.entries.enumerated()), id: \.offset) { _, entry in
                             entryView(entry)
                         }
+                        NavigationLink { NativeProjectsLabsView() } label: {
+                            SettingsRowLabel(title: "Labs", systemImage: "flask", value: "Spaces · Beta", chevron: true)
+                                .frame(minHeight: 48).padding(.horizontal, 14)
+                        }.buttonStyle(.plain)
                     } else {
                         searchResults
                     }

@@ -1,3 +1,7 @@
+import { Database, eq } from "@/runtime/session/storage/db"
+import { SessionTable } from "@/runtime/session/session.sql"
+import { platformSignedIn } from "@/runtime/bots/platform-api"
+import { createOwnedCliSession } from "@/runtime/session/owned-creation"
 import type { Argv } from "yargs"
 import path from "path"
 import { pathToFileURL } from "bun"
@@ -446,6 +450,17 @@ export const RunCommand = cmd({
       if (baseID) return baseID
 
       const name = title()
+      if (!args.attach && await platformSignedIn()) {
+        const id = await createOwnedCliSession(name, args.model ? Provider.parseModel(args.model) : undefined)
+        // The API's engine must share this session store; never silently send
+        // the current run to an unrelated engine or manufacture a local row.
+        const existing = await sdk.session.get({ path: { sessionID: id } })
+        if (!existing.data) throw new Error("The authenticated runtime created a session on another engine; run with --on for that computer.")
+        Database.use(db => db.update(SessionTable).set({ directory: directory ?? process.cwd() }).where(eq(SessionTable.id, id)).run())
+        const updated = await sdk.session.update({ path: { sessionID: id }, body: { permission: rules } })
+        if (updated.error) throw new Error("Could not preserve this run's permission rules on the owned session")
+        return id
+      }
       const result = await sdk.session.create({
         body: { title: name, permission: rules, ...(args.guidance ? { guidance: args.guidance } : {}) } as any,
       })

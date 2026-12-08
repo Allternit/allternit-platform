@@ -230,6 +230,7 @@ struct AccountProjectsClient: Sendable {
     }
 
     private func raw<B: Encodable>(_ method: String, _ path: String, _ body: B?) async throws -> Data {
+        try await NativeDeleteContext.checkBinding()
         guard let token = try await tokenProvider(), !token.isEmpty else { throw APIError.invalidResponse }
         let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
         var components = URLComponents(url: baseURL.appendingPathComponent(parts[0]), resolvingAgainstBaseURL: false)
@@ -247,7 +248,9 @@ struct AccountProjectsClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
+            try await NativeDeleteContext.checkBinding()
             (data, response) = try await session.data(for: request)
+            try await NativeDeleteContext.checkBinding()
         } catch is CancellationError {
             throw CancellationError()
         } catch {

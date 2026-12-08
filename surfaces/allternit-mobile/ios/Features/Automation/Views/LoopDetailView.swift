@@ -62,7 +62,7 @@ struct LoopDetailView: View {
             }
         }
         .alert("Delete this loop?", isPresented: $isDeleteConfirmPresented) {
-            Button("Delete", role: .destructive) { deleteLoop() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteLoop() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can't be undone.")

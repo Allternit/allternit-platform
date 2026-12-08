@@ -105,6 +105,7 @@ export type Item = {
   tags?: string[]
   permissions: Permissions
 }
+export type VirtualDriveRoot = { id: string; name: string; kind: string; read_only: boolean; status: string; files_url: string; search_url: string; text_url_template: string }
 export type RootPolicy = { read: boolean; write: boolean; shareable: boolean; protected: boolean; trash_days: number; [k: string]: unknown }
 export type Root = {
   id: string
@@ -166,7 +167,7 @@ export class FilesError extends Error {
   }
 }
 
-function errorFrom(status: number, text: string): FilesError {
+export function errorFrom(status: number, text: string): FilesError {
   let body: Record<string, any> = {}
   try {
     body = JSON.parse(text)
@@ -305,7 +306,8 @@ export class Drive {
   private async send(
     method: string,
     path: string,
-    opts: { json?: unknown; bytes?: Uint8Array; headers?: Record<string, string>; timeoutMs?: number },
+    opts: { json?: unknown; bytes?: Uint8Array; headers?: Record<string, string>; timeoutMs?: number; noWake?: boolean },
+    prefix = FILES_V2,
   ): Promise<FileReply> {
     const headers: Record<string, string> = {
       "x-allternit-device-id": this.device.id,
@@ -324,17 +326,17 @@ export class Drive {
           opts.bytes !== undefined
             ? { body: Buffer.from(opts.bytes).toString("base64"), encoding: "base64" }
             : { body: opts.json === undefined ? "" : JSON.stringify(opts.json), encoding: "utf8" }
-        res = await fetch(this.transport.proxyUrl, {
+        res = await fetch(opts.noWake ? `${this.transport.proxyUrl}/no-wake` : this.transport.proxyUrl, {
           method: "POST",
           headers: { "content-type": "application/json", Authorization: `Bearer ${this.transport.token}` },
-          // cloud-api reads `bodyEncoding`; the SPEC names it `body_encoding`. Send both (SPEC section 2).
-          body: JSON.stringify({ method, path: `${FILES_V2}${path}`, headers, body: body.body, body_encoding: body.encoding, bodyEncoding: body.encoding }),
+          // One spelling only: the server aliases snake_case, so sending both is a duplicate field.
+          body: JSON.stringify({ method, path: `${prefix}${path}`, headers, body: body.body, bodyEncoding: body.encoding }),
           signal,
         })
       } else {
         if (this.transport.token) headers.Authorization = `Bearer ${this.transport.token}`
         if (this.transport.userId) headers["x-allternit-user-id"] = this.transport.userId
-        res = await fetch(`${this.transport.baseUrl}${path}`, {
+        res = await fetch(`${prefix === FILES_V2 ? this.transport.baseUrl : this.transport.baseUrl.replace(/\/api\/v1\/files\/v2\/?$/, "")}${prefix === FILES_V2 ? "" : prefix}${path}`, {
           method,
           headers,
           // Bytes are always backed by an ArrayBuffer here; TS 5.7+ types fetch bodies that way.
@@ -354,6 +356,16 @@ export class Drive {
     return (await this.request(method, path, json === undefined ? {} : { json })).json<T>()
   }
 
+  /** Fixed runtime contract routes only, on this already-selected authenticated computer.
+   * No Files path resolution, fallback device, or implicit wake. */
+  async runtimeJson<T>(method: string, path: string, json?: unknown): Promise<T> {
+    if (!/^\/(?:trash(?:[/?]|$)|drive(?:[/?]|$)|bot-routing\/drive(?:[/?]|$)|agent-sessions(?:[/?]|$))/.test(path) || path.includes("..") || path.includes("\\"))
+      throw new FilesError("invalid_request", 400, "Unsupported runtime contract path")
+    const reply = await this.send(method, path, { ...(json === undefined ? {} : { json }), noWake: true }, "/api/v1")
+    if (reply.status < 200 || reply.status >= 300) throw errorFrom(reply.status, reply.text())
+    return reply.json<T>()
+  }
+
   // ── routes (SPEC section 2) ──
 
   async roots(): Promise<Root[]> {
@@ -361,8 +373,8 @@ export class Drive {
     return this.rootsCache
   }
 
-  async rootsWithFreshness(): Promise<{ roots: Root[]; freshness?: Freshness }> {
-    const r = await this.json<{ roots: Root[]; freshness?: Freshness }>("GET", "/roots")
+  async rootsWithFreshness(): Promise<{ roots: Root[]; freshness?: Freshness; drive_mounts?: VirtualDriveRoot[] }> {
+    const r = await this.json<{ roots: Root[]; freshness?: Freshness; drive_mounts?: VirtualDriveRoot[] }>("GET", "/roots")
     this.rootsCache = r.roots
     return r
   }

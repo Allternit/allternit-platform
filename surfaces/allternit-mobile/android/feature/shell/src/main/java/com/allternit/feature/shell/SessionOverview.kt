@@ -97,7 +97,7 @@ import com.allternit.core.design.SessionCardModel
 import com.allternit.core.design.SessionCardTone
 import com.allternit.core.design.R as DesignR
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /** List · Grid · Deck (iOS OverviewLayout), kept across launches (`allternit-phone-overview-layout`). */
 internal enum class OverviewLayout(val raw: String, val label: String, val icon: Int) {

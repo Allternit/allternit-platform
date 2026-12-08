@@ -1112,8 +1112,17 @@ async fn list_sessions(
         .get("q")
         .map(|q| q.trim().to_lowercase())
         .filter(|q| !q.is_empty());
+    let trashed = state
+        .db
+        .connect()
+        .map(|c| crate::trash::trashed_ids(&c, &["session", "chat"]))
+        .unwrap_or_default();
     let mut filtered = Vec::new();
     for session in sessions {
+        // Recently deleted (Projects redesign §1) stays out of every list.
+        if trashed.contains(&session.id) {
+            continue;
+        }
         // Incognito chats never appear in history (Phase 6). The backing
         // record is purged on abort; this filter also covers sessions whose
         // client never aborted. TODO: add a TTL sweep that purges ephemeral
@@ -1291,6 +1300,8 @@ async fn create_session(
     headers: HeaderMap,
     Json(body): Json<CreateSessionBody>,
 ) -> impl IntoResponse {
+    let _activity = crate::trash::activity_lease(&state.db).await;
+
     let client = gizzi_client(&headers);
     let mut payload = serde_json::Map::new();
     payload.insert(
@@ -1521,6 +1532,9 @@ async fn get_session(
     headers: HeaderMap,
     Path(session_id): Path<String>,
 ) -> impl IntoResponse {
+    if session_trashed(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "not_found", "message": "Session is in Recently deleted" } }))).into_response();
+    }
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}", urlencoding::encode(&session_id));
     match gizzi_json::<GizziSessionInfo>(&client, reqwest::Method::GET, &path, None).await {
@@ -1630,22 +1644,117 @@ async fn update_session(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct DeleteSessionQuery {
+    /// `chat` or `session` (default): the trash kind Recently deleted shows.
+    kind: Option<String>,
+}
+
+/// `DELETE /agent-sessions/:id` moves the session to Recently deleted
+/// (Projects redesign §1): it disappears from lists and gets, and the engine
+/// record is deleted by the trash purge 30 days later (or on purge now).
+/// Incognito sessions are still deleted for real, right away.
 async fn delete_session(
     State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
+    Query(query): Query<DeleteSessionQuery>,
 ) -> impl IntoResponse {
+    {
+        let conn = match state.db.connect() {
+            Ok(c) => c,
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        };
+        if let Err((status, message)) = crate::project_session_routes::owned_session(&conn, &user.user_id, &session_id) {
+            return (status, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+        }
+        if crate::trash::is_trashed(&conn, &["session", "chat"], &session_id) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "engine", &session_id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}", urlencoding::encode(&session_id));
-    match gizzi_no_content(&client, reqwest::Method::DELETE, &path, None).await {
-        Ok(()) => {
-            let _ = state.db.clear_session_ephemeral(&session_id);
-            // A runtime web app this session was the last user of stops now.
-            crate::runtime_live::release_session(&session_id).await;
-            StatusCode::NO_CONTENT.into_response()
-        }
-        Err(response) => response,
+    if state.db.is_session_ephemeral(&session_id).unwrap_or(false) {
+        return match gizzi_no_content(&client, reqwest::Method::DELETE, &path, None).await {
+            Ok(()) => {
+                let _ = state.db.clear_session_ephemeral(&session_id);
+                crate::runtime_live::release_session(&session_id).await;
+                StatusCode::NO_CONTENT.into_response()
+            }
+            Err(response) => response,
+        };
     }
+    // 404 for a session the engine doesn't have (or already in the trash).
+    let info = match gizzi_json::<GizziSessionInfo>(&client, reqwest::Method::GET, &path, None).await {
+        Ok(info) => info,
+        Err(response) => return response,
+    };
+    let kind = match query.kind.as_deref() {
+        Some("chat") => "chat",
+        None | Some("session") => "session",
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error": {"code": "bad_kind", "message": "Session kind must be chat or session"}}))).into_response(),
+    };
+    let entry = crate::trash::Entry {
+        kind: kind.to_string(),
+        id: session_id.clone(),
+        owner: user.user_id.clone(),
+        name: info.title.clone().unwrap_or_default(),
+        hooks: vec![crate::trash::Hook::GizziSession { session_id: session_id.clone() }],
+        ..Default::default()
+    };
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || {
+        let _quiet = _quiet;
+        let conn = db.connect()?;
+        crate::trash::put(&conn, entry)
+    })
+    .await
+    {
+        Ok(Ok(stamp)) => stamp.into_response(),
+        Ok(Err(e)) => {
+            warn!("trash: recording session delete failed: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": { "code": "internal", "message": "Could not delete" } }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The trash purge's hard delete of an engine session (and what the old
+/// immediate delete did after it).
+pub(crate) async fn purge_engine_session(db: &DbHandle, session_id: &str) -> bool {
+    let client = gizzi_client(&HeaderMap::new());
+    let path = format!("/v1/session/{}", urlencoding::encode(session_id));
+    if let Err(response) = gizzi_no_content(&client, reqwest::Method::DELETE, &path, None).await {
+        if response.status() != StatusCode::NOT_FOUND {
+            warn!(session_id, "trash purge: engine session delete failed");
+            return false;
+        }
+    }
+    let _ = db.clear_session_ephemeral(session_id);
+    let cleaned = (|| -> rusqlite::Result<()> {
+        let c = db.connect()?;
+        let tx = c.unchecked_transaction()?;
+        tx.execute("DELETE FROM session_metadata WHERE session_id = ?1", [session_id])?;
+        tx.execute("DELETE FROM project_session_memberships WHERE session_id = ?1", [session_id])?;
+        tx.commit()
+    })();
+    if let Err(e) = cleaned {
+        warn!(session_id, "trash purge: session metadata cleanup failed: {e}");
+        return false;
+    }
+    // A runtime web app this session was the last user of stops now.
+    crate::runtime_live::release_session(session_id).await;
+    true
+}
+
+/// Sessions in Recently deleted (kinds `session` and `chat`).
+fn session_trashed(db: &DbHandle, session_id: &str) -> bool {
+    db.connect().map(|c| crate::trash::is_trashed(&c, &["session", "chat"], session_id)).unwrap_or(false)
 }
 
 /// `GET /agent-sessions/:id/messages`: every message, oldest first, with the
@@ -1774,6 +1883,9 @@ async fn send_message(
     }
 
     let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+    if let Err(message) = crate::trash::ensure_session_live(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+    }
 
     label_owner_turn(&state.db, user.as_ref().map(|u| u.0.user_id.as_str()), credential.is_some(), &session_id, &body);
 
@@ -2677,6 +2789,9 @@ async fn unrevert_session(
 /// proxying a request.
 async fn compact_session(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(session_id): Path<String>) -> impl IntoResponse {
     let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+    if let Err(message) = crate::trash::ensure_session_live(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+    }
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/summarize", urlencoding::encode(&session_id));
     match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &path, None).await {
@@ -2777,6 +2892,9 @@ async fn handoff_session(
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
     let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+    if let Err(message) = crate::trash::ensure_session_live(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+    }
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/handoff", urlencoding::encode(&session_id));
     let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
@@ -2973,6 +3091,9 @@ async fn resume_background_task(
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
     let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+    if let Err(message) = crate::trash::ensure_session_live(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+    }
     let client = gizzi_client(&headers);
     let path = format!(
         "/v1/session/{}/background-tasks/{}/resume",
@@ -2995,6 +3116,9 @@ async fn resume_session(
     body: Option<Json<serde_json::Value>>,
 ) -> impl IntoResponse {
     let _membership_lease = crate::project_session_routes::turn_lease(&state.db, &session_id).await;
+    if let Err(message) = crate::trash::ensure_session_live(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": message}}))).into_response();
+    }
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}/resume", urlencoding::encode(&session_id));
     let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
@@ -4706,6 +4830,7 @@ async fn bot_turn_with_brain(
     files: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
+    crate::trash::ensure_session_live(db, session_id)?;
     // Terminal-bound workers work in their pane, never on a native brain (or a
     // fallback brain): in their thread the text goes to the pane, elsewhere the
     // turn is refused.
@@ -4899,6 +5024,7 @@ pub(crate) async fn gizzi_handoff(
     baton: Option<serde_json::Value>,
 ) -> Result<(String, serde_json::Value), String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
+    crate::trash::ensure_session_live(db, session_id)?;
     if let Some(target) = crate::placement::session_target(db, session_id) {
         let mut payload = json!({ "reason": reason });
         if !context.trim().is_empty() {
@@ -6127,6 +6253,42 @@ pub(crate) async fn abort_automation_session(db:&DbHandle,session_id:&str)->Resu
     gizzi_no_content(&client,reqwest::Method::POST,&format!("/v1/session/{}/abort",urlencoding::encode(session_id)),Some(json!({}))).await.map_err(|_|"Runtime did not confirm cancellation".into())
 }
 
+/// Trash preflight: cancel the native turn/review loop, prove engine idle,
+/// and refuse outstanding delegated work. Transcript records are untouched.
+/// Child sessions are returned for their own independent idle holds.
+pub(crate) async fn quiesce_for_trash(db: &DbHandle, session: &str) -> Result<(EngineMembershipHold, Vec<String>), String> {
+    if crate::placement::session_target(db, session).is_some() || crate::gateway_runner::is_vendor_session(db, session) {
+        return Err("The owning runtime cannot supply a local stop-and-idle receipt".into());
+    }
+    abort_automation_session(db, session).await?;
+    let hold = membership_idle(db, session).await.map_err(|(_, e)| e.to_string())?;
+    let client = gizzi_client(&session_directory_headers(db, session));
+    let path = format!("/v1/session/{}/tasks", urlencoding::encode(session));
+    let tasks = gizzi_json::<Vec<serde_json::Value>>(&client, reqwest::Method::GET, &path, None).await
+        .map_err(|_| "Delegated task stop state is unavailable; delete was refused".to_string())?;
+    let children = trash_task_children(&tasks)?;
+    Ok((hold, children))
+}
+
+fn trash_task_children(tasks: &[serde_json::Value]) -> Result<Vec<String>, String> {
+    let mut children = Vec::new();
+    for task in tasks {
+        match task["status"].as_str() {
+            Some("completed" | "failed" | "cancelled" | "interrupted") => {},
+            _ => return Err("Delegated work is still queued, running, or unconfirmed. Stop it before deleting.".into()),
+        }
+        match task.get("childSessionID") {
+            Some(serde_json::Value::String(id)) if !id.is_empty() => children.push(id.clone()),
+            Some(serde_json::Value::Null) => {},
+            _ => return Err("Delegated task identity is unavailable; delete was refused".into()),
+        }
+        let nested = task["children"].as_array().ok_or_else(|| "Delegated task tree is unavailable".to_string())?;
+        children.extend(trash_task_children(nested)?);
+    }
+    children.sort(); children.dedup();
+    Ok(children)
+}
+
 /// The `x-gizzi-directory` header for a session that saved its folder.
 fn session_directory_headers(db: &DbHandle, session_id: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -6152,6 +6314,7 @@ pub(crate) async fn send_session_turn(
     model: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
+    crate::trash::ensure_session_live(db, session_id)?;
     if let Some(target) = crate::placement::session_target(db, session_id) {
         let mut body = json!({ "text": text, "metadata": metadata });
         if let Some(model) = model {
@@ -6390,6 +6553,16 @@ mod project_membership_regressions {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, engine).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn trash_refuses_live_or_unconfirmed_background_tasks_and_follows_finished_children() {
+        let task = |status: &str| json!({"status": status, "childSessionID": "child", "children": []});
+        assert!(trash_task_children(&[task("running")]).is_err());
+        assert!(trash_task_children(&[task("queued")]).is_err());
+        assert!(trash_task_children(&[task("unknown")]).is_err());
+        assert_eq!(trash_task_children(&[task("completed")]).unwrap(), vec!["child".to_string()]);
+        assert!(trash_task_children(&[json!({"status": "completed", "childSessionID": null, "children": [task("running")]})]).is_err());
     }
 
     /// Turns started in the Gizzi engine never pass through allternit-api's

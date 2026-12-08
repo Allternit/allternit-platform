@@ -25,7 +25,7 @@ import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /* Device pages: Device Access (DeviceAccessSettingsView) and Devices (DevicePairingView). */
 
@@ -156,7 +156,7 @@ internal fun DevicePairingPage(host: SettingsHost, back: () -> Unit) {
                         SRow(name, "device_$key", detail = detail, chevron = false, onClick = { removeId = if (removeId == key) null else key },
                             trailing = { androidx.compose.material3.Text(if (removeId == key) "Close" else "Remove", color = Danger, fontSize = 14.sp) })
                         if (removeId == key) {
-                            com.allternit.core.design.HoldButton("Hold to remove", "deviceHold_$key", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), danger = true) {
+                            com.allternit.core.design.HoldButton("Hold to remove · can't undo", "deviceHold_$key", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), danger = true) {
                                 removeId = null
                                 scope.launch {
                                     var failed: String? = null

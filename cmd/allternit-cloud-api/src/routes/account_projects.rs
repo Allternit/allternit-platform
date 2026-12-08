@@ -487,16 +487,16 @@ const MAX_COVER_CHARS: usize = 2_048;
 const COPY_SUFFIX: &str = " (copy)";
 
 /// The caller with their signed org claim and display name.
-struct Member {
-    user: String,
-    org: Option<String>,
-    name: Option<String>,
+pub(crate) struct Member {
+    pub(crate) user: String,
+    pub(crate) org: Option<String>,
+    pub(crate) name: Option<String>,
 }
 
 /// Like [`caller`], plus the org. A Clerk session gives its signed `o.id`
 /// claim; a paired runtime gives the org stored on its `runtime_devices` row,
 /// copied from the approving Clerk session's claim at pairing.
-async fn member(
+pub(crate) async fn member(
     state: &ApiState,
     headers: &HeaderMap,
     method: &Method,

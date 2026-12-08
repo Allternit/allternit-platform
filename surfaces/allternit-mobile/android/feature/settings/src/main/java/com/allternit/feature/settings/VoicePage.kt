@@ -59,7 +59,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -347,7 +347,7 @@ internal fun VoicePage(back: () -> Unit) {
                     detail = if (s != null) "● Connected · ${s.label}" else "Not connected",
                     chevron = false,
                     trailing = ({
-                        if (s != null) TextButton(onClick = { VoiceKeys.remove(context, v); revision++ }) { Text("Disconnect", color = Danger) }
+                        if (s != null) com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { VoiceKeys.remove(context, v); revision++ }) { Text("Disconnect", color = Danger) }
                         else TextButton(onClick = { openLink(v.keyPage); draft = ""; error = null; pasting = v }) { Text("Connect") }
                     }),
                 )

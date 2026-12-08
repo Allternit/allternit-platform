@@ -24,6 +24,8 @@ android {
 }
 
 dependencies {
+    // Owner/runtime binding for shared pre-commit deletion and its asynchronous callbacks.
+    implementation(project(":core:api"))
     // api, so a consumer of the versionless Compose artifacts below gets the BOM too.
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)

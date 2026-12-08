@@ -65,7 +65,7 @@ import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -392,7 +392,7 @@ fun V2ArtifactScreen(
             title = { Text("Delete this artifact for everyone?") },
             text = { Text("People it's shared with lose access too. This can't be undone.") },
             confirmButton = {
-                TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(onClick = {
                     confirmDelete = false
                     scope.launch {
                         val r = ArtifactsV2Client.delete(ready.id)

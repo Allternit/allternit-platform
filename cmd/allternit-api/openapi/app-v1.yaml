@@ -16,7 +16,8 @@ info:
       direct gizzi-code); paths are absolute on that origin.
 
     Every route takes `Authorization: Bearer <Clerk session JWT or API token>`.
-    Errors are `{ "error": "<code>", "message"?: "<text>" }`.
+    Most historical errors are `{ "error": "<code>", "message"?: "<text>" }`.
+    Trash dispatch errors use `{ "error": { "code": "<code>", "message": "<text>" } }`.
 
     Source of truth for shapes is the Rust handler named in each operation's
     `x-handler`. Kotlin is generated from this file by
@@ -27,6 +28,84 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /trash:
+    get:
+      operationId: listTrash
+      summary: Recently deleted local items and cloud spaces
+      description: |
+        Fifty items per page, sorted by deleted_at descending then kind/id.
+        Opaque cursors are tied to the kind filter; repeat the same filter.
+        An unfiltered request or kind=space attempts the paired owner's cloud
+        spaces reader. Missing pairing, foreign owner, cloud failure, or a
+        full 200-item upstream space list returns a partial HTTP 200 response:
+        available local items remain visible, cloud_spaces is false, and
+        warnings explains the missing source. No partial response claims full
+        coverage. Explicit local kind filters work independently. Lists are
+        refreshed per request, not snapshot-isolated across pages. Empty
+        continues refusing incomplete cloud coverage.
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs list
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: query, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Available items, next_cursor, truthful coverage flags and warnings (empty when complete).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrashPage" }
+        "500": { description: Local trash could not be read. }
+    delete:
+      operationId: emptyTrash
+      summary: Permanently delete the caller's local trash and cloud spaces
+      description: |
+        Checks the paired owner and reads the full cloud spaces snapshot first.
+        Purges cloud spaces individually, then local items. Cross-store empty
+        is not atomic. A partial failure reports space_purged and preserves
+        local trash when a cloud purge fails; retry to finish. Local cleanup
+        failures remain durably queued for the hourly retry.
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs empty
+      tags: [Trash]
+      responses:
+        "200": { description: Counts purged, local_purged and space_purged, plus coverage. }
+        "403": { description: Caller differs from paired owner. }
+        "409": { description: Computer is not paired. }
+        "502": { description: Cloud preflight or partial cloud purge failure. }
+        "500": { description: Cloud purge completed but local purge or cleanup failed. }
+  /trash/{kind}/{id}/restore:
+    post:
+      operationId: restoreTrashItem
+      summary: Restore a deleted item within its 30-day retention period
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs restore_route
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Restored id and kind. }
+        "404": { description: No deleted item owned by the caller. }
+        "409": { description: Expired, parent still deleted, restore conflict, or unpaired computer for space. }
+        "403": { description: Space caller differs from paired owner. }
+        "502": { description: Cloud space restore failed. }
+  /trash/{kind}/{id}:
+    delete:
+      operationId: purgeTrashItem
+      summary: Permanently delete an item and its deleted descendants
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs purge_one
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Purged id, kind and purged=true. }
+        "404": { description: No deleted item owned by the caller. }
+        "409": { description: Local rows purged but cleanup queued, or unpaired space request. }
+        "403": { description: Space caller differs from paired owner. }
+        "502": { description: Cloud space purge failed. }
   /me:
     get:
       operationId: getMe
@@ -2499,6 +2578,54 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
   schemas:
+    TrashKind:
+      type: string
+      description: |
+        Recognized dispatcher kinds. Recognition alone does not mean a local
+        DELETE producer exists; see PROJECTS_TAKEOVER_NOTES.md route inventory.
+        skill and webhook are not supported and return bad_kind.
+      enum: [project, thread, session, chat, bot, file, artifact, routine, template, pad_tile_template, space]
+    TrashStamp:
+      type: object
+      required: [id, kind, name, deleted_at, undo_until, purge_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/TrashKind" }
+        name: { type: string }
+        deleted_at: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time, description: deleted_at plus 10 seconds. }
+        purge_at: { type: string, format: date-time, description: deleted_at plus 30 days. }
+    TrashItem:
+      type: object
+      required: [id, kind, name, parent, deleted_at, purge_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/TrashKind" }
+        name: { type: string }
+        parent:
+          oneOf:
+            - { type: "null" }
+            - type: object
+              required: [id, kind, name]
+              properties:
+                id: { type: string }
+                kind: { type: string }
+                name: { type: string }
+        deleted_at: { type: string, format: date-time }
+        purge_at: { type: string, format: date-time }
+    TrashPage:
+      type: object
+      required: [items, next_cursor, coverage, warnings]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/TrashItem" } }
+        next_cursor: { type: [string, "null"] }
+        warnings: { type: array, items: { type: string }, description: Missing-source warnings; an empty items array with warnings is not a complete empty trash. }
+        coverage:
+          type: object
+          required: [local, cloud_spaces]
+          properties:
+            local: { type: boolean }
+            cloud_spaces: { type: boolean }
     ErrorBody:
       type: object
       required: [error]

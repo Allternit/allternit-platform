@@ -854,7 +854,7 @@ struct DirectoryDetailSheet: View {
     private var primaryAction: some View {
         if entry.connected {
             if entry.shelf == .connector {
-                Button("Disconnect", action: onDisconnect).buttonStyle(DirectoryQuietButton())
+                Button(holdTitle: "Disconnect", irreversible: true, action: onDisconnect).buttonStyle(DirectoryQuietButton())
             }
         } else if entry.connectable {
             Button(action: onConnect) {

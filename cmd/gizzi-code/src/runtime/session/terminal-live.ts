@@ -1,3 +1,5 @@
+import { createOwnedCliSession } from "./owned-creation"
+import { platformSignedIn } from "@/runtime/bots/platform-api"
 import { createHash } from "node:crypto"
 import z from "zod/v4"
 import { Bus } from "@/shared/bus"
@@ -216,6 +218,8 @@ export namespace TerminalLive {
     return info
   }
 
+  const createdOwnedSessions = new Map<string, string>()
+
   async function adoptRow(input: Parameters<typeof adopt>[0]): Promise<Session.Info> {
     const row = Database.use((db) =>
       db
@@ -228,6 +232,28 @@ export namespace TerminalLive {
       const info = await Session.get(row.id)
       if (input.title && info.title !== input.title) return Session.setTitle({ sessionID: info.id, title: input.title })
       return info
+    }
+    // New signed-in CLI chats use the existing API creation path, which records
+    // canonical owner membership. Never register/claim a caller-supplied old ID.
+    if (await platformSignedIn()) {
+      let id = createdOwnedSessions.get(input.terminalID)
+      if (!id) {
+        id = await createOwnedCliSession(input.title, input.model)
+        // If the API points at a different engine, a bridge retry must not
+        // create a fresh orphan session every fifteen seconds.
+        createdOwnedSessions.set(input.terminalID, id)
+      }
+      // An API connected to another engine must not redirect this terminal's
+      // transcript. Require the real row in this engine before binding it.
+      await Session.get(id)
+      Database.use(db => db.update(SessionTable).set({
+        directory: input.cwd,
+        source_harness: HARNESS, source_session_id: input.terminalID,
+        source_path: input.transcriptPath || input.terminalID,
+        source_snapshot_hash: "live", source_snapshot_at: Date.now(),
+      }).where(eq(SessionTable.id, id)).run())
+      createdOwnedSessions.delete(input.terminalID)
+      return Session.get(id)
     }
     return Session.createNext({
       directory: input.cwd,

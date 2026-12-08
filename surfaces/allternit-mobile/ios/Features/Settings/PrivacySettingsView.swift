@@ -110,6 +110,11 @@ struct PrivacySettingsView: View {
                 Text("Outside apps you approved to use your Allternit credits.")
             }
 
+            Section("Data") {
+                NavigationLink("Recently deleted") { NativeRecentlyDeletedView() }
+                NavigationLink("Labs") { NativeProjectsLabsView() }
+            }
+
             Section {
                 Button(action: { isArchiveConfirmPresented = true }) {
                     SettingsRowLabel(title: "Archive all chats", systemImage: "archivebox")
@@ -153,10 +158,10 @@ struct PrivacySettingsView: View {
             Text("Archived chats are hidden from your history but kept on the server.")
         }
         .confirmationDialog("Delete all chats?", isPresented: $isDeleteConfirmPresented, titleVisibility: .visible) {
-            Button("Delete All Chats", role: .destructive) { Task { await deleteAllChats() } }
+            Button(holdTitle: "Delete All Chats", role: .destructive) { Task { await deleteAllChats() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently deletes every conversation. This can't be undone.")
+            Text("Supported conversations move to Recently deleted. Unsupported deletes cannot be undone.")
         }
         .alert(item: $bulkAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))

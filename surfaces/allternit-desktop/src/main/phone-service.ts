@@ -1052,8 +1052,11 @@ class PhoneService {
   }
 
   /** phone:maps-*: app maps and Explore in the local allternit-api (phone-runs.ts phoneMapsCall). */
-  mapsCall(op: PhoneMapsOp, args: unknown): Promise<Record<string, unknown>> {
-    const api = httpPhoneApi(() => URLS.API, () => backendManager.getLocalAuthHeaders());
+  mapsCall(op: PhoneMapsOp, args: unknown, check: () => void = () => {}): Promise<Record<string, unknown>> {
+    check();
+    const base = URLS.API;
+    const headers = backendManager.getLocalAuthHeaders();
+    const api = httpPhoneApi(() => base, () => headers, (input, init) => { check(); return fetch(input, init); });
     return phoneMapsCall(api, op, args && typeof args === 'object' ? (args as Record<string, unknown>) : {});
   }
 

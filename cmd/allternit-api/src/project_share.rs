@@ -302,6 +302,7 @@ mod tests {
 /// shared with the org and lives on this computer, refresh its listing.
 /// Fire and forget; the edit never fails because the cloud is down.
 pub fn follow_edit(db: DbHandle, user_id: String, project_id: String) {
+    crate::project_space::follow_edit(db.clone(), user_id.clone(), project_id.clone());
     tokio::spawn(async move {
         let Ok(Ok(Some(p))) = tokio::task::spawn_blocking({
             let (db, user_id, project_id) = (db.clone(), user_id.clone(), project_id.clone());

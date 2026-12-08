@@ -6,6 +6,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -59,6 +61,13 @@ object ApiCall {
         Request.Builder()
             .url(url)
             .header("Accept", accept)
+            .apply {
+                val deleting = method == "DELETE" || (method == "POST" && url.encodedPath.endsWith("/proxy") && jsonBody != null && runCatching {
+                    ((ApiJson.default.parseToJsonElement(jsonBody) as? JsonObject)?.get("method") as? JsonPrimitive)?.content == "DELETE"
+                }.getOrDefault(false))
+                if (deleting) tag(NativeDeleteRequest::class.java, NativeDeleteRequest())
+                DeferredDeleteContext.owner.get()?.let { tag(DeferredDeleteConfirmed::class.java, DeferredDeleteConfirmed(it)) }
+            }
             .method(method, jsonBody?.toRequestBody(JSON))
             .build()
 
@@ -75,6 +84,14 @@ object ApiCall {
         } catch (e: IllegalArgumentException) {
             ApiResult.Decode(status, SerializationException(e.message, e))
         }
+    }
+
+    /** Empty success is distinct from malformed success. Only genuinely empty bodies become JsonNull. */
+    suspend fun executeJson(client: OkHttpClient, request: Request): ApiResult<JsonElement> = run(client, request) { status, body ->
+        if (body.isBlank()) ApiResult.Ok(JsonNull)
+        else try { ApiResult.Ok(ApiJson.default.parseToJsonElement(body)) }
+        catch (e: SerializationException) { ApiResult.Decode(status, e) }
+        catch (e: IllegalArgumentException) { ApiResult.Decode(status, SerializationException(e.message, e)) }
     }
 
     suspend fun executeUnit(client: OkHttpClient, json: Json, request: Request): ApiResult<Unit> =
@@ -103,10 +120,18 @@ object ApiCall {
         request: Request,
         onSuccess: (status: Int, body: String) -> ApiResult<T>,
     ): ApiResult<T> = suspendCancellableCoroutine { cont ->
+        val binding = request.tag(DeferredDeleteConfirmed::class.java)?.owner ?: DeferredDeleteContext.owner.get()
+        if (binding != null && !DeferredDeleteContext.isCurrent(binding)) {
+            cont.resume(ApiResult.HttpError(409, "delete_context_changed", "Deletion cancelled because the account or computer changed."))
+            return@suspendCancellableCoroutine
+        }
+        val accountEpoch = DeletionReceipts.epoch()
+        val deleting = DeletionReceipts.begin(request)
         val call = client.newCall(request)
-        cont.invokeOnCancellation { call.cancel() }
+        cont.invokeOnCancellation { call.cancel(); DeletionReceipts.finish(deleting) }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                DeletionReceipts.finish(deleting)
                 // N9: a cancelled call ("Canceled") is not a failure to show: end the caller quietly.
                 // Every other IOException (offline, DNS, TLS, timeout) is still a Network result.
                 if (call.isCanceled()) cont.cancel(kotlinx.coroutines.CancellationException("Canceled"))
@@ -117,13 +142,20 @@ object ApiCall {
                 val result = try {
                     response.use {
                         val body = it.body?.string().orEmpty()
-                        if (it.isSuccessful) onSuccess(it.code, body) else httpError(it.code, body)
+                        if (it.isSuccessful) {
+                            DeletionReceipts.observe(client, it.request, body, accountEpoch)
+                            onSuccess(it.code, body)
+                        } else httpError(it.code, body)
                     }
                 } catch (e: IOException) {
                     ApiResult.Network(e)
                 }
+                DeletionReceipts.finish(deleting)
                 if (cont.isActive) cont.resume(result)
             }
         })
     }
 }
+
+/** A local tag for receipt/deleting state; never sent over HTTP. */
+internal class NativeDeleteRequest

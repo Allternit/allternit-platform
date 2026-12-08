@@ -359,6 +359,8 @@ async fn create_session(
     Extension(user): Extension<AuthUser>,
     Json(body): Json<CreateSessionBody>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
+    let _activity = crate::trash::activity_lease(&state.db).await;
+
     if !body.metadata.is_object() {
         return Err(ApiError::BadRequest("metadata must be an object".into()));
     }
@@ -544,32 +546,21 @@ async fn archive_session(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> axum::response::Response {
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "beta_sessions", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+    let result: Result<Json<Value>, ApiError> = async {
     let db = state.db.clone();
-    tokio::task::spawn_blocking(move || {
-        let mut conn = db.connect()?;
-        let tx = conn.transaction()?;
-        let affected = tx.execute(
-            "UPDATE beta_sessions SET status = 'archived', archived_at = CURRENT_TIMESTAMP,
-             updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND user_id = ?2",
-            params![id, user.user_id],
-        )?;
-        if affected == 0 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
-        insert_event(&tx, &id, "session_archived", &json!({}))?;
-        tx.commit()
-    })
-    .await
-    .map_err(|e| ApiError::Internal(e.to_string()))?
-    .map_err(|e| {
-        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
-            ApiError::NotFound("session not found".into())
-        } else {
-            ApiError::DbError(e.to_string())
-        }
-    })?;
-    Ok(Json(json!({"archived": true})))
+    let stamp = tokio::task::spawn_blocking(move || {
+        let _quiet = _quiet;
+        crate::trash::move_owned(&db.connect()?, &user.user_id, "session", &id, "beta_sessions", "user_id", "name")
+    }).await.map_err(|e| ApiError::Internal(e.to_string()))??
+        .ok_or_else(|| ApiError::NotFound("session not found".into()))?;
+    Ok(Json(serde_json::to_value(stamp).map_err(|e| ApiError::Internal(e.to_string()))?))
+    }.await;
+    result.into_response()
 }
 
 /// Append one run event (`APPENDABLE_RUN_EVENT_TYPES`) to an active
@@ -1358,36 +1349,25 @@ async fn delete_file(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     Path((id, file_id)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    load_session(state.clone(), user.user_id.clone(), id.clone()).await?;
+) -> Result<Json<Value>, ApiError> {
+    let session = load_session(state.clone(), user.user_id.clone(), id.clone()).await?;
     let db = state.db.clone();
-    let deleted = tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        let storage_path: Option<String> = conn
-            .query_row(
-                "SELECT storage_path FROM session_files WHERE id = ?1 AND session_id = ?2",
-                params![file_id, id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if storage_path.is_none() {
-            return Ok::<usize, rusqlite::Error>(0);
-        }
-        let deleted = conn.execute(
-            "DELETE FROM session_files WHERE id = ?1 AND session_id = ?2",
-            params![file_id, id],
-        )?;
-        if let Some(path) = storage_path {
-            let _ = std::fs::remove_file(path);
-        }
-        Ok(deleted)
-    })
-    .await
-    .map_err(|e| ApiError::Internal(e.to_string()))??;
-    if deleted == 0 {
-        return Err(ApiError::NotFound("file not found".into()));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let stamp = tokio::task::spawn_blocking(move || {
+        let c = db.connect()?;
+        let tx = c.unchecked_transaction()?;
+        let undo = crate::trash::take_rows(&tx, "session_files", "id = ?1 AND session_id = ?2", params![file_id, id])?;
+        let Some(crate::trash::Undo::Row { row, .. }) = undo.first() else { return Ok(None) };
+        let name = row.get("filename").and_then(Value::as_str).unwrap_or_default().to_string();
+        let stamp = crate::trash::put(&tx, crate::trash::Entry {
+            kind: "file".into(), id: file_id, owner: user.user_id, name,
+            parent: Some(crate::trash::Parent { kind: "session".into(), id, name: session.name.unwrap_or_default() }),
+            undo, ..Default::default()
+        })?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(Some(stamp))
+    }).await.map_err(|e| ApiError::Internal(e.to_string()))??
+        .ok_or_else(|| ApiError::NotFound("file not found".into()))?;
+    Ok(Json(serde_json::to_value(stamp).map_err(|e| ApiError::Internal(e.to_string()))?))
 }
 
 pub(crate) fn read_session_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionFileRow> {

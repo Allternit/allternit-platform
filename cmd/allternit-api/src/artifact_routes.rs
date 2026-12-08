@@ -771,21 +771,27 @@ async fn delete_artifact(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let rows = conn.execute(
-            "DELETE FROM artifacts WHERE id = ?1 AND user_id = ?2",
-            params![&id, &user_id],
-        )?;
-        Ok::<_, rusqlite::Error>(rows)
+        let tx = conn.unchecked_transaction()?;
+        let mut undo = crate::trash::take_rows(&tx, "artifacts", "id = ?1 AND user_id = ?2", params![id, user_id])?;
+        let Some(crate::trash::Undo::Row { row, .. }) = undo.first() else { return Ok(None) };
+        let name = row.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        undo.extend(crate::trash::take_rows(&tx, "artifact_sections", "artifact_id = ?1", params![id])?);
+        undo.extend(crate::trash::take_rows(&tx, "artifact_revisions", "artifact_id = ?1", params![id])?);
+        let stamp = crate::trash::put(&tx, crate::trash::Entry {
+            kind: "artifact".into(), id, owner: user_id, name, undo, ..Default::default()
+        })?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(Some(stamp))
     })
     .await;
 
     match result {
-        Ok(Ok(0)) => (
+        Ok(Ok(None)) => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "Artifact not found"})),
         )
             .into_response(),
-        Ok(Ok(_)) => Json(json!({"ok": true})).into_response(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting artifact: {}", e);
             (

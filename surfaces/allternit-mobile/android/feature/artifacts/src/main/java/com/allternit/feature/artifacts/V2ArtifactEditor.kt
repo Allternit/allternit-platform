@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitTheme
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -482,7 +482,7 @@ fun V2ArtifactEditorScreen(a: ArtifactV2, onDone: (saved: ArtifactV2?) -> Unit) 
     if (confirmDiscard) AlertDialog(
         onDismissRequest = { confirmDiscard = false },
         title = { Text("Discard your changes?") },
-        confirmButton = { TextButton(onClick = { confirmDiscard = false; onDone(null) }) { Text("Discard changes") } },
+        confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { confirmDiscard = false; onDone(null) }) { Text("Discard changes") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
     )
     if (conflict) AlertDialog(

@@ -62,6 +62,8 @@ struct BotPageView: View {
     private var pageColumn: some View {
         ScrollViewReader { proxy in
         VStack(spacing: 16) {
+            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "bot", targetId: bot.id) }
+                .font(.footnote).frame(minHeight: 44)
             banner
             BotSummaryTiles(bot: bot, model: summary)
             rows

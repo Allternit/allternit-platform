@@ -54,7 +54,7 @@ import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -273,7 +273,7 @@ internal fun AciAppsShelf() {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Stop this link?", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text("Anyone with the link loses access. You can make a new one later.", color = c.textSecondary, fontSize = 14.sp)
-                com.allternit.core.design.HoldButton("Hold to stop link", "aciAppsStopLink", danger = true) { stopping = null; scope.launch { model.revoke(link) } }
+                com.allternit.core.design.HoldButton("Hold to stop link · can't undo", "aciAppsStopLink", danger = true) { stopping = null; scope.launch { model.revoke(link) } }
             }
         }
     }

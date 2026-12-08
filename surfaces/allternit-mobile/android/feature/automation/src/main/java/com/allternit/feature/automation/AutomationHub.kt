@@ -21,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,7 +86,7 @@ import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.bots.RoutineRule
 import com.allternit.feature.bots.RoutineScheduleEditor
 import com.allternit.feature.chat.ChatBackend
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
@@ -171,7 +172,8 @@ fun AutomationRoot(host: AutomationHost) {
     var showIntro by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(store, host.signedIn) { if (host.signedIn) { store.load(); eventsOverview = loadEventsOverview() } }
+    val deleteRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
+    LaunchedEffect(store, host.signedIn, deleteRevision) { if (host.signedIn) { store.load(); eventsOverview = loadEventsOverview() } }
     LaunchedEffect(host.introStore, host.signedIn) {
         val intro = host.introStore ?: return@LaunchedEffect
         if (!host.signedIn) return@LaunchedEffect
@@ -506,7 +508,7 @@ internal fun AutomationTaskDetailSheet(store: AutomationStore, t: AutoTask, onCl
                 if (t.canRun && t.isCron) ActionPill("Change time", "automationDetailTime") { editTime = true }
                 if (t.type == TaskType.Goal) ActionPill(if (t.status == "completed") "Reopen" else "Mark done", "automationDetailGoalDone") { scope.launch { store.setGoal(t, if (t.status == "completed") "active" else "completed", if (t.status == "completed") null else 100.0) } }
             }
-            Row(Modifier.padding(horizontal = 20.dp)) { ActionPill("Delete", "automationDetailDelete", destructive = true) { confirmDelete = true } }
+            Row(Modifier.padding(horizontal = 20.dp)) { ActionPill("Delete", "automationDetailDelete", destructive = true, deferDelete = false) { confirmDelete = true } }
         }
     }
     if (editTime) {
@@ -518,7 +520,7 @@ internal fun AutomationTaskDetailSheet(store: AutomationStore, t: AutoTask, onCl
     }
     if (confirmDelete) {
         LibrarySheet(title = "Delete this ${t.type.label.lowercase()}?", testTag = "automationDeleteConfirm", onDismiss = { confirmDelete = false }, leading = LibrarySheetAction("Cancel", testTag = "automationDeleteCancel") { confirmDelete = false }) {
-            Text("This can't be undone.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Text("Undo appears only when the runtime supports it. Older runtimes may delete permanently.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Row(Modifier.padding(20.dp)) { ActionPill("Delete", "automationDeleteYes", filled = true, destructive = true) { scope.launch { if (store.delete(t)) { confirmDelete = false; onClose() } else confirmDelete = false } } }
         }
     }

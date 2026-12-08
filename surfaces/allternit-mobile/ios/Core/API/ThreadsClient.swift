@@ -131,6 +131,7 @@ struct BotThread: Decodable, Identifiable, Hashable {
     var branch: String? = nil
     var prs: [ThreadPrRef]? = nil
     var artifactCount: Int? = nil
+    var createdAt: String? = nil
 
     /// Waiting on the owner's approval of this thread's current result.
     var awaitsApproval: Bool { needsApproval == true }

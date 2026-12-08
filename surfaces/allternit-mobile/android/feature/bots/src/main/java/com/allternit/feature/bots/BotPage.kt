@@ -52,7 +52,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ArtifactRecord
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 
 /** iOS BotHomeTab (bot-home-tabs.ts). */
@@ -90,6 +90,7 @@ internal fun BotPageView(bot: BotRecord, store: BotModeStore, nav: BotNavigator,
     val nowTask = myThreads.firstOrNull { it.group == "working" || it.group == "waiting" }?.let { it.statusLine?.takeIf { l -> l.isNotEmpty() } ?: it.displayTitle.takeIf { t -> t.isNotEmpty() } }
     val lastActive = botTimeRelative(myThreads.firstOrNull()?.lastActivityAt ?: bot.lastRunAt)
     Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(bottom = 28.dp).testTag("botPage"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        com.allternit.feature.artifacts.DriveMountEntry("bot", bot.id)
         Column(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
                 .background(Brush.verticalGradient(if (accent != null) listOf(accent.copy(alpha = 0.32f), accent.copy(alpha = 0.06f)) else listOf(c.textPrimary.copy(alpha = 0.18f), c.textPrimary.copy(alpha = 0.03f))))

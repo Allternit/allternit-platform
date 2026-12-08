@@ -230,7 +230,8 @@ class ChatBackend(
      */
     suspend fun runtimeJson(method: String, path: String, jsonBody: String? = null, targetRuntimeId: String? = null, headers: Map<String, String> = emptyMap()): RuntimeCall {
         // A notification action acts on the computer the push names (iOS NotificationActions runtimeId), not the picked one.
-        val runtimeId = if (!targetRuntimeId.isNullOrBlank()) targetRuntimeId else when (val pick = relay.resolve()) {
+        val boundRuntime = com.allternit.core.api.DeferredDeleteContext.owner.get()?.runtime
+        val runtimeId = if (!targetRuntimeId.isNullOrBlank()) targetRuntimeId else if (boundRuntime != null) boundRuntime else when (val pick = relay.resolve()) {
             is RelayPick.Computer -> pick.runtimeId
             RelayPick.NoComputer -> return RuntimeCall.NoComputer
             RelayPick.Unreachable -> return RuntimeCall.Failed(ChatErrors.UNREACHABLE)
@@ -250,15 +251,13 @@ class ChatBackend(
         }.toString()
         repeat(WARM_TRIES) { attempt ->
             val request = ApiCall.request("POST", com.allternit.core.api.RuntimeProxy.url(config, runtimeId), envelope)
-            when (val r = ApiCall.execute(okHttp, json, request, kotlinx.serialization.json.JsonElement.serializer())) {
+            when (val r = ApiCall.executeJson(okHttp, request)) {
                 is ApiResult.Ok -> {
                     relay.markReachable(runtimeId)
                     return RuntimeCall.Ok(r.value)
                 }
                 is ApiResult.Decode -> {
-                    // An empty 2xx body (a bare 204-style answer) is still a success.
-                    relay.markReachable(runtimeId)
-                    return RuntimeCall.Ok(kotlinx.serialization.json.JsonNull)
+                    return RuntimeCall.Failed("The computer returned an unreadable response. Update it and retry.")
                 }
                 is ApiResult.HttpError -> when {
                     r.status == 503 && r.code == "runtime_warming" && attempt < WARM_TRIES - 1 ->

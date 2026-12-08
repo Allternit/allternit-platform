@@ -68,7 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.api.gen.AgentSession
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.auth.Account
 import com.allternit.core.design.AllternitRadii
 import com.allternit.core.design.GlassCircleButton
@@ -963,7 +963,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
         title = { Text(if (session.isTerminal) "End and delete?" else "Delete this chat?") },
         text = { Text("“${session.title}” will be deleted for good.") },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
+            com.allternit.core.design.HoldDeleteButton(onClick = {
                 confirmDelete = false
                 scope.launch { store.delete(session.id)?.let { failure = it } }
             }) { Text("Delete", color = AllternitStatic.StatusError) }

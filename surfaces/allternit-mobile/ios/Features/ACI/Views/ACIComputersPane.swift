@@ -1901,7 +1901,7 @@ private struct ACIConsoleAccessTab: View {
         }
         .confirmationDialog("Remove this key?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { key in
-            Button("Remove \(key.label)", role: .destructive) { Task { await remove(key) } }
+            Button(holdTitle: "Remove \(key.label)", role: .destructive, irreversible: true) { Task { await remove(key) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("It can no longer sign in to this computer.") }
     }

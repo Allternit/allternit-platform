@@ -47,7 +47,7 @@ import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive

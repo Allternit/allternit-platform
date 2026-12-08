@@ -220,10 +220,10 @@ struct SessionOverviewView: View {
             isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; deleteHold(s) } }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deleteTarget] in if let s = pendingTarget { deleteTarget = nil; deleteHold(s) } }
             Button("Cancel", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("This can't be undone.")
+            Text("You have 10 seconds to Undo before deletion starts.")
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -482,23 +482,13 @@ struct SessionOverviewView: View {
 
     /// Delete is press and hold, never a tap or a dialog (Allternit rule).
     private func holdDeleteButton(count: Int, disabled: Bool) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: "trash").font(.system(size: 18))
-            Text("Hold to delete").font(.system(size: 11, weight: .medium))
+        ACIHoldButton(title: "Hold to delete \(count) items", danger: true, disabled: disabled) {
+            let selected = select.selected
+            NativeDeleteCenter.shared.deferAction(label: AnyView(Text("Delete \(count) items"))) {
+                guard select.selected == selected else { return }
+                bulkDelete()
+            }
         }
-        .foregroundColor(Theme.statusError)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 1.0) {
-            guard !disabled else { return }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            bulkDelete()
-        }
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-        .accessibilityLabel("Hold to delete \(count) \(count == 1 ? "item" : "items")")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { bulkDelete() }
     }
 
     private func barButton(_ text: String, icon: String, disabled: Bool, destructive: Bool = false, action: @escaping () -> Void) -> some View {

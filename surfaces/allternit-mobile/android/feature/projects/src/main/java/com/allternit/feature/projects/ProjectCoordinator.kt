@@ -88,7 +88,7 @@ import com.allternit.feature.artifacts.str
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonElement
@@ -117,6 +117,7 @@ data class ProjectThread(val id: String, val title: String, val group: String, v
     val resultRevision: Int = 0, val approvedRevision: Int? = null, val needsApproval: Boolean = false,
     val dependsOn: List<String> = emptyList(), val dependencyConditions: Map<String, String> = emptyMap(),
     val workerKind: String? = null, val resultKind: String? = null,
+    val createdAt: Long = 0, val question: String? = null,
 ) {
     /** Waiting on you: the thread asks, or its result needs approval. */
     val waitingOnYou get() = group == "waiting" || needsApproval
@@ -132,14 +133,14 @@ object CoordinatorClient {
 
     /** The coordinator's id if it is registered already (no write). */
     suspend fun existing(p: LibraryProject): String? =
-        if (p.workspaceRowId != null || p.mode == ProjectMode.Bot) p.canonicalProjectId else (LibraryNet.get("project-workspaces/${esc("chat-${p.nativeId}")}") as? ApiResult.Ok)?.value.obj.str("projectId")
+        if (p.workspaceRowId != null || p.mode == ProjectMode.Bot) p.canonicalProjectId else (ProjectRuntime.get("project-workspaces/${esc("chat-${p.nativeId}")}") as? ApiResult.Ok)?.value.obj.str("projectId")
 
     /** iOS ensureCoordinator: the coordinator's id (`projectId` of the chat workspace), registering it on first use. */
     suspend fun ensure(p: LibraryProject, directory: String?): String? {
         if (p.workspaceRowId != null || p.mode == ProjectMode.Bot) return p.canonicalProjectId
         val key = "project-workspaces/${esc("chat-${p.nativeId}")}"
-        (LibraryNet.get(key) as? ApiResult.Ok)?.value.obj.str("projectId")?.let { return it }
-        val r = LibraryNet.send("PUT", key, buildJsonObject {
+        (ProjectRuntime.get(key) as? ApiResult.Ok)?.value.obj.str("projectId")?.let { return it }
+        val r = ProjectRuntime.send("PUT", key, buildJsonObject {
             put("nativeId", p.nativeId); put("mode", "chat"); put("title", p.title)
             if (p.description == null) put("description", JsonNull) else put("description", p.description)
             putJsonObject("settings") { put("context", p.description ?: ""); if (directory == null) put("directory", JsonNull) else put("directory", directory) }
@@ -150,10 +151,10 @@ object CoordinatorClient {
     /** iOS setWorkspaceDirectory: merge `settings.directory` into the stored workspace and PUT it back. */
     suspend fun setDirectory(p: LibraryProject, directory: String?): Boolean {
         val key = "project-workspaces/${esc("chat-${p.nativeId}")}"
-        val current = (LibraryNet.get(key) as? ApiResult.Ok)?.value.obj ?: return false
+        val current = (ProjectRuntime.get(key) as? ApiResult.Ok)?.value.obj ?: return false
         val settings = current.child("settings") ?: JsonObject(emptyMap())
         val next = if (directory == null) JsonObject(settings - "directory") else JsonObject(settings + ("directory" to JsonPrimitive(directory)))
-        return LibraryNet.send("PUT", key, buildJsonObject {
+        return ProjectRuntime.send("PUT", key, buildJsonObject {
             put("nativeId", p.nativeId); put("mode", "chat"); put("title", p.title)
             if (p.description == null) put("description", JsonNull) else put("description", p.description)
             put("settings", next)
@@ -161,7 +162,7 @@ object CoordinatorClient {
     }
 
     suspend fun messages(id: String): List<ProjectMessage>? =
-        (LibraryNet.get("projects/${esc(id)}/messages") as? ApiResult.Ok)?.value.listUnder("messages").mapNotNull { o ->
+        (ProjectRuntime.get("projects/${esc(id)}/messages") as? ApiResult.Ok)?.value.listUnder("messages").mapNotNull { o ->
             val mid = o.str("id") ?: return@mapNotNull null
             val payload = o.child("payload")
             val threads = payload.list("threads")
@@ -186,7 +187,7 @@ object CoordinatorClient {
     suspend fun send(context: Context, id: String, text: String, files: List<Uri> = emptyList()): Boolean {
         if (files.isEmpty()) return try { ProjectGapsClient.sendBatched(id, text); true } catch (_: ProjectsGapError) { false }
         val refs = files.take(MAX_FILES).map { uri -> uploadRef(context, uri) ?: return false }
-        return LibraryNet.send("POST", "projects/${esc(id)}/messages", buildJsonObject {
+        return ProjectRuntime.send("POST", "projects/${esc(id)}/messages", buildJsonObject {
             put("text", text); put("workdir", JsonNull)
             if (refs.isNotEmpty()) put("attachments", kotlinx.serialization.json.JsonArray(refs))
         }) is ApiResult.Ok
@@ -197,7 +198,7 @@ object CoordinatorClient {
         val name = fileName(context, uri)
         val mime = resolver.getType(uri) ?: "application/octet-stream"
         val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@withContext null
-        val up = LibraryNet.send("POST", "uploads", buildJsonObject { put("name", name); put("mediaType", mime); put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
+        val up = ProjectRuntime.send("POST", "uploads", buildJsonObject { put("name", name); put("mediaType", mime); put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
         val url = (up as? ApiResult.Ok)?.value.obj.str("url") ?: return@withContext null
         buildJsonObject { put("url", url); put("mediaType", mime); put("name", name) }
     }
@@ -207,16 +208,16 @@ object CoordinatorClient {
 
     /** A user message on a thread's chat session: the bots feature's `sendUserMessage` (`POST agent-sessions/<id>/messages`). */
     suspend fun sendToThread(sessionId: String, text: String): Boolean =
-        LibraryNet.send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
+        ProjectRuntime.send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text)
             putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
         }) is ApiResult.Ok
 
     suspend fun status(id: String): ProjectStatus? =
-        ProjectStatus.from((LibraryNet.get("cowork/projects/${esc(id)}/status") as? ApiResult.Ok)?.value.obj.child("status"))
+        ProjectStatus.from((ProjectRuntime.get("cowork/projects/${esc(id)}/status") as? ApiResult.Ok)?.value.obj.child("status"))
 
     suspend fun threads(id: String): List<ProjectThread> =
-        (LibraryNet.get("threads?projectId=${esc(id)}&includeResolved=true") as? ApiResult.Ok)?.value.listUnder("threads")
+        (ProjectRuntime.get("threads?projectId=${esc(id)}&includeResolved=true") as? ApiResult.Ok)?.value.listUnder("threads")
             .filter { it.bool("incognito") != true }
             .mapNotNull { o ->
                 ProjectThread(
@@ -225,6 +226,8 @@ object CoordinatorClient {
                     resultRevision = o.num("resultRevision")?.toInt() ?: 0,
                     approvedRevision = o.num("approvedRevision")?.toInt(),
                     needsApproval = o.bool("needsApproval") == true,
+                    createdAt = parseTime(o.str("createdAt") ?: o.str("created_at")),
+                    question = o.str("question") ?: o.str("needsText"),
                     workerKind = o.str("workerKind"), resultKind = o.str("resultKind"),
                     dependsOn = (o["dependsOn"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }.orEmpty(),
                     dependencyConditions = (o["dependencyConditions"] as? kotlinx.serialization.json.JsonObject)
@@ -235,10 +238,10 @@ object CoordinatorClient {
     /** iOS memoryFacts: facts whose source observation came from one of [sessionIds]. Silent on failure. */
     suspend fun memoryFacts(sessionIds: Set<String>): List<String> {
         if (sessionIds.isEmpty()) return emptyList()
-        val obs = (LibraryNet.get("memory/v2/observations?limit=500") as? ApiResult.Ok)?.value.listUnder("observations")
+        val obs = (ProjectRuntime.get("memory/v2/observations?limit=500") as? ApiResult.Ok)?.value.listUnder("observations")
             .filter { it.str("session_id") in sessionIds }.mapNotNull { it.str("id") }.toSet()
         if (obs.isEmpty()) return emptyList()
-        return (LibraryNet.get("memory/v2/facts?limit=500") as? ApiResult.Ok)?.value.listUnder("facts")
+        return (ProjectRuntime.get("memory/v2/facts?limit=500") as? ApiResult.Ok)?.value.listUnder("facts")
             .filter { it.str("source_observation_id") in obs }.mapNotNull { it.str("fact") }
     }
 }
@@ -536,7 +539,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
     BackHandler(onBack = onClose)
     LaunchedEffect(reload) {
         while (true) {
-            when (val r = LibraryNet.get(base)) {
+            when (val r = ProjectRuntime.get(base)) {
                 is ApiResult.Ok -> {
                     val o = r.value.obj
                     auto = o.bool("auto") ?: false
@@ -573,7 +576,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
     }
     val threadById = threads.associateBy { it.id }
     fun threadFor(card: DelegateCard): ProjectThread? = card.threadId?.let { threadById[it] }
-    val removeTask: (DelegateTask) -> Unit = { t -> act("Couldn't remove ${t.title}. Try again.") { LibraryNet.send("DELETE", "$base/tasks/${LibraryNet.escape(t.id)}") } }
+    val removeTask: (DelegateTask) -> Unit = { t -> act("Couldn't remove ${t.title}. Try again.") { ProjectRuntime.send("DELETE", "$base/tasks/${LibraryNet.escape(t.id)}") } }
     val todoCards = tasks.map { DelegateCard("task-${it.id}", it, null, it.title, "todo", null, it.estimateMin) }
     val workerCards = workers.flatMap { w ->
         w.queue.mapIndexed { i, q -> DelegateCard("q-${w.id}-${q.threadId ?: q.taskId ?: i}", null, q.threadId, q.title, q.status, w, q.estimateMin) }
@@ -586,7 +589,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
             Text(
                 if (auto) "Auto ✓" else "Auto", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("delegateAuto")
-                    .clickable { val next = !auto; act("Couldn't change Auto. Try again.") { LibraryNet.send("PUT", "$base/auto", buildJsonObject { put("auto", next) }) } }
+                    .clickable { val next = !auto; act("Couldn't change Auto. Try again.") { ProjectRuntime.send("PUT", "$base/auto", buildJsonObject { put("auto", next) }) } }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             )
         })
@@ -622,7 +625,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
                 Box(Modifier.weight(1f)) { LibraryField("", newTask, "Add a task", "delegateNewTask") { newTask = it } }
                 TextButton(enabled = newTask.isNotBlank(), onClick = {
                     val title = newTask.trim(); newTask = ""
-                    act("Couldn't add that task. Try again.") { LibraryNet.send("POST", "$base/tasks", buildJsonObject { put("title", title); put("estimateMin", JsonNull) }) }
+                    act("Couldn't add that task. Try again.") { ProjectRuntime.send("POST", "$base/tasks", buildJsonObject { put("title", title); put("estimateMin", JsonNull) }) }
                 }) { Text("Add") }
             }
         }
@@ -649,7 +652,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).testTag("delegateAssign${w.id}")
                                     .clickable(enabled = ok) {
                                         assignFor = null
-                                        act("Couldn't hand ${t.title} to ${w.name}. Try again.") { LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { put("workerId", w.id) }) }
+                                        act("Couldn't hand ${t.title} to ${w.name}. Try again.") { ProjectRuntime.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { put("workerId", w.id) }) }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -685,7 +688,7 @@ fun DelegatePane(coordinatorId: String, onClose: () -> Unit, onOpenThread: ((Str
                     val name = subagentName.trim().take(40)
                     subagentFor = null
                     act("Couldn't start a subagent for ${t.title}. Try again.") {
-                        LibraryNet.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { putJsonObject("startSubagent") { put("name", name) } })
+                        ProjectRuntime.send("POST", "$base/tasks/${LibraryNet.escape(t.id)}/assign", buildJsonObject { putJsonObject("startSubagent") { put("name", name) } })
                     }
                 }, modifier = Modifier.testTag("delegateSubagentStart")) { Text("Start") }
             },
@@ -717,7 +720,7 @@ private fun DelegateCardView(
         when {
             card.task != null -> {
                 TextButton(onClick = { onAssign(card.task) }) { Text("Assign") }
-                onRemove?.let { rm -> LibraryIconButton(DesignR.drawable.ph_x, "Remove ${card.title}", iconSize = 14) { rm(card.task) } }
+                onRemove?.let { rm -> com.allternit.core.design.HoldButton("Hold to remove ${card.title}", "delegateRemove${card.title}", Modifier.weight(1f), danger = true) { rm(card.task) } }
             }
             needsApproval && thread != null && thread.resultKind == "document" -> TextButton(onClick = onOpen) { Text("Review") }
             needsApproval && thread != null -> TextButton(onClick = { onApprove(thread) }) { Text("Approve") }
@@ -807,9 +810,9 @@ suspend fun attachProjectFile(context: Context, projectId: String, uri: Uri, fal
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: fallbackName
     val mime = resolver.getType(uri) ?: "application/octet-stream"
     val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@withContext "Couldn't read that file."
-    val up = LibraryNet.send("POST", "uploads", buildJsonObject { put("name", name); put("mediaType", mime); put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
+    val up = ProjectRuntime.send("POST", "uploads", buildJsonObject { put("name", name); put("mediaType", mime); put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
     val o = (up as? ApiResult.Ok)?.value.obj ?: return@withContext "Couldn't attach $name: ${up.friendly("attach it")}"
-    val rec = LibraryNet.send("POST", "cowork/projects/${LibraryNet.escape(projectId)}/files", buildJsonObject {
+    val rec = ProjectRuntime.send("POST", "cowork/projects/${LibraryNet.escape(projectId)}/files", buildJsonObject {
         put("name", name); o.str("url")?.let { put("url", it) }; o.str("uploadId")?.let { put("upload_id", it) }; put("media_type", mime)
     })
     if (rec is ApiResult.Ok) null else "Couldn't attach $name: ${rec.friendly("attach it")}"

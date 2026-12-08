@@ -15,6 +15,7 @@ import { ComputersCommand } from "@/cli/commands/computers"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
+import { TrashCommand } from "@/cli/commands/trash"
 import { FilesCommand } from "@/cli/commands/files"
 import { MeetingsCommand } from "@/cli/commands/meetings"
 import { SleepCommand } from "@/cli/commands/sleep"
@@ -144,6 +145,7 @@ export const COMMANDS: RegisteredCommand[] = [
   SpawnCommand,
   // Files drive: your computers' files (ls, put, share, mount …), contracts/files-drive.
   FilesCommand,
+  TrashCommand,
   MeetingsCommand,
   SleepCommand,
   PhoneCommand,

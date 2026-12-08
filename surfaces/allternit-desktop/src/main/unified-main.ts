@@ -1,3 +1,5 @@
+import { guardHostDelete, guardProtocolDelete } from './host-delete-binding.js';
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /**
  * Allternit Desktop — Unified Main Process
  * 
@@ -3309,6 +3311,7 @@ app.whenReady().then(async () => {
 
   protocol.handle('allternit-api', async (request) => {
     const url = new URL(request.url);
+    const deleteCheck = request.method === 'OPTIONS' ? () => {} : guardProtocolDelete(request, url, isTrustedAppUrl);
     if (url.hostname === 'local' && url.pathname.startsWith('/aci-images/')) {
       const caller = request.headers.get('origin');
       const referrer = request.headers.get('referer');
@@ -3448,6 +3451,7 @@ app.whenReady().then(async () => {
         else log.info('[Protocol] Autonomy change sent without a presence proof: no Touch ID / Windows Hello');
       }
 
+      deleteCheck();
       const response = await fetch(targetUrl, {
         method: request.method,
         headers,
@@ -3476,6 +3480,8 @@ app.whenReady().then(async () => {
   // credential and streams the response without exposing the secret.
   protocol.handle('allternit-gizzi', async (request) => {
     const url = new URL(request.url);
+    const boundDelete = url.searchParams.has('allternit_delete_binding');
+    const deleteCheck = request.method === 'OPTIONS' ? () => {} : guardProtocolDelete(request, url, isTrustedAppUrl);
     const targetUrl = `${gizziManager.getUrl()}${url.pathname}${url.search}`;
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -3494,6 +3500,8 @@ app.whenReady().then(async () => {
       const body = request.method === 'GET' || request.method === 'HEAD'
         ? undefined
         : await request.arrayBuffer();
+      deleteCheck();
+      if (boundDelete && (targetUrl !== `${gizziManager.getUrl()}${url.pathname}${url.search}` || authHeader !== gizziManager.getAuthHeader())) throw new Error('DeleteContextError: the original Gizzi provider changed before dispatch');
       const response = await fetch(targetUrl, { method: request.method, headers, body });
       const responseHeaders = new Headers(response.headers);
       responseHeaders.set('Access-Control-Allow-Origin', '*');
@@ -5589,7 +5597,7 @@ ipcMain.handle('office-addins:get-status', async () => {
 });
 handleGuarded('office-addins:install', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).install(product));
 handleGuarded('office-addins:repair', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).repair(product));
-handleGuarded('office-addins:remove', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).remove(product));
+handleGuarded('office-addins:remove', async (_event, product: OfficeProductId, binding?: HostDeleteBinding) => { const check = guardHostDelete(binding); const manager = await getOfficeAddinManager(); check(); return manager.remove(product); });
 
 // Desktop auth
 ipcMain.handle('auth:get-session', async () => {
@@ -5601,6 +5609,8 @@ ipcMain.handle('auth:get-session', async () => {
   return {
     userId: session.userId,
     userEmail: session.userEmail,
+    deletionEpoch: authManager.getDeletionSessionEpoch(),
+    deletionSessionId: authManager.getDeletionSessionIdentity()?.sessionId ?? null,
     expiresAt: session.expiresAt,
     runtimeId: session.runtimeId,
     organizationId: session.organizationId,

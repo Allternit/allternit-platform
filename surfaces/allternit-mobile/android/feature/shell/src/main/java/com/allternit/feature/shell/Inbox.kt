@@ -92,7 +92,7 @@ import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
 import java.net.URLEncoder
 import java.time.OffsetDateTime
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

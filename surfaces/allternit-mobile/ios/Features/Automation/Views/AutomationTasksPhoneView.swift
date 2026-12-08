@@ -1196,7 +1196,7 @@ struct AutomationTaskDetailSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(Color("BgPanel"))
         .confirmationDialog("Delete \(task.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive, action: onDelete)
+            Button(holdTitle: "Delete", role: .destructive, action: onDelete)
         } message: {
             Text("This can't be undone.")
         }

@@ -334,7 +334,7 @@ struct ACIBrowserComputerCover: View {
                     .accessibilityHidden(true)
             )
             .confirmationDialog("Reset this computer's disk?", isPresented: $confirmReset, titleVisibility: .visible) {
-                Button("Reset disk", role: .destructive) { Task { await model.resetDisk() } }
+                Button(holdTitle: "Reset disk", role: .destructive, irreversible: true) { Task { await model.resetDisk() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Everything on its disk is deleted. This can't be undone.")

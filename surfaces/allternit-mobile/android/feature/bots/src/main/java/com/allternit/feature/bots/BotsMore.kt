@@ -69,7 +69,7 @@ import com.allternit.feature.chat.QuestionAsk
 import com.allternit.feature.chat.QuestionCard
 import com.allternit.feature.chat.QuestionItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -642,7 +642,7 @@ internal fun BotProjectPage(project: BotProjectSummary, host: BotsHost, store: B
         }
     }
     teamMapBot?.let { id -> TeamMapSheet(focus = "b:$id", onDismiss = { teamMapBot = null }) }
-    if (deleteOpen) ConfirmSheet("Delete \"$title\"?", "Its threads aren't deleted: they stay with their bots, outside any project. This can't be undone.", "Delete", "botProjectDeleteConfirm", onDismiss = { deleteOpen = false }) {
+    if (deleteOpen) ConfirmSheet("Delete \"$title\"?", "Supported runtimes retain the project in Recently deleted for 30 days. Undo requires a server receipt.", "Delete", "botProjectDeleteConfirm", onDismiss = { deleteOpen = false }) {
         deleteOpen = false
         scope.launch {
             if (LibraryNet.send("DELETE", "cowork/projects/${BotsApi.esc(project.id)}") is ApiResult.Ok) { store.refreshProjects(); nav.back() }

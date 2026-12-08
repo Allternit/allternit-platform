@@ -113,7 +113,7 @@ struct ConnectionsSettingsView: View {
         .navigationDestination(item: $page) { p in ConnPageView(page: p) }
         .connMoreRouting(moreRouter, store: store)
         .confirmationDialog("Unlink your Claude organization?", isPresented: $confirmUnlink, titleVisibility: .visible) {
-            Button("Unlink", role: .destructive) {
+            Button(holdTitle: "Unlink", role: .destructive, irreversible: true) {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 disconnect(name: "Claude organization", id: "claude-org")
             }
@@ -449,7 +449,9 @@ struct ConnectionsSettingsView: View {
             handleFallback(f)
         case .disconnect:
             if entry.id == "claude-org" { confirmUnlink = true; return }
-            disconnect(name: entry.name, id: entry.id)
+            NativeDeleteCenter.shared.confirm(label: AnyView(Text("Disconnect \(entry.name) · can't undo")), irreversible: true) {
+                disconnect(name: entry.name, id: entry.id)
+            }
         case .fix where entry.id == "claude-org" && store.row(entry.id).reasonCode == "spend_limit_reached":
             // Raised at Anthropic, not here.
             openURL(ConnectionsCatalog.claudeLinkedPlatformsURL)

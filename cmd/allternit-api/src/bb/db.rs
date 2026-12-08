@@ -57,7 +57,7 @@ impl BbDb {
         let mut stmt = conn.prepare(
             "SELECT id, user_id, kind, name, git_remote_url, sort_key, deleted_at, created_at, updated_at
              FROM bb_projects
-             WHERE id = ?1 AND user_id = ?2"
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL"
         )?;
         stmt.query_row(params![id, user_id], |row| {
             Ok(BbProject {
@@ -108,7 +108,7 @@ impl BbDb {
         if sort_key.is_some() {
             sets.push("sort_key = ?3".to_string());
         }
-        let sql = format!("UPDATE bb_projects SET {} WHERE id = ?4 AND user_id = ?5", sets.join(", "));
+        let sql = format!("UPDATE bb_projects SET {} WHERE id = ?4 AND user_id = ?5 AND deleted_at IS NULL", sets.join(", "));
         conn.execute(&sql, params![now, name, sort_key, id, user_id])?;
         self.get_project(user_id, id)
     }
@@ -177,7 +177,7 @@ impl BbDb {
                     origin_kind, origin_plugin_id, visibility, archived_at, pinned_at, pin_sort_key,
                     deleted_at, last_read_at, latest_attention_at, created_at, updated_at
              FROM bb_threads
-             WHERE project_id = ?1 AND deleted_at IS NULL
+             WHERE project_id = ?1 AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM bb_projects p WHERE p.id = bb_threads.project_id AND p.deleted_at IS NULL)
              ORDER BY pinned_at IS NULL, pin_sort_key, updated_at DESC"
         )?;
         let rows = stmt.query_map(params![project_id], |row| {
@@ -218,7 +218,7 @@ impl BbDb {
                     origin_kind, origin_plugin_id, visibility, archived_at, pinned_at, pin_sort_key,
                     deleted_at, last_read_at, latest_attention_at, created_at, updated_at
              FROM bb_threads
-             WHERE id = ?1"
+             WHERE id = ?1 AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM bb_projects p WHERE p.id = bb_threads.project_id AND p.deleted_at IS NULL)"
         )?;
         stmt.query_row(params![id], |row| {
             Ok(BbThread {
@@ -445,7 +445,7 @@ impl BbDb {
         if max_permission_mode.is_some() {
             sets.push("max_permission_mode = ?3".to_string());
         }
-        let sql = format!("UPDATE bb_hosts SET {} WHERE id = ?4 AND user_id = ?5", sets.join(", "));
+        let sql = format!("UPDATE bb_hosts SET {} WHERE id = ?4 AND user_id = ?5 AND deleted_at IS NULL", sets.join(", "));
         conn.execute(&sql, params![now, name, max_permission_mode, id, user_id])?;
         self.get_host(user_id, id)
     }

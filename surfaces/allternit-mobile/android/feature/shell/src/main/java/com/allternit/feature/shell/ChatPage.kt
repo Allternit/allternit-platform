@@ -14,7 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -232,7 +232,9 @@ internal fun ChatPage(
                         dismiss()
                         pageScope.launch { if (store.setArchived(sid, true) == null) onDeleted() }
                     }
-                    MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
+                    if (sid.startsWith("android-local-")) com.allternit.core.design.LocalDeleteAction("Delete chat", "local-chat:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:$sid") {
+                        dismiss(); chat.deleteCurrentSession(onDeleted)
+                    } else MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
                         dismiss()
                         chat.deleteCurrentSession(onDeleted)
                     }

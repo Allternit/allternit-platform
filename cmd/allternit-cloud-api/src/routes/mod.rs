@@ -65,6 +65,7 @@ pub mod connections;
 pub mod plan_threads;
 /// Account projects and bots made with no computer (migration 149).
 pub mod account_projects;
+pub mod spaces;
 pub mod jobs;
 pub mod live_activity;
 pub mod livekit_admin;
@@ -192,3 +193,4 @@ pub mod whatsapp_es;
 pub mod voice_calls_cloud;
 pub mod wizard;
 pub mod open_lane;
+

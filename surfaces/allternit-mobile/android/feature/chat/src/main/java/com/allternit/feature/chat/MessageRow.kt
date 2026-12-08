@@ -202,7 +202,7 @@ internal fun MessageRow(
                         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             splitAnswer(message.content, message.isStreaming).forEachIndexed { index, piece ->
                                 when (piece) {
-                                    is AnswerPiece.Text -> MarkdownText(piece.text)
+                                    is AnswerPiece.Text -> MarkdownText(piece.text, backend = backend)
                                     // The key holds the card's app view (McpAppHost) across recomposition and scrolling.
                                     is AnswerPiece.Card -> AnswerCard(piece.card, null, backend, cardKey = "${message.id}:card$index")
                                     AnswerPiece.Writing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

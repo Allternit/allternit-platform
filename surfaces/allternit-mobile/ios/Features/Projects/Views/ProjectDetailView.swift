@@ -63,6 +63,8 @@ struct ProjectDetailView: View {
     // The project's coordinator (project-workspaces): registered on first use.
     @State private var coordinatorId: String? = nil
     @State private var messages: [ProjectMessage] = []
+    @State private var projectArtifacts: [ArtifactV2Summary] = []
+    @State private var artifactsError: String?
     @State private var serverThreads: [BotThread] = []
     @State private var draft = ""
     @State private var isSending = false
@@ -142,21 +144,6 @@ struct ProjectDetailView: View {
                         }
                         if section == .overview {
                             projectPadCard
-                            if chats.isEmpty && serverThreads.isEmpty { overviewIntro }
-                            if !messages.isEmpty {
-                                ProjectConversationView(
-                                    messages: messages,
-                                    threads: serverThreads,
-                                    onOpenThread: { navigator.openThread($0) }
-                                )
-                            }
-                            chatsSection
-                            if !serverThreads.isEmpty {
-                                BotThreadsPanel(botId: nil, greeting: nil, threadsOverride: serverThreads, onOpen: {
-                                    navigator.openThread($0)
-                                }, onChanged: { await refreshCoordinator() })
-                                .padding(.horizontal, -8)
-                            }
                         } else {
                             ProjectStatusCard(projectId: coordinatorId ?? project.id) { sheet = .status }
                             ProjectCard(title: "Memory") {
@@ -204,10 +191,10 @@ struct ProjectDetailView: View {
             }
         }
         .alert("Delete this project?", isPresented: $isDeleteConfirmPresented) {
-            Button("Delete", role: .destructive) { deleteProject() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteProject() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its chats are kept, but they're no longer grouped under a project.")
+            Text("Supported projects and captured children move to Recently deleted for up to 30 days. Older runtimes may delete permanently.")
         }
         .confirmationDialog("Add files", isPresented: $isAddFilesDialogPresented, titleVisibility: .visible) {
             Button("Photos") { isPhotosPickerPresented = true }
@@ -437,7 +424,19 @@ struct ProjectDetailView: View {
             colorHex: folderAppearance?.color ?? Appearance.defaultColor,
             onEdit: { sheet = .padEdit },
             onNeeds: { (data.needsYou.first?.open ?? { sheet = .status })() },
-            onStatus: { sheet = .status }
+            onStatus: { sheet = .status },
+            alContent: AnyView(VStack(alignment: .leading, spacing: 16) {
+                if chats.isEmpty && serverThreads.isEmpty { overviewIntro }
+                ProjectStatusCard(projectId: coordinatorId ?? project.id) { sheet = .status }
+                NativeProjectStatusTable(data: data)
+                ProjectConversationView(messages: messages, threads: serverThreads, onOpenThread: { navigator.openThread($0) })
+            }),
+            threadsContent: AnyView(VStack(alignment: .leading, spacing: 12) {
+                if let artifactsError { Text(artifactsError).font(.footnote).foregroundStyle(Theme.statusWarning) }
+                NativeProjectThreadsView(scope: "cowork:\(project.id)", threads: serverThreads, artifacts: projectArtifacts,
+                    extra: AnyView(chatsSection), onChanged: { await refreshCoordinator() })
+                NavigationLink("Drive · read only") { NativeDriveView(targetKind: "project", targetId: project.id) }
+            })
         )
     }
 
@@ -654,7 +653,18 @@ struct ProjectDetailView: View {
     private func refreshCoordinator() async {
         guard let coordinatorId else { return }
         if let loaded = try? await BotProjectClient.shared.messages(projectId: coordinatorId) { messages = loaded }
-        if let loaded = try? await BotModeClient.shared.listProjectThreads(projectId: coordinatorId) { serverThreads = loaded }
+        do {
+            serverThreads = try await BotModeClient.shared.listProjectThreads(projectId: coordinatorId)
+            let ids = memorySessionIds
+            var query = ArtifactV2ListQuery(); query.limit = 100
+            var found: [ArtifactV2Summary] = []
+            repeat {
+                let page = try await ArtifactsV2Client.shared.list(query)
+                found += page.items.filter { $0.origin?.sessionId.map(ids.contains) ?? false }
+                query.cursor = page.nextCursor
+            } while query.cursor != nil && !Task.isCancelled
+            projectArtifacts = found; artifactsError = nil
+        } catch { artifactsError = "Couldn't refresh threads or artifacts. \(FriendlyErrorMessage.from(error))" }
     }
 
     private func toggleDictation() {
@@ -827,7 +837,7 @@ struct ProjectDetailView: View {
                 }
             }
             Spacer()
-            Button(action: { deleteFile(file) }) {
+            Button(holdRole: .destructive, action: { deleteFile(file) }) {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Color("TextSecondary"))

@@ -63,7 +63,7 @@ import com.allternit.feature.computer.AciApi
 import com.allternit.feature.computer.AciDevice
 import com.allternit.feature.computer.CloudPhone
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 
 /** What the shell gives the phone screens. */
@@ -222,7 +222,7 @@ fun AppPhonesSettingsScreen(host: PhonesHost, onBack: () -> Unit, onOpenLive: (C
             onDismissRequest = { confirmUnpair = null },
             title = { Text("Unpair this phone?") },
             text = { Text("Bots on your Desktop won't be able to see this screen or use the ACI browser until you pair again.") },
-            confirmButton = { TextButton(onClick = { confirmUnpair = null; scope.launch { if (AppPhonesApi.unpair(p.serial.removePrefix("app:"))) attempt++ else error = "Couldn't unpair. Try again." } }, modifier = Modifier.testTag("appPhonesConfirmUnpair")) { Text("Unpair", color = AllternitStatic.StatusError) } },
+            confirmButton = { com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { confirmUnpair = null; scope.launch { if (AppPhonesApi.unpair(p.serial.removePrefix("app:"))) attempt++ else error = "Couldn't unpair. Try again." } }, modifier = Modifier.testTag("appPhonesConfirmUnpair")) { Text("Unpair", color = AllternitStatic.StatusError) } },
             dismissButton = { TextButton(onClick = { confirmUnpair = null }) { Text("Cancel") } },
         )
     }

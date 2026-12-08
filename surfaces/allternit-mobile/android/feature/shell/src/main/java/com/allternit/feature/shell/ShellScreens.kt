@@ -74,7 +74,7 @@ import com.allternit.core.design.Haptics
 import com.allternit.core.design.ModeAccents
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.onboarding.R as OnboardingR
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
@@ -395,6 +395,10 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
 /** One 44dp menu row: 24dp glyph, 15sp label, an optional check (iOS ChatMenuPopover row). */
 @Composable
 internal fun MenuRow(icon: Int?, title: String, checked: Boolean = false, testTag: String? = null, onClick: () -> Unit) {
+    if (title.startsWith("Delete", ignoreCase = true)) {
+        com.allternit.core.design.HoldButton("Hold to ${title.lowercase()}", testTag ?: "menuDelete", danger = true, onHeld = onClick)
+        return
+    }
     val c = AllternitTheme.colors
     Row(
         modifier = Modifier

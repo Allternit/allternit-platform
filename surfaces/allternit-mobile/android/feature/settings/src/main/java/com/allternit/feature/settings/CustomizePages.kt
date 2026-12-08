@@ -69,7 +69,7 @@ import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -225,7 +225,7 @@ internal fun CapabilitiesBody(host: SettingsHost, plugins: Boolean, query: Strin
             title = { androidx.compose.material3.Text("Remove ${cap.name}?") },
             text = { androidx.compose.material3.Text("Its folder is deleted from your computer.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(onClick = {
                     removing = null
                     scope.launch {
                         val r = runtimeLoad(host, "DELETE", "/api/v1/files/delete?path=${LibraryNet.escape(cap.dir)}")
@@ -361,7 +361,7 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
             title = { androidx.compose.material3.Text("Disconnect?") },
             text = { androidx.compose.material3.Text("Your bots stop being able to use it.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                     confirm = null
                     scope.launch {
                         val r = Net.send("DELETE", "connectors/${LibraryNet.escape(id)}/disconnect")

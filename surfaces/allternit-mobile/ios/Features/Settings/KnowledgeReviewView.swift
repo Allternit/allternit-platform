@@ -343,7 +343,7 @@ struct KnowledgeProposalDetailView: View {
                         .font(.footnote)
                         .foregroundColor(Color("TextSecondary"))
                 }
-                Button(role: .destructive) {
+                Button(holdRole: .destructive) {
                     Haptics.light()
                     Task { await decide(approve: false) }
                 } label: {

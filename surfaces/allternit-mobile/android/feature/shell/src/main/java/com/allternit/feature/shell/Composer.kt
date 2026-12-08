@@ -119,7 +119,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /**
  * Something staged on the composer (+ sheet: camera, photos, files, GitHub link). Photos and
@@ -1030,6 +1030,7 @@ internal fun Composer(
     if (plusOpen) {
         PlusSheet(
             showWatch = true,
+            driveSessionId = watchSessionId?.takeIf { !it.startsWith("android-local-") && !com.allternit.feature.chat.PlanThreadClient.isThreadId(it) },
             onWatchEvent = { plusOpen = false; watchSheet = true },
             onBotTemplates = if (onCreateBot != null) onTemplates?.let { t -> { plusOpen = false; t() } } else null,
             onCreateBot = onCreateBot?.let { cb -> { plusOpen = false; cb() } },

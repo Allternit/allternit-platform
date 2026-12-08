@@ -264,20 +264,21 @@ async fn delete_routine(
     let user = crate::auth::get_user(&headers).ok_or_else(|| {
         RoutineError::new(StatusCode::UNAUTHORIZED, "unauthorized", "authentication required")
     })?;
+    let _quiet = crate::trash::quiet_delete(&state.db, &user.user_id, "cowork_routines", &routine_id).await
+        .map_err(|message| RoutineError::new(StatusCode::CONFLICT, "stop_unconfirmed", message))?;
     let conn = state
         .db
         .connect()
         .map_err(|e| RoutineError::new(StatusCode::INTERNAL_SERVER_ERROR, "store_error", e.to_string()))?;
-    let n = conn
-        .execute(
-            "DELETE FROM cowork_routines WHERE id = ?1 AND user_id = ?2",
-            rusqlite::params![routine_id, user.user_id],
-        )
-        .map_err(|e| RoutineError::new(StatusCode::INTERNAL_SERVER_ERROR, "store_error", e.to_string()))?;
-    if n == 0 {
-        return Err(RoutineError::new(StatusCode::NOT_FOUND, "not_found", "routine not found"));
+    let remote = conn.query_row("SELECT continuation = 'cloud' FROM cowork_routines WHERE id = ?1 AND user_id = ?2", rusqlite::params![routine_id, user.user_id], |r| r.get::<_, bool>(0))
+        .map_err(|_| RoutineError::new(StatusCode::NOT_FOUND, "not_found", "routine not found"))?;
+    if remote {
+        return Err(RoutineError::new(StatusCode::CONFLICT, "remote_trash_unavailable", "This routine needs cloud scheduler trash support before it can be deleted with Undo"));
     }
-    Ok(Json(json!({ "deleted": routine_id })))
+    let stamp = crate::trash::move_owned(&conn, &user.user_id, "routine", &routine_id, "cowork_routines", "user_id", "name")
+        .map_err(|e| RoutineError::new(StatusCode::INTERNAL_SERVER_ERROR, "store_error", e.to_string()))?
+        .ok_or_else(|| RoutineError::new(StatusCode::NOT_FOUND, "not_found", "routine not found"))?;
+    Ok(Json(serde_json::to_value(stamp).map_err(|e| RoutineError::new(StatusCode::INTERNAL_SERVER_ERROR, "store_error", e.to_string()))?))
 }
 
 /// Fire a routine immediately (sets next_run_at to now, then runs the tick).
@@ -311,6 +312,7 @@ async fn run_routine_now(
 /// The routines tick: submit one canonical intent per due routine and
 /// advance its schedule. Called from the api's background task loop.
 pub fn run_due_routines(db: &crate::db::DbHandle) -> usize {
+    let Some(_activity) = crate::trash::try_activity_lease(db) else { return 0 };
     let due: Vec<(String, String, String, Option<String>, String, String, String, String)> = {
         let Ok(conn) = db.connect() else { return 0 };
         let mut stmt = match conn.prepare(
