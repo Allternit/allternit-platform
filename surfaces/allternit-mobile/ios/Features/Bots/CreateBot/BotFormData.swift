@@ -99,11 +99,6 @@ enum BotFormData {
         starterPrompts[category] ?? starterPrompts["default"] ?? []
     }
 
-    /// QuickCreateStep ACCENTS (Create bot on a phone).
-    static let createAccents = ["#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f97316", "#10b981", "#06b6d4", "#3b82f6", "#64748b"]
-    /// IdentityStep ACCENT_COLORS (Edit bot).
-    static let editAccents = ["#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f43f5e", "#f97316", "#f59e0b", "#10b981", "#06b6d4", "#0ea5e9", "#3b82f6", "#64748b"]
-
     /// BOT_CATEGORIES.
     static let categories: [(id: String, label: String)] = [
         ("research", "Research"), ("code", "Code"), ("writing", "Writing"), ("data", "Data"),
