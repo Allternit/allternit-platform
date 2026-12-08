@@ -3,7 +3,7 @@ package com.allternit.feature.computer
 /**
  * Quick connect / Add a computer: `user@host:port` parsing (Shell IA 12-04, step A6).
  *
- * Contract (CONTRACT.md "2026-12-04 Shell IA", HOST PARSE): `^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$`,
+ * Contract (CONTRACT.md "2026-12-04 Shell IA", HOST PARSE): `^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$`,
  * user defaults to root, port to 22, port must be 1-65535. Same rule and vectors as web
  * `src/components/computers/add/parse-host.ts` (W7), iOS `HostParse.swift` and `ShellIA.parseHost` in
  * feature:shell (which this module cannot depend on).
@@ -14,7 +14,7 @@ internal object HostParse {
     const val DEFAULT_USER = "root"
     const val DEFAULT_PORT = 22
 
-    private val regex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$""")
+    private val regex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$""")
 
     /** Null when [input] is not a host. A bracketed IPv6 keeps its brackets (`[fe80::1]`). */
     fun parse(input: String): Parsed? {
@@ -32,6 +32,7 @@ internal object HostParse {
         "deploy@box.example.com:2200" to Parsed("deploy", "box.example.com", 2200),
         "ops@[fe80::1]:2222" to Parsed("ops", "[fe80::1]", 2222),
         "not a host" to null,
+        "eoj@" to null,
     )
 
     /** The host as the runtime dials it: brackets off an IPv6 literal (the socket resolver does not take `[...]`). */

@@ -9,7 +9,7 @@ final class HostParseTests: XCTestCase {
     // MARK: Parse
 
     func testHasTheSixContractVectors() {
-        XCTAssertEqual(HostParse.vectors.count, 6)
+        XCTAssertEqual(HostParse.vectors.count, 7)
     }
 
     func testContractVectors() {
@@ -22,6 +22,7 @@ final class HostParseTests: XCTestCase {
         XCTAssertEqual(HostParse.parse("deploy@box.example.com:2200"), HostParse.Parsed(user: "deploy", host: "box.example.com", port: 2200))
         XCTAssertEqual(HostParse.parse("ops@[fe80::1]:2222"), HostParse.Parsed(user: "ops", host: "[fe80::1]", port: 2222))
         XCTAssertNil(HostParse.parse("not a host"))
+        XCTAssertNil(HostParse.parse("eoj@"))
     }
 
     func testTrimsAndRejectsBadInput() {

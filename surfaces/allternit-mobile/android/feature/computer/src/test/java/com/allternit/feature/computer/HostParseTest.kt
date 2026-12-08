@@ -7,7 +7,7 @@ import org.junit.Test
 /** The six contract vectors (web parse-host.test.ts, iOS HostParseTests) plus the same edges. */
 class HostParseTest {
     @Test fun hasTheSixContractVectors() {
-        assertEquals(6, HostParse.VECTORS.size)
+        assertEquals(7, HostParse.VECTORS.size)
     }
 
     @Test fun contractVectors() {

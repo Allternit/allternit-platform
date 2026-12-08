@@ -267,7 +267,7 @@ internal object ShellIA {
     data class ParsedHost(val user: String, val host: String, val port: Int)
 
     /** user@host:port. Host may be a bracketed IPv6. Defaults: user root, port 22. */
-    val hostParseRegex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$""")
+    val hostParseRegex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$""")
 
     fun parseHost(input: String): ParsedHost? {
         val m = hostParseRegex.matchEntire(input.trim()) ?: return null
@@ -283,5 +283,6 @@ internal object ShellIA {
         "deploy@box.example.com:2200" to ParsedHost("deploy", "box.example.com", 2200),
         "ops@[fe80::1]:2222" to ParsedHost("ops", "[fe80::1]", 2222),
         "not a host" to null,
+        "eoj@" to null,
     )
 }

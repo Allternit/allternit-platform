@@ -289,7 +289,7 @@ enum ShellIA {
     }
 
     /// user@host:port. Host may be a bracketed IPv6. Defaults: user root, port 22.
-    static let hostParsePattern = #"^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$"#
+    static let hostParsePattern = #"^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$"#
 
     static func parseHost(_ input: String) -> ParsedHost? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,5 +317,6 @@ enum ShellIA {
         ("deploy@box.example.com:2200", ParsedHost(user: "deploy", host: "box.example.com", port: 2200)),
         ("ops@[fe80::1]:2222", ParsedHost(user: "ops", host: "[fe80::1]", port: 2222)),
         ("not a host", nil),
+        ("eoj@", nil),
     ]
 }

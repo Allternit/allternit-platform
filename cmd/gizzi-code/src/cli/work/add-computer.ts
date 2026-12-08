@@ -15,7 +15,7 @@ import { gateway } from "@/cli/work/api"
 
 // ── Parse (same rule and vectors as the other surfaces) ─────────────────────
 
-export const HOST_PARSE_RE = /^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:\s]+)(?::(\d+))?$/
+export const HOST_PARSE_RE = /^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$/
 export const DEFAULT_SSH_USER = "root"
 export const DEFAULT_SSH_PORT = 22
 
@@ -41,6 +41,7 @@ export const HOST_PARSE_VECTORS: readonly { input: string; expected: ParsedHost 
   { input: "deploy@box.example.com:2200", expected: { user: "deploy", host: "box.example.com", port: 2200 } },
   { input: "ops@[fe80::1]:2222", expected: { user: "ops", host: "[fe80::1]", port: 2222 } },
   { input: "not a host", expected: null },
+  { input: "eoj@", expected: null },
 ]
 
 /** A clear reason for input that does not parse. */
