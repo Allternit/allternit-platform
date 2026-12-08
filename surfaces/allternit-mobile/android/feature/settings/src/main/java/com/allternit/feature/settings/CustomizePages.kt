@@ -1,5 +1,8 @@
 package com.allternit.feature.settings
 
+import com.allternit.core.design.ConnectionHardware
+import com.allternit.core.design.ConnectionHardwareState
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -327,6 +330,7 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
                     onClick = { if (connected) confirm = id else if (c.str("auth_type") == "api_key") keyFor = id else connect(id, null) },
                     trailing = {
                         Column(horizontalAlignment = Alignment.End) {
+                            ConnectionHardware(if (busy == id) ConnectionHardwareState.Connecting else if (connected) ConnectionHardwareState.Connected else ConnectionHardwareState.Available, compact = true)
                             androidx.compose.material3.Text(if (busy == id) "..." else if (connected) "Connected" else "Connect", color = com.allternit.core.design.AllternitTheme.colors.textSecondary, fontSize = 14.sp)
                             if (connected && teamMapOn) Box(
                                 Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { whoFor = id to c.str("name") }.testTag("connectorWho_$id"),
@@ -547,6 +551,8 @@ private fun CatalogBody(
     LoadView(load, retry, "load the Catalog") { all ->
         val entries = all.filter { tab == CATALOG_TAB_ALL || (tab == CATALOG_TAB_CONNECTORS && !it.isSkill) || (tab == CATALOG_TAB_SKILLS && it.isSkill) }
         val filtered = query.isNotBlank() || category != null || interactive
+        val connectedIds = (yours as? Load.Ready)?.value.listUnder("connectors", "items")
+            ?.filter { it["connection"].obj.str("status") == "connected" }?.mapNotNull { it.str("id") }?.toSet()
         if (!filtered) {
             val mine = (yours as? Load.Ready)?.value.listUnder("connectors", "items").filter { it["connection"].obj.str("status") == "connected" }
             if (tab != CATALOG_TAB_SKILLS && mine.isNotEmpty()) {
@@ -557,31 +563,31 @@ private fun CatalogBody(
                         if (i > 0) SDivider()
                         val match = all.firstOrNull { it.connectorId == id }
                         SRow(m.str("name") ?: id, "catalogYours_$id", detail = m["connection"].obj.str("account"), chevron = match != null, logoName = m.str("name") ?: id, logoId = m.str("logo") ?: id,
-                            onClick = match?.let { e -> { onOpen(e) } })
+                            onClick = match?.let { e -> { onOpen(e) } }, trailing = { ConnectionHardware(ConnectionHardwareState.Connected, compact = true) })
                     }
                 }
             }
-            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen, layout)
-            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen, layout)
-            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen, layout)
+            CatalogSection("Most used", entries.sortedByDescending { it.popularity }.take(5), onOpen, layout, connectedIds)
+            CatalogSection("Trending", entries.filter { it.trending }.take(5), onOpen, layout, connectedIds)
+            CatalogSection("New", entries.filter { it.isNew }.take(5), onOpen, layout, connectedIds)
         }
         if (filtered) {
             if (entries.isEmpty()) StateBox("Nothing matches", "Try another word or turn a filter off.", null, null, art = com.allternit.core.design.EmptyArtKind.Search)
-            else CatalogSection(null, entries, onOpen, layout)
+            else CatalogSection(null, entries, onOpen, layout, connectedIds)
         }
     }
 }
 
 @Composable
-private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit, layout: com.allternit.feature.artifacts.LibraryLayout) {
+private fun CatalogSection(title: String?, entries: List<CatEntry>, onOpen: (CatEntry) -> Unit, layout: com.allternit.feature.artifacts.LibraryLayout, connectedIds: Set<String>?) {
     if (entries.isEmpty()) return
     if (title != null) SLabel(title)
-    if (layout == com.allternit.feature.artifacts.LibraryLayout.Grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogRow(e) { onOpen(e) } } }
-    else if (layout == com.allternit.feature.artifacts.LibraryLayout.Deck) CatalogDeck(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogDeckCard(e) { onOpen(e) } } }
+    if (layout == com.allternit.feature.artifacts.LibraryLayout.Grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogRow(e, connectedIds) { onOpen(e) } } }
+    else if (layout == com.allternit.feature.artifacts.LibraryLayout.Deck) CatalogDeck(entries) { e -> CCard(Modifier.fillMaxHeight()) { CatalogDeckCard(e, connectedIds) { onOpen(e) } } }
     else CCard {
         entries.forEachIndexed { i, e ->
             if (i > 0) SDivider()
-            CatalogRow(e) { onOpen(e) }
+            CatalogRow(e, connectedIds) { onOpen(e) }
         }
     }
 }
@@ -590,7 +596,7 @@ private const val CATALOG_LAYOUT_KEY = "allternit-overview-layout:phone:catalog"
 
 /** Deck card: a 44 dp logo, the name with verified, the whole blurb, "Connector · By author" and the Interactive chip. */
 @Composable
-private fun CatalogDeckCard(e: CatEntry, onClick: () -> Unit) {
+private fun CatalogDeckCard(e: CatEntry, connectedIds: Set<String>?, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).testTag("catalogDeck_${e.id}").padding(16.dp),
@@ -599,7 +605,7 @@ private fun CatalogDeckCard(e: CatEntry, onClick: () -> Unit) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CatalogIcon(e, size = 44.dp)
             Spacer(Modifier.weight(1f))
-            if (e.interactive) Box(Modifier.clip(RoundedCornerShape(50)).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        if (e.interactive) Box(Modifier.clip(RoundedCornerShape(50)).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) {
                 androidx.compose.material3.Text("Interactive", color = c.textSecondary, fontSize = 11.sp)
             }
         }
@@ -609,12 +615,13 @@ private fun CatalogDeckCard(e: CatEntry, onClick: () -> Unit) {
         }
         e.blurb?.let { androidx.compose.material3.Text(it, color = c.textSecondary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 5, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
         androidx.compose.material3.Text(e.kindLine, color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (!e.isSkill) ConnectionHardware(if (connectedIds == null) ConnectionHardwareState.Unknown else if (e.connectorId in connectedIds) ConnectionHardwareState.Connected else ConnectionHardwareState.Available)
     }
 }
 
 /** Logo tile 32 dp, name with verified, one-line blurb, "Connector · By author", and the Interactive chip. */
 @Composable
-private fun CatalogRow(e: CatEntry, onClick: () -> Unit) {
+private fun CatalogRow(e: CatEntry, connectedIds: Set<String>?, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).testTag("catalog_${e.id}").padding(horizontal = 16.dp, vertical = 8.dp),
@@ -630,6 +637,7 @@ private fun CatalogRow(e: CatEntry, onClick: () -> Unit) {
             e.blurb?.let { androidx.compose.material3.Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
             androidx.compose.material3.Text(e.kindLine, color = c.textTertiary, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        if (!e.isSkill) ConnectionHardware(if (connectedIds == null) ConnectionHardwareState.Unknown else if (e.connectorId in connectedIds) ConnectionHardwareState.Connected else ConnectionHardwareState.Available, compact = true)
         if (e.interactive) Box(Modifier.clip(RoundedCornerShape(50)).background(c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp)) {
             androidx.compose.material3.Text("Interactive", color = c.textSecondary, fontSize = 11.sp)
         }

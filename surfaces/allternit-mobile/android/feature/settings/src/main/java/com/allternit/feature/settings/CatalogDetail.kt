@@ -1,5 +1,8 @@
 package com.allternit.feature.settings
 
+import com.allternit.core.design.ConnectionHardware
+import com.allternit.core.design.ConnectionHardwareState
+
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -123,6 +126,7 @@ internal fun CatalogDetail(host: SettingsHost, seed: CatEntry, onBack: () -> Uni
                 Text(listOfNotNull(entry.author?.let { "By $it" }, entry.blurb).joinToString(" · "), color = c.textSecondary, fontSize = 14.sp, lineHeight = 19.sp)
             }
         }
+        if (!entry.isSkill) ConnectionHardware(when { busy -> ConnectionHardwareState.Connecting; error != null -> ConnectionHardwareState.Error; connected -> ConnectionHardwareState.Connected; conns !is Load.Ready -> ConnectionHardwareState.Unknown; else -> ConnectionHardwareState.Available })
         val label = when {
             entry.isSkill -> if (skillAdded) "Added" else "Add"
             connected -> "Connected"

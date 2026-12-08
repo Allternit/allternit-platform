@@ -326,7 +326,7 @@ struct DirectoryCard: View {
                                     action: onAdd)
             },
             extras: { DirectoryNameMark(entry: entry, size: 13) },
-            controls: { EmptyView() }
+            controls: { ConnectionHardware(state: busy ? .connecting : entry.connected ? .connected : .available).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10) }
         )
     }
 }
