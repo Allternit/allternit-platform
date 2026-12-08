@@ -247,6 +247,7 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
     }
     SPage("Privacy", tag = "settingsPrivacy", onBack = back) {
         AppLockRow()
+        AutonomyRow(host)
         SCard(Modifier.padding(top = 12.dp)) {
             SToggleRow("Improve the model for everyone", "privacy_improve", improve, detail = "Allow your chats to be used to improve Allternit's models. Saved on this device.",
                 onChange = { improve = it; SettingsPrefs.setImproveModel(context, it) })
