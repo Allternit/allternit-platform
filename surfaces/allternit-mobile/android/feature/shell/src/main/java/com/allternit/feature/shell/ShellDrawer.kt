@@ -188,7 +188,8 @@ internal fun ShellDrawer(
         editSections(next)
         renamingId = next.last().id
     }
-    val recents = rest.take(recentsCount)
+    // Every unpinned chat; the drawer shows [visibleRecents] (the count, plus what "Show N more" opened).
+    val recents = rest
     val shownCount = pinned.size + recents.size
     // Chats open normally; in customize, tapping one picks it for "Add" on a section.
     val sessionTap: (AgentSession) -> Unit = { s ->
@@ -200,6 +201,12 @@ internal fun ShellDrawer(
     }
     // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
     val context = LocalContext.current
+    // Recents preview: the setting, plus what "Show N more" opened (Desktop recentsExtra, iOS recentsExtra). Edit rail changes the setting.
+    var recentsMore by remember { mutableStateOf(RailRecentsPrefs.more(context)) }
+    var recentsSeeAll by remember { mutableStateOf(RailRecentsPrefs.seeAll(context)) }
+    var recentsExtra by remember(mode, status, date) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var editRail by remember { mutableStateOf(false) }
+    val visibleRecents = recents.take(recentsCount + if (recentsMore) recentsExtra else 0)
     val live = com.allternit.feature.code.rememberComputerSessions(
         enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
     )
@@ -382,11 +389,20 @@ internal fun ShellDrawer(
                         )
                     }
                     else -> {
-                        items(recents, key = { "s-${it.id}" }) { session ->
+                        items(visibleRecents, key = { "s-${it.id}" }) { session ->
                             RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
                         }
-                        // "See all in Sessions" / "See all in Code sessions": that mode's sessions overview.
-                        item(key = "recents-see-all") { SeeAllRow(label = mode.seeAllLabel, onClick = onViewAll) }
+                        // "Show N more" (N = min(10, left)), then "Show less", then "See all in Sessions" / "See all in Code
+                        // sessions" (Eoj 12-05, Desktop R1, iOS). Show more and See all can be switched off in Edit rail.
+                        val remaining = recents.size - visibleRecents.size
+                        if (recentsMore && remaining > 0) item(key = "recents-more") {
+                            DrawerActionRow("Show ${minOf(RailRecentsPrefs.MORE_STEP, remaining)} more", DesignR.drawable.ph_caret_down, "recentsShowMore") {
+                                recentsExtra += RailRecentsPrefs.MORE_STEP
+                            }
+                        } else if (recentsMore && recentsExtra > 0) item(key = "recents-less") {
+                            DrawerActionRow("Show less", DesignR.drawable.ph_caret_up, "recentsShowLess") { recentsExtra = 0 }
+                        }
+                        if (recentsSeeAll) item(key = "recents-see-all") { SeeAllRow(label = mode.seeAllLabel, onClick = onViewAll) }
                     }
                 }
                 } // ACI has no sessions (DECISIONS "ACI = More"): no Pinned, sections or Recents on its rail.
@@ -409,6 +425,9 @@ internal fun ShellDrawer(
                         }
                     }
                 }
+                // The end of the drawer's sections: Add to rail opens Edit rail (Eoj 12-05, E2). Bots is the row at the
+                // top and ACI the mounted row at the bottom, so neither repeats here.
+                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { editRail = true } }
               }
                 item(key = "list-end") { Spacer(Modifier.height(12.dp)) }
             }
@@ -454,6 +473,83 @@ internal fun ShellDrawer(
                 }
             }
         }
+    }
+    if (editRail) EditRailSheet(
+        count = recentsCount,
+        more = recentsMore,
+        seeAll = recentsSeeAll,
+        onCount = { recentsCount = it; RailSectionsPrefs.setRecentsCount(railPrefs, it) },
+        onMore = { recentsMore = it; RailRecentsPrefs.setMore(context, it) },
+        onSeeAll = { recentsSeeAll = it; RailRecentsPrefs.setSeeAll(context, it) },
+        onDismiss = { editRail = false },
+    )
+}
+
+/** One drawer row the same size as a recent: glyph, title, optional trailing text (iOS railActionRow). */
+@Composable
+private fun DrawerActionRow(title: String, icon: Int, testTag: String, trailing: String = "", onClick: () -> Unit) {
+    val view = LocalView.current
+    com.allternit.core.design.QuietSessionRow(
+        title = title,
+        time = trailing,
+        testTag = testTag,
+        onClick = { PolishHaptic.perform(view, PolishHaptic.Kind.Light); onClick() },
+        leading = { com.allternit.core.design.QuietSessionGlyph(icon) },
+    )
+}
+
+/**
+ * Edit rail: opened by the drawer's "Add to rail" row (Desktop's Edit rail sheet, folded to what the phone drawer has;
+ * iOS EditRailSheet). Taps only: how many recents show, "Show more", "See all".
+ */
+@Composable
+private fun EditRailSheet(
+    count: Int,
+    more: Boolean,
+    seeAll: Boolean,
+    onCount: (Int) -> Unit,
+    onMore: (Boolean) -> Unit,
+    onSeeAll: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    ShellSheet(title = "Edit rail", onDismiss = onDismiss, testTag = "editRailSheet", trailing = SheetAction("Done", onDismiss, bold = true, testTag = "editRailDone")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Recents shown", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.semantics { heading() })
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral.copy(alpha = 0.5f)).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                RailRecentsPrefs.options.forEach { n ->
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (n == count) c.bgPrimary else Color.Transparent)
+                            .testTag("editRailCount$n")
+                            .clickable(role = Role.RadioButton, onClickLabel = "Show $n recents") { onCount(n) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("$n", color = c.textPrimary, fontSize = 15.sp, fontWeight = if (n == count) FontWeight.SemiBold else FontWeight.Normal) }
+                }
+            }
+            EditRailToggle("Show more in the drawer", more, "editRailMore", onMore)
+            EditRailToggle("See all", seeAll, "editRailSeeAll", onSeeAll)
+            Text(
+                "Bots and ACI sit at the bottom of the drawer. Home and Code are in the mode switcher.",
+                color = c.textSecondary, fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditRailToggle(label: String, on: Boolean, testTag: String, onChange: (Boolean) -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(testTag)
+            .clickable(role = Role.Switch, onClickLabel = label) { onChange(!on) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = c.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = null)
     }
 }
 
@@ -881,7 +977,7 @@ private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -
     }
 }
 
-/** Recents · filter (iOS recentsLabel); "See all" is the row under the list. */
+/** Recents · filter (iOS recentsLabel; View all became the See all row, Eoj 12-05). */
 @Composable
 private fun RecentsLabel(
     filtered: Boolean,

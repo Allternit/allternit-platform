@@ -311,7 +311,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     // Item 8: no composer in ACI, so Add a computer is the dark New pill bottom-right; it hides while the page scrolls down.
     // A6: the pill opens the Add a computer sheet (one field, Found on your network, Import / Pair / Cloud); signed out it
     // shows the pairing steps, since the SSH routes live on a signed-in computer.
-    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { if (host.signedIn) addText = "" else pairOpen = true }
+    AciNewPill("Add computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { if (host.signedIn) addText = "" else pairOpen = true }
     }
     replayAgent?.let { a -> AciAgentReplaySheet(a, loadSteps = { agentsStore.steps(it.runId) }, onDismiss = { replayAgent = null }) }
     if (pairOpen) AciPairComputerSheet { pairOpen = false }

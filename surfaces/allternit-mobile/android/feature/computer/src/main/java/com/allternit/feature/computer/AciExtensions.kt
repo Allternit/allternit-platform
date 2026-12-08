@@ -200,7 +200,7 @@ internal fun AciExtensionsView() {
     }
     }
     // Item 8: no composer in ACI, so Upload is the dark New pill bottom-right; it hides while the page scrolls down.
-    AciNewPill("Upload extension", "aciExtUpload", hidden = rememberAciScrollHidden(scroll)) { uploadOpen = true }
+    AciNewPill("Add extension", "aciExtUpload", hidden = rememberAciScrollHidden(scroll)) { uploadOpen = true }
     }
     if (uploadOpen) AciUploadExtensionSheet({ uploadOpen = false }) { name, desc, url -> store.addCustom(name, desc, url); toast = "Added and enabled $name"; uploadOpen = false }
     detail?.let { e ->

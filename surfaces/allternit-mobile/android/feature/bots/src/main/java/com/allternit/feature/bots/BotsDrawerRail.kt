@@ -65,6 +65,8 @@ class BotsRailActions(
     val onNewInProject: (projectId: String) -> Unit,
     val onCreateBot: () -> Unit,
     val onOpenGroups: () -> Unit,
+    /** Opens ACI: the row under Group chats (Eoj 12-05, same as Desktop's Bots rail and iOS). Null hides the row. */
+    val onOpenAci: (() -> Unit)? = null,
 )
 
 class BotRailFolder(val projectId: String, val title: String, val botIds: List<String>, val lastActivityAt: Long)
@@ -286,6 +288,26 @@ private fun MainBotTile(main: BotRecord, store: BotModeStore, roster: List<BotRe
     }
 }
 
+/** ACI: one row under Group chats, the same shape as it (Eoj 12-05). A tap opens ACI. */
+@Composable
+private fun AciRailRow(onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().background(c.bgPrimary).padding(start = 8.dp, end = 8.dp).heightIn(min = 44.dp).testTag("botsRailAci"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button, onClickLabel = "Opens ACI, the Allternit Computer Interface", onClick = onOpen).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(painterResource(DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+            Text("ACI", color = c.textPrimary, fontSize = 16.sp)
+        }
+    }
+}
+
 /**
  * Group chats: the rail's one mounted bottom row, above the shared footer (Shell IA 12-04, A4). Same shape as the
  * Home/Code "More" row: no divider, the drawer's soft fade sits above it. "+" opens the Group chats page too.
@@ -293,21 +315,24 @@ private fun MainBotTile(main: BotRecord, store: BotModeStore, roster: List<BotRe
 @Composable
 fun BotsGroupChatsRow(actions: BotsRailActions, modifier: Modifier = Modifier) {
     val c = AllternitTheme.colors
-    Row(
-        modifier.fillMaxWidth().background(c.bgPrimary).padding(start = 8.dp, end = 8.dp).heightIn(min = 44.dp).testTag("railGroupChats"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                .clickable(role = Role.Button, onClickLabel = "Opens Group chats", onClick = actions.onOpenGroups).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().background(c.bgPrimary).padding(start = 8.dp, end = 8.dp).heightIn(min = 44.dp).testTag("railGroupChats"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(painterResource(DesignR.drawable.ph_users_three), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-            Text("Group chats", color = c.textPrimary, fontSize = 16.sp)
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Opens Group chats", onClick = actions.onOpenGroups).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(painterResource(DesignR.drawable.ph_users_three), null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                Text("Group chats", color = c.textPrimary, fontSize = 16.sp)
+            }
+            Box(Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "New group chat", onClick = actions.onOpenGroups), contentAlignment = Alignment.Center) {
+                Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
+            }
         }
-        Box(Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "New group chat", onClick = actions.onOpenGroups), contentAlignment = Alignment.Center) {
-            Icon(painterResource(DesignR.drawable.ph_plus), null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-        }
+        actions.onOpenAci?.let { AciRailRow(it) }
     }
 }

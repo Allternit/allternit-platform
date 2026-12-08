@@ -60,8 +60,12 @@ internal data class HubSection(
 )
 
 internal object ModeHubSpec {
-    /** The orb's and the hub's modes, in order: Home · Code · ACI (no Bots, Shell IA 12-04). */
-    val modes: List<ShellMode> = ShellMode.pickable
+    /**
+     * What the mode switcher (orb pill, hub bar) lists: Home · Code (Eoj 12-05, Desktop SWITCHER_MODES, iOS switcherModes).
+     * Bots and ACI stay modes; reach them from the drawer's Bots and ACI rows. The collapsed orb still shows the current
+     * mode's glyph, ACI and Bots included.
+     */
+    val modes: List<ShellMode> = listOf(ShellMode.Home, ShellMode.Code)
 
     private val clockBack = DesignR.drawable.ph_clock_counter_clockwise
     private val folder = DesignR.drawable.ph_folder

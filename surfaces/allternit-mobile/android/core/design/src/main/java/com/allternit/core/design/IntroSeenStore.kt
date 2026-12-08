@@ -15,10 +15,17 @@ object IntroKeys {
     const val AUTOMATION = "introAutomationSeenAt"
     const val CUSTOMIZE = "introCustomizeSeenAt"
     const val FREEWEIGHTS = "introFreeweightsSeenAt"
+    const val BROWSER = "introBrowserSeenAt"
+    const val COMPUTERS = "introComputersSeenAt"
+    const val FILES = "introFilesSeenAt"
+    const val EXTENSIONS = "introExtensionsSeenAt"
+    const val TEACH = "introTeachSeenAt"
+    const val MEETINGS = "introMeetingsSeenAt"
+    const val PHONES = "introPhonesSeenAt"
     /** Shared with "Meet your bots" so nobody sees two Bots intros. */
     const val BOTS = "botsIntroSeenAt"
 
-    val all = listOf(HOME, CODE, ACI, PROJECTS, ARTIFACTS, AUTOMATION, CUSTOMIZE, FREEWEIGHTS, BOTS)
+    val all = listOf(HOME, CODE, ACI, PROJECTS, ARTIFACTS, AUTOMATION, CUSTOMIZE, FREEWEIGHTS, BROWSER, COMPUTERS, FILES, EXTENSIONS, TEACH, MEETINGS, PHONES, BOTS)
 }
 
 /**

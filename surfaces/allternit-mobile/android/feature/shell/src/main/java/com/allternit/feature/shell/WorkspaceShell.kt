@@ -1462,6 +1462,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         botsLaunch = com.allternit.feature.bots.BotsLaunch(route = com.allternit.feature.bots.BotRoute.Groups)
                         page = ShellPage.Home
                     },
+                    // ACI row under Group chats (Eoj 12-05: ACI left the switcher, reached from every rail).
+                    onOpenAci = { setDrawer(false); pickMode(ShellMode.Aci) },
                 )
                 ShellDrawer(
                     mode = mode,

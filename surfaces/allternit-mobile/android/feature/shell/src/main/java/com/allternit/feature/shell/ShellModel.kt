@@ -201,6 +201,28 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
     }
 }
 
+/**
+ * Recents choices for the drawer (Desktop rail-model recentsCount / recentsMore / recentsSeeAll, iOS RailRecentsPrefs),
+ * per device. Edit rail (the drawer's "Add to rail" row) changes them.
+ */
+internal object RailRecentsPrefs {
+    private const val FILE = "allternit_shell"
+    val options = listOf(3, 5, 10)
+    const val DEFAULT_COUNT = 10
+    /** How many rows one "Show more" opens. */
+    const val MORE_STEP = 10
+
+    private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun count(context: Context): Int = prefs(context).getInt("rail-recents-count", DEFAULT_COUNT).takeIf { it in options } ?: DEFAULT_COUNT
+    fun more(context: Context): Boolean = prefs(context).getBoolean("rail-recents-more", true)
+    fun seeAll(context: Context): Boolean = prefs(context).getBoolean("rail-recents-see-all", true)
+
+    fun setCount(context: Context, value: Int) = prefs(context).edit().putInt("rail-recents-count", value).apply()
+    fun setMore(context: Context, value: Boolean) = prefs(context).edit().putBoolean("rail-recents-more", value).apply()
+    fun setSeeAll(context: Context, value: Boolean) = prefs(context).edit().putBoolean("rail-recents-see-all", value).apply()
+}
+
 /** Drawer rail rows the person hid from More › Show in rail (iOS RailTabsStore), per mode. */
 internal object RailTabPrefs {
     private const val FILE = "allternit_shell"

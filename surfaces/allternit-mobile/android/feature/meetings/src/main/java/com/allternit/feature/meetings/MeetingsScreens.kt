@@ -141,6 +141,7 @@ fun MeetingsScreen(host: MeetingsHost, focusMeetingId: String? = null) {
         }
         null -> BackHandler { host.onClose() }
     }
+    com.allternit.core.design.AciViewIntroHost(com.allternit.core.design.AciViewIntro.Meetings, host.signedIn)
 
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("meetingsScreen")) {
         Header("Meetings", leadingIcon = DesignR.drawable.ph_x, leadingLabel = "Close meetings", onLeading = host.onClose,
