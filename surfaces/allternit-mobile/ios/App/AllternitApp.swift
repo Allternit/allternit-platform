@@ -111,7 +111,11 @@ struct AllternitApp: App {
                     EmptyView()
                 }
             }
+            // D2-13f app lock: locked at launch when on; signed out drops it.
             .onAppear { AppLockStore.shared.appeared() }
+            .onChange(of: isKnownSignedOut, initial: true) { _, signedOut in
+                if signedOut { AppLockStore.shared.signedOut() }
+            }
             .task { await AgentAskStore.shared.refreshAll() }
             .onChange(of: scenePhase) { _, newPhase in
                 AppLockStore.shared.sceneChanged(newPhase)
@@ -199,6 +203,15 @@ struct AllternitApp: App {
                 skipAuthRequested = true
             })
         }
+    }
+
+    /// True only when the app knows nobody is signed in (Clerk has loaded and
+    /// has no session, or Clerk is not set up). While Clerk is still loading
+    /// it is false, so a signed-in launch never loses its lock to a race.
+    private var isKnownSignedOut: Bool {
+        if shouldSkipAuth || authManager.isSignedIn || SampleWorkspace.isEnabled { return false }
+        guard authManager.isClerkConfigured else { return true }
+        return Clerk.shared.isLoaded && Clerk.shared.session == nil
     }
 
     /// DEBUG-only: true when the `-skip-auth` launch argument is present or

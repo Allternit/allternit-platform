@@ -28,26 +28,42 @@ struct PrivacySettingsView: View {
     var body: some View {
         // Dot title that docks into the bar on scroll (UI feedback I13).
         DockingTitleList(title: "Privacy") {
+            // D2-13f app lock (Android twin D2-13g "Lock Allternit"): on by
+            // default; turning it on or off asks for Face ID / passcode first.
             Section {
                 Toggle(isOn: Binding(
                     get: { appLock.isEnabled },
                     set: { on in Task { await appLock.setEnabled(on) } }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Lock with Face ID")
+                        Text("Lock Allternit")
                             .font(.subheadline)
                             .foregroundColor(Color("TextPrimary"))
-                        Text("Ask for Face ID or your passcode when you open Allternit.")
+                        Text(appLock.deviceSecure
+                             ? "Ask for \(appLock.unlockMethods) when you open Allternit or come back after \(Int(AppLockStore.grace.components.seconds)) seconds away."
+                             : AppLockStore.noPasscodeReason)
                             .font(.caption)
                             .foregroundColor(Color("TextSecondary"))
                     }
                 }
                 .tint(Color("AccentPrimary"))
+                .disabled(!appLock.deviceSecure || appLock.authenticating)
+                .accessibilityIdentifier("privacyAppLock")
+
+                if !appLock.deviceSecure {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        SettingsRowLabel(title: "Open Settings", systemImage: "gear", chevron: true)
+                    }
+                    .accessibilityIdentifier("privacyAppLockSettings")
+                }
             } footer: {
                 if let message = appLock.message {
                     Text(message).foregroundColor(Theme.statusError)
                 }
             }
+            .onAppear { appLock.refreshDeviceSecure() }
 
             Section {
                 Toggle(isOn: $settings.improveModel) {
