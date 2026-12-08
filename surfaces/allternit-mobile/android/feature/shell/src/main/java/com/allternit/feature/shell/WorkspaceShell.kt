@@ -792,7 +792,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         currentModel = { models.selectedId to models.selected?.let { models.level(it) } },
         noComputer = { store.noComputer },
         openTerminal = { id -> openCodeTerminal(id) },
-        backdrop = { botId, hex -> BotBackdrop(botId, hex) },
+        backdrop = { bot -> com.allternit.feature.shell.backdrop.BotLookBackdrop(bot) },
+        lookSheet = { bot, onSaved, onDismiss -> com.allternit.feature.shell.backdrop.BotLookSheet(bot, onSaved, onDismiss) },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         openSession = { id -> openSessionId(id) },
         replayIntro = { ModeIntroGate.replay(ShellMode.Bots) },
@@ -1628,15 +1629,6 @@ private fun ProjectBackdrop(scopeId: String) {
     val backdrops = remember(context) { StageBackdropStore.get(context) }
     val variant = backdrops.variantFor(BackdropSurface.Project, BackdropScope.project(scopeId))
     if (variant != "plain") StageBackdrop(variant = variant, modifier = Modifier.fillMaxSize())
-}
-
-/** The StageBackdrop behind a bot chat (iOS BotChatSessionView: the bot's look, else the Bot chats default). */
-@Composable
-private fun BotBackdrop(botId: String, colorHex: String?) {
-    val context = LocalContext.current
-    val backdrops = remember(context) { StageBackdropStore.get(context) }
-    val variant = backdrops.variantFor(BackdropSurface.Bot, BackdropScope.bot(botId))
-    if (variant != "plain") StageBackdrop(variant = variant, modifier = Modifier.fillMaxSize(), colors = listOf(colorHex))
 }
 
 /**

@@ -73,6 +73,10 @@ data class BotRecord(val raw: JsonObject) {
     val displayName: String get() = profile.str("displayName")?.takeIf { it.isNotEmpty() } ?: name
     val tagline: String get() = profile.str("tagline")?.takeIf { it.isNotEmpty() } ?: (description ?: "@$name")
     val accentHex: String? get() = profile.str("accentColor")?.takeIf { it.isNotEmpty() }
+    /** The bot's own screen look (`botProfile.stage`, platform #3760): a backdrop id, null until one is saved. */
+    val stageVariant: String? get() = profile.child("stage").str("variant")?.takeIf { it.isNotEmpty() }
+    /** The look's background colour (hex), null for the theme colour. */
+    val stageColor: String? get() = profile.child("stage").str("color")?.takeIf { it.isNotEmpty() }
     /** iOS AgentRecord.kokoroVoiceId: the bot's Kokoro voice (`config.voice.voice_id`, `config.voice` as a string, or `config.voice_id`). */
     val kokoroVoiceId: String? get() = (config.child("voice").str("voice_id") ?: config.str("voice") ?: config.str("voice_id"))?.takeIf { it.isNotEmpty() }
     /** iOS AgentRecord.isMainBot: the chief of staff. */

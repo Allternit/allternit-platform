@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * The bot-screen backgrounds (iOS StageBackdropModel.swift, allternit-ai stage-backdrop-model.ts).
- * Two sets share one preference: Classic (thirteen soft looks drawn in the screen's colours) and
+ * Two sets share one preference: Classic (twenty-two looks drawn in the screen's colours) and
  * ASCII (twenty looks drawn in characters).
  */
 internal class BackdropOption(val id: String, val name: String, val note: String)
@@ -58,6 +58,33 @@ internal object StageBackdrops {
         BackdropOption("fireflies", "Fireflies", "Small points drift and blink, warm in the dark"),
         BackdropOption("dusk", "Dusk", "A sky gradient that shifts slowly, your colour glowing low"),
         BackdropOption("plain", "Plain", "Today's flat colour, for those who want it still"),
+        // The nine added with the Look sheet (Shell IA M4): patterns and scenes.
+        BackdropOption("sunrise", "Sunrise", "A warm glow rising from the bottom edge"),
+        BackdropOption("paper", "Paper", "Fine horizontal lines, like ruled paper"),
+        BackdropOption("dots", "Dots", "An even dot grid"),
+        BackdropOption("contours", "Contours", "Thin rings, like a map's height lines"),
+        BackdropOption("stripes", "Stripes", "Wide diagonal stripes in your colour"),
+        BackdropOption("linen", "Linen", "A woven crosshatch, very faint"),
+        BackdropOption("checker", "Checker", "A faint checkerboard"),
+        BackdropOption("night", "Night sky", "Stars on a deep gradient"),
+        BackdropOption("rain", "Rain glass", "Fine streaks on dark glass"),
+    )
+
+    /** The Look sheet's three groups (allternit-ai LOOK_GROUPS): all 22 Classic looks. */
+    val lookGroups: List<Pair<String, List<String>>> = listOf(
+        "Soft" to listOf("plain", "dusk", "aurora", "mesh", "spotlight", "horizon", "sunrise", "silk", "prism", "lava"),
+        "Pattern" to listOf("paper", "grid", "dots", "contours", "stripes", "linen", "checker"),
+        "Scene" to listOf("night", "constellation", "fireflies", "bokeh", "rain"),
+    )
+
+    /**
+     * The Look sheet's background colours (allternit-ai BotLookSheet BACKGROUND_COLOURS, iOS
+     * BotLookGroups.colours): the shared product list. The first, Theme (null), is no colour of its own.
+     */
+    val lookColours: List<Pair<String?, String>> = listOf(
+        null to "Theme", "#F3F4F6" to "Mist", "#E8EEF9" to "Sky", "#E6F2EC" to "Mint", "#F6EAE4" to "Blush",
+        "#EFE8F5" to "Lilac", "#F7F1D8" to "Butter", "#DCE9F7" to "Ice", "#1F1F1E" to "Graphite",
+        "#23283A" to "Midnight", "#1D2A24" to "Pine",
     )
 
     val ascii: List<BackdropOption> = AsciiScenes.all.map { BackdropOption(it.id, it.name, it.note) }

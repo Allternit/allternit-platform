@@ -81,8 +81,6 @@ import com.allternit.core.design.R as DesignR
 
 /** iOS BotFormData: the fixed choices of the bot form. */
 object BotFormData {
-    val createAccents = listOf("#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f97316", "#10b981", "#06b6d4", "#3b82f6", "#64748b")
-    val editAccents = listOf("#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f43f5e", "#f97316", "#f59e0b", "#10b981", "#06b6d4", "#0ea5e9", "#3b82f6", "#64748b")
     val categories = listOf("research" to "Research", "code" to "Code", "writing" to "Writing", "data" to "Data", "sales" to "Sales", "design" to "Design", "ops" to "Operations", "custom" to "Custom")
     val tools = listOf(
         "web_search" to "Web search", "web_fetch" to "Web fetch", "file_read" to "File read", "file_write" to "File write",
@@ -185,7 +183,7 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
     var description by remember { mutableStateOf("") }
     var systemPrompt by remember { mutableStateOf("") }
     var welcome by remember { mutableStateOf("") }
-    var accent by remember { mutableStateOf("#B08D6E") }
+    var accent by remember { mutableStateOf(BotAccentPalette.GRAPHITE) }
     var category by remember { mutableStateOf("custom") }
     val tools = remember { mutableStateListOf<String>() }
     var desktopEnabled by remember { mutableStateOf(false) }
@@ -239,7 +237,7 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                 displayName = b.displayName
                 tagline = storedProfile.str("tagline").orEmpty()
                 category = storedProfile.str("botCategory") ?: "custom"
-                accent = storedProfile.str("accentColor") ?: "#B08D6E"
+                accent = storedProfile.str("accentColor") ?: BotAccentPalette.GRAPHITE
                 welcome = storedProfile.str("welcomeMessage").orEmpty()
                 description = b.description.orEmpty()
                 systemPrompt = b.systemPrompt.orEmpty()
@@ -444,7 +442,8 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                 else -> {
                     LibraryField("", displayName, "Name your bot", "botFormName") { displayName = it; look.push(displayName = it) }
                     if (editing && handle.isNotEmpty()) Text("Handle: @$handle", color = c.textTertiary, fontSize = 12.sp)
-                    AccentRow(if (editing) BotFormData.editAccents else BotFormData.createAccents, accent) { accent = it; look.push(accent = it) }
+                    // 24 swatches + a custom colour with the 3:1 guard (Shell IA M3).
+                    BotAccentPicker(accent, onPick = { accent = it; look.push(accent = it) })
                     Label("Look")
                     BotLookEditor(look)
                     if (editing) {
@@ -524,21 +523,6 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
 private fun SectionTitle(title: String, sub: String) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(title, color = AllternitTheme.colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     Text(sub, color = AllternitTheme.colors.textSecondary, fontSize = 12.5.sp)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AccentRow(colors: List<String>, selected: String, onPick: (String) -> Unit) {
-    val c = AllternitTheme.colors
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        colors.forEach { hex ->
-            val on = hex.equals(selected, ignoreCase = true)
-            Box(
-                Modifier.size(30.dp).clip(CircleShape).background(hexColor(hex)).border(if (on) 3.dp else 0.dp, c.textPrimary, CircleShape)
-                    .testTag("botFormAccent$hex").clickable(role = Role.RadioButton) { onPick(hex) }.semantics { contentDescription = "Accent $hex" + if (on) ", selected" else "" },
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -893,7 +877,7 @@ private fun parseTeam(text: String): Pair<String, List<ImportedBot>> {
     fun member(m: JsonObject): ImportedBot? {
         val name = s(m, "displayName").ifEmpty { s(m, "name") }.ifEmpty { return null }
         val title = s(m, "title")
-        val color = s(m.child("appearance"), "color").ifEmpty { s(m, "accentColor").ifEmpty { "#B08D6E" } }
+        val color = s(m.child("appearance"), "color").ifEmpty { s(m, "accentColor").ifEmpty { BotAccentPalette.GRAPHITE } }
         return ImportedBot(name, s(m, "description").ifEmpty { title }, s(m, "systemPrompt"), s(m, "tagline").ifEmpty { title }, s(m, "welcomeMessage"), color)
     }
     val format = s(json, "format")

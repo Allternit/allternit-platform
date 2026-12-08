@@ -54,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -139,6 +141,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     var detailsOpen by remember { mutableStateOf(false) }
     var environment by remember(sessionId) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
     var editOpen by remember { mutableStateOf(false) }
+    var lookOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var acting by remember { mutableStateOf(false) }
@@ -365,7 +368,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             }
     }
     Box(Modifier.fillMaxSize().testTag("botChatScreen")) {
-        host.backdrop(bot.id, bot.accentHex)
+        host.backdrop(bot)
         if (framed) BotDockFrame { dockMod -> Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, dockMod) } }
         else Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, Modifier) }
         // Full-screen voice mode on the bot stage (iOS fullScreenCover), over the whole bot chat.
@@ -387,6 +390,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 NavRow("Details", DesignR.drawable.ph_info, null, "botMenuDetails", last = false) { menuOpen = false; detailsOpen = true }
             }
             NavRow(if (store.isPinned(bot.id)) "Unpin" else "Pin", com.allternit.core.design.R.drawable.ph_star, null, "botMenuPin", last = false) { store.togglePin(bot.id); menuOpen = false }
+            // Look (Shell IA M4): background colour + 22 looks, in the ⋯ menu (not a header button).
+            NavRow("Look", com.allternit.core.design.R.drawable.ph_paint_brush, null, "botMenuLook", last = false) { menuOpen = false; lookOpen = true }
             NavRow("Edit bot", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botMenuEdit", last = false) { menuOpen = false; editOpen = true }
             NavRow("Bot settings", com.allternit.core.design.R.drawable.ph_gear, null, "botMenuSettings", last = bot.isPrimaryTemplateBot) { menuOpen = false; deck = DeckTab.Bot } // the deck's Bot page, same as the bot chip (web: gear sets deck to Bot)
             if (!bot.isPrimaryTemplateBot) NavRow("Delete bot", DesignR.drawable.ph_trash, null, "botMenuDelete", destructive = true) { menuOpen = false; deleteOpen = true }
@@ -407,6 +412,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             onDismiss = { detailsOpen = false },
         )
     }
+    if (lookOpen) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })
     if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host.backend) { editOpen = false; scope.launch { store.refreshAll() } }
     if (deleteOpen) ConfirmSheet(
         title = "Delete ${bot.displayName}?", message = "Its chats, routines and files go with it. This can't be undone.",
@@ -433,9 +439,22 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
 private fun DeckButton(label: String, on: Boolean, testTag: String, icon: Int, meta: String? = null, dot: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    // Desktop top deck: icon + 13sp label, no pill; the open tab reads in the primary colour.
+    // Desktop top deck: icon + 13sp label; the open tab reads in the primary colour and sits on liquid
+    // glass (Shell IA M5, selected tab only; the rest of the deck is unchanged). Solid when the system
+    // turns blur off (battery saver, "reduce transparency"/window blurs off) or the OS has no blur.
+    val glass = rememberDeckGlassAvailable()
+    val shape = RoundedCornerShape(8.dp)
+    val dark = c.bgPrimary.luminance() < 0.5f
+    val selectedLook = when {
+        !on -> Modifier
+        glass -> Modifier.shadow(2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(c.bgPanel.copy(alpha = if (dark) 0.42f else 0.72f), c.bgPanel.copy(alpha = if (dark) 0.24f else 0.48f))))
+            .border(0.5.dp, Color.White.copy(alpha = if (dark) 0.16f else 0.60f), shape)
+        else -> Modifier.clip(shape).background(c.borderStrong)
+    }
     Row(
-        modifier.clip(RoundedCornerShape(8.dp)).testTag(testTag)
+        modifier.then(selectedLook).clip(shape).testTag(testTag)
             .clickable(role = Role.Tab) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -649,5 +668,15 @@ private fun Chip(title: String, onRemove: () -> Unit) {
     Row(Modifier.clip(CircleShape).background(c.fillNeutral).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = c.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
         LibraryIconButton(com.allternit.core.design.R.drawable.ph_x, "Remove $title", iconSize = 12, onClick = onRemove)
+    }
+}
+
+/** True when the system allows blur (API 31+, window blurs on: off under battery saver or when the person turns blur/transparency down). */
+@Composable
+private fun rememberDeckGlassAvailable(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) false
+        else context.getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true
     }
 }
