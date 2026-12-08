@@ -377,6 +377,15 @@ const REVOKE: &[&str] = &[
     "UPDATE anthropic_connections SET status = 'disconnected', refresh_token_ciphertext = NULL, refresh_token_nonce = NULL WHERE user_id = $1",
     "DELETE FROM anthropic_link_requests WHERE user_id = $1",
     "UPDATE runtime_devices SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked_at IS NULL",
+    // Google Drive (migration 182): the sealed tokens move into the revoke
+    // queue in one statement, the way disconnect does, so the Drive cleanup
+    // worker revokes the refresh token at Google after the connection rows
+    // are erased. The Google call stays off this path (best-effort, retried
+    // by the worker). A retry finds no tokens left and queues nothing twice;
+    // with no Drive connection (Google not configured) it changes nothing.
+    "WITH taken AS (SELECT user_id, tenant, sealed_tokens FROM drive_google_connections WHERE user_id = $1 AND sealed_tokens IS NOT NULL FOR UPDATE), \
+     queued AS (INSERT INTO drive_google_cleanup (id, user_id, tenant, sealed_revoke) SELECT gen_random_uuid(), user_id, tenant, sealed_tokens FROM taken) \
+     UPDATE drive_google_connections c SET sealed_tokens = NULL FROM taken WHERE c.user_id = taken.user_id AND c.tenant = taken.tenant",
 ];
 
 /// Stops the charges that run without a subscription: the auto top-up, and
@@ -1125,5 +1134,50 @@ mod tests {
             assert_eq!(count(&db, &format!("SELECT count(*) FROM {table} WHERE user_id = 'user_gone'")).await, 0, "{table}");
             assert_eq!(count(&db, &format!("SELECT count(*) FROM {table} WHERE user_id = 'user_stays'")).await, 1, "{table}");
         }
+    }
+
+    /// Erasing an account queues its Google Drive refresh token for the
+    /// Drive cleanup worker to revoke at Google (no Google call here), before
+    /// ERASE removes the connection rows; the queue row outlives the erase.
+    /// Someone else's Drive link is untouched, and a retried erase queues
+    /// nothing twice.
+    #[tokio::test]
+    async fn erase_queues_the_google_drive_revoke_before_removing_the_link() {
+        let db = crate::routes::test_support::test_pool().await;
+        sqlx::raw_sql(include_str!("../../migrations_pg/182_drive_google.sql"))
+            .execute(&db)
+            .await
+            .expect("182 applies");
+        for user in ["user_gone", "user_stays"] {
+            sqlx::query(
+                "INSERT INTO drive_google_connections (user_id, tenant, source_id, generation, sealed_tokens)
+                 VALUES ($1, 'org_1', gen_random_uuid(), gen_random_uuid(), 'sealed-' || $1::text)",
+            )
+            .bind(user)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+
+        let revoke: Vec<&str> = REVOKE.iter().copied().filter(|s| s.contains("drive_google_")).collect();
+        assert_eq!(revoke.len(), 1);
+        run_all(&db, &revoke, "user_gone").await.unwrap();
+        run_all(&db, &revoke, "user_gone").await.unwrap();
+        for (sql, want) in [
+            ("SELECT count(*) FROM drive_google_cleanup WHERE user_id = 'user_gone' AND tenant = 'org_1' \
+              AND sealed_revoke = 'sealed-user_gone' AND object_key IS NULL AND copy_id IS NULL", 1),
+            ("SELECT count(*) FROM drive_google_cleanup", 1),
+            ("SELECT count(*) FROM drive_google_connections WHERE user_id = 'user_gone' AND sealed_tokens IS NULL", 1),
+            ("SELECT count(*) FROM drive_google_connections WHERE user_id = 'user_stays' AND sealed_tokens = 'sealed-user_stays'", 1),
+        ] {
+            assert_eq!(count(&db, sql).await, want, "{sql}");
+        }
+
+        for (table, condition) in ERASE.iter().filter(|(t, _)| t.starts_with("drive_google_")) {
+            sqlx::query(&format!("DELETE FROM {table} WHERE {condition}")).bind("user_gone").execute(&db).await.unwrap();
+        }
+        assert_eq!(count(&db, "SELECT count(*) FROM drive_google_connections WHERE user_id = 'user_gone'").await, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM drive_google_connections WHERE user_id = 'user_stays'").await, 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM drive_google_cleanup WHERE user_id = 'user_gone' AND sealed_revoke IS NOT NULL").await, 1);
     }
 }
