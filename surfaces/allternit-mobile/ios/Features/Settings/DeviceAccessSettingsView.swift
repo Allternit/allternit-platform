@@ -99,6 +99,10 @@ struct DeviceAccessSettingsView: View {
                 Text(access.enabled[kind] == true ? "On. iOS access allowed." : "Off. iOS access allowed.")
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
+            case .unknown:
+                Text("Checking iOS access…")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
             case .notDetermined:
                 Text("Not asked yet. iOS asks when you turn it on.")
                     .font(.system(size: 13))

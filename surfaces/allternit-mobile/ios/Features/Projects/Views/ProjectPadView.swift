@@ -166,7 +166,6 @@ private struct EmptyStatePadNote: View {
 private struct PadCard<Content: View>: View {
     let title: String
     let size: PadSize
-    var phoneTabs: AnyView? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -775,6 +774,8 @@ struct ProjectTabCard<Content: View>: View {
     let needsText: String
     let onNeeds: () -> Void
     let statusLine: String?
+    /// Replaces the Pad | List picker (the phone's Al · Pad · Threads tabs).
+    var phoneTabs: AnyView? = nil
     @ViewBuilder var content: () -> Content
 
     @Environment(\.colorScheme) private var scheme

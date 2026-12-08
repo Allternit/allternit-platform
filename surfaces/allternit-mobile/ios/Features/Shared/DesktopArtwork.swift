@@ -437,7 +437,7 @@ struct ConnectionHardware: View {
 private struct ConnectionHardwareDrawing: View, Animatable {
     var progress: Double
     var error: Bool
-    var animatableData: Double { get { progress } set { progress = newValue } }
+    nonisolated var animatableData: Double { get { progress } set { progress = newValue } }
     var body: some View {
         Canvas { original, size in
             var c = original
