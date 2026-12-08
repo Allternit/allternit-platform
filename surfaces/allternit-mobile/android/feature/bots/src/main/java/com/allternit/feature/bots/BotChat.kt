@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.AllternitColorScheme
+import com.allternit.core.design.AllternitColors
+import com.allternit.core.design.LocalAllternitColors
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
@@ -268,6 +272,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     LaunchedEffect(deck) { frame.reset() }
     // The bot chip (iOS bot pill): the face opens the stage, the name opens the bot page.
     val botPill: @Composable () -> Unit = {
+        @Suppress("NAME_SHADOWING") val c = AllternitTheme.colors // drawn over the bot's look (readableScheme)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.clip(CircleShape).clickable(enabled = !onStage, onClickLabel = "Show ${bot.displayName}") { deck = DeckTab.Thread; docked = false }.testTag("botChipFace")) {
                 BotStatusAvatar(bot, 28.dp, working = live.third && !live.second, waiting = live.second)
@@ -286,6 +291,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     }
     // The chat column; on Threads and Tasks it runs inside BotDockFrame, which gives the header the list's scroll.
     val chatColumn: @Composable ColumnScope.(Modifier) -> Unit = { dockMod ->
+        @Suppress("NAME_SHADOWING") val c = AllternitTheme.colors // the readable scheme over the bot's look (readableScheme)
             if (framed) BotFrameHeader(
                 tasks = deck == DeckTab.Tasks, frame = frame,
                 onBack = nav::back, botPill = botPill,
@@ -369,8 +375,12 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     }
     Box(Modifier.fillMaxSize().testTag("botChatScreen")) {
         host.backdrop(bot)
-        if (framed) BotDockFrame { dockMod -> Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, dockMod) } }
-        else Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, Modifier) }
+        // A light look in dark theme (or a dark look in light theme) swaps the text colours over it (body ≥ 4.5:1).
+        val lookBg = host.lookColorHex(bot)?.let { BotAccentPalette.color(it) }
+        CompositionLocalProvider(LocalAllternitColors provides readableScheme(AllternitTheme.colors, lookBg)) {
+            if (framed) BotDockFrame { dockMod -> Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, dockMod) } }
+            else Column(Modifier.fillMaxSize().statusBarsPadding()) { chatColumn(this, Modifier) }
+        }
         // Full-screen voice mode on the bot stage (iOS fullScreenCover), over the whole bot chat.
         VoiceFullSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
     }
@@ -679,4 +689,24 @@ private fun rememberDeckGlassAvailable(): Boolean {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) false
         else context.getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true
     }
+}
+
+private fun contrast(a: Color, b: Color): Float {
+    val la = a.luminance(); val lb = b.luminance()
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+/**
+ * The colour scheme whose text reads on a bot look's background [bg] (WCAG body text ≥ 4.5:1): the theme's own
+ * when it already reads, else the other theme's, else the better one with black or white body text. Null [bg]
+ * (the look follows the theme) keeps [theme].
+ */
+internal fun readableScheme(theme: AllternitColorScheme, bg: Color?): AllternitColorScheme {
+    if (bg == null) return theme
+    val schemes = listOf(theme) + listOf(AllternitColors.Light, AllternitColors.Dark).filter { it != theme }
+    schemes.firstOrNull { contrast(it.textPrimary, bg) >= 4.5f && contrast(it.textSecondary, bg) >= 4.5f }?.let { return it }
+    val best = schemes.maxBy { contrast(it.textPrimary, bg) }
+    if (contrast(best.textPrimary, bg) >= 4.5f) return best
+    val ink = if (contrast(Color.Black, bg) >= contrast(Color.White, bg)) Color.Black else Color.White
+    return best.copy(textPrimary = ink, textSecondary = ink.copy(alpha = 0.78f))
 }
