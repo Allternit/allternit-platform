@@ -33,20 +33,23 @@ struct ShellSearchView: View {
     @ObservedObject private var homeStore = ACIHomeStore.shared
     @ObservedObject private var live = ACIHomeLive.shared
     @State private var query = ""
+    @State private var dateMode: SessionDateMode = .list
     @FocusState private var focused: Bool
 
     private var needle: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private var matchedSessions: [AgentSession] {
-        guard !needle.isEmpty else { return [] }
+    private var calendarSessions: [AgentSession] {
+        guard !needle.isEmpty else { return sessions }
         return sessions.filter { session in
             (session.name ?? "").lowercased().contains(needle)
                 || (session.description ?? "").lowercased().contains(needle)
         }
-        .prefix(40)
-        .map { $0 }
+    }
+
+    private var matchedSessions: [AgentSession] {
+        needle.isEmpty ? [] : Array(calendarSessions.prefix(40))
     }
 
     private var matchedProjects: [CoworkProject] {
@@ -136,88 +139,104 @@ struct ShellSearchView: View {
                 .accessibilityLabel("Close search")
                 .accessibilityIdentifier("shellSearchClose")
             }
-            List {
-                if matchedViews.isEmpty && matchedComputers.isEmpty && matchedActions.isEmpty
-                    && matchedSessions.isEmpty && matchedProjects.isEmpty && matchedBots.isEmpty {
-                    FriendlyInlineStateView(
-                        style: .empty,
-                        icon: "magnifyingglass",
-                        title: "No results",
-                        message: "Nothing matches “\(query)”.",
-                        art: .search
-                    )
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                } else {
-                    if !matchedViews.isEmpty {
-                        Section("Views") {
-                            ForEach(matchedViews, id: \.self) { id in
-                                row(icon: ACIViewMeta.symbol(id), title: ACIViewMeta.label(id), subtitle: nil) {
-                                    dismiss()
-                                    onOpenView(id)
-                                }
-                                .accessibilityIdentifier("shellSearchView\(id)")
-                            }
-                        }
+            SessionDateModeControl(mode: $dateMode)
+                .padding(.horizontal, 16)
+            if dateMode != .list {
+                ScrollView {
+                    SessionDateBrowser(sessions: calendarSessions, mode: $dateMode) { session in
+                        dismiss()
+                        onOpenSession(session)
                     }
-                    if !matchedComputers.isEmpty {
-                        Section("Computers") {
-                            ForEach(matchedComputers) { computer in
-                                row(icon: "desktopcomputer", title: computer.name, subtitle: computer.status.capitalized) {
-                                    dismiss()
-                                    onOpenView("computers")
-                                }
-                                .accessibilityIdentifier("shellSearchComputer\(computer.id)")
-                            }
-                        }
-                    }
-                    if !matchedActions.isEmpty {
-                        Section("Actions") {
-                            ForEach(matchedActions) { action in
-                                row(icon: action.icon, title: action.label, subtitle: nil) {
-                                    runAction(action)
-                                }
-                                .accessibilityIdentifier("shellSearchAction\(action.id)")
-                            }
-                        }
-                    }
-                    if !matchedSessions.isEmpty {
-                        Section("Chats & threads") {
-                            ForEach(matchedSessions) { session in
-                                row(icon: Self.icon(for: session), title: session.displayTitle, subtitle: Self.surfaceLabel(for: session)) {
-                                    dismiss()
-                                    onOpenSession(session)
+                    .padding(16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            } else {
+                List {
+                    if matchedViews.isEmpty && matchedComputers.isEmpty && matchedActions.isEmpty
+                        && matchedSessions.isEmpty && matchedProjects.isEmpty && matchedBots.isEmpty {
+                        FriendlyInlineStateView(
+                            style: .empty,
+                            icon: "magnifyingglass",
+                            title: "No results",
+                            message: "Nothing matches “\(query)”.",
+                            art: .search
+                        )
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                    } else {
+                        if !matchedViews.isEmpty {
+                            Section("Views") {
+                                ForEach(matchedViews, id: \.self) { id in
+                                    row(icon: ACIViewMeta.symbol(id), title: ACIViewMeta.label(id), subtitle: nil) {
+                                        dismiss()
+                                        onOpenView(id)
+                                    }
+                                    .accessibilityIdentifier("shellSearchView\(id)")
                                 }
                             }
                         }
-                    }
-                    if !matchedProjects.isEmpty {
-                        Section("Projects") {
-                            ForEach(matchedProjects) { project in
-                                row(icon: "folder", title: project.title, subtitle: nil) {
-                                    dismiss()
-                                    onOpenProject(project)
+                        if !matchedComputers.isEmpty {
+                            Section("Computers") {
+                                ForEach(matchedComputers) { computer in
+                                    row(icon: "desktopcomputer", title: computer.name, subtitle: computer.status.capitalized) {
+                                        dismiss()
+                                        onOpenView("computers")
+                                    }
+                                    .accessibilityIdentifier("shellSearchComputer\(computer.id)")
                                 }
                             }
                         }
-                    }
-                    if !matchedBots.isEmpty {
-                        Section("Bots") {
-                            ForEach(matchedBots) { bot in
-                                row(icon: "cpu", title: bot.name, subtitle: nil) {
-                                    dismiss()
-                                    onOpenBot(bot)
+                        if !matchedActions.isEmpty {
+                            Section("Actions") {
+                                ForEach(matchedActions) { action in
+                                    row(icon: action.icon, title: action.label, subtitle: nil) {
+                                        runAction(action)
+                                    }
+                                    .accessibilityIdentifier("shellSearchAction\(action.id)")
+                                }
+                            }
+                        }
+                        if !matchedSessions.isEmpty {
+                            Section("Chats & threads") {
+                                ForEach(matchedSessions) { session in
+                                    row(icon: Self.icon(for: session), title: session.displayTitle, subtitle: Self.surfaceLabel(for: session)) {
+                                        dismiss()
+                                        onOpenSession(session)
+                                    }
+                                }
+                            }
+                        }
+                        if !matchedProjects.isEmpty {
+                            Section("Projects") {
+                                ForEach(matchedProjects) { project in
+                                    row(icon: "folder", title: project.title, subtitle: nil) {
+                                        dismiss()
+                                        onOpenProject(project)
+                                    }
+                                }
+                            }
+                        }
+                        if !matchedBots.isEmpty {
+                            Section("Bots") {
+                                ForEach(matchedBots) { bot in
+                                    row(icon: "cpu", title: bot.name, subtitle: nil) {
+                                        dismiss()
+                                        onOpenBot(bot)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
         }
         .background(Color("BgPrimary").ignoresSafeArea())
+        .onChange(of: dateMode) { _, value in
+            if value != .list { focused = false }
+        }
         .onAppear {
             focused = true
             projectStore.fetchProjectsIfNeeded()

@@ -179,6 +179,7 @@ internal fun SessionOverviewScreen(
     var query by remember { mutableStateOf("") }
     // SPEC batch 2: Search in the capsule drops the field in at the very top (Cancel closes); no floating bottom search.
     var searching by remember { mutableStateOf(false) }
+    val dateBrowser = rememberSessionDateBrowserState()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -347,7 +348,7 @@ internal fun SessionOverviewScreen(
     val listDock = com.allternit.core.design.rememberDockOffset(listState)
     val gridDock = com.allternit.core.design.rememberDockOffset(gridState)
     val dockOffset: () -> Float = when {
-        selecting -> ({ 0f })
+        selecting || dateBrowser.view != SessionDateView.List -> ({ 0f })
         layout == OverviewLayout.List -> listDock
         layout == OverviewLayout.Grid -> gridDock
         else -> ({ 0f })
@@ -427,8 +428,16 @@ internal fun SessionOverviewScreen(
                 },
             )
         }
+        if (!selecting) SessionDateViewControl(dateBrowser)
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(barScroll)) {
             when {
+                !selecting && dateBrowser.view != SessionDateView.List -> SessionDateBrowser(
+                    sessions = shown,
+                    state = dateBrowser,
+                    onOpen = ::open,
+                    loading = store.isLoading,
+                    error = store.loadError,
+                )
                 !store.hasLoaded && store.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
                 shown.isEmpty() && liveShown.isEmpty() && query.isNotEmpty() -> FriendlyState(
                     style = FriendlyStyle.Empty,

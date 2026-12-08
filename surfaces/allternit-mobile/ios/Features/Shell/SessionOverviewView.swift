@@ -35,6 +35,7 @@ struct SessionOverviewView: View {
     /// The chosen layout, kept across launches (useOverviewLayout).
     @AppStorage("allternit-phone-overview-layout") private var layoutRaw = Layout.grid.rawValue
     @State private var query = ""
+    @State private var dateMode: SessionDateMode = .list
     /// nil = all projects.
     @State private var group: String? = nil
     /// The card whose title is being renamed in place (⋯ → Rename).
@@ -161,6 +162,10 @@ struct SessionOverviewView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    if !select.selecting {
+                        SessionDateModeControl(mode: $dateMode)
+                            .padding(.horizontal, 16)
+                    }
                     content
                         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
                 }
@@ -297,6 +302,10 @@ struct SessionOverviewView: View {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 80)
+        } else if !select.selecting && dateMode != .list {
+            SessionDateBrowser(sessions: shown, mode: $dateMode, onOpen: open, loading: store.isLoading, error: store.loadError)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 96)
         } else if shown.isEmpty {
             VStack(spacing: 8) {
                 EmptyArt(kind: .search, size: .panel)

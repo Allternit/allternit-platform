@@ -110,10 +110,13 @@ internal fun ShellSearchScreen(
             computers = runCatching { com.allternit.feature.computer.spotlightComputers() }.getOrDefault(emptyList())
         }
     }
+    val dateBrowser = rememberSessionDateBrowserState()
     val needle = query.trim().lowercase()
-    val sessions = if (needle.isEmpty()) emptyList() else store.sessions.filter {
-        it.name.orEmpty().lowercase().contains(needle) || it.description.orEmpty().lowercase().contains(needle)
-    }.take(40)
+    val matchingSessions = store.sessions.filter {
+        needle.isEmpty() ||
+            it.name.orEmpty().lowercase().contains(needle) || it.description.orEmpty().lowercase().contains(needle)
+    }
+    val sessions = if (needle.isEmpty()) emptyList() else matchingSessions.take(40)
     val projectHits = if (needle.isEmpty()) emptyList() else projects.filter { it.title.lowercase().contains(needle) }
     val botHits = if (needle.isEmpty()) emptyList() else bots.filter { it.title.lowercase().contains(needle) }
 
@@ -148,7 +151,16 @@ internal fun ShellSearchScreen(
                     .padding(horizontal = 8.dp, vertical = 10.dp),
             )
         }
+        SessionDateViewControl(dateBrowser)
         when {
+            dateBrowser.view != SessionDateView.List -> SessionDateBrowser(
+                sessions = matchingSessions,
+                state = dateBrowser,
+                onOpen = onOpenSession,
+                loading = store.isLoading,
+                error = store.loadError,
+                modifier = Modifier.weight(1f),
+            )
             needle.isEmpty() -> Text(
                 "Search chats and projects.",
                 color = c.textSecondary,
