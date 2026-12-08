@@ -86,9 +86,19 @@ Where **+ New** and **Add a computer** open the sheet depends on sign-in: signed
 
 Conversation titles can occupy two lines. Their latest message appears underneath when available. Working and unread indicators remain beside each conversation.
 
-The top of the rail has one round mode button. It opens the same mode wheel as the home button above the composer. Terminal sessions and Code sessions show in Recents in every mode, with readable names.
+The top of the rail has one round mode button. It opens the same mode wheel as the home button above the composer. The switcher (orb or pill) lists **Home** and **Code**. ACI is not in it: open ACI from the **ACI** row at the bottom of the rail (or the phone drawer). Inside ACI the closed orb shows ACI's glyph, and the open switcher lights neither Home nor Code. Terminal sessions and Code sessions show in Recents in every mode, with readable names.
 
 Use **+** beside Recents to start a session. Open **Recents actions** (the three-dot button) for **Open all recents**, **Filters**, or **Continue CLI session**. Select the Recents heading to collapse or expand the list. The same section controls apply in Code and Browser modes, with their existing mode-specific actions.
+
+### Show more, Show less, See all
+
+Recents opens with 10 chats by default. Under the list:
+
+- **Show N more** adds the next chats. N is 10, or fewer when fewer are left.
+- **Show less** returns to the starting count.
+- **See all in Sessions** opens the full Sessions page.
+
+Each of the three can be turned off in **Edit rail** (see below). The starting count can be 3, 5 or 10.
 
 ## The mode wheel and its glyphs
 
@@ -110,9 +120,22 @@ Point at a session row for about 0.4 seconds and a small card shows its last few
 
 **Catalog** uses a storefront icon and lives in ACI. **More** opens ACI.
 
+## One row size
+
+Every row in the Desktop rail uses one size: a 13 px label at weight 500 and a 16 px icon, in the same left column. New, Bots, ACI, Search and any views you add line up. On a phone the drawer keeps its touch size (16.5 px labels, 44 px rows).
+
 ## Edit the rail
 
 Customizing now lives in **More ⋯** (see [Customize](#customize-sections-add-to-rail-and-recents)). The old **Edit sidebar** editor and the Home and Code tab rows (Projects, Artifacts, Automation Tasks, Customize) are replaced by the ACI views and **Add to rail**. With the keyboard, **Alt+↑** and **Alt+↓** still move a focused row.
+
+### Edit rail sheet
+
+The **+ Add to rail** row at the bottom of the rail, and the **...** on the ACI row, open the **Edit rail** sheet. Editing no longer makes the rail grow.
+
+- **Left:** what is on your rail, in order. Move or remove views and sections. The Recents settings are here too: how many chats to start with (3, 5 or 10) and whether **Show more** and **See all** appear.
+- **Right:** views you can add (search, then pick a tile) and new sections.
+
+Customizing inside the rail stays only for putting chats into sections.
 
 ## Wordmark
 
@@ -136,7 +159,9 @@ On desktop, drag the sidebar edge to adjust its width. New layouts start at 286 
 
 On ai.allternit.com at phone sizes and in the m.allternit.com PWA, navigation is the menu drawer, with the same rail as above. Tap **New** to open its menu upward. Touch has no drag, so use the **+** picker for sections. Recent conversation and Code session titles can occupy two lines. Rows retain their touch targets and existing actions, including swipe and reorder for conversations. **See all** beside Recents opens the same cards full screen.
 
-For implementation details, see [Sidebar layout](/architecture/sidebar-layout).
+The drawer has the same changes as the Desktop rail: Recents **Show more**, **Show less** and **See all**, an **ACI** row under Group chats in the Bots drawer, and **Add to rail**, which opens the Edit rail sheet. The mode switcher lists Home and Code; open ACI from its drawer row.
+
+For implementation details, see [Sidebar layout](/architecture/sidebar-layout). For small windows and the overlay rail, see [Window and panes](/surfaces/desktop#window-and-panes).
 
 ## Rail and tabs
 
@@ -152,6 +177,12 @@ Pages that list things share one header on Desktop: a block title, optional tabs
 4. **New** starts a new item, where the page has one (for example **New project** or **New task**). A page with no filter or layout leaves that button out.
 
 Recents, Artifacts, Projects, Automation Tasks, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors, Plugins and Freeweights Studio use it. Computers and Teach have the header with Search and New only. Phones keep their own headers.
+
+Long titles shorten so the capsule always stays pinned at the right. Every **+ New** button says what it makes, such as **New project** or **New task**.
+
+### Intro on each ACI view
+
+Each ACI view (Browser, Computers, Files, Extensions, Teach, Meetings) has a short animation at the top of the view. The first time you open a view, a short intro explains it. The intro shows once per account, on every device, so a view you have seen on your Mac does not show it again on your phone.
 
 ### The title docks on scroll
 
