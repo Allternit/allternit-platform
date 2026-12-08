@@ -350,7 +350,7 @@ internal fun ModeOrb(
     val modesPref = com.allternit.feature.computer.ShellEditPrefs.modes(prefsContext)
     if (!modesPref.shows(inRail)) return
     val modes = remember(modesPref) {
-        modesPref.shown.map { if (it == "chat") ShellMode.Home else ShellMode.Code } + ModeHubSpec.modes.filter { it != ShellMode.Home && it != ShellMode.Code }
+        modesPref.shown.map { when (it) { "chat" -> ShellMode.Home; "code" -> ShellMode.Code; "bot" -> ShellMode.Bots; else -> ShellMode.Aci } }
     }
     val c = AllternitTheme.colors
     val view = LocalView.current

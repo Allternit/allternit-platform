@@ -324,6 +324,7 @@ struct ACIHomeView: View {
                     .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
         .padding(.bottom, ShellOrbLineMetrics.bottom)
         .onDisappear { ShellOrbLineTracker.shared.report(orbLineId, centerY: nil) }

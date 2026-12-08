@@ -6402,12 +6402,19 @@
         "allternit-ai/src/shell/ShellRail.tsx",
         "allternit-ai/src/shell/FloatingWidgets.tsx",
         "allternit-ai/src/components/bots",
-        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx"
+        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
+        "allternit-ai/src/shell/rail/EditSheet.tsx",
+        "allternit-ai/src/shell/rail/RailViews.tsx"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes C and L (train-ready, not built, not live). The phone drawer reads the same hidden-rows storage. Files in the train-ready PRs (not on main yet): src/shell/rail/active-tab.ts, RailSearch.tsx, RailEditor.tsx, rail-tabs.ts, SessionHoverPreview.tsx."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
         }
       ],
       "evidence": [
@@ -6425,12 +6432,19 @@
         "allternit-ai/src/shell/mode-hub/ModeOrb.tsx",
         "allternit-ai/src/shell/mode-hub",
         "allternit-ai/src/shell/mode-buttons.ts",
-        "allternit-ai/src/components/composer-deck"
+        "allternit-ai/src/components/composer-deck",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
+        "allternit-ai/src/shell/rail/EditSheet.tsx",
+        "allternit-ai/src/shell/rail/RailViews.tsx"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes G and L (train-ready, not built, not live): glyph geometry from handoffs/desktop-ui-feedback-2026-11-29/glyphs-mode.json; lens has no blur so text behind it stays sharp; phone variant 41 px orb, 46 px pill. Files in the train-ready PRs (not on main yet): src/shell/mode-hub/ModeGlyph.tsx."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
         }
       ],
       "evidence": [
@@ -7040,6 +7054,10 @@
         {
           "on": "2026-12-06",
           "note": "Eoj picked snap layout option d (a plus c): while any window is snapped the widget column folds into one glass Widgets button in the top band beside the A:// pill (widgets return when the last window closes, or open as an overlay on click), and the smallest window drops from 480x360 to 400x300 (MIN_WINDOW), so every view that opens as a window must work at 400x300 (ai #1708)."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "ACI phone dock fits its pinned icon count. iOS uses ViewThatFits with a horizontal scrolling fallback; web phone/PWA uses intrinsic CSS width capped to available room. Zero pins hide the dock. Source changed; runtime verification pending."
         }
       ],
       "evidence": [

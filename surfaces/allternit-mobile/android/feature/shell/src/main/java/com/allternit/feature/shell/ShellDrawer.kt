@@ -175,6 +175,7 @@ internal fun ShellDrawer(
     val isCustomizing = customizing && hasSections
     // ACI rail (Shell IA 12-04 A5, web AciRailViews): every view from the ACI home store, Big cards on top; ⋯ edits it.
     val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
+    val railIcons = com.allternit.feature.computer.ShellEditPrefs.railIcons(pinContext)
     val railViewRows = com.allternit.feature.computer.ShellEditPrefs.railViews(pinContext)
     LaunchedEffect(mode, account?.userId) {
         if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
@@ -265,6 +266,22 @@ internal fun ShellDrawer(
                     onOpen = onOpenView,
                 ) else {
                 // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
+                if (railIcons.isNotEmpty()) item(key = "drawer-icons") {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(railIcons.size) { index ->
+                            val id = railIcons[index]
+                            val meta = com.allternit.feature.computer.AciViews.meta(id)
+                            androidx.compose.material3.IconButton(
+                                onClick = { onOpenView(id) },
+                                modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(c.bgPrimary).testTag("drawerShortcut_$id"),
+                            ) { Icon(painterResource(meta.icon), meta.label, tint = c.textPrimary, modifier = Modifier.size(20.dp)) }
+                        }
+                    }
+                }
                 items(railViewRows, key = { "rv-$it" }) { id ->
                     val meta = com.allternit.feature.computer.AciViews.meta(id)
                     Row(

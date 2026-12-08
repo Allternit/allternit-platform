@@ -635,6 +635,18 @@ struct HistorySidebarView: View {
                     .drawerRow()
             } else {
                 // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
+                if !railViewRows.icons.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(railViewRows.icons, id: \.self) { id in
+                                roundButton(systemName: RailViewMeta.symbol(id), label: RailViewMeta.label(id), id: "drawerShortcut-\(id)") {
+                                    Haptics.light()
+                                    openSectionView(id)
+                                }
+                            }
+                        }.padding(.horizontal, 14).padding(.vertical, 6)
+                    }.drawerRow(inset: false)
+                }
                 ForEach(railViewRows.views, id: \.self) { id in
                     Button {
                         Haptics.light()
@@ -1745,6 +1757,8 @@ struct EditRailSheet: View {
     @ObservedObject private var modes = ModesPrefs.shared
     @State private var tab: EditTab = .rail
     @State private var confirmReset = false
+    @State private var viewsPickerOpen = false
+    @State private var pinsPickerOpen = false
 
     @State private var bigSlot = 0
     @State private var bigPickerOpen = false
@@ -1792,6 +1806,8 @@ struct EditRailSheet: View {
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $bigPickerOpen) { BigPreviewPickerView(slot: bigSlot) }
+            .navigationDestination(isPresented: $viewsPickerOpen) { RailViewsPickerView().environment(\.editMode, .constant(.inactive)) }
+            .navigationDestination(isPresented: $pinsPickerOpen) { RailPinPickerView(chats: chats).environment(\.editMode, .constant(.inactive)) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Reset") { confirmReset = true }.accessibilityIdentifier("editReset")
@@ -1870,20 +1886,35 @@ struct EditRailSheet: View {
                 .accessibilityIdentifier("editRailViewRow-\(id)")
             }
             .onMove { railViews.move(fromOffsets: $0, toOffset: $1) }
-            NavigationLink { RailViewsPickerView() } label: { Label("Add a view", systemImage: "plus") }
+            Button { viewsPickerOpen = true } label: { Label("Add a view", systemImage: "plus") }
+                .buttonStyle(.borderless)
+                .environment(\.editMode, .constant(.inactive))
                 .accessibilityIdentifier("editRailViews")
-            NavigationLink { RailPinPickerView(chats: chats) } label: {
+            Button { pinsPickerOpen = true } label: {
                 HStack {
                     Label("Pinned chats", systemImage: "pin")
                     Spacer()
                     if !pinnedChats.isEmpty { Text("\(pinnedChats.count)").foregroundColor(Color("TextTertiary")) }
                 }
             }
+            .environment(\.editMode, .constant(.inactive))
+            .buttonStyle(.borderless)
             .accessibilityIdentifier("editRailPins")
         } header: {
             Text("On the Home and Code drawer")
         } footer: {
             Text("A view added here is its own row. Use a section to put views in a folder.")
+        }
+
+        Section {
+            ForEach(aciStore.order, id: \.self) { id in
+                Toggle(isOn: Binding(get: { railViews.icons.contains(id) }, set: { _ in railViews.toggleIcon(id) })) {
+                    Label(RailViewMeta.label(id), systemImage: RailViewMeta.symbol(id))
+                }
+                .accessibilityIdentifier("editDrawerIcon-\(id)")
+            }
+        } header: { Text("Drawer icons") } footer: {
+            Text("Add round shortcuts like Search. Each icon opens its view. Icons follow the order you add them.")
         }
 
         Section {

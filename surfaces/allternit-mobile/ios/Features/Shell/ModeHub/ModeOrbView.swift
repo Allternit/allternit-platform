@@ -530,7 +530,7 @@ struct ShellModeOrb: View {
     private func select(_ mode: ShellMode) {
         let from = modeStore.shellMode
         withAnimation(Motion.pick(PolishTokens.base, reduced: reduced)) {
-            modeStore.setShellMode(mode)
+            if mode == .bots { modeStore.openBotsRail() } else { modeStore.setShellMode(mode) }
         }
         NotificationCenter.default.post(name: ModeHubSpec.modeArrive, object: nil,
                                         userInfo: ["from": from.hubId, "to": mode.hubId])

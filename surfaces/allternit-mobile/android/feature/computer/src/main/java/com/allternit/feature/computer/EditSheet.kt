@@ -86,7 +86,7 @@ object EditSheetHost {
     var arrange by mutableStateOf(false)
 }
 
-/** The mode switcher prefs (key `allternit:rail:modes`, same JSON as web/iOS; ids `chat` / `code`). */
+/** The mode switcher prefs (key `allternit:rail:modes`, same JSON as web/iOS; ids `chat` / `code` / `bot` / `browser`). */
 data class ModesPref(
     val order: List<String> = ShellEditPrefs.MODE_IDS,
     val hidden: List<String> = emptyList(),
@@ -102,12 +102,13 @@ data class ModesPref(
  * (`allternit:rail:views`), the mode switcher (`allternit:rail:modes`) and the Recents count.
  */
 object ShellEditPrefs {
-    val MODE_IDS = listOf("chat", "code")
+    val MODE_IDS = listOf("chat", "code", "bot", "browser")
     private const val VIEWS = "allternit:rail:views"
     private const val MODES = "allternit:rail:modes"
     private const val RECENTS = "allternit:rail:recents-count"
     private val RECENTS_OPTIONS = listOf(3, 5, 10)
     private var views: MutableState<List<String>>? = null
+    private var icons: MutableState<List<String>>? = null
     private var modes: MutableState<ModesPref>? = null
     private var recents: MutableState<Int>? = null
 
@@ -117,6 +118,19 @@ object ShellEditPrefs {
         runCatching { (Json.parseToJsonElement(prefs(context).getString(VIEWS, null) ?: "[]") as JsonArray).mapNotNull { it.jsonPrimitive.contentOrNull } }
             .getOrDefault(emptyList()).filter { it in AciViews.ids }.distinct()
     ).also { views = it }).value
+
+    fun railIcons(context: Context): List<String> = (icons ?: mutableStateOf(
+        runCatching { (Json.parseToJsonElement(prefs(context).getString("allternit:rail:icons", null) ?: "[]") as JsonArray).mapNotNull { it.jsonPrimitive.contentOrNull } }
+            .getOrDefault(emptyList()).filter { it in AciViews.ids }.distinct()
+    ).also { icons = it }).value
+
+    fun toggleRailIcon(context: Context, id: String) {
+        if (id !in AciViews.ids) return
+        val now = railIcons(context)
+        val next = if (id in now) now - id else now + id
+        icons!!.value = next
+        prefs(context).edit().putString("allternit:rail:icons", buildJsonArray { next.forEach { add(JsonPrimitive(it)) } }.toString()).apply()
+    }
 
     fun toggleRailView(context: Context, id: String) {
         val now = railViews(context)
@@ -271,6 +285,16 @@ private fun RailTab(views: AciViewsState, onArrange: () -> Unit) {
     Chips(AciViews.ids.filter { it !in added }, tagPrefix = "editRailAdd_") { ShellEditPrefs.toggleRailView(context, it) }
     Note("A view added here is its own row. Sections hold folders.")
 
+    SectionHead("Drawer icons")
+    Group {
+        AciViews.ids.forEachIndexed { i, id ->
+            SwitchRow(AciViews.meta(id).label, id in ShellEditPrefs.railIcons(context), "editDrawerIcon_$id", first = i == 0) {
+                ShellEditPrefs.toggleRailIcon(context, id)
+            }
+        }
+    }
+    Note("Round shortcuts like Search. Each icon opens its view, in the order added.")
+
     SectionHead("Sections · Home and Code")
     Box(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp))
@@ -348,7 +372,7 @@ private fun ModesTab() {
     Group {
         modes.order.forEachIndexed { i, id ->
             val hidden = id in modes.hidden
-            val label = if (id == "chat") "Home" else "Code"
+            val label = when (id) { "chat" -> "Home"; "code" -> "Code"; "bot" -> "Bots"; else -> "ACI" }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (i > 0) Modifier.topBorder() else Modifier)
                     .padding(start = 12.dp, end = 4.dp).testTag("editMode_$id"),
