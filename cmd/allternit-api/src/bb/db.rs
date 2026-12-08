@@ -445,7 +445,7 @@ impl BbDb {
         if max_permission_mode.is_some() {
             sets.push("max_permission_mode = ?3".to_string());
         }
-        let sql = format!("UPDATE bb_hosts SET {} WHERE id = ?4 AND user_id = ?5 AND deleted_at IS NULL", sets.join(", "));
+        let sql = format!("UPDATE bb_hosts SET {} WHERE id = ?4 AND user_id = ?5", sets.join(", "));
         conn.execute(&sql, params![now, name, max_permission_mode, id, user_id])?;
         self.get_host(user_id, id)
     }

@@ -2722,7 +2722,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK, "a deleted file goes to Recently deleted and answers its trash stamp");
 
         // List is empty and retrieval is 404.
         let resp = app

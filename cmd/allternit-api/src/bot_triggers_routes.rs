@@ -54,8 +54,8 @@ fn item(kind: &str, id: &str, name: &str, status: &str, last: Option<String>, re
 fn schedule_items(conn: &rusqlite::Connection, user_id: &str, bot_id: &str) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
         "SELECT r.id, r.name, r.status, r.schedule_type, r.schedule_expression, r.timezone, r.last_run_at, r.next_run_at,
-                (SELECT status FROM routine_runs x WHERE x.routine_id = r.id ORDER BY x.created_at DESC LIMIT 1),
-                (SELECT outcome_reason FROM routine_runs x WHERE x.routine_id = r.id ORDER BY x.created_at DESC LIMIT 1)
+                (SELECT status FROM routine_runs x WHERE x.routine_id = r.id ORDER BY x.scheduled_at DESC LIMIT 1),
+                (SELECT outcome_reason FROM routine_runs x WHERE x.routine_id = r.id ORDER BY x.scheduled_at DESC LIMIT 1)
          FROM routines r WHERE r.user_id = ?1 AND r.agent_id = ?2 ORDER BY r.created_at, r.id",
     )?;
     let rows = stmt.query_map(params![user_id, bot_id], |r| {

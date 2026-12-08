@@ -3806,6 +3806,7 @@ mod tests {
              CREATE TABLE project_bots (project_id TEXT NOT NULL, bot_id TEXT NOT NULL);
              CREATE TABLE project_messages (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL);
              CREATE TABLE agents (id TEXT PRIMARY KEY, user_id TEXT, type TEXT, parent_agent_id TEXT);
+             CREATE TABLE trash_items (kind TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (kind, item_id));
              INSERT INTO agents VALUES ('w1','u1','project-subagent','project-worker-p1'), ('w2','u1','project-subagent','project-worker-p2');
              INSERT INTO cowork_projects (id, user_id) VALUES ('p1','u1'), ('p2','u1');
              INSERT INTO bot_threads VALUES ('t1','u1','p1'), ('t2','u1','p2');
