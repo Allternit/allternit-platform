@@ -863,7 +863,10 @@ struct HistorySidebarView: View {
                 Spacer()
             }
             .drawerRow()
-        } else if let loadError = store.loadError, store.sessions.isEmpty {
+        } else if let loadError = store.loadError, store.sessions.isEmpty, AuthManager.shared.isSignedIn {
+            // Signed out can only be the DEBUG "Continue without signing in"
+            // preview (release builds always sign in first): there are no
+            // conversations to load, so it falls through to the plain empty state.
             FriendlyInlineStateView(
                 style: .offline,
                 icon: "wifi.slash",
