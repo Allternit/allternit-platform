@@ -471,6 +471,14 @@ internal class InboxStore(internal val backend: ChatBackend) {
             }
         }
 
+    /**
+     * Only the kernel approvals (one cloud GET), for the Island strip's "Needs you" between Inbox refreshes
+     * (Shell IA D2-16j). A failure keeps the last list.
+     */
+    suspend fun refreshKernel() {
+        KernelApprovalClient.list()?.let { kernelItems = it }
+    }
+
     suspend fun refresh() {
         // Kernel approvals come from the cloud, not the computer's runtime inbox; a failure leaves the last list.
         KernelApprovalClient.list()?.let { kernelItems = it }

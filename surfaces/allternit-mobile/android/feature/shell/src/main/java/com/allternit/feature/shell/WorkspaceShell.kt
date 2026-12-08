@@ -196,6 +196,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val quickTasks = remember { QuickTaskRunner(chatBackend, context.contentResolver) }
     DisposableEffect(quickTasks) { onDispose { quickTasks.dispose() } }
     var inboxOpen by remember { mutableStateOf(launch.sheet == "inbox") }
+    /** The kernel approval the Island strip opened (Shell IA D2-16j); cleared when the Inbox closes. */
+    var inboxKernelFocus by remember { mutableStateOf<String?>(null) }
     var quickTaskOpen by remember { mutableStateOf(launch.sheet == "quick-task") }
     var cliPickerSurface by remember { mutableStateOf(if (launch.sheet == "continue-cli") (if (mode == ShellMode.Code) "code" else "chat") else null) }
     // A notification tap while the workspace is up (iOS DeepLinkRouter): open what it points at.
@@ -250,6 +252,28 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             store.load()
             // The drawer's Inbox count (iOS HistorySidebarView task: inbox.refresh()).
             inbox.refresh()
+        }
+    }
+    // Shell IA D2-16j: the Island strip shows pending kernel approvals, so read them again while the app is in front
+    // (on each return, then every KERNEL_POLL_MS). One cloud GET; the push still opens the Inbox right away.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var resumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> resumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(account?.userId, resumed) {
+        if (account == null || !resumed) return@LaunchedEffect
+        while (true) {
+            inbox.refreshKernel()
+            kotlinx.coroutines.delay(KERNEL_POLL_MS)
         }
     }
 
@@ -1506,8 +1530,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         // First-visit mode intros and the Bots arrivals (web W12/W13, iOS I12/I13).
         ModeIntroHost(mode, botsStore)
         ModeArrivals(mode, onBotsHome = page == ShellPage.Home, botsStore = botsStore)
-        // Shell IA D2-15i: the Island strip under the status bar, fed by the bar job (`bar.island` flag).
-        IslandStrip(onOpenInbox = { inboxOpen = true })
+        // Shell IA D2-15i/16j: the Island strip under the status bar. A pending kernel approval wins (shown with or
+        // without the `bar.island` flag); otherwise the bar job, behind the flag.
+        IslandStrip(
+            kernelApprovals = if (account != null) inbox.kernelItems else emptyList(),
+            onOpenInbox = { inboxKernelFocus = null; inboxOpen = true },
+            onOpenKernel = { id -> inboxKernelFocus = id; inboxOpen = true },
+        )
 
         ModeHubSheet(
             visible = hubOpen,
@@ -1535,10 +1564,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             InboxSheet(
                 store = inbox,
                 focusedId = launch.inboxItem,
-                focusedKernel = launch.kernelApproval,
+                focusedKernel = inboxKernelFocus ?: launch.kernelApproval,
                 onOpenBot = { openPage(ShellPage.Section(RailRow("bots", "Your bots", DesignR.drawable.ph_cpu))) },
                 onOpenSettings = { openPage(ShellPage.Settings) },
-                onDismiss = { inboxOpen = false },
+                onDismiss = { inboxOpen = false; inboxKernelFocus = null },
             )
         }
         if (quickTaskOpen) {
