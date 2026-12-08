@@ -245,7 +245,6 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
     val context = LocalContext.current
     val home = host.home
     val views = AciViewsStore.current(context)
-    var editing by remember { mutableStateOf(false) }
     val computers = AciComputersStore.state
     val needsYou = home?.needsYou?.invoke()
     var nextTask by remember { mutableStateOf<AciNextTask>(AciNextTask.Loading) }
@@ -372,7 +371,7 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
                     com.allternit.feature.artifacts.LibraryIconButton(next.icon, "Layout: ${views.layout.label}. Show as ${next.label.lowercase()}", "aciHomeLayout", iconSize = 20) {
                         AciViewsStore.update(context) { it.withLayout(next) }
                     }
-                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_pencil_simple, "Edit ACI home", "aciHomeEdit", iconSize = 20) { editing = true }
+                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_pencil_simple, "Edit", "aciHomeEdit", iconSize = 20) { EditSheetHost.open = EditTab.Widgets }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -470,7 +469,6 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
             }
         }
     }
-    if (editing) AciHomeEditSheet(onDismiss = { editing = false })
 }
 
 private const val VIEW_KEY = "view:"
