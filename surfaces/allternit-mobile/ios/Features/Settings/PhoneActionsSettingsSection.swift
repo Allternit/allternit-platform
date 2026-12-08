@@ -105,6 +105,7 @@ struct PhoneActionsSettingsSection: View {
         switch homeState {
         case .granted:
             return access.enabled[.home] == true ? "On. Bots can use your Home accessories." : "iOS access allowed. Turn on Home above to let bots use it."
+        case .unknown: return "Checking…"
         case .notDetermined: return "Not asked yet."
         case .denied: return "Denied in iOS. Bots cannot use Home until you allow it."
         case .restricted: return "Blocked on this iPhone (Screen Time or a profile)."
@@ -124,7 +125,7 @@ struct PhoneActionsSettingsSection: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
                 .buttonStyle(SettingsQuietButtonStyle())
-            case .granted, .restricted:
+            case .unknown, .granted, .restricted:
                 EmptyView()
             }
         }

@@ -361,6 +361,7 @@
 		420F754D7698E7F033D9D62A /* BlockText.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6DFF6CC79C1B2A38FDB81A6 /* BlockText.swift */; };
 		425CE87FFA0913261B23D398 /* SkillResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5999EC717783BEA9096505CB /* SkillResult.swift */; };
 		427BD04C4035802EF79C5B2C /* AgentChatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 541657CC1F861072387754C4 /* AgentChatClient.swift */; };
+		604658FF152EC237440B2AFF /* GuidanceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A888660AAE4B06BA10F44E /* GuidanceClient.swift */; };
 		4301B1000F52DCABFCCA5720 /* VoiceSessionProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A62F2A35373BE306F253871E /* VoiceSessionProtocol.swift */; };
 		4374BFB850030EEDA982C746 /* AgentChatEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3924CEA01BDCC8043A376D4E /* AgentChatEvent.swift */; };
 		441399439E1E49FB49645F0D /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8759BCF9C57565126D0ACC7 /* Workspace.swift */; };
@@ -1763,6 +1764,7 @@
 		524692B6BCBF0E1A9ADEC749 /* AgentAsk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAsk.swift; sourceTree = "<group>"; };
 		532A804C390BD23771244CEE /* ArtifactCollabRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactCollabRules.swift; sourceTree = "<group>"; };
 		541657CC1F861072387754C4 /* AgentChatClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatClient.swift; sourceTree = "<group>"; };
+		01A888660AAE4B06BA10F44E /* GuidanceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidanceClient.swift; sourceTree = "<group>"; };
 		548C35B4EA9F99360E661513 /* BrainSpikeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainSpikeView.swift; sourceTree = "<group>"; };
 		549D2432D043729B9E4CE97B /* SignSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignSheetView.swift; sourceTree = "<group>"; };
 		54A65D23DCABF32B76CA2982 /* AgentHubStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHubStore.swift; sourceTree = "<group>"; };
@@ -3186,6 +3188,7 @@
 				3205192CB5B62ACC0909EEA5 /* ActivityTokenClient.swift */,
 				A69A34B31D2299F0EB2CB4FD /* AgentActivityClient.swift */,
 				541657CC1F861072387754C4 /* AgentChatClient.swift */,
+				01A888660AAE4B06BA10F44E /* GuidanceClient.swift */,
 				AE61B45DBC74809757BE9AEC /* AgentClient.swift */,
 				119895AE6861FA2913AECBAB /* AgentEvalClient.swift */,
 				D6A8E19BD2725EEEFC178F73 /* AgentEventsClient.swift */,
@@ -5513,6 +5516,7 @@
 				57511227B4CED91B9924ABEA /* AgentAskStore.swift in Sources */,
 				E1AAB3DC491186344008CA51 /* AgentAsksClient.swift in Sources */,
 				427BD04C4035802EF79C5B2C /* AgentChatClient.swift in Sources */,
+				604658FF152EC237440B2AFF /* GuidanceClient.swift in Sources */,
 				4374BFB850030EEDA982C746 /* AgentChatEvent.swift in Sources */,
 				06F602A79C25DD9AD0AEC44C /* AgentClient.swift in Sources */,
 				BD61D10FB3866AD43AF5C5EC /* AgentDetailView.swift in Sources */,
