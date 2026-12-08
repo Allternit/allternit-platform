@@ -410,6 +410,7 @@ final class InboxClient: @unchecked Sendable {
             throw APIError.httpError(statusCode: 409, message: nil)
         }
         try await resolveKernel(match, approve: approve)
+        await InboxStore.shared.noteReceipt(requestId: requestId)
     }
 
     func approve(_ id: String) async throws { try await act(id, "approve") }

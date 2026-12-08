@@ -241,6 +241,7 @@
 		301E658A7A9B6E1BC6A69B60 /* AutomationSchedulerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF7DDBEE21795D5EFC1390B /* AutomationSchedulerModel.swift */; };
 		30284AD93DE741661CFE2A5B /* AgentActivityListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49127E0CD8EAED365F17FDD6 /* AgentActivityListView.swift */; };
 		304A5A8AE672F19A13C08B90 /* TeachSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1FD05BF40A89E1456E0339 /* TeachSheets.swift */; };
+		A16E00000000000000000001 /* KernelReceipts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16E00000000000000000002 /* KernelReceipts.swift */; };
 		309D5604E84F1F42FA592285 /* InboxSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */; };
 		30A1E3E60D3BF988492D8AE6 /* FilesSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D316171613E5DBBAA2FB73 /* FilesSheets.swift */; };
 		310E1616E020396E27171F20 /* ActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1826C3FD74FF56E3B6B1BD7 /* ActivityIntents.swift */; };
@@ -1701,6 +1702,7 @@
 		66C69E9837A8CFB56C20C19E /* SetupSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSignals.swift; sourceTree = "<group>"; };
 		66D32A152B8E7658FE8E4F00 /* SessionDiffClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDiffClient.swift; sourceTree = "<group>"; };
 		66D32A152B8E7658FE8E4F01 /* TerminalModelClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalModelClient.swift; sourceTree = "<group>"; };
+		A16E00000000000000000002 /* KernelReceipts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelReceipts.swift; sourceTree = "<group>"; };
 		66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSheet.swift; sourceTree = "<group>"; };
 		6705087F95CB65F4CAFDBB53 /* BotActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotActivityAttributes.swift; sourceTree = "<group>"; };
 		6743296740D6A1D6EC4A6EF3 /* AllternitFilesKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AllternitFilesKit; path = Packages/AllternitFilesKit; sourceTree = SOURCE_ROOT; };
@@ -3081,6 +3083,7 @@
 				061243EEA313C5F2D223A999 /* CatalogDetailView.swift */,
 				E44332C83123F7464F36D69E /* CustomizeViews.swift */,
 				66FD35F18B3062FF97F7BF10 /* InboxSheet.swift */,
+				A16E00000000000000000002 /* KernelReceipts.swift */,
 				31F59AFBAC6D9F4B90BDD926 /* ModeArrivalView.swift */,
 				AB5C3EAC8540F8EE15999F62 /* ModeIntros.swift */,
 				C7897BA4CEED5704C356EB36 /* NativeSessionPickerSheet.swift */,
@@ -5627,6 +5630,7 @@
 				AD0E2782A4159F113B222BB8 /* InappCallsClient.swift in Sources */,
 				CD44D03F1F83AC931E7034EA /* InboxClient.swift in Sources */,
 				309D5604E84F1F42FA592285 /* InboxSheet.swift in Sources */,
+				A16E00000000000000000001 /* KernelReceipts.swift in Sources */,
 				2D1337256108FD734CA46EAE /* InfrastructureSettingsView.swift in Sources */,
 				FBDC1AB7F6D03856C14C83A0 /* InstanceConnection.swift in Sources */,
 				DE0CED7365BEC06AFD91F875 /* InstanceStore.swift in Sources */,

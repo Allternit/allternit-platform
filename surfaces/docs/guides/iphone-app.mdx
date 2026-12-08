@@ -512,3 +512,7 @@ The phone node routes, the pairing handshake and the viewer stream format are in
 Approval requests show in the inbox and arrive as a push. Read the exact action, then approve or deny. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
 
 When your computer's kernel asks before an action, **Approve** asks for Face ID, Touch ID or your passcode first. This applies in the inbox detail, on a **Ready** card and from the Island strip's **Needs you** link. If you cancel or the check fails, nothing is approved, the request keeps waiting, and the screen says so. An iPhone with no passcode can't approve and says why. **Deny** is a plain tap.
+
+### Done record
+
+Under the rows that need you, the inbox has a **Done** section: the answers you gave, newest first, each with its decision and when it was recorded. **Show older** loads more. **Check the record** asks the server to confirm nothing was changed; it runs only when you tap it and says either that all the items are intact or which item is wrong. After you approve or deny, the Island strip shows **Recorded** with your decision for a few seconds, once the record has a row for that request. If the record can't be reached, the section says so in plain words and the approval itself is not affected.

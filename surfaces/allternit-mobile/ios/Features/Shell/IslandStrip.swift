@@ -61,6 +61,8 @@ final class IslandStripStore: ObservableObject {
 
     static let pollSeconds: UInt64 = 30
     static let finishedShown: UInt64 = 2_600_000_000
+    /// How long the receipt line stays up after you answer an approval (D2-16e).
+    static let receiptShown: UInt64 = 5_000_000_000
 
     private var poll: Task<Void, Never>?
     private var hide: Task<Void, Never>?
@@ -108,13 +110,19 @@ final class IslandStripStore: ObservableObject {
     }
 
     /// The strip's content, or nil when idle.
-    func content(kernel: [KernelApproval]) -> IslandStripContent? {
+    func content(kernel: [KernelApproval], receipt: ReceiptNotice? = nil) -> IslandStripContent? {
         if let (side, title, line) = kernelStripLines(kernel), let top = kernel.first {
             let waiting = kernel.count > 1 ? "\(kernel.count) approvals waiting" : "An approval is waiting"
             return IslandStripContent(
                 kind: .needsYou, head: "Needs you", side: side, title: title, line: line, steps: nil,
                 spoken: "Needs you. \(waiting). \(title). Opens the approval",
                 link: .kernelApproval(runtimeId: top.runtimeId, requestId: top.requestId))
+        }
+        // D2-16e: the record of the answer you just gave (Done look, no tap), only when a receipt row matched it.
+        if let receipt {
+            return IslandStripContent(
+                kind: .done, head: "Recorded", side: KernelReceiptText.stripSide(receipt), title: nil, line: nil, steps: nil,
+                spoken: "Recorded. \(receipt.line)", link: nil)
         }
         guard IslandBarFlag.isOn, let job = jobs.first ?? finished else { return nil }
         let kind = islandStripKind(state: job.state)
@@ -145,7 +153,7 @@ struct IslandStrip: View {
     var body: some View {
         // The bar's own capsule (open, or following its job) already owns the top: no second strip over it.
         let content = (bar.isOpen || (bar.jobId != nil && (bar.step == .live || bar.step == .done)))
-            ? nil : store.content(kernel: inbox.kernelItems)
+            ? nil : store.content(kernel: inbox.kernelItems, receipt: inbox.receiptNotice)
         VStack {
             if let content {
                 pill(content)
@@ -158,6 +166,11 @@ struct IslandStrip: View {
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: content)
         .onChange(of: content?.kind) { _, kind in
             if kind == .needsYou { Haptics.light() }
+        }
+        .task(id: inbox.receiptNotice?.receiptId) {
+            guard inbox.receiptNotice != nil else { return }
+            try? await Task.sleep(nanoseconds: IslandStripStore.receiptShown)
+            if !Task.isCancelled { inbox.clearReceiptNotice() }
         }
     }
 

@@ -22,6 +22,51 @@ final class InboxStore: ObservableObject {
     @Published var focusedKernel: String?
     /// Ready-for-you drafts (`scope=ready`), listed first and drawn as answer cards.
     @Published private(set) var readyItems: [InboxItem] = []
+    /// Shell IA D2-16e: the cloud receipt chain, newest first (the "Done" section).
+    @Published private(set) var receipts: [KernelReceipt] = []
+    @Published private(set) var receiptsLoaded = false
+    @Published private(set) var receiptsNext: Int?
+    @Published private(set) var receiptsLoading = false
+    @Published private(set) var receiptsError: String?
+    @Published private(set) var receiptVerify: KernelVerify?
+    @Published private(set) var receiptVerifying = false
+    /// A receipt for the approval you just answered; the Island strip shows it once, then clears it.
+    @Published private(set) var receiptNotice: ReceiptNotice?
+    func clearReceiptNotice() { receiptNotice = nil }
+
+    /// First page (replaces the list) or, with `more`, the next page. A failure keeps what is shown and says why.
+    func loadReceipts(more: Bool = false) async {
+        guard !receiptsLoading else { return }
+        receiptsLoading = true
+        defer { receiptsLoading = false }
+        do {
+            let page = try await KernelReceiptClient.shared.list(before: more ? receiptsNext : nil)
+            let seen = more ? Set(receipts.map(\.receiptId)) : []
+            receipts = more ? receipts + page.receipts.filter { !seen.contains($0.receiptId) } : page.receipts
+            receiptsNext = page.nextBefore
+            receiptsError = nil
+        } catch is CancellationError {
+        } catch {
+            receiptsError = (error as? ReceiptError)?.message ?? "That didn't load. Try again."
+        }
+        receiptsLoaded = true
+    }
+
+    /// "Check the record": on demand only.
+    func verifyReceipts() async {
+        guard !receiptVerifying else { return }
+        receiptVerifying = true
+        receiptVerify = await KernelReceiptClient.shared.verify()
+        receiptVerifying = false
+    }
+
+    /// After an approve or deny: a receipt for this request, only if the list returns a row for it; otherwise the strip stays quiet.
+    func noteReceipt(requestId: String) async {
+        guard let page = try? await KernelReceiptClient.shared.list(limit: 20) else { return }
+        receiptNotice = receiptFor(page, requestId: requestId)
+        if receiptNotice != nil { receipts = page.receipts; receiptsNext = page.nextBefore; receiptsLoaded = true }
+    }
+
     /// Bumped when the new-chat sequence ends with a skip: the Inbox badge pulses once.
     @Published private(set) var badgePulse = 0
 
@@ -40,6 +85,7 @@ final class InboxStore: ObservableObject {
             try await client.resolveKernel(approval, approve: approve)
             ProductActivity.track("approval.answered", ["decision": approve ? "approve" : "deny"])
             kernelItems.removeAll { $0.id == approval.id }
+            await noteReceipt(requestId: approval.requestId)
             return nil
         } catch is CancellationError {
             return nil
@@ -144,7 +190,9 @@ struct InboxSheet: View {
                 .background(Color("BgPrimary").ignoresSafeArea())
         }
         .task {
+            async let done: Void = store.loadReceipts()
             await store.refresh()
+            await done
             // A hold's notification Review action lands here: open its pane.
             if let id = store.focusedId, let item = store.items.first(where: { $0.id == id }), item.needsReviewScreen {
                 review(item)
@@ -178,6 +226,9 @@ struct InboxSheet: View {
     @ViewBuilder
     private var content: some View {
         if store.hasLoaded, store.isAvailable, !(store.error != nil && store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty), !(store.items.isEmpty && store.readyItems.isEmpty && store.kernelItems.isEmpty) {
+            list
+        } else if store.hasLoaded, !store.receipts.isEmpty {
+            // Nothing needs you, but the Done record has rows: keep the list so they show.
             list
         } else {
             DockingTitleScrollView(title: "Needs you", barSubtitle: barSubtitle, chrome: .navigationBar) { state }
@@ -274,8 +325,9 @@ struct InboxSheet: View {
                             .tint(.gray)
                         }
                 }
+                DoneSectionRows(store: store)
             }
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(); await store.loadReceipts() }
             .onAppear {
                 if let id = store.focusedId, store.items.contains(where: { $0.id == id }) {
                     proxy.scrollTo(id, anchor: .center)
