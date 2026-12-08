@@ -152,7 +152,7 @@ struct ACIHomeView: View {
                                    onOpenAutomation: { onOpenView("automation") })
                         .padding(.horizontal, 2)
                 }
-                if items.isEmpty {
+                if store.visible.isEmpty {
                     Text("Every view is hidden. Use ✎ Edit to show them again.")
                         .font(.system(size: 14))
                         .foregroundColor(Color("TextSecondary"))

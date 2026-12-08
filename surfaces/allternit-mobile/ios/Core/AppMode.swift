@@ -42,7 +42,7 @@ enum AppMode: String, CaseIterable, Sendable {
 enum ShellMode: String, CaseIterable, Sendable {
     case home, bots, code, aci
 
-    /// The modes the orb and the hub offer, in order (contract `SHELL_MODES`).
+    /// The shell modes, in order (contract `SHELL_MODES`). The switcher lists `switcherModes`.
     static let pickable: [ShellMode] = ShellIA.shellModes.compactMap { ShellMode(rawValue: $0.rawValue) }
 
     /// False for `bots`: the Bots rail is not a mode.
