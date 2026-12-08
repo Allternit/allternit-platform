@@ -1,3 +1,5 @@
+import { Guidance } from "./guidance"
+import PROMPT_SAFETY from "./prompt/safety.txt"
 import { Installation } from "@/shared/installation"
 import { isPersonOnlyProvider, isPersonTurn, PERSON_TURN_HEADER } from "@/runtime/providers/person-plan/rules"
 import * as TurnRouter from "@/runtime/routing/turn-router"
@@ -45,6 +47,8 @@ export namespace LLM {
   export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
 
   export type StreamInput = {
+    guidance?: "lean"
+    guidanceEnvironment?: string
     user: MessageV2.User
     sessionID: string
     model: Provider.Model
@@ -97,6 +101,19 @@ export namespace LLM {
       Provider.getProvider(input.model.providerID),
       Auth.get(input.model.providerID),
     ])
+    const externalBrain = language.provider === "subprocess" || language.provider === "subscription-fabric"
+    if (externalBrain && !input.small && !HELPER_AGENTS.has(input.agent.name)) await Guidance.reportExternal(input.sessionID, language.provider)
+    if (!externalBrain && !input.small && !HELPER_AGENTS.has(input.agent.name)) await Guidance.reportNative(input.sessionID, input.guidance === "lean" ? "lean" : "full")
+    const lean = input.guidance === "lean" && !externalBrain && !input.small && !HELPER_AGENTS.has(input.agent.name)
+    if (lean) {
+      const state = await Guidance.get(input.sessionID)
+      if (state.requested === "auto") {
+        const authorized = await Guidance.begin(input.sessionID, { providerID: input.model.providerID, modelID: input.model.id,
+          task: typeof input.user.metadata?.guidanceTask === "string" ? input.user.metadata.guidanceTask : "unspecified",
+          environment: input.guidanceEnvironment ?? "local" })
+        if (authorized.reason === "auto_evidence_context_changed") throw new Error("Guidance Auto requires a new session for this unevaluated route")
+      }
+    }
     const isCodex = provider.id === "openai" && auth?.type === "oauth"
 
     // A bot turn runs as the bot: its persona leads and the coding-agent
@@ -126,12 +143,12 @@ export namespace LLM {
       headerParts({
         bot,
         // use agent prompt otherwise provider prompt
-        agentPrompt: input.agent.prompt,
+        agentPrompt: lean ? undefined : input.agent.prompt,
         // Codex OAuth: the header stack (provider or bot guidance) goes in
         // options.instructions below, so headerParts leaves it out here.
         codex: isCodex,
-        provider: () => SystemPrompt.provider(input.model, input.mode, promptContext),
-        botGuidance: () => SystemPrompt.bot(input.mode, promptContext),
+        provider: () => lean ? [Guidance.leanHeader, PROMPT_SAFETY] : SystemPrompt.provider(input.model, input.mode, promptContext),
+        botGuidance: () => lean ? [Guidance.leanHeader, PROMPT_SAFETY] : SystemPrompt.bot(input.mode, promptContext),
         // any custom prompt passed into this call — already includes the last
         // user message's system override/append (see prompt.ts's loop(),
         // which folds lastUser.system into this array exactly once; do not
@@ -178,7 +195,7 @@ export namespace LLM {
     }
     if (isCodex) {
       // The same stack a non-Codex turn gets as its header (mode prompt included).
-      options.instructions = bot
+      options.instructions = lean ? [Guidance.leanHeader, PROMPT_SAFETY].join("\n") : bot
         ? SystemPrompt.bot(input.mode, promptContext).join("\n")
         : SystemPrompt.instructions(input.model, input.mode, promptContext)
     }

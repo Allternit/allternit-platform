@@ -10,6 +10,7 @@
  * PostToolUseFailure hooks. A hook or permission denial throws, so the call
  * rejects inside the script.
  */
+import { untilToolAbort } from '../../utils/toolApprovalLifetime'
 import { ScriptSandbox } from '@/runtime/services/mcp/script-sandbox'
 import { McpScriptShared as McpScript } from '@/runtime/tools/builtins/mcp-script-shared'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
@@ -128,7 +129,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         const asked = Date.now()
         input.onPermissionStart?.(innerID)
-        const resolved = await resolveHookPermissionDecision(
+        const resolved = await untilToolAbort(context.abortController.signal, () => resolveHookPermissionDecision(
             hookPermissionResult,
             tool,
             callArgs,
@@ -136,7 +137,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
             canUseTool,
             parentMessage,
             innerID,
-          ).finally(() => input.onPermissionEnd?.(innerID))
+          )).finally(() => input.onPermissionEnd?.(innerID))
         const { decision, input: askedInput } = resolved
         input.onPermissionWait?.(Date.now() - asked)
         if (decision.behavior !== 'allow') {
@@ -151,6 +152,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         let result: Awaited<ReturnType<Tool['call']>>
         try {
+          if (context.abortController.signal.aborted) throw new Error('Tool cancelled before dispatch')
           result = await tool.call(callArgs, context, canUseTool, parentMessage)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -187,6 +189,9 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
         )) {
           if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput; rewritten = true }
         }
+        // The script gets the tool's own value (Code Mode reads structured
+        // results). A PostToolUse rewrite wins: structuredContent is dropped so
+        // it cannot bypass the rewrite. The sandbox caps every value in and out.
         return scriptValueOf(data, rewritten ? undefined : result.mcpMeta?.structuredContent)
       },
     }

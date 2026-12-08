@@ -7011,6 +7011,36 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:adaptive-guidance",
+      "label": "Native Guidance profiles",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing, Factory selection and paired eval accounting. Source implementation under review; executable verification pending.",
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/session",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session-start.ts",
+        "allternit/cmd/gizzi-code/src/cli",
+        "allternit/cmd/gizzi-code/packages/sdk/src",
+        "allternit/cmd/gizzi-code/src/runtime/eval",
+        "allternit/cmd/allternit-api/src/guidance_routes.rs",
+        "allternit/cmd/allternit-api/src/session_start_routes.rs",
+        "allternit/cmd/allternit-api/src/session_worker.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_sessions.rs",
+        "allternit/factory/engine/src/agents",
+        "allternit/sdk/allternit-sdk/src/ai-runtime/cloud-agents",
+        "allternit/sdk/allternit-python/src/allternit/sessions.py",
+        "allternit/surfaces/docs/guides/guidance.mdx",
+        "allternit/surfaces/docs/api/guidance.mdx",
+        "allternit-ai/src/components/session-composer",
+        "allternit-ai/src/lib/guidance",
+        "allternit/surfaces/allternit-mobile"
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/guidance.mdx",
+        "allternit/surfaces/docs/api/guidance.mdx"
+      ]
     }
   ],
   "journeys": [

@@ -91,9 +91,34 @@ impl Autonomy {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidanceSelectionV1 {
+    pub version: u8,
+    pub mode: String,
+    /// Optional first task for the native Gizzi Ink client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+/// Returns a flag only for the native harness. External brains keep their own harness.
+pub fn guidance_argv(harness: &str, selection: &GuidanceSelectionV1) -> Result<Option<Vec<String>>> {
+    if selection.version != 1 || !matches!(selection.mode.as_str(), "full" | "lean" | "auto") {
+        return Err(anyhow!("invalid guidance_v1: expected version 1 and full|lean|auto"));
+    }
+    if !matches!(harness, "gizzi" | "gizzi-code") { return Ok(None); }
+    let mut argv = vec!["--guidance".into(), selection.mode.clone()];
+    if let Some(prompt) = selection.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+        argv.extend(["--prompt".into(), prompt.into()]);
+    }
+    Ok(Some(argv))
+}
+
 /// Everything a bot carries into its pane.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BotProfile {
+    #[serde(default)]
+    pub guidance_v1: Option<GuidanceSelectionV1>,
     pub id: String,
     pub slug: String,
     pub team: Option<String>,
@@ -661,18 +686,25 @@ pub fn deliver(req: &DeliveryRequest<'_>) -> Result<DeliveryReport> {
         return Err(anyhow!("invalid bot slug {:?}", p.slug));
     }
     let mut fields: BTreeMap<Field, Label> = FIELDS.iter().map(|f| (*f, Label::Unavailable)).collect();
+    let guidance_args = p.guidance_v1.as_ref().map(|s| guidance_argv(req.harness, s)).transpose()?.flatten();
+    let guidance_note = p.guidance_v1.as_ref().map(|s| match &guidance_args {
+        Some(_) => format!("guidance_v1: requested={} delivered to native startup; read native session state for effective/pending", s.mode),
+        None => format!("guidance_v1: requested={} status=unsupported context=external actualHarness={}", s.mode, req.harness),
+    });
     let Some(kind) = kind_of(req.harness) else {
         // Not a harness delivery configures, but gemini/cursor/copilot/opencode/pi
         // still get their turn-tier mail hooks.
         let mut w = Writer::new(p);
         install_turn_hooks(req.harness, req.workdir, &mut w);
         let mut notes = vec![format!("harness {:?} is not one Allternit can deliver into", req.harness)];
+        if let Some(note) = guidance_note { notes.push(note); }
         notes.append(&mut w.notes);
-        return Ok(DeliveryReport { fields, files_written: w.written, argv: vec![], notes });
+        return Ok(DeliveryReport { fields, files_written: w.written, argv: guidance_args.unwrap_or_default(), notes });
     };
     let mut w = Writer::new(p);
     install_turn_hooks(req.harness, req.workdir, &mut w);
-    let mut argv = vec![];
+    if let Some(note) = guidance_note { w.notes.push(note); }
+    let mut argv = guidance_args.unwrap_or_default();
     let dir = bot_dir(req.workdir, &p.slug);
 
     // permissions (decided first: its fallback text goes in the managed block)
@@ -843,6 +875,7 @@ mod tests {
 
     fn profile(root: &Path) -> BotProfile {
         BotProfile {
+            guidance_v1: None,
             id: "bot_123".into(),
             slug: "builder".into(),
             team: Some("product-build".into()),
@@ -1030,5 +1063,22 @@ mod tests {
         t.push_str("- tests need --nocapture\n\n- tests need --nocapture\n");
         std::fs::write(&lp, t).unwrap();
         assert_eq!(collect_learned(&wd, "builder"), vec!["- tests need --nocapture"]);
+    }
+}
+
+#[cfg(test)]
+mod guidance_integration_tests {
+    use super::*;
+    #[test]
+    fn native_selection_has_an_explicit_first_task_and_external_has_no_flag() {
+        let selection = GuidanceSelectionV1 { version: 1, mode: "lean".into(), prompt: Some("Read the assigned task".into()) };
+        assert_eq!(guidance_argv("gizzi", &selection).unwrap().unwrap(), vec!["--guidance", "lean", "--prompt", "Read the assigned task"]);
+        assert!(guidance_argv("codex", &selection).unwrap().is_none());
+        assert_eq!(guidance_argv("gizzi", &GuidanceSelectionV1 { prompt: None, ..selection }).unwrap().unwrap(), vec!["--guidance", "lean"]);
+    }
+    #[test]
+    fn unknown_selection_version_is_refused_before_delivery() {
+        let selection = GuidanceSelectionV1 { version: 2, mode: "lean".into(), prompt: Some("task".into()) };
+        assert!(guidance_argv("gizzi", &selection).is_err());
     }
 }

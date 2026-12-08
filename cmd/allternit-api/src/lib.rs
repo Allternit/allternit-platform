@@ -205,6 +205,7 @@ pub mod git_routes;
 pub mod cli_provider_detector;
 pub mod cloud_credentials_routes;
 pub mod cloud_agents_routes;
+pub mod guidance_routes;
 pub mod compliance_routes;
 pub mod computer_control;
 pub mod this_device_input;

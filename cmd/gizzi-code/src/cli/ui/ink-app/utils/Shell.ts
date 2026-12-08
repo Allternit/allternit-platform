@@ -159,6 +159,7 @@ const resolveProvider: Record<ShellType, () => Promise<ShellProvider>> = {
 }
 
 export type ExecOptions = {
+  guidanceShellEnvironment?: import('../Tool').GuidanceShellEnvironment
   timeout?: number
   onProgress?: (
     lastLines: string,
@@ -211,6 +212,7 @@ export async function exec(
       id,
       sandboxTmpDir: shouldUseSandbox ? sandboxTmpDir : undefined,
       useSandbox: shouldUseSandbox ?? false,
+      guidanceShellFrontend: !!options?.guidanceShellEnvironment,
     })
 
   let commandString = builtCommand
@@ -256,6 +258,11 @@ export async function exec(
   const isSandboxedPowerShell = shouldUseSandbox && shellType === 'powershell'
   const sandboxBinShell = isSandboxedPowerShell ? '/bin/sh' : binShell
 
+  if (shouldUseSandbox && options?.guidanceShellEnvironment) {
+    // This adapter has no exact Unix-socket custom configuration. Never widen
+    // global socket/network policy or fall back to an ungoverned host process.
+    throw new Error('Guidance IPC unsupported by this sandbox placement')
+  }
   if (shouldUseSandbox) {
     commandString = await SandboxManager.wrapWithSandbox(
       commandString,
@@ -320,6 +327,10 @@ export async function exec(
         GIT_EDITOR: 'true',
         GIZZI_CODE: '1',
         ...envOverrides,
+        ...(options?.guidanceShellEnvironment ? {
+          ...options.guidanceShellEnvironment,
+          PATH: `${options.guidanceShellEnvironment.GIZZI_CAP_BIN}:${envOverrides.PATH ?? process.env.PATH ?? '/usr/bin:/bin'}`,
+        } : {}),
         ...(process.env.USER_TYPE === 'ant'
           ? {
               GIZZI_CODE_SESSION_ID: getSessionId(),

@@ -7,6 +7,9 @@ import { Flag } from "@/runtime/context/flag/flag"
 export namespace SessionTrace {
   export const Kind = z.enum([
     "answer.policy",
+    "guidance.updated",
+    "guidance.meter",
+    "guidance.capability",
     "answer.validation",
     "message.updated",
     "message.removed",

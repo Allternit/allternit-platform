@@ -650,6 +650,26 @@ describe("ToolDispatcher gating", () => {
     }
   }
 
+  test("cancellation during a settings approval prevents initialized remote/MCP dispatch", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await writeProjectSettings(tmp.path, { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'` }] }] } })
+    await Instance.provide({ directory: tmp.path, fn: async () => {
+      const controller = new AbortController()
+      let asked = false
+      let dispatched = false
+      const ctx = { ...fakeCtx(), abort: controller.signal, ask: async () => {
+        asked = true
+        controller.abort(new Error("command expired during approval"))
+      } }
+      await expect(ToolDispatcher.executeInitialized("mcp_test_effect", {}, ctx, async () => {
+        dispatched = true
+        return { output: "must not run", metadata: {} }
+      })).rejects.toThrow("command expired during approval")
+      expect(asked).toBe(true)
+      expect(dispatched).toBe(false)
+    } })
+  })
+
   test("PreToolUse deny from settings blocks execution with a structured denial", async () => {
     await using tmp = await tmpdir({ git: true })
     await writeProjectSettings(tmp.path, {

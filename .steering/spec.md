@@ -1,10 +1,11 @@
-# Bot Mode UI feedback — Eoj 2026-10-11
+# Adaptive Guidance — PR acceptance contract
 
-- Workspace file editor full width; Edit with chat across bottom; session transcript/composer bounded.
-- Banner Edit bot is single profile edit entry; thread gear opens this bot Settings tab; no duplicate Settings header control.
-- Connector calls use current user auth/gateway and visible retry on failed loads. Gateway Messaging marks match Phone and reach.
-- A:// wordmarks in autonomy/spend/chips/suggestions; mascot thought name/content comes from selected bot; no nested avatar tile/circle/tan background.
-- Rail drops replace desired promoted slot or swap promoted bots; persisted placement.
-- 20 banner hues, 48 symbols + 71 brands admitted by client/server; searchable grid and image upload/drop/paste. Folder appearance button hover/focus/touch behavior. Saved appearance colors apply to project Details/bot project header.
-- Computer watching message targets this bot current working session; hand-back notes sent as steering message; pending approval on reconnect retained. Existing shared picker/status/safety cover desktop/phone/PWA. Authenticated redacted per-step snapshots/live step caption/run grouping/read-only scrubbing+playback implemented. Explicit controller-only clipboard/file drop and focused control shortcut implemented. All Computer gap-list items covered.
-- Shared source covers Desktop, ai phone, m PWA; docs and dependency map updated; typecheck/focused behavior tests/docs links/map validation pass before shipping.
+- Full remains the default; native Lean sends descriptive runtime instructions and governed Bash-only exposure. Auto uses Full without exact configured model/task/environment evidence. Ink Auto stays Full.
+- Native V1 state/persistence/routes and authenticated selected-computer proxy; startup choice is confirmed before the first prompt. External brains remain unsupported and report actual ownership.
+- Existing executed profiles are pinned. Changes expose requested/effective/pending/revision; a new conversation carries the choice when retained provider history cannot change safely.
+- Shared Desktop/web/phone/PWA composers and native iOS/Android chat/Code controls use real session state; no optimistic success.
+- CLI/TUI/SDK/Factory carry selection to actual execution. Capability composition uses existing authorized dispatch with command-owned lifetime, scoped credentials and model-safe results.
+- Preserve permission modes, account blocks, connector grants, sandbox policy and budget controls. Cost unknown stays unknown. Native cancellation and late approvals cannot dispatch after expiry.
+- User/dev docs and feature map describe behavior and limits. Model-owned context mutation, VM/cloud/Windows broker placement and current Ink sandboxed IPC are explicitly unsupported; no full Freehand parity or benchmark claim.
+- PR pre-push: caller checks, diff whitespace, docs links and dependency-map validation. UI fast typecheck where dependencies are available. Heavy builds/tests/live surface verification belong to the shared build train; no merge/deploy from this coding session.
+- Finish coding handoff with committed/pushed branches, two open PRs containing What/Verify/Risk cards, cross-links and train-ready labels. Source-only completion is not a shipped release.

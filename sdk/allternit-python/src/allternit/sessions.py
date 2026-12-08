@@ -160,8 +160,13 @@ class _SessionsResource:
         brain_id: Optional[str] = None,
         parent_thread_id: Optional[str] = None,
         permission: Optional[str] = None,
+        guidance: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if guidance is not None and guidance not in ("full", "lean", "auto"):
+            raise ValueError("guidance must be full, lean or auto")
         body: Dict[str, Any] = {"stream": False}
+        if guidance is not None:
+            body["guidance"] = guidance
         if agent is not None:
             body["agent"] = agent
         body["computer"] = computer or {"kind": "none"}
