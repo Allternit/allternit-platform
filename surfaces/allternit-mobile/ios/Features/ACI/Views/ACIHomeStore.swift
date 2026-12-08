@@ -90,7 +90,8 @@ final class ACIHomeStore: ObservableObject {
     }
     func showsWidget(_ id: String) -> Bool { widgets.contains(id) }
     /// Dock pins that still show (a hidden view leaves the dock too).
-    var dockPins: [String] { dock.filter { !hidden.contains($0) } }
+    /// The dock in rail order (Eoj 12-07): the ACI views order, not the order the pins were added.
+    var dockPins: [String] { order.filter { dock.contains($0) && !hidden.contains($0) } }
     /// The two widgets drawn as 2x2 tiles: the first two the user keeps on, in console order.
     var homeWidgets: [String] { Array(Self.widgetIds.filter(widgets.contains).prefix(2)) }
 

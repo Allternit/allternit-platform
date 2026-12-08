@@ -285,8 +285,7 @@ struct ACIHomeView: View {
         .overlay(alignment: .bottom) { bottomBar }
         .task { await live.refresh() }
         .sheet(isPresented: $editing) {
-            ACIHomeEditSheet()
-                .presentationDetents([.large])
+            EditRailSheet(chats: [], startTab: .widgets)
         }
         .aciViewSheets($viewSheet)
         .accessibilityIdentifier("aciHome")
@@ -304,7 +303,7 @@ struct ACIHomeView: View {
             PhoneMenuButton(round: true, onOpen: onMenu)
             Spacer(minLength: 0)
             PhoneHeaderCapsule {
-                PhoneCapsuleIcon(systemName: "pencil", label: "Edit ACI home") { editing = true }
+                PhoneCapsuleIcon(systemName: "pencil", label: "Edit") { editing = true }
                     .accessibilityIdentifier("aciHomeEdit")
             }
         }

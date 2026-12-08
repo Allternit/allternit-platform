@@ -278,7 +278,7 @@ struct DrawerAciRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(DrawerRowPressStyle())
-            .accessibilityLabel("Edit rail")
+            .accessibilityLabel("Edit")
             .accessibilityHint("Add sections, views and pinned chats, and set how many recents show")
             .accessibilityIdentifier("drawerMoreCustomize")
         }

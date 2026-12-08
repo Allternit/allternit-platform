@@ -103,7 +103,7 @@ struct ModeOrbView: View {
         GlassContainer(spacing: 12) {
             HStack(spacing: 2) {
                 if open {
-                    ForEach(ShellMode.switcherModes, id: \.self) { m in pillItem(m) }
+                    ForEach(ModesPrefs.shared.shown, id: \.self) { m in pillItem(m) }
                 } else {
                     orb
                 }
@@ -210,7 +210,7 @@ struct ModeOrbView: View {
 
     // MARK: Lens
 
-    private var framesReady: Bool { itemFrames.count == ShellMode.switcherModes.count }
+    private var framesReady: Bool { itemFrames.count == ModesPrefs.shared.shown.count }
 
     @ViewBuilder
     private var lensOverlay: some View {
@@ -505,14 +505,18 @@ struct ShellModeOrb: View {
     var size: CGFloat = ModeHubSpec.orbSize
     var opensShelves = true
     var onOpenChange: ((Bool) -> Void)? = nil
+    /// True for the drawer header's orb (Edit > Modes "In the drawer"); false for the composer line and ACI home's
+    /// bar ("Above the composer", off by default, Eoj 12-07).
+    var inRail = false
 
     @EnvironmentObject private var modeStore: AppModeStore
+    @ObservedObject private var modesPrefs = ModesPrefs.shared
     @ReducedMotion private var reduced
     /// Inside an ACI home live preview the shell's own orb is the only one (I5b).
     @Environment(\.isViewPreview) private var isViewPreview
 
     var body: some View {
-        if isViewPreview { EmptyView() } else { orb }
+        if isViewPreview || !modesPrefs.shows(inRail: inRail) { EmptyView() } else { orb }
     }
 
     private var orb: some View {

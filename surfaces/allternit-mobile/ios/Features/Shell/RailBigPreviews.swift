@@ -175,7 +175,7 @@ struct ACIModeCardHero: View {
 
 // MARK: Edit rail: Big previews slots
 
-/// The Edit rail's "Big previews" section: two slot cards, tap one to pick what goes in it.
+/// The Edit sheet's Widgets section (was "Big previews"): two slot cards, tap one to pick what goes in it.
 /// `onPick` is called with the slot to open the picker for (the sheet pushes the picker).
 struct BigPreviewSlots: View {
     var onPick: (Int) -> Void
@@ -190,10 +190,10 @@ struct BigPreviewSlots: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Big previews")
+                Text("Widgets")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
-                Text("Two cards at the top of the rail.")
+                Text("Up to two big cards at the top of the rail.")
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
             }

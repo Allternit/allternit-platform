@@ -213,7 +213,7 @@ struct ModeHubSheet: View {
 
     private var modeBar: some View {
         HStack(spacing: 2) {
-            ForEach(ShellMode.switcherModes, id: \.self) { m in
+            ForEach(ModesPrefs.shared.shown, id: \.self) { m in
                 let on = modeLit && m == shownMode
                 Button {
                     if on {
