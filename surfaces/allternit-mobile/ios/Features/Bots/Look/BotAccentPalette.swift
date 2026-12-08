@@ -55,6 +55,12 @@ enum BotAccentPalette {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
+    /// True when light text reads better on this background: whichever of white or black text
+    /// has the higher contrast, so body text always gets 4.5:1 or more (the two tie at about 4.6).
+    static func prefersLightText(on hex: String) -> Bool {
+        contrast(hex, "#ffffff") >= contrast(hex, "#000000")
+    }
+
     private static func mix(_ hex: String, toward target: Double, _ amount: Double) -> String {
         "#" + channels(hex).map { String(format: "%02x", Int(($0 * (1 - amount) + target * amount).rounded())) }.joined()
     }
