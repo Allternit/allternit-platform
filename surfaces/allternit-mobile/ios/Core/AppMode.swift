@@ -52,7 +52,7 @@ enum ShellMode: String, CaseIterable, Sendable {
     /// Desktop SWITCHER_MODES). Bots and ACI stay modes; reach them from the
     /// drawer's Bots and ACI rows. The collapsed orb still shows the current
     /// mode's glyph, ACI and Bots included.
-    static let switcherModes: [ShellMode] = [.home, .code]
+    static let switcherModes: [ShellMode] = [.home, .code, .bots, .aci]
 
     var label: String {
         switch self {

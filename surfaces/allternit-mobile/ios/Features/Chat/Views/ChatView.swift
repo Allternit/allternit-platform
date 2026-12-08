@@ -62,7 +62,6 @@ struct ChatView: View {
                     CodeSessionsButton(label: "Sessions") {
                         NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
                     }
-                    PhonePagesButton(mode: .home)
                 }
                 .padding(.trailing, 10)
             }
@@ -1721,18 +1720,40 @@ private struct TerminalWorkingLine: View {
 private struct TerminalEmptyState: View {
     let folder: CodeFolderInfo?
     var terminal: Bool = true
+    @AppStorage("allternit:code:show-usage") private var showUsage = false
+    @State private var greeting = CodeModeView.greetings.randomElement() ?? "What's up next?"
 
     private var dim: Color { terminal ? TerminalInk.dim : Color("TextSecondary") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if terminal {
-                GizziCodeWordmark(height: 15)
-                    .environment(\.colorScheme, .dark)
-                    .accessibilityLabel("Gizzi Code")
+            Text(greeting)
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .tracking(-0.56)
+                .foregroundColor(terminal ? TerminalInk.text : Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Run a command or describe a task to start coding.")
+                .font(.system(size: 14))
+                .lineSpacing(3)
+                .foregroundColor(dim)
+            if showUsage {
+                CodeUsageDashboard(sessions: []) { showUsage = false }
+                    .padding(.top, 8)
             } else {
-                GizziCodeWordmark(height: 15)
-                    .accessibilityLabel("Gizzi Code")
+                Button(action: { showUsage = true }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chart.bar").font(.system(size: 13))
+                        Text("Show usage").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundColor(terminal ? TerminalInk.text : Color("TextPrimary"))
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(terminal ? Color.white.opacity(0.1) : Color("BgTertiary"))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             }
             if let folder {
                 Text(folder.branch.map { "\(folder.directory) · \($0)" } ?? folder.directory)

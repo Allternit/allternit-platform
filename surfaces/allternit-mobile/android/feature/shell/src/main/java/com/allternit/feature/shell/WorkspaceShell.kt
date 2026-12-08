@@ -1546,6 +1546,11 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             onReceiptShown = inbox::clearReceiptNotice,
         )
 
+        // The one Edit sheet (Eoj 12-07): drawer ⋯, ACI rail ⋯ and ACI home ✎ open it through EditSheetHost.
+        com.allternit.feature.computer.EditSheetHost.open?.let { tab ->
+            com.allternit.feature.computer.EditSheet(start = tab, onDismiss = { com.allternit.feature.computer.EditSheetHost.open = null })
+        }
+
         ModeHubSheet(
             visible = hubOpen,
             currentMode = mode,

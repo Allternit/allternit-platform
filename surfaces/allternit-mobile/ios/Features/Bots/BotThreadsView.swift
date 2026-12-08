@@ -710,7 +710,7 @@ struct BotThreadTasksView: View {
                 case .deck:
                     ForEach(rows) { thread in
                         taskGroup(thread, forceOpen: true)
-                            .frame(minHeight: 280, alignment: .top)
+                            .frame(maxWidth: .infinity, minHeight: 280, alignment: .top)
                     }
                 }
             }

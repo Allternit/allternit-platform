@@ -242,6 +242,37 @@ enum OfficialCommands {
     ]
 }
 
+/// The Catalog's hero on every tab: the bundled web hero loop
+/// (aci_preview_catalog_<light|graphite>.mp4, played by ACICardPreview, poster
+/// PNG under Reduce Motion), then the tab's lockup, headline and line.
+struct CatalogVideoHero: View {
+    let suffix: String
+    let title: String
+    let line: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ACICardPreview(id: "catalog")
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            LockupSweep(suffix: suffix, height: 12)
+                .padding(.top, 16)
+            Text(title)
+                .font(.system(size: 18, weight: .semibold))
+                .tracking(-0.2)
+                .foregroundColor(Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            Text(line)
+                .font(.system(size: 13.5))
+                .lineSpacing(2)
+                .foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The Catalog's top card on every tab (web CatalogHero): a scene frame that
 /// shows the featured item in its real moment, the tab's A://TERNIT lockup,
 /// headline and line, then the featured item with ‹ › and its place. Items
@@ -274,7 +305,7 @@ struct CatalogTabHero: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 164)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("BgPanel")))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityHidden(true)
 

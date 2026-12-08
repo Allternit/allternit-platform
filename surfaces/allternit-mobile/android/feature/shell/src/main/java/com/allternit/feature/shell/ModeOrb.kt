@@ -95,8 +95,10 @@ private class LensScrub(
     private val view: View,
     private val reduced: Boolean,
     val dp: Float,
+    /** The modes the pill shows (Edit > Modes: order and hidden); ACI stays last. */
+    private val modes: List<ShellMode>,
 ) {
-    private val n = ModeHubSpec.modes.size
+    private val n = modes.size
     val lensX = Animatable(0f)
     val lensW = Animatable(0f)
     val swell = Animatable(1f)
@@ -341,7 +343,15 @@ internal fun ModeOrb(
     focusedBot: com.allternit.feature.bots.BotRecord? = null,
     /** Where the pill opens from the orb: TopStart (composer line, grows right) or TopEnd (drawer header, grows left over the wordmark). */
     popupAlignment: Alignment = Alignment.TopStart,
+    /** True for the drawer header's orb (Edit > Modes "In the drawer"); false for the composer line and ACI home's bar ("Above the composer", off by default, Eoj 12-07). */
+    inRail: Boolean = false,
 ) {
+    val prefsContext = androidx.compose.ui.platform.LocalContext.current
+    val modesPref = com.allternit.feature.computer.ShellEditPrefs.modes(prefsContext)
+    if (!modesPref.shows(inRail)) return
+    val modes = remember(modesPref) {
+        modesPref.shown.map { when (it) { "chat" -> ShellMode.Home; "code" -> ShellMode.Code; "bot" -> ShellMode.Bots; else -> ShellMode.Aci } }
+    }
     val c = AllternitTheme.colors
     val view = LocalView.current
     val reduced = rememberHubReducedMotion()
@@ -353,8 +363,8 @@ internal fun ModeOrb(
         animationSpec = if (reduced) snap() else spring(ModeHubSpec.ORB_DAMPING_RATIO, ModeHubSpec.ORB_STIFFNESS),
         label = "modeOrbPress",
     )
-    val scrub = remember(scope, view, reduced, density) { LensScrub(scope, view, reduced, density) }
-    scrub.currentIndex = ModeHubSpec.modes.indexOf(mode)
+    val scrub = remember(scope, view, reduced, density, modes) { LensScrub(scope, view, reduced, density, modes) }
+    scrub.currentIndex = modes.indexOf(mode)
     val shape = CircleShape
     val glass = Modifier
         .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
@@ -386,7 +396,7 @@ internal fun ModeOrb(
                         onPressed = { pressed = it },
                         onTap = { HubHaptic.Light.play(view); expandedChange.value(true) },
                         onOpenSlide = { expandedChange.value(true) },
-                        onPick = { i -> pickNow.value(ModeHubSpec.modes[i]) },
+                        onPick = { i -> pickNow.value(modes[i]) },
                     )
                 }
             }
@@ -500,7 +510,7 @@ private fun OrbPill(
                         onPressed = {},
                         onTap = {},
                         onOpenSlide = {},
-                        onPick = { i -> pickNow.value(ModeHubSpec.modes[i]) },
+                        onPick = { i -> pickNow.value(modes[i]) },
                     )
                 }
             },
@@ -509,7 +519,7 @@ private fun OrbPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
         ) {
-            ModeHubSpec.modes.forEachIndexed { i, m ->
+            modes.forEachIndexed { i, m ->
                 val lit = if (scrub.hovered >= 0) scrub.hovered == i else m == mode
                 PillMode(
                     mode = m,

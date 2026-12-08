@@ -134,20 +134,6 @@ struct BotsModeRootView: View {
                                         .offset(x: -8, y: 9).accessibilityHidden(true)
                                 }
                             }
-                            PhonePagesButton(mode: .bots, actionsTitle: "BOTS", actions: [
-                                PhonePageAction("Office", icon: "building.2") { navigator.open(.office) },
-                                PhonePageAction(pause.paused ? "Resume all bots" : "Pause all bots",
-                                                icon: pause.paused ? "play.circle.fill" : "pause.circle") {
-                                    Task { await pause.toggle() }
-                                },
-                                PhonePageAction("Connections", icon: "square.grid.2x2") { isConnectionsPresented = true },
-                                PhonePageAction("Replay intro", icon: "arrow.counterclockwise") {
-                                    navigator.path = []
-                                    BotsIntroStore.shared.replay()
-                                },
-                                PhonePageAction("Projects", icon: "folder") { modeStore.selectBarItem(.projects) },
-                                PhonePageAction("Group chats", icon: "bubble.left.and.bubble.right") { navigator.open(.groups) },
-                            ])
                         }
                         .padding(.trailing, 10)
                     }

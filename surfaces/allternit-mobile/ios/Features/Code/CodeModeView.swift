@@ -345,9 +345,6 @@ struct CodeModeView: View {
                     }
                     // Code <-> Terminal, always visible (it left the composer).
                     CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
-                    if !inThread || emptySession {
-                        PhonePagesButton(mode: .code, tint: ink)
-                    }
                 }
                 .padding(.trailing, 10)
             }

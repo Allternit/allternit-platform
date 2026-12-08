@@ -133,3 +133,9 @@ Every official cover uses the same frame: ink, the A://TERNIT wordmark, the item
 - Add from a Git repo: `AddFromGitDialog.tsx` → `POST /api/v1/skills/install-from-git` (`{url, dry_run}` lists `{skills, plugin}`; `{url, paths}` installs, pinned to the listed commit), in allternit-api `skill_catalog_install.rs`.
 - Import an agent: `ImportAgentDialog.tsx` → `GET /api/v1/agent-import/scan` and `POST /api/v1/agent-import/skills` (allternit-api `agent_capability_import.rs`); MCP servers through `POST /mcp/connectors`, the Soul through the bot workspace file API, memory through `/memory/drive/import-agents`.
 - Block type: `src/components/brand/block-type.ts` holds the full A:// alphabet (letters, digits, punctuation), copied from the brand master `Brand/Allternit/block-type/glyphs.json`. `AProtocolWordmark` (lockups such as A://TERNIT OFFICIAL) and `BlockText` (a word without the mark) both use it. Change the master first.
+
+## iPhone glass picker preview
+
+The December 7 local Simulator preview opens the full native Catalog from the drawer and Settings. Tap the category chip below the title to open a floating panel with All, Connectors, Skills, Plugins, MCP Apps, Commands, CLI tools, Webhooks, Sources and Publish. Pick a tile to change categories. The chip then shows that category; tap its × button to return to All. Tap outside the panel to close it.
+
+The panel floats above the content. It does not add category rows above the hero. Artifacts, app template groups and Find more connections use the same picker. Reduced Motion uses a short fade; Reduce Transparency uses a solid surface. This is a local design preview, not a store release.

@@ -238,14 +238,14 @@ struct MakeAnAppView: View {
             Text("Start from a template")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    tab(nil, "All")
-                    ForEach(AppTemplate.Category.allCases, id: \.self) { tab($0, $0.rawValue) }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Template groups")
+            GlassCategoryPicker(title: "Template groups", categories:
+                [GlassCategory(id: "all", label: "All", symbol: "square.grid.2x2")] +
+                AppTemplate.Category.allCases.map {
+                    GlassCategory(id: $0.rawValue, label: $0.rawValue, symbol: $0.symbol,
+                                  count: AppTemplates.templates(in: $0).count)
+                }, selection: Binding(get: { category?.rawValue ?? "all" }, set: {
+                    category = AppTemplate.Category(rawValue: $0)
+                }))
             TimelineView(.periodic(from: .now, by: 1.4)) { context in
                 let step = reduceMotion ? 0 : Int(context.date.timeIntervalSinceReferenceDate / 1.4)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -259,26 +259,6 @@ struct MakeAnAppView: View {
                 .scrollTargetBehavior(.viewAligned)
             }
         }
-    }
-
-    private func tab(_ value: AppTemplate.Category?, _ label: String) -> some View {
-        let active = value == category
-        return Button {
-            guard !active else { return }
-            Haptics.light()
-            withAnimation(reduceMotion ? nil : PolishTokens.base) { category = value }
-        } label: {
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(active ? Color("BgPanel") : Color("TextSecondary"))
-                .padding(.horizontal, 13)
-                .frame(minHeight: 34)
-                .background(Capsule().fill(active ? Color("TextPrimary") : Color("BgPanel")))
-                .overlay(Capsule().stroke(active ? Color.clear : Color("BorderSubtle"), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
     }
 
     private func templateCard(_ template: AppTemplate, step: Int) -> some View {

@@ -165,8 +165,8 @@ internal fun ShellDrawer(
     // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
     val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
     var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
-    var recentsCount by remember { mutableStateOf(RailSectionsPrefs.recentsCount(railPrefs)) }
-    var railViews by remember { mutableStateOf(RailViewsPrefs.load(railPrefs)) }
+    // Recents count: the Edit sheet's Recents tab and the arrange header share one state.
+    val recentsCount = com.allternit.feature.computer.ShellEditPrefs.recentsCount(pinContext)
     var customizing by remember { mutableStateOf(false) }
     var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
     var renamingId by remember { mutableStateOf<String?>(null) }
@@ -176,13 +176,16 @@ internal fun ShellDrawer(
     val isCustomizing = customizing && hasSections
     // ACI rail (Shell IA 12-04 A5, web AciRailViews): every view from the ACI home store, Big cards on top; ⋯ edits it.
     val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
-    var aciEditing by remember { mutableStateOf(false) }
+    val railIcons = com.allternit.feature.computer.ShellEditPrefs.railIcons(pinContext)
+    val railViewRows = com.allternit.feature.computer.ShellEditPrefs.railViews(pinContext)
     LaunchedEffect(mode, account?.userId) {
         if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
-        else aciEditing = false
+    }
+    // Edit > Rail > "Put chats into sections": enter the drawer's arrange mode.
+    LaunchedEffect(com.allternit.feature.computer.EditSheetHost.arrange) {
+        if (com.allternit.feature.computer.EditSheetHost.arrange) { customizing = true; com.allternit.feature.computer.EditSheetHost.arrange = false }
     }
     fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
-    fun editViews(next: List<String>) { railViews = next; RailViewsPrefs.save(railPrefs, next) }
     fun newSection() {
         val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
         editSections(next)
@@ -202,10 +205,9 @@ internal fun ShellDrawer(
     // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
     val context = LocalContext.current
     // Recents preview: the setting, plus what "Show N more" opened (Desktop recentsExtra, iOS recentsExtra). Edit rail changes the setting.
-    var recentsMore by remember { mutableStateOf(RailRecentsPrefs.more(context)) }
-    var recentsSeeAll by remember { mutableStateOf(RailRecentsPrefs.seeAll(context)) }
+    val recentsMore = com.allternit.feature.computer.ShellEditPrefs.recentsMore(pinContext)
+    val recentsSeeAll = com.allternit.feature.computer.ShellEditPrefs.recentsSeeAll(pinContext)
     var recentsExtra by remember(mode, status, date) { androidx.compose.runtime.mutableIntStateOf(0) }
-    var editRail by remember { mutableStateOf(false) }
     val visibleRecents = recents.take(recentsCount + if (recentsMore) recentsExtra else 0)
     val live = com.allternit.feature.code.rememberComputerSessions(
         enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
@@ -278,17 +280,44 @@ internal fun ShellDrawer(
                 if (mode != ShellMode.Bots) item(key = "bots-row") { BotsRow(waiting = botsWaiting, onClick = onBots) }
                 if (mode == ShellMode.Aci) aciRailViews(
                     views = aciViews,
-                    editing = aciEditing,
                     active = aciActiveView,
                     playKeys = aciPlayKeys,
-                    onEditing = { aciEditing = it },
                     onOpen = onOpenView,
-                    onChange = { change -> com.allternit.feature.computer.AciViewsStore.update(pinContext, change) },
                 ) else {
+                // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
+                if (railIcons.isNotEmpty()) item(key = "drawer-icons") {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(railIcons.size) { index ->
+                            val id = railIcons[index]
+                            val meta = com.allternit.feature.computer.AciViews.meta(id)
+                            androidx.compose.material3.IconButton(
+                                onClick = { onOpenView(id) },
+                                modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(c.bgPrimary).testTag("drawerShortcut_$id"),
+                            ) { Icon(painterResource(meta.icon), meta.label, tint = c.textPrimary, modifier = Modifier.size(20.dp)) }
+                        }
+                    }
+                }
+                items(railViewRows, key = { "rv-$it" }) { id ->
+                    val meta = com.allternit.feature.computer.AciViews.meta(id)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { onOpenRailView(id) }
+                            .padding(horizontal = 20.dp).testTag("drawerRailView_$id"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
+                        Text(meta.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
+                    }
+                }
                 if (isCustomizing) railCustomizeHeader(
                     pendingChat = pendingChat,
                     recentsCount = recentsCount,
-                    onRecentsCount = { recentsCount = it; RailSectionsPrefs.setRecentsCount(railPrefs, it) },
+                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setRecentsCount(pinContext, it) },
                     onNewSection = ::newSection,
                     onDone = { customizing = false; pendingChat = null; renamingId = null },
                     onClearPending = { pendingChat = null },
@@ -304,18 +333,6 @@ internal fun ShellDrawer(
                         RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
                     }
                 }
-                // Views added to the rail (A7, W3b): under Pinned, above the sections; customize shows "Add to rail".
-                if (hasSections) railViewsList(
-                    RailViewsUi(
-                        views = railViews,
-                        customizing = isCustomizing,
-                        meetingsOn = com.allternit.feature.meetings.MeetingsStore.isEnabled,
-                        onToggle = { editViews(RailViewsPrefs.toggle(railViews, it)) },
-                        onRemove = { editViews(RailViewsPrefs.remove(railViews, it)) },
-                        onMove = { from, to -> editViews(RailViewsPrefs.move(railViews, from, to)) },
-                        onOpen = onOpenRailView,
-                    ),
-                )
                 if (hasSections) railSections(
                     RailSectionsUi(
                         sections = sections,
@@ -425,9 +442,9 @@ internal fun ShellDrawer(
                         }
                     }
                 }
-                // The end of the drawer's sections: Add to rail opens Edit rail (Eoj 12-05, E2). Bots is the row at the
+                // The end of the drawer's sections: Add to rail opens the Edit sheet on Rail (Eoj 12-05 E2, 12-07 one editor). Bots is the row at the
                 // top and ACI the mounted row at the bottom, so neither repeats here.
-                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { editRail = true } }
+                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail } }
               }
                 item(key = "list-end") { Spacer(Modifier.height(12.dp)) }
             }
@@ -438,7 +455,7 @@ internal fun ShellDrawer(
             )
             }
             // Mounted bottom: More (opens ACI) on Home and Code, Group chats on the Bots rail, then the footer. No divider.
-            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { customizing = true })
+            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
             // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
             if (rail != null) botsBottom?.invoke()
             DrawerFooter(
@@ -474,15 +491,6 @@ internal fun ShellDrawer(
             }
         }
     }
-    if (editRail) EditRailSheet(
-        count = recentsCount,
-        more = recentsMore,
-        seeAll = recentsSeeAll,
-        onCount = { recentsCount = it; RailSectionsPrefs.setRecentsCount(railPrefs, it) },
-        onMore = { recentsMore = it; RailRecentsPrefs.setMore(context, it) },
-        onSeeAll = { recentsSeeAll = it; RailRecentsPrefs.setSeeAll(context, it) },
-        onDismiss = { editRail = false },
-    )
 }
 
 /** One drawer row the same size as a recent: glyph, title, optional trailing text (iOS railActionRow). */
@@ -498,61 +506,6 @@ private fun DrawerActionRow(title: String, icon: Int, testTag: String, trailing:
     )
 }
 
-/**
- * Edit rail: opened by the drawer's "Add to rail" row (Desktop's Edit rail sheet, folded to what the phone drawer has;
- * iOS EditRailSheet). Taps only: how many recents show, "Show more", "See all".
- */
-@Composable
-private fun EditRailSheet(
-    count: Int,
-    more: Boolean,
-    seeAll: Boolean,
-    onCount: (Int) -> Unit,
-    onMore: (Boolean) -> Unit,
-    onSeeAll: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val c = AllternitTheme.colors
-    ShellSheet(title = "Edit rail", onDismiss = onDismiss, testTag = "editRailSheet", trailing = SheetAction("Done", onDismiss, bold = true, testTag = "editRailDone")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Recents shown", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.semantics { heading() })
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral.copy(alpha = 0.5f)).padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                RailRecentsPrefs.options.forEach { n ->
-                    Box(
-                        Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                            .background(if (n == count) c.bgPrimary else Color.Transparent)
-                            .testTag("editRailCount$n")
-                            .clickable(role = Role.RadioButton, onClickLabel = "Show $n recents") { onCount(n) },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("$n", color = c.textPrimary, fontSize = 15.sp, fontWeight = if (n == count) FontWeight.SemiBold else FontWeight.Normal) }
-                }
-            }
-            EditRailToggle("Show more in the drawer", more, "editRailMore", onMore)
-            EditRailToggle("See all", seeAll, "editRailSeeAll", onSeeAll)
-            Text(
-                "Bots and ACI sit at the bottom of the drawer. Home and Code are in the mode switcher.",
-                color = c.textSecondary, fontSize = 13.sp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun EditRailToggle(label: String, on: Boolean, testTag: String, onChange: (Boolean) -> Unit) {
-    val c = AllternitTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(testTag)
-            .clickable(role = Role.Switch, onClickLabel = label) { onChange(!on) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = c.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
-        androidx.compose.material3.Switch(checked = on, onCheckedChange = null)
-    }
-}
-
 private val ShellMode.seeAllLabel: String
     get() = when (this) {
         ShellMode.Home -> "See all in Sessions"
@@ -563,19 +516,15 @@ private val ShellMode.seeAllLabel: String
 /**
  * The ACI rail's views (A5; web src/shell/rail/AciRailViews.tsx): "Views ⋯", the Big cards two to a row (live line:
  * "Recent: host" for Browser, "2 of 3 online" for Computers), then every other shown view in the user's order, the one
- * on screen lit. ⋯ edits the same store as ACI home's ✎ sheet: show / hide, Big, Move up / down, Done.
- * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciDone`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`,
- * `drawerAciEditRow_<id>`, `drawerAciHide_<id>`, `drawerAciBigToggle_<id>`, `drawerAciUp_<id>`, `drawerAciDown_<id>`.
+ * on screen lit. ⋯ opens the one Edit sheet on its Rail tab (Eoj 12-07), the same sheet as ACI home's ✎.
+ * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`.
  */
 private fun LazyListScope.aciRailViews(
     views: com.allternit.feature.computer.AciViewsState,
-    editing: Boolean,
     active: String?,
     /** The rows whose Big cards play their preview loop now (Shell IA 3A1); empty = posters. */
     playKeys: Set<Any>,
-    onEditing: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
-    onChange: ((com.allternit.feature.computer.AciViewsState) -> com.allternit.feature.computer.AciViewsState) -> Unit,
 ) {
     item(key = "aci-views-label") {
         val c = AllternitTheme.colors
@@ -584,38 +533,13 @@ private fun LazyListScope.aciRailViews(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Views", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-            if (editing) {
-                Box(
-                    Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).testTag("drawerAciDone")
-                        .clickable(role = Role.Button, onClick = { onEditing(false) }).padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
-            } else {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).testTag("drawerAciEdit")
-                        .clickable(role = Role.Button, onClickLabel = "Edit the views", onClick = { onEditing(true) })
-                        .semantics { contentDescription = "Edit the views" },
+                        .clickable(role = Role.Button, onClickLabel = "Edit", onClick = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
+                        .semantics { contentDescription = "Edit" },
                     contentAlignment = Alignment.Center,
                 ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
-            }
         }
-    }
-    if (editing) {
-        views.order.forEachIndexed { index, id ->
-            item(key = "aci-edit-$id") {
-                AciEditRow(
-                    id = id,
-                    hidden = id in views.hidden,
-                    big = id in views.big,
-                    canUp = index > 0,
-                    canDown = index < views.order.lastIndex,
-                    onHide = { onChange { it.toggleHidden(id) } },
-                    onBig = { onChange { it.toggleBig(id) } },
-                    onMove = { by -> onChange { s -> s.order.indexOf(id).let { from -> s.move(from, from + by) } } },
-                )
-            }
-        }
-        return
     }
     val shown = views.visible
     val big = shown.filter { it in views.big }
@@ -703,85 +627,6 @@ private fun AciViewRow(id: String, lit: Boolean, onClick: () -> Unit) {
     }
 }
 
-/**
- * A row while editing the ACI rail: − / + (hide / show), Big, Move up / down, and a grip to drag (A5 gap c: the same drag
- * as ACI home's ✎ sheet, a drag of half a row moves it one place). Every drag has its visible tap (Move up / down).
- */
-@Composable
-private fun AciEditRow(
-    id: String, hidden: Boolean, big: Boolean, canUp: Boolean, canDown: Boolean,
-    onHide: () -> Unit, onBig: () -> Unit, onMove: (Int) -> Unit,
-) {
-    val c = AllternitTheme.colors
-    val meta = com.allternit.feature.computer.AciViews.meta(id)
-    val rowPx = with(LocalDensity.current) { 44.dp.toPx() }
-    var dragging by remember { mutableStateOf(false) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    // The grip's gesture outlives recompositions: read the latest bounds and mover.
-    val up by androidx.compose.runtime.rememberUpdatedState(canUp)
-    val down by androidx.compose.runtime.rememberUpdatedState(canDown)
-    val move by androidx.compose.runtime.rememberUpdatedState(onMove)
-    @Composable
-    fun small(icon: Int, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).testTag(tag)
-                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
-                .semantics { contentDescription = label },
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(icon), contentDescription = null, tint = if (enabled) c.textSecondary else c.borderStrong, modifier = Modifier.size(16.dp)) }
-    }
-    Row(
-        Modifier.fillMaxWidth()
-            .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer { translationY = if (dragging) dragOffset else 0f; shadowElevation = if (dragging) 8f else 0f }
-            .background(c.bgPrimary)
-            .padding(start = 8.dp, end = 4.dp).heightIn(min = 44.dp).testTag("drawerAciEditRow_$id"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        small(if (hidden) DesignR.drawable.ph_plus_circle else DesignR.drawable.ph_minus_circle_fill, if (hidden) "Show ${meta.label}" else "Hide ${meta.label}", "drawerAciHide_$id", onClick = onHide)
-        Row(
-            Modifier.weight(1f).padding(start = 6.dp).alpha(if (hidden) 0.45f else 1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-            Text(meta.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).testTag("drawerAciBigToggle_$id")
-                .clickable(role = Role.Switch, onClickLabel = if (big) "Make ${meta.label} a normal row" else "Make ${meta.label} a Big card", onClick = onBig)
-                .semantics { stateDescription = if (big) "Big card" else "Normal row" }
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                "Big", color = if (big) c.textPrimary else c.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (big) c.borderStrong.copy(alpha = 0.35f) else c.fillNeutral).padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        }
-        small(DesignR.drawable.ph_arrow_up, "Move ${meta.label} up", "drawerAciUp_$id", enabled = canUp) { onMove(-1) }
-        small(DesignR.drawable.ph_arrow_down, "Move ${meta.label} down", "drawerAciDown_$id", enabled = canDown) { onMove(1) }
-        Box(
-            Modifier.size(36.dp)
-                .pointerInput(id) {
-                    detectDragGestures(
-                        onDragStart = { dragging = true; dragOffset = 0f },
-                        onDragEnd = { dragging = false; dragOffset = 0f },
-                        onDragCancel = { dragging = false; dragOffset = 0f },
-                    ) { change, amount ->
-                        change.consume()
-                        dragOffset += amount.y
-                        if (dragOffset > rowPx / 2 && down) { move(1); dragOffset -= rowPx }
-                        else if (dragOffset < -rowPx / 2 && up) { move(-1); dragOffset += rowPx }
-                    }
-                }
-                .clearAndSetSemantics {}
-                .testTag("drawerAciGrip_$id"),
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(DesignR.drawable.ph_dots_three_vertical), contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(16.dp)) }
-    }
-}
-
 /** The Bots row: a normal drawer row (Bots mode glyph at row-icon size, played once on press, "Bots" in row text) with the waiting-bots badge (test id `drawerBotsRow`). */
 @Composable
 private fun BotsRow(waiting: Int, onClick: () -> Unit) {
@@ -861,8 +706,8 @@ private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
         // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
         Box(
             Modifier.size(44.dp).clip(CircleShape).testTag("drawerMoreCustomize")
-                .clickable(role = Role.Button, onClickLabel = "Customize the rail", onClick = onCustomize)
-                .semantics { contentDescription = "Customize the rail" },
+                .clickable(role = Role.Button, onClickLabel = "Edit", onClick = onCustomize)
+                .semantics { contentDescription = "Edit" },
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
     }
@@ -961,6 +806,7 @@ private fun DrawerHeader(
             onOpenHub = null,
             botsWaiting = botsWaiting,
             popupAlignment = Alignment.TopEnd,
+            inRail = true,
         )
     }
 }

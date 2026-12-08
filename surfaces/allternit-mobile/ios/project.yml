@@ -383,6 +383,8 @@ targets:
       - path: AllternitMessages
         excludes:
           - MessagesAssets.xcassets
+          - Panel
+      - path: AllternitMessages/Panel
       - path: AllternitMessages/MessagesAssets.xcassets
       - path: SystemSurfaces
       - path: Assets.xcassets

@@ -374,7 +374,7 @@ struct BotChatSessionView: View {
             VStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 72, live: true)
                 ProgressView()
-                Text("Opening \(bot.botDisplayName)…")
+                BotNameText("Opening \(bot.botDisplayName)…", size: 13, ink: "TextSecondary")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             }
@@ -706,6 +706,15 @@ struct BotChatSessionView: View {
                         else { Label(option.label, systemImage: option.icon) }
                     }
                 }
+                if deckTab == .tasks {
+                    Divider()
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { tasksFolded.toggle() }
+                    } label: {
+                        Label(tasksFolded ? "Unfold all steps" : "Fold all steps",
+                              systemImage: tasksFolded ? "list.bullet.indent" : "list.bullet")
+                    }
+                }
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 17))
@@ -717,13 +726,6 @@ struct BotChatSessionView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Filter \(listNoun)")
-            if deckTab == .tasks {
-                // Tasks have one layout; this folds or shows every thread's steps.
-                PhoneCapsuleIcon(systemName: tasksFolded ? "list.bullet.indent" : "list.bullet",
-                                 label: tasksFolded ? "Show all steps" : "Fold all steps") {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { tasksFolded.toggle() }
-                }
-            }
             if deckTab == .tasks {
                 PhoneViewButton(raw: $tasksLayoutRaw, fallback: .list, options: Self.threadsLayouts)
             } else {

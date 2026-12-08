@@ -20,3 +20,6 @@ acfbb0728dc25fdfa933440e59c206c377fe6158:cmd/allternit-cloud-api/src/routes/comp
 149078a9c95625a13a91811f11655a8ea5752214:cmd/allternit-cloud-api/src/services/provision_ssh_keys.rs:private-key:619
 # 2026-11-25: fake relay admission secret in the share-link usage test fixture (train 20261125-0050)
 06d58e8934c10a869ce2ce208d2a503421f68da6:cmd/allternit-cloud-api/src/routes/share_link_usage_tests.rs:generic-api-key:24
+
+# 2026-12-08: unusable PEM-shaped stub in ssh_secret_seal_round_trips_and_never_stores_plaintext (cfg(test)); ssh-keygen rejects it.
+1d321664482f481d7f32380c8b3e4cd77eee1876:cmd/allternit-api/src/ssh_key_routes.rs:private-key:668

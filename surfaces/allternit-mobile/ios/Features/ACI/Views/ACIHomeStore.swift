@@ -20,6 +20,11 @@ final class ACIHomeStore: ObservableObject {
     @Published private(set) var order: [String]
     @Published private(set) var hidden: [String]
     @Published private(set) var big: [String]
+    /// Per-mode Big previews (Home, Code, Bots, ACI), keyed by ShellMode raw value.
+    /// A mode without an entry uses the shared `big`.
+    @Published private(set) var bigOverrides: [String: [String]]
+    /// Which scope the Edit rail's Big previews editor is changing (nil = all modes). UI state only.
+    @Published var bigEditScope: ShellMode?
     @Published private(set) var layout: OverviewLayout
     @Published private(set) var widgets: [String]
     /// Pinned views in the glass dock (key allternit:aci:dock, JSON array of view ids).
@@ -32,9 +37,23 @@ final class ACIHomeStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let views = Self.json(defaults.object(forKey: ShellIA.Keys.aciViews)) as? [String: Any]
-        order = (views?["order"] as? [Any]).map { Self.normalizeOrder(Self.idList($0)) } ?? ShellIA.aciViewIds
-        hidden = (views?["hidden"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultHidden
-        big = (views?["big"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultBig
+        let savedOrder = (views?["order"] as? [Any]).map(Self.idList)
+        order = savedOrder.map(Self.normalizeOrder) ?? ShellIA.aciItemIds
+        var hiddenIds = (views?["hidden"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultHidden
+        // Mode items show by default (Eoj 12-07). One-time: a saved list that hid them
+        // (the old opt-in default) shows them; after that the user's choice sticks.
+        if !defaults.bool(forKey: Self.modesShownKey) {
+            hiddenIds.removeAll { ShellIA.aciModeItemIds.contains($0) }
+        }
+        hidden = hiddenIds
+        big = Array((views?["big"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultBig).suffix(ShellIA.aciMaxBig).map { $0 }
+        var overrides: [String: [String]] = [:]
+        if let raw = views?["bigByMode"] as? [String: Any] {
+            for (k, v) in raw where ShellMode(rawValue: k) != nil {
+                if let list = v as? [Any] { overrides[k] = Array(Self.idList(list).prefix(ShellIA.aciMaxBig)) }
+            }
+        }
+        bigOverrides = overrides
         layout = (defaults.string(forKey: ShellIA.Keys.aciLayout)).flatMap(OverviewLayout.init(stored:))
             ?? OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciWidgets)) as? [Any] {
@@ -57,9 +76,22 @@ final class ACIHomeStore: ObservableObject {
     var visibleBig: [String] { visible.filter(big.contains) }
     func isHidden(_ id: String) -> Bool { hidden.contains(id) }
     func isBig(_ id: String) -> Bool { big.contains(id) }
+    /// The Big previews a mode shows: its own list, else the shared one.
+    func big(for mode: ShellMode) -> [String] { bigOverrides[mode.rawValue] ?? big }
+    func isBig(_ id: String, in mode: ShellMode) -> Bool { big(for: mode).contains(id) }
+    func hasOverride(_ mode: ShellMode) -> Bool { bigOverrides[mode.rawValue] != nil }
+    /// The list the editor shows for a scope (nil = all modes).
+    func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
+    /// Back to the shared previews for `mode`.
+    func clearOverride(_ mode: ShellMode) {
+        guard bigOverrides[mode.rawValue] != nil else { return }
+        bigOverrides[mode.rawValue] = nil
+        save()
+    }
     func showsWidget(_ id: String) -> Bool { widgets.contains(id) }
     /// Dock pins that still show (a hidden view leaves the dock too).
-    var dockPins: [String] { dock.filter { !hidden.contains($0) } }
+    /// The dock in rail order (Eoj 12-07): the ACI views order, not the order the pins were added.
+    var dockPins: [String] { order.filter { dock.contains($0) && !hidden.contains($0) } }
     /// The two widgets drawn as 2x2 tiles: the first two the user keeps on, in console order.
     var homeWidgets: [String] { Array(Self.widgetIds.filter(widgets.contains).prefix(2)) }
 
@@ -78,7 +110,47 @@ final class ACIHomeStore: ObservableObject {
     }
 
     func toggleHidden(_ id: String) { hidden = Self.toggled(hidden, id); save() }
-    func toggleBig(_ id: String) { big = Self.toggled(big, id); save() }
+    /// True when another view can still be made Big (Up to 2 big cards).
+    var canAddBig: Bool { big.count < ShellIA.aciMaxBig }
+    /// Big on/off. Refuses a third Big (the Edit sheet disables the toggle and says why).
+    @discardableResult
+    func toggleBig(_ id: String) -> Bool {
+        if big.contains(id) {
+            big = big.filter { $0 != id }
+        } else {
+            guard canAddBig else { return false }
+            big = big + [id]
+        }
+        save()
+        return true
+    }
+    /// Put `id` in Big slot `slot` (0 or 1), replacing what was there. If it sat in the other slot, the two swap.
+    /// `mode` nil edits the shared list; a mode edits (and creates) its own override.
+    func setBig(slot: Int, id: String, mode: ShellMode? = nil) {
+        guard (0..<ShellIA.aciMaxBig).contains(slot) else { return }
+        var arr = bigList(scope: mode)
+        let old: String? = slot < arr.count ? arr[slot] : nil
+        if let j = arr.firstIndex(of: id) {
+            if j == slot { return }
+            if let old { arr[j] = old; arr[slot] = id } else { arr.remove(at: j); arr.append(id) }
+        } else if old != nil {
+            arr[slot] = id
+        } else {
+            arr.append(id)
+        }
+        writeBig(Array(arr.prefix(ShellIA.aciMaxBig)), mode: mode)
+    }
+    /// Empty Big slot `slot`; a later slot moves up.
+    func removeBig(_ slot: Int, mode: ShellMode? = nil) {
+        var arr = bigList(scope: mode)
+        guard arr.indices.contains(slot) else { return }
+        arr.remove(at: slot)
+        writeBig(arr, mode: mode)
+    }
+    private func writeBig(_ list: [String], mode: ShellMode?) {
+        if let mode { bigOverrides[mode.rawValue] = list } else { big = list }
+        save()
+    }
     func toggleWidget(_ id: String) {
         guard Self.widgetIds.contains(id) else { return }
         widgets = Self.toggled(widgets, id)
@@ -102,17 +174,22 @@ final class ACIHomeStore: ObservableObject {
 
     /// Reset to O5: order, hidden, Big, layout and widgets.
     func reset() {
-        order = ShellIA.aciViewIds
+        order = ShellIA.aciItemIds
         hidden = ShellIA.aciDefaultHidden
         big = ShellIA.aciDefaultBig
+        bigOverrides = [:]
         layout = OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
         widgets = ShellIA.aciDefaultWidgets
         dock = ShellIA.aciDockDefaultPins
         save()
     }
 
+    /// Set on the first save after the modes-shown migration, so a later hide sticks.
+    private static let modesShownKey = "allternit:aci:modesShown1207"
+
     private func save() {
-        let views: [String: Any] = ["order": order, "hidden": hidden, "big": big]
+        defaults.set(true, forKey: Self.modesShownKey)
+        let views: [String: Any] = ["order": order, "hidden": hidden, "big": big, "bigByMode": bigOverrides]
         if let data = try? JSONSerialization.data(withJSONObject: views), let text = String(data: data, encoding: .utf8) {
             defaults.set(text, forKey: ShellIA.Keys.aciViews)
         }
@@ -138,13 +215,13 @@ final class ACIHomeStore: ObservableObject {
     /// Known ids only, first occurrence kept.
     static func idList(_ raw: [Any]) -> [String] {
         var seen = Set<String>()
-        return raw.compactMap { $0 as? String }.filter { ShellIA.aciViewIds.contains($0) && seen.insert($0).inserted }
+        return raw.compactMap { $0 as? String }.filter { ShellIA.aciItemIds.contains($0) && seen.insert($0).inserted }
     }
 
     /// Saved order first; ids the saved order lacks keep their O5 place after it.
     static func normalizeOrder(_ saved: [String]) -> [String] {
         let have = Set(saved)
-        return saved + ShellIA.aciViewIds.filter { !have.contains($0) }
+        return saved + ShellIA.aciItemIds.filter { !have.contains($0) }
     }
 
     private static func toggled(_ list: [String], _ id: String) -> [String] {
@@ -157,8 +234,22 @@ final class ACIHomeStore: ObservableObject {
 /// Label, SF Symbol and one-line blurb per ACI view (web ACI_VIEW_META; the
 /// labels and symbols are the rail's, RailViewMeta).
 enum ACIViewMeta {
-    static func label(_ id: String) -> String { RailViewMeta.label(id) }
-    static func symbol(_ id: String) -> String { RailViewMeta.symbol(id) }
+    /// The mode a "mode.<mode>" item opens (Home, Bots, Code), nil for a view.
+    static func mode(_ id: String) -> ShellMode? {
+        guard id.hasPrefix("mode.") else { return nil }
+        return ShellMode(rawValue: String(id.dropFirst(5)))
+    }
+
+    static func label(_ id: String) -> String { mode(id)?.label ?? RailViewMeta.label(id) }
+    /// SF Symbol fallback for the list rows that cannot draw a mode glyph; ACIViewIcon draws the real glyph.
+    static func symbol(_ id: String) -> String {
+        switch mode(id) {
+        case .home: return "house"
+        case .bots: return "cpu"
+        case .code: return "terminal"
+        default: return RailViewMeta.symbol(id)
+        }
+    }
 
     static let blurbs: [String: String] = [
         "browser": "Search or enter a URL. Your agents browse here too.",
@@ -173,6 +264,9 @@ enum ACIViewMeta {
         "teach": "Show a task once and a bot repeats it.",
         "meetings": "Meetings your bots join.",
         "phones": "Your bots’ phones.",
+        "mode.home": "Open Home.",
+        "mode.bots": "Open the Bots rail.",
+        "mode.code": "Open Code.",
     ]
 
     static func blurb(_ id: String) -> String { blurbs[id] ?? "" }
@@ -339,5 +433,21 @@ final class ACIHomeLive: ObservableObject {
         if cal.isDate(at, inSameDayAs: now) { return time }
         if at.timeIntervalSince(now) < 6 * 86_400 { return "\(at.formatted(.dateTime.weekday(.abbreviated))) \(time)" }
         return at.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+// MARK: - View icon
+
+/// A view's icon: the custom mode glyph for the Home, Bots and Code items, the SF Symbol for the rest.
+struct ACIViewIcon: View {
+    let id: String
+    var size: CGFloat = 15
+
+    var body: some View {
+        if let mode = ACIViewMeta.mode(id) {
+            ModeGlyphView(kind: mode.glyph, size: size + 3)
+        } else {
+            Image(systemName: ACIViewMeta.symbol(id)).font(.system(size: size))
+        }
     }
 }

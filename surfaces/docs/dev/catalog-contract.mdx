@@ -118,3 +118,11 @@ The destination defaults to Gizzi workspace. Bot Capabilities passes the actual 
 All implementations use the same insertion geometry: the white body ends at y=113 when seated, inside a U-shaped recess from y=100 to y=115 on the top edge of the receiving dock. The front plane clips the metal insert at y=113. Draw the U rim after the plug. Animate only a real state change. Honor reduced motion and keep the idle pose still. Web does not replay seating when an item mounts or changes layout.
 
 The preview-only size buttons, destination selector, theme switch, sample records, and simulated completion delay are not part of the product component. No backend schema or permission path changes are required.
+
+## Native category picker preview
+
+`CustomizeSheet` now hosts `CustomizeScreen`, so the drawer, ACI preview and Settings use the same ten-category screen. The old four-kind sheet must not be reintroduced as a separate Catalog route. Existing Commands, CLI tools, MCP, Webhooks, Sources and Publish destinations retain their runtime and account behavior.
+
+`Core/DesignSystem/GlassCategoryPicker.swift` emits an anchor preference. Hosts attach `glassCategoryOverlay()` outside their scroll containers, so the tile panel can receive taps without List clipping. Each category has a stable ID, label, SF Symbol and optional real count. A binding remains the source of truth. The clear button resets to the declared default ID. The control reuses `glassSurface` for native Liquid Glass and accessibility fallbacks.
+
+The December 7 continuation is isolated in the local simulator merge. It changes no backend contract and does not claim deployment on other surfaces.

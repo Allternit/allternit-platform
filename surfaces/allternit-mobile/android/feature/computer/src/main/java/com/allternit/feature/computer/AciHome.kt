@@ -249,7 +249,6 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
     val context = LocalContext.current
     val home = host.home
     val views = AciViewsStore.current(context)
-    var editing by remember { mutableStateOf(false) }
     val computers = AciComputersStore.state
     val needsYou = home?.needsYou?.invoke()
     var nextTask by remember { mutableStateOf<AciNextTask>(AciNextTask.Loading) }
@@ -319,7 +318,7 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
                 }
                 Spacer(Modifier.weight(1f))
                 com.allternit.feature.artifacts.HeaderCapsule {
-                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_pencil_simple, "Edit ACI home", "aciHomeEdit", iconSize = 20) { editing = true }
+                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_pencil_simple, "Edit", "aciHomeEdit", iconSize = 20) { EditSheetHost.open = EditTab.Widgets }
                 }
             }
             LazyVerticalGrid(
@@ -361,7 +360,6 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
             if (!orbMenuOpen) AciHomeDock(views.dockPins, onOpen = ::open, modifier = Modifier.weight(1f))
         }
     }
-    if (editing) AciHomeEditSheet(onDismiss = { editing = false })
     if (usageOpen) home?.usageSheet?.invoke { usageOpen = false }
 }
 

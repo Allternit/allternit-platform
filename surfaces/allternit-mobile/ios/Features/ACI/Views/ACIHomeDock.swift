@@ -15,27 +15,12 @@ struct ACIHomeDock: View {
         if pins.isEmpty {
             EmptyView()
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(pins, id: \.self) { id in
-                        Button {
-                            Haptics.light()
-                            onOpen(id)
-                        } label: {
-                            Image(systemName: ACIViewMeta.symbol(id))
-                                .font(.system(size: 17))
-                                .foregroundColor(Color("TextPrimary"))
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color("FillNeutral")))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(ACIViewMeta.label(id))
-                        .accessibilityIdentifier("aciDock-\(id)")
-                    }
+            // Prefer the pins' intrinsic width. Scroll only when they cannot fit beside the orb.
+            ViewThatFits(in: .horizontal) {
+                dockItems.fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    dockItems
                 }
-                .padding(.horizontal, 7)
-                .frame(minHeight: ModeHubSpec.orbSize)
             }
             .frame(height: ModeHubSpec.orbSize)
             .glassSurface(cornerRadius: ModeHubSpec.orbSize / 2)
@@ -44,6 +29,30 @@ struct ACIHomeDock: View {
             .accessibilityIdentifier("aciHomeDock")
         }
     }
+
+    private var dockItems: some View {
+        HStack(spacing: 6) {
+            ForEach(store.dockPins, id: \.self) { id in
+                Button {
+                    Haptics.light()
+                    onOpen(id)
+                } label: {
+                    Image(systemName: ACIViewMeta.symbol(id))
+                        .font(.system(size: 17))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Color("FillNeutral")))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(ACIViewMeta.label(id))
+                .accessibilityIdentifier("aciDock-\(id)")
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(minHeight: ModeHubSpec.orbSize)
+    }
+
 }
 
 /// The icon grid of ACI views: every visible view, in the user's order, four

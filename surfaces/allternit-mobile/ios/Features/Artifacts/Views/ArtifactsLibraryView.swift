@@ -152,6 +152,7 @@ struct ArtifactsLibraryView: View {
                     .allowsHitTesting(!introShowing)
             }
         }
+        .glassCategoryOverlay()
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
@@ -826,17 +827,11 @@ struct ArtifactsLibraryView: View {
                 ForEach(artifacts) { tile($0) }
             }
         case .deck:
-            // FEEDBACK 46: paged cards 280 wide with a 180 pt picture (Android
-            // ArtifactsLibrary reference), as tall as their content, not a
-            // tall strip with the card floating in it.
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
-                }
-                .scrollTargetLayout()
+            // Eoj 12-07: Deck scrolls down like Sessions: large cards wrap
+            // into rows (same as OverviewDeck.wrapColumns).
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: ArtifactLibraryCard.deckWidth), spacing: 12, alignment: .top)], alignment: .center, spacing: 12) {
+                ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
             }
-            .scrollTargetBehavior(.viewAligned)
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -561,7 +561,12 @@ struct DockingTitleScrollView<Content: View>: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .onDisappear { if offset > 0 { offset = max(offset, PolishTokens.dock) } }
-                content()
+                // Plain rows default to the system background (pure black in dark
+                // mode, not graphite), which drew black bands on Catalog and other
+                // list pages. Rows sit on the page colour; a row's own
+                // listRowBackground still wins.
+                Group { content() }
+                    .listRowBackground(listGrouped ? nil : Color("BgPrimary"))
                 if room > 0 {
                     // Bottom room so the title can finish docking (DockMath.bottomRoom).
                     Color.clear.frame(height: roomHeight)

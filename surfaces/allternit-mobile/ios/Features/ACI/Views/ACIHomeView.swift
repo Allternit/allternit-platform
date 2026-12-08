@@ -11,49 +11,150 @@ import SwiftUI
 
 // MARK: - Opening a view
 
-/// Where each ACI view opens on iOS (ShellIA.aciViewTargets). Meetings and
-/// Phones are sheets: the caller presents them.
+/// Where each ACI view opens on iOS (ShellIA.aciViewTargets). One table (`dest`)
+/// feeds both `open` and `isOnScreen`, so a view's drawer row lights exactly
+/// while you are on it. Meetings, Phones and Files are sheets that ACI home and
+/// the drawer list present themselves (`ACIViewSheetHost`), so the sheet on
+/// show is known and its row stays lit.
 enum ACIViewRoute {
+    /// Kept for ACITabView's own sheet; ACI home now presents sheets itself.
     enum Sheet: String, Identifiable {
         case meetings, phones
         var id: String { rawValue }
     }
 
-    @MainActor
-    static func open(_ id: String, store: AppModeStore) -> Sheet? {
+    /// A view that opens as a sheet over whatever is on screen.
+    enum LocalSheet: String, Identifiable {
+        case files, meetings, phones
+        var id: String { rawValue }
+    }
+
+    enum Dest {
+        case aci(ACITab)
+        case page(PhonePage)
+        case models
+        case sheet(LocalSheet)
+        case mode(ShellMode)
+    }
+
+    /// id -> destination. The one table.
+    static func dest(_ id: String) -> Dest? {
         switch id {
-        case "meetings": return .meetings
-        case "phones": return .phones
-        case "browser":
-            ACINavStore.shared.open(.agent)
+        case "browser": return .aci(.agent)
+        case "computers": return .aci(.computers)
+        case "extensions": return .aci(.extensions)
+        case "projects": return .page(.projects)
+        case "artifacts": return .page(.artifacts)
+        case "automation": return .page(.automation)
+        case "catalog": return .page(.catalog)
+        case "teach": return .page(.teach)
+        case "freeweights": return .models
+        case "files": return .sheet(.files)
+        case "meetings": return .sheet(.meetings)
+        case "phones": return .sheet(.phones)
+        default:
+            if let mode = ACIViewMeta.mode(id) { return .mode(mode) }
+            return nil
+        }
+    }
+
+    /// The sheet a view opens as, if it is one.
+    static func localSheet(for id: String) -> LocalSheet? {
+        if case .sheet(let sheet)? = dest(id) { return sheet }
+        return nil
+    }
+
+    @MainActor
+    @discardableResult
+    static func open(_ id: String, store: AppModeStore) -> Sheet? {
+        switch dest(id) {
+        case .aci(let tab):
+            ACINavStore.shared.open(tab)
             store.selectBarItem(.aci)
-        case "computers", "files": PhonePagesButton.go(.computers, store: store)
-        case "projects": PhonePagesButton.go(.projects, store: store)
-        case "artifacts": PhonePagesButton.go(.artifacts, store: store)
-        case "automation": PhonePagesButton.go(.automation, store: store)
-        case "catalog": PhonePagesButton.go(.catalog, store: store)
-        case "extensions": PhonePagesButton.go(.extensions, store: store)
-        case "teach": PhonePagesButton.go(.teach, store: store)
-        case "freeweights": store.selectBarItem(.models)
-        default: break
+        case .page(let page): PhonePagesButton.go(page, store: store)
+        case .models: store.selectBarItem(.models)
+        case .mode(let mode):
+            if mode == .bots { store.openBotsRail() } else { store.setShellMode(mode) }
+        case .sheet(let sheet):
+            // Presented by the caller's ACIViewSheetHost; ACITabView's own sheet covers the old two.
+            switch sheet {
+            case .meetings: return .meetings
+            case .phones: return .phones
+            case .files: return nil
+            }
+        case nil: break
         }
         return nil
     }
 
-    /// The ACI screen on show for a view, to light its drawer row.
+    /// The screen on show for a view, to light its drawer row.
     @MainActor
     static func isOnScreen(_ id: String, store: AppModeStore, nav: ACINavStore) -> Bool {
-        switch id {
-        case "browser": return store.activeTab == .aci && nav.tab == .agent
-        case "computers": return store.activeTab == .aci && nav.tab == .computers
-        case "extensions": return store.activeTab == .aci && nav.tab == .extensions
-        case "projects": return store.activeTab == .projects
-        case "artifacts": return store.activeTab == .artifacts
-        case "automation": return store.activeTab == .automation
-        case "catalog": return store.activeTab == .customize
-        case "freeweights": return store.activeTab == .models
-        default: return false
+        switch dest(id) {
+        case .aci(let tab): return store.activeTab == .aci && nav.tab == tab && !nav.isTeachOpen
+        case .page(.teach): return nav.isTeachOpen
+        case .page(.projects): return store.activeTab == .projects
+        case .page(.artifacts): return store.activeTab == .artifacts
+        case .page(.automation): return store.activeTab == .automation
+        case .page(.catalog): return store.activeTab == .customize
+        case .page: return false
+        case .models: return store.activeTab == .models
+        case .sheet(let sheet): return ACIViewSheetTracker.shared.shown == sheet
+        case .mode(let mode): return store.shellMode == mode
+        case nil: return false
         }
+    }
+}
+
+/// Which view sheet is on show now (Files, Meetings, Phones), for the drawer highlight.
+@MainActor
+final class ACIViewSheetTracker: ObservableObject {
+    static let shared = ACIViewSheetTracker()
+    @Published var shown: ACIViewRoute.LocalSheet?
+}
+
+/// Presents the sheet views of ACI (Files, Meetings, Phones) from ACI home and
+/// the ACI drawer list, and tells the tracker which one is up.
+struct ACIViewSheetHost: ViewModifier {
+    @Binding var sheet: ACIViewRoute.LocalSheet?
+    @EnvironmentObject private var modeStore: AppModeStore
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $sheet) { which in
+            Group {
+                switch which {
+                case .files:
+                    // Files across every computer: sharing, devices and audit (per-computer
+                    // browsing lives in each computer's Files tab under Computers).
+                    NavigationStack {
+                        FilesDashboardView()
+                            .navigationTitle("Files")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { sheet = nil }
+                                }
+                            }
+                    }
+                case .meetings:
+                    MeetingsView()
+                case .phones:
+                    PhonesSheet { botId in
+                        sheet = nil
+                        BotModeStore.shared.pendingOpenPhoneBotId = botId
+                        modeStore.openBotsRail()
+                    }
+                }
+            }
+            .onAppear { ACIViewSheetTracker.shared.shown = which }
+            .onDisappear { if ACIViewSheetTracker.shared.shown == which { ACIViewSheetTracker.shared.shown = nil } }
+        }
+    }
+}
+
+extension View {
+    func aciViewSheets(_ sheet: Binding<ACIViewRoute.LocalSheet?>) -> some View {
+        modifier(ACIViewSheetHost(sheet: sheet))
     }
 }
 
@@ -104,9 +205,12 @@ enum ACIViewLine {
             if !store.upcoming.isEmpty { return "\(store.upcoming.count) upcoming" }
             if case .disabled = store.phase { return "Off for your account" }
             return store.phase == .loaded ? "No meetings yet" : "Your bots join meetings"
-        case "files": return "Open one in Computers"
+        case "files": return "Sharing, devices and audit"
         case "teach": return "Record a site in Desktop"
         case "phones": return "Calls and texts"
+        case "mode.home": return "Chats and projects"
+        case "mode.bots": return "Your bots"
+        case "mode.code": return "Code sessions"
         default: return ""
         }
     }
@@ -129,6 +233,7 @@ struct ACIHomeView: View {
     @ObservedObject private var meetings = MeetingsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
+    @State private var viewSheet: ACIViewRoute.LocalSheet?
     @State private var orbOpen = false
     @State private var orbLineId = UUID()
 
@@ -147,9 +252,9 @@ struct ACIHomeView: View {
                                options: DockPageOptions(showsBackdrop: true)) {
             VStack(alignment: .leading, spacing: 16) {
                 if !store.homeWidgets.isEmpty {
-                    ACIHomeWidgets(onOpenComputers: { onOpenView("computers") },
+                    ACIHomeWidgets(onOpenComputers: { openView("computers") },
                                    onOpenInbox: onOpenInbox,
-                                   onOpenAutomation: { onOpenView("automation") })
+                                   onOpenAutomation: { openView("automation") })
                         .padding(.horizontal, 2)
                 }
                 if store.visible.isEmpty {
@@ -159,7 +264,7 @@ struct ACIHomeView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
                 } else {
-                    ACIHomeIconGrid(onOpen: onOpenView)
+                    ACIHomeIconGrid(onOpen: openView)
                 }
                 // Room under the last card for the floating orb and address bar.
                 Color.clear.frame(height: 72)
@@ -180,10 +285,15 @@ struct ACIHomeView: View {
         .overlay(alignment: .bottom) { bottomBar }
         .task { await live.refresh() }
         .sheet(isPresented: $editing) {
-            ACIHomeEditSheet()
-                .presentationDetents([.large])
+            EditRailSheet(chats: [], startTab: .widgets)
         }
+        .aciViewSheets($viewSheet)
         .accessibilityIdentifier("aciHome")
+    }
+
+    /// Sheet views open here (so the one on show is known); the rest go to the caller.
+    private func openView(_ id: String) {
+        if let sheet = ACIViewRoute.localSheet(for: id) { viewSheet = sheet } else { onOpenView(id) }
     }
 
     /// ☰ and the capsule [List·Grid·Deck, ✎ Edit]. No bar fill: the docked
@@ -193,7 +303,7 @@ struct ACIHomeView: View {
             PhoneMenuButton(round: true, onOpen: onMenu)
             Spacer(minLength: 0)
             PhoneHeaderCapsule {
-                PhoneCapsuleIcon(systemName: "pencil", label: "Edit ACI home") { editing = true }
+                PhoneCapsuleIcon(systemName: "pencil", label: "Edit") { editing = true }
                     .accessibilityIdentifier("aciHomeEdit")
             }
         }
@@ -210,10 +320,11 @@ struct ACIHomeView: View {
                     ShellOrbLineTracker.shared.report(orbLineId, centerY: $0)
                 }
             if !orbOpen {
-                ACIHomeDock(onOpen: onOpenView)
+                ACIHomeDock(onOpen: openView)
                     .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ShellOrbLineMetrics.horizontal)
         .padding(.bottom, ShellOrbLineMetrics.bottom)
         .onDisappear { ShellOrbLineTracker.shared.report(orbLineId, centerY: nil) }
@@ -457,10 +568,24 @@ struct ACIDrawerViewList: View {
     @ObservedObject private var store = ACIHomeStore.shared
     @ObservedObject private var live = ACIHomeLive.shared
     @ObservedObject private var nav = ACINavStore.shared
+    @ObservedObject private var sheetTracker = ACIViewSheetTracker.shared
+    @State private var viewSheet: ACIViewRoute.LocalSheet?
+
+    /// Sheet views open here; modes switch here; the rest go to the drawer's own opener.
+    private func open(_ id: String) {
+        if let sheet = ACIViewRoute.localSheet(for: id) {
+            viewSheet = sheet
+        } else if ACIViewMeta.mode(id) != nil {
+            ACIViewRoute.open(id, store: modeStore)
+            onOpen(id)
+        } else {
+            onOpen(id)
+        }
+    }
 
     var body: some View {
-        let bigIds = store.visibleBig
-        let rest = store.visible.filter { !bigIds.contains($0) }
+        // Every Big preview (views and modes) drops out of the row list, so nothing shows twice.
+        let rest = store.visible.filter { !store.isBig($0, in: modeStore.shellMode) }
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 Text("Views")
@@ -485,23 +610,16 @@ struct ACIDrawerViewList: View {
             .padding(.leading, 12)
             .padding(.top, 10)
 
-            // Big views: cards, two to a row.
-            ForEach(Array(stride(from: 0, to: bigIds.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 8) {
-                    bigCard(bigIds[i])
-                    if i + 1 < bigIds.count { bigCard(bigIds[i + 1]) } else { Color.clear.frame(maxWidth: .infinity) }
-                }
-                .padding(.bottom, 4)
-            }
+            // Big views: the shared rail previews (same in every drawer).
+            RailBigPreviews(onOpen: onOpen)
 
             ForEach(rest, id: \.self) { id in
                 Button {
                     Haptics.light()
-                    onOpen(id)
+                    open(id)
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: ACIViewMeta.symbol(id))
-                            .font(.system(size: 15))
+                        ACIViewIcon(id: id)
                             .frame(width: 24)
                         Text(ACIViewMeta.label(id))
                             .font(.system(size: 16))
@@ -522,43 +640,8 @@ struct ACIDrawerViewList: View {
                 .accessibilityIdentifier("aciDrawerView\(id)")
             }
         }
-        // The Big cards' live lines: load once if ACI home has not yet.
-        .task { if live.computers == .loading { await live.refresh() } }
+        .aciViewSheets($viewSheet)
     }
 
     private func lit(_ id: String) -> Bool { ACIViewRoute.isOnScreen(id, store: modeStore, nav: nav) }
-
-    private func bigCard(_ id: String) -> some View {
-        Button {
-            Haptics.light()
-            onOpen(id)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ACICardPreview(id: id)
-                Image(systemName: ACIViewMeta.symbol(id))
-                    .font(.system(size: 16))
-                    .foregroundColor(Color("TextPrimary"))
-                Text(ACIViewMeta.label(id))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .lineLimit(1)
-                Text(ACIViewLine.of(id, live: live))
-                    .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(lit(id) ? Color("FillNeutral") : Color("BgPanel"))
-            )
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(lit(id) ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("aciDrawerBig\(id)")
-    }
 }

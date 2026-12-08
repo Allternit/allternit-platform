@@ -927,7 +927,6 @@
 		BFF219CA3E0AB7C1E54CC77F /* ACINavStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */; };
 		5F70ECEE2F4D852F8469FB22 /* ACIViewPreviewCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */; };
 		A9D29B0001B2C3D4E5F60718 /* ACIHomeDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */; };
-		539553D8D3AEF47CFFCF3C81 /* ACIHomeEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */; };
 		D7D4E95A02772D0F2546B8FC /* ACIHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C4D69453D890C1100D5900 /* ACIHomeView.swift */; };
 		1EAC903AEBFCBE5B47489901 /* ACIHomeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 983552E1C0B9F1B415555499 /* ACIHomeStore.swift */; };
 		C019640E35C6466E61D79072 /* KokoroSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = E056E8E54B52FF70C59DE250 /* KokoroSpeech.swift */; };
@@ -1218,6 +1217,11 @@
 		A1B0C0DE20000000000000B2 /* BotLookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE20000000000000A1 /* BotLookSheet.swift */; };
 		A1B0C0DE50000000000000B2 /* BotSettingsAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE50000000000000A1 /* BotSettingsAPI.swift */; };
 		A1B0C0DE60000000000000B2 /* BotSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE60000000000000A1 /* BotSettingsViews.swift */; };
+		497516206D37828ED0A90B11 /* GlassCategoryPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C16D9ED0C9659FE2B8D46C /* GlassCategoryPicker.swift */; };
+		EF4E8E3436AC699D3245911E /* MeetingsConnectSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DDA51736B866E9296F6582B /* MeetingsConnectSheet.swift */; };
+		436564A6A7A90A0481B926E2 /* VerticalDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEF4D2CB237B03B208381312 /* VerticalDeck.swift */; };
+		18DA55D12759A03C3B2571E1 /* EditSheetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7853970C3C86CAEBD266247F /* EditSheetModels.swift */; };
+		A72341C09A4E4BEE3D1B6A71 /* RailBigPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9E03403E9E58D910E25733C /* RailBigPreviews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2363,7 +2367,6 @@
 		F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACINavStore.swift; sourceTree = "<group>"; };
 		CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIViewPreviewCard.swift; sourceTree = "<group>"; };
 		A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeDock.swift; sourceTree = "<group>"; };
-		345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeEditSheet.swift; sourceTree = "<group>"; };
 		97C4D69453D890C1100D5900 /* ACIHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeView.swift; sourceTree = "<group>"; };
 		983552E1C0B9F1B415555499 /* ACIHomeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIHomeStore.swift; sourceTree = "<group>"; };
 		F6D2C7796AA7864163BD882B /* CreateAutomationTaskSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateAutomationTaskSheet.swift; sourceTree = "<group>"; };
@@ -2420,6 +2423,11 @@
 		A1B0C0DE20000000000000A1 /* BotLookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLookSheet.swift; sourceTree = "<group>"; };
 		A1B0C0DE50000000000000A1 /* BotSettingsAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotSettingsAPI.swift; sourceTree = "<group>"; };
 		A1B0C0DE60000000000000A1 /* BotSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotSettingsViews.swift; sourceTree = "<group>"; };
+		B2C16D9ED0C9659FE2B8D46C /* GlassCategoryPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassCategoryPicker.swift; sourceTree = "<group>"; };
+		8DDA51736B866E9296F6582B /* MeetingsConnectSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingsConnectSheet.swift; sourceTree = "<group>"; };
+		BEF4D2CB237B03B208381312 /* VerticalDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerticalDeck.swift; sourceTree = "<group>"; };
+		7853970C3C86CAEBD266247F /* EditSheetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditSheetModels.swift; sourceTree = "<group>"; };
+		E9E03403E9E58D910E25733C /* RailBigPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailBigPreviews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2792,6 +2800,7 @@
 				23BD82FC0AC4820960CBFB2F /* MeetingRecapView.swift */,
 				D7EDAFC58980693478BF82A5 /* MeetingsCalendarViews.swift */,
 				801817DBD19D95B873EC56BA /* MeetingsView.swift */,
+				8DDA51736B866E9296F6582B /* MeetingsConnectSheet.swift */,
 			);
 			path = Meetings;
 			sourceTree = "<group>";
@@ -3074,7 +3083,6 @@
 				F63B7493C9D1FC2AB9560D6D /* ACINavStore.swift */,
 				CD66596DCBD9691FF6CAA9F7 /* ACIViewPreviewCard.swift */,
 				A9D29B0002B2C3D4E5F60718 /* ACIHomeDock.swift */,
-				345091556FFEA3D1F7B2E65A /* ACIHomeEditSheet.swift */,
 				97C4D69453D890C1100D5900 /* ACIHomeView.swift */,
 				983552E1C0B9F1B415555499 /* ACIHomeStore.swift */,
 				10FBC416BB357D8C57841986 /* ACIPhoneChrome.swift */,
@@ -3285,6 +3293,8 @@
 				281FE115C268C778621CA8D5 /* WorkspaceShell.swift */,
 				402BF862DE836568C255CC14 /* Backdrop */,
 				EE2F0E294EF37B64A79609DF /* ModeHub */,
+				7853970C3C86CAEBD266247F /* EditSheetModels.swift */,
+				E9E03403E9E58D910E25733C /* RailBigPreviews.swift */,
 			);
 			path = Shell;
 			sourceTree = "<group>";
@@ -3506,6 +3516,7 @@
 				91A76E6C9CF44F70823C8F0D /* PolishControls.swift */,
 				FA248096E3EFD1C0F6B359B7 /* PolishTokens.swift */,
 				D71E9B45F5D6F57046B40046 /* ThinkingOrb.swift */,
+				B2C16D9ED0C9659FE2B8D46C /* GlassCategoryPicker.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -4632,6 +4643,7 @@
 				A6354FE83459A7C8C1555749 /* ImpactMapView.swift */,
 				584FE7A24C0D1C56DE612516 /* PolishedTabPage.swift */,
 				6C62E826DEB1F7E5785CB817 /* StartDeviceList.swift */,
+				BEF4D2CB237B03B208381312 /* VerticalDeck.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -5458,7 +5470,6 @@
 				5F70ECEE2F4D852F8469FB22 /* ACIViewPreviewCard.swift in Sources */,
 				A9D29B0001B2C3D4E5F60718 /* ACIHomeDock.swift in Sources */,
 				3090A784B5140A86A1064EFE /* ACICardPreview.swift in Sources */,
-				539553D8D3AEF47CFFCF3C81 /* ACIHomeEditSheet.swift in Sources */,
 				D7D4E95A02772D0F2546B8FC /* ACIHomeView.swift in Sources */,
 				1EAC903AEBFCBE5B47489901 /* ACIHomeStore.swift in Sources */,
 				24544D44D953A515CA693DF9 /* ACIPhoneChrome.swift in Sources */,
@@ -6303,6 +6314,11 @@
 				7C6D9AF60ED970CB6AF2D873 /* WritingDraftCard.swift in Sources */,
 				56D94E3C57ED4401AEDFE740 /* McpAppHostView.swift in Sources */,
 				9A150103CC1FCD2117B9A8E6 /* McpAppBridge.swift in Sources */,
+				497516206D37828ED0A90B11 /* GlassCategoryPicker.swift in Sources */,
+				EF4E8E3436AC699D3245911E /* MeetingsConnectSheet.swift in Sources */,
+				436564A6A7A90A0481B926E2 /* VerticalDeck.swift in Sources */,
+				18DA55D12759A03C3B2571E1 /* EditSheetModels.swift in Sources */,
+				A72341C09A4E4BEE3D1B6A71 /* RailBigPreviews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
