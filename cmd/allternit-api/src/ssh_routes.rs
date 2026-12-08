@@ -292,12 +292,15 @@ async fn create_ssh(
                     return Err(CreateError::KeyNotFound);
                 }
             }
-            // Credentials sent again replace the saved ones; none sent keeps them.
+            // Credentials sent again replace the saved ones as a whole (the
+            // row then signs in exactly as a fresh create would); none sent
+            // keeps them. Train fix: they used to be merged, so a password
+            // sent for a host saved with a key kept `key_id`, and connect
+            // (which prefers a saved vault key) silently ignored the password.
             if sealed_key.is_some() || sealed_password.is_some() || key_id.is_some() {
                 tx.execute(
-                    "UPDATE ssh_connections SET auth_type = ?1, key_id = COALESCE(?2, key_id), \
-                     encrypted_private_key = COALESCE(?3, encrypted_private_key), \
-                     encrypted_password = COALESCE(?4, encrypted_password) \
+                    "UPDATE ssh_connections SET auth_type = ?1, key_id = ?2, \
+                     encrypted_private_key = ?3, encrypted_password = ?4, updated_at = CURRENT_TIMESTAMP \
                      WHERE id = ?5 AND user_id = ?6",
                     params![auth_type, key_id, sealed_key, sealed_password, existing_id, user_id],
                 )?;
@@ -1980,12 +1983,24 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!body_json(resp).await.to_string().contains("not-real"));
 
-        // A password is sealed at rest.
+        // The same root@127.0.0.1:port again is the same saved server (#3752
+        // hostkey reuse): 200, same id, `reused`. The password sent now
+        // replaces the saved sign-in instead of being dropped, and it is
+        // sealed at rest.
         let resp = create_ssh(State(state.clone()), Extension(user.clone()), HeaderMap::new(), Json(create(None, Some("hunter2"))))
             .await
             .into_response();
-        assert_eq!(resp.status(), StatusCode::CREATED);
-        let pw_id = body_json(resp).await["id"].as_str().unwrap().to_string();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let reused = body_json(resp).await;
+        assert_eq!(reused["reused"], true);
+        assert_eq!(reused["auth_type"], "password");
+        assert_eq!(reused["key_id"], Value::Null);
+        let pw_id = reused["id"].as_str().unwrap().to_string();
+        assert_eq!(pw_id, keyed_id);
+        let hosts: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ssh_connections WHERE user_id = 'u-ssh'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hosts, 1);
         let stored: String = conn
             .query_row("SELECT encrypted_password FROM ssh_connections WHERE id = ?1", [&pw_id], |r| r.get(0))
             .unwrap();
