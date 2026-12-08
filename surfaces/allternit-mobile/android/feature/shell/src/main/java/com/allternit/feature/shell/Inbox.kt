@@ -174,7 +174,7 @@ internal data class InboxItem(
     val holdId: String get() = if (id.startsWith("approval:")) id.removePrefix("approval:") else id
 
     /** The kernel approval behind a `resolve` Ready card. */
-    data class ReadyKernel(val requestId: String, val actionSummary: String?, val actionClass: String?, val humanOnly: Boolean)
+    data class ReadyKernel(val requestId: String, val actionSummary: String?, val actionClass: String?, val humanOnly: Boolean, val trustHost: String? = null)
 
     /** `detail.textSend` of a held text (contract section 5.1). Nothing here is ever logged. */
     data class TextSend(
@@ -267,7 +267,7 @@ internal data class InboxItem(
                 readyAnswer = o.s("readyAnswer"),
                 kernel = (o["kernel"] as? JsonObject)?.let { k ->
                     k.s("requestId")?.takeIf { it.isNotEmpty() }?.let {
-                        ReadyKernel(it, k.s("actionSummary"), k.s("actionClass"), (k["humanOnly"] as? JsonPrimitive)?.booleanOrNull == true)
+                        ReadyKernel(it, k.s("actionSummary"), k.s("actionClass"), (k["humanOnly"] as? JsonPrimitive)?.booleanOrNull == true, k.s("trustHost")?.takeIf { it.isNotEmpty() })
                     }
                 },
                 card = o["card"] as? JsonObject,

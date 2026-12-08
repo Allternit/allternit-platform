@@ -78,6 +78,8 @@ internal data class KernelApproval(
     /** Epoch millis; the wire gives ISO-8601 or epoch seconds/milliseconds. */
     val deadlineMs: Long?,
     val humanOnly: Boolean,
+    /** D9: set by the runtime only when this request is eligible and the host is not already trusted. */
+    val trustHost: String? = null,
 ) {
     val id: String get() = key(runtimeId, requestId)
 
@@ -99,6 +101,7 @@ internal data class KernelApproval(
                 deadlineMs = deadlineMillis(k["deadline"]),
                 // Unknown means human-only: the safe reading.
                 humanOnly = (k["humanOnly"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                trustHost = k.str("trustHost")?.takeIf { it.isNotEmpty() },
             )
         }
 
@@ -229,6 +232,36 @@ internal object KernelApproveAuth {
     }
 }
 
+/** D2-15d-scope: "Approve and trust <host>" (CONTRACT 4.2a). POST /api/v1/kernel/trusted-hosts { request_id } on the paired computer. */
+internal object KernelTrust {
+    const val PATH = "/api/v1/kernel/trusted-hosts"
+
+    fun buttonLabel(host: String) = "Approve and trust $host"
+    fun failedLine(host: String, reason: String) = "Approved. Couldn't trust $host: $reason."
+
+    /** Plain reason for a refused or failed trust call (no trailing period). */
+    fun reason(status: Int, code: String?): String = when {
+        code == "person_required" || status == 403 && code != "presence_invalid" -> "only you can do this, signed in on this phone"
+        code == "presence_invalid" -> "Allternit couldn't confirm it's you"
+        code == "already_trusted" -> "it is already trusted"
+        code == "host_not_trustable" || code == "not_network" -> "this host can't be trusted"
+        code == "list_full" -> "the trusted list is full"
+        code == "not_approved" || code == "request_not_found" -> "the request is no longer there"
+        else -> "that didn't go through"
+    }
+
+    /** Null on success, else the reason. */
+    suspend fun add(backend: com.allternit.feature.chat.ChatBackend, requestId: String): String? {
+        val body = buildJsonObject { put("request_id", requestId) }.toString()
+        return when (val r = backend.runtimeJson("POST", PATH, body)) {
+            is com.allternit.feature.chat.RuntimeCall.Ok -> null
+            com.allternit.feature.chat.RuntimeCall.NoComputer -> "your computer isn't connected"
+            is com.allternit.feature.chat.RuntimeCall.Http -> reason(r.status, r.code)
+            is com.allternit.feature.chat.RuntimeCall.Failed -> "your computer couldn't be reached"
+        }
+    }
+}
+
 internal enum class KernelAuthResult { Passed, Cancelled, NoLock }
 
 /**
@@ -319,16 +352,25 @@ internal fun KernelApprovalSheet(approval: KernelApproval, store: InboxStore, on
     var secure by rememberDeviceSecure()
     val stillPending = store.kernelItems.any { it.id == approval.id }
 
-    fun send(approve: Boolean) {
+    // Offered only when the request names a host and the runtime is the paired, active computer.
+    val trustHost = approval.trustHost?.takeIf { it.isNotEmpty() && store.backend.relay.activeRuntimeId == approval.runtimeId }
+
+    fun send(approve: Boolean, trust: Boolean = false) {
         scope.launch {
             val error = store.resolveKernel(approval, approve)
-            working = null
-            if (error != null) failure = error else onClose()
+            if (error != null) { working = null; failure = error; return@launch }
+            val host = trustHost
+            if (trust && host != null) {
+                val why = KernelTrust.add(store.backend, approval.requestId)
+                working = null
+                // Approved either way; say plainly when the trust did not stick and keep the sheet open to show it.
+                if (why != null) failure = KernelTrust.failedLine(host, why) else onClose()
+            } else { working = null; onClose() }
         }
     }
 
     // D2-16j: Approve goes through DeviceAuth.confirm first; Deny is a plain tap. The resolve call is unchanged.
-    fun answer(approve: Boolean) {
+    fun answer(approve: Boolean, trust: Boolean = false) {
         if (working != null) return
         failure = null
         cancelled = false
@@ -338,7 +380,7 @@ internal fun KernelApprovalSheet(approval: KernelApproval, store: InboxStore, on
         val subtitle = approval.assignee?.takeIf { it.isNotEmpty() }?.let { "Asked by $it" }
         confirmKernelApprove(context, KernelApproveAuth.reason(approval.actionSummary, approval.actionClass), subtitle) { result ->
             when (result) {
-                KernelAuthResult.Passed -> send(true)
+                KernelAuthResult.Passed -> send(true, trust)
                 KernelAuthResult.Cancelled -> { working = null; cancelled = true }
                 KernelAuthResult.NoLock -> { working = null; secure = false }
             }
@@ -383,6 +425,9 @@ internal fun KernelApprovalSheet(approval: KernelApproval, store: InboxStore, on
                 val enabled = working == null && stillPending
                 KernelButton(if (working == false) "Denying…" else "Deny", prominent = false, enabled = enabled, testTag = "kernelDeny") { answer(false) }
                 KernelButton(if (working == true) "Approving…" else "Approve", prominent = true, enabled = enabled && secure, testTag = "kernelApprove") { answer(true) }
+            }
+            trustHost?.let { host ->
+                KernelButton(KernelTrust.buttonLabel(host), prominent = false, enabled = working == null && stillPending && secure, testTag = "kernelApproveTrust") { answer(true, trust = true) }
             }
         }
     }
