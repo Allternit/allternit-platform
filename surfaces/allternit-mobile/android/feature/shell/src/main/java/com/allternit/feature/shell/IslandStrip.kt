@@ -65,6 +65,9 @@ internal fun islandKind(job: BarJobState): IslandKind = when (job.state) {
 /** How long a finished job's line stays up before the strip goes back to idle. */
 private const val FINISHED_SHOWN_MS = 2600L
 
+/** How long the receipt line stays on the strip after you answer an approval (D2-16f). */
+private const val RECEIPT_SHOWN_MS = 5000L
+
 /** How often the shell reads pending kernel approvals again while the app is in front (Shell IA D2-16j). */
 internal const val KERNEL_POLL_MS = 30_000L
 
@@ -107,7 +110,14 @@ internal fun kernelIslandLines(items: List<KernelApproval>): Triple<String, Stri
  * "Needs you"; a tap opens the Inbox ([onOpenInbox]).
  */
 @Composable
-internal fun IslandStrip(kernelApprovals: List<KernelApproval>, onOpenInbox: () -> Unit, onOpenKernel: (String) -> Unit) {
+internal fun IslandStrip(
+    kernelApprovals: List<KernelApproval>,
+    onOpenInbox: () -> Unit,
+    onOpenKernel: (String) -> Unit,
+    /** D2-16f: the receipt for an approval just answered, or null. Shown for [RECEIPT_SHOWN_MS], then [onReceiptShown]. */
+    receipt: ReceiptNotice? = null,
+    onReceiptShown: () -> Unit = {},
+) {
     val context = LocalContext.current
     val barOn = remember(context) { BarFlag.isOn(context) }
     val job by BarJobs.current.collectAsState()
@@ -121,6 +131,12 @@ internal fun IslandStrip(kernelApprovals: List<KernelApproval>, onOpenInbox: () 
         }
     }
 
+    if (receipt != null) {
+        LaunchedEffect(receipt.receiptId) {
+            kotlinx.coroutines.delay(RECEIPT_SHOWN_MS)
+            onReceiptShown()
+        }
+    }
     val kernel = kernelIslandLines(kernelApprovals)
     val content: IslandContent = when {
         kernel != null -> {
@@ -132,6 +148,12 @@ internal fun IslandStrip(kernelApprovals: List<KernelApproval>, onOpenInbox: () 
                 tapLabel = "Open the approval", onTap = { onOpenKernel(top.id) },
             )
         }
+        // D2-16f: the record of the answer you just gave (Done look, no tap). Only when the receipt list returned a row for it.
+        receipt != null -> IslandContent(
+            kind = IslandKind.Done, head = "Recorded", side = listOfNotNull(receipt.decision, receipt.line).joinToString(" · "),
+            title = null, line = null, steps = null,
+            spoken = "Recorded. ${receipt.line}", tapLabel = null, onTap = null,
+        )
         j == null || jobKind == null || hidden -> return
         else -> {
             val title = j.title.ifBlank { j.appName ?: "Job" }

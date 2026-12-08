@@ -1536,6 +1536,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             kernelApprovals = if (account != null) inbox.kernelItems else emptyList(),
             onOpenInbox = { inboxKernelFocus = null; inboxOpen = true },
             onOpenKernel = { id -> inboxKernelFocus = id; inboxOpen = true },
+            receipt = if (account != null) inbox.receiptNotice else null,
+            onReceiptShown = inbox::clearReceiptNotice,
         )
 
         ModeHubSheet(
