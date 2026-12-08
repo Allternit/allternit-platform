@@ -1,6 +1,6 @@
 ---
 title: The ACI desktop
-description: Windows, snap zones, widgets, autonomy levels, opening a computer, the activity record, and the phone app lock.
+description: Windows, snap zones, widgets, Control Center, full screen, locking, autonomy levels, opening a computer, the activity record, and the phone app lock.
 ---
 The ACI desktop is the Allternit Computer Interface laid out like a desktop. Your computers and bots open in windows, with widgets beside them. For what a computer, a connector, and an MCP App are, see [Computers, ACI, and connected tools](/guides/computers-and-apps).
 
@@ -22,15 +22,36 @@ On a smaller screen there is not room for three zones. The desktop then offers l
 
 While a window is open, the widget column folds into one **Widgets** button beside the A:// pill. The windows then use the space the column had. Click **Widgets** to see them as an overlay. Press Esc or click outside to close the overlay. When you close the last window, the column comes back.
 
+## Control Center
+
+The sliders button in the small control cluster on the desktop opens Control Center. It shows:
+
+- **Computers**: which of your computers are online and which are offline.
+- **Models**: the model routing now in use.
+- **Running now**: the jobs that are running. This shows only when the Island bar is turned on, which is off by default.
+- **Full screen**: see below.
+- **Agents on their own**: the autonomy level, described next.
+
+Press Esc or click outside to close it. Focus goes back to the sliders button.
+
 ## How much your bots can do on their own
 
-The autonomy level sets how often Allternit asks you before a bot acts. There are three levels:
+This is the **kernel autonomy level**. It sets how often the authority kernel asks you before an agent acts on a computer or in the cloud. It is not the same as the two settings below:
+
+- [Autonomy modes](/guides/autonomy-modes) are the Auto, Ask before actions and Read-only choices in a chat's permission pill.
+- [What your bot can do on its own](/guides/bot-autonomy) is how far a bot goes when it texts, calls or emails for you.
+
+There are three kernel levels:
 
 - **Ask first**
 - **Balanced**
 - **Hands-off**
 
 When nothing has been set, the level is **Ask first**.
+
+You change it in Control Center under **Agents on their own**. Two levels are stored, one for the computer and one for your cloud account. The control shows one level, and a change writes both: the cloud first, then the active computer. If one of the two saves fails, the control says which one and shows both values. With no computer connected, only the cloud level is saved. If you are signed out, it asks you to sign in and shows no picker.
+
+The iPhone and Android apps show the same control in Settings under Privacy.
 
 Some actions always ask, at every level, including Hands-off:
 
@@ -42,13 +63,41 @@ Some actions always ask, at every level, including Hands-off:
 
 Each one needs your approval. No level skips it.
 
-Only you can change the level, from a signed-in session. A bot, an API key, or a tool can't change it. Each change is written to the activity record as a consent entry.
+Only you can change the level, from a signed-in session. A bot, an API key, or a tool can't change it. On Allternit Desktop, the change also asks for Touch ID or Windows Hello. Each change is written to the activity record as a consent entry.
+
+For now every level still asks the same way. Choosing Balanced or Hands-off does not yet mean fewer prompts, and Allternit makes no promise about how many prompts you will see.
+
+## Approving a request on the desktop
+
+When your computer's kernel needs your answer, a card opens on the desktop with the exact action. It opens from the **Needs you** widget or button. Choose **Approve** or **Deny**. On Allternit Desktop, **Approve** asks for Touch ID or Windows Hello first. If you cancel or the check fails, nothing is approved, the request keeps waiting, and the card says "Not approved. It's still waiting for you." **Deny** is a plain click. The iPhone and Android apps ask for the phone's own check before an approval, as described in their guides.
+
+## Lock the desktop
+
+Choose **A:// menu**, then **Lock ACI**. The lock screen covers the desktop, and nothing under it can be used. It shows the clock and, only when it is known, how many requests need you.
+
+To unlock:
+
+- **Allternit Desktop**: Touch ID or Windows Hello. If the Mac or PC has neither, or the sensor fails, choose **Sign in to unlock** and sign in to Allternit again.
+- **ai.allternit.com**: unlock with your signed-in session. If you are signed out, **Lock ACI** opens the sign-in page.
+- If your sign-in ended while locked, you must sign in again.
+
+A screen that can't prove who you are says so, and doesn't draw a lock. There is no separate passcode for the desktop. **Emergency stop** works while locked. It lists your running cloud computers, each with **Stop**, and **Pause all bots** when your runtime supports it.
+
+Open computer windows also lock themselves after 10 minutes without use. The unlock steps are the same as in **Opening a computer** below.
+
+## Full screen and "Use as desktop"
+
+Open the A:// menu and choose **Use as desktop**. The rail slides away and the ACI desktop fills the app window. Choose **Back to app** in the same menu to bring the rail back.
+
+**Full screen** goes further: it makes the whole window full screen. Choose it in Control Center or the A:// menu, or press Ctrl+Cmd+F on a Mac or F11 on Windows and Linux in the desktop app. Move the pointer to the top edge and an **Exit full screen** pill appears. Choose it and the layout you had before comes back. Full screen includes the Use as desktop layout, and leaving it restores whatever you had.
+
+On a browser that refuses full screen, or on an older desktop app, the window fills the app instead, with the same exit pill.
 
 ## Opening a computer
 
 When you open a computer, Allternit does these steps in order:
 
-1. **Boot.** If the computer is stopped, it starts first.
+1. **Boot.** If the computer is stopped, it starts first. You see the real steps inside the computer's screen tile, with no made-up progress. For an AllternitOS image, the window shows a checklist of six checks as the image reports them: secure boot, manifest, verified disk, state, kernel and shell. A computer that is already running skips boot and goes straight to the check.
 2. **Check.** Allternit makes sure it is you and that the computer is the one you saved. What you see depends on the computer:
    - **Your session ended.** For a cloud computer, if your Allternit sign-in has expired, the window says "Your session ended". Choose **Sign in again**.
    - **The server's key changed.** For a saved SSH server whose key is different from last time, the window shows the key it sees now next to **Trusted until now**. Compare them. Choose **Trust new key** only if you changed the server's key yourself. On the desktop app, Touch ID or Windows Hello is asked first. From then on, Allternit signs in to that server only when it shows the new key.
@@ -56,20 +105,20 @@ When you open a computer, Allternit does these steps in order:
    - Anything else shows the reason and **Try again**.
 3. **Live view.** The computer's screen opens.
 
-This part is coming with the next release.
+A computer opens in a window first. This part is coming with the next release.
 
 ## The activity record
 
 Approvals are written to a signed activity record. Each entry links to the one before it, so a missing or changed entry shows up. Choose **Check the record** and Allternit checks the whole chain. It tells you if every entry links up, or which entry is the first that doesn't.
 
-The Android app shows the record and **Check the record** in the Inbox. The iPhone app will show it when it has the same screen. Until a phone app has it, the record is still kept.
+The Android and iPhone apps show the record under **Done** in the Inbox, with **Check the record**. After you answer an approval, the Island strip shows **Recorded** with your decision. If the record can't be reached, the approval itself is not affected. The desktop doesn't show the record yet. It is still kept.
 
 This part is coming with the next release.
 
 ## Phone app lock
 
-The phone app can lock itself. On Android the lock is on by default. The app locks when you open it, and again when you come back after more than 30 seconds away. You unlock with your fingerprint, face, or the phone's screen lock. Allternit keeps no passcode of its own.
+The phone app can lock itself. On iPhone and Android the lock is on by default. The app locks when you open it, and again when you come back after more than 30 seconds away. You unlock with your fingerprint, face, or the phone's screen lock (on iPhone, Face ID, Touch ID or the passcode). Allternit keeps no passcode of its own.
 
 A phone with no screen lock can't prove who you are, so the lock stays off there. Settings says to set a PIN, pattern, or password first. Turn the lock on or off in Settings under **Lock Allternit**.
 
-Android is coming with the next release. The iPhone app's lock is still being built.
+The iPhone app has the same lock, using Face ID, Touch ID or the passcode. See the [iPhone](/guides/iphone-app#app-lock) and [Android](/guides/android-app#app-lock) guides. Both are coming with the next release.

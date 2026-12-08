@@ -519,6 +519,21 @@ The app is SwiftUI in the platform repo at `surfaces/allternit-mobile/ios` (bund
 
 The phone node routes, the pairing handshake and the viewer stream format are in the [Phone Stream Relay API](/api/phone-stream-relay#iphones-with-the-allternit-app).
 
+## App lock
+
+The app locks when you open it, and again when you come back after more than 30 seconds away. The lock is on by default. You unlock with Face ID, Touch ID or your passcode. Allternit keeps no passcode of its own. The app switcher shows a cover instead of your chats.
+
+Turn the lock on or off in Settings. Either change asks for Face ID, Touch ID or your passcode first. An iPhone with no passcode can't use the lock, so the switch is off and Settings says why, with **Open Settings**. If you had turned the old lock off, it stays off. When you are signed out, there is nothing to lock. See also [The ACI desktop](/guides/aci-desktop#phone-app-lock). Coming with the next release.
+
+## Signing in to a computer
+
+When you open a computer in the ACI view, the app checks the sign-in first:
+
+- **Your session ended.** The screen says so. Choose **Sign in again**.
+- **The server's key changed.** For a saved SSH server whose key differs from last time, the screen shows the key it sees now next to the one trusted until now. Choose **Trust new key** only if you changed the server's key yourself. The iPhone asks for Face ID, Touch ID or your passcode first.
+
+Coming with the next release.
+
 ## Approvals
 
 Approval requests show in the inbox and arrive as a push. Read the exact action, then approve or deny. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
