@@ -9,11 +9,13 @@ The sidebar (the rail) is the same list on Desktop, the web phone layout, the PW
 Prepared for the build train (Shell IA 12-04). Not live until the train ships it.
 </Note>
 
-## Modes: Home, Code and ACI
+To change what the rail shows, open the shared **Edit** sheet from the drawer **⋯**. See [Edit the rail, widgets, dock and modes](/guides/edit-sheet).
 
-There are three modes: **Home**, **Code** and **ACI** (Allternit Computer Interface). Pick one from the mode pill at the top of the Desktop rail, or from the round mode orb on a phone. **Bots** is not a mode any more. It has its own row.
+## Switcher: Home, Code, Bots and ACI
 
-- **Bots row.** At the top of the Home and Code rails (and the ACI rail) a **Bots** row opens the Bots rail. While it is open, no mode is lit. Close it by picking a mode, or by closing the rail: you go back to the mode you came from. A saved Bots link or a bot notification opens Home with the Bots rail.
+The switcher offers **Home**, **Code**, **Bots** and **ACI** (Allternit Computer Interface). Pick one from the mode pill on Desktop or the round mode orb on a phone. Bots opens the Bots rail over your current workspace.
+
+- **Bots row.** At the top of the Home and Code rails (and the ACI rail) a **Bots** row opens the Bots rail. While it is open, the switcher shows Bots. Close it by picking a mode, or by closing the rail: you go back to the mode you came from. A saved Bots link or a bot notification opens Home with the Bots rail.
 - **Wordmark.** Click the wordmark at the top of the rail to go to that mode's home: Home opens a new chat, Code opens Code home, ACI opens ACI home, Bots opens Bots home. The drawer header does the same on a phone.
 - **Orb.** On a phone the orb is a solid circle with a thin border. It opens to the left over the wordmark, so it never runs off the right edge.
 
@@ -38,7 +40,14 @@ From the top down:
 
 ## Customize: sections, Add to rail and Recents
 
-Open **More**, then its **⋯** to turn on customizing for the rail. While it is on:
+Open the drawer **⋯**, then **Edit**. The editor has **Rail**, **Widgets**, **Dock**, **Modes** and **Recents** tabs; Android has no Dock tab. Changes save on this device.
+
+- **Rail → Add a view** adds a view row. **Pinned chats** opens the chat picker. Both stay usable while the lists show reorder handles.
+- **Rail → Drawer icons** adds round shortcuts with the same shape as Search. Select a view to add its icon; select it again to remove it. Each icon opens that view. The shortcuts scroll horizontally on a narrow drawer and follow the order added.
+- **Modes** offers Home, Code, Bots and ACI. Reorder or hide entries and choose the drawer or composer switcher. At least one entry and one switcher location stay enabled. Saved two-entry preferences gain Bots and ACI automatically.
+- **Web layout scope:** editing a mode that follows All modes creates its own layout on the first change. Switching off its own layout restores inheritance.
+
+The drawer also has an arrange action for sections:
 
 - **Add to rail** lists every ACI view with a plus or a check. A view you add becomes a plain row under Pinned. Reorder with the grip (or Move up and Move down) and remove with **×**.
 - **Your sections** are groups you make. There are none until you create one. Use **New section** (in the New menu or in customize), then tap its name to rename it. Fill a section with ACI views or chats from the **+** picker. Drag a chat onto a section on Desktop. Fold a section by selecting its heading. Reorder sections and items with the grip, remove an item with **×**, delete a section with the minus button.
@@ -66,8 +75,8 @@ ACI opens on its home page. It uses the ACI Browser view's background.
 - **View cards.** Every view is a card in List, Grid or Deck. List shows rows. Grid and Deck show a live miniature of the real view (Automation Tasks, Projects, Artifacts, Catalog, Computers and so on), not clickable inside, with a panel in front: the view's icon and name, and one live line. With nothing to show, the card says so. **Big** cards span the full width. Previews load one after another, and only a few at a time on a phone.
 - **Browser card.** It looks like a browser: a tab strip with your open tabs, back, forward and reload, the address bar, and your last page (or the start page).
 - **Layout.** List rows are 58 pt tall. Grid has two columns. Deck is one tall card per screen, scrolling down.
-- **✎ Edit sheet.** **Layout**, **Widgets** (toggles), and **Views** (reorder, **Big**, hide), plus **Reset**. The default order puts Browser and Computers on top as Big cards.
-- **Bottom.** The mode orb on the left and an address bar, **Search or enter URL**, which opens the browser. On Desktop the orb is the mode pill at the top.
+- **✎ Edit sheet.** Opens the shared editor on **Widgets**. Use **Rail** to reorder or hide views and **Dock** on iOS and web to choose dock entries. **Modes** and **Recents** use the same settings as the drawer editor.
+- **Bottom dock.** On iOS and the web phone/PWA home, pinned view icons sit beside the mode orb. The dock fits its visible icons and padding; fewer pins make a shorter dock. It scrolls horizontally when the icons exceed the available width and disappears when no views are pinned. Android uses an address bar instead of a shortcut dock.
 
 ## Add a computer
 
@@ -78,7 +87,7 @@ Open **Computers** from ACI home or the ACI rail. On top are **Computers online*
 - **First connect.** If the server refuses the key, a **one-time password** field appears. The password signs in once and is never saved. Allternit adds your public key to the server, so the next connect uses the key. **Copy public key** copies it if you would rather add it yourself.
 - **From the terminal.** `gizzi computers add user@host` does the same. It asks for the one-time password with the input hidden, and `--copy-public-key` copies your key.
 
-Where **+ New** and **Add a computer** open the sheet depends on sign-in: signed out, **+ New** still opens the hosted computer panel. Android has no hosted computer, so its **Cloud** tile points you to Desktop or ai.allternit.com. The steps, the states and the routes are in [Add a server over SSH](/guides/computers-and-apps#add-a-server-over-ssh).
+Where **+ New** and **Add a computer** open the sheet depends on sign-in: signed out, **+ New** still opens the hosted computer panel. Android has no hosted computer, so its **Cloud** tile points you to Desktop or ai.allternit.com. The steps, the states and the routes are in [Add a server over SSH](/guides/computers-and-apps).
 
 ## Rail details that still apply
 
