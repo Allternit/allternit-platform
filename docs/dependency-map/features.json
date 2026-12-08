@@ -6673,6 +6673,10 @@
         {
           "on": "2026-11-29",
           "note": "Filter menu replaces the Artifacts kind tabs (platform #3369, #3386, #3397; ai #1522)."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Local iOS simulator design preview: B + E glass category chip opens floating tiles for Artifacts, templates, Catalog and Connections. All Catalog entry points use the full native ten-category screen. No production rollout."
         }
       ],
       "evidence": [
@@ -6680,7 +6684,8 @@
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
         "allternit-ai/src/views/library/ArtifactsView.tsx",
-        "allternit-ai/src/components/ui/polish/FilterMenu.tsx"
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/GlassCategoryPicker.swift"
       ]
     },
     {

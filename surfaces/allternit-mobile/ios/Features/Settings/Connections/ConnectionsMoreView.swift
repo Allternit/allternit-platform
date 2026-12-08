@@ -592,6 +592,7 @@ struct ConnectionsBrowseView: View {
                 }
             }
         }
+        .glassCategoryOverlay()
         .background(Color("BgPrimary").ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .background(KeepsSwipeBack())
@@ -607,33 +608,14 @@ struct ConnectionsBrowseView: View {
     private func reload() { Task { await model.reset(group: group, q: query) } }
 
     private var chips: some View {
-        // Wraps like every chip row (FilterPills), never cut off at the edge.
-        PillFlowLayout(spacing: 8) {
-            chip("All", selected: group == nil) { group = nil }
-            ForEach(ConnGroup.allCases, id: \.self) { g in
-                let n = model.counts[g.rawValue] ?? store.catalogCounts?[g.rawValue] ?? 0
-                if n > 0 || group == g {
-                    chip("\(g.title) \(n)", selected: group == g) { group = g }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            Text(title)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundColor(selected ? Color("BgPrimary") : Color("TextPrimary"))
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .background(Capsule().fill(selected ? Color("TextPrimary") : Color("TextPrimary").opacity(0.07)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        GlassCategoryPicker(title: "Connection categories", categories:
+            [GlassCategory(id: "all", label: "All", symbol: "square.grid.2x2")] +
+            ConnGroup.allCases.map { g in
+                let count = model.counts[g.rawValue] ?? store.catalogCounts?[g.rawValue]
+                return GlassCategory(id: g.rawValue, label: g.title, symbol: g.symbol, count: count)
+            }, selection: Binding(get: { group?.rawValue ?? "all" }, set: { group = ConnGroup(rawValue: $0) }))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
     }
 }

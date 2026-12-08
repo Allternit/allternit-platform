@@ -16,6 +16,16 @@ struct AppTemplate: Identifiable, Hashable, Sendable {
         case learning = "Learning"
         case business = "Business"
         case fun = "Fun"
+
+        /// SF Symbol for the template-group tile in the glass picker.
+        var symbol: String {
+            switch self {
+            case .everyday: return "sun.max"
+            case .learning: return "graduationcap"
+            case .business: return "briefcase"
+            case .fun: return "gamecontroller"
+            }
+        }
     }
 
     /// The table's "Uses Gizzi" column: does the app call the model while it runs.

@@ -21,7 +21,7 @@ struct CustomizeScreen: View {
     @State private var section: CustomizeSection = .skills
     /// The Catalog tab on show (web CatalogView `scope`). Connectors, Skills
     /// and Plugins read `section`'s data; the rest have their own bodies.
-    @State private var tab: CatalogTab = .skills
+    @State private var tab: CatalogTab = .all
     /// Commands and CLI tools found on the computer.
     @State private var computerEntries: [CatalogTab: [ComputerCatalogEntry]] = [:]
     @State private var computerLoading: Set<CatalogTab> = []
@@ -289,6 +289,7 @@ struct CustomizeScreen: View {
                 }
             }
         }
+        .glassCategoryOverlay()
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .overlay {
             // Only on the Catalog itself: hidden on a pushed page and while searching.
@@ -376,53 +377,22 @@ struct CustomizeScreen: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Every Catalog tab on one sideways row (web phone `scopeTabs`:
-            // Sources and Publish inline, no More menu).
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(CatalogTab.allCases, id: \.self) { t in
-                            tabPill(t)
-                                .id(t)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-                .onAppear { proxy.scrollTo(tab, anchor: .center) }
-                .onChange(of: tab) { _, t in
-                    withAnimation(reduceMotion ? nil : PolishTokens.base) { proxy.scrollTo(t, anchor: .center) }
-                }
-            }
-            .padding(.top, 4)
-            .padding(.bottom, 8)
-
+        VStack(alignment: .leading, spacing: 8) {
+            GlassCategoryPicker(title: "Catalog categories", categories: CatalogTab.allCases.map {
+                GlassCategory(id: $0.rawValue, label: $0.label, symbol: $0.pickerSymbol)
+            }, selection: Binding(get: { tab.rawValue }, set: {
+                if let next = CatalogTab(rawValue: $0) { selectTab(next) }
+            }))
+            .padding(.vertical, 6)
             if tab.section != nil {
-                scopeToggle
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
+                scopeToggle.padding(.bottom, 8)
             }
         }
-    }
-
-    /// A tab pill: ink when picked, the neutral fill otherwise.
-    private func tabPill(_ t: CatalogTab) -> some View {
-        let active = t == tab
-        return Button { selectTab(t) } label: {
-            Text(t.label)
-                .font(.system(size: 13.5, weight: active ? .medium : .regular))
-                .foregroundColor(active ? Color("BgPrimary") : Color("TextSecondary"))
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(Capsule().fill(active ? Color("TextPrimary") : Color("BgPanel")))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var signedIn: Bool { auth.isSignedIn || auth.isSkippingAuth }
 
-    /// The Filter menu's rows: Category (from the items on show) and Sort.
     @ViewBuilder
     private var filterMenuRows: some View {
         PhoneFilterGroupTitle(title: "Category")
@@ -585,16 +555,26 @@ struct CustomizeScreen: View {
         if kinds.allSatisfy({ items[$0] == nil }) && !loading.isEmpty {
             PolishCardSkeletons(count: 4)
         }
+        let connected = (items[.connectors] ?? []).filter { $0.connector?.isConnected == true }
+        if !connected.isEmpty {
+            landingSection("Your connections", onShowAll: { selectTab(.connectors); scope = .yours }) {
+                itemCollection(Array(connected.prefix(4)), in: .connectors)
+            }
+        }
         ForEach(kinds, id: \.self) { kind in
             let pool = items[kind] ?? []
             let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-            let shown = pool.filter { q.isEmpty || "\($0.name) \($0.description)".lowercased().contains(q) }
+            let shown = pool.filter {
+                (kind != .connectors || $0.connector?.isConnected != true) &&
+                (q.isEmpty || "\($0.name) \($0.description)".lowercased().contains(q))
+            }
             if !shown.isEmpty {
                 landingSection(kind.label, onShowAll: { selectTab(CatalogTab(section: kind)) }) {
                     itemCollection(Array(shown.sorted { $0.enabled && !$1.enabled }.prefix(4)), in: kind)
                 }
             }
         }
+        CatalogDiscoverySections(query: query).padding(.top, 28)
     }
 
     // MARK: - Hero spotlight (E)
@@ -1488,12 +1468,27 @@ enum CatalogTab: String, CaseIterable, Hashable {
         case .connectors: return "Connectors"
         case .skills: return "Skills"
         case .plugins: return "Plugins"
-        case .mcp: return "MCP"
+        case .mcp: return "MCP Apps"
         case .commands: return "Commands"
         case .cliTools: return "CLI tools"
         case .webhooks: return "Webhooks"
         case .sources: return "Sources"
         case .publish: return "Publish"
+        }
+    }
+
+    var pickerSymbol: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .connectors: return "link"
+        case .skills: return "book"
+        case .plugins: return "puzzlepiece.extension"
+        case .mcp: return "macwindow"
+        case .commands: return "command"
+        case .cliTools: return "terminal"
+        case .webhooks: return "bolt"
+        case .sources: return "books.vertical"
+        case .publish: return "square.and.arrow.up"
         }
     }
 

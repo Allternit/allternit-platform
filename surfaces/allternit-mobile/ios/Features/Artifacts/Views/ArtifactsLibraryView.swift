@@ -152,6 +152,7 @@ struct ArtifactsLibraryView: View {
                     .allowsHitTesting(!introShowing)
             }
         }
+        .glassCategoryOverlay()
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)

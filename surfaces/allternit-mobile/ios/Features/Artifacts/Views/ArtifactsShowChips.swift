@@ -24,30 +24,23 @@ struct ArtifactsShowChips: View {
     var onChange: (ArtifactShowChip) -> Void = { _ in }
 
     var body: some View {
-        PillFlowLayout(spacing: 8) {
-                ForEach(ArtifactShowChip.allCases) { chip in
-                    let active = chip == value
-                    Button {
-                        guard chip != value else { return }
-                        Haptics.light()
-                        value = chip
-                        onChange(chip)
-                    } label: {
-                        Text(chip.label)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(active ? Color("BgPanel") : Color("TextSecondary"))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(Capsule().fill(active ? Color("TextPrimary") : Color("BgPanel")))
-                            .overlay(Capsule().stroke(active ? Color.clear : Color("BorderSubtle"), lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-                }
-            }
+        GlassCategoryPicker(title: "Show artifacts", categories: ArtifactShowChip.allCases.map {
+            GlassCategory(id: $0.rawValue, label: $0.label, symbol: symbol($0))
+        }, selection: Binding(get: { value.rawValue }, set: { id in
+            guard let next = ArtifactShowChip(rawValue: id), next != value else { return }
+            value = next
+            onChange(next)
+        }))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Show")
+    }
+
+    private func symbol(_ chip: ArtifactShowChip) -> String {
+        switch chip {
+        case .all: return "square.grid.2x2"
+        case .apps: return "app"
+        case .plans: return "checklist"
+        case .pages: return "doc.text"
+        case .shared: return "person.2"
+        }
     }
 }
