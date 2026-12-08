@@ -48,6 +48,12 @@ enum ShellMode: String, CaseIterable, Sendable {
     /// False for `bots`: the Bots rail is not a mode.
     var isPickable: Bool { self != .bots }
 
+    /// What the mode switcher (orb pill, hub bar) lists: Home · Code (Eoj 12-05,
+    /// Desktop SWITCHER_MODES). Bots and ACI stay modes; reach them from the
+    /// drawer's Bots and ACI rows. The collapsed orb still shows the current
+    /// mode's glyph, ACI and Bots included.
+    static let switcherModes: [ShellMode] = [.home, .code]
+
     var label: String {
         switch self {
         case .home: return "Home"

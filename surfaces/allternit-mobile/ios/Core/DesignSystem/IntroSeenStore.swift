@@ -15,6 +15,13 @@ enum IntroKey: String, CaseIterable, Sendable {
     case automation = "introAutomationSeenAt"
     case customize = "introCustomizeSeenAt"
     case freeweights = "introFreeweightsSeenAt"
+    case browser = "introBrowserSeenAt"
+    case computers = "introComputersSeenAt"
+    case files = "introFilesSeenAt"
+    case extensions = "introExtensionsSeenAt"
+    case teach = "introTeachSeenAt"
+    case meetings = "introMeetingsSeenAt"
+    case phones = "introPhonesSeenAt"
     case bots = "botsIntroSeenAt"
 
     /// Verbatim copy from the contract.
@@ -30,8 +37,29 @@ enum IntroKey: String, CaseIterable, Sendable {
             return ("AUTOMATION TASKS", "Work that runs without you.",
                     "Set a goal, a routine on a schedule, or a loop. It runs on your computer and reports back.")
         case .customize:
-            return ("CUSTOMIZE", "Teach the agent new tricks.",
-                    "Add skills, connect your tools and install plugins. Every chat can use them.")
+            return ("CATALOG", "Everything Gizzi can use.",
+                    "Connect your apps, add skills and install plugins. Every chat can use them.")
+        case .browser:
+            return ("BROWSER", "Watch the agent browse.",
+                    "It opens sites, fills forms and finds answers in a real browser. Take over any time.")
+        case .computers:
+            return ("COMPUTERS", "Your agents need a computer.",
+                    "Connect this Mac, another machine or an Allternit Cloud computer. Agents work there, not on your screen.")
+        case .files:
+            return ("FILES", "Every file your agents touch.",
+                    "Browse the files on your connected computers. Open, move and share them from here.")
+        case .extensions:
+            return ("ACI EXTENSIONS", "Give the agent more hands.",
+                    "Install extensions for Word, Excel and other apps. The agent can then work inside them.")
+        case .teach:
+            return ("TEACH", "Show it a site once.",
+                    "Click through the flow while it records. It saves the path as a skill the agent can replay.")
+        case .meetings:
+            return ("MEETINGS", "Gizzi joins the call.",
+                    "Paste a Meet, Zoom or Teams link. You get notes, decisions and action items after.")
+        case .phones:
+            return ("PHONES", "Agents on a real phone.",
+                    "Connect a phone and the agent taps through its apps. Save a run as a skill and replay it.")
         case .freeweights:
             return ("FREEWEIGHTS", "Open models you can keep.",
                     "Download one to this iPhone, or pull it to your computer. Every license is checked.")

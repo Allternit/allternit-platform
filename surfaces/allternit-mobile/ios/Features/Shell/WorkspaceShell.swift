@@ -19,6 +19,8 @@ struct MainWorkspaceView: View {
     /// A page (Code's terminal look) asked for terminal black behind the
     /// status bar and home indicator.
     @State private var terminalChrome = false
+    /// A view intro is open: the shell orb hides so it never sits on the sheet.
+    @State private var introShowing = false
     @State private var isMeetingsPresented = false
     @ObservedObject private var meetings = MeetingsStore.shared
     @ObservedObject private var hubAgents = AgentHubStore.shared
@@ -566,7 +568,7 @@ struct MainWorkspaceView: View {
                 // Views without a composer get the orb from the shell, on the
                 // composer orb row's line. Composer views keep their own.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if shellOwnsOrb {
+                    if shellOwnsOrb && !introShowing {
                         ShellOrbLine()
                     }
                 }
@@ -574,6 +576,7 @@ struct MainWorkspaceView: View {
                 // panes sit over ACI's own line).
                 .environment(\.phoneOrbLineBelow, shellOwnsOrb || modeStore.activeTab == .aci)
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
+                .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         }
         // Edge to edge, so the pushed page carries its own status bar and
         // home indicator strips.

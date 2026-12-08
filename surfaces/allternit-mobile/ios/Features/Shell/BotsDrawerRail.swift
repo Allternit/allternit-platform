@@ -16,6 +16,8 @@ struct BotsDrawerRail: View {
     /// Pull-to-search: the drawer's model (its search button grows into the
     /// blue Search pill and a release opens search). Not observed here.
     var pull: RailPullModel? = nil
+    /// Opens ACI: the row under Group chats (Eoj 12-05, same as Desktop's Bots rail).
+    var onOpenAci: (() -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
@@ -138,9 +140,12 @@ struct BotsDrawerRail: View {
                 .railPullToSearch(pull)
             }
             .scrollBounceBehavior(.always)
-            groupsSection
-                // Clears the floating footer (avatar, Phones, New thread).
-                .padding(.bottom, 84)
+            VStack(alignment: .leading, spacing: 0) {
+                groupsSection
+                if let onOpenAci { aciRow(onOpenAci) }
+            }
+            // Clears the floating footer (avatar, Phones, New thread).
+            .padding(.bottom, 84)
         }
         .task {
             await store.refreshAll()
@@ -554,13 +559,13 @@ struct BotsDrawerRail: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button { onOpen(.groups) } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: QuietSessionRowMetrics.session.gap) {
                         Image(systemName: "person.3")
-                            .font(.system(size: 15))
+                            .font(.system(size: 16))
                             .foregroundColor(Color("TextSecondary"))
-                            .frame(width: 22)
+                            .frame(width: 20)
                         Text("Group chats")
-                            .font(.system(size: 15))
+                            .font(.system(size: QuietSessionRowMetrics.session.titleSize))
                             .foregroundColor(Color("TextPrimary"))
                         if groupUnread > 0 {
                             Text(groupUnread > 99 ? "99+" : "\(groupUnread)")
@@ -599,6 +604,21 @@ struct BotsDrawerRail: View {
                 .offset(y: -22)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// ACI: one row under Group chats, the same size as every drawer row. A tap opens ACI.
+    private func aciRow(_ open: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            open()
+        } label: {
+            QuietSessionRow(title: "ACI", glyph: "square.grid.2x2") { EmptyView() }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .accessibilityLabel("ACI")
+        .accessibilityHint("Opens ACI, the Allternit Computer Interface")
+        .accessibilityIdentifier("botsRailAci")
     }
 
     private func emptyLine(_ text: String) -> some View {
