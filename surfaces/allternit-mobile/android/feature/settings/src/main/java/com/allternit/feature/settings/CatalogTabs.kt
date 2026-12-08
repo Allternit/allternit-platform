@@ -1,5 +1,8 @@
 package com.allternit.feature.settings
 
+import com.allternit.core.design.ConnectionHardware
+import com.allternit.core.design.ConnectionHardwareState
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -272,7 +275,12 @@ internal fun CatalogItems(items: List<CatalogItem>, layout: LibraryLayout) {
 }
 
 private fun catalogItemTrailing(item: CatalogItem): (@Composable () -> Unit)? {
-    if (item.checked != null && item.onToggle != null) return { CatalogSwitch(item) }
+    if (item.checked != null && item.onToggle != null) return {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (item.key.startsWith("mcp_")) ConnectionHardware(if (item.busy) ConnectionHardwareState.Connecting else if (item.checked == true) ConnectionHardwareState.Connected else ConnectionHardwareState.Available, compact = true)
+            CatalogSwitch(item)
+        }
+    }
     if (item.action != null) return { CatalogActionButton(item) }
     return null
 }

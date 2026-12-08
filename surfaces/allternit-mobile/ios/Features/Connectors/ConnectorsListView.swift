@@ -221,6 +221,7 @@ struct ConnectorsListView: View {
 
             Spacer(minLength: 8)
 
+            ConnectionHardware(state: pendingConnectorId == connector.id ? .connecting : connector.isConnected ? .connected : .available, compact: true)
             VStack(alignment: .trailing, spacing: 4) {
                 actionButton(connector)
                 if connector.isConnected && TeamMapFlag.isOn {

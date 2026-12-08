@@ -965,7 +965,9 @@
         "allternit/cmd/gizzi-code/src/runtime/context/config/config.ts",
         "allternit-ai/src/views/customize/section-directory.ts",
         "allternit-ai/src/components/webhooks",
-        "allternit-ai/src/lib/webhooks"
+        "allternit-ai/src/lib/webhooks",
+        "allternit-ai/src/components/connectors/ConnectionHardware.tsx",
+        "allternit-ai/src/components/connectors/connection-hardware.css"
       ],
       "decisions": [
         {
@@ -979,6 +981,10 @@
         {
           "on": "2026-11-03",
           "note": "Eoj: Messaging channels are connector cards with their own page; plugin covers fill the card; Discover catalogs for MCP servers (15, each connected in gizzi), commands (12) and CLI tools (the coding-CLI catalog with install and sign-in); one shared capability scan per page. MCP Apps: own look, full list with 'Has a screen' first; Allternit draws screens for apps that ship none (vendor look packs + per-tool screen maps), depth pending Eoj's pick."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj: build only the plug/socket/cable/seating visual into existing connector and MCP items. Keep existing List/Grid/Deck icons. No mock size controls, mock data or destination selector. Bot socket labels use actual bot names. The dock lip must cover the inserted plug tip."
         }
       ],
       "evidence": [

@@ -20,6 +20,7 @@ struct CatalogDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if !entry.isSkill { ConnectionHardware(state: isConnected ? .connected : .available) }
                 if !entry.blurb.isEmpty {
                     Text(entry.blurb)
                         .font(.body)

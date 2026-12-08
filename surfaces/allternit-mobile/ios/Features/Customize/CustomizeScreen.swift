@@ -1012,6 +1012,7 @@ struct CustomizeScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            ConnectionHardware(state: .connected, compact: true)
             Menu {
                 Button { UIPasteboard.general.string = item.id } label: { Label("Copy ID", image: "ph-copy") }
                 Button { Task { await setEnabled(item, false) } } label: { Label("Disconnect", image: "ph-prohibit") }
@@ -1232,6 +1233,7 @@ struct CustomizeScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if item.connector != nil { ConnectionHardware(state: isPending ? .connecting : item.enabled ? .connected : .available, compact: true) }
             CustomizeGlassAddButton(added: item.enabled, pending: isPending,
                                     label: item.enabled ? "\(item.name) added" : isPending ? "Adding \(item.name)" : "Add \(item.name)",
                                     action: { add(item) })
@@ -1281,6 +1283,10 @@ struct CustomizeScreen: View {
                 CustomizeGlassAddButton(added: item.enabled, pending: isPending,
                                     label: item.enabled ? "\(item.name) added" : isPending ? "Adding \(item.name)" : "Add \(item.name)",
                                     action: { add(item) })
+            },
+            extras: { EmptyView() },
+            controls: {
+                if item.connector != nil { ConnectionHardware(state: isPending ? .connecting : item.enabled ? .connected : .available).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10) }
             }
         )
     }
