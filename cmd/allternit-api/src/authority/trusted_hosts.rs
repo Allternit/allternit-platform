@@ -391,7 +391,7 @@ fn refuse(code: StatusCode, why: &str) -> Response {
     (code, Json(json!({ "ok": false, "error": why }))).into_response()
 }
 
-fn signer_for(state: &AppState) -> Result<ReceiptSigner, AuthorityError> {
+fn signer_for(state: &AppState) -> Result<Arc<ReceiptSigner>, AuthorityError> {
     let data_dir = state.db.path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
     tokens::kernel_signer(&data_dir)
 }
