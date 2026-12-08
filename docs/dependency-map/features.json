@@ -7160,6 +7160,10 @@
       ],
       "decisions": [
         {
+          "on": "2026-12-07",
+          "note": "Eoj picked how Balanced and Hands-off stop asking: the scope root is the run's project folder (a run with no project gets a per-run folder, writes outside still ask); trusted hosts come from a Trust this host button on an approval card into a list he can edit in Settings; the level table stays as in CONTRACT 4.2, so Balanced and Hands-off have the same rows and Hands-off does not do more. Deploys, money, client messages, new-host secrets and irreversible actions always ask. Most of this is on open pull requests and ships with the next release."
+        },
+        {
           "on": "2026-12-06",
           "note": "Eoj picked snap layout option d (a plus c): while any window is snapped the widget column folds into one glass Widgets button in the top band beside the A:// pill (widgets return when the last window closes, or open as an overlay on click), and the smallest window drops from 480x360 to 400x300 (MIN_WINDOW), so every view that opens as a window must work at 400x300 (ai #1708)."
         }

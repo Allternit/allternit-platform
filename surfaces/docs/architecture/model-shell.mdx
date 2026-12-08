@@ -25,7 +25,7 @@ When the ACI desktop is mounted, the `shell` tool's `open`, `close`, `focus`, `a
 
 ## The model never approves
 
-The resolve route accepts only an authenticated human session. The Gizzi guard blocks `gizzi inbox approve` and `gizzi kernel autonomy set` from the model's own shell, and refuses writes to `/api/v1/kernel/autonomy` through curl, wget or httpie. The runtime also refuses an autonomy change from any caller that is not a person's own session. Human approval happens in the inbox on each surface.
+The resolve route accepts only an authenticated human session. The Gizzi guard blocks `gizzi inbox approve` and `gizzi kernel autonomy set` from the model's own shell, and refuses writes to `/api/v1/kernel/autonomy` through curl, wget or httpie. The runtime also refuses an autonomy change from any caller that is not a person's own session. The same holds for trusted hosts. Agents can read the list (`gizzi kernel hosts`, `GET /api/v1/kernel/trusted-hosts`) but never change it: the guard also blocks `gizzi kernel hosts remove` and `gizzi inbox approve --trust-host` from the model's shell, and refuses writes to `/api/v1/kernel/trusted-hosts` through curl, wget or httpie. The runtime refuses a change from any caller that is not a person's own session. The scope root of a write is set by the runtime, never named by the model. Human approval happens in the inbox on each surface.
 
 ## Protected screens
 
