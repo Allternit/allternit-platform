@@ -69,7 +69,7 @@ paths:
       x-handler: cmd/allternit-api/src/trash.rs empty
       tags: [Trash]
       responses:
-        "200": { description: Counts purged, local_purged and space_purged, plus coverage. }
+        "200": { description: "Counts purged, local_purged and space_purged, plus coverage." }
         "403": { description: Caller differs from paired owner. }
         "409": { description: Computer is not paired. }
         "502": { description: Cloud preflight or partial cloud purge failure. }
@@ -87,7 +87,7 @@ paths:
       responses:
         "200": { description: Restored id and kind. }
         "404": { description: No deleted item owned by the caller. }
-        "409": { description: Expired, parent still deleted, restore conflict, or unpaired computer for space. }
+        "409": { description: "Expired, parent still deleted, restore conflict, or unpaired computer for space." }
         "403": { description: Space caller differs from paired owner. }
         "502": { description: Cloud space restore failed. }
   /trash/{kind}/{id}:
@@ -101,9 +101,9 @@ paths:
         - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/TrashKind" } }
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
-        "200": { description: Purged id, kind and purged=true. }
+        "200": { description: "Purged id, kind and purged=true." }
         "404": { description: No deleted item owned by the caller. }
-        "409": { description: Local rows purged but cleanup queued, or unpaired space request. }
+        "409": { description: "Local rows purged but cleanup queued, or unpaired space request." }
         "403": { description: Space caller differs from paired owner. }
         "502": { description: Cloud space purge failed. }
   /me:
