@@ -1109,6 +1109,7 @@
 		F488AECF2D5DCE640148634E /* OnboardingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F5DF368763C37AE6E8833E /* OnboardingStore.swift */; };
 		F49298921438C5AA2C46674B /* Runestone in Frameworks */ = {isa = PBXBuildFile; productRef = A8A3C701861EEE87CDB63E1F /* Runestone */; };
 		F498763B791A4897EDCC5C49 /* ShellSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0FCE23EDD7E1E9117E5454 /* ShellSearchView.swift */; };
+		A15E00000000000000000001 /* IslandStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15E00000000000000000002 /* IslandStrip.swift */; };
 		F55E828A15258ECDD085BF17 /* OnDeviceChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BC8E0890D7AD3D1C92BF88E /* OnDeviceChat.swift */; };
 		F57D14EE6938C6EF8B7BB0C6 /* ReplyItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8459DCBDC8777D04BF8EC4EB /* ReplyItem.swift */; };
 		F57E7BBACB74DA803BED0CCD /* SkillCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A74DE104DF5047BE4DB96CD /* SkillCatalog.swift */; };
@@ -2094,6 +2095,7 @@
 		CAC7FD4554C13A33A32F6976 /* session-start.presence.delta.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "session-start.presence.delta.json"; sourceTree = "<group>"; };
 		CB6DE4F1B0BFC9A1C8E4C70D /* FilesDrive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesDrive.swift; sourceTree = "<group>"; };
 		CC0FCE23EDD7E1E9117E5454 /* ShellSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSearchView.swift; sourceTree = "<group>"; };
+		A15E00000000000000000002 /* IslandStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStrip.swift; sourceTree = "<group>"; };
 		CC5B4B49803766889533088C /* ProviderInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderInfo.swift; sourceTree = "<group>"; };
 		CC5D775373BFF7F9137FD15E /* MemorySleepTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySleepTests.swift; sourceTree = "<group>"; };
 		CCCC9FE82C1228FE61E88612 /* CoworkProgressPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoworkProgressPanel.swift; sourceTree = "<group>"; };
@@ -3102,6 +3104,7 @@
 				A750DB9E341EA67DB0780A84 /* RailCustomizeView.swift */,
 				D67DA49FC0BE293248CD0D62 /* SessionOverviewView.swift */,
 				CC0FCE23EDD7E1E9117E5454 /* ShellSearchView.swift */,
+				A15E00000000000000000002 /* IslandStrip.swift */,
 				EEA17DED9B0AFAA5D59A2E83 /* ShellSessionsStore.swift */,
 				68770CA580D8EB085E9D933C /* ShellWordmark.swift */,
 				D213F0A2B2C3D4E5F6A7B8C9 /* AppLockView.swift */,
@@ -5936,6 +5939,7 @@
 				475B5D86039E020B1F832B84 /* SharedAccess.swift in Sources */,
 				B309E02609EF8F546B8721C8 /* SharedPhoneRun.swift in Sources */,
 				F498763B791A4897EDCC5C49 /* ShellSearchView.swift in Sources */,
+				A15E00000000000000000001 /* IslandStrip.swift in Sources */,
 				245B99D1CE7E7E24D84FF973 /* ShellSessionsStore.swift in Sources */,
 				CEC878A10BE82BA30FD64D28 /* ShellWordmark.swift in Sources */,
 				D213F0A1B2C3D4E5F6A7B8C9 /* AppLockView.swift in Sources */,
