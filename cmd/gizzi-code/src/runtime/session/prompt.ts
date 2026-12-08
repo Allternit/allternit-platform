@@ -1,3 +1,8 @@
+import { Token } from "@/shared/util/token"
+import { McpScriptShared } from "@/runtime/tools/builtins/mcp-script-shared"
+import { SessionTrace } from "./trace"
+import { Guidance } from "./guidance"
+import { GuidanceShell } from "./guidance-shell"
 import { runWithStreamContext } from "@/runtime/session/stream-context"
 import { isRelativeUrl, resolveUploadUrl } from "@/runtime/session/upload-part"
 import { matchReviewPreset, reviewPresetPrompt } from "@/shared/util/review-presets"
@@ -160,6 +165,7 @@ export namespace SessionPrompt {
 
   export const PromptInput = z.object({
     sessionID: Identifier.schema("session"),
+    guidance: Guidance.Mode.optional(),
     messageID: Identifier.schema("message").optional(),
     model: z
       .object({
@@ -281,6 +287,8 @@ export namespace SessionPrompt {
   export type PromptInput = z.infer<typeof PromptInput>
 
   export const prompt = fn(PromptInput, async (input) => {
+    const initialGuidance = input.guidance ?? input.metadata?.guidance
+    if (initialGuidance !== undefined) await Guidance.patch(input.sessionID, { mode: Guidance.Mode.parse(initialGuidance) })
     // The client's time zone (`metadata.time_zone`, a hint like form_factor):
     // kept as the runtime's last client zone for turns that carry none
     // (routines, workers). Invalid names are ignored; never throws.
@@ -288,6 +296,7 @@ export namespace SessionPrompt {
     // A live terminal session runs its turns in the terminal: hand the text over (TerminalLive).
     const { TerminalLive } = await import("@/runtime/session/terminal-live")
     if (TerminalLive.attached(input.sessionID)) {
+      await Guidance.reportExternal(input.sessionID, "terminal-live")
       const text = input.parts
         .filter((part): part is MessageV2.TextPart => part.type === "text" && !(part as MessageV2.TextPart).synthetic)
         .map((part) => part.text)
@@ -808,6 +817,11 @@ const message = await createUserMessage(input)
     }
 
     using _ = defer(() => cancel(sessionID))
+    using _guidanceScope = defer(() => GuidanceShell.revoke(sessionID))
+    SessionStatus.set(sessionID, { type: "busy" })
+    let lean = false
+    let guidancePinned = false
+    const guidanceStartedAt = Date.now()
 
     // Structured output state
     // Note: On session resumption, state is reset but outputFormat is preserved
@@ -1002,6 +1016,23 @@ const message = await createUserMessage(input)
         }
         throw e
       })
+      if (!guidancePinned) {
+        const guidance = await Guidance.begin(sessionID, {
+          providerID: model.providerID, modelID: model.id,
+          task: typeof lastUser.metadata?.guidanceTask === "string" ? lastUser.metadata.guidanceTask : "unspecified",
+          environment: session.environment?.id ?? "local",
+        })
+        if (guidance.reason === "auto_evidence_context_changed") throw new Error("Guidance Auto evidence does not authorize this model/task/environment; start a new session")
+        lean = guidance.effective === "lean" && guidance.status !== "unsupported"
+        guidancePinned = true
+      }
+      if (lean) {
+        const language = await Provider.getLanguage(model, plan)
+        if (language.provider === "subprocess" || language.provider === "subscription-fabric") {
+          await Guidance.reportExternal(sessionID, language.provider)
+          lean = false
+        }
+      }
       const task = tasks.pop()
 
       // pending subtask — tool invocation is inline here because it needs tight
@@ -1234,13 +1265,13 @@ const message = await createUserMessage(input)
         if (goal?.state === "in_progress") GoalEngine.pauseGoal(goal.id, overLimit.reason)
         break
       }
-      msgs = await insertReminders({
+      if (!lean) msgs = await insertReminders({
         messages: msgs,
         agent,
         session,
       })
 
-      await insertPastChats(msgs, sessionID)
+      if (!lean) await insertPastChats(msgs, sessionID)
 
       const processor = SessionProcessor.create({
         assistantMessage: (await Session.updateMessage({
@@ -1294,6 +1325,14 @@ const message = await createUserMessage(input)
         const timedPrep = <T>(name: string, work: Promise<T>) => {
           const started = Date.now()
           return work.finally(() => (prepTimings[name] = Date.now() - started))
+        }
+        if (lean) {
+          // Keep user/project policy and explicit persona; skip preset workflow/context decoration.
+          const userSystem = lastUser.system?.startsWith("+") ? lastUser.system.slice(1) : lastUser.system
+          return [userSystem, agent.prompt,
+            await BotChat.botChatSystemPrompt(sessionID, { preamble: input.botPreamble }),
+            ...(await InstructionPrompt.system()),
+            await WorkspaceContext.getWorkspaceSystemPrompt(session.directory)].filter((x): x is string => Boolean(x))
         }
         const [botSystemPrompt, scratchpadSystemPrompt] = await Promise.all([
           timedPrep("botChat", BotChat.botChatSystemPrompt(sessionID, { preamble: input.botPreamble })).catch((error) => {
@@ -1361,6 +1400,12 @@ const message = await createUserMessage(input)
         processor,
         bypassAgentCheck,
         messages: msgs,
+        lean,
+        remainingMs: () => {
+          const goal = GoalEngine.getCurrentGoal(sessionID)
+          const goalMs = goal?.state === "in_progress" ? GoalEngine.remainingWallClockMs(goal.id) : null
+          return Math.min(guard!.remainingWallClockMs(), goalMs ?? Infinity)
+        },
       })
 
       // Inject StructuredOutput tool if JSON schema mode enabled
@@ -1423,11 +1468,12 @@ const message = await createUserMessage(input)
       // history (PromptSegments.withTail) instead of busting the cached
       // system prefix. `system` above is the stable [system][pinned] part.
       const tail: string[] = []
+      if (lean && agent.name === "plan") tail.push("Plan mode: read-only exploration; edit only the designated plan file. Request approval through plan_exit before implementation. Existing permission rules still apply.")
       const goalReminder = GoalEngine.reminder(sessionID)
-      if (goalReminder) tail.push(goalReminder)
+      if (!lean && goalReminder) tail.push(goalReminder)
       const validationReminder = ToolValidationRetry.reminder(sessionID)
       if (validationReminder) tail.push(validationReminder)
-      if (wrapUp) tail.push(wrapUpReminder(wrapUp.window))
+      if (!lean && wrapUp) tail.push(wrapUpReminder(wrapUp.window))
       // Primitives Wave B: context left (25% / 10% / after a compaction), as a
       // temporary tail part; each threshold fires once (primitives/context-notice.ts).
       const contextNotice = await ContextNotice.forTurn({ sessionID, model, messages: msgs }).catch((error) => {
@@ -1435,10 +1481,40 @@ const message = await createUserMessage(input)
         return undefined
       })
       if (contextNotice) tail.push(contextNotice)
-      tail.push(...SleepReminders.tail(sessionID)) // only top-level turns ever set it
+      if (!lean) tail.push(...SleepReminders.tail(sessionID)) // only top-level turns ever set it
       // Claude 4.6+ returns a 400 on an assistant prefill: the step-limit notice rides the tail instead.
       const claudeRoute = model.api.id.toLowerCase().includes("claude")
       if (isLastStep && claudeRoute) tail.push(MAX_STEPS)
+      if (lean) {
+        const assistants = msgs.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
+        const costs = await Promise.all(assistants.map(async (m) => {
+          const pricedModel = m.providerID === model.providerID && m.modelID === model.id ? model
+            : await Provider.getModel(m.providerID, m.modelID).catch(() => undefined)
+          // Provider defaults zero prices when no price is known. Never label that free.
+          const known = m.cost > 0 || Boolean(pricedModel && (pricedModel.cost.input > 0 || pricedModel.cost.output > 0))
+          return { amount: m.cost, known }
+        }))
+        const children = await Session.children(sessionID)
+        const childMessages = (await Promise.all(children.map((c) => Session.messages({ sessionID: c.id })))).flat()
+        const childAssistants = childMessages.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
+        const meter = { turn: msgs.filter((m) => m.info.role === "user").length, step,
+          contextTokens: Token.estimate(JSON.stringify({ system, messages: MessageV2.toModelMessages(msgs, model), tools: Object.fromEntries(Object.entries(tools).map(([k, v]) => [k, { description: v.description, inputSchema: v.inputSchema }])) })),
+          contextSource: "runtime_estimate", usageScope: "stored_assistant_messages", elapsedMs: Date.now() - guidanceStartedAt,
+          inputTokens: assistants.reduce((n, m) => n + m.tokens.input, 0),
+          cacheReadTokens: assistants.reduce((n, m) => n + m.tokens.cache.read, 0),
+          cacheWriteTokens: assistants.reduce((n, m) => n + m.tokens.cache.write, 0),
+          outputTokens: assistants.reduce((n, m) => n + m.tokens.output, 0),
+          cost: { status: costs.every((c) => c.known) ? "known" : costs.some((c) => c.known) ? "partial" : "unknown",
+            knownUsd: costs.filter((c) => c.known).reduce((n, c) => n + c.amount, 0),
+            recordedUsd: costs.reduce((n, c) => n + c.amount, 0), unknownCalls: costs.filter((c) => !c.known).length },
+          childUsage: { scope: "direct_child_sessions", sessions: children.length,
+            inputTokens: childAssistants.reduce((n, m) => n + m.tokens.input, 0),
+            cacheReadTokens: childAssistants.reduce((n, m) => n + m.tokens.cache.read, 0),
+            outputTokens: childAssistants.reduce((n, m) => n + m.tokens.output, 0),
+            recordedUsd: childAssistants.reduce((n, m) => n + m.cost, 0) } }
+        tail.push(`<guidance-resource-meter>${JSON.stringify(meter)}</guidance-resource-meter>`)
+        SessionTrace.append({ sessionID, kind: "guidance.meter", data: meter })
+      }
       // Store the tail with this step's reply so every later request replays it
       // unchanged (message-v2 toModelMessages). Dropping it would edit history.
       const tailText = PromptSegments.tailText(tail)
@@ -1508,6 +1584,8 @@ const message = await createUserMessage(input)
               : undefined,
         plan,
         surface: promptSurface,
+        guidance: lean ? "lean" : undefined,
+        guidanceEnvironment: session.environment?.id ?? "local",
       }).finally(() => {
         if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
       })
@@ -1798,9 +1876,12 @@ const message = await createUserMessage(input)
     processor: SessionProcessor.Info
     bypassAgentCheck: boolean
     messages: MessageV2.WithParts[]
+    lean?: boolean
+    remainingMs?: () => number
   }) {
     using _ = log.time("resolveTools")
     const tools: Record<string, AITool> = {}
+    let guidanceCapabilityToken: string | undefined
 
     // Per-message mobile composer tool options (forwarded by the bridge as
     // `metadata.tools`). Turn-scoped only: nothing here is persisted to the
@@ -1813,7 +1894,7 @@ const message = await createUserMessage(input)
       abort: options.abortSignal!,
       messageID: input.processor.message.id,
       callID: options.toolCallId,
-      extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, location: TurnLocations.get(input.session.id) },
+      extra: { guidanceCapabilityToken, remainingMs: input.lean ? input.remainingMs : undefined, model: input.model, bypassAgentCheck: input.bypassAgentCheck, location: TurnLocations.get(input.session.id) },
       agent: input.agent.name,
       messages: input.messages,
       metadata: async (val: { title?: string; metadata?: any }) => {
@@ -1834,16 +1915,23 @@ const message = await createUserMessage(input)
         }
       },
       async ask(req) {
-        return await PermissionNext.ask({
+        options.abortSignal?.throwIfAborted()
+        // Generated programs can make several child calls in one shell step.
+        // A permission revoked between those calls must take effect now.
+        const currentSession = await Session.get(input.session.id)
+        const reply = await PermissionNext.ask({
           ...req,
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: PermissionNext.merge(input.agent.permission, input.session.permission ?? []),
+          ruleset: PermissionNext.merge(input.agent.permission, currentSession.permission ?? []),
+          signal: options.abortSignal,
           // Per-message permission-mode override from the mobile composer's
           // `toolAccess` option. Applies to permission checks made through this
           // turn's tool contexts only; the session mode is untouched.
           ...(permissionModeOverride ? { mode: permissionModeOverride } : {}),
         })
+        options.abortSignal?.throwIfAborted()
+        return reply
       },
     })
 
@@ -2184,6 +2272,28 @@ const message = await createUserMessage(input)
     // stay out until tool_search or a call by name loads them; applied last so
     // it only narrows what every gate above allowed. GIZZI_DISABLE_TOOL_SEARCH
     // turns it off (primitives/tool-families.ts).
+    if (input.lean) {
+      // Match LLM.resolveTools before materializing the bridge catalog, including native tools.
+      const disabled = PermissionNext.disabled(Object.keys(tools), input.agent.permission)
+      for (const key of Object.keys(tools)) if (input.tools?.[key] === false || disabled.has(key)) delete tools[key]
+      const entries: McpScript.Entry[] = []
+      for (const [key, item] of Object.entries(tools)) {
+        if (["bash", "mcp_script", "invalid"].includes(key) || !item.execute) continue
+        const schema = await Promise.resolve(asSchema(item.inputSchema) as unknown as PromiseLike<{ jsonSchema: unknown }>)
+        const execute = item.execute as (a: Record<string, unknown>, o: ToolCallOptions) => Promise<unknown>
+        entries.push({ key, server: "runtime", tool: key, description: item.description,
+          inputSchema: schema.jsonSchema, validateInput: McpScriptShared.validator(schema.jsonSchema),
+          call: (args, ctx) => execute(args, McpScript.callOptions(ctx)),
+        })
+      }
+      const frontend = GuidanceShell.register(input.session.id, entries, Boolean(input.session.environment))
+      guidanceCapabilityToken = frontend.token
+      const bash = tools.bash
+      if (bash) bash.description = `${Guidance.bashDescription}\n${frontend.description}`
+      return bash ? { bash } : {}
+    }
+    // Deferral controls advertised schemas, not capability authority. Lean's
+    // broker discovers authorized schemas on demand without another model turn.
     const deferral = ToolFamilies.filter({ sessionID: input.session.id, tools, messages: input.messages })
     for (const key of Object.keys(tools)) if (!(key in deferral.tools)) delete tools[key]
     const schemaBytes = Object.values(tools).reduce((n, t) => {

@@ -80,6 +80,7 @@ export class CloudSessionsResource {
         method: "POST",
         body: JSON.stringify({
           agent: options.agent,
+          guidance: options.guidance,
           computer: options.computer ?? { kind: "none" },
           input: options.input,
           stream: false,

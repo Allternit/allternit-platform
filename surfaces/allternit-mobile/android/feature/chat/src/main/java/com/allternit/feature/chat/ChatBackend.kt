@@ -41,6 +41,8 @@ class ChatBackend(
     private val config: ApiConfig = ApiConfig(),
     context: Context,
 ) {
+    init { GuidanceDraft.load(context.applicationContext) }
+
     private val json = ApiJson.default
     private val stream = AgentChatStream(okHttp, api, json)
     val relay = RuntimeRelay(okHttp, config, context)

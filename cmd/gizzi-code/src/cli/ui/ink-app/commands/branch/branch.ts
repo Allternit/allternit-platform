@@ -1,3 +1,4 @@
+import { forkInkGuidance } from '../../utils/guidanceClient'
 import { randomUUID, type UUID } from 'crypto'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { getOriginalCwd, getSessionId } from '../../bootstrap/state'
@@ -161,6 +162,8 @@ async function createFork(customTitle?: string): Promise<{
     }
     lines.push(jsonStringify(forkedReplacementEntry))
   }
+
+  await forkInkGuidance(currentTranscriptPath, forkSessionPath, forkSessionId)
 
   // Write the fork session file
   await writeFile(forkSessionPath, lines.join('\n') + '\n', {

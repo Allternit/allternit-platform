@@ -228,3 +228,26 @@ A Terminal bot that works in a worktree gets an [Agent Tree](/factory/trees): it
 - [Agent Trees](/factory/trees)
 - [Orchestration](/factory/orchestration)
 - [Bot threads](/guides/bot-threads), [Connected bots](/guides/connected-bots), [Bot autonomy](/guides/bot-autonomy)
+
+
+## Native Guidance startup
+
+A team bot can carry an optional versioned session extension, separate from the model-pool ABI:
+
+```yaml
+bots:
+  - bot: builder
+    role: build
+    binding: terminal
+    harness: gizzi
+    guidance_v1:
+      version: 1
+      mode: lean
+      prompt: "Read the assigned Factory task and inspect the project"
+```
+
+Native Gizzi starts the Ink client with `--guidance`, which controls its actual request loop and persists the selection beside the canonical transcript. The optional prompt becomes `--prompt`; when omitted, the client waits for input. Existing transcripts preserve their executed profile and can require `/clear` for a new choice. Ink does not alias its conversation UUID into a native HTTP session. The client retains canonical Ink tool execution and approvals.
+
+External harnesses receive no Guidance flag. Delivery notes report unsupported state, requested mode, external context and actual harness. These notes are included in the Factory step result. Unknown extension versions and invalid modes fail delivery. Omitted extensions preserve existing behavior.
+
+See [Guidance](/guides/guidance) and its [API contract](/api/guidance). Executable verification is pending.

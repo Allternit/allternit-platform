@@ -633,6 +633,7 @@ pub fn bot_profile(team: &LoadedTeam, bot: &EffectiveBot, bot_id: Option<&str>) 
         }
     }
     BotProfile {
+        guidance_v1: team.file.bots.iter().find(|b| b.bot == bot.slug).and_then(|b| b.guidance_v1.clone()),
         id: bot_id.map(str::to_string).unwrap_or_else(|| bot.address.clone()),
         slug: bot.slug.clone(),
         team: Some(team.name.clone()),
@@ -930,6 +931,10 @@ fn spawn_remote(root: &Path, team: &LoadedTeam, bot: &EffectiveBot, step: &TeamP
         Err(e) => return StepResult::failed(step, &e.code, format!("starting {} on {}: {}", bot.address, c.name, e.fact)),
     };
     let result = reply["results"].as_array().and_then(|r| r.iter().find(|x| x["step"]["agent"].as_str() == Some(bot.address.as_str())));
+    if team.file.bots.iter().find(|b| b.bot == bot.slug).and_then(|b| b.guidance_v1.as_ref()).is_some()
+        && !result.and_then(|r| r["fact"].as_str()).is_some_and(|fact| fact.contains("guidance_v1:")) {
+        return StepResult::failed(step, "guidance_unsupported", format!("{} did not acknowledge Guidance delivery; native task startup is unconfirmed", c.name));
+    }
     let outcome = result.and_then(|r| r["outcome"].as_str()).unwrap_or("ok");
     if outcome == "failed" {
         let code = result.and_then(|r| r["code"].as_str()).unwrap_or("refused");
@@ -957,7 +962,7 @@ fn spawn_remote(root: &Path, team: &LoadedTeam, bot: &EffectiveBot, step: &TeamP
     if let Err(e) = registry::Registry::open_default().upsert(&session, entry) {
         return StepResult::failed(step, "internal", format!("started on {} but not recorded here: {e:#}", c.name));
     }
-    let mut r = StepResult::new(step, StepOutcome::Ok, format!("started on {} ({})", c.name, c.id));
+    let mut r = StepResult::new(step, StepOutcome::Ok, format!("started on {} ({}); {}", c.name, c.id, result.and_then(|r| r["fact"].as_str()).unwrap_or("")));
     r.pane = Some(session);
     r
 }
@@ -1087,6 +1092,7 @@ fn spawn_one(
             StepResult::failed(step, code, fact)
         }
     };
+    if !report.notes.is_empty() { r.fact.push_str(&format!("; {}", report.notes.join("; "))); }
     r.delivered = Some(report.fields);
     r.registered = Some(registered);
     r.bot_id = bot_id;

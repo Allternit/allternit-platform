@@ -9,6 +9,8 @@
  *   with the Allternit API key (ALLTERNIT_API_TOKEN, `compute` scope), the same
  *   auth `gizzi run --on` uses; the device token from `gizzi pair` is refused there.
  */
+import { requireActiveGuidance } from "@/cli/commands/guidance-state"
+import { runtimeRelay, type RelayCall } from "@/cli/work/api"
 import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 import { ALLTERNIT_GATEWAY_BASE } from "@/shared/constants/allternitGateway"
@@ -139,6 +141,7 @@ export type StartArgs = {
   folder: string
   runtime?: string
   mode: StartMode
+  guidance?: "full" | "lean" | "auto"
   prompt?: string
   parentSessionId?: string
   depth: number
@@ -169,6 +172,7 @@ export function buildStartBody(args: StartArgs) {
     folder: { path: args.folder },
     runtime: args.runtime ?? "allternit",
     mode: args.mode,
+    ...(args.guidance ? { guidance: args.guidance } : {}),
     ...(args.prompt ? { prompt: args.prompt } : {}),
     origin: { surface: "gizzi", deviceName: hostname(), parentSessionId: args.parentSessionId, depth: args.depth },
   }
@@ -176,10 +180,26 @@ export function buildStartBody(args: StartArgs) {
 
 export async function startSession(args: StartArgs): Promise<StartResult> {
   const runtime = args.runtime ?? "allternit"
+  if (args.guidance && runtime !== "allternit") throw new Error(`Guidance unsupported for external runtime ${runtime}; its own harness remains effective.`)
   const device = await resolveDevice(args.device)
   if (device && !device.remoteStart) throw new Error(ERRORS.remote_start_off)
   const deviceName = device?.name ?? hostname()
   const body = buildStartBody(args)
+  // Old gateways may ignore Guidance fields. Keep the task out of creation
+  // until a dedicated endpoint confirms the exact requested profile.
+  if (args.guidance) delete body.prompt
+  async function selected(result: StartResult, call: RelayCall, native = false): Promise<StartResult> {
+    if (!args.guidance) return result
+    if (result.kind !== "engine") throw new Error(`Guidance unsupported: actual harness ${runtime}`)
+    const path = `/v1/session/${encodeURIComponent(result.id)}`
+    const query = `?directory=${encodeURIComponent(result.directory)}`
+    requireActiveGuidance(await call("GET", `${path}/guidance${query}`), args.guidance)
+    if (args.prompt?.trim()) {
+      await call("POST", native ? `${path}/message${query}` : `/api/v1/agent-sessions/${encodeURIComponent(result.id)}/messages`,
+        native ? { parts: [{ type: "text", text: args.prompt }] } : { text: args.prompt })
+    }
+    return result
+  }
   const key = randomUUID()
 
   if (device) {
@@ -199,28 +219,41 @@ export async function startSession(args: StartArgs): Promise<StartResult> {
     })
     const raw = await res.text()
     if (!res.ok) throw explain(res.status, raw)
-    return parseResult(raw ? JSON.parse(raw) : {}, deviceName, runtime, args.folder)
+    return selected(parseResult(raw ? JSON.parse(raw) : {}, deviceName, runtime, args.folder), runtimeRelay(device.runtimeId))
   }
 
   // This computer: allternit-api first, the engine's own route when the gateway does not answer.
-  const init = (token?: string): RequestInit => ({
+  const password = process.env.GIZZI_PASSWORD ?? process.env.GIZZI_SERVER_PASSWORD
+  const nativeHeaders: Record<string, string> = password ? { Authorization: `Basic ${Buffer.from(`${process.env.GIZZI_USERNAME ?? process.env.GIZZI_SERVER_USERNAME ?? "gizzi"}:${password}`).toString("base64")}` } : {}
+  const init = (token?: string, native = false): RequestInit => ({
     method: "POST",
-    headers: { "content-type": "application/json", "Idempotency-Key": key, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "content-type": "application/json", "Idempotency-Key": key, ...(native ? nativeHeaders : token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   })
   const token = (await authHeaders()).Authorization?.replace(/^Bearer /, "")
   let res: Response | undefined
+  let native = false
   try {
     res = await fetch(`${ALLTERNIT_GATEWAY_BASE}/api/v1/session-start`, init(token))
     if (res.status === 404) res = undefined
   } catch {
     res = undefined
   }
-  res ??= await fetch(`${engineBase()}/api/v1/session-start`, init()).catch(() => {
+  if (!res) native = true
+  res ??= await fetch(`${engineBase()}/api/v1/session-start`, init(undefined, true)).catch(() => {
     throw new Error("Neither Allternit Desktop nor the Gizzi engine answered on this computer. Start one, or name another computer with --device.")
   })
   const raw = await res.text()
   if (!res.ok) throw explain(res.status, raw)
-  return parseResult(raw ? JSON.parse(raw) : {}, deviceName, runtime, args.folder)
+  const call: RelayCall = async (method, path, payload) => {
+    const response = await fetch(`${native ? engineBase() : ALLTERNIT_GATEWAY_BASE}${path}`, {
+      method, headers: { "content-type": "application/json", ...(native ? nativeHeaders : await authHeaders()) },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    })
+    const raw = await response.text()
+    if (!response.ok) throw explain(response.status, raw)
+    return raw ? JSON.parse(raw) : undefined
+  }
+  return selected(parseResult(raw ? JSON.parse(raw) : {}, deviceName, runtime, args.folder), call, native)
 }

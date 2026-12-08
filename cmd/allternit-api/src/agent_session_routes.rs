@@ -251,6 +251,7 @@ pub fn agent_session_router() -> Router<Arc<AppState>> {
 
 #[derive(Debug, Deserialize)]
 struct CreateSessionBody {
+    guidance: Option<String>,
     name: Option<String>,
     agent_id: Option<String>,
     agent_name: Option<String>,
@@ -1440,6 +1441,12 @@ async fn create_session(
     {
         payload.insert("repos".to_string(), repos);
     }
+    if let Some(mode) = &body.guidance {
+        if !matches!(mode.as_str(), "full" | "lean" | "auto") {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_guidance_mode"}))).into_response();
+        }
+        payload.insert("guidance".into(), json!(mode));
+    }
     let session = match gizzi_json::<GizziSessionInfo>(
         &client,
         reqwest::Method::POST,
@@ -1455,6 +1462,14 @@ async fn create_session(
     if let Some(user) = user {
         if crate::project_session_routes::register_owner(&state.db, &session.id, &user.user_id).is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "could not record session ownership"}))).into_response();
+        }
+    }
+    if let Some(mode) = &body.guidance {
+        let path = format!("/v1/session/{}/guidance?directory={}", urlencoding::encode(&session.id), urlencoding::encode(session.directory.as_deref().unwrap_or("")));
+        match gizzi_json::<serde_json::Value>(&client, reqwest::Method::GET, &path, None).await {
+            Ok(value) if crate::guidance_routes::selection_active(&value, mode) => {},
+            Ok(value) => return (StatusCode::CONFLICT, Json(json!({"error":"guidance_not_active", "state":value}))).into_response(),
+            Err(response) => return response,
         }
     }
     // Remember the original surface so list/get responses can restore it.

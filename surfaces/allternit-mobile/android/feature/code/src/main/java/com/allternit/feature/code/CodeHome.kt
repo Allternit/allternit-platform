@@ -225,6 +225,7 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
                 lineHeight = 20.sp,
                 modifier = Modifier.padding(top = 8.dp).testTag("codeEmpty"),
             )
+            com.allternit.feature.chat.GuidanceInitialPicker()
             if (onNewSession != null) com.allternit.core.design.EmptyPill("New session", Modifier.padding(top = 16.dp).testTag("codeNewSession"), onNewSession)
             Row(
                 Modifier

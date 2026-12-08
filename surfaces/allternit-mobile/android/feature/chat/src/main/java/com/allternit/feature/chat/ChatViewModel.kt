@@ -15,6 +15,7 @@ import com.allternit.core.stream.ChatStreamEvent
 import java.io.IOException
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +98,53 @@ class ChatViewModel(
         private set
     /** Called after a session is created or deleted, so the drawer's Recents reload. */
     var onSessionsChanged: () -> Unit = {}
+
+    val guidance = GuidanceStore(backend)
+    private var guidanceStartup: Pair<String, String>? = null
+
+    /** New-session navigation only: old server history and pending state are untouched. */
+    fun startNewGuidanceSession() {
+        if (isStreaming || isCreatingSession) return
+        val target = guidance.currentTarget
+        val bound = binding
+        startNewSession()
+        val runtime = bound?.runtimeId ?: target?.runtimeId
+        val folder = bound?.folder ?: target?.directory
+        if (runtime != null && folder != null) {
+            PendingStart.runtimeId = runtime
+            PendingStart.deviceName = bound?.deviceName ?: "Computer"
+            PendingStart.folder = StartFolderRef.Path(folder)
+            PendingStart.chatId = null
+            PendingStart.mode = bound?.mode
+        }
+    }
+
+    suspend fun selectGuidance(mode: String) {
+        guidanceStartup?.takeIf { it.first == currentSessionId }?.let { guidanceStartup = it.first to mode }
+        guidance.select(mode)
+    }
+
+    suspend fun refreshGuidance() {
+        val id = currentSessionId ?: return
+        if (guidance.busy || isLoadingHistory) return
+        val bound = binding
+        try {
+            val target = backend.guidanceTarget(id, bound)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (currentSessionId == id && binding == bound) guidance.refresh(target)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (currentSessionId == id && binding == bound && !guidance.busy) guidance.unavailable("Guidance unavailable. ${e.message}")
+        }
+    }
+
+    private suspend fun prepareInitialGuidance(sessionId: String, bound: StartBinding? = binding, runtimeId: String? = null) {
+        val pending = guidanceStartup ?: return
+        if (pending.first != sessionId) return
+        val target = backend.guidanceTarget(sessionId, bound, runtimeId)
+        guidance.initialize(target, pending.second)
+        guidanceStartup = null
+    }
 
     var sessionContext = SessionContext()
 
@@ -356,6 +404,8 @@ class ChatViewModel(
         messages = emptyList()
         branches = emptyList()
         editedVersions = emptyMap()
+        guidance.reset()
+        guidanceStartup = null
         currentSessionId = null
         binding = null
         startKey = null
@@ -369,6 +419,8 @@ class ChatViewModel(
         stopStreamingInternal(cancelImage = false)
         transientError = null
         computeGate = null
+        guidance.reset()
+        guidanceStartup = null
         currentSessionId = sessionId
         binding = null
         messages = emptyList()
@@ -767,7 +819,7 @@ class ChatViewModel(
                 }
                 // Start anywhere: the first message with a picked computer starts a session there and
                 // binds this thread to it; a bound thread keeps going to the same computer.
-                val bound = binding ?: if (currentSessionId == null && PendingStart.appliesTo(null, messages.count { it.role == "user" } > 1)) startOnPicked(text, hasFiles = staged.isNotEmpty()) else null
+                val bound = binding ?: if (currentSessionId == null && PendingStart.appliesTo(null, messages.count { it.role == "user" } > 1)) startOnPicked(text) else null
                 if (bound?.isTerminal == true) {
                     // The CLI got the message as its prompt; the thread now shows its terminal (ChatPage).
                     ensureSessionId(agentModeId, bound)
@@ -780,20 +832,19 @@ class ChatViewModel(
                     return@launch
                 }
                 if (bound != null) {
-                    // An engine-bound thread drives the session the start opened, on its computer (web
-                    // send.ts): the first message went in as the start's prompt; later ones go to
-                    // remote-control `…/messages`. The reply follows that session's events.
+                    // An engine-bound thread drives the native session on its computer.
+                    // Every prompt follows explicit Guidance initialization through remote-control.
                     val first = binding == null
                     ensureSessionId(agentModeId, bound)
                     binding = bound
+                    prepareInitialGuidance(currentSessionId ?: error("Session missing"), bound)
                     isCreatingSession = false
                     requestStartedAt = System.currentTimeMillis()
                     firstDeltaAt = null
                     startPermissionPolling(currentSessionId ?: "")
-                    // The start carried the first message as its prompt, unless it had files.
-                    val viaMessages = !first || staged.isNotEmpty()
+                    // The start did not run a model turn.
                     val since = if (first) 0 else BoundEngine.messages(backend, bound)?.size ?: 0
-                    if (viaMessages) {
+                    run {
                         val files = staged.map { a ->
                             val (bytes, mediaType) = withContext(Dispatchers.IO) { readAttachment(a) } ?: throw SendException(uploadFailed(a.name))
                             if (bytes.size > BoundEngine.MAX_FILE_BYTES) throw SendException("${a.name} is too big to send to ${bound.deviceName} (10 MB at most).")
@@ -819,6 +870,7 @@ class ChatViewModel(
                     is RelayPick.Failed -> if (pick.gate) throw GateException(ComputeGateReason.NoComputer) else throw SendException(pick.message)
                 }
                 val sessionId = ensureSessionId(agentModeId)
+                prepareInitialGuidance(sessionId, runtimeId = runtimeId)
                 isCreatingSession = false
                 requestStartedAt = System.currentTimeMillis()
                 firstDeltaAt = null
@@ -1174,7 +1226,7 @@ class ChatViewModel(
      * relay to THAT computer). Gizzi (`allternit`) is an engine session the chat drives; any other CLI is a
      * pane terminal that gets [text] as its prompt. Null when no computer is picked (today's path).
      */
-    private suspend fun startOnPicked(text: String, hasFiles: Boolean = false): StartBinding? {
+    private suspend fun startOnPicked(text: String): StartBinding? {
         val runtimeId = PendingStart.runtimeId ?: return null
         val deviceName = PendingStart.deviceName ?: "your computer"
         val runtime = contractRuntime((sessionContext.botBrain?.get("runtime") as? JsonPrimitive)?.content ?: "allternit")
@@ -1188,8 +1240,8 @@ class ChatViewModel(
         val picked = PendingStart.mode
         val origin = StartOrigin(surface = "android", deviceName = android.os.Build.MODEL ?: "Android phone", depth = 0)
         val key = startKey ?: UUID.randomUUID().toString().also { startKey = it }
-        val request = StartRequest(folder = folder, runtime = runtime, mode = picked, // Gizzi with files: start with no prompt, then the first message (text + files) goes to remote-control.
-            prompt = if (runtime == "allternit" && hasFiles) null else strippedText(text), origin = origin)
+        val request = StartRequest(folder = folder, runtime = runtime, mode = picked, // Native startup applies Guidance before remote-control receives the prompt.
+            prompt = if (runtime == "allternit") null else strippedText(text), origin = origin)
         val binding = when (val r = SessionStartClient.start(backend, runtimeId, request, key)) {
             is StartResult.Ok -> when (val v = r.value) {
                 is StartResponse.Engine -> StartBinding(runtimeId, deviceName, v.directory.ifEmpty { (folder as? StartFolderRef.Path)?.path.orEmpty() }, runtime,
@@ -1230,6 +1282,7 @@ class ChatViewModel(
         return when (val r = backend.createSession(name, ctx.originSurface, ctx.agentId, ctx.agentName, agentModeId ?: ctx.agentModeId, bound?.mode?.id ?: PendingStart.mode?.id ?: ctx.permissionMode, ctx.sessionMode, botBrain = ctx.botBrain, extraMetadata = extra)) {
             is ApiResult.Ok -> {
                 currentSessionId = r.value.id
+                if (bound?.isTerminal != true && GuidanceDraft.isExplicit) guidanceStartup = r.value.id to GuidanceDraft.mode
                 // The + sheet's Permission pick was for this chat only.
                 PendingStart.mode = null
                 onSessionsChanged()

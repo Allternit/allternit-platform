@@ -662,6 +662,8 @@ struct CodeModeView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
 
+            GuidanceInitialPicker().padding(.horizontal, 14)
+
             CodeLaunchComposer(
                 text: $draft,
                 folder: folder,
@@ -846,6 +848,12 @@ struct CodeModeView: View {
     }
 
     private func sessionChanged(_ id: String?) {
+        // Guidance's new-session action uses the existing empty-thread flow.
+        if id == nil, activeSessionId != nil {
+            activeSessionId = nil
+            thread = CodeThreadTarget(sessionId: nil)
+            return
+        }
         guard let id, id != activeSessionId else { return }
         let isNew = activeSessionId == nil
         if isNew, let fresh = thread?.id.uuidString, terminalKeys.remove(fresh) != nil {

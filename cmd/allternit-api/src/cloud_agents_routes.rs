@@ -119,6 +119,8 @@ struct CloudBudget {
 #[derive(Debug, Deserialize)]
 struct CreateCloudSessionBody {
     #[serde(default)]
+    guidance: Option<String>,
+    #[serde(default)]
     agent: Option<AgentRef>,
     #[serde(default)]
     computer: Option<ComputerSpec>,
@@ -251,6 +253,7 @@ fn public_session(session: &beta::SessionRow, in_flight: bool) -> Value {
         "bot_id": session.metadata.get("bot_id"),
         "parent_thread_id": session.parent_thread_id,
         "permission": session.metadata.get("permission"),
+        "guidance": session.metadata.get("guidance"),
         "effective_permissions": session.metadata.get("effective_permissions"),
         "created_at": session.created_at,
         "updated_at": session.updated_at,
@@ -595,6 +598,9 @@ async fn create_cloud_session(
     Extension(user): Extension<AuthUser>,
     Json(body): Json<CreateCloudSessionBody>,
 ) -> Result<Response, ApiError> {
+    if body.guidance.as_ref().is_some_and(|m| !matches!(m.as_str(), "full" | "lean" | "auto")) {
+        return Err(ApiError::BadRequest("guidance must be full, lean or auto".into()));
+    }
     if !body.metadata.is_object() {
         return Err(ApiError::BadRequest("metadata must be an object".into()));
     }
@@ -642,6 +648,8 @@ async fn create_cloud_session(
     let permission_for_db = permission.clone();
     let metadata = {
         let mut metadata = body.metadata.clone();
+        // Native ids are assigned by the managed worker, never claimed by a client.
+        metadata.as_object_mut().expect("metadata validated as object").remove("gizzi_session_id");
         let object = metadata
             .as_object_mut()
             .expect("metadata validated as object");
@@ -651,6 +659,7 @@ async fn create_cloud_session(
         if !memory_store_ids.is_empty() {
             object.insert("memory_store_ids".to_string(), json!(memory_store_ids.clone()));
         }
+        if let Some(mode) = &body.guidance { object.insert("guidance".into(), json!(mode)); }
         if let Some(brain_id) = &brain_id {
             object.insert("brain_id".to_string(), json!(brain_id));
         }

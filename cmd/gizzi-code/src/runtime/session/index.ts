@@ -1,3 +1,4 @@
+import { Guidance } from "./guidance"
 import { Slug } from "@allternit/gizzi-util/slug.js"
 import path from "path"
 import { BusEvent } from "@/shared/bus/bus-event"
@@ -529,6 +530,7 @@ export namespace Session {
   export const create = fn(
     z
       .object({
+        guidance: Guidance.Mode.optional(),
         parentID: Identifier.schema("session").optional(),
         title: z.string().optional(),
         permission: Info.shape.permission,
@@ -547,6 +549,7 @@ export namespace Session {
       .optional(),
     async (input) => {
       return createNext({
+        guidance: input?.guidance,
         id: input?.id,
         parentID: input?.parentID,
         directory: Instance.directory,
@@ -585,6 +588,7 @@ export namespace Session {
       })
       const msgs = await messages({ sessionID: input.sessionID })
       await copyMessages(session.id, msgs, input.messageID)
+      await Guidance.fork(input.sessionID, session.id)
       return session
     },
   )
@@ -661,6 +665,7 @@ export namespace Session {
   })
 
   export async function createNext(input: {
+    guidance?: Guidance.Mode
     id?: string
     title?: string
     parentID?: string
@@ -709,6 +714,7 @@ export namespace Session {
         }),
       )
     })
+    if (input.guidance) await Guidance.initialize(result.id, input.guidance)
     const cfg = await Config.get()
     if (!result.parentID && (Flag.GIZZI_AUTO_SHARE || cfg.share === "auto"))
       share(result.id).catch(() => {
@@ -1303,6 +1309,7 @@ export namespace Session {
           }),
         )
       })
+      await Guidance.remove(sessionID)
     } catch (e) {
       log.error(e)
     }

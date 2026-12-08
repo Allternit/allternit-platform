@@ -196,6 +196,69 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 
     /// The chat's session client: the app's current computer, or, for a
     /// thread bound to a computer (Start anywhere), that computer directly.
+    let guidance = GuidanceStore()
+    private var guidanceStartup: (id: String, mode: GuidanceMode)?
+    private var guidanceNextDirectory: String?
+    private var pendingStartBinding: (id: String, binding: StartBinding, explicit: Bool)?
+
+    /// Uses the normal new-session flow; never archives, deletes or rewrites the old session.
+    func startNewGuidanceSession(mode: GuidanceMode, navigate: (() -> Void)? = nil) {
+        guard !isStreaming, !isCreatingSession else { return }
+        let target = guidance.currentTarget
+        let bound = SessionStartStore.shared.binding(for: currentSessionId)
+        let previousClient = chatClient
+        navigate?()
+        startNewSession()
+        GuidanceDraft.shared.mode = mode
+        if let runtime = bound?.runtimeId ?? target.flatMap({ RuntimeRelayClient.runtimeId(in: $0.baseURL) }),
+           let directory = bound?.folder ?? target?.directory {
+            SessionStartStore.shared.choose(.computer(runtime), chatId: nil)
+            SessionStartStore.shared.pickFolder(.path(directory))
+            if let permission = bound.flatMap({ ChatPermissionMode(rawValue: $0.mode) }) {
+                ChatPermissionStore.shared.choose(permission, sessionId: nil)
+            }
+        } else if let target {
+            GuidanceDraft.shared.nextDirectTarget = target
+            chatClient = AgentChatClient(client: APIClient(baseURL: target.baseURL.appendingPathComponent("api/v1"),
+                                                          tokenProvider: { try await AuthManager.shared.getToken() }),
+                                         streamBaseURL: target.baseURL)
+            guidanceNextDirectory = target.directory
+        } else {
+            chatClient = previousClient
+        }
+    }
+
+    func selectGuidance(_ mode: GuidanceMode) async {
+        let id = currentSessionId
+        if let pending = guidanceStartup, pending.id == id { guidanceStartup = (pending.id, mode) }
+        await guidance.select(mode)
+    }
+
+    func refreshGuidance() async {
+        guard let id = currentSessionId, !guidance.busy else { return }
+        do {
+            let target = try await chatClient.guidanceTarget(sessionId: id, binding: SessionStartStore.shared.binding(for: id))
+            try Task.checkCancellation()
+            guard currentSessionId == id else { return }
+            await guidance.refresh(target)
+        } catch is CancellationError { } catch {
+            guard currentSessionId == id, !guidance.busy else { return }
+            guidance.unavailable("Guidance unavailable. \(error.localizedDescription)")
+        }
+    }
+
+    private func prepareInitialGuidance(sessionId: String) async throws {
+        if let pending = pendingStartBinding, pending.id == sessionId {
+            try await chatClient.updateSessionBinding(sessionId: sessionId, binding: pending.binding,
+                                                      permissionMode: pending.binding.mode, explicit: pending.explicit)
+            pendingStartBinding = nil
+        }
+        guard let pending = guidanceStartup, pending.id == sessionId else { return }
+        let target = try await chatClient.guidanceTarget(sessionId: sessionId, binding: SessionStartStore.shared.binding(for: sessionId))
+        try await guidance.initialize(target, mode: pending.mode)
+        guidanceStartup = nil
+    }
+
     private var chatClient: AgentChatClient
     private let defaultChatClient: AgentChatClient
 
@@ -286,6 +349,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         messages = []
         branches = []
         editedVersions = [:]
+        guidance.reset()
+        guidanceStartup = nil
+        pendingStartBinding = nil
+        guidanceNextDirectory = nil
         currentSessionId = nil
         SessionStartStore.shared.currentBinding = nil
         pinChat(to: nil)
@@ -311,6 +378,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         isIncognito = false
         sessionContext.ephemeral = false
         transientError = nil
+        guidance.reset()
+        guidanceStartup = nil
+        pendingStartBinding = nil
+        guidanceNextDirectory = nil
         currentSessionId = sessionId
         messages = []
         branches = []
@@ -412,6 +483,12 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return id
         }
 
+        if let target = GuidanceDraft.shared.nextDirectTarget {
+            chatClient = AgentChatClient(client: APIClient(baseURL: target.baseURL.appendingPathComponent("api/v1"),
+                                                          tokenProvider: { try await AuthManager.shared.getToken() }),
+                                         streamBaseURL: target.baseURL)
+            guidanceNextDirectory = target.directory
+        }
         let defaultName: String
         switch sessionContext.originSurface {
         case "cowork": defaultName = "New Cowork"
@@ -433,10 +510,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             // A chat without a bot runs on the composer's picked runtime.
             extraMetadata: sessionContext.agentId == nil
                 ? ChatRuntimeStore.shared.sessionMetadata(in: RuntimeRegistryStore.shared.runtimes)
-                : [:]
+                : [:],
+            workingDirectory: guidanceNextDirectory
         )
+        guidanceNextDirectory = nil
+        GuidanceDraft.shared.nextDirectTarget = nil
         currentSessionId = session.id
         createdSession = session
+        guidanceStartup = GuidanceDraft.shared.isExplicit ? (session.id, GuidanceDraft.shared.mode) : nil
         return session.id
     }
 
@@ -731,17 +812,20 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                     chatSessionId = engineSession
                     self.pinChat(to: binding)
                     self.currentSessionId = engineSession
+                    store.bind(binding, chatSessionIds: [engineSession])
+                    self.guidanceStartup = GuidanceDraft.shared.isExplicit ? (engineSession, GuidanceDraft.shared.mode) : nil
                 } else {
                     chatSessionId = try await self.ensureSessionId()
+                    // External CLIs already received their own prompt; Guidance is unsupported.
+                    self.guidanceStartup = nil
                 }
-                self.isCreatingSession = false
                 // The pick is cleared here: it was for this first message only.
                 store.bind(binding, chatSessionIds: [chatSessionId] + (priorSessionId.map { [$0] } ?? []))
                 let mode = ChatPermissionMode(rawValue: binding.mode) ?? .ask
                 ChatPermissionStore.shared.bind(sessionId: chatSessionId, mode: mode)
-                let client = self.chatClient
-                Task { try? await client.updateSessionBinding(sessionId: chatSessionId, binding: binding,
-                                                              permissionMode: binding.mode, explicit: explicitMode != nil) }
+                self.pendingStartBinding = (chatSessionId, binding, explicitMode != nil)
+                try await self.prepareInitialGuidance(sessionId: chatSessionId)
+                self.isCreatingSession = false
                 if binding.kind == .engine && !promptInStart {
                     self.startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments,
                                      userMessageId: userMessageId, clientLocation: clientLocation,
@@ -1072,6 +1156,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 }
 
                 let sessionId = try await self.ensureSessionId()
+                try await self.prepareInitialGuidance(sessionId: sessionId)
                 self.isCreatingSession = false
                 self.streamRequestStartedAt = Date()
                 self.streamFirstDeltaAt = nil

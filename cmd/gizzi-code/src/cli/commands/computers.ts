@@ -810,7 +810,7 @@ export const ComputersCommand = cmd({
  * runtime (a cloud computer, a VPS, another Mac) through the cloud relay and
  * print where to follow it. The turn runs there, in that computer's engine.
  */
-export async function runOnComputer(key: string, message: string, model?: string, title?: string): Promise<number> {
+export async function runOnComputer(key: string, message: string, model?: string, title?: string, guidance?: "full" | "lean" | "auto"): Promise<number> {
   if (!message.trim()) {
     UI.error("Give the message to run, e.g. gizzi run --on my-cloud \"fix the failing test\"")
     return 1
@@ -827,6 +827,7 @@ export async function runOnComputer(key: string, message: string, model?: string
   try {
     const run = await runOnRuntime(target.id, message, {
       title,
+      guidance,
       model: modelRef(model),
     })
     process.stdout.write(`Running on ${target.name} · session ${run.sessionID}\n  web:   ${run.web}\n  phone: ${run.phone}\n`)
