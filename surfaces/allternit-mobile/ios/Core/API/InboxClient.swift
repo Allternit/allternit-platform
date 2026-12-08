@@ -64,6 +64,7 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
         let actionSummary: String?
         let actionClass: String?
         let humanOnly: Bool?
+        var trustHost: String? = nil
     }
 
     /// The card kind: the server's `readyAnswer`; a v1 item is a ready_action, so it approves.
@@ -138,6 +139,9 @@ struct ReadyCounts: Decodable, Equatable, Sendable {
 struct ReadyInbox: Equatable, Sendable {
     let items: [InboxItem]
     let counts: ReadyCounts
+    /// Transport provenance, not a server-supplied field. Trust must stay on the source computer.
+    var runtimeId: String? = nil
+    var runtimeOwnerId: String? = nil
 }
 
 /// `detail.textSend` of a text hold (contract §5.1). The text stays on the
@@ -243,14 +247,16 @@ struct KernelApproval: Decodable, Identifiable, Equatable, Sendable {
         /// ISO-8601 or epoch seconds/milliseconds; see `deadlineDate`.
         let deadline: Date?
         let humanOnly: Bool
+        let trustHost: String?
 
         private enum CodingKeys: String, CodingKey {
-            case requestId, runId, assignee, actionClass, actionSummary, actionHash, deadline, humanOnly
+            case requestId, runId, assignee, actionClass, actionSummary, actionHash, deadline, humanOnly, trustHost
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             requestId = try c.decode(String.self, forKey: .requestId)
+            trustHost = try? c.decodeIfPresent(String.self, forKey: .trustHost)
             runId = try? c.decodeIfPresent(String.self, forKey: .runId)
             assignee = try? c.decodeIfPresent(String.self, forKey: .assignee)
             actionClass = try? c.decodeIfPresent(String.self, forKey: .actionClass)
@@ -334,12 +340,30 @@ final class InboxClient: @unchecked Sendable {
     /// an older runtime with no ready scope (404 / 503), or an answer without `ready`.
     /// An answer without `kinds` is v1: every item keeps today's approve card.
     func fetchReady() async throws -> ReadyInbox? {
+        let source = try? await TrustedHostsClient().target()
         let request = try await client.authorizedRequest(path: "inbox?scope=ready&v=2")
         do {
-            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            let data: Data
+            let response: URLResponse
+            if let source {
+                // Freeze the source so a runtime selection change cannot relabel an old card.
+                if let runtimeId = source.runtimeId {
+                    (data, response) = try await RuntimeRelayClient.shared.send(request, runtimeId: runtimeId)
+                } else {
+                    (data, response) = try await client.session.data(for: request)
+                }
+            } else {
+                (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            }
             try client.validate(response, data: data)
             do {
-                return try Self.parseReady(data)
+                var ready = try Self.parseReady(data)
+                // A changed account gets no trust provenance, even if the old fetch finishes.
+                if let source, await AuthManager.shared.currentUserId == source.userId {
+                    ready?.runtimeId = source.runtimeId
+                    ready?.runtimeOwnerId = source.userId
+                }
+                return ready
             } catch {
                 throw APIError.decoding(error)
             }
@@ -547,6 +571,177 @@ final class InboxClient: @unchecked Sendable {
         default:
             try client.validate(response, data: data)
             throw KernelResolveError.other("That didn't go through. Try again.")
+        }
+    }
+}
+
+// MARK: - Runtime-owned trusted hosts (never the cloud kernel store)
+
+struct TrustedHost: Decodable, Identifiable, Equatable, Sendable {
+    let host: String
+    let addedAt: String
+    var id: String { host }
+
+    private enum CodingKeys: String, CodingKey { case host, addedAt = "added_at" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decode(String.self, forKey: .host)
+        if let text = try? c.decode(String.self, forKey: .addedAt) { addedAt = text }
+        else { addedAt = String(try c.decode(Double.self, forKey: .addedAt)) }
+    }
+
+    var addedLabel: String {
+        let date: Date?
+        if let epoch = Double(addedAt) {
+            date = Date(timeIntervalSince1970: epoch > 1e11 ? epoch / 1000 : epoch)
+        } else {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            date = formatter.date(from: addedAt) ?? ISO8601DateFormatter().date(from: addedAt)
+        }
+        return date.map { "Added " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "Added \(addedAt)"
+    }
+}
+
+struct TrustedHostsError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+@MainActor
+struct TrustedHostsClient {
+    /// Frozen before an owner check or a list load. No write may silently follow a new computer/account.
+    struct Target: Equatable, Sendable {
+        let runtimeId: String?
+        let userId: String
+        let baseURL: URL
+    }
+
+    static let noComputer = "Trusted hosts are kept on your computer. Pair a computer to see them."
+    static let signedOut = "Sign in to see and manage your computer's trusted hosts."
+    static let offline = "Your computer couldn't be reached. Check your connection and try again."
+    static let askFirstNote = "Trusted hosts stop asking at Balanced and Hands-off."
+
+    func target() async throws -> Target {
+        guard AuthManager.shared.isSignedIn, let user = AuthManager.shared.currentUserId else {
+            throw TrustedHostsError(message: Self.signedOut)
+        }
+        let environment = EnvironmentStore.shared
+        let runtimeId: String?
+        if environment.environment == .cloud {
+            guard let paired = environment.pairedRuntimeId, !paired.isEmpty else {
+                throw TrustedHostsError(message: Self.noComputer)
+            }
+            runtimeId = paired
+        } else if AppConfig.apiBaseURL.host == AppConfig.cloudAPIBaseURL.host {
+            runtimeId = await RuntimeRelayStore.shared.resolveActiveRuntimeId()
+            guard runtimeId != nil else {
+                let relay = RuntimeRelayStore.shared
+                throw TrustedHostsError(message: relay.devices.isEmpty && relay.lastError == nil ? Self.noComputer : Self.offline)
+            }
+        } else {
+            // An explicitly configured runtime gateway: direct, with a person's Clerk session.
+            runtimeId = nil
+        }
+        guard AuthManager.shared.currentUserId == user, AuthManager.shared.isSignedIn else {
+            throw TrustedHostsError(message: Self.signedOut)
+        }
+        return Target(runtimeId: runtimeId, userId: user, baseURL: AppConfig.apiBaseURL)
+    }
+
+    /// The approval must belong to this paired, active computer. A direct URL has no proven
+    /// runtime-id association, so it can manage its list but cannot offer trust on a relay card.
+    func approvalTarget(_ approval: KernelApproval) async -> Target? {
+        guard let host = approval.kernel.trustHost, !host.isEmpty,
+              let target = try? await target(), target.runtimeId == approval.runtimeId else { return nil }
+        let relay = RuntimeRelayStore.shared
+        _ = await relay.resolveActiveRuntimeId()
+        guard let device = relay.devices.first(where: { $0.id == approval.runtimeId }),
+              ["desktop", "vps", "hosted"].contains(device.runtimeType),
+              !Task.isCancelled, (try? await self.target()) == target else { return nil }
+        return target
+    }
+
+    func list(on target: Target) async throws -> [TrustedHost] {
+        let data = try await call("GET", on: target)
+        struct Body: Decodable { let ok: Bool; let hosts: [TrustedHost] }
+        let body = try JSONDecoder().decode(Body.self, from: data)
+        guard body.ok else { throw TrustedHostsError(message: "Couldn't read trusted hosts. Try again.") }
+        return body.hosts.sorted { $0.host < $1.host }
+    }
+
+    func trust(_ approval: KernelApproval, on target: Target) async throws {
+        guard target.runtimeId == approval.runtimeId, approval.kernel.trustHost?.isEmpty == false else {
+            throw TrustedHostsError(message: "This approval isn't on your active computer.")
+        }
+        _ = try await call("POST", on: target, body: ["request_id": approval.requestId])
+    }
+
+    func remove(_ host: String, on target: Target) async throws {
+        let escaped = host.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ".-"))) ?? ""
+        guard !escaped.isEmpty else { throw APIError.invalidResponse }
+        _ = try await call("DELETE", suffix: "/\(escaped)", on: target)
+    }
+
+    private func call(_ method: String, suffix: String = "", on expected: Target,
+                      body: [String: String]? = nil) async throws -> Data {
+        guard try await target() == expected else {
+            throw TrustedHostsError(message: "Your active computer changed. Reload trusted hosts and try again.")
+        }
+        try Task.checkCancellation()
+        guard let token = try await AuthManager.shared.getToken(), !token.isEmpty else {
+            throw TrustedHostsError(message: Self.signedOut)
+        }
+        guard AuthManager.shared.currentUserId == expected.userId else {
+            throw TrustedHostsError(message: Self.signedOut)
+        }
+        var request = URLRequest(url: expected.baseURL.appendingPathComponent("kernel/trusted-hosts\(suffix)"))
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // The runtime relay supplies machine authentication; the Clerk session supplies
+        // person proof for caller_and_proof. A phone device credential is not person proof.
+        request.setValue(token, forHTTPHeaderField: "x-allternit-human-proof")
+        if let body { request.httpBody = try JSONEncoder().encode(body) }
+        try Task.checkCancellation()
+        let data: Data
+        let response: URLResponse
+        do {
+            if let runtimeId = expected.runtimeId {
+                let relay = RuntimeRelayClient(session: APIClient.shared.session, tokenProvider: { token })
+                (data, response) = try await relay.send(request, runtimeId: runtimeId)
+            } else {
+                (data, response) = try await APIClient.shared.session.data(for: request)
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw TrustedHostsError(message: Self.offline) }
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            let code = APIErrorBody.parse(data).code
+            throw TrustedHostsError(message: Self.failure(status: http.statusCode, code: code))
+        }
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], object["ok"] as? Bool == true else {
+            throw APIError.invalidResponse
+        }
+        return data
+    }
+
+    static func failure(status: Int, code: String?) -> String {
+        switch code {
+        case "person_required": return "Only you can manage trusted hosts, signed in on this phone."
+        case "presence_invalid": return "Allternit couldn't confirm it's you. Try again."
+        case "already_trusted": return "This host is already trusted. Reload the list to see it."
+        case "not_approved": return "The request hasn't been approved on your computer."
+        case "request_not_found": return "This request is no longer on your computer."
+        case "list_full": return "Your trusted-hosts list is full. Remove a host in Privacy settings first."
+        case "host_not_trustable", "not_network": return "This request can't be used to trust a host."
+        default:
+            if status == 401 { return "Your sign-in ran out. Sign in again, then try again." }
+            if status == 403 { return "Only you can manage trusted hosts, signed in on this phone." }
+            if status == 404 { return "Trusted hosts aren't available on this computer yet." }
+            return status >= 500 ? offline : "That didn't go through. Try again."
         }
     }
 }

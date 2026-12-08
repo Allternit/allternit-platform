@@ -242,6 +242,31 @@ final class ReadySequenceTests: XCTestCase {
         XCTAssertEqual(model.phase, .feed)
     }
 
+    // MARK: Trusted-host wire compatibility and source provenance (D2 I1)
+
+    func testKernelTrustHostSurvivesBothApprovalDecodersAndOlderRequestsStillDecode() throws {
+        let ready = v2Item("k", kind: "kernel_approval", answer: "resolve",
+                           extra: ",\"kernel\":{\"requestId\":\"rq1\",\"trustHost\":\"docs.example.com\"}")
+        XCTAssertEqual(ready.kernel?.trustHost, "docs.example.com")
+        let old = v2Item("old", kind: "kernel_approval", answer: "resolve",
+                         extra: ",\"kernel\":{\"requestId\":\"rq2\"}")
+        XCTAssertEqual(old.kernel?.requestId, "rq2")
+        XCTAssertNil(old.kernel?.trustHost)
+        let approval = try JSONDecoder().decode(KernelApproval.self, from: Data(#"{"runtimeId":"computer-a","kernel":{"requestId":"rq1","trustHost":"docs.example.com"}}"#.utf8))
+        XCTAssertEqual(approval.kernel.trustHost, "docs.example.com")
+        let oldApproval = try JSONDecoder().decode(KernelApproval.self, from: Data(#"{"runtimeId":"computer-a","kernel":{"requestId":"rq2"}}"#.utf8))
+        XCTAssertEqual(oldApproval.requestId, "rq2")
+        XCTAssertNil(oldApproval.kernel.trustHost)
+    }
+
+    /// Regression: a Ready response must never assert which computer supplied it.
+    /// That identity is captured from the transport, so a stale card cannot trust another box.
+    func testReadyJSONCannotSupplyTrustSourceIdentity() throws {
+        let ready = try XCTUnwrap(InboxClient.parseReady(Data(#"{"items":[],"ready":{"count":0,"newestSeq":1,"seenSeq":0},"kinds":[],"runtimeId":"another-computer","runtimeOwnerId":"another-person"}"#.utf8)))
+        XCTAssertNil(ready.runtimeId)
+        XCTAssertNil(ready.runtimeOwnerId)
+    }
+
     // MARK: App model context
 
     func testAppContextReplacesPerAppAndStripsBack() {
