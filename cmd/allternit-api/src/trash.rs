@@ -183,10 +183,23 @@ pub(crate) async fn quiet_delete(db: &DbHandle, owner: &str, store: &str, id: &s
             let meta: Value = serde_json::from_str(&raw).map_err(|_| "Session metadata is unreadable".to_string())?;
             let affected = (store == "beta_sessions" && sid == id) || bot.as_ref().is_some_and(|b| bots.contains(b)) || (store == "cowork_projects" && ["projectId", "project_id"].iter().any(|k| meta[*k] == id));
             if affected {
-                // An archived flag is not a cancellation receipt. This store
-                // has no trusted native idle-hold mapping, so do not hide it.
+                // An archived flag is not a cancellation receipt, so status
+                // alone never proves the engine stopped. What does: no
+                // `beta_work_tasks` row of this session is still queued,
+                // leased or running (the session worker and external
+                // `/beta/work` workers only drive non-terminal tasks), and
+                // the Gizzi session that served earlier turns
+                // (`metadata.gizzi_session_id`, see `session_worker`) gets an
+                // idle hold below like every other engine session. A session
+                // that never ran has neither and deletes at once. Train fix:
+                // the guard used to refuse every managed session, so a
+                // stopped or archived one could never be deleted.
                 let _ = status;
-                return Err("Managed-session engine stop cannot be confirmed, even when archived; delete was refused.".into());
+                let pending: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM beta_work_tasks WHERE session_id = ?1 AND status NOT IN ('succeeded', 'failed', 'cancelled'))",
+                    [&sid], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if pending { return Err("A managed-session run is queued or running. Interrupt it before deleting.".into()); }
+                if let Some(native) = meta["gizzi_session_id"].as_str().filter(|s| !s.is_empty()) { sessions.insert(native.to_string()); }
             }
         }
         // Durable/cloud schedulers do not share a local idle hold. Refuse

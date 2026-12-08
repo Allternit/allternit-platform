@@ -3004,6 +3004,7 @@ pub(crate) mod tests {
     async fn run_session_requires_an_owned_active_session() {
         let temp = temp_dir("run-guards");
         let state = test_app_state(&temp).await;
+        let state_for_db = state.clone();
         let app = beta_session_router().with_state(state);
 
         let resp = app
@@ -3055,20 +3056,16 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-        // Archived session: 400 (same guard as interrupt).
-        let resp = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/beta/sessions/{}", session_id))
-                    .extension(test_user("user-a"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        // A queued run: the managed engine may still pick it up, so delete
+        // is refused (409) and the session stays visible.
+        let delete = |user: &str| {
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/beta/sessions/{}", session_id))
+                .extension(test_user(user))
+                .body(Body::empty())
+                .unwrap()
+        };
         let resp = app
             .clone()
             .oneshot(
@@ -3082,6 +3079,32 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let task_id = body_json(resp.into_body()).await["run"]["id"].as_str().unwrap().to_string();
+        let resp = app.clone().oneshot(delete("user-a")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        assert!(load_session(state_for_db.clone(), "user-a".into(), session_id.clone()).await.is_ok());
+
+        // Once the run ended (cancelled here), a session that ran deletes:
+        // 200, and it leaves the active list for Recently deleted.
+        state_for_db.db.connect().unwrap().execute(
+            "UPDATE beta_work_tasks SET status = 'cancelled' WHERE id = ?1", params![task_id]).unwrap();
+        let resp = app.clone().oneshot(delete("user-a")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(crate::trash::is_trashed(&state_for_db.db.connect().unwrap(), &["session"], &session_id));
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/beta/sessions/{}/run", session_id))
+                    .header("content-type", "application/json")
+                    .extension(test_user("user-a"))
+                    .body(json_body(&json!({"messages": [{"role": "user", "content": "hi"}]})))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }
