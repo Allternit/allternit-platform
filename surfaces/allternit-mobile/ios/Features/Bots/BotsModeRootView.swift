@@ -329,7 +329,7 @@ struct BotRouteDestination: View {
         case .routines(let botId):
             withBot(botId) { BotRoutinesView(bot: $0) }
         case .memory(let botId):
-            withBot(botId) { BotMemoryView(bot: $0) }
+            withBot(botId) { BotMemoryPage(bot: $0) }
         case .channels(let botId):
             withBot(botId) { BotChannelsView(bot: $0) }
         case .soul(let botId):

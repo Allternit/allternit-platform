@@ -346,6 +346,8 @@
 		4C1990485C082C353AAFCFB0 /* PDFTemplateRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D2052483EF36F831F16799 /* PDFTemplateRenderer.swift */; };
 		4C1C71AB5E2F246232F1989B /* Entities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B79C58B39750008BDE881C8B /* Entities.swift */; };
 		4CC20899537E41EFED89976C /* MemorySleepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC7DB6F6B9919F3F08747B9 /* MemorySleepView.swift */; };
+		BE84100914076778B6089187 /* MemoryReflectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBE8E43037886BFBC6B37962 /* MemoryReflectView.swift */; };
+		54C6C207AC8BFD9B9087A281 /* MemoryHubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92067E939443C7563EB72A8B /* MemoryHubViews.swift */; };
 		4D0FEE872103578BC1DD234B /* CoworkSessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84FC33C4E8CA18AFE3DD8E0E /* CoworkSessionWorkspaceView.swift */; };
 		4DAB143E8184704E43BE9027 /* WebhookTriggersClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01C2CCA8211E408F571C4FDE /* WebhookTriggersClient.swift */; };
 		4E0B0117142FDF231A79FEBC /* LocalDocumentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE4E63DE8400573B029C358 /* LocalDocumentView.swift */; };
@@ -608,6 +610,7 @@
 		85E30D388DC19F88041D1530 /* ProjectDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE35C8560B69A64D1A4CE0C3 /* ProjectDashboard.swift */; };
 		85E42A5919537897D15D75DE /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 940E1BAB17A038363A41E808 /* FileProviderExtension.swift */; };
 		860A8E013E82F6ECA2BAE87C /* BotHermesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0454C81AE0FC19B4B1431C26 /* BotHermesViews.swift */; };
+		1CD46C6C471DC47411BA539D /* BotMemoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EF2E8DD7B409D2AF6D56603 /* BotMemoryPage.swift */; };
 		86B74F65A86145316E5D21B1 /* OrganizationAccessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD73566138019C8E36A7C3E3 /* OrganizationAccessView.swift */; };
 		86E93AF3DE601C790C940EA6 /* RememberedAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57F3EA1718624922A08A5A7 /* RememberedAccounts.swift */; };
 		870B9ECAD80DC7C2293EED0E /* FilesDocumentScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D304B30DA5B7C8B83B3AC20 /* FilesDocumentScanner.swift */; };
@@ -985,6 +988,7 @@
 		D81BBDC3C07C66558949AF8B /* IMRunMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBA01BD4FD64CA0F66DDD243 /* IMRunMessage.swift */; };
 		D855D3CEFB208AFD207B63AF /* PhoneLiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E0665AF0B2D68CFEB75F6A2 /* PhoneLiveView.swift */; };
 		D85CE5D3BCECE42D72051022 /* MemoryFactsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA286491811103A72DD384B9 /* MemoryFactsClient.swift */; };
+		97846810294B47062F3CC2B9 /* MemoryHubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E3DB7204AA971F23DA37E5A /* MemoryHubClient.swift */; };
 		D8A42A315CBFD1B7439A82C9 /* BotStageLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3805BD78B0431F98B8FC1399 /* BotStageLive.swift */; };
 		D8B2B0132A5C4A327167040A /* KeyboardModeSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5086B8C373D84433AEEB7441 /* KeyboardModeSettingsSection.swift */; };
 		D8D1C920A1F1D21C0D0AA0ED /* ConnectedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C280E603BD4FF49299D97648 /* ConnectedView.swift */; };
@@ -1324,6 +1328,7 @@
 		04121F7ECE6C6C2E89B41C14 /* BotFormModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotFormModel.swift; sourceTree = "<group>"; };
 		04316A242D1BB1BB78C44315 /* FabricApprovalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FabricApprovalsView.swift; sourceTree = "<group>"; };
 		0454C81AE0FC19B4B1431C26 /* BotHermesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotHermesViews.swift; sourceTree = "<group>"; };
+		0EF2E8DD7B409D2AF6D56603 /* BotMemoryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotMemoryPage.swift; sourceTree = "<group>"; };
 		04C149B0A01C7747EF87F4A3 /* SignInStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInStageView.swift; sourceTree = "<group>"; };
 		0574DA0C9D1F4465A14B17A3 /* CodeLaunchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeLaunchViews.swift; sourceTree = "<group>"; };
 		05791BB7DB16790B42B03323 /* SampleWorkspaceAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleWorkspaceAPI.swift; sourceTree = "<group>"; };
@@ -1439,6 +1444,8 @@
 		1E3B6257153D7A1E3BDAEB70 /* FilesDriveBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesDriveBridge.swift; sourceTree = "<group>"; };
 		1F9086A857ADB6FDFADF8567 /* BotWorkspaceFilesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotWorkspaceFilesSheet.swift; sourceTree = "<group>"; };
 		1FC7DB6F6B9919F3F08747B9 /* MemorySleepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySleepView.swift; sourceTree = "<group>"; };
+		FBE8E43037886BFBC6B37962 /* MemoryReflectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryReflectView.swift; sourceTree = "<group>"; };
+		92067E939443C7563EB72A8B /* MemoryHubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryHubViews.swift; sourceTree = "<group>"; };
 		1FE097E0BC23DAF691A01479 /* ScreenReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenReader.swift; sourceTree = "<group>"; };
 		200400EF6B620633834145F4 /* CloudCreditsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudCreditsTests.swift; sourceTree = "<group>"; };
 		2004A24F409BA371E8B7181A /* AttachedArtifact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachedArtifact.swift; sourceTree = "<group>"; };
@@ -2216,6 +2223,7 @@
 		E9AB58D0E21B85752E398114 /* WaitingGamesRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaitingGamesRulesTests.swift; sourceTree = "<group>"; };
 		EA1555E7A74960CBA7D77549 /* CanvasProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasProtocol.swift; sourceTree = "<group>"; };
 		EA286491811103A72DD384B9 /* MemoryFactsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryFactsClient.swift; sourceTree = "<group>"; };
+		8E3DB7204AA971F23DA37E5A /* MemoryHubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryHubClient.swift; sourceTree = "<group>"; };
 		EB0E0A17C865B6B591899C47 /* TeachView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeachView.swift; sourceTree = "<group>"; };
 		EB5FC664C55551D4AFE4F68F /* EnvironmentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentStore.swift; sourceTree = "<group>"; };
 		EB709B34E0E88AC2CBF7A6EF /* RFBClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RFBClient.swift; sourceTree = "<group>"; };
@@ -2538,6 +2546,7 @@
 				7CF5F95F4608DEBB49E81EF6 /* BotChatStage.swift */,
 				9B3E58874D9684D848731F76 /* BotColor.swift */,
 				0454C81AE0FC19B4B1431C26 /* BotHermesViews.swift */,
+				0EF2E8DD7B409D2AF6D56603 /* BotMemoryPage.swift */,
 				B88709AC7BC1F72F5AB364B7 /* BotHomeTabsView.swift */,
 				0D5638BF5764B6C95167828D /* BotLaunchpadView.swift */,
 				A1C0DE0000000000000075F1 /* BotTemplateDetailView.swift */,
@@ -3040,6 +3049,7 @@
 				9A10DCB3FB5EC310C29E4357 /* MeetingsClient.swift */,
 				ADC22289020633B79A4877ED /* MemoryClient.swift */,
 				EA286491811103A72DD384B9 /* MemoryFactsClient.swift */,
+				8E3DB7204AA971F23DA37E5A /* MemoryHubClient.swift */,
 				B85F6678BE960D0995556FE6 /* MeshEnrollClient.swift */,
 				A30ED6FB8687860800A24AA0 /* NodesClient.swift */,
 				80D5CA286FEFC44FAEBB6BCC /* OAuthGrantsClient.swift */,
@@ -4401,6 +4411,8 @@
 				7BC7009B64E30A104CD2DDBA /* MemoryDriveView.swift */,
 				D11953529A9295E82BD8B098 /* MemorySettingsView.swift */,
 				1FC7DB6F6B9919F3F08747B9 /* MemorySleepView.swift */,
+				FBE8E43037886BFBC6B37962 /* MemoryReflectView.swift */,
+				92067E939443C7563EB72A8B /* MemoryHubViews.swift */,
 				1808CC15112D76EE1D423E3F /* ModelManagementView.swift */,
 				9A56EA2A93A483FB59104108 /* NodesManagerView.swift */,
 				0E837436D2E5AB5FC0941654 /* NotificationsSettingsView.swift */,
@@ -5391,6 +5403,7 @@
 				9C2E5A17D3B04F68A1C7E413 /* BotReportCardView.swift in Sources */,
 				7E1A0C5D4B2F46A89C3D1E73 /* TeamTemplateStarterImpl.swift in Sources */,
 				860A8E013E82F6ECA2BAE87C /* BotHermesViews.swift in Sources */,
+				1CD46C6C471DC47411BA539D /* BotMemoryPage.swift in Sources */,
 				D9794CED8248EA9A17185B68 /* BotHomeTabsView.swift in Sources */,
 				0FD3C1D2F8B1E026C5E7A287 /* BotHomeView.swift in Sources */,
 				3EA2A1C0C775D6D546DDF1D0 /* BotLaunchpadView.swift in Sources */,
@@ -5727,11 +5740,14 @@
 				32BA6D8AFEFBB6886D8A5FC7 /* MemoryDriveHistoryView.swift in Sources */,
 				3A2939F18A731584F1F4BF3E /* MemoryDriveView.swift in Sources */,
 				D85CE5D3BCECE42D72051022 /* MemoryFactsClient.swift in Sources */,
+				97846810294B47062F3CC2B9 /* MemoryHubClient.swift in Sources */,
 				AE4827F580E76F77A891EB2A /* MemoryModels.swift in Sources */,
 				45986DD822CE8F5717F8CEC8 /* MemoryRefsChip.swift in Sources */,
 				A0D56A46C6A07C804FF7524F /* MemoryScheduleIntents.swift in Sources */,
 				965ECCD0C479654C756FAAFD /* MemorySettingsView.swift in Sources */,
 				4CC20899537E41EFED89976C /* MemorySleepView.swift in Sources */,
+				BE84100914076778B6089187 /* MemoryReflectView.swift in Sources */,
+				54C6C207AC8BFD9B9087A281 /* MemoryHubViews.swift in Sources */,
 				AAAC91D038EC9566F923403B /* MeshClient.swift in Sources */,
 				A943F45FE89277BE010B3BAB /* MeshEnrollClient.swift in Sources */,
 				64AB41A8CA560DB652B20A10 /* MessageActionBar.swift in Sources */,
