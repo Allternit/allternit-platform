@@ -3348,10 +3348,10 @@
     },
     {
       "id": "feature:session-overview",
-      "label": "All chats at a glance (session overview: list + grid + deck)",
+      "label": "All chats at a glance (session overview and date browsing)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Every open session of the current mode as live cards (latest reply, working / needs you / new reply, last activity) in a two-column grid or a sideways deck, with a project dropdown filter and no visible scrollbars. Home = chats (including former Cowork sessions), Code = code threads by repo, ACI = agent runs; a bot's deck Threads tab uses the same component for its threads (Take it / Not now on suggestions, x marks done) and its Tasks tab became nested dropdowns (thread > step > subagent). Closing a card archives (metadata.archived / setCodeSessionArchived). Desktop: Open all recents / Open all code recents open on the cards with a List switch back to RecentsView / ThreadsView. Phone (ai.allternit.com phone layout + m.allternit.com): count button in the Chats and Code headers and See all over drawer Recents open PhoneOverviewOverlay. List · Grid · Deck is the standard switch on every overview (OverviewLayoutSwitch): built-in list rows, or the caller's own list (group chat roster rows; Desktop Recents / Code Recents list pages). Projects (ProjectView + BotProjectsListView via ProjectsOverview) and Artifacts (ArtifactsView preview cards) use the same switch. Code's session switcher (CodeSessionSwitcher, top right of the Code view) follows the mode: Threads in thread mode, Terminals in Terminal mode; See all opens the Code overview on that kind in List, Grid or Deck.",
+      "description": "Every open session of the current mode as live cards (latest reply, working / needs you / new reply, last activity) in a two-column grid or a sideways deck, with a project dropdown filter and no visible scrollbars. Home = chats (including former Cowork sessions), Code = code threads by repo, ACI = agent runs; a bot's deck Threads tab uses the same component for its threads (Take it / Not now on suggestions, x marks done) and its Tasks tab became nested dropdowns (thread > step > subagent). Closing a card archives (metadata.archived / setCodeSessionArchived). Desktop: Open all recents / Open all code recents open on the cards with a List switch back to RecentsView / ThreadsView. Phone (ai.allternit.com phone layout + m.allternit.com): count button in the Chats and Code headers and See all over drawer Recents open PhoneOverviewOverlay. List · Grid · Deck is the standard switch on every overview (OverviewLayoutSwitch): built-in list rows, or the caller's own list (group chat roster rows; Desktop Recents / Code Recents list pages). Projects (ProjectView + BotProjectsListView via ProjectsOverview) and Artifacts (ArtifactsView preview cards) use the same switch. Code's session switcher (CodeSessionSwitcher, top right of the Code view) follows the mode: Threads in thread mode, Terminals in Terminal mode; See all opens the Code overview on that kind in List, Grid or Deck. Date browsing in Search, Recents and session overviews adds List / Week / Month / Year, Monday-first local days, daily counts and month drill-down, based on last activity of loaded sessions. Existing search, filters and open actions remain in use; invalid dates stay accessible separately. Native iOS and Android have their own calendar components.",
       "touches": [
         "allternit-ai/src/components",
         "allternit-ai/src/views",
@@ -3362,7 +3362,11 @@
         "allternit-ai/src/components/ui/polish",
         "allternit-ai/src/shell/rail",
         "allternit-ai/src/views/code/ThreadsView.tsx",
-        "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx"
+        "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx",
+        "allternit-ai/src/components/date-browser",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell",
+        "allternit/surfaces/allternit-mobile/android/feature/shell"
       ],
       "decisions": [
         {
@@ -3384,6 +3388,18 @@
         {
           "on": "2026-12-03",
           "note": "Desktop feedback 12-03 (Eoj, R45.4, R47, R54; not built, not live): hover preview (400 ms, last messages) on Code Sessions cards for threads and terminal sessions as well as the rail and the overview; the Code sessions overview keeps one width and one top in List, Grid and Deck; the Sessions title docks into the top bar on scroll. Phones peek by holding a card. Docs: guides/session-overview.mdx, code/terminal-and-prompt.mdx."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj supplied lueR-rp2FEv29JB8.mp4 and requested date browsing in Search, Recents and viewing sessions. Added calendar views alongside current layouts, using last activity of loaded sessions, local day boundaries and existing navigation. Working-tree change; not built or live."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj corrected the date-view control: one capsule with the current view and a menu that changes the content layout, replacing the row of List/Week/Month/Year buttons. Applied to shared web/phone/PWA and native iOS/Android controls. Local source edits; not built or live."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj clarified the exact standard: icon only, no text or dropdown, press cycles List → Week → Month → Year. Web reuses ViewSwitchButton with date options; native controls follow their existing 44-point icon cycle pattern. This supersedes the labelled capsule menu."
         }
       ],
       "evidence": [

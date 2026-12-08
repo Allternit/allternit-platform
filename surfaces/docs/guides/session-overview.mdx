@@ -46,6 +46,19 @@ The Sessions title docks into the top bar when you scroll, the same as other pag
 
 **Filter by project.** Under the title, **All projects** opens a list of projects (repos in Code) with their counts. A dot marks a project with a session working. The line also counts how many sessions are open, working and waiting on you.
 
+## Browse by date
+
+Search, Recents, and the session overview use the standard **icon-only view switch**. Each press cycles **List → Week → Month → Year → List** and changes the content in place. The icon shows the next view. There is no visible label or dropdown; the accessible name describes the next view. In **List**, the existing list, grid, or deck remains available. The calendar uses the same loaded sessions and keeps your search and status, project, and archive filters.
+
+- **Week:** a Monday-first strip of seven days with session counts. Choose a day to see its sessions, or choose it again to show the whole week.
+- **Month:** a calendar with a count and activity shading for each day. Choose a day to see the sessions below it. **Show whole month** clears the day choice.
+- **Year:** twelve small month calendars show when sessions were last active. Choose a month to open its full calendar.
+- Use the previous and next arrows to change the period. **Today** returns to the current period. Choose a session row to open it through the usual workspace route.
+
+These are **loaded sessions by last activity**, not a historical log of every message or a count of all account activity. A session appears on the day of its latest known activity, in your device's local time. Items with no usable activity timestamp remain available under **Date unavailable**. Loading more sessions can change the counts. Projects and bots remain in the normal search results; the search calendar shows sessions. Selection mode keeps its existing checkbox list.
+
+On Desktop search, use **Alt + Left/Right** to change the search type. **Tab** moves to the date controls and results. Date buttons and session rows also work with the keyboard.
+
 ## Open, close and start
 
 - **Open:** click or tap a card. With the keyboard, focus a card and press Enter.
@@ -83,3 +96,9 @@ The Sessions title docks into the top bar when you scroll, the same as other pag
 - Projects: `src/components/projects/ProjectsOverview.tsx` turns `UnifiedProject`s into cards (`PROJECT_MODE_GROUP` groups, `ProjectIcon`, `projectCountLine`, the newest project thread's transcript from the chat and code session stores via `isProjectThread`). Used by `ProjectView` (Desktop + phone `phoneChrome`) and `BotProjectsListView`. One hidden `CustomizeAppearance` per project, because it closes itself on mount and when its entity changes.
 - Artifacts: `ArtifactsView` uses `OverviewLayoutSwitch` and `useOverviewLayout("desktop:artifacts" | "phone:artifacts", "allternit:artifacts:layout")`; Deck is a snapping sideways row of preview cards, and phone List is the thumbnail cards.
 - Story: `src/components/session-overview/SessionOverview.stories.tsx`.
+
+### Date browser contract
+
+Web shares `src/components/date-browser/DateBrowser.tsx` and the local calendar helpers in `calendar.ts`. `DatedItem` contains `id`, `title`, and optional `updatedAt` in epoch milliseconds. Pass the complete set of matching **loaded** rows, before display caps. `children` is the unchanged List content; `onOpen` delegates to the caller's existing route. `enabled={false}` bypasses the date lens during selection. `OverviewItem.updatedAt` carries the timestamp into session overviews; `useModeOverview` accepts `limit: Infinity` on date-browsing screens while retaining its usual cap elsewhere.
+
+The native counterparts are `SessionDateBrowser.swift` in iOS `Features/Shell` and `SessionDateBrowser.kt` in Android `feature/shell`. They consume the existing session `updatedAt` field and preserve each screen's open callback. No new API or migration is required. Calendar arithmetic uses local calendar dates and a Monday-first week; never derive a local day with `toISOString().slice(0, 10)` or advance it by a fixed 24-hour duration. Invalid dates are excluded from the heatmap rather than treated as today.
