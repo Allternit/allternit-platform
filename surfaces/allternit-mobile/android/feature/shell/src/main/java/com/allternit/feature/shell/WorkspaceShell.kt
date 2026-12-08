@@ -1506,6 +1506,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         // First-visit mode intros and the Bots arrivals (web W12/W13, iOS I12/I13).
         ModeIntroHost(mode, botsStore)
         ModeArrivals(mode, onBotsHome = page == ShellPage.Home, botsStore = botsStore)
+        // Shell IA D2-15i: the Island strip under the status bar, fed by the bar job (`bar.island` flag).
+        IslandStrip(onOpenInbox = { inboxOpen = true })
 
         ModeHubSheet(
             visible = hubOpen,
