@@ -109,7 +109,7 @@ describe("Guidance scoped shell transport", () => {
       expect(transport).toBeDefined()
       const port = (forbidden.address() as { port: number }).port
       const wrapped = await Sandbox.wrap({
-        command: `guidance '{"op":"list"}'; if curl --silent --max-time 1 --noproxy '*' --proxy '' http://127.0.0.1:${port}/ >/dev/null; then exit 23; fi`,
+        command: `guidance '{"op":"list"}'; if curl --silent --max-time 1 --noproxy '*' --proxy '' -o probe.out http://127.0.0.1:${port}/; then exit 23; fi`,
         shell: "/bin/sh", cwd: directory, sessionID,
         policy: { allowWritePaths: [directory], allowNetwork: false },
         ipc: { directory: transport!.env.ALLTERNIT_GUIDANCE_BIN, socketPath: transport!.env.ALLTERNIT_GUIDANCE_SOCKET },

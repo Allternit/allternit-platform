@@ -154,6 +154,15 @@ function entryText(files: DriveFiles, id: string): string | undefined {
 
 // ── MemoryService ─────────────────────────────────────────────────────────────
 
+/** The project folder when running inside one; bots and workers can run outside any instance. */
+function projectDir(): string | undefined {
+  try {
+    return Instance.directory
+  } catch {
+    return undefined
+  }
+}
+
 export namespace MemoryService {
   /** One entry per topic file of the personal drive (MEMORY.md excluded). */
   export async function list(): Promise<MemoryEntry[]> {
@@ -188,9 +197,9 @@ export namespace MemoryService {
       text: text || fm.name,
       type: fm.type,
       id: legacyId(fm.name),
-      topic: topicPath(undefined, fm.type, Instance.directory).replace(/\.md$/, ""),
+      topic: topicPath(undefined, fm.type, projectDir()).replace(/\.md$/, ""),
       sessionId: options.sessionId,
-      projectDir: Instance.directory,
+      projectDir: projectDir(),
     })
     const drive = await MemoryDrive.open("personal")
     const filepath = path.join(drive.dir, saved.path)
@@ -240,7 +249,7 @@ export namespace MemoryService {
       topic: options.topic,
       id: target.id,
       sessionId: options.sessionId,
-      projectDir: Instance.directory,
+      projectDir: projectDir(),
       ifVersion: options.ifVersion,
       requireVersion: options.requireVersion,
     })

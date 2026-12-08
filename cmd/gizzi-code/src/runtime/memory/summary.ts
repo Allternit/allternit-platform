@@ -2,7 +2,10 @@
  * Memory summary: a readable Overview + topic sections written from the
  * memory entries, kept as SUMMARY.md.
  *
- * - scope "user": SUMMARY.md at the root of the user's Memory Drive.
+ * - scope "user": SUMMARY.md in the signed-in account's memory folder, next to
+ *   the Memory Drive checkout. Not inside the drive: drive files may hold only
+ *   headings, entries and [[links]] (format.ts and allternit-api memory_drive.rs
+ *   reject prose), and the summary is derived from the entries anyway.
  * - scope "bot:<id>": the bot's twin, `<config home>/bots/<id>/SUMMARY.md`
  *   (the bot's own memories live in allternit-api /cowork/memory).
  *
@@ -18,6 +21,7 @@ import { Instance } from "@/runtime/context/project/instance"
 import { MemoryDrive } from "@/runtime/memory/drive/drive"
 import { MemoryService } from "@/runtime/memory/memory-service"
 import { botDir } from "@/runtime/bots/bot-store"
+import { accountDir } from "@/runtime/memory/drive/paths"
 import { platformRequest } from "@/runtime/bots/platform-api"
 
 export interface SummarySection {
@@ -103,25 +107,20 @@ export namespace MemorySummary {
   }
 
   const botFile = (id: string) => path.join(botDir(id), "SUMMARY.md")
+  const userFile = () => path.join(accountDir(), "SUMMARY.md")
 
   async function readFile(scope: Scope): Promise<string | undefined> {
     try {
-      if (scope.kind === "bot") return await fs.readFile(botFile(scope.id), "utf8")
-      const drive = await MemoryDrive.open("personal")
-      await drive.ensure()
-      return (await drive.workingFiles()).files["SUMMARY.md"]
+      return await fs.readFile(scope.kind === "bot" ? botFile(scope.id) : userFile(), "utf8")
     } catch {
       return undefined
     }
   }
 
   async function writeFile(scope: Scope, content: string): Promise<void> {
-    if (scope.kind === "bot") {
-      await fs.mkdir(botDir(scope.id), { recursive: true, mode: 0o700 })
-      await fs.writeFile(botFile(scope.id), content, "utf8")
-      return
-    }
-    await MemoryDrive.write([{ SetFile: { path: "SUMMARY.md", content } }], { message: "Update memory summary" })
+    const file = scope.kind === "bot" ? botFile(scope.id) : userFile()
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    await fs.writeFile(file, content, { encoding: "utf8", mode: 0o600 })
   }
 
   // ── SUMMARY.md format ──────────────────────────────────────────────────────
@@ -254,7 +253,7 @@ export namespace MemorySummary {
     }
     const saved = await MemoryDrive.remember({
       text: row.text,
-      id: row.id,
+      id: row.id || undefined, // "" = a new entry; remember() mints the id
       topic: row.path,
       type: type as any,
       projectDir: projectDir(),

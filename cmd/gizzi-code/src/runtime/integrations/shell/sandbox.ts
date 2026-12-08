@@ -296,8 +296,7 @@ ${writeRules}
 )
 
 ; ── Network ─────────────────────────────────────────────────
-${networkRule}
-${ipcRules(ipc)}
+${networkRule}${ipcRules(ipc)}
 
 ; ── Devices / IOKit ─────────────────────────────────────────
 (allow file-ioctl)
@@ -319,12 +318,14 @@ ${ipcRules(ipc)}
     return real === abs ? [abs] : [abs, real]
   }
 
+  /** Rules for a command-scoped IPC grant, each on its own line after the previous section;
+   * empty without a grant so the default profile text stays byte-identical. */
   function ipcRules(ipc?: ShellIPCGrant): string {
     if (!ipc) return ""
     return [
       ...realVariants(ipc.directory).map((p) => `(allow file-read* (subpath ${q(p)}))`),
       ...realVariants(ipc.socketPath).map((p) => `(allow network-outbound (remote unix-socket (path-literal ${q(p)})))`),
-    ].join("\n")
+    ].map((rule) => `\n${rule}`).join("")
   }
 
   /**
@@ -379,8 +380,7 @@ ${subpaths(writable)}
 )
 (allow file-write-data (literal "/dev/null"))
 
-; ── Network: none (strict) ──────────────────────────────────
-${ipcRules(ipc)}
+; ── Network: none (strict) ──────────────────────────────────${ipcRules(ipc)}
 ; ── Devices: ioctl on already-open fds; no IOKit ────────────
 (allow file-ioctl)
 `

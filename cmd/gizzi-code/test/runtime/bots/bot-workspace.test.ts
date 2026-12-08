@@ -58,7 +58,7 @@ describe("abilities", () => {
   })
   test("list shows kinds and the level", () => {
     const lines = abilityLines({ skills: ["research"], permission_level: "ask" })
-    expect(lines).toContain("Skills: ")
+    expect(lines).toContain("Skills:")
     expect(lines).toContain("  skill:research")
     expect(lines).toContain("Connectors: none")
     expect(lines.at(-1)).toBe("Permission: Ask every time")

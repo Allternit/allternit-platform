@@ -11,7 +11,6 @@
  * rejects inside the script.
  */
 import { untilToolAbort } from '../../utils/toolApprovalLifetime'
-import { processToolResultBlock } from '../../utils/toolResultStorage'
 import { ScriptSandbox } from '@/runtime/services/mcp/script-sandbox'
 import { McpScriptShared as McpScript } from '@/runtime/tools/builtins/mcp-script-shared'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
@@ -189,10 +188,11 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
         )) {
           if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput }
         }
-        // The canonical mapper applies output limits and model-facing rewrites.
-        // Raw structuredContent is display metadata and must not bypass them.
-        const safeResult = await processToolResultBlock(tool, data, innerID)
-        return scriptValueOf(safeResult.content, undefined)
+        // The script reads the (hook-rewritten) result as data, so it gets the
+        // content, not the model-facing block (whose untrusted-content fence
+        // would turn JSON into prose). Raw structuredContent is display
+        // metadata and must not bypass PostToolUse rewrites, so it is not used.
+        return scriptValueOf(data, undefined)
       },
     }
   })
