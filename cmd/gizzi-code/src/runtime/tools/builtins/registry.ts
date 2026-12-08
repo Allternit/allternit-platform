@@ -416,7 +416,7 @@ export namespace ToolRegistry {
     const baseTools = await all(turn)
     // The base catalog may be cached. Never add session-scoped tools to it:
     // another session could inherit them, and repeated calls would duplicate them.
-    const tools = await driveToolsAvailable(sessionID)
+    const tools: Tool.Info[] = await driveToolsAvailable(sessionID)
       ? [...baseTools, DriveSearchTool, DriveReadTool]
       : baseTools
     const result = await Promise.all(

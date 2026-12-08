@@ -66,7 +66,7 @@ export const MemoryUpdateTool = Tool.define("memory_update", {
     if (action === "update" && !text && !params.type && !params.topic) {
       throw new Error("Pass what to change: text, type or topic.")
     }
-    if (about === "self") return updateSelf({ ...params, text, about, action }, ctx.sessionID, meta)
+    if (about === "self") return updateSelf({ ...params, text, action }, ctx.sessionID, meta)
 
     try {
       if (action === "forget") {

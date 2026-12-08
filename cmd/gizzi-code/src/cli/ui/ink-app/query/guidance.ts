@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { z } from 'zod/v4'
 import type { Tool, ToolUseContext } from '../Tool'
 import type { CanUseToolFn } from '../hooks/useCanUseTool'
-import type { AssistantMessage, Message } from '../types/message'
+import { isAttachmentMessage, type AssistantMessage, type Message } from '../types/message'
 import { runTools } from '../services/tools/toolOrchestration'
 import { zodToJsonSchema } from '../utils/zodToJsonSchema'
 import { mcpToolsOf, labelOf } from '../tools/MCPScriptTool/bridge'
@@ -83,7 +83,8 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
       if (shouldUseSandbox(input)) throw new Error('Guidance shell IPC unsupported: sandbox adapter lacks exact socket isolation')
       const lifetime = new AbortController()
       const controller = new AbortController()
-      const timeout = Math.max(1, Math.min(input.timeout ?? 120_000, 120_000, deadline - Date.now()))
+      const requested = typeof input.timeout === 'number' ? input.timeout : 120_000
+      const timeout = Math.max(1, Math.min(requested, 120_000, deadline - Date.now()))
       const signal = AbortSignal.any([current.abortController.signal, lifetime.signal])
       const forwardAbort = () => controller.abort(signal.reason)
       signal.addEventListener('abort', forwardAbort, { once: true })
@@ -140,7 +141,8 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
             const abortChild = () => childController.abort(invocation.reason)
             invocation.addEventListener('abort', abortChild, { once: true })
             if (invocation.aborted) abortChild()
-            const block = { type: 'tool_use' as const, id: randomUUID(), name: call.name, input: call.input }
+            // Issued from the model's own Bash command, so it is a direct (not server-tool) call.
+            const block = { type: 'tool_use' as const, id: randomUUID(), name: call.name, input: call.input, caller: { type: 'direct' as const } }
             const assistant = { ...parent, message: { ...parent.message, content: [block] } }
             // Preserve the real tool-use identity and canonical executor. Do not call tool.call directly.
             try { for await (const update of runTools([block], [assistant], approval, {
@@ -160,7 +162,7 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
                   } : undefined).filter(Boolean))
                   if (results.some(c => c.type === 'tool_result' && c.is_error)) stopped = true
                 }
-                if (message.type === 'attachment') {
+                if (isAttachmentMessage(message)) {
                   newMessages.push(message)
                   if (message.attachment.type === 'hook_stopped_continuation') { stopped = true; lifetime.abort(new Error('Capability hook stopped command')) }
                 }

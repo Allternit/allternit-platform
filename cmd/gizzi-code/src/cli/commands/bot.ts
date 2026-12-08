@@ -12,6 +12,7 @@
 import { readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { cmd } from "@/cli/commands/cmd"
+import type { Argv } from "yargs"
 import { UI } from "@/cli/ui"
 import * as prompts from "@clack/prompts"
 import { bootstrap } from "@/cli/bootstrap"
@@ -905,7 +906,7 @@ export const BotRoutineRemoveCommand = cmd({
   },
 })
 
-const botArg = (yargs: any) =>
+const botArg = <T>(yargs: Argv<T>) =>
   yargs.positional("name", { describe: "bot name (or a platform bot id)", type: "string", demandOption: true })
 
 export const BotTriggersCommand = cmd({

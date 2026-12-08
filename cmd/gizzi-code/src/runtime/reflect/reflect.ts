@@ -283,7 +283,7 @@ export namespace Reflect {
     const title = String(out.title ?? "").trim()
     const text = String(out.narrative ?? out.text ?? "").trim()
     if (!title || !text) throw new Error("The model returned no title or narrative.")
-    const topics = normalizePercents(
+    const topics = normalizePercents<ReflectTopic>(
       (Array.isArray(out.topics) ? out.topics : [])
         .map((t: any) => ({ label: String(t?.name ?? t?.label ?? "").trim(), description: String(t?.description ?? "").trim(), percent: Number(t?.percent) }))
         .filter((t: ReflectTopic) => t.label)
