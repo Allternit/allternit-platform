@@ -139,6 +139,7 @@ internal object TeamStartPlan {
         val used = mutableSetOf<String>()
         val out = mutableMapOf<String, String>()
         for (t in templateIds) {
+            if (t in out) continue // a template listed twice keeps its first bot
             val hit = bots.firstOrNull { (id, origin) -> origin == t && id !in used } ?: continue
             used += hit.first; out[t] = hit.first
         }

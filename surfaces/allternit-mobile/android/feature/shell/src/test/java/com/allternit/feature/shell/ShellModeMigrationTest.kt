@@ -16,7 +16,8 @@ class ShellModeMigrationTest {
     @Test
     fun pickableModesAreHomeCodeAci() {
         assertEquals(listOf(ShellMode.Home, ShellMode.Code, ShellMode.Aci), ShellMode.pickable)
-        assertEquals(ShellMode.pickable, ModeHubSpec.modes)
+        // Default switcher is Home · Code (Eoj 12-05, #3799); ACI and Bots are added from Edit › Modes (#3838).
+        assertEquals(listOf(ShellMode.Home, ShellMode.Code), ModeHubSpec.modes)
         assertFalse(ShellMode.Bots.isPickable)
         assertEquals(ShellIA.ShellMode.entries.map { it.id }, ShellMode.pickable.map { it.raw })
     }
