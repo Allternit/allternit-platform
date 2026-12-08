@@ -294,6 +294,14 @@ export namespace Sandbox {
 (allow file-write*
 ${writeRules}
 )
+; \`cmd >/dev/null 2>&1\`, \`>/dev/stderr\`: the null device and the caller's
+; own streams (/dev/stdout → /dev/fd/1 only reopens an fd already held).
+(allow file-write-data
+  (literal "/dev/null")
+  (literal "/dev/stdout")
+  (literal "/dev/stderr")
+  (regex #"^/dev/fd/[0-9]+$")
+)
 
 ; ── Network ─────────────────────────────────────────────────
 ${networkRule}${ipcRules(ipc)}
@@ -388,7 +396,8 @@ ${subpaths(writable)}
 
   /**
    * The Seatbelt profile text for a policy. Exported for tests; the default
-   * (non-strict) text is unchanged from when it was written to a file.
+   * (non-strict) text is pinned by a golden test (the only change since it
+   * was written to a file: writes to /dev/null and the caller's streams).
    */
   export function seatbeltProfile(cwd: string, policy: SandboxPolicy, proxyHandle?: NetworkProxyHandle, ipc?: ShellIPCGrant): string {
     if (policy.strict) return buildStrictSeatbeltProfile(cwd, policy, ipc)

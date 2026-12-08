@@ -27,7 +27,7 @@ const exists = (p: string) => fs.access(p).then(
  * fabric workers and the agentic runner use this policy: it must not drift.
  */
 const GOLDEN: Record<string, string | string[]> = {
- "sb_off": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n  (subpath \"/extra/w\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n; network blocked\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n",
+ "sb_off": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n  (subpath \"/extra/w\")\n)\n; `cmd >/dev/null 2>&1`, `>/dev/stderr`: the null device and the caller's\n; own streams (/dev/stdout → /dev/fd/1 only reopens an fd already held).\n(allow file-write-data\n  (literal \"/dev/null\")\n  (literal \"/dev/stdout\")\n  (literal \"/dev/stderr\")\n  (regex #\"^/dev/fd/[0-9]+$\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n; network blocked\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n",
  "bw_off": [
   "--ro-bind-try",
   "/usr",
@@ -104,7 +104,7 @@ const GOLDEN: Record<string, string | string[]> = {
   "-c",
   "echo hi"
  ],
- "sb_on": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n(allow network*)\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n",
+ "sb_on": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n)\n; `cmd >/dev/null 2>&1`, `>/dev/stderr`: the null device and the caller's\n; own streams (/dev/stdout → /dev/fd/1 only reopens an fd already held).\n(allow file-write-data\n  (literal \"/dev/null\")\n  (literal \"/dev/stdout\")\n  (literal \"/dev/stderr\")\n  (regex #\"^/dev/fd/[0-9]+$\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n(allow network*)\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n",
  "bw_on": [
   "--ro-bind-try",
   "/usr",
@@ -174,7 +174,7 @@ const GOLDEN: Record<string, string | string[]> = {
   "-c",
   "echo hi"
  ],
- "sb_tcp": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n(allow network-outbound (remote ip \"localhost:4321\"))\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n"
+ "sb_tcp": "(version 1)\n(deny default)\n\n; ── Process execution ───────────────────────────────────────\n(allow process-exec*)\n(allow process-fork)\n(allow process-info*)\n(allow signal (target self))\n(allow signal (target children))\n\n; ── IPC / Mach ──────────────────────────────────────────────\n(allow ipc-posix*)\n(allow mach-lookup)\n(allow mach-priv-host-port)\n(allow mach-task-name)\n\n; ── System info ─────────────────────────────────────────────\n(allow sysctl-read)\n(allow system-socket)\n\n; ── File reads: entire filesystem ───────────────────────────\n(allow file-read*)\n(allow file-test-existence)\n\n; ── File writes: declared paths only ────────────────────────\n(allow file-write*\n  (subpath \"/work/dir\")\n  (subpath \"${TMP}\")\n  (subpath \"/var/tmp\")\n  (subpath \"/private/tmp\")\n  (subpath \"/private/var/folders\")\n  (subpath \"${HOME}/.cache\")\n  (subpath \"${HOME}/.npm\")\n  (subpath \"${HOME}/.cargo\")\n  (subpath \"${HOME}/.pnpm-store\")\n  (subpath \"${HOME}/.bun\")\n)\n; `cmd >/dev/null 2>&1`, `>/dev/stderr`: the null device and the caller's\n; own streams (/dev/stdout → /dev/fd/1 only reopens an fd already held).\n(allow file-write-data\n  (literal \"/dev/null\")\n  (literal \"/dev/stdout\")\n  (literal \"/dev/stderr\")\n  (regex #\"^/dev/fd/[0-9]+$\")\n)\n\n; ── Network ─────────────────────────────────────────────────\n(allow network-outbound (remote ip \"localhost:4321\"))\n\n; ── Devices / IOKit ─────────────────────────────────────────\n(allow file-ioctl)\n(allow iokit-open)\n"
 }
 
 const normalize = (v: unknown) =>
@@ -185,6 +185,10 @@ describe("sandbox policy", () => {
   const off: SandboxPolicy = { allowWritePaths: ["/extra/w"], allowNetwork: false, allowReadPaths: ["/extra/r"] }
   const on: SandboxPolicy = { allowWritePaths: [], allowNetwork: true }
 
+  // Golden updated on purpose for one fix (train 20261204-1649): the default
+  // profile now allows writes to /dev/null, /dev/stdout, /dev/stderr and
+  // /dev/fd/N, so `cmd >/dev/null 2>&1` works under the Bash sandbox. Any
+  // other change to this text is still a regression.
   test("non-strict Seatbelt profiles are byte-identical to before", () => {
     expect(normalize(Sandbox.seatbeltProfile(cwd, off))).toBe(GOLDEN.sb_off as string)
     expect(normalize(Sandbox.seatbeltProfile(cwd, on))).toBe(GOLDEN.sb_on as string)
@@ -239,7 +243,7 @@ describe.skipIf(process.platform !== "darwin" && Sandbox.detect() === "none")("d
     await fs.writeFile(homeFile, "HOME-OK")
     const run = async (policy: SandboxPolicy) => {
       const w = (await Sandbox.wrap({
-        command: `cat "${homeFile}"; echo; echo x > "${tmpFile}" && echo TMP-WRITE-OK`,
+        command: `cat "${homeFile}"; echo; echo x > "${tmpFile}" && echo TMP-WRITE-OK; echo q >/dev/null 2>&1 && echo DEVNULL-OK; echo STDERR-OK >/dev/stderr`,
         shell: "/bin/sh",
         cwd,
         sessionID: `wrap-test-${tag}`,
@@ -256,6 +260,9 @@ describe.skipIf(process.platform !== "darwin" && Sandbox.detect() === "none")("d
       expect(loose.out).toContain("HOME-OK")
       expect(loose.out).toContain("TMP-WRITE-OK")
       expect(loose.wroteHostTmp).toBe(true)
+      // Regression: the default profile refused `>/dev/null` and `>/dev/stderr`.
+      expect(loose.out).toContain("DEVNULL-OK")
+      expect(loose.out).toContain("STDERR-OK")
       const strict = await run({ strict: true, allowWritePaths: [cwd], allowNetwork: false })
       expect(strict.out).not.toContain("HOME-OK")
       // Linux strict gives the script a private /tmp, so the write may succeed there; it never reaches the host.
