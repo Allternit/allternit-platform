@@ -13,8 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.allternit.core.api.ApiResult
-import com.allternit.feature.artifacts.LibraryNet
-import com.allternit.feature.artifacts.bool
+import com.allternit.feature.bots.MemoryHub
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.num
@@ -25,92 +24,43 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/* Memory pages: MemorySettingsView, MemoryDriveView, MemoryDriveHistoryView. */
+/* Memory pages: Settings › Memory (on the shared MemoryHub), MemoryDriveView, MemoryDriveHistoryView. */
 
 private fun q(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-/** iOS MemorySettingsView: the history switch, what Allternit remembers (`memory/v2/facts`), documents, and the drive. */
+/**
+ * Settings › Memory (Shell IA P2, web allternit-ai #1694 #1698 #1701): the status strip on top (Sleep, Memory Drive,
+ * Behavior, Reflect; each opens a bottom sheet, Reflect opens in place), the capsule (Search · Summary | Saved · Ask),
+ * Summary with Ask or update -> Changed N · Undo, Saved with edit / forget for every store (drive, facts, bot). The
+ * shared kit is feature/bots MemoryHub.kt (the bot Memory page uses it too). Kept under it: the history switch
+ * (device-only flag), documents and Knowledge review. The old facts list and Sleep card moved into Saved and the Sleep sheet.
+ */
 @Composable
 internal fun MemoryPage(host: SettingsHost, back: () -> Unit, push: (String) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var generate by remember { mutableStateOf(SettingsPrefs.flag(context, "generateMemory", true)) }
-    val (stats, reloadStats) = rememberLoad("stats") { Net.get("memory/stats").toLoad("load memory") }
-    val (facts, reloadFacts) = rememberLoad("facts") { Net.get("memory/v2/facts").toLoad("load your memories") }
     val (docs, reloadDocs) = rememberLoad("docs") { Net.get("memory/documents").toLoad("load your documents") }
-    val (sleep, reloadSleep) = rememberLoad("sleep") { Net.get("memory/sleep/status").toLoad("load Sleep") }
-    var forget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
     SPage("Memory", tag = "settingsMemory", onBack = back) {
-        SCard {
-            SToggleRow("Generate memory from chat history", "memory_generate", generate, detail = "Let Allternit learn from your chats to personalize replies.",
-                onChange = { generate = it; SettingsPrefs.setFlag(context, "generateMemory", it) })
-        }
-        LoadView(stats, reloadStats, "load memory") { body ->
-            val o = body.obj
-            val total = o.num("facts") ?: o.num("total") ?: o.num("count")
-            if (total != null) SNote("${total.toLong()} ${if (total.toLong() == 1L) "memory" else "memories"} stored.")
-        }
-        SLabel("Memories")
-        LoadView(facts, reloadFacts, "load your memories") { body ->
-            val rows = body.listUnder("facts", "items", "memories")
-            if (rows.isEmpty()) SNote("Nothing yet. Chat with your bots and what matters shows up here.", art = com.allternit.core.design.EmptyArtKind.Sheets) else SCard {
-                rows.forEachIndexed { i, f ->
-                    val id = f.str("id") ?: return@forEachIndexed
-                    val text = f.str("text") ?: f.str("content") ?: f.str("fact") ?: id
-                    if (i > 0) SDivider()
-                    SRow(text, "memory_fact_$id", detail = f.str("source"), chevron = false, onClick = { forget = if (forget?.first == id) null else id to text })
-                    if (forget?.first == id) {
-                        // Forgetting is a hold, never a dialog.
-                        com.allternit.core.design.HoldButton("Hold to forget", "memoryForgetHold_$id", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), danger = true) {
-                            forget = null
-                            scope.launch {
-                                val r = Net.send("DELETE", "memory/v2/facts/${LibraryNet.escape(id)}")
-                                if (r is ApiResult.Ok) { error = null; reloadFacts() } else error = r.friendly("forget that memory")
-                            }
-                        }
+        MemoryHub(scope = null, signedIn = host.account != null, onOpenDrive = { push("memory-drive") }) {
+            SLabel("History")
+            SCard {
+                SToggleRow("Generate memory from chat history", "memory_generate", generate, detail = "Let Allternit learn from your chats to personalize replies. Saved on this phone.",
+                    onChange = { generate = it; SettingsPrefs.setFlag(context, "generateMemory", it) })
+            }
+            SLabel("Documents")
+            LoadView(docs, reloadDocs, "load your documents") { body ->
+                val rows = body.listUnder("documents", "items")
+                if (rows.isEmpty()) SNote("No documents yet.", art = com.allternit.core.design.EmptyArtKind.Sheets) else SCard {
+                    rows.forEachIndexed { i, d ->
+                        if (i > 0) SDivider()
+                        val chunks = d.num("chunk_count") ?: d.num("chunkCount")
+                        SRow(d.str("title") ?: d.str("name") ?: d.str("id") ?: "Document", "memory_doc_$i", detail = listOfNotNull(d.str("source_type") ?: d.str("sourceType"), chunks?.let { "${it.toLong()} chunk${if (it.toLong() == 1L) "" else "s"}" }).joinToString(" · ").ifBlank { null }, chevron = false)
                     }
                 }
             }
-        }
-        SError(error)
-        SLabel("Documents")
-        LoadView(docs, reloadDocs, "load your documents") { body ->
-            val rows = body.listUnder("documents", "items")
-            if (rows.isEmpty()) SNote("No documents yet.", art = com.allternit.core.design.EmptyArtKind.Sheets) else SCard {
-                rows.forEachIndexed { i, d ->
-                    if (i > 0) SDivider()
-                    val chunks = d.num("chunk_count") ?: d.num("chunkCount")
-                    SRow(d.str("title") ?: d.str("name") ?: d.str("id") ?: "Document", "memory_doc_$i", detail = listOfNotNull(d.str("source_type") ?: d.str("sourceType"), chunks?.let { "${it.toLong()} chunk${if (it.toLong() == 1L) "" else "s"}" }).joinToString(" · ").ifBlank { null }, chevron = false)
-                }
-            }
-        }
-        // Sleep: GET memory/sleep/status, PUT memory/sleep/settings (the web SleepSection's "Sleep when idle" switch).
-        SLabel("Sleep")
-        LoadView(sleep, reloadSleep, "load Sleep") { body ->
-            val o = body.obj
-            val on = o.bool("enabled") == true && ((o?.get("stages") as? JsonObject).bool("orchestrator") == true)
-            val open = o.num("open_disputes")?.toLong() ?: 0L
-            SCard {
-                SToggleRow("Sleep when idle", "memory_sleep_toggle", on, detail = if (on) "Tidies and links your memories while you are away." else "Off. Memories are kept as they are.",
-                    onChange = { v ->
-                        scope.launch {
-                            val r = Net.send("PUT", "memory/sleep/settings", buildJsonObject {
-                                put("enabled", v)
-                                if (v) put("stages", buildJsonObject { put("orchestrator", true) })
-                            })
-                            if (r is ApiResult.Ok) { error = null; reloadSleep() } else error = r.friendly("change Sleep")
-                        }
-                    })
-            }
-            if (open > 0) SNote("$open ${if (open == 1L) "conflict" else "conflicts"} waiting for you.")
-        }
-        // Knowledge review (KnowledgePages.kt): flags and proposals, with a count badge.
-        SLabel("Knowledge")
-        MemoryKnowledgeRow(push)
-        SLabel("Memory drive")
-        SCard {
-            SRow("Memory drive", "memory_drive_row", detail = "The files your bots keep, with every change saved.", onClick = { push("memory-drive") })
+            // Knowledge review (KnowledgePages.kt): flags and proposals, with a count badge.
+            SLabel("Knowledge")
+            MemoryKnowledgeRow(push)
         }
     }
 }

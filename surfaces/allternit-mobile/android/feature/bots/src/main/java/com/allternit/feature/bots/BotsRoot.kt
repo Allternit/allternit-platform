@@ -210,6 +210,8 @@ class BotsHost(
     val replayIntro: () -> Unit = {},
     /** The background colour (hex) the bot's look draws behind its chat, null for the theme colour; the chat picks readable text for it. */
     val lookColorHex: @Composable (bot: BotRecord) -> String? = { it.stageColor },
+    /** Opens a Settings page by id (`notifications` for the account's quiet hours, `memory-drive`), from bot settings and the bot Memory page. */
+    val openSettingsPage: (String) -> Unit = {},
 )
 
 /**

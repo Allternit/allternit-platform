@@ -73,6 +73,8 @@ import kotlin.math.roundToInt
 enum class EmptyArtKind {
     Sheets, Bell, Envelope, Coins,
     Search, Phone, Log, Key, Apps, Memory, Model, Chart, People, Archive, Flow, Network, Calendar,
+    /** Reflect generating (Shell IA M9): a page that writes itself, on its own 4.25 s loop (web empty-art.tsx WritingArt). */
+    Writing,
     Gizzi, ConnectScene,
 }
 
@@ -429,7 +431,45 @@ private fun DrawScope.drawKind(kind: EmptyArtKind, ink: Ink, t: Float?) {
         EmptyArtKind.Flow -> flow(ink, t)
         EmptyArtKind.Network -> network(ink, t)
         EmptyArtKind.Calendar -> calendar(ink, t)
+        EmptyArtKind.Writing -> writing(ink, t)
         EmptyArtKind.Gizzi, EmptyArtKind.ConnectScene -> Unit // their own composables
+    }
+}
+
+// writing (Reflect generating, Shell IA M9): hand-ported from web empty-art.tsx WritingArt + its ewr-* keyframes,
+// not from spec.json (it is not in the reference). Web loops 4.8 s; here 4.25 s (= CLOCK_WRAP / 4, same percentages)
+// so the art clock's 17 s wrap never lands mid-stroke. Loop: lines 1-4 draw while the quill moves along them, the
+// page holds, the lines fade, the quill returns. Still frame = page written, quill resting at the end of line 4.
+private const val WRITING_S = 4.25f
+private val WRITING_LINES = arrayOf(
+    Triple("M35 36 H61", 0f, 17f), Triple("M35 44 H61", 20f, 37f), Triple("M35 52 H61", 40f, 57f), Triple("M35 60 H52", 60f, 72f),
+)
+
+private fun DrawScope.writing(k: Ink, t: Float?) {
+    val p = t?.let { (it % WRITING_S) / WRITING_S }
+    oval(k, 48f, 80f, 26f, 4f, paper = true)
+    line(k, "M29 18 H58 L68 28 V78 H29 Z", paper = true)
+    line(k, "M58 18 V28 H68")
+    for ((d, from, to) in WRITING_LINES) {
+        if (p == null) { line(k, d); continue }
+        val off = kf(p, K(0f, 1f), K(from, 1f), K(to, 0f), K(86f, 0f), K(95f, 0f), K(100f, 0f))
+        val op = kf(p, K(0f, 1f), K(86f, 1f), K(95f, 0f), K(100f, 0f))
+        measured(k, d, 1f, floatArrayOf(1f, 1f), off, op)
+    }
+    val qx = if (p == null) 52f else kf(p, K(0f, 35f), K(17f, 61f), K(20f, 35f), K(37f, 61f), K(40f, 35f), K(57f, 61f), K(60f, 35f), K(72f, 52f), K(86f, 52f), K(100f, 35f))
+    val qy = if (p == null) 60f else kf(p, K(0f, 36f), K(17f, 36f), K(20f, 44f), K(37f, 44f), K(40f, 52f), K(57f, 52f), K(60f, 60f), K(72f, 60f), K(86f, 60f), K(100f, 36f))
+    // ewr-nib: 0.32 s ease-in-out alternate, -5deg -> 4deg around the nib.
+    val nib = if (t == null) 0f else {
+        val n = (t % 0.64f) / 0.32f
+        val q = if (n <= 1f) n else 2f - n
+        -5f + 9f * EaIo.transform(q)
+    }
+    translate(qx, qy) {
+        rotate(nib, Offset.Zero) {
+            line(k, "M0 0 L16 -18")
+            line(k, "M3 -4 C 6 -15, 15 -23, 24 -26 C 22 -17, 15 -8, 3 -4 Z", paper = true)
+            layer(.6f) { line(k, "M9 -10 l6 -2 M12 -14 l6 -2 M15 -18 l5 -2") }
+        }
     }
 }
 
