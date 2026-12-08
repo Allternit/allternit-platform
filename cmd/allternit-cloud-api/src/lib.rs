@@ -641,6 +641,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Account projects (migration 149): Clerk session or a paired
         // runtime's signed request; never gated on compute.
         .merge(routes::account_projects::routes())
+        .merge(routes::drive_google::routes())
         // Spaces beta (migration 181): Clerk session or a paired runtime's
         // signed request; membership checked on every route.
         .merge(routes::spaces::routes())
