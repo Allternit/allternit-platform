@@ -5,8 +5,9 @@ import UIKit
 /// Online computers show a real still from `GET /computers/:id/screenshot`, refreshed slowly
 /// (30 s) and only while the tile is on screen and the app is active. No still: the wallpaper
 /// plus the status line (paired and SSH computers answer 409, so the tile stops asking).
-/// Stopped: a Start button that uses the existing start call; `bootSlot` is where step 12c
-/// puts the boot view (the default is "Starting…").
+/// Stopped: a Start button that uses the existing start call, then the in-tile boot (D2-12d,
+/// same as web D2-12c and Android D2-12e): `ComputerBootView` inside the tile. `bootSlot` can
+/// still replace it.
 struct ComputerScreenTile: View {
     typealias Computer = ACIComputersClient.ConsoleComputer
 
@@ -16,7 +17,7 @@ struct ComputerScreenTile: View {
     var onOpen: (Computer) -> Void = { _ in }
     /// Start finished: the list should be read again.
     var onStarted: () -> Void = {}
-    /// Boot view while a stopped computer starts (12c). nil = "Starting…".
+    /// Replaces the boot view while a stopped computer starts. nil = `ComputerBootView`.
     var bootSlot: ((Computer) -> AnyView)? = nil
 
     private enum StillState: Equatable { case idle, loading, ready, none(String), error(String) }
@@ -27,7 +28,8 @@ struct ComputerScreenTile: View {
     @State private var still: StillState = .idle
     @State private var image: UIImage? = nil
     @State private var starting = false
-    @State private var startError: String? = nil
+    @State private var boot = ComputerBootState()
+    @State private var bootTask: Task<Void, Never>? = nil
 
     /// Running or ready. The console's status words: running / online / ready.
     static func isRunning(_ c: Computer) -> Bool {
@@ -136,10 +138,9 @@ struct ComputerScreenTile: View {
             Color.black.opacity(0.55)
             VStack(spacing: 8) {
                 if canStart {
-                    if starting {
+                    if starting || boot.failure != nil {
                         if let bootSlot { bootSlot(computer) } else {
-                            HStack(spacing: 6) { ProgressView().tint(.white); Text("Starting…") }
-                                .font(.system(size: 13)).foregroundColor(.white)
+                            ComputerBootView(state: boot, onRetry: { start() })
                         }
                     } else {
                         Button {
@@ -166,29 +167,27 @@ struct ComputerScreenTile: View {
                     Text(stopped ? statusWord : "\(statusWord)…")
                         .font(.system(size: 13)).foregroundColor(.white)
                 }
-                if let startError {
-                    Text(startError)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color.white.opacity(0.85))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
-                }
             }
         }
     }
 
     private func start() {
+        bootTask?.cancel()
         starting = true
-        startError = nil
+        boot = ComputerBootState()
         let id = computer.id
-        Task {
-            do {
-                try await BotModeClient.shared.startComputer(id: id)
-                starting = false
+        bootTask = Task {
+            let result = await ComputerBoot.run(id: id) { boot = $0 }
+            if Task.isCancelled { return }
+            starting = false
+            switch result {
+            case .running:
+                boot = ComputerBootState()
                 onStarted()
-            } catch {
-                starting = false
-                startError = FriendlyErrorMessage.from(error.localizedDescription)
+            case .failed(let message):
+                boot = ComputerBootState(phase: "Starting", lines: boot.lines, failure: message)
+            case .cancelled:
+                break
             }
         }
     }
@@ -338,5 +337,135 @@ struct ACIComputerScreens: View {
         } catch {
             phase = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't load computers. Try again.")
         }
+    }
+}
+
+// MARK: In-tile boot (D2-12d)
+
+/// What the boot view shows: the phase word and up to three real event lines, or a failure.
+struct ComputerBootState: Equatable {
+    var phase = "Starting"
+    var lines: [String] = []
+    var failure: String? = nil
+}
+
+/// Start, then follow the computer: every 3 s read its event history (limit 8) and its status,
+/// done when it is running, failed on an error status or after 180 s. Same as web
+/// `useComputerBoot` (D2-12c) and Android `ComputersApi.boot` (D2-12e).
+enum ComputerBoot {
+    static let pollSeconds: UInt64 = 3
+    static let timeoutSeconds: TimeInterval = 180
+    static let eventLimit = 8
+    static let linesShown = 3
+    static let timeoutText = "This is taking longer than expected. Try again."
+    static let failedText = "This computer couldn\u{2019}t start. Try again."
+
+    enum Result: Equatable { case running, failed(String), cancelled }
+
+    private struct EventsEnvelope: Decodable { let events: [ACILossy<EventRow>]? }
+    private struct EventRow: Decodable {
+        struct Data: Decodable { let message: String?; let summary: String?; let title: String? }
+        let message: String?, summary: String?, title: String?
+        let data: Data?
+        /// Readable text of the line, or nil when it carries none.
+        var text: String? {
+            [message, summary, title, data?.message, data?.summary, data?.title]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+        }
+    }
+
+    /// `GET computers/:id/events?limit=N`, newest last. An error is the same as "nothing yet" while the guest boots.
+    static func events(id: String) async -> [String]? {
+        let path = "computers/\(BotModeClient.escape(id))/events?limit=\(eventLimit)"
+        if let env: EventsEnvelope = try? await APIClient.shared.get(path: path) {
+            return (env.events ?? []).compactMap { $0.value?.text }
+        }
+        if let rows: [ACILossy<EventRow>] = try? await APIClient.shared.get(path: path) {
+            return rows.compactMap { $0.value?.text }
+        }
+        return nil
+    }
+
+    static func run(id: String, update: @MainActor @escaping (ComputerBootState) -> Void) async -> Result {
+        var state = ComputerBootState()
+        await update(state)
+        do {
+            try await BotModeClient.shared.startComputer(id: id)
+        } catch {
+            if Task.isCancelled { return .cancelled }
+            return .failed(FriendlyErrorMessage.from(error.localizedDescription))
+        }
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while !Task.isCancelled {
+            if let lines = await events(id: id) {
+                state.lines = lines
+                await update(state)
+            }
+            let status = (try? await ACIComputersClient.shared.listConsole())?
+                .first { $0.id == id }?.status.lowercased() ?? ""
+            if Task.isCancelled { return .cancelled }
+            if ["running", "online", "ready"].contains(status) {
+                state.phase = "Running"
+                await update(state)
+                return .running
+            }
+            if ["error", "failed"].contains(status) { return .failed(failedText) }
+            if Date() > deadline { return .failed(timeoutText) }
+            try? await Task.sleep(nanoseconds: pollSeconds * 1_000_000_000)
+        }
+        return .cancelled
+    }
+}
+
+/// White ink: it sits on the dark scrim over the tile. The A:// mark, the real phase, up to three
+/// real event lines (none = only the phase), or the failure with Retry.
+struct ComputerBootView: View {
+    let state: ComputerBootState
+    var onRetry: () -> Void
+    @ReducedMotion private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 8) {
+            AProtocolMark(height: 14).foregroundColor(.white)
+            if let failure = state.failure {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+                    Text(failure)
+                }
+                .font(.system(size: 12.5)).foregroundColor(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 10)
+                Button {
+                    Haptics.light()
+                    onRetry()
+                } label: {
+                    Text("Retry")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Retry starting")
+            } else {
+                HStack(spacing: 6) {
+                    if state.phase != "Running" && !reduceMotion { ProgressView().tint(.white).controlSize(.small) }
+                    Text(state.phase).font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .accessibilityElement(children: .combine)
+                ForEach(Array(state.lines.suffix(ComputerBoot.linesShown).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.white.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
