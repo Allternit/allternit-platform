@@ -1352,10 +1352,13 @@ struct ACIConsoleDetailView: View {
     @State private var section: Section = .overview
 
     var body: some View {
-        if ACISavedServers.isSaved(computer) {
-            savedServer
-        } else {
-            tabs
+        // D2-13i: auth on open (session ended, host key changed) before the detail.
+        ACIComputerAuthGate(computer: computer) {
+            if ACISavedServers.isSaved(computer) {
+                savedServer
+            } else {
+                tabs
+            }
         }
     }
 
