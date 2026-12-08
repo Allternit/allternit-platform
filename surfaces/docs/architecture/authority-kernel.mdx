@@ -33,6 +33,10 @@ Each action has a class: `read`, `ui_layout`, `run_control`, `file_write`, `netw
 
 The person picks one of three autonomy levels in onboarding: "Ask me first", "Ask only for risky actions" or "Full autonomy". The level changes what is allowed without asking for the first seven classes.
 
+### Where the level is stored
+
+The level is stored in two places, one per kernel: the computer's runtime (allternit-api, table `kernel_autonomy`) and cloud-api (migration 178, for chats with no computer). Both serve `GET` and `PUT /api/v1/kernel/autonomy` with the same body, and the cloud copy is reached with `X-Allternit-Route: cloud`. A level change is person-only: a run, agent, API key, MCP client or the model's own shell gets 403 `person_required`. The change writes a consent receipt (kind `approval`, event `consent`) in the same transaction, so no receipt means no change. From Desktop the change also needs a Touch ID or Windows Hello proof bound to the method, path and level; a cancelled prompt is 403 `presence_not_confirmed` and a bad proof is 403 `presence_invalid`. The cloud kernel's `check` reads the stored level; no row, or a database error, means `ask_first`. Control Center shows one level and writes both. Wire details and the proof format are in [ACI desktop contract](/api/aci#autonomy-level).
+
 ## Human-only classes
 
 `money`, `client_message`, `deploy`, `secret_new_host` and `irreversible` always need a human approval, at every autonomy level. Policy may allow other classes; it never approves these five.
@@ -147,6 +151,10 @@ Both routes need a person's session (the same check as resolve) and read only yo
 |---|---|
 | `GET /api/v1/kernel/receipts` | Your receipts, newest first. Query: `limit` (up to 500), `before` (an `idx`, to page). |
 | `GET /api/v1/kernel/receipts/verify` | Recomputes every hash, link and signature in order. Returns `ok`, the row count, the first bad row (`receipt_id`, `idx`, `reason`) and `signed_by_previous_key`. |
+
+### Cloud receipt routes and the desktop client
+
+cloud-api serves the same two reads for its own chain at `GET /api/v1/kernel/relay/receipts` (`limit` default 50, at most 200; `before`; the page carries `next_before`) and `GET /api/v1/kernel/relay/receipts/verify`. Both take a Clerk session only; machine headers and API keys are 403 `person_required`, and no sign-in is 401. Each cloud row also carries `action` (the tool, a held effect, or `autonomy_level: from → to`; null when none). The ACI desktop reads either chain through `receipts-api.ts` and shows it in the Activity window; its routes, verify states and notice rules are in [ACI desktop contract](/api/aci#receipts).
 
 ### The verify rule
 

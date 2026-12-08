@@ -243,6 +243,7 @@ Device-local, never synced. iOS and Android reuse the same key ids. They live in
 | `allternit:aci:dock` | JSON array of ACI view ids pinned to the dock, in order. Default is `ACI_DOCK_DEFAULT_PINS`. |
 | `allternit:aci:widgets` | Which widgets show. Default `computers`, `needs-you`, `next-task`. |
 | `allternit:aci:views`, `allternit:aci:layout` | Existing keys: view order and hidden views, and list, grid or deck. |
+| `allternit:aci:os-host` | `SHELL_KEYS.osHost`. `app` (default) or `os`: whether ACI fills the app (rail and chrome around it) or is the whole desktop. Set from the A:// menu (Use as desktop, Back to app); one choice per device, read by every reader through `useOsHost`. |
 | `allternit:rail:views` | ACI views added straight to the rail. JSON array, default none. |
 
 ### Widget ids
@@ -259,7 +260,8 @@ Defined in `src/shell/desktop/aci-desktop-model.ts`. `computeZones(desktop, fold
 | `WIDGET_COLUMN_W` | 280 px | Width of the widget column. |
 | `ZONE_GAP` | 12 px | Gap between zones and around them. |
 | `TOP_BAND` | 46 px | Space the floating chrome keeps free. Zones start below it and a dragged window's top stops at it. |
-| `MIN_WINDOW` | 400 x 300 | Smallest window and smallest zone offered. Every view that opens as a window works at this size. |
+| `MIN_WINDOW` | 400 x 300 | Smallest window and smallest zone offered inside the desktop. Every view that opens as a window works at this size. |
+| OS window minimum | 600 x 400 | The Desktop app's own OS window cannot be dragged smaller than this (set in the Electron main process). It is a different limit from `MIN_WINDOW`: the in-desktop windows stay 400 x 300, so a desktop at the OS minimum still fits one. |
 
 Zones on the wide desktop: `left` (60%) with `right-top` and `right-bottom` (the other 40%, stacked); `left-half` and `right-half`; `full`. A zone smaller than `MIN_WINDOW` is not offered. The set falls back from three zones, to halves, to full only.
 
@@ -278,11 +280,34 @@ An AllternitOS image window shows six gates, read from the image's serial consol
 | `kernel` | `kernel-check ok` and `ALLTERNIT-OS READY kernel-interface=1` |
 | `shell` | `shell-tool-call ok` and `slot: confirmed slot=` |
 
+`parseBootGates(lines)` returns `{ gates, ... }` where each gate is `{ key, label, status }` and `status` is `passed`, `pending` or `failed`. The gate keys are `secureboot`, `manifest`, `verity`, `state`, `kernel` and `shell`, in that order. A `Kernel panic` line fails the gate that was running. The input is console lines only; nothing here reads a disk or a network.
+
+### Computer windows
+
+Opening a computer on the desktop (`openComputerWindow`, only when `isAciDesktopMounted()`) opens a `ComputerWindow` that moves through three stages from real data: **boot** (only if the computer is asleep; an AllternitOS image shows the six gates above, fed real event lines), then **auth** (`ComputerAuthGate`, below), then the **live** view (`ComputerViewport`, one pane per window). Before those it can sit in `loading`, `signed_out`, `error` or `missing`. Elsewhere (narrow layout, phone) the same actions fall back to the computer detail page. A window's title bar has a Full screen button; in full screen a bar offers Back to window and Close computer (the computer keeps running).
+
 ### Lock and computer auth
 
-The lock model (`src/shell/desktop/lock/lock-model.ts`) is pure data. Unlock always needs a proof from the surface: Touch ID or Windows Hello on Desktop, the account session on web. There is no app passcode. A surface with no way to prove a person reports `unavailable` and says so. A session that ended can only clear by signing in again. Idle computer windows lock after `IDLE_LOCK_MS`, 10 minutes (a safe default until Eoj picks).
+The lock model (`src/shell/desktop/lock/lock-model.ts`) is pure data. Unlock always needs a proof from the surface: Touch ID or Windows Hello on Desktop, the account session on web. There is no app passcode. A surface with no way to prove a person reports `unavailable` and says so. A session that ended can only clear by signing in again. The model has two layers. The **desktop lock** has reasons `user`, `system_lock_screen`, `suspend` and `session_ended`, and unlocks with a `UnlockProof` whose method is `touch_id`, `windows_hello` or `account_session`. Where the OS can prove presence (Desktop on macOS or Windows) the proof is the OS prompt; where it cannot, the Desktop falls back to `account_session` (sign in again) rather than leaving the lock open. A **window lock** is per computer window, with reasons `idle`, `user` and `suspend`. Input in a computer window calls `touchWindow`, throttled to once per 5 seconds, and `tickIdle` locks any tracked window idle for `IDLE_LOCK_MS`. `COMPUTER_WINDOW_IDLE_LOCK_MS` (in `ComputerWindow.tsx`) is that same constant: 10 minutes, a safe default until the idle time is chosen. A locked window shows `ComputerWindowLock` beside the live ones; Unlock goes through `requestWindowUnlock`, and a window that wakes from sleep shows the lock first.
 
 When a computer window opens, `ComputerAuthNeed` is one of `none`, `session_ended`, `host_key_changed` (with the old and new fingerprints) or `this_mac_presence`. The window shows boot if stopped, then this auth step, then the live view.
+
+### Desktop preload API
+
+In the Desktop app the renderer reaches the OS through `window.allternit`, exposed by the preload script (`surfaces/allternit-desktop/src/preload/index.ts`, typed in `src/types/electron-api.d.ts`). Two members matter here, both from the main app window only.
+
+| Call | What it does |
+| --- | --- |
+| `window.allternit.window.setFullScreen(on)` | Puts the OS window in or out of full screen. Returns whether full screen is now on. Companions: `isFullScreen()` and `onFullScreenChange(callback)`, which returns an unsubscribe function. |
+| `window.allternit.presence.available()` and `.confirm(reason)` | Whether Touch ID or Windows Hello exists (`touch-id`, `windows-hello` or `none`) and a confirm prompt. The renderer never receives a presence proof; the main process mints and attaches it. `onSystemEvent` reports `lock-screen`, `unlock-screen`, `suspend` and `resume`. |
+
+The older `window.fullscreen()` call is removed. It had no callers and ran without a check; use `setFullScreen`. The full-screen mode in the shell (`FullScreenMode`) is `real` (the OS window through `setFullScreen`, or the browser Fullscreen API on the web), `window` (fill the page when neither is available) or `off`. Ctrl+Cmd+F on macOS and F11 on Windows toggle it, on Desktop only. The saved layout may still carry an old `fullScreen` field from an earlier build; nothing reads it, so do not treat it as a setting.
+
+### Gizzi window commands and the agent cursor
+
+While the desktop is mounted it registers a `DesktopHost` (`desktop-executor.ts`). The Gizzi `shell` tool's `open`, `close`, `focus`, `arrange` and `get_state` commands go to that host first for desktop windows, and fall back to the navigation store when no host is mounted (narrow layout, other modes, phone). Only ACI views, computer windows and system windows open as desktop windows; other views navigate as before.
+
+Two window events drive the agent cursor. `aci:window-moved-by-agent` (`WINDOW_MOVED_BY_AGENT_EVENT`) fires once per window an `arrange` moved, with `{ instance_id, from, to }` zones. When the cursor takes hold of that window's title bar it fires `aci:window-glide` (`WINDOW_GLIDE_EVENT`) with `{ instance_id, duration, ease }`, and the window and cursor then travel together. A window moved by an agent holds at its old place until then. With reduced motion there is no cursor and the window moves at once.
 
 ### Autonomy level
 
@@ -291,9 +316,9 @@ GET /api/v1/kernel/autonomy
 PUT /api/v1/kernel/autonomy
 ```
 
-Served by allternit-api under the kernel authority routes. One level per account: `ask_first` (the default, also when nothing is stored), `ask_risky` or `full`. The Settings labels are Ask first, Balanced and Hands-off.
+Served by two backends with the same contract. allternit-api (the computer's runtime) stores the computer's level; cloud-api stores the account's cloud level, reached with the header `X-Allternit-Route: cloud` so the Desktop fetch layer does not forward it to the computer. Each is one level per account: `ask_first` (the default, also when nothing is stored), `ask_risky` or `full`. The Settings labels are Ask first, Balanced and Hands-off.
 
-Both return the same flat body:
+Both return the same flat body (the same on cloud-api):
 
 ```json
 { "ok": true, "level": "ask_first", "set_at": null, "consent_receipt_id": null }
@@ -306,8 +331,22 @@ Both return the same flat body:
 | `400` | `invalid_body` | `level` is missing or not one of the three values. |
 | `401` | n/a | Missing or invalid bearer token. |
 | `403` | `person_required` | The caller is a run token, agent credential, API key, MCP client or the model's own shell. Nothing changes. |
-| `403` | `presence_invalid` | A Desktop presence proof was sent and did not verify. Added by the Desktop presence step (D2-15e), a separate pull request from the route itself. |
+| `403` | `presence_not_confirmed` | Desktop only. Raised by the main process, before any request is sent, when the Touch ID or Windows Hello prompt was cancelled or failed. Nothing changes. |
+| `403` | `presence_invalid` | A Desktop presence proof was sent and did not verify (forged, expired, for another level, or an approval proof). Nothing changes. |
 | `503` | `store_unavailable` | The level could not be read. |
+
+**Two stored levels, one control.** The computer's runtime and the cloud each keep their own level. Control Center shows one level and a change writes both: first the cloud, then the active computer. If one write fails the control names which and shows both values. A client with no computer (web, PWA) writes the cloud only; the phones call the cloud directly and write a paired computer too. A refusal reads as: `person_required` only you can change this, signed in on this device; `presence_invalid` and `presence_not_confirmed` Allternit could not confirm it is you; `401` sign in again. On cloud-api the PUT takes a Clerk session only, so machine headers and API keys are `403 person_required`.
+
+**Autonomy proof.** On Desktop, the main process runs the OS presence prompt, naming the new level, then sends one header with the PUT:
+
+```text
+x-allternit-presence-proof: v1.<expires unix secs>.<hex HMAC-SHA256>
+HMAC data = "allternit.presence.autonomy.v1\nPUT\n/api/v1/kernel/autonomy\n<level>\n<expires unix secs>"
+```
+
+The key is the per-launch human-proof secret shared by Electron main and allternit-api only. The proof is bound to the method, the path and the level, lives a few minutes, and an approval proof never verifies as an autonomy proof. The server reads three outcomes: verified (recorded on the consent receipt), absent (Linux, a computer with no Touch ID or Hello, web and phone sessions; the change goes on) and invalid (403 `presence_invalid`). cloud-api does not check the proof; it records the header as present only.
+
+This level is not the per-bot autonomy mode. See [Autonomy modes](/guides/autonomy-modes) and [Bot autonomy](/guides/bot-autonomy) for those.
 
 ### Receipts
 
@@ -323,6 +362,19 @@ The Done record lists the signed receipts for an account.
 Each receipt row has `receipt_id`, `run_id`, `idx`, `kind`, `decision`, `schema_id`, `action`, `payload`, `payload_hash`, `prev_hash`, `hash`, `signature`, `key_id` and `created_at`. On the cloud list, `action` falls back to the action summary of the matching approval relay row when the payload names none.
 
 The verify report is `{ ok, rows, first_bad, signed_by_previous_key, previous_key_ids }`. On a failure `ok` is false and `first_bad` is `{ receipt_id, idx, reason }`, with `reason` one of `hash_mismatch`, `broken_link` or `bad_signature`. A row signed by an older key that still verifies counts under `signed_by_previous_key`, never as tampered.
+
+The Activity window and the notice that follows an action use a small client, `src/lib/kernel/receipts-api.ts`.
+
+| Part | Behaviour |
+| --- | --- |
+| Source | The active computer (`/api/v1/kernel/receipts`) when one is paired, else the cloud (`/api/v1/kernel/relay/receipts`, sent with `X-Allternit-Route: cloud`). `RECEIPTS_PAGE` is 50 rows a page; `before` is the last `idx` seen. |
+| Outcomes | `ok`, `signed_out` (401), `older_server` (404 or 405, no receipts route yet), plus a refusal with `code` and `status` (a 403 `person_required` reads as: the record is kept for your own signed-in account). |
+| Rows | Only the cloud list carries `action` and `next_before`. For a computer row the client derives the action from the payload by the cloud's own rule and starts the next page below the last `idx`. |
+| Verify state | One whole-chain report, applied per row by `rowVerifyState`: `verified` before the first bad row, `not_verified` from it on, `unchecked` for rows newer than the report, `checking` while the call is out. |
+
+The **Activity window** is the system window `system:activity` (`ACI_SYSTEM_WINDOWS`); `openActivityWindow()` opens it. It shows the rows with their verify state and the states loading, empty, signed out, older server and unavailable.
+
+**Receipt notice rules** (`receipt-watch.ts`). After an action that writes a receipt (an agent arranges windows, an approved action runs), the Island or `ReceiptToast` says "Done, recorded" only when the receipts API returns a row newer than the baseline taken before the action. The check polls at 600, 1800 and 4500 ms and the notice stays 6 seconds. There is no optimistic notice: an older server, a signed-out user, an unavailable record or an unreachable computer all end in silence. With the Island on, its receipt state carries the line and the toast renders nothing. With it off, the toast shows alone. Tapping it calls `openActivityWindow()`.
 
 ### Usage report
 
