@@ -210,6 +210,32 @@ Accounts used on a device are remembered under one key on both platforms: `allte
 - **Web:** `rememberAccount` runs on every Clerk-confirmed sign-in. Helpers: `listRememberedAccounts`, `forgetRememberedAccount`, `setRememberedAccountPlan`, `switchToRememberedAccount`, `addAnotherAccount`, `signInUrlFor`, `readSignInEmail`, `useRememberedAccounts`. A switch runs the person cleanup, then `signOut({ redirectUrl })` to `/sign-in?email=`. The PWA reads `?email=` in `fabric-session/App.tsx`. Electron hides the section.
 - **iOS:** `RememberedAccounts.*`, `PersonSwitchOrder.run` and `AccountSwitch.switchPerson(email:authManager:)`. The email is passed to Clerk's `AuthView.initialIdentifier(_:)` through `AuthManager.pendingSignInEmail`. A person change also runs `AccountSwitchCleanup.resetLocalState(reason:)`. Device credentials are keyed per Clerk user (`RuntimeCredentialKeys`).
 
+## App lock
+
+<Note>
+**Coming with the next release.** Built on open pull requests, not on main yet.
+</Note>
+
+The iPhone app and the Android app lock themselves. The lock is on by default, locks at launch, and locks again when you come back after more than 30 seconds away (`AppLockStore.grace` on iOS, `GRACE_MS` in `core/auth/AppLock.kt` on Android).
+
+- **Unlock.** Only the phone's own check unlocks: `LAContext` `deviceOwnerAuthentication` on iOS, `DeviceAuth.confirm` on Android. There is no app passcode. Turning the lock on or off needs the same check.
+- **Cover.** One full-screen cover with the A:// mark and one Unlock button. On iOS it also goes up on `.inactive`, so the app switcher shows the cover. On Android it is a `FLAG_SECURE` window that covers open sheets, and the recents thumbnail is hidden while the lock is on.
+- **Phone without a screen lock.** The switch is disabled and says why, with a row that opens the phone's security settings.
+- **Signed out.** iOS skips the launch lock when it knows you are signed out.
+- **Our own prompt.** On iOS the system prompt never counts as leaving the app, and a cancelled prompt does not ask again in a loop.
+- **Old setting.** iOS keeps the `allternit-face-id-lock` key, so a person who turned the old lock off keeps it off.
+- **Android 9.** The screen-lock intent is used on API 28, because its biometric prompt could not fall back to the PIN and PIN-only phones always failed.
+
+The web phone layout and the PWA have no device lock. They use the account session only.
+
+## Done record on Android
+
+<Note>
+**Coming with the next release.** Not on main yet. Checked in the Android code only; the iPhone app does not have this section in the same pull request.
+</Note>
+
+Under **Needs you**, the Android Inbox has a **Done** section: the signed receipts for the account, newest first, loaded a page at a time (`KernelReceiptClient.list`, from `GET /api/v1/kernel/relay/receipts`). A failed load keeps the rows already shown and says why. **Check the record** runs `GET /api/v1/kernel/relay/receipts/verify` only when you ask. When you answer an approval, the Island strip shows one receipt line for that request, but only if the list returns a row for it. Otherwise the strip stays quiet. The routes and the row shape are in [ACI API](/api/aci#receipts).
+
 ## iOS launch arguments (DEBUG builds)
 
 These open a screen directly, for screenshots and checks. They exist in DEBUG builds only, are listed in the onboarding bypass in `AllternitApp.swift`, and are constants on `LaunchArgument`. Add `-sample-workspace` for sample data (the Harbor Bakery workspace: bots, threads, projects, connectors and a computer); the Code ones also take `-code`.

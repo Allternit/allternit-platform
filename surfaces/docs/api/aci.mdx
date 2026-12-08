@@ -225,9 +225,114 @@ Approving a batch approves every listed call, each once. The push (`aci_approval
 | `404 Not Found` | `run_not_found` | `/api/aci/stop/:id` for another owner's run or an unknown id. |
 | `409 Conflict` | `run_stopped` / `breaker_paused` | A toolset call of a stopped or paused run. Stop and do not retry. |
 
+## ACI desktop contract
+
+<Note>
+Everything in this section is **coming with the next release**. It is built on open pull requests and is not on main yet. The routes below are not part of the gateway under `/api/aci`; the ACI desktop calls them next to it.
+</Note>
+
+The ACI desktop (Desktop and ai.allternit.com, wide layout) is windows over a desktop: a widget column on the left, a top band with the A:// pill, snap zones, and a dock. This section is the contract a client or another surface needs. For the user view, see the ACI desktop guide.
+
+### Storage keys
+
+Device-local, never synced. iOS and Android reuse the same key ids. They live in `SHELL_KEYS` in `src/shell/mode-hub/contract.ts` (allternit-ai).
+
+| Key | Holds |
+| --- | --- |
+| `allternit:aci:desktop` | JSON window layout: open windows with view id, position, size, snap zone and minimized flag. |
+| `allternit:aci:dock` | JSON array of ACI view ids pinned to the dock, in order. Default is `ACI_DOCK_DEFAULT_PINS`. |
+| `allternit:aci:widgets` | Which widgets show. Default `computers`, `needs-you`, `next-task`. |
+| `allternit:aci:views`, `allternit:aci:layout` | Existing keys: view order and hidden views, and list, grid or deck. |
+| `allternit:rail:views` | ACI views added straight to the rail. JSON array, default none. |
+
+### Widget ids
+
+`ACI_WIDGET_IDS` is `computers`, `needs-you`, `next-task` and `usage`. The first three are the default set. `usage` is a widget a person adds; it reads `GET /api/v1/me/usage/report?group_by=day` (see the usage report route below).
+
+### Layout constants
+
+Defined in `src/shell/desktop/aci-desktop-model.ts`. `computeZones(desktop, folded)` returns the snap zones for a desktop rectangle.
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `WIDE_BREAKPOINT` | 1000 px | At this width and wider the widget column sits on the left. Narrower, widgets sit in a top row and zones are full, top and bottom. |
+| `WIDGET_COLUMN_W` | 280 px | Width of the widget column. |
+| `ZONE_GAP` | 12 px | Gap between zones and around them. |
+| `TOP_BAND` | 46 px | Space the floating chrome keeps free. Zones start below it and a dragged window's top stops at it. |
+| `MIN_WINDOW` | 400 x 300 | Smallest window and smallest zone offered. Every view that opens as a window works at this size. |
+
+Zones on the wide desktop: `left` (60%) with `right-top` and `right-bottom` (the other 40%, stacked); `left-half` and `right-half`; `full`. A zone smaller than `MIN_WINDOW` is not offered. The set falls back from three zones, to halves, to full only.
+
+`widgetsFolded(state)` is true while at least one window is open and not minimized. The widget column then folds into one **Widgets** button in the top band beside the A:// pill, and the zones start at the desktop's left edge. The widgets return when the last window closes, or open as an overlay on click. Only the wide desktop has a column to fold. This is Eoj's snap layout pick d (a plus c), 2026-12-06.
+
+### Boot gates
+
+An AllternitOS image window shows six gates, read from the image's serial console (`src/shell/desktop/boot/boot-gates.ts`). There is no HTTP route. Each gate passes when its console lines appear, matched as plain substrings, the same lines `os/tools/mkimage/qemu-boot.sh` requires.
+
+| Gate | Line that passes it |
+| --- | --- |
+| `secureboot` | `secureboot: enabled` |
+| `manifest` | `slot: booting slot=` and `manifest: ok slot=` |
+| `verity` | `verity: ok slot=` (a failed slot that falls back and verifies counts as passed) |
+| `state` | `state: luks digest ok` and `state: luks open ok` |
+| `kernel` | `kernel-check ok` and `ALLTERNIT-OS READY kernel-interface=1` |
+| `shell` | `shell-tool-call ok` and `slot: confirmed slot=` |
+
+### Lock and computer auth
+
+The lock model (`src/shell/desktop/lock/lock-model.ts`) is pure data. Unlock always needs a proof from the surface: Touch ID or Windows Hello on Desktop, the account session on web. There is no app passcode. A surface with no way to prove a person reports `unavailable` and says so. A session that ended can only clear by signing in again. Idle computer windows lock after `IDLE_LOCK_MS`, 10 minutes (a safe default until Eoj picks).
+
+When a computer window opens, `ComputerAuthNeed` is one of `none`, `session_ended`, `host_key_changed` (with the old and new fingerprints) or `this_mac_presence`. The window shows boot if stopped, then this auth step, then the live view.
+
+### Autonomy level
+
+```http
+GET /api/v1/kernel/autonomy
+PUT /api/v1/kernel/autonomy
+```
+
+Served by allternit-api under the kernel authority routes. One level per account: `ask_first` (the default, also when nothing is stored), `ask_risky` or `full`. The Settings labels are Ask first, Balanced and Hands-off.
+
+Both return the same flat body:
+
+```json
+{ "ok": true, "level": "ask_first", "set_at": null, "consent_receipt_id": null }
+```
+
+`PUT` takes `{ "level": "ask_first" | "ask_risky" | "full" }` and needs a person's session. A change writes a consent receipt first, then the level, in one transaction; if the receipt fails, nothing changes. Money, client messages, deploys, new secret hosts and irreversible actions stay human-approved at every level.
+
+| Status | Error | Meaning |
+|--------|-------|---------|
+| `400` | `invalid_body` | `level` is missing or not one of the three values. |
+| `401` | n/a | Missing or invalid bearer token. |
+| `403` | `person_required` | The caller is a run token, agent credential, API key, MCP client or the model's own shell. Nothing changes. |
+| `403` | `presence_invalid` | A Desktop presence proof was sent and did not verify. Added by the Desktop presence step (D2-15e), a separate pull request from the route itself. |
+| `503` | `store_unavailable` | The level could not be read. |
+
+### Receipts
+
+The Done record lists the signed receipts for an account.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/kernel/receipts?limit=N&before=IDX` | allternit-api: the caller's receipts. Returns `{ "ok": true, "body": { "receipts": [...] } }`. |
+| `GET` | `/api/v1/kernel/receipts/verify` | allternit-api: recompute the chain. Returns `{ "ok": true, "body": report }`. |
+| `GET` | `/api/v1/kernel/relay/receipts?limit=N&before=IDX` | Cloud API, Clerk session only. Newest first, 50 by default and 200 at most. Returns `{ "ok": true, "body": { "receipts": [...], "next_before": IDX } }`; `next_before` is null on the last page. |
+| `GET` | `/api/v1/kernel/relay/receipts/verify` | Cloud API, Clerk session only. Same report shape. |
+
+Each receipt row has `receipt_id`, `run_id`, `idx`, `kind`, `decision`, `schema_id`, `action`, `payload`, `payload_hash`, `prev_hash`, `hash`, `signature`, `key_id` and `created_at`. On the cloud list, `action` falls back to the action summary of the matching approval relay row when the payload names none.
+
+The verify report is `{ ok, rows, first_bad, signed_by_previous_key, previous_key_ids }`. On a failure `ok` is false and `first_bad` is `{ receipt_id, idx, reason }`, with `reason` one of `hash_mismatch`, `broken_link` or `bad_signature`. A row signed by an older key that still verifies counts under `signed_by_previous_key`, never as tampered.
+
+### Usage report
+
+`GET /api/v1/me/usage/report` (allternit-api, forwarded to the cloud API) feeds the usage widget. It takes `group_by` (`day`, `model`, `project`, `key` or `client`), `from` and `to`, and returns `{ object, group_by, from, to, rows: [{ group, requests, prompt_tokens, completion_tokens, cost_usd }] }`. It answers `503 usage_metering_unavailable` when the backend has no cloud API URL. The widget shows 7 days by day, with requests per day as the bars. See [Me API](/api/me).
+
 ## Related pages
 
 - [Authentication](/api/authentication)
 - [Agents API](/api/agents)
 - [Sessions API](/api/sessions)
+- [Me API](/api/me)
+- [Authority kernel](/architecture/authority-kernel)
 - [Realtime Audio](/api/realtime-audio)
