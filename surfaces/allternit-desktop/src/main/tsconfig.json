@@ -4,8 +4,9 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "lib": ["ES2022"],
-    "outDir": "../../dist/main",
-    "rootDir": ".",
+    "outDir": "../../dist",
+    // rootDir is src/ so main can import ../shared; output stays dist/main + dist/shared.
+    "rootDir": "..",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
