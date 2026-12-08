@@ -249,11 +249,21 @@ internal enum class BotSettingsPage(val title: String, val icon: Int, val tag: S
 /**
  * The bot's settings (Bot › Settings tab, the bot page's Workspace pill, the chief dock's link): the eight hub
  * rows, then Publish to Marketplace. Replaces the flat AgentDetailView list; every control it had lives on a page.
+ * [openPage] opens straight on one page (the bot Memory tab's Files and Behavior tiles); with [onPageClosed] set,
+ * leaving a page calls it instead of showing the hub rows.
  */
 @Composable
-internal fun BotSettingsHubView(bot: BotRecord, store: BotModeStore, nav: BotNavigator, host: BotsHost?) {
+internal fun BotSettingsHubView(
+    bot: BotRecord,
+    store: BotModeStore,
+    nav: BotNavigator,
+    host: BotsHost?,
+    openPage: BotSettingsPage? = null,
+    onPageClosed: (() -> Unit)? = null,
+) {
     val c = AllternitTheme.colors
-    var page by remember(bot.id) { mutableStateOf<BotSettingsPage?>(null) }
+    var page by remember(bot.id, openPage) { mutableStateOf(openPage) }
+    val closePage: () -> Unit = { if (onPageClosed != null) onPageClosed() else { page = null } }
     var abilities by remember(bot.id) { mutableStateOf<BotLoad<BotAbilities>>(BotLoad.Loading) }
     var triggers by remember(bot.id) { mutableStateOf<BotLoad<List<BotTrigger>>>(BotLoad.Loading) }
     var abilitiesTick by remember { mutableIntStateOf(0) }
@@ -264,10 +274,10 @@ internal fun BotSettingsHubView(bot: BotRecord, store: BotModeStore, nav: BotNav
 
     val current = page
     if (current != null) {
-        BackHandler { page = null }
+        BackHandler(onBack = closePage)
         Column(Modifier.fillMaxSize().testTag("botSettingsPage_${current.tag}")) {
             Row(
-                Modifier.padding(horizontal = 8.dp).heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) { page = null }.padding(horizontal = 8.dp).testTag("botSettingsBack"),
+                Modifier.padding(horizontal = 8.dp).heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = closePage).padding(horizontal = 8.dp).testTag("botSettingsBack"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(painterResource(DesignR.drawable.ph_caret_left), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
@@ -280,6 +290,7 @@ internal fun BotSettingsHubView(bot: BotRecord, store: BotModeStore, nav: BotNav
                         bot, nav, host?.backend, signedIn = signedIn,
                         onOpenBehavior = { page = BotSettingsPage.Behavior }, onOpenFiles = { page = BotSettingsPage.Knowledge },
                         onOpenDrive = { host?.openSettingsPage("memory-drive") },
+                        onAddComputer = host?.openComputers,
                     )
                     else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                         when (current) {

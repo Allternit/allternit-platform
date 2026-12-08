@@ -226,9 +226,6 @@ data class BotChannel(val accountId: String, val provider: String, val displayNa
     val label: String get() = displayName?.takeIf { it.isNotEmpty() } ?: provider.replaceFirstChar { it.uppercase() }
 }
 
-/** iOS BotMemoryItem. */
-data class BotMemoryItem(val id: String, val content: String, val type: String, val source: String?, val createdAt: String)
-
 /** iOS WorkspaceFileInfo. */
 data class WorkspaceFileInfo(val path: String, val sizeBytes: Int, val modifiedAt: String?) {
     val sizeLabel: String get() = if (sizeBytes < 1024) "$sizeBytes B" else String.format(java.util.Locale.US, "%.1f KB", sizeBytes / 1024.0)
@@ -515,10 +512,6 @@ object BotsApi {
         get("bots/${esc(botId)}/report-card?days=$days", "load the report card") { ReportCardData.parse(it) }
 
     // Memory and channels
-    suspend fun listMemories(botId: String): BotsResult<List<BotMemoryItem>> = get("cowork/memory?bot=${esc(botId)}&limit=200", "load memory") { j ->
-        j.listUnder("memories").mapNotNull { o -> BotMemoryItem(o.str("id") ?: return@mapNotNull null, o.str("content").orEmpty(), o.str("type") ?: "fact", o.str("source"), o.str("created_at").orEmpty()) }
-    }
-
     suspend fun addMemory(botId: String, content: String): BotsResult<JsonElement> =
         send("POST", "cowork/memory", buildJsonObject { put("bot", botId); put("content", content); put("type", "fact"); put("source", "user") }, "teach the bot")
 

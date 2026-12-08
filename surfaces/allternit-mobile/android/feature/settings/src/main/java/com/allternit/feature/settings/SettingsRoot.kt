@@ -94,6 +94,8 @@ class SettingsHost(
     val openAppManager: (() -> Unit)? = null,
     /** Settings > MCP servers > Events (MCP Events 4.12): the Events list lives in :feature:shell with the watch sheet. Null hides the row. */
     val eventsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
+    /** Memory and Reflect's "Add a computer" (no running computer): opens Computers, where Add a computer pairs one. Null hides the action. */
+    val openComputers: (() -> Unit)? = null,
 )
 
 /** One page in Settings (iOS SettingsPageID + `phone: {section, order}`). */

@@ -119,7 +119,7 @@ When a computer subagent works for a chat, the chat shows one line for it with i
 - **Reflect** writes a short story about your past month, 3 months or year with Gizzi. It shows your topics, a few prompts, your most active day, your peak hour and your days active. It writes only when you tap **Write reflection** or refresh.
   - While it writes, a page draws itself.
   - On a refresh, the old story stays under shimmer lines and the controls dim.
-  - With no computer connected, it asks you to connect one.
+  - With no computer connected, it asks you to connect one. **Add a computer** opens Computers.
   - **Hold to delete** removes the stored reflections.
 - **History**, **Documents** and **Knowledge** stay below. **Generate memory from chat history** is saved on this phone only.
 
@@ -129,10 +129,11 @@ A bot's **Memory** page uses the same capsule, scoped to that bot. You reach it 
   - **About the bot** and **About you** count the bot's memories. Tap either to open Saved.
   - **Files** opens Knowledge and files.
   - **Behavior** opens the bot's Behavior page. It reads "Inherits Gizzi" when nothing is set.
+  - From the bot's Memory tab, **Files** and **Behavior** open their page in place. Back returns to the Memory tab.
 - Under the tiles are the **Upkeep** rows (Sleep and Memory Drive), then **What the bot knows**.
 - **Saved** groups entries into **About the bot** and **About you**. A bot entry can be shared with every bot. Under the list are the **memory map** and **Tidy now**. The capsule's **Add** saves a new memory.
 
-Signed out, each part asks you to sign in. A runtime too old for a part says to update Allternit. With no computer, a part says it needs one.
+Signed out, each part asks you to sign in. A runtime too old for a part says to update Allternit. With no computer, a part says it needs one and offers **Add a computer**, which opens Computers.
 
 ## Rating the app
 
@@ -173,6 +174,8 @@ Phone Link before version 0.4.0 was a separate app called **Allternit Phone Link
   - The Limits row reads quiet hours from cloud-api `GET /api/v1/notifications/quiet-hours`.
   - Summary, Ask and Reflect spend model tokens, so they run only on a tap. 401 means signed out, 503 means no engine (the ConnectScene block), and 404 means an older runtime.
   - `BotsHost.openSettingsPage(id)` opens Settings › Notifications and the Memory Drive from bot screens.
+  - The no-engine **Add a computer** action uses `SettingsHost.openComputers` (Settings › Memory) and `BotsHost.openComputers` (the bot Memory page). The shell opens the Computers section for both, the same place as the no-computer card and Meetings. A null route hides the action.
+  - The bot Memory tab opens Files and Behavior through `BotSettingsHubView(openPage, onPageClosed)`, so back returns to the tab.
   - The Reflect generating art is `EmptyArtKind.Writing`, ported from web `WritingArt`. It loops in 4.25 s, not 4.8 s, so the art clock's 17 s wrap never lands mid-stroke.
 - Notification delegation is `DelegationService` plus `NotificationPermissionRequestActivity` (both from `androidbrowserhelper`) and the `POST_NOTIFICATIONS` permission, declared in `src/main`.
 - **Files drive** (both builds, `src/main/java/com/allternit/app/files/`): `AllternitDocumentsProvider` (authority `<applicationId>.files`, one root per computer) speaks [Files drive protocol v2](/api/files-drive) over the cloud relay (`POST /api/v1/runtime-devices/:id/proxy`, relay candidate from `GET /api/v1/computer-files/:id/endpoints`). Android is never the owning device and has no mesh in the Google Play build, so it always uses the relay. The contract types are compiled straight from `contracts/files-drive/gen/FilesDriveContract.gen.kt` (a Gradle source dir) and read with `WireJson`, so there is no serialization dependency.

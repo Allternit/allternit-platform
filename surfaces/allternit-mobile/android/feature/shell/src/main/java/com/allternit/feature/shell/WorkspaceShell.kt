@@ -834,6 +834,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
         openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
+        openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
     )
 
     /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
@@ -1325,6 +1326,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 openCowork = { page = ShellPage.Section(RailRow("cowork", "Cowork", DesignR.drawable.ph_desktop)) },
                                 startChat = startChatWithPrompt,
                                 eventsPage = { onBack -> McpEventsPage(onBack, onConnect = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) }) },
+                                // Memory / Reflect "Add a computer": Computers, the same place the no-computer card, ChatRuntime.onPair and Meetings go.
+                                openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
                             ),
                         )
                         ShellPage.AllChats -> SessionOverviewScreen(
