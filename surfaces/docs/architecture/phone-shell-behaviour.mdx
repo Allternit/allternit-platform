@@ -252,3 +252,10 @@ Shell and review arguments: `-shell-mode bots|code|aci|home` starts in that mode
 | `-calm-accounts-switch-failed` | The accounts card after a refused switch. |
 | `-calm-signin-prefill` | Sign-in with an email filled in. |
 | `-calm-usage` | The Usage page. |
+
+
+## Drawer editor preferences
+
+The shared Edit sheet exposes Rail, Widgets, Modes and Recents; iOS and web also expose Dock. Add a view and Pinned chats remain navigable during reordering. The switcher preferences append missing Home (`chat`), Code (`code`), Bots (`bot`) and ACI (`browser`) entries when reading older data. Bots opens the existing Bots rail and retains the underlying workspace mode.
+
+Round view shortcuts use `allternit:rail:icons`, a JSON array of ACI view IDs in insertion order. All clients filter unknown and duplicate IDs. Each shortcut calls the same view route as a drawer row. These preferences remain device-local and require no server endpoint. A horizontally scrolling strip preserves touch targets on narrow drawers.

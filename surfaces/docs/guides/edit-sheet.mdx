@@ -19,15 +19,15 @@ On a computer, the sheet slides out from the right edge of the rail, and the rai
 
 ## Tabs
 
-- **Rail.** Drag the ACI views to change their order, or hide one. ACI home, the ACI rail, the dock and the launcher all use this order. Under **Views on the Home and Code rail**, a view you add is its own row in the rail. Sections are folders of views and chats. Make one with **New section**, or use **Put chats into sections in the rail** to arrange them in the rail itself.
+- **Rail.** Drag the ACI views to change their order, or hide one. ACI home, the ACI rail, the dock and the launcher all use this order. Under **Views on the Home and Code rail**, a view you add is its own row in the rail. Sections are folders of views and chats. **Add a view** and **Pinned chats** stay usable during reordering. **Drawer icons** adds round shortcuts that open their chosen views, in insertion order. Make a section with **New section**, or use **Put chats into sections in the rail** to arrange them in the rail itself.
 - **Widgets.** Pick up to two views to show as big cards at the top of the rail. A third pick replaces the older one. On a computer, switches below turn the desktop widgets on and off: Computers, Needs you, Next task and Usage. On a phone, they turn the ACI home widgets on and off.
-- **Dock.** Turn each view on or off in the ACI dock. The dock shows them in the Rail tab's order. On the iPhone this is the dock on ACI home. Android's ACI home has no dock, so Android has no Dock tab.
-- **Modes.** Reorder or hide Home and Code in the mode switcher. Choose where the switcher shows: **In the rail** (on by default) and **Above the composer** (off by default). One of the two always stays on. On a computer, ⌘K still reaches every mode.
+- **Dock.** Turn each view on or off in the ACI dock. The dock shows them in the Rail tab's order. On the iPhone this is the dock on ACI home. On iOS and web phone/PWA the dock fits the visible icons and padding, scrolls only when they exceed the available width, and disappears when empty. Android's ACI home has no dock, so Android has no Dock tab.
+- **Modes.** Reorder or hide Home, Code, Bots and ACI in the mode switcher. Bots opens the existing Bots rail over your current workspace. Choose where the switcher shows: **In the rail** (on by default) and **Above the composer** (off by default). One of the two always stays on. On a computer, ⌘K still reaches every mode.
 - **Recents.** Show 3, 5 or 10 recent chats, with **Show more** and **See all**.
 
 ## A layout for one mode
 
-On a computer, **Layout for** at the top of the sheet picks **All modes**, **Home**, **Code**, **Bots** or **ACI**. With **All modes**, a change applies everywhere. To give one mode its own rail views, widgets and dock, pick it and turn on **has its own layout**. It starts as a copy of All modes. Turn it off to go back to All modes. On a phone, **Layout for** applies to the widgets.
+On a computer, **Layout for** at the top of the sheet picks **All modes**, **Home**, **Code**, **Bots** or **ACI**. With **All modes**, a change applies everywhere. To give one mode its own rail views, widgets and dock, pick it and edit a setting; web creates its own layout on that first change. You can also turn on **has its own layout**. It starts as a copy of All modes. Turn it off to go back to All modes. On a phone, **Layout for** applies to the widgets.
 
 ## Where it is stored
 
@@ -38,7 +38,8 @@ The settings are kept on each device. They are not synced between devices.
 | ACI views order and hidden views | `allternit:aci:views` |
 | Dock views | `allternit:aci:dock` |
 | Views added to the rail | `allternit:rail:views` |
-| Mode switcher | `allternit:rail:modes` (`order`, `hidden`, `inRail`, `inComposer`; ids `chat` and `code`) |
+| Round drawer shortcuts | `allternit:rail:icons` (JSON array of ACI view IDs, insertion order) |
+| Mode switcher | `allternit:rail:modes` (`order`, `hidden`, `inRail`, `inComposer`; ids `chat`, `code`, `bot` and `browser`) |
 | One mode's own layout (computer) | `allternit:rail:mode-layouts` |
 | Recents count | `allternit:rail:recents-count` |
 
