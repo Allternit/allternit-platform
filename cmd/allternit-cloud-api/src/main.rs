@@ -363,6 +363,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     allternit_cloud_api::services::inference_settlement::start_request_body_purge_task(state.db.clone());
     // Spaces beta: hard-delete spaces 30 days after they went to the trash (hourly).
     allternit_cloud_api::routes::spaces::start_space_purge_task(state.db.clone());
+    allternit_cloud_api::services::drive_google::start_worker(state.clone());
 
     // Start executor service (background task): claims queued runs and
     // dispatches them to online registered gizzi instances.
