@@ -31,6 +31,10 @@ enum BotRoute: Hashable {
     case home(String)
     /// The existing agent editor (Features/Agents/AgentDetailView).
     case settings(String)
+    /// A bot settings hub page (Behavior, Abilities, Triggers, Limits, Runs on).
+    case botSettings(String, BotSettingsPage)
+    /// The account-wide Notifications screen (Quiet hours), from a bot's Limits.
+    case quietHours
     /// What the bot made in its chats.
     case artifacts(String)
     /// A project's pane, full screen (openPhonePane on the web).
@@ -52,7 +56,7 @@ extension BotRoute {
         case .chat(let id, _), .page(let id), .botComputer(let id), .tasks(let id), .routines(let id),
              .memory(let id), .channels(let id), .soul(let id), .skills(let id), .usage(let id),
              .model(let id), .phone(let id), .stage(let id), .home(let id), .settings(let id),
-             .artifacts(let id):
+             .artifacts(let id), .botSettings(let id, _):
             return id
         case .threads(let id):
             return id
@@ -184,6 +188,10 @@ struct BotsModeRootView: View {
                 ?? store.bots.dropFirst().first ?? store.bots.first else { return }
             openedBotDetail = true
             navigator.path = [.page(bot.id)]
+            // `-open-bot-settings <behavior|abilities|triggers|limits|runs-on>`: one hub page on top.
+            if let raw = UserDefaults.standard.string(forKey: "open-bot-settings"), let page = BotSettingsPage(rawValue: raw) {
+                navigator.path.append(.botSettings(bot.id, page))
+            }
         }
         // `-open-bot-project <title>`: opens that project once projects load.
         .onChange(of: store.projects.count) { _, _ in
@@ -340,6 +348,10 @@ struct BotRouteDestination: View {
             withBot(botId) { BotHomeView(initialAgent: $0) }
         case .settings(let botId):
             withBot(botId) { AgentDetailView(initialAgent: $0) }
+        case .botSettings(let botId, let page):
+            withBot(botId) { BotSettingsPageView(bot: $0, page: page) }
+        case .quietHours:
+            NotificationsSettingsView()
         case .artifacts(let botId):
             withBot(botId) { BotArtifactsList(bot: $0) }
         case .projectPane(let context, let kind):

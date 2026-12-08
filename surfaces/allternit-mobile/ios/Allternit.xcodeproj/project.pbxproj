@@ -206,6 +206,7 @@
 		238990DB0C02F7F81E9F86BA /* ComputerChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6281CD4D20CECB809EA057DF /* ComputerChip.swift */; };
 		239DD97E2CE53C524C621776 /* ACIAgentRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7AEC5CF2FBE0926C09D8DDF /* ACIAgentRunView.swift */; };
 		23CE1271CE8D9186281FC6C6 /* SampleConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C3DC79ABF3A975A524B4F9 /* SampleConnections.swift */; };
+		A1B0C0DE70000000000000B2 /* SampleBotSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE70000000000000A1 /* SampleBotSettings.swift */; };
 		240917A25FCDF5B82CE154C3 /* DirectoryPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658E02CA129B540E7FB1C35B /* DirectoryPages.swift */; };
 		243F02F9BD954D9F0C19F241 /* VoiceKeyHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E66655A443CC48590BB98C9 /* VoiceKeyHandoff.swift */; };
 		24544D44D953A515CA693DF9 /* ACIPhoneChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10FBC416BB357D8C57841986 /* ACIPhoneChrome.swift */; };
@@ -1161,6 +1162,8 @@
 		A1B0C0DE00000000000000B2 /* BotAccentPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE00000000000000A1 /* BotAccentPalette.swift */; };
 		A1B0C0DE10000000000000B2 /* BotLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE10000000000000A1 /* BotLook.swift */; };
 		A1B0C0DE20000000000000B2 /* BotLookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE20000000000000A1 /* BotLookSheet.swift */; };
+		A1B0C0DE50000000000000B2 /* BotSettingsAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE50000000000000A1 /* BotSettingsAPI.swift */; };
+		A1B0C0DE60000000000000B2 /* BotSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B0C0DE60000000000000A1 /* BotSettingsViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1891,6 +1894,7 @@
 		958A7E90552280201977CBEE /* BotsModeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotsModeRootView.swift; sourceTree = "<group>"; };
 		95AF73E67CB65FC018345E57 /* NewOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewOrbView.swift; sourceTree = "<group>"; };
 		95C3DC79ABF3A975A524B4F9 /* SampleConnections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleConnections.swift; sourceTree = "<group>"; };
+		A1B0C0DE70000000000000A1 /* SampleBotSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBotSettings.swift; sourceTree = "<group>"; };
 		95E7B3B373CACF55CD3AD9DF /* LibrarySectionChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySectionChrome.swift; sourceTree = "<group>"; };
 		961063CCBEF83B2586001DD8 /* fit-vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "fit-vectors.json"; sourceTree = "<group>"; };
 		961BB58A20AB9B37F5FF228B /* SettingsLoadFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLoadFailure.swift; sourceTree = "<group>"; };
@@ -2306,6 +2310,8 @@
 		A1B0C0DE00000000000000A1 /* BotAccentPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotAccentPalette.swift; sourceTree = "<group>"; };
 		A1B0C0DE10000000000000A1 /* BotLook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLook.swift; sourceTree = "<group>"; };
 		A1B0C0DE20000000000000A1 /* BotLookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLookSheet.swift; sourceTree = "<group>"; };
+		A1B0C0DE50000000000000A1 /* BotSettingsAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotSettingsAPI.swift; sourceTree = "<group>"; };
+		A1B0C0DE60000000000000A1 /* BotSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotSettingsViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2557,6 +2563,7 @@
 				DA96AABEE5F2FA1A61A5217C /* VendorGroupTurn.swift */,
 				B0EC1FBB82D99499B31954CB /* CreateBot */,
 				A1B0C0DE9000000000000C3 /* Look */,
+				A1B0C0DE9100000000000C3 /* Settings */,
 			);
 			path = Bots;
 			sourceTree = "<group>";
@@ -4009,6 +4016,7 @@
 			isa = PBXGroup;
 			children = (
 				95C3DC79ABF3A975A524B4F9 /* SampleConnections.swift */,
+				A1B0C0DE70000000000000A1 /* SampleBotSettings.swift */,
 				B0C0DD1C3C60FF988DFCDF96 /* SampleMeetings.swift */,
 				ABC21CF93092F6F12C6D3F1D /* SampleURLProtocol.swift */,
 				57BDA9262B36E4ECA01440F2 /* SampleUsage.swift */,
@@ -4567,6 +4575,15 @@
 				A1B0C0DE20000000000000A1 /* BotLookSheet.swift */,
 			);
 			path = Look;
+			sourceTree = "<group>";
+		};
+		A1B0C0DE9100000000000C3 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				A1B0C0DE50000000000000A1 /* BotSettingsAPI.swift */,
+				A1B0C0DE60000000000000A1 /* BotSettingsViews.swift */,
+			);
+			path = Settings;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -5357,6 +5374,8 @@
 				A1B0C0DE20000000000000B2 /* BotLookSheet.swift in Sources */,
 				A1B0C0DE10000000000000B2 /* BotLook.swift in Sources */,
 				A1B0C0DE00000000000000B2 /* BotAccentPalette.swift in Sources */,
+				A1B0C0DE50000000000000B2 /* BotSettingsAPI.swift in Sources */,
+				A1B0C0DE60000000000000B2 /* BotSettingsViews.swift in Sources */,
 				9A77C24973D4626B29002595 /* BotDesktop.swift in Sources */,
 				A7C3E5D19B2F4A6081D3C5E8 /* RuntimeSessionsClient.swift in Sources */,
 				8CB3086625EE546687479195 /* BotDesktopClient.swift in Sources */,
@@ -5895,6 +5914,7 @@
 				16EA99E23FF18243D69A33C9 /* SSHConnectionsStore.swift in Sources */,
 				9063AB02142DA8BE2ED9C9F1 /* SafariView.swift in Sources */,
 				23CE1271CE8D9186281FC6C6 /* SampleConnections.swift in Sources */,
+				A1B0C0DE70000000000000B2 /* SampleBotSettings.swift in Sources */,
 				C7A71124B158099BFC868B6C /* SampleMeetings.swift in Sources */,
 				F3BCD5BF99E4C223221C718E /* SampleURLProtocol.swift in Sources */,
 				1884F84A3162963C0B9085D4 /* SampleUsage.swift in Sources */,
