@@ -534,6 +534,7 @@ struct ACIDrawerViewList: View {
             onOpen(id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
+                ACICardPreview(id: id)
                 Image(systemName: ACIViewMeta.symbol(id))
                     .font(.system(size: 16))
                     .foregroundColor(Color("TextPrimary"))
