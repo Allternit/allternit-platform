@@ -313,6 +313,14 @@ pub const ERASE: &[(&str, &str)] = &[
     ("kernel_approval_relay", OWNER_USER),
     // Cross-runtime Stop all epochs (migration 175, Agents wall B5).
     ("computer_stop_epochs", OWNER_USER),
+    // Cloud kernel autonomy level (migration 178). Its consent receipt stays in kernel_receipts.
+    ("kernel_autonomy", OWNER_USER),
+    // Google Drive selected files (migration 182): sealed tokens, sign-in states and the
+    // extracted text. Their copies are user_files rows, removed with the user's objects.
+    // drive_google_cleanup is the pending revoke/delete queue; its worker empties it.
+    ("drive_google_files", USER),
+    ("drive_google_states", USER),
+    ("drive_google_connections", USER),
 ];
 
 /// Clears the user from rows that stay: kept records, and work that belongs to

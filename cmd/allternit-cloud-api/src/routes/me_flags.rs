@@ -428,7 +428,7 @@ mod tests {
         ));
         let user = json!({ "unsafe_metadata": { "introHomeSeenAt": "2026-11-23T12:00:00Z" } });
         let flags = flags_response(&user);
-        assert_eq!(flags["flags"].as_object().unwrap().len(), 10);
+        assert_eq!(flags["flags"].as_object().unwrap().len(), ALLOWED_FLAGS.len());
         assert_eq!(flags["flags"]["introHomeSeenAt"], "2026-11-23T12:00:00Z");
         assert_eq!(flags["flags"]["introCodeSeenAt"], Value::Null);
     }
