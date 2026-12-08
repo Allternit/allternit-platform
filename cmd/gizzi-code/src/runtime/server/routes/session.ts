@@ -1,3 +1,4 @@
+import { Guidance } from "@/runtime/session/guidance"
 import { Hono } from "hono"
 import { SessionHandoff } from "@/runtime/session/handoff"
 import { VendorMessage } from "@/runtime/session/vendor-message"
@@ -43,6 +44,22 @@ const log = Log.create({ service: "server" })
 
 export const SessionRoutes = lazy(() =>
   new Hono()
+    .get("/:sessionID/guidance",
+      describeRoute({ summary: "Get Guidance", operationId: "session.guidance.get",
+        responses: { 200: { description: "Validated Guidance state", content: { "application/json": { schema: resolver(Guidance.State) } } }, ...errors(404) } }),
+      validator("param", z.object({ sessionID: z.string() })),
+      async (c) => c.json(await Guidance.get(c.req.valid("param").sessionID)))
+    .patch("/:sessionID/guidance",
+      describeRoute({ summary: "Set Guidance", operationId: "session.guidance.patch",
+        responses: { 200: { description: "Validated Guidance state", content: { "application/json": { schema: resolver(Guidance.State) } } }, ...errors(400, 404), 409: { description: "Stale Guidance revision", content: { "application/json": { schema: resolver(z.object({ error: z.literal("guidance_revision_conflict"), state: Guidance.State })) } } } } }),
+      validator("param", z.object({ sessionID: z.string() })), validator("json", Guidance.Patch),
+      async (c) => {
+        try { return c.json(await Guidance.patch(c.req.valid("param").sessionID, c.req.valid("json"))) }
+        catch (error) {
+          if (error instanceof Guidance.Conflict) return c.json({ error: "guidance_revision_conflict", state: error.state }, 409)
+          throw error
+        }
+      })
     // Linked PRs (Contract A). The bulk route is registered first so the
     // literal "/prs" wins over "/:sessionID".
     .get(

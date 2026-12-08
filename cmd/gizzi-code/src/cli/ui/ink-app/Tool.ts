@@ -212,10 +212,19 @@ export type CompactProgressEvent =
   | { type: 'compact_start' }
   | { type: 'compact_end' }
 
+export type GuidanceShellEnvironment = {
+  GIZZI_CAP_SOCKET: string
+  GIZZI_CAP_TOKEN: string
+  GIZZI_CAP_BIN: string
+}
+
 export type ToolUseContext = {
+  /** Internal command-owned IPC, never populated from a model tool schema. */
+  guidanceShellEnvironment?: GuidanceShellEnvironment
   options: {
     commands: Command[]
     debug: boolean
+    guidanceProfile?: 'lean'
     mainLoopModel: string
     tools: Tools
     verbose: boolean
@@ -515,6 +524,8 @@ export type Tool<
    * Present on all MCP tools regardless of whether `name` is prefixed (mcp__server__tool)
    * or unprefixed (GIZZI_AGENT_SDK_MCP_NO_PREFIX mode).
    */
+  /** Internal binding of an MCP call closure to its endpoint config; never model metadata. */
+  mcpEndpointFingerprint?: string
   mcpInfo?: {
     serverName: string
     toolName: string

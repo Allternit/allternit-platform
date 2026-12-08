@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { forkInkGuidance } from './guidanceClient'
+import { getTranscriptPath as getGuidanceTranscriptPath } from './sessionStorage'
 import { feature } from 'bun:bundle'
 import type { UUID } from 'crypto'
 import { dirname } from 'path'
@@ -431,6 +433,10 @@ export async function processResumedConversation(
     if (modeWarning) {
       result.messages.push(createSystemMessage(modeWarning, 'warning'))
     }
+  }
+
+  if (opts.forkSession && opts.transcriptPath) {
+    await forkInkGuidance(opts.transcriptPath, getGuidanceTranscriptPath(), getSessionId())
   }
 
   // Reuse the resumed session's ID unless --fork-session is specified

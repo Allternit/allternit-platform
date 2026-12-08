@@ -1,0 +1,63 @@
+---
+title: Guidance
+description: Full, Lean and conservative Auto for native Gizzi sessions
+---
+
+Guidance selects the native session's instruction and tool-exposure profile. This implementation is under integration review. Executable verification and benchmarks have not run.
+
+| Selection | Behavior |
+| --- | --- |
+| `full` | Current default native profile. |
+| `lean` | Minimal descriptive instructions and Bash tool exposure. Authorized capabilities remain accessible through the scoped shell bridge. |
+| `auto` | Full with `no_evaluation_evidence` unless a versioned evaluation record matches the exact provider, model, task and environment. Model names do not select Lean. |
+
+Guidance does not change permissions, approvals, sandbox policy, connector grants, account tool bans, budget or audit settings.
+
+## Native CLI and start anywhere
+
+```bash
+gizzi run --guidance lean "Inspect the project and explain the entrypoint"
+gizzi start --folder /path/to/project --guidance auto --prompt "Inspect the project"
+gizzi run --session ses_example --guidance full "Continue"
+```
+
+An explicit startup selection must return the requested mode as `active`, with no `pending` value, before the task is sent. Pending, unsupported, mismatched and unavailable responses stop startup. On resume, omitting `--guidance` preserves the stored choice. A new session uses Full when no choice was supplied.
+
+`run --on <computer>` carries the same selection through the authenticated owner relay. It confirms native state before sending the first message. External start runtimes reject Guidance with an unsupported response.
+
+## Read and change state
+
+`/guidance full|lean|auto|status` is registered in the Ink TUI and controls its actual request loop. It displays requested, effective, pending, status, revision, context, reason, actual harness and next action when available.
+
+Root TUI `gizzi --guidance lean` selects the profile before the first request. Ink persists its selection beside the canonical transcript, bound to its identity and path. It does not cast an Ink UUID into a native HTTP session id. Full preserves the existing prompt/tool loop. Lean exposes wrapped Bash and bypasses preset context/continuation scaffolding. Ink Auto uses Full because that loop does not yet supply exact trusted task/environment evidence.
+
+After execution, a different profile remains pending until a fresh conversation. `/clear` carries the requested selection into the new conversation; a branch inherits the executed profile and retained context. External CLI/fabric models report unsupported. Returning from their retained history requires a fresh native conversation.
+
+Ink Lean disables automatic compaction and model fallback that would rewrite bound thinking. At a context limit it requires explicit recovery. Native HTTP sessions retain their own existing compaction recovery policy. Both paths preserve permissions and enforce bounded execution. These source paths require executable verification before release.
+
+## Live changes and retained context
+
+Busy updates persist the desired selection and return pending state. The runtime applies supported changes at a safe boundary. A different execution profile after execution has started can require a new session. The response exposes `new_session_required` and `nextAction: new_session` instead of silently changing provider context.
+
+Changing Guidance does not rewrite earlier provider thinking, messages or tool definitions. Full material retained in a conversation is disclosed as `context: retained`. A Full-to-Lean request does not promise a small fresh-session token count. A fork inherits the requested choice and executed profile with retained context. Deleting a session deletes its Guidance record.
+
+External CLI and Fabric brains expose unsupported state with external context and the actual harness. Their own prompts remain effective.
+
+## Shell capabilities and context
+
+The runtime supplies a command-scoped `guidance` frontend inside authorized native Bash execution. Discovery, search, schema and invocation use the canonical wrapped dispatcher. The token binds the session, command, approval context and cancellation signal; caller-supplied identity cannot grant access.
+
+```bash
+guidance '{"op":"list"}'
+guidance '{"op":"schema","name":"available_tool"}'
+guidance '{"op":"invoke","name":"available_tool","args":{}}'
+guidance '{"op":"context","action":"status"}'
+```
+
+The native runtime retains its existing compaction recovery and provider-bound-thinking pruning guard. Lean does not yet provide model-owned editable memory; its context compact/clear commands do not replace that recovery policy.
+
+The native HTTP runtime's local macOS/Linux bridge and narrow sandbox IPC placement are implemented. Ink has a separate command-scoped `gizzi-cap` frontend over its canonical dispatcher. Ink currently rejects sandboxed IPC because its existing adapter does not enforce exact socket isolation. It also rejects Windows, remote/VM and shell-prefix placement before starting a local process. Local Ink Bash already authorized without that sandbox can use the frontend. Executable verification is pending. VM, cloud-environment and Windows transport remain unsupported. Context compact and clear remain unsupported without a proven provider-safe codec. The bridge does not provide full Freehand parity.
+
+Approvals, connector-off checks, revocation, redaction, effect receipts and cancellation remain in the canonical runtime dispatcher. The frontend does not connect directly to MCP servers or receive provider secrets.
+
+See the [API contract](/api/guidance) for state fields and errors, and [Factory agents](/factory/agents) for per-agent startup selection.

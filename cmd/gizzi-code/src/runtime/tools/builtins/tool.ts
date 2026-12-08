@@ -102,6 +102,7 @@ export namespace Tool {
             )
           }
           ToolValidationRetry.recordSuccess(ctx.sessionID, id)
+          ctx.abort.throwIfAborted()
           const run = await execute(args, ctx)
           const result = label ? { ...run, metadata: { ...run.metadata, label } } : run
           // skip truncation for tools that handle it themselves

@@ -279,16 +279,28 @@ async fn start_route(
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "bad_request", "message": format!("Expected the session-start body: {e}"), "action": "Send {folder, runtime, origin}." }))).into_response()
         }
     };
+    let guidance = serde_json::from_slice::<Value>(&body).ok().and_then(|b| b.get("guidance").cloned());
+    if guidance.as_ref().is_some_and(|v| !matches!(v.as_str(), Some("full" | "lean" | "auto"))) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_guidance_mode"}))).into_response();
+    }
+    if guidance.is_some() && req.runtime != ENGINE_RUNTIME {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":"guidance_unsupported", "actualHarness":req.runtime}))).into_response();
+    }
     let idem = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).map(str::to_string);
     let (options, facts) = gather(&state, &headers).await;
     let store = state.terminal_sessions.clone();
     let confirm_bypass = req.confirm_bypass;
     let depth = req.origin.depth.unwrap_or(0);
     let (status, reply) = run_start(guards(), idem.as_deref(), relayed, enabled, &req, &facts, |plan, mode| {
-        launch(store, headers.clone(), plan, mode, confirm_bypass, depth)
+        launch(state.clone(), store, headers.clone(), plan, mode, confirm_bypass, depth, guidance.clone())
     })
     .await;
     if status == StatusCode::CREATED {
+        if let (Some(user), Some(id)) = (crate::auth::get_user(&headers), reply.get("sessionId").and_then(Value::as_str)) {
+            if crate::project_session_routes::register_owner(&state.db, id, &user.user_id).is_err() {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"could not record session ownership"}))).into_response();
+            }
+        }
         note_options(&options).await;
     }
     (status, Json(reply)).into_response()
@@ -344,12 +356,14 @@ where
 
 /// Runs one plan: the engine kind through the Gizzi engine, the terminal kind in a pane.
 async fn launch(
+    state: Arc<AppState>,
     store: crate::terminal_routes::TerminalSessionStore,
     headers: HeaderMap,
     plan: StartPlan,
     mode: Mode,
     confirm_bypass: bool,
     depth: u32,
+    guidance: Option<Value>,
 ) -> Result<Value, (StatusCode, Value)> {
     match plan {
         StartPlan::Engine { directory, mode, prompt, origin } => {
@@ -360,9 +374,10 @@ async fn launch(
                 "confirmBypass": confirm_bypass,
                 "origin": origin,
             });
-            if let Some(p) = prompt {
-                body["prompt"] = json!(p);
-            }
+            if let Some(selection) = &guidance { body["guidance"] = selection.clone(); }
+            // Own the session and confirm explicit Guidance before sending the first task.
+            // Older /session-start implementations may ignore new fields, so never send
+            // the prompt in this creation request.
             let url = format!("{}/v1/session-start", crate::agent_session_routes::gizzi_base());
             let res = crate::agent_session_routes::gizzi_client(&headers)
                 .post(url)
@@ -374,6 +389,39 @@ async fn launch(
             let status = res.status().as_u16();
             let reply: Value = res.json().await.unwrap_or_else(|_| StartError::RUNTIME_MISSING.body());
             if (200..300).contains(&status) {
+                let id = reply.get("sessionId").and_then(Value::as_str)
+                    .ok_or_else(|| (StatusCode::BAD_GATEWAY, json!({"error":"missing_session_id"})))?;
+                let user = crate::auth::get_user(&headers)
+                    .ok_or_else(|| (StatusCode::UNAUTHORIZED, json!({"error":"Unauthorized"})))?;
+                crate::project_session_routes::register_owner(&state.db, id, &user.user_id)
+                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"could not record session ownership"})))?;
+                let client = crate::agent_session_routes::gizzi_client(&headers);
+                let base = crate::agent_session_routes::gizzi_base();
+                if let Some(mode) = guidance.as_ref().and_then(Value::as_str) {
+                    let response = client.get(format!("{base}/v1/session/{}/guidance", urlencoding::encode(id)))
+                        .query(&[("directory", directory.to_string_lossy().as_ref())]).send().await
+                        .map_err(|_| (StatusCode::BAD_GATEWAY, json!({"error":"guidance_runtime_unavailable"})))?;
+                    let status = response.status();
+                    let value: Value = response.json().await.unwrap_or(json!({"error":"invalid_guidance_response"}));
+                    if !status.is_success() { return Err((status_of(status.as_u16()), value)); }
+                    if !crate::guidance_routes::selection_active(&value, mode) {
+                        return Err((StatusCode::CONFLICT, json!({"error":"guidance_not_active", "state":value})));
+                    }
+                }
+                if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
+                    let request = client.post(format!("{base}/v1/session/{}/message", urlencoding::encode(id)))
+                        .query(&[("directory", directory.to_string_lossy().as_ref())])
+                        .json(&json!({"parts":[{"type":"text", "text":prompt}]}));
+                    // Preserve start-anywhere's asynchronous first-turn behavior.
+                    // Native session events carry execution failures to callers.
+                    tokio::spawn(async move {
+                        match request.send().await {
+                            Ok(response) if response.status().is_success() => {},
+                            Ok(response) => tracing::warn!(status = %response.status(), "session-start first prompt failed"),
+                            Err(error) => tracing::warn!(%error, "session-start first prompt unavailable"),
+                        }
+                    });
+                }
                 Ok(reply)
             } else {
                 Err((status_of(status), reply))

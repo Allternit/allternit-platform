@@ -560,3 +560,8 @@ These routes are registered by the same router on the Allternit API node. See th
 - [Agent Preferences](/api/agent-preferences)
 - [Agent Runtimes](/api/agent-runtimes)
 - [Agent Operations](/api/agent-operations)
+
+
+## Guidance integration
+
+Create accepts optional `guidance: "full" | "lean" | "auto"` and forwards it to the native session. Read or update state through authenticated `/v1/session/:id/guidance` on the selected computer. See [Guidance API](/api/guidance).

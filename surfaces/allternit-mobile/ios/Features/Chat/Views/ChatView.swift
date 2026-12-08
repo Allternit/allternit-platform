@@ -541,7 +541,7 @@ struct ChatContentView: View {
             editingMessageId = nil
             if let newSessionId = newSessionId {
                 viewModel.loadSession(newSessionId)
-            } else {
+            } else if viewModel.currentSessionId != nil || !viewModel.messages.isEmpty {
                 viewModel.startNewSession()
             }
         }
@@ -678,7 +678,10 @@ struct ChatContentView: View {
     private var sessionLayout: some View {
         if !isTerminal, let binding = startStore.binding(for: viewModel.currentSessionId),
            binding.kind == .terminal, binding.terminalId != nil {
-            BoundTerminalThread(binding: binding)
+            VStack(spacing: 0) {
+                GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
+                BoundTerminalThread(binding: binding)
+            }
         } else if let binding = startStore.binding(for: viewModel.currentSessionId),
                   binding.kind == .engine, binding.sessionId != nil {
             // Approvals come from the bound computer, not the app's current one.
@@ -855,6 +858,8 @@ struct ChatContentView: View {
                 .sheet(item: $connectSheet) { sheet in
                     ConnectSheetView(sheet: sheet, store: ConnectionsStore.shared)
                 }
+
+            GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
 
             if isTerminal {
                 codeComposer(terminal: true)

@@ -93,6 +93,10 @@ export const TuiThreadCommand = cmd({
         type: "string",
         describe: "path to start gizzi in",
       })
+      .option("guidance", {
+        type: "string", choices: ["full", "lean", "auto"],
+        describe: "Guidance for the interactive conversation (profile changes require /clear)",
+      })
       .option("model", {
         type: "string",
         alias: ["m"],
@@ -344,6 +348,7 @@ export const TuiThreadCommand = cmd({
         fetch: customFetch,
         events,
         args: {
+          guidance: args.guidance,
           continue: args.continue,
           sessionID: args.session,
           agent: args.agent,

@@ -17,6 +17,7 @@ export type ShellProvider = {
       id: number | string
       sandboxTmpDir?: string
       useSandbox: boolean
+      guidanceShellFrontend?: boolean
     },
   ): Promise<{ commandString: string; cwdFilePath: string }>
 

@@ -131,6 +131,37 @@ final class AgentChatClient: ObservableObject, @unchecked Sendable {
         return await InstanceConnection.resolve()?.baseURL
     }
 
+    /// Resolve through this chat's pinned computer. Session record IDs are native IDs on
+    /// the gateway; startBinding/gizziSessionId explicitly override wrapper thread IDs.
+    func guidanceTarget(sessionId: String, binding: StartBinding? = nil) async throws -> GuidanceTarget {
+        if let binding {
+            guard binding.kind == .engine, let id = binding.sessionId else {
+                throw GuidanceFailure("External terminal session: Guidance unsupported (\(binding.runtime))")
+            }
+            return GuidanceTarget(baseURL: RuntimeRelayClient.relayBaseURL(runtimeId: binding.runtimeId),
+                                  sessionId: id, directory: binding.folder)
+        }
+        guard let base = await resolvedBaseURL() else { throw GuidanceFailure("Connect a computer to use Guidance") }
+        struct Record: Decodable {
+            struct Metadata: Decodable {
+                let directory: String?
+                let gizziSessionId: String?
+                let startBinding: StartBinding?
+            }
+            let id: String
+            let metadata: Metadata?
+        }
+        let api = APIClient(baseURL: base.appendingPathComponent("api/v1"), tokenProvider: { try await AuthManager.shared.getToken() })
+        let record: Record = try await api.get(path: "agent-sessions/\(Self.escape(sessionId))")
+        if let bound = record.metadata?.startBinding {
+            return try await guidanceTarget(sessionId: sessionId, binding: bound)
+        }
+        guard let directory = record.metadata?.directory, !directory.isEmpty else {
+            throw GuidanceFailure("Guidance unavailable: native session directory is missing")
+        }
+        return GuidanceTarget(baseURL: base, sessionId: record.metadata?.gizziSessionId ?? record.id, directory: directory)
+    }
+
     /// Response of `POST /api/v1/uploads` (upload_routes.rs).
     struct UploadResponse: Decodable {
         let uploadId: String
@@ -168,7 +199,8 @@ final class AgentChatClient: ObservableObject, @unchecked Sendable {
                        ephemeral: Bool = false,
                        persona: String? = nil,
                        permissionMode: String? = nil,
-                       extraMetadata: [String: String] = [:]) async throws -> AgentSession {
+                       extraMetadata: [String: String] = [:],
+                       workingDirectory: String? = nil) async throws -> AgentSession {
         // Harness & Bots 2.0: a plain chat started on a runtime other than
         // Allternit carries `runtime` + `brainMode`/`harness` (ChatRuntimeStore).
         var metadata: [String: String] = extraMetadata
@@ -191,6 +223,14 @@ final class AgentChatClient: ObservableObject, @unchecked Sendable {
             agentName: agentName,
             metadata: metadata.isEmpty ? nil : metadata
         )
+        if let directory = workingDirectory {
+            var request = try await client.authorizedRequest(path: "agent-sessions", method: "POST")
+            request.setValue(directory, forHTTPHeaderField: "x-gizzi-directory")
+            request.httpBody = try JSONEncoder().encode(body)
+            let (data, response) = try await client.send(request)
+            try client.validate(response)
+            return try JSONDecoder().decode(AgentSession.self, from: data)
+        }
         return try await client.post(path: "agent-sessions", body: body)
     }
 

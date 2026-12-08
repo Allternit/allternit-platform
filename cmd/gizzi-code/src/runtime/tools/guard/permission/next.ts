@@ -278,6 +278,7 @@ export namespace PermissionNext {
   export const ask = fn(
     Request.partial({ id: true }).extend({
       ruleset: Ruleset,
+      signal: z.custom<AbortSignal>((value) => value instanceof AbortSignal).optional(),
       // Optional per-call mode override (e.g. the mobile composer's per-message
       // `toolAccess` option). When set, it is used instead of the session's
       // persisted mode for this evaluation only — the session mode is never
@@ -286,10 +287,12 @@ export namespace PermissionNext {
     }),
     async (input): Promise<ReplyData | undefined> => {
       const s = await state()
-      const { ruleset, mode: modeOverride, ...request } = input
+      const { ruleset, signal, mode: modeOverride, ...request } = input
+      signal?.throwIfAborted()
       const app = await isAppSession(request.sessionID)
       const destructive = request.metadata?.destructive === true
       for (const pattern of request.patterns ?? []) {
+        signal?.throwIfAborted()
         const mode = modeOverride ?? (await getMode(request.sessionID))
         let rule = evaluatePolicy(request.permission, pattern, {
           configured: ruleset,
@@ -375,8 +378,9 @@ export namespace PermissionNext {
             sessionId: request.sessionID,
             payload: { tool: request.permission, patterns: request.patterns, requestID: id },
           })
-          const decided = (action: "allow" | "deny") =>
-            KernelTurn.noteGateDecision(callID, { permission: request.permission, pattern, action, source: "user_reply" })
+          signal?.throwIfAborted()
+          const decided = (action: "allow" | "deny", source = "user_reply") =>
+            KernelTurn.noteGateDecision(callID, { permission: request.permission, pattern, action, source })
           KernelTurn.noteGateDecision(callID, { permission: request.permission, pattern, action: "ask", source: rule.source ?? "default" })
           return new Promise<ReplyData | undefined>((resolve, reject) => {
             const info: Request = {
@@ -385,23 +389,39 @@ export namespace PermissionNext {
               // Ask metadata carries the review: {class, risk, authorized, reason}.
               metadata: { ...request.metadata, review: ActionReview.metadata(review) },
             }
+            let cancelled = false
+            const cancel = () => {
+              const pending = s.pending[id]
+              if (!pending || pending.info.sessionID !== request.sessionID) return
+              delete s.pending[id]
+              cancelled = true
+              Bus.publish(Event.Replied, { sessionID: request.sessionID, requestID: id, reply: "reject" })
+              pending.reject(signal?.reason ?? new Error("Permission request cancelled"))
+            }
+            const cleanup = () => signal?.removeEventListener("abort", cancel)
             s.pending[id] = {
               info,
               ruleset,
               review,
               resolve: (v: any) => {
+                cleanup()
+                if (signal?.aborted) { reject(signal.reason); return }
                 decided("allow")
                 resolve(v)
               },
               reject: (e: any) => {
-                decided("deny")
+                cleanup()
+                decided("deny", cancelled ? "command_cancelled" : "user_reply")
                 reject(e)
               },
             }
             Bus.publish(Event.Asked, info)
+            signal?.addEventListener("abort", cancel, { once: true })
+            if (signal?.aborted) cancel()
           })
         }
         if (rule.action === "allow") {
+          signal?.throwIfAborted()
           KernelTurn.noteGateDecision(callID, { permission: request.permission, pattern, action: "allow", source: rule.source ?? "default" })
           continue
         }

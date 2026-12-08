@@ -22,6 +22,7 @@ export const StartCommand = cmd({
       .option("folder", { type: "string", describe: "folder path on that computer" })
       .option("runtime", { type: "string", describe: "coding tool (default allternit)" })
       .option("mode", { type: "string", choices: [...START_MODES], describe: "permission mode" })
+      .option("guidance", { type: "string", choices: ["full", "lean", "auto"], describe: "initial native Guidance selection" })
       .option("prompt", { type: "string", describe: "first task for the session" })
       .option("json", { type: "boolean", describe: "print JSON" }),
   handler: async (args) => {
@@ -52,6 +53,7 @@ export const StartCommand = cmd({
         device: args.device,
         folder: args.folder,
         runtime: args.runtime,
+        guidance: args.guidance as "full" | "lean" | "auto" | undefined,
         mode: guard.mode,
         prompt: args.prompt,
         depth: guard.depth,
