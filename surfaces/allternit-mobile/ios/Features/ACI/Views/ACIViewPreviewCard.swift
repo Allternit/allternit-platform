@@ -130,17 +130,14 @@ struct ACIViewCardArt: View {
 }
 
 /// The real screen in a large virtual window, scaled to the card. Mounted only
-/// while the card is on screen and holds a slot; fades in and pans slowly
-/// (neither under Reduce Motion).
+/// while the card is on screen and holds a slot; static once mounted (no
+/// fade, zoom or pan).
 private struct ACILivePreview: View {
     let id: String
     let size: CGSize
 
     @ObservedObject private var slots = ACIPreviewSlots.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var key = UUID().uuidString
-    @State private var shown = false
-    @State private var panned = false
 
     /// An iPad-like window, 820 pt wide or 3.2x the card, whichever is wider:
     /// a Grid card shows the screen at about 0.22x, a Big or Deck card at about
@@ -155,12 +152,8 @@ private struct ACILivePreview: View {
     /// At least 600 pt, more when the card is taller than that scaled.
     private var virtualHeight: CGFloat { max(Self.minVirtualHeight, size.height / max(scale, 0.01)) }
     /// Room above the screen's own top bar, so its round buttons never touch
-    /// the card edge; while it pans they fade out in this band.
-    private static let topInset: CGFloat = 10
-    /// The pan: a little, never past the screen's own bottom.
-    private var travel: CGFloat {
-        min(36, max(0, virtualHeight * scale + Self.topInset - size.height))
-    }
+    /// the card edge; they fade in across this band.
+    private static let topInset: CGFloat = 14
     private var mounted: Bool { slots.granted.contains(key) }
 
     var body: some View {
@@ -172,10 +165,10 @@ private struct ACILivePreview: View {
                     .environment(\.isViewPreview, true)
                     .frame(width: virtualWidth, height: virtualHeight, alignment: .top)
                     .background(Color("BgPrimary"))
-                    .scaleEffect(scale * (shown ? 1 : 1.02), anchor: .topLeading)
+                    .scaleEffect(scale, anchor: .topLeading)
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
-                    .offset(y: Self.topInset - (panned ? travel : 0))
-                    // While it pans, the screen fades out in the inset band instead of being sliced by the edge.
+                    .offset(y: Self.topInset)
+                    // The screen fades in across the inset band instead of being sliced by the edge.
                     .mask {
                         VStack(spacing: 0) {
                             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
@@ -183,11 +176,8 @@ private struct ACILivePreview: View {
                             Color.black
                         }
                     }
-                    .opacity(shown ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                    .onAppear(perform: start)
-                    .onDisappear { shown = false; panned = false }
             }
         }
         .frame(width: size.width, height: size.height)
@@ -195,16 +185,6 @@ private struct ACILivePreview: View {
         .accessibilityHidden(true)
         .onAppear { slots.request(key) }
         .onDisappear { slots.release(key) }
-    }
-
-    private func start() {
-        if reduceMotion {
-            shown = true
-            return
-        }
-        withAnimation(.easeOut(duration: 0.3)) { shown = true }
-        guard travel >= 4 else { return }
-        withAnimation(.easeInOut(duration: 12).repeatForever(autoreverses: true).delay(0.3)) { panned = true }
     }
 }
 
