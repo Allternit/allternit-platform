@@ -35,7 +35,7 @@ describe("Guidance scoped shell transport", () => {
   test("a late approval cannot resume an expired canonical native write", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({ directory: tmp.path, fn: async () => {
-      const session = await Session.create()
+      const session = await Session.create({})
       const controller = new AbortController()
       const filePath = path.join(tmp.path, "expired-command.txt")
       let receive!: (id: string) => void
@@ -62,7 +62,7 @@ describe("Guidance scoped shell transport", () => {
   test("authorized child media reaches the tool result but host-only MCP metadata does not", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({ directory: tmp.path, fn: async () => {
-      const session = await Session.create()
+      const session = await Session.create({})
       const image = { type: "file" as const, mime: "image/png", url: "data:image/png;base64,aW1hZ2U=" }
       const scope = GuidanceShell.register(session.id, [{ key: "screenshot", server: "computer", tool: "screenshot",
         async call() { return { output: "Public screenshot result", attachments: [image],
@@ -82,7 +82,7 @@ describe("Guidance scoped shell transport", () => {
   test("the raw shortcut is bounded and aborts child work at its command deadline", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({ directory: tmp.path, fn: async () => {
-      const session = await Session.create()
+      const session = await Session.create({})
       let signal: AbortSignal | undefined
       const scope = GuidanceShell.register(session.id, [{ key: "slow", server: "edge", tool: "slow",
         call(_args, ctx) { signal = ctx.abort; return new Promise((_resolve, reject) => ctx.abort.addEventListener("abort", () => reject(ctx.abort.reason), { once: true })) },

@@ -13,7 +13,7 @@ async function fixture(body: () => Promise<void>) {
 
 describe("Guidance durable execution profile", () => {
   test("stale concurrent writes conflict rather than overwrite selection", () => fixture(async () => {
-    const session = await Session.create()
+    const session = await Session.create({})
     const results = await Promise.allSettled([
       Guidance.patch(session.id, { mode: "lean", expectedRevision: 0 }),
       Guidance.patch(session.id, { mode: "auto", expectedRevision: 0 }),
