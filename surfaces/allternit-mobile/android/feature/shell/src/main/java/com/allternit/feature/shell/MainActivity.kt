@@ -31,7 +31,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import android.view.WindowManager
 import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AppLock
 import com.allternit.core.auth.AuthState
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.FriendlyState
@@ -108,11 +110,20 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
         // Product activity: flush the queue while the leaving account's token still works, then clear it.
         AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
+        // D2-13g app lock: locked at launch when it is on (once per process, not on rotation).
+        AppLock.start(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             val state by AllternitAuth.state.collectAsState()
             val signedIn = state is AuthState.SignedIn || skippedAuth
+            // App lock privacy: no app content in the recents thumbnail or screenshots while the lock is on or shown.
+            val lockActive by AppLock.active.collectAsState()
+            val lockShown by AppLock.locked.collectAsState()
+            LaunchedEffect(signedIn, lockActive, lockShown) {
+                applyLockPrivacy(active = signedIn && lockActive, locked = signedIn && lockShown)
+            }
+            LaunchedEffect(state is AuthState.SignedOut) { if (state is AuthState.SignedOut) AppLock.signedOut() }
             // Wave H1 (iOS StorePurchaseManager.start at launch): load the store catalog and post every open Play purchase,
             // again after each sign-in. Nothing is bought here.
             LaunchedEffect(state is AuthState.SignedIn) {
@@ -195,12 +206,12 @@ class MainActivity : ComponentActivity() {
                     openedDocument?.let { uri ->
                         com.allternit.feature.office.LocalDocumentScreen(uri, onClose = { openedDocument = null })
                     }
-                    // Privacy > "Lock with screen lock" (iOS AppLockStore): covers the app at launch and after it was in the background.
-                    if (signedIn) com.allternit.feature.settings.AppLockGate()
                     // Over setup and then over the freshly mounted workspace (iOS runs it in its own window).
                     handoff?.let { spec ->
                         SetupHandoffOverlay(spec, dark = !signedIn, onDone = { handoff = null })
                     }
+                    // D2-13g app lock (iOS twin D2-13f): last, above everything, in its own secure window.
+                    if (signedIn) AppLockScreen()
                 }
             }
         }
@@ -214,10 +225,29 @@ class MainActivity : ComponentActivity() {
     /** Foreground: refresh the status snapshot and redraw the widget, tiles, shortcuts and the ongoing run notification. */
     override fun onStart() {
         super.onStart()
+        // App lock: locks again when the app was in the background for AppLock.GRACE_MS or longer.
+        AppLock.onForeground(this)
         lifecycleScope.launch {
             val snap = runCatching { com.allternit.feature.system.StatusSync.refresh(applicationContext) }.getOrNull()
             com.allternit.feature.push.LiveRunNotification.update(applicationContext, snap)
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onBackground()
+    }
+
+    /**
+     * Hides app content while the lock is on. Android 13+ turns off the recents thumbnail only, so screenshots keep
+     * working; older versions have no such switch, so the window is FLAG_SECURE while the lock is on. Shown, the lock
+     * screen's own window is FLAG_SECURE too ([AppLockScreen]).
+     */
+    private fun applyLockPrivacy(active: Boolean, locked: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!active)
+        val secure = locked || (active && Build.VERSION.SDK_INT < 33)
+        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     /**
@@ -291,7 +321,7 @@ class MainActivity : ComponentActivity() {
         shellLaunch = ShellLaunch(mode = ShellMode.Code, liveUrl = url, nonce = System.nanoTime())
     }
 
-    /** Android 8-9 screen-lock confirmation for agent approvals (DeviceAuth). Newer versions use BiometricPrompt. */
+    /** Android 8-9 screen-lock confirmation for agent approvals and the app lock (DeviceAuth). Newer versions use BiometricPrompt. */
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (com.allternit.core.auth.DeviceAuth.onActivityResult(requestCode, resultCode)) return
