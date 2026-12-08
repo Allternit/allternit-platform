@@ -96,8 +96,8 @@ android {
         // with a staged rollout when it reaches parity (PLAN.md section 3): versionCode 1000+ so it always sorts above the TWA builds,
         // which keep 17-999 for hotfixes. Launcher = com.allternit.feature.shell.MainActivity
         // (src/nativeapp/AndroidManifest.xml). The stock TWA LauncherActivity stays in the
-        // build without the launcher category, as the "Use web version" target. No Play
-        // Billing, no :ondevice, no Phone Link yet (steps 16 and 18).
+        // build without the launcher category, as the "Use web version" target. The native
+        // models feature includes :ondevice; Phone Link remains a separate flavor.
         create("nativeapp") {
             dimension = "dist"
             versionCode = 1000
@@ -218,9 +218,8 @@ dependencies {
     // androidbrowserhelper 2.2.2 resolves to our 2.5.0. Never add it to phonelink:
     // that build must not carry com.android.vending.BILLING.
     "playImplementation"("com.google.androidbrowserhelper:billing:1.2.0")
-    // On-device models (llama.cpp engine, downloads, TWA postMessage bridge), Google Play
-    // build only. See ondevice/README.md. ReviewLauncherActivity extends its
-    // BridgedLauncherActivity.
+    // The Play TWA uses the on-device engine directly. The native app includes the same
+    // engine through :feature:models. ReviewLauncherActivity extends its BridgedLauncherActivity.
     "playImplementation"(project(":ondevice"))
     // The native app (step 7b): MainActivity, sign-in (Clerk) and the screens behind them.
     // nativeapp flavor only, so play and phonelink compile none of it.
