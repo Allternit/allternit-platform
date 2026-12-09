@@ -1,48 +1,32 @@
 ---
-title: Edit the rail, widgets, dock and modes
-description: One Edit sheet changes the rail, the widgets, the ACI dock, the mode switcher and Recents on every device.
+title: Edit your drawer
+description: Choose Home, Code, ACI or Bots, then edit its tabs and widgets in one place.
 ---
 
-One **Edit** sheet changes how the rail, ACI home and the ACI dock look. It replaces the older **Edit rail**, **Edit ACI home**, **Edit dock** and **Customize** screens. Each place you can open it from opens the same sheet. That place only picks the tab the sheet opens on.
+Open **Edit** from the drawer menu, the ACI Views menu, ACI home's pencil or the desktop launcher. Each entry opens the same editor with the current mode selected. On a computer, the panel sits beside the rail. On a phone, it opens as a bottom sheet.
 
-## Open Edit
+## Choose the drawer
 
-| From | Opens on |
-|---|---|
-| The **⋯** next to **Views** in the ACI rail | Rail |
-| The **⋯** on the ACI row or More row at the bottom of the rail | Rail |
-| **Add to rail** in the rail | Rail |
-| The pencil on ACI home | Widgets |
-| **Edit** in the ACI desktop launcher | Dock |
+The four mode orbs at the top select **Home**, **Code**, **ACI** or **Bots**. This changes which drawer you edit. It does not switch the workspace behind the editor.
 
-On a computer, the sheet slides out from the right edge of the rail, and the rail stays visible next to it. On a phone, it is a bottom sheet. **Done** closes it. Every change is saved as you make it. **Reset** puts the open tab back to how it shipped.
+The settings form one scrolling list. There are no Rail, Widgets, Dock, Modes or Recents category tabs, and no **Layout for** chips. Changes save on this device as you make them. **Done** closes the editor. **Reset** restores the selected drawer's settings.
 
-## Tabs
+## Tabs and widgets
 
-- **Rail.** Drag the ACI views to change their order, or hide one. ACI home, the ACI rail, the dock and the launcher all use this order. Under **Views on the Home and Code rail**, a view you add is its own row in the rail. Sections are folders of views and chats. **Add a view** and **Pinned chats** stay usable during reordering. **Drawer icons** adds round shortcuts that open their chosen views, in insertion order. Make a section with **New section**, or use **Put chats into sections in the rail** to arrange them in the rail itself.
-- **Widgets.** Pick up to two views to show as big cards at the top of the rail. A third pick replaces the older one. On a computer, switches below turn the desktop widgets on and off: Computers, Needs you, Next task and Usage. On a phone, they turn the ACI home widgets on and off.
-- **Dock.** Turn each view on or off in the ACI dock. The dock shows them in the Rail tab's order. On the iPhone this is the dock on ACI home. On iOS and web phone/PWA the dock fits the visible icons and padding, scrolls only when they exceed the available width, and disappears when empty. Android's ACI home has no dock, so Android has no Dock tab.
-- **Modes.** Reorder or hide Home, Code, Bots and ACI in the mode switcher. Bots opens the existing Bots rail over your current workspace. Choose where the switcher shows: **In the rail** (on by default) and **Above the composer** (off by default). One of the two always stays on. On a computer, ⌘K still reaches every mode.
-- **Recents.** Show 3, 5 or 10 recent chats, with **Show more** and **See all**.
+Each mode has one **Tabs** list. Drag a tab's handle to reorder it. Keyboard and screen-reader move actions are available. Select minus to remove a tab, then **Add a tab** to choose from the remaining views. ACI keeps its own view order. Home and Code keep their fixed **ACI** row last. Bots keeps **Group chats** last.
 
-## A layout for one mode
+Two widget slots sit below the tabs. Select a slot to choose its card, or remove the card to leave the slot empty. Each mode keeps its own choices.
 
-On a computer, **Layout for** at the top of the sheet picks **All modes**, **Home**, **Code**, **Bots** or **ACI**. With **All modes**, a change applies everywhere. To give one mode its own rail views, widgets and dock, pick it and edit a setting; web creates its own layout on that first change. You can also turn on **has its own layout**. It starts as a copy of All modes. Turn it off to go back to All modes. On a phone, **Layout for** applies to the widgets.
+The drawer body contains tabs and widget cards. Round view shortcuts are no longer supported there. The drawer's existing header and account controls stay in their usual positions.
 
-## Where it is stored
+## Other settings
 
-The settings are kept on each device. They are not synced between devices.
+- **Home and Code:** Recents and Sections. Choose 3, 5 or 10 recent chats. Open the pinned-chat picker or arrange chats and views in sections.
+- **ACI:** Dock settings on iPhone, Desktop and web. Pins follow the view order. The iPhone and web phone dock fits its visible icons, scrolls for overflow and disappears when empty. Android ACI home has no shortcut dock.
+- **Every mode:** Mode switcher placement at the end of the editor. Choose the drawer or above the composer. At least one location stays enabled. Home, Code, ACI and Bots remain reachable.
 
-| Setting | Key |
-|---|---|
-| ACI views order and hidden views | `allternit:aci:views` |
-| Dock views | `allternit:aci:dock` |
-| Views added to the rail | `allternit:rail:views` |
-| Round drawer shortcuts | `allternit:rail:icons` (JSON array of ACI view IDs, insertion order) |
-| Mode switcher | `allternit:rail:modes` (`order`, `hidden`, `inRail`, `inComposer`; ids `chat`, `code`, `bot` and `browser`) |
-| One mode's own layout (computer) | `allternit:rail:mode-layouts` |
-| Recents count | `allternit:rail:recents-count` |
+## Saved settings
 
-The web sheet is `src/shell/rail/EditSheet.tsx` in allternit-ai. The iPhone sheet is `EditRailSheet` in `HistorySidebarView.swift`, with `EditSheetModels.swift`. The Android sheet is `EditSheet.kt` in `feature/computer`.
+Settings stay on the device and do not sync between devices. Existing drawer preferences remain available when a mode has no saved override. Tabs and widget choices are scoped to the selected mode. Sections and switcher placement keep their shared device settings.
 
-See also [Sidebar navigation](/guides/sidebar-navigation).
+See [Sidebar navigation](/guides/sidebar-navigation) and the [Drawer editor contract](/dev/drawer-editor).

@@ -25,7 +25,7 @@ struct RailBigPreviews: View {
     }
 
     var body: some View {
-        let ids = Array(store.big(for: modeStore.shellMode).filter { !store.isHidden($0) }.prefix(ShellIA.aciMaxBig))
+        let ids = Array(store.big(for: modeStore.shellMode).prefix(ShellIA.aciMaxBig))
         if !ids.isEmpty {
             HStack(spacing: 8) {
                 ForEach(ids, id: \.self) { card($0) }
@@ -179,13 +179,9 @@ struct ACIModeCardHero: View {
 /// `onPick` is called with the slot to open the picker for (the sheet pushes the picker).
 struct BigPreviewSlots: View {
     var onPick: (Int) -> Void
+    var mode: ShellMode? = nil
     @ObservedObject private var store = ACIHomeStore.shared
     @EnvironmentObject private var modeStore: AppModeStore
-
-    private static let scopes: [ShellMode] = [.home, .code, .bots, .aci]
-    private static func title(_ m: ShellMode) -> String {
-        switch m { case .home: return "Home"; case .code: return "Code"; case .bots: return "Bots"; case .aci: return "ACI" }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -193,30 +189,9 @@ struct BigPreviewSlots: View {
                 Text("Widgets")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
-                Text("Up to two big cards at the top of the rail.")
+                Text("Two widget slots below this drawer’s tabs.")
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
-            }
-            scopePicker
-            if let scope = store.bigEditScope {
-                if store.hasOverride(scope) {
-                    Button {
-                        Haptics.selection()
-                        store.clearOverride(scope)
-                    } label: {
-                        Text("Use all-modes previews")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(Color("TextPrimary"))
-                            .padding(.horizontal, 12).frame(height: 32)
-                            .background(Capsule().fill(Color("FillNeutral")))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("editRailBigUseAll")
-                } else {
-                    Text("Same as all modes")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
-                }
             }
             HStack(spacing: 10) {
                 ForEach(0..<ShellIA.aciMaxBig, id: \.self) { slot in
@@ -225,40 +200,9 @@ struct BigPreviewSlots: View {
             }
         }
         .padding(.vertical, 4)
-        .onAppear {
-            let m = modeStore.shellMode
-            store.bigEditScope = store.hasOverride(m) ? m : nil
-        }
+        .onAppear { store.bigEditScope = mode ?? modeStore.shellMode }
+        .onChange(of: mode) { _, next in store.bigEditScope = next ?? modeStore.shellMode }
         .accessibilityIdentifier("editRailBigSlots")
-    }
-
-    private var scopePicker: some View {
-        HStack(spacing: 4) {
-            scopeChip("All modes", nil)
-            ForEach(Self.scopes, id: \.self) { scopeChip(Self.title($0), $0) }
-        }
-        .padding(3)
-        .background(Capsule().fill(Color("FillNeutral")))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("editRailBigScope")
-    }
-
-    private func scopeChip(_ title: String, _ mode: ShellMode?) -> some View {
-        let on = store.bigEditScope == mode
-        return Button {
-            Haptics.selection()
-            store.bigEditScope = mode
-        } label: {
-            Text(title)
-                .font(.system(size: 12, weight: on ? .semibold : .regular))
-                .foregroundColor(Color("TextPrimary"))
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(height: 30)
-                .background(Capsule().fill(on ? Color("BgPanel") : Color.clear))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("editRailBigScope\(mode?.rawValue ?? "all")")
     }
 
     @ViewBuilder
