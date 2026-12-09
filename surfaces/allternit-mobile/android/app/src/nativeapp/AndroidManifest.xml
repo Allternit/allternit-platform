@@ -16,6 +16,9 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- ML Kit's document scanner is portrait-only; the native shell also works on
+         landscape-only screens, so do not filter the entire app by that activity. -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
     <!-- Android 11+ package visibility: the speech recognizer and the text-to-speech engine. -->
     <queries>

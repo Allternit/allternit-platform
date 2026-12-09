@@ -193,7 +193,7 @@ Phone Link before version 0.4.0 was a separate app called **Allternit Phone Link
 
 ### Native app (in testing)
 
-Camera, autofocus and microphone hardware are optional. Devices without them can use text chat and paste a voice key instead of scanning it. The release bundle includes available native symbol tables for crash reports; Java/Kotlin code is not obfuscated.
+Camera, autofocus and microphone hardware are optional. Devices without them can use text chat and paste a voice key instead of scanning it. The native shell supports landscape-only screens, even though the document scanner uses portrait orientation. Release builds request native symbol tables for crash reports; symbols already stripped by dependencies must come from their suppliers. Java/Kotlin code is not obfuscated.
 
 The Kotlin + Jetpack Compose app that will replace the Trusted Web Activity is built as a third flavor of the same module. Until the switch it is installed only by sideload; it never goes to a Google Play testing track. The Google Play and Phone Link builds above are unchanged. Plan and progress: `handoffs/android-native-2026-11-18` in the workspace.
 
