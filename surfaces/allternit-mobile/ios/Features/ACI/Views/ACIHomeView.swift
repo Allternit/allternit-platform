@@ -219,6 +219,7 @@ enum ACIViewLine {
 // MARK: - ACI home
 
 struct ACIHomeView: View {
+    @EnvironmentObject private var modeStore: AppModeStore
     var onMenu: () -> Void
     /// Opens a view (ACIViewRoute; the caller presents Meetings and Phones).
     var onOpenView: (String) -> Void
