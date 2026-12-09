@@ -75,6 +75,8 @@ Budgets are optional limits enforced when events are appended.
 
 When `context_window` is set and projected usage crosses 80%, a `context_warning` event is emitted. When a hard `max_*` limit is exceeded, the append is rejected and a `budget_exceeded` event is recorded.
 
+Session creation, event appends, interrupts, and context edits reserve the database write lock before reading session state. This lets them wait for concurrent webhook writes before they check and update that state in one transaction.
+
 ## Endpoints
 
 | Method | Path | Description |

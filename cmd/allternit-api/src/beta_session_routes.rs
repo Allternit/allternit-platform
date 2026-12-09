@@ -370,7 +370,7 @@ async fn create_session(
     let result_id = id.clone();
     let session = tokio::task::spawn_blocking(move || {
         let mut conn = db.connect()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(parent_id) = body.parent_thread_id.as_deref() {
             let parent_exists = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM beta_sessions WHERE id = ?1 AND user_id = ?2)",
@@ -578,7 +578,9 @@ pub(crate) fn append_run_event_tx(
     usage: UsageDelta,
     approval_store: &crate::permission_policy::ApprovalStore,
 ) -> rusqlite::Result<(bool, Value)> {
-    let tx = conn.transaction()?;
+    // Reserve the writer before reading the budget. A deferred read snapshot
+    // cannot be upgraded after the webhook worker commits on another connection.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let (budget, session_metadata) = tx.query_row(
         "SELECT max_tokens, max_turns, max_tool_calls, context_window, truncation_strategy,
          tokens_used, turns_used, tool_calls_used, metadata
@@ -784,7 +786,7 @@ async fn interrupt_session(
     let db = state.db.clone();
     let event = tokio::task::spawn_blocking(move || {
         let mut conn = db.connect()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let active = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM beta_sessions WHERE id = ?1 AND user_id = ?2 AND status = 'active')",
             params![id, user.user_id],
@@ -982,7 +984,7 @@ async fn edit_context(
     let db = state.db.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = db.connect()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let active = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM beta_sessions WHERE id = ?1 AND user_id = ?2)",
             params![id, user.user_id],
