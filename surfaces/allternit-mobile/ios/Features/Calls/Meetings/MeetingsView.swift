@@ -19,23 +19,29 @@ struct MeetingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = MeetingsStore.shared
+    @Environment(\.isViewPreview) private var isViewPreview
     @State private var path = NavigationPath()
-    @State private var isPastePresented = false
+    private enum MeetingsSheet: String, Identifiable { case connect, paste; var id: String { rawValue } }
+    @State private var sheet: MeetingsSheet?
     @State private var sendTarget: Meeting?
     @State private var focusHandled = false
 
     var body: some View {
+        stack.firstVisitIntro(key: .meetings, hero: { ACIIntroHero(key: .meetings, symbol: "video") })
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
-            ScrollView {
+            PolishedTabPage(title: "Meetings") {
                 VStack(alignment: .leading, spacing: 0) {
                     content
                 }
-                .padding(EdgeInsets(top: 4, leading: 16, bottom: 32, trailing: 16))
             }
             .refreshable { await store.load(quiet: true) }
             .background(Color("BgPrimary").ignoresSafeArea())
-            .navigationTitle("Meetings")
             .navigationBarTitleDisplayMode(.inline)
+            // Docked dot-wordmark title between the ✕ and the capsule.
+            .phoneToolbarDock(icons: 1)
             // The sheet's root has ✕ only; pushed pages get a bare ‹.
             .navigationBarBackButtonHidden(true)
             .toolbarRole(.editor)
@@ -45,8 +51,8 @@ struct MeetingsView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if store.phase == .loaded {
-                        MeetingRoundButton(systemImage: "link.badge.plus", label: "Paste a call link") { isPastePresented = true }
-                            .accessibilityIdentifier("meetingsPasteLink")
+                        MeetingRoundButton(systemImage: "plus", label: "Connect your meetings") { sheet = .connect }
+                            .accessibilityIdentifier("meetingsConnect")
                     }
                 }
             }
@@ -56,9 +62,16 @@ struct MeetingsView: View {
                 case .recap(let meeting): MeetingRecapView(meeting: meeting)
                 }
             }
-            .sheet(isPresented: $isPastePresented) {
-                MeetingPasteLinkSheet { meeting, session in
-                    if let session { path.append(MeetingRoute.live(sessionId: session.id, meeting: meeting)) }
+            .sheet(item: $sheet) { which in
+                // One sheet: "Paste a call link" swaps its content, never stacks.
+                switch which {
+                case .connect:
+                    MeetingsConnectSheet { sheet = .paste }
+                        .presentationDetents([.medium, .large])
+                case .paste:
+                    MeetingPasteLinkSheet { meeting, session in
+                        if let session { path.append(MeetingRoute.live(sessionId: session.id, meeting: meeting)) }
+                    }
                 }
             }
             .confirmationDialog(sendTarget?.displayTitle ?? "", isPresented: Binding(
@@ -90,6 +103,8 @@ struct MeetingsView: View {
             }
             .task {
                 await store.load(quiet: store.phase == .loaded)
+                // An ACI home live preview only reads: it never pushes a page.
+                guard !isViewPreview else { return }
                 await openFocus()
                 #if DEBUG
                 openDebugRoute()
@@ -153,7 +168,7 @@ struct MeetingsView: View {
         }
 
         if store.upcoming.isEmpty && store.live.isEmpty {
-            MeetingsEmptyUpcoming(hasCalendar: !store.connections.isEmpty, hasPast: !store.past.isEmpty) { isPastePresented = true }
+            MeetingsEmptyUpcoming(hasCalendar: !store.connections.isEmpty, hasPast: !store.past.isEmpty) { sheet = .paste }
                 .padding(.top, 12)
         }
 
@@ -224,7 +239,7 @@ struct MeetingsView: View {
         } else if launchArgumentEnabled("open-meeting-recap"), let m = store.past.first {
             path.append(MeetingRoute.recap(m))
         } else if launchArgumentEnabled("open-meetings-paste") {
-            isPastePresented = true
+            sheet = .paste
         }
     }
     #endif
@@ -813,6 +828,7 @@ struct MeetingPasteLinkSheet: View {
             defer { busy = nil }
             do {
                 let (meeting, session) = try await store.addLink(link, joinNow: joinNow)
+                if joinNow { ProductActivity.track("meeting.joined") }
                 dismiss()
                 onDone(meeting, session)
             } catch {

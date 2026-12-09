@@ -755,6 +755,98 @@ pub(crate) fn cli_status_by_id(connected: &HashSet<String>) -> std::collections:
         .collect()
 }
 
+/// First dotted number in a `--version` line ("2.1.4 (Claude Code)" -> "2.1.4").
+pub(crate) fn parse_version_line(text: &str) -> Option<String> {
+    for line in text.lines() {
+        for word in line.split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')') {
+            let w = word.trim_start_matches(|c| c == 'v' || c == 'V');
+            let mut parts = w.split('.');
+            let first = parts.next().unwrap_or("");
+            let second = parts.next().unwrap_or("");
+            if !first.is_empty()
+                && !second.is_empty()
+                && first.chars().all(|c| c.is_ascii_digit())
+                && second.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && w.len() <= 40
+            {
+                return Some(w.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Run `<bin> --version` with a 2 second limit; `None` when it fails, hangs or prints no version.
+fn probe_cli_version(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut text = String::new();
+    if let Some(out) = child.stdout.take() {
+        let _ = out.take(4096).read_to_string(&mut text);
+    }
+    if let Some(err) = child.stderr.take() {
+        let _ = err.take(4096).read_to_string(&mut text);
+    }
+    parse_version_line(&text)
+}
+
+/// Version string per installed catalog CLI id (`GET /runtimes` `installed[id].version`).
+/// Each probe is cached for 10 minutes (misses too), so repeated polls spawn nothing.
+/// Blocking: call from `spawn_blocking`. [`cli_status_by_id`] is unchanged.
+pub(crate) fn cli_versions_by_id(
+    status: &std::collections::HashMap<String, (bool, bool)>,
+) -> std::collections::HashMap<String, String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: once_cell::sync::Lazy<Mutex<std::collections::HashMap<String, (Instant, Option<String>)>>> =
+        once_cell::sync::Lazy::new(Default::default);
+    let mut out = std::collections::HashMap::new();
+    for tool in crate::cli_catalog::tools() {
+        if !status.get(&tool.id).is_some_and(|(installed, _)| *installed) {
+            continue;
+        }
+        let cached = CACHE
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&tool.id).filter(|(at, _)| at.elapsed() < Duration::from_secs(600)).cloned());
+        let version = match cached {
+            Some((_, v)) => v,
+            None => {
+                let v = command_on_path(&tool.bin).and_then(|p| probe_cli_version(&p));
+                if let Ok(mut c) = CACHE.lock() {
+                    c.insert(tool.id.clone(), (Instant::now(), v.clone()));
+                }
+                v
+            }
+        };
+        if let Some(v) = version {
+            out.insert(tool.id.clone(), v);
+        }
+    }
+    out
+}
+
 /// The user's own CLIs (`crate::cli_catalog` custom tools) as provider rows.
 fn custom_provider_rows(tools: &[crate::cli_catalog::CustomTool]) -> Vec<ProviderRow> {
     tools

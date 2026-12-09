@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -69,6 +70,7 @@ import com.allternit.core.design.R as DesignR
 @Composable
 internal fun PlusSheet(
     showWatch: Boolean = false,
+    driveSessionId: String? = null,
     onWatchEvent: () -> Unit = {},
     noComputer: Boolean,
     webSearch: Boolean,
@@ -76,6 +78,8 @@ internal fun PlusSheet(
     onWebSearch: (Boolean) -> Unit,
     onResearch: (Boolean) -> Unit,
     onAttach: (ComposerAttachment) -> Unit,
+    /** Non-null while a runtime "To:" chip is set: attaching is off and this hint shows (runtimes take text only). */
+    attachBlockedHint: String? = null,
     /** Types `/` in the composer to open the server skills list; null hides the row (no skills, flag off). */
     onServerSkills: (() -> Unit)? = null,
     /** Bots home only (R68): Templates, Create a bot, Manage plugins. Null [onCreateBot] hides the group. */
@@ -89,6 +93,15 @@ internal fun PlusSheet(
     val view = LocalView.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var githubOpen by remember { mutableStateOf(false) }
+    var driveOpen by remember { mutableStateOf(false) }
+    if (driveOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { driveOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxWidth()) {
+            com.allternit.feature.artifacts.DriveMountScreen(targetKind = if (driveSessionId != null) "session" else "library", targetId = driveSessionId ?: "library", onBack = { driveOpen = false }, onAttach = { name, bytes ->
+                onAttach(ComposerAttachment(name, null, "file", bytes = bytes, mediaType = "text/plain"))
+                driveOpen = false; onDismiss()
+            })
+        }
+    }
     var githubUrl by remember { mutableStateOf("") }
     var sketchOpen by remember { mutableStateOf(false) }
     var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
@@ -164,7 +177,8 @@ internal fun PlusSheet(
                                 .heightIn(min = 44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .testTag("plusSheetPhotos")
-                                .clickable(role = Role.Button) {
+                                .alpha(if (attachBlockedHint == null) 1f else 0.4f)
+                                .clickable(enabled = attachBlockedHint == null, role = Role.Button) {
                                     Haptics.perform(view, Haptics.Kind.Tap)
                                     photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                                 }
@@ -180,6 +194,7 @@ internal fun PlusSheet(
                 if (page != "menu" && startBackend != null) {
                     StartSubPage(page, startBackend, runtime, onBack = { page = "menu" }, onOpenSection = onOpenSection)
                 } else {
+                PlusRow(DesignR.drawable.ph_folder, "Drive file", chevron = true, testTag = "plusSheetDrive") { driveOpen = true }
                 if (onCreateBot != null) {
                     PlusGroupHeader("BOTS")
                     PlusGroup {
@@ -195,12 +210,15 @@ internal fun PlusSheet(
                     }
                 }
                 PlusGroupHeader("ADD")
+                if (attachBlockedHint != null) {
+                    Text(attachBlockedHint, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp).testTag("plusSheetAttachBlocked"))
+                }
                 PlusGroup {
-                    PlusRow(com.allternit.core.design.R.drawable.ph_camera, "Camera", testTag = "plusSheetCamera") { camera.launch(null) }
+                    PlusRow(com.allternit.core.design.R.drawable.ph_camera, "Camera", testTag = "plusSheetCamera", enabled = attachBlockedHint == null) { camera.launch(null) }
                     PlusDivider()
-                    PlusRow(com.allternit.core.design.R.drawable.ph_file_plus, "Add files", testTag = "plusSheetAddFiles") { files.launch(arrayOf("*/*")) }
+                    PlusRow(com.allternit.core.design.R.drawable.ph_file_plus, "Add files", testTag = "plusSheetAddFiles", enabled = attachBlockedHint == null) { files.launch(arrayOf("*/*")) }
                     PlusDivider()
-                    PlusRow(com.allternit.core.design.R.drawable.ph_link, "GitHub link", active = githubOpen, testTag = "plusSheetGithub") { githubOpen = !githubOpen }
+                    PlusRow(com.allternit.core.design.R.drawable.ph_link, "GitHub link", active = githubOpen, testTag = "plusSheetGithub", enabled = attachBlockedHint == null) { githubOpen = !githubOpen }
                     if (githubOpen) {
                         GithubField(githubUrl, onChange = { githubUrl = it }) {
                             val url = githubUrl.trim()
@@ -211,7 +229,7 @@ internal fun PlusSheet(
                     }
                     PlusDivider()
                     // iOS: Camera · Add files · GitHub link · Sketch (full-screen canvas).
-                    PlusRow(com.allternit.core.design.R.drawable.ph_scribble_loop, "Sketch", testTag = "plusSheetSketch") { sketchOpen = true }
+                    PlusRow(com.allternit.core.design.R.drawable.ph_scribble_loop, "Sketch", testTag = "plusSheetSketch", enabled = attachBlockedHint == null) { sketchOpen = true }
                     if (com.allternit.feature.bar.BarFlag.isOn(context)) {
                         PlusDivider()
                         // The island bar (feature/bar): run one tool of a connected app (iOS plusSheetIslandBar).
@@ -370,7 +388,7 @@ private fun PlusDivider() {
 
 /** Icon, title, optional value and chevron; the whole row is the button (iOS PlusRow). */
 @Composable
-private fun PlusRow(icon: Int, title: String, value: String? = null, chevron: Boolean = false, active: Boolean = false, testTag: String? = null, onClick: () -> Unit) {
+private fun PlusRow(icon: Int, title: String, value: String? = null, chevron: Boolean = false, active: Boolean = false, testTag: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Row(
@@ -378,7 +396,8 @@ private fun PlusRow(icon: Int, title: String, value: String? = null, chevron: Bo
             .fillMaxWidth()
             .background(if (active) c.borderSubtle.copy(alpha = c.borderSubtle.alpha * 0.6f) else Color.Transparent)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .clickable(role = Role.Button) {
+            .alpha(if (enabled) 1f else 0.4f)
+            .clickable(enabled = enabled, role = Role.Button) {
                 Haptics.perform(view, Haptics.Kind.Tap)
                 onClick()
             }

@@ -50,6 +50,12 @@ Tap ☰ (or swipe from the left edge) to open the drawer. The rail takes about 8
 
 Tab titles, first-visit intros, arrivals, glass buttons and haptics are described in [Phone titles, intros and arrivals](/guides/phone-titles-and-intros). Switchers such as List, Graph and Calendar stay segmented controls. Filters are pills. Every titled view docks its title into the top bar as you scroll, including Home (A://TERNIT), Bots, ACI, Code (GIZZI CODE), Group chats, Marketplace, MCP Apps, Computers, Teach and Settings. The title lands at the leading (left) edge, after the back button or menu when there is one, and a page can add a short bar subtitle such as "4 waiting". Lists stay lists, and the Create bot sheet docks into its own header.
 
+### Switcher and drawer
+
+The mode switcher lists **Home** and **Code**. Open ACI from the **ACI** row in the drawer. In the Bots drawer the ACI row sits under Group chats.
+
+In the drawer, Recents shows 10 chats with **Show N more**, **Show less** and **See all**. **Add to rail** opens the **Edit rail** sheet, where you choose how many Recents to show (3, 5 or 10) and turn **Show more** and **See all** on or off. The first time you open an ACI view (Browser, Computers, Files, Extensions, Teach, Meetings), a short intro explains it. It shows once per account across devices.
+
 ### Shelves hub for modes and bots
 
 Use these controls to navigate:
@@ -162,6 +168,8 @@ Opening a session clears **Ready for review**. See [Code session list](/guides/c
 Teach skills and recordings are saved on your computer, so the phone loads them through your connected computer; without one it asks you to connect. Recording happens in Allternit Desktop or the browser extension; on the phone you can import a `.har` file, edit, replay or schedule skills.
 
 Teach shows what you have taught the agent. Open it from the ACI drawer's **Teach** row, or from the suggestion card on the Agent view. **ACI** at the top left takes you back.
+
+A view marked **Big** in the ACI drawer shows a short preview of that view above its name and live line, in light or graphite to match the app. The preview stays a still picture while you scroll the drawer. Once the list has been still for a moment, cards on screen play it muted and on a loop. Tap a card to open the view. With Reduce Motion on, the cards show the still picture only. The previews are the web hero loops, bundled in the app (`Features/ACI/Previews`, 12 views in light and graphite, about 5 MB), and `ACICardPreview.swift` plays them with AVPlayerLooper and releases the player when a card stops playing.
 
 You record a site in Allternit Desktop or the Allternit browser extension: click through the flow once and it's saved as a skill the agent can replay. On the iPhone you can:
 
@@ -385,6 +393,8 @@ Settings opens from your account in the drawer. Its groups and order are the sam
 - **Open links in:** **In app** (the default) or **Safari**. It covers links from meetings, Privacy and the status check. Purchase and App Store links always open in the browser.
 - **Appearance:** Light is the default if you never chose one. A choice you made earlier is kept.
 
+**Settings → Privacy → How much agents do on their own** sets **Ask first**, **Balanced** or **Hands-off**, the same three levels as Android. Changing it asks for Face ID or your passcode first, and cancelling changes nothing. The level is saved for your Allternit Cloud and, when a computer is paired, for that computer too; if one write fails the screen says which, and shows both levels. Today every level still asks before file changes and network calls. Deploys, payments, client messages, secrets for a new host and irreversible actions always ask.
+
 
 Most Settings screens work in the app:
 
@@ -395,6 +405,8 @@ Most Settings screens work in the app:
 - **Subagents:** the built-in types and your own. Create one, edit its name, when to use it, model, step limit, tools, instructions and face, reset a built-in or delete your own.
 - **Your twin:** edit how your twin speaks and what bots may say for you. Accept, edit or dismiss what bots suggest, and add, edit or delete memories.
 - **MCP servers** (also in Customize): the servers on your computer, each with its status (Connected, Not connected, Failed, Needs sign-in or Off) and a switch. Add or edit one (name, description, command, arguments one per line, tags), see its tools, connect or disconnect it now, or remove it. Servers that come from another app's settings, such as Claude, Codex or Gemini, are read-only here; the screen says where to change them.
+- **Memory** (Settings, Assistant, Memory, or **Manage memory** under a reply's memory chip): the same memory page as the web, with no new tab. The capsule at the top right holds Search, a **Summary · Saved** switch and one round button: **Ask** on Summary, **Add** on Saved. Four status lines sit on top. **Sleep** and **Memory Drive** show their state ("Slept 2 h ago", "12 files · yesterday") and open their full cards in a sheet. **Behavior** opens how Gizzi responds: four sliders with three stops (Warmth, Enthusiasm, Headers and lists, Emoji) and Instructions. **Reflect** opens a look back at how you used Gizzi (see below). **Summary** is the short summary Allternit writes from your saved memories. The box at the bottom takes "Ask or update" lines such as "forget my old address"; it then shows **Changed N · Undo** for 15 minutes. **Saved** lists every saved memory, each with **Edit** (in place) and **Forget** (asks first, in the row). Under it are what memory learned from your chats (people and projects, read only), the chat memory switch, About you, knowledge review, the memory map and indexed documents. The box at the bottom tells Allternit something to remember. **Write summary**, **Regenerate** and **Ask** use your model, so they run only when you tap them.
+- **Memory, Reflect:** your written reflection comes first (a title, a short story, what you used Gizzi for and a few questions to think about), then your most active day, peak hour, number of chats and a chart of chats per day. The capsule holds the period (**Past month**, **Past 3 months**, **Past year**) and one refresh button. Writing a reflection uses your model, so it happens only when you tap refresh or **Write reflection**. While it writes, a page draws itself with "Surfacing themes and patterns…". A refresh keeps the old story under shimmer lines and dims the capsule. With no chats in the period it says "Nothing to reflect on yet." With no computer it shows the sleeping computer and **Add a computer**. **Delete stored reflections** asks first, in place.
 - **Memory Drive:** pick a drive, then read, edit and save files. If a file changed meanwhile, the app offers to reload it. **History** lists a file's versions: see what changed, compare with the current file, or **Restore this version**, which saves it as a new version so nothing is lost. **Keep a copy** copies the drive to a folder on your computer or to your own git repository; the access token is stored sealed and never shown again. **Delete memories forever** asks you to type *delete forever*. Imports stay on Desktop and the web.
 
 ## Rating the app
@@ -408,6 +420,10 @@ The app keeps its counters on your iPhone only. Nothing about them is sent to Al
 Tap the model name in the composer. Filter chips (**Reasoning**, **Local**) sit under the search. A strip at the top shows each provider with its usage ring and a status dot: green when connected, amber when it needs you to sign in. Allternit Cloud models are grouped by vendor, with local models last; each row shows a **Default** tag, a **Subscription** badge, a thinking chip and a favorite star. Your current model comes next, with its own thinking setting: Claude's effort, OpenAI's reasoning, Gemini's thinking level, or DeepSeek's and GLM's deep thinking. Then every model is listed under its provider. Star a model to keep it under **Favorites**. See [Thinking levels](/api/providers#thinking-levels).
 
 The **+** sheet has **Sketch**: draw with Apple's tools and attach the drawing.
+
+## Runtimes as cards
+
+Available in the next release. Type `@` in the composer and open the **Runtimes** tab to start or bring back a runtime's card, such as Claude Code. A **To: Claude Code ✕** chip stays until you clear it; the chip is text only, so attach is off while it is set. In a Code terminal, `/` on an empty line at a plain shell lists runtimes. **Apps › Runtimes** opens a new chat with the card. There is no new tab in the rail. See [Runtimes as MCP apps](/guides/runtime-views).
 
 ## Failed run banner
 
@@ -434,6 +450,14 @@ When the bot needs you, a sheet opens over the run:
 - **DOMAIN blocked BOT** has **Continue**, **Stop** and **Re-run on** each other computer for each other computer you could use. A re-run starts fresh and no logins carry over; the run view then opens the new run. With no other computer ready, the sheet says so. A Mac listed from a cloud computer is reached through its own runtime, and if it is offline the sheet says "Your Mac isn't reachable". When Safari needs setting up on the Mac, the needs-you sheet lists the steps to do there, then **Continue**.
 
 The same questions arrive as notifications with buttons. A credential or action approval has **Approve** (needs the phone unlocked) and **Deny** (works from the lock screen). A bot that needs you has **Continue** and **Stop**. A blocked site has **Open**. Tapping any of them opens the run through a `/computers/ID?run=RUN_ID` link. A notification never contains the password.
+
+## Agents, Stop all and grouped approvals
+
+In **Computers**, the **Agents** section lists every agent working on your computers, live first: the bot, the app and computer, its status and its latest step. Tap one to see its screen and Replay its steps. A run that needs you shows a banner with **Take over**. **Stop** ends one run. **Stop all** at the top stops every agent on every computer at once, with no confirmation, and says "Stopped N agents". If a safety pause is on, the banner says why. Only you can resume, from the app: an agent can't resume itself.
+
+When a bot has several things to do in one turn that need you, you get one card instead of many, for example "Ada wants to delete 10 items in Reminders". It lists each item. **Approve** approves each listed item once. **Deny** refuses all of them. When the card offers **For this task**, it allows that kind of action for this run only; it is never offered for deleting, paying or signing. The same card arrives as a notification, with the same title.
+
+When a computer subagent works for a chat, the chat shows one line for it with its goal and its latest step, and the result when it finishes. Tap it to open that agent in Computers.
 
 ## Phone tasks: Review, status cards and Run on my phone
 
@@ -495,6 +519,29 @@ The app is SwiftUI in the platform repo at `surfaces/allternit-mobile/ios` (bund
 
 The phone node routes, the pairing handshake and the viewer stream format are in the [Phone Stream Relay API](/api/phone-stream-relay#iphones-with-the-allternit-app).
 
+## App lock
+
+The app locks when you open it, and again when you come back after more than 30 seconds away. The lock is on by default. You unlock with Face ID, Touch ID or your passcode. Allternit keeps no passcode of its own. The app switcher shows a cover instead of your chats.
+
+Turn the lock on or off in Settings. Either change asks for Face ID, Touch ID or your passcode first. An iPhone with no passcode can't use the lock, so the switch is off and Settings says why, with **Open Settings**. If you had turned the old lock off, it stays off. When you are signed out, there is nothing to lock. See also [The ACI desktop](/guides/aci-desktop#phone-app-lock). Coming with the next release.
+
+## Signing in to a computer
+
+When you open a computer in the ACI view, the app checks the sign-in first:
+
+- **Your session ended.** The screen says so. Choose **Sign in again**.
+- **The server's key changed.** For a saved SSH server whose key differs from last time, the screen shows the key it sees now next to the one trusted until now. Choose **Trust new key** only if you changed the server's key yourself. The iPhone asks for Face ID, Touch ID or your passcode first.
+
+Coming with the next release.
+
 ## Approvals
 
+On an approval for a network call, **Approve and trust** adds the host to your computer's trusted list after your Face ID check. The list is under Settings, Privacy, Trusted hosts, and reads the paired computer. See [Trust a host](/guides/aci-desktop#trust-a-host).
+
 Approval requests show in the inbox and arrive as a push. Read the exact action, then approve or deny. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
+
+When your computer's kernel asks before an action, **Approve** asks for Face ID, Touch ID or your passcode first. This applies in the inbox detail, on a **Ready** card and from the Island strip's **Needs you** link. If you cancel or the check fails, nothing is approved, the request keeps waiting, and the screen says so. An iPhone with no passcode can't approve and says why. **Deny** is a plain tap.
+
+### Done record
+
+Under the rows that need you, the inbox has a **Done** section: the answers you gave, newest first, each with its decision and when it was recorded. **Show older** loads more. **Check the record** asks the server to confirm nothing was changed; it runs only when you tap it and says either that all the items are intact or which item is wrong. After you approve or deny, the Island strip shows **Recorded** with your decision for a few seconds, once the record has a row for that request. If the record can't be reached, the section says so in plain words and the approval itself is not affected.

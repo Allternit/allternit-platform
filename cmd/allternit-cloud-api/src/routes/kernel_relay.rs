@@ -12,6 +12,7 @@
 //! | `POST /api/v1/kernel/relay/requests` | paired runtime (runtime signature, as `runtime_events`) | upsert the relay row; first sight of a pending request pushes it |
 //! | `GET /api/v1/kernel/relay/approvals` | Clerk session only | the owner's pending, unexpired requests as inbox rows with the `kernel` object |
 //! | `POST /api/v1/kernel/relay/approvals/:runtime_id/:request_id/resolve` | Clerk session only | forward `{decision, note}` to the runtime, return its answer |
+//! | `GET /api/v1/kernel/relay/receipts` (+ `/verify`) | Clerk session only | the owner's own cloud receipt chain, see [`super::kernel_receipts`] |
 //!
 //! **Who may resolve.** Only a person's Clerk session. A request that carries a run, agent,
 //! internal-service, MCP-client or runtime credential is refused with `forbidden_caller` and a
@@ -77,6 +78,8 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route(REQUESTS_PATH, post(receive))
         .route(APPROVALS_PATH, get(list))
         .route("/api/v1/kernel/relay/approvals/:runtime_id/:request_id/resolve", post(resolve))
+        // The owner's own receipt chain (list + verify), Clerk session only (D2-16k).
+        .merge(super::kernel_receipts::routes())
 }
 
 fn err(status: StatusCode, code: &str, message: &str) -> Response {
@@ -100,6 +103,11 @@ fn kernel_object(k: &Value) -> Option<(String, DateTime<Utc>, Value)> {
         "actionClass": clip(&k["actionClass"], 32), "actionSummary": clip(&k["actionSummary"], 500),
         "actionHash": clip(&k["actionHash"], 80), "deadline": k["deadline"], "humanOnly": k["humanOnly"].as_bool().unwrap_or(true),
     });
+    let mut obj = obj;
+    let trust_host = clip(&k["trustHost"], 253);
+    if !trust_host.is_empty() {
+        obj["trustHost"] = Value::String(trust_host);
+    }
     Some((request_id, deadline, obj))
 }
 

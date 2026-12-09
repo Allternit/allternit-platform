@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The bot-screen backgrounds (allternit-ai stage-backdrop-model.ts). Two
-/// sets share one preference: Classic (thirteen soft looks drawn in the
+/// sets share one preference: Classic (twenty-two looks drawn in the
 /// screen's colours) and ASCII (twenty looks drawn in characters).
 /// Settings → Appearance picks the default behind bot chats, group chats and,
 /// when switched on, Code mode. A look picked on a bot, a group chat or a Code
@@ -53,6 +53,16 @@ enum StageBackdrops {
         BackdropOption(id: "fireflies", name: "Fireflies", note: "Small points drift and blink, warm in the dark"),
         BackdropOption(id: "dusk", name: "Dusk", note: "A sky gradient that shifts slowly, your colour glowing low"),
         BackdropOption(id: "plain", name: "Plain", note: "Today's flat colour, for those who want it still"),
+        // The nine added with the Look sheet (Shell IA M4): patterns and scenes, drawn still.
+        BackdropOption(id: "sunrise", name: "Sunrise", note: "A warm glow rising from the bottom edge"),
+        BackdropOption(id: "paper", name: "Paper", note: "Fine horizontal lines, like ruled paper"),
+        BackdropOption(id: "dots", name: "Dots", note: "An even dot grid"),
+        BackdropOption(id: "contours", name: "Contours", note: "Thin rings, like a map's height lines"),
+        BackdropOption(id: "stripes", name: "Stripes", note: "Wide diagonal stripes in your colour"),
+        BackdropOption(id: "linen", name: "Linen", note: "A woven crosshatch, very faint"),
+        BackdropOption(id: "checker", name: "Checker", note: "A faint checkerboard"),
+        BackdropOption(id: "night", name: "Night sky", note: "Stars on a deep gradient"),
+        BackdropOption(id: "rain", name: "Rain glass", note: "Fine streaks on dark glass"),
     ]
 
     static let ascii: [BackdropOption] = AsciiScenes.all.map { BackdropOption(id: $0.id, name: $0.name, note: $0.note) }

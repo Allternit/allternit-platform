@@ -65,6 +65,7 @@ pub mod connections;
 pub mod plan_threads;
 /// Account projects and bots made with no computer (migration 149).
 pub mod account_projects;
+pub mod spaces;
 pub mod jobs;
 pub mod live_activity;
 pub mod livekit_admin;
@@ -109,6 +110,10 @@ pub mod claude_link;
 pub mod oauth_server;
 /// Signed-in person's OAuth grants (list, cap, revoke) and the admin review of apps.
 pub mod oauth_grants;
+/// Product activity, usage prefs, email unsubscribe and the admin activity views (migration 176).
+pub mod product_activity;
+pub mod admin_emails;
+pub mod survey_pages;
 pub mod mcp_events;
 pub mod mcp_event_callbacks;
 pub mod allternit_events;
@@ -142,6 +147,9 @@ pub mod computers_console;
 pub mod computer_alerts;
 pub mod aci_push;
 pub mod kernel_relay;
+// Agents wall B5: cross-runtime Stop all + the merged agents list.
+pub mod computer_agents;
+pub mod kernel_receipts;
 pub mod computer_metrics;
 pub mod computers_host;
 pub mod computer_snippets;
@@ -185,3 +193,5 @@ pub mod whatsapp_es;
 pub mod voice_calls_cloud;
 pub mod wizard;
 pub mod open_lane;
+
+pub mod drive_google;

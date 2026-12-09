@@ -14,7 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,6 +39,17 @@ import androidx.compose.ui.semantics.semantics
 /** The composer attached [a]: hand it to the chat's upload staging with its own id (artifact lines are text, never uploaded). */
 internal fun stageComposerAttachment(chat: ChatViewModel, a: ComposerAttachment, runtimeModelId: String?) {
     if (a.kind == "artifact") return
+    val mt = a.mediaType.orEmpty().lowercase()
+    val kind = when {
+        a.kind == "image" || mt.startsWith("image/") -> "image"
+        mt == "application/pdf" -> "pdf"
+        mt.startsWith("audio/") -> "audio"
+        mt.startsWith("video/") -> "video"
+        mt.contains("spreadsheet") || mt.contains("excel") || mt == "text/csv" -> "sheet"
+        mt.contains("word") || mt.startsWith("text/") -> "doc"
+        else -> "other"
+    }
+    com.allternit.core.api.ActivityClient.track("attachment.added", "kind" to kind)
     chat.stageAttachment(ChatAttachmentInput(a.name, a.uri, a.kind, a.bytes, a.mediaType, id = a.id), runtimeModelId)
 }
 
@@ -55,6 +66,8 @@ internal fun ComposerDraft.toChatRequest(): ChatSendRequest = ChatSendRequest(
     research = research,
     skillId = skillId,
     skillArguments = skillArguments,
+    runtimeTargetId = runtimeId,
+    runtimeTargetName = runtimeName,
 )
 
 /**
@@ -76,6 +89,11 @@ internal fun ChatPage(
     onOpenConnections: () -> Unit = onOpenSettings,
     /** Wave D: an artifact card opens the artifact screens. */
     onOpenArtifact: ((com.allternit.feature.chat.ArtifactRecord) -> Unit)? = null,
+    /** A runtime card's terminal link: the shell attaches the Code terminal and switches to Code. */
+    onOpenTerminal: ((String) -> Unit)? = null,
+    onOpenConnect: ((String) -> Unit)? = null,
+    onOpenSession: ((String) -> Unit)? = null,
+    isKnownPack: (String) -> Boolean = { false },
     /** Opened from the home composer's voice button: start voice mode once, then [onVoiceStarted]. */
     startVoice: Boolean = false,
     onVoiceStarted: () -> Unit = {},
@@ -125,6 +143,10 @@ internal fun ChatPage(
             onConnectConnector = { onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning)) },
             onShareLink = { shareOpen = true },
             onOpenArtifact = onOpenArtifact,
+            onOpenTerminal = onOpenTerminal,
+            onOpenConnect = onOpenConnect,
+            onOpenSession = onOpenSession,
+            isKnownPack = isKnownPack,
         )
     }
 
@@ -210,7 +232,9 @@ internal fun ChatPage(
                         dismiss()
                         pageScope.launch { if (store.setArchived(sid, true) == null) onDeleted() }
                     }
-                    MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
+                    if (sid.startsWith("android-local-")) com.allternit.core.design.LocalDeleteAction("Delete chat", "local-chat:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:$sid") {
+                        dismiss(); chat.deleteCurrentSession(onDeleted)
+                    } else MenuRow(icon = DesignR.drawable.ph_trash, title = "Delete chat", testTag = "chatMenuDelete") {
                         dismiss()
                         chat.deleteCurrentSession(onDeleted)
                     }
@@ -234,6 +258,7 @@ internal fun ChatPage(
                 color = c.textSecondary, fontSize = 12.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
+            com.allternit.feature.chat.GuidanceControl(chat)
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
         } else ChatScreen(
             viewModel = chat,

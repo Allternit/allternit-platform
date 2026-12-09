@@ -73,6 +73,10 @@ data class BotRecord(val raw: JsonObject) {
     val displayName: String get() = profile.str("displayName")?.takeIf { it.isNotEmpty() } ?: name
     val tagline: String get() = profile.str("tagline")?.takeIf { it.isNotEmpty() } ?: (description ?: "@$name")
     val accentHex: String? get() = profile.str("accentColor")?.takeIf { it.isNotEmpty() }
+    /** The bot's own screen look (`botProfile.stage`, platform #3760): a backdrop id, null until one is saved. */
+    val stageVariant: String? get() = profile.child("stage").str("variant")?.takeIf { it.isNotEmpty() }
+    /** The look's background colour (hex), null for the theme colour. */
+    val stageColor: String? get() = profile.child("stage").str("color")?.takeIf { it.isNotEmpty() }
     /** iOS AgentRecord.kokoroVoiceId: the bot's Kokoro voice (`config.voice.voice_id`, `config.voice` as a string, or `config.voice_id`). */
     val kokoroVoiceId: String? get() = (config.child("voice").str("voice_id") ?: config.str("voice") ?: config.str("voice_id"))?.takeIf { it.isNotEmpty() }
     /** iOS AgentRecord.isMainBot: the chief of staff. */
@@ -222,9 +226,6 @@ data class BotChannel(val accountId: String, val provider: String, val displayNa
     val label: String get() = displayName?.takeIf { it.isNotEmpty() } ?: provider.replaceFirstChar { it.uppercase() }
 }
 
-/** iOS BotMemoryItem. */
-data class BotMemoryItem(val id: String, val content: String, val type: String, val source: String?, val createdAt: String)
-
 /** iOS WorkspaceFileInfo. */
 data class WorkspaceFileInfo(val path: String, val sizeBytes: Int, val modifiedAt: String?) {
     val sizeLabel: String get() = if (sizeBytes < 1024) "$sizeBytes B" else String.format(java.util.Locale.US, "%.1f KB", sizeBytes / 1024.0)
@@ -322,7 +323,10 @@ object BotsApi {
         get("agents/${esc(id)}", "load this bot") { j -> BotRecord(j.obj?.child("agent") ?: j.obj ?: JsonObject(emptyMap())) }
 
     /** `POST agents`; a runtime that rejects the full body gets the minimal fields (iOS MeetAgentsAPI.create). */
-    suspend fun createAgent(body: JsonObject): BotsResult<String> {
+    suspend fun createAgent(body: JsonObject, templateId: String = "custom"): BotsResult<String> =
+        createAgentRaw(body).also { if (it is BotsResult.Ok) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom")) }
+
+    private suspend fun createAgentRaw(body: JsonObject): BotsResult<String> {
         when (val r = send("POST", "agents", body, "create the bot")) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { return BotsResult.Ok(it) }
             is BotsResult.Failed -> if (r.status != 400 && r.status != 422) return r
@@ -360,8 +364,13 @@ object BotsApi {
     }
 
     suspend fun createFromTemplate(templateId: String): BotsResult<String> =
+        createFromTemplateRaw(templateId).also {
+            if (it is BotsResult.Ok && !templateId.startsWith(BundledTemplates.ID_PREFIX)) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom"))
+        }
+
+    private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
-            BundledTemplates.createBody(templateId)?.let { createAgent(it) } ?: BotsResult.Failed("This template can't be created on this device.")
+            BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
         } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
@@ -503,10 +512,6 @@ object BotsApi {
         get("bots/${esc(botId)}/report-card?days=$days", "load the report card") { ReportCardData.parse(it) }
 
     // Memory and channels
-    suspend fun listMemories(botId: String): BotsResult<List<BotMemoryItem>> = get("cowork/memory?bot=${esc(botId)}&limit=200", "load memory") { j ->
-        j.listUnder("memories").mapNotNull { o -> BotMemoryItem(o.str("id") ?: return@mapNotNull null, o.str("content").orEmpty(), o.str("type") ?: "fact", o.str("source"), o.str("created_at").orEmpty()) }
-    }
-
     suspend fun addMemory(botId: String, content: String): BotsResult<JsonElement> =
         send("POST", "cowork/memory", buildJsonObject { put("bot", botId); put("content", content); put("type", "fact"); put("source", "user") }, "teach the bot")
 

@@ -1,0 +1,63 @@
+/* Happy (slopus, Claude Code mobile client) iOS look. SOURCE: refs/happy/appstore-1..2.jpg (white screen; header = white pill workspace switcher with round avatar,
+   name and chevron, plus round gear button; content grouped in #f4f4f6 rounded 20px sections with ~40px rows, coloured squircle icons, small grey meta right,
+   blue unread dots, uppercase grey section labels TODAY/YESTERDAY; bottom bar = white "Search" pill + round icon buttons with soft shadow; IBM Plex Sans type).
+   NO SOURCE for the message bubbles (the chat screen is only seen under the model picker), so messages stay plain: user = soft grey rounded block, bot = plain text.
+   INFERRED: dark-mode values, composer placeholder, step row = grouped-list row. No font bundled; falls back to system sans. */
+.card[data-vendor="happy"] {
+  --bg: #ffffff; --fg: #17171a; --mu: #7a7a84; --ac: #17171a; --ac2: #17171a; --fill: #17171a; --fillfg: #ffffff;
+  --tint: #f4f4f6; --rule: rgba(0,0,0,.08); --ok: #1a7f37; --err: #d93c3c;
+  --sk-group: #f4f4f6; --sk-line: rgba(0,0,0,.08); --sk-quiet: #9a9aa4; --sk-dot: #2f7cf6; --sk-shadow: 0 1px 6px rgba(0,0,0,.1);
+  font-family: "IBM Plex Sans", -apple-system, "SF Pro Text", BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 20px;
+  background: var(--bg); color: var(--fg); border-radius: 22px; border: 1px solid var(--sk-line); padding: 12px 12px; gap: 8px;
+}
+:host([data-theme="dark"]) .card[data-vendor="happy"] {
+  --bg: #0f0f12; --fg: #f2f2f5; --mu: #9a9aa6; --ac: #f2f2f5; --ac2: #f2f2f5; --fill: #f2f2f5; --fillfg: #0f0f12;
+  --tint: #1b1b20; --rule: rgba(255,255,255,.1); --sk-group: #1b1b20; --sk-line: rgba(255,255,255,.1); --sk-quiet: #7c7c88; --sk-shadow: 0 1px 6px rgba(0,0,0,.5);
+}
+[data-vendor="happy"] .rc-header { position: relative; gap: 8px; padding: 0 0 4px; }
+[data-vendor="happy"] .rc-who { flex: none; align-self: flex-start; gap: 7px; padding: 5px 12px 5px 6px; border-radius: 999px; background: var(--bg); box-shadow: var(--sk-shadow); }
+[data-vendor="happy"] .rc-mark { width: 22px; height: 22px; border-radius: 50%; overflow: hidden; background: conic-gradient(from 200deg, #2f7cf6, #25c2a0, #7d4be8, #2f7cf6); display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 600; }
+[data-vendor="happy"] .rc-mark img { display: none; }
+[data-vendor="happy"] .rc-name { font-size: 12.5px; font-weight: 600; }
+[data-vendor="happy"] .rc-name::after { content: " \2335"; font-size: 9px; color: var(--mu); font-weight: 400; }
+[data-vendor="happy"] .rc-sub { display: none; }
+[data-vendor="happy"] .rc-hright { margin-left: auto; align-items: center; gap: 8px; }
+[data-vendor="happy"] .rc-status { font-size: 11px; color: var(--mu); }
+[data-vendor="happy"] .rc-viewcap { background: var(--bg); box-shadow: var(--sk-shadow); border: 0; color: var(--mu); font-size: 11px; border-radius: 999px; padding: 4px 10px; }
+[data-vendor="happy"] .rc-stamp-top, [data-vendor="happy"] .rc-stamp { display: block; font-size: 10.5px; line-height: 14px; letter-spacing: .06em; text-transform: uppercase; color: var(--sk-quiet); padding: 4px 6px 0; }
+[data-vendor="happy"] .rc-stamp .rc-rule { display: none; }
+[data-vendor="happy"] .rc-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; max-height: none; overflow: visible; }
+[data-vendor="happy"] .rc-body > * { flex: none; }
+[data-vendor="happy"] .item.rc-user { align-self: stretch; background: var(--sk-group); color: var(--fg); border-radius: 18px; padding: 10px 14px; font-weight: 500; }
+[data-vendor="happy"] .rc-user .rc-user-text { color: inherit; }
+[data-vendor="happy"] .item.rc-bot { align-self: stretch; background: transparent; padding: 2px 6px; }
+[data-vendor="happy"] .rc-step { display: flex; align-items: center; gap: 10px; background: var(--sk-group); border: 0; border-radius: 14px; padding: 9px 14px; font-size: 13px; line-height: 18px; min-height: 40px; }
+[data-vendor="happy"] .rc-step::before { content: ""; width: 22px; height: 22px; border-radius: 7px; background: #e6dcfb; flex: none; }
+[data-vendor="happy"] .rc-step .ln { min-height: 0; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; } [data-vendor="happy"] .rc-step .ln span { color: inherit; }
+[data-vendor="happy"] .rc-step-status { margin-left: auto; font-size: 11px; color: var(--sk-quiet); }
+[data-vendor="happy"] .rc-routine, [data-vendor="happy"] .rc-task { background: var(--sk-group); border: 0; border-radius: 18px; padding: 10px 14px; align-items: center; font-size: 13px; }
+[data-vendor="happy"] .rc-tag { background: transparent; padding: 0; color: var(--mu); font-size: 11px; }
+[data-vendor="happy"] .rc-task-title { font-weight: 600; } [data-vendor="happy"] .rc-task-when { color: var(--sk-quiet); font-size: 11px; }
+[data-vendor="happy"] .rc-task::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--sk-dot); margin-left: 8px; flex: none; }
+[data-vendor="happy"] .rc-approval { background: var(--sk-group); border: 0; border-radius: 18px; padding: 12px 14px; font-size: 13px; line-height: 19px; }
+[data-vendor="happy"] .rc-approval-title { font-weight: 600; } [data-vendor="happy"] .rc-approval-what { margin: 3px 0 0; }
+[data-vendor="happy"] .rc-approval-detail { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--mu); }
+[data-vendor="happy"] .rc-approval-btns { gap: 8px; margin-top: 10px; }
+[data-vendor="happy"] .rc-approval .btn, [data-vendor="happy"] .rc-actions .btn { background: var(--bg); border: 0; box-shadow: var(--sk-shadow); color: var(--fg); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 500; min-height: 30px; }
+[data-vendor="happy"] .rc-approval .btn.primary { background: var(--fill); color: var(--fillfg); box-shadow: none; }
+[data-vendor="happy"] .rc-approval .btn.danger, [data-vendor="happy"] .rc-actions .btn.danger { color: var(--err); }
+[data-vendor="happy"] .rc-composer { background: transparent; border: 0; box-shadow: none; padding: 4px 0 0; gap: 8px; align-items: center; margin-top: 4px; }
+[data-vendor="happy"] .rc-comp-left { display: none; }
+[data-vendor="happy"] .rc-input { flex: 1; min-width: 0; background: var(--bg); box-shadow: var(--sk-shadow); border-radius: 999px; padding: 9px 16px; font-size: 13px; color: var(--fg); }
+[data-vendor="happy"] .rc-comp-right { width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: var(--sk-shadow); font-size: 0; flex: none; background: var(--bg) no-repeat center / 16px url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a7a84' stroke-width='2' stroke-linecap='round'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg>"); }
+[data-vendor="happy"] .rc-send { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--bg); box-shadow: var(--sk-shadow); color: var(--fg); font: inherit; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+[data-vendor="happy"] .rc-send:disabled { opacity: .4; }
+[data-vendor="happy"] .rc-via, [data-vendor="happy"] .rc-footer { color: var(--sk-quiet); font-size: 11px; }
+[data-vendor="happy"] .rc-panel .btn { border-radius: 999px; border: 0; background: var(--bg); box-shadow: var(--sk-shadow); color: var(--fg); padding: 7px 16px; }
+[data-vendor="happy"] .rc-panel .btn.primary { background: var(--fill); color: var(--fillfg); box-shadow: none; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="happy"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="happy"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="happy"] .trow .when, [data-vendor="happy"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="happy"] .rc-name { white-space: nowrap; }

@@ -70,7 +70,15 @@ data class ChatErrorInfo(
          * The typed error for anything a chat turn or a generation can fail with. Unknown errors keep the
          * server's message; only an error with no words at all falls back to a sentence.
          */
-        fun make(message: String?, code: String? = null, status: Int? = null, resetAtMs: Long? = null, lane: Lane = Lane.Chat): ChatErrorInfo {
+        fun make(message: String?, code: String? = null, status: Int? = null, resetAtMs: Long? = null, lane: Lane = Lane.Chat): ChatErrorInfo =
+            makeRaw(message, code, status, resetAtMs, lane).also { info ->
+                // Product activity: the kind of failure by code only, never the message text.
+                val id = com.allternit.core.api.ActivityClient.id(code) ?: "unknown"
+                if (info.kind == Kind.UsageLimit) com.allternit.core.api.ActivityClient.track("limit.reached", "limit_id" to id)
+                else com.allternit.core.api.ActivityClient.track("error.shown", "error_code" to id)
+            }
+
+        private fun makeRaw(message: String?, code: String? = null, status: Int? = null, resetAtMs: Long? = null, lane: Lane = Lane.Chat): ChatErrorInfo {
             val text = message.orEmpty().trim()
             val lowered = code?.lowercase()
             val chatgpt = (lowered?.let { it.startsWith("subscription_sharing") || it.startsWith("chatpass") } ?: false) ||

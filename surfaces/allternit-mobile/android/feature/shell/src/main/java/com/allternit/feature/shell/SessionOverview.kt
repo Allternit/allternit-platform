@@ -92,11 +92,12 @@ import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.SessionCard
 import com.allternit.core.design.SessionCardLayout
+import com.allternit.core.design.OverviewCardSizes
 import com.allternit.core.design.SessionCardModel
 import com.allternit.core.design.SessionCardTone
 import com.allternit.core.design.R as DesignR
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /** List · Grid · Deck (iOS OverviewLayout), kept across launches (`allternit-phone-overview-layout`). */
 internal enum class OverviewLayout(val raw: String, val label: String, val icon: Int) {
@@ -178,6 +179,7 @@ internal fun SessionOverviewScreen(
     var query by remember { mutableStateOf("") }
     // SPEC batch 2: Search in the capsule drops the field in at the very top (Cancel closes); no floating bottom search.
     var searching by remember { mutableStateOf(false) }
+    val dateBrowser = rememberSessionDateBrowserState()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -346,7 +348,7 @@ internal fun SessionOverviewScreen(
     val listDock = com.allternit.core.design.rememberDockOffset(listState)
     val gridDock = com.allternit.core.design.rememberDockOffset(gridState)
     val dockOffset: () -> Float = when {
-        selecting -> ({ 0f })
+        selecting || dateBrowser.view != SessionDateView.List -> ({ 0f })
         layout == OverviewLayout.List -> listDock
         layout == OverviewLayout.Grid -> gridDock
         else -> ({ 0f })
@@ -426,8 +428,16 @@ internal fun SessionOverviewScreen(
                 },
             )
         }
+        if (!selecting) SessionDateViewControl(dateBrowser)
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(barScroll)) {
             when {
+                !selecting && dateBrowser.view != SessionDateView.List -> SessionDateBrowser(
+                    sessions = shown,
+                    state = dateBrowser,
+                    onOpen = ::open,
+                    loading = store.isLoading,
+                    error = store.loadError,
+                )
                 !store.hasLoaded && store.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
                 shown.isEmpty() && liveShown.isEmpty() && query.isNotEmpty() -> FriendlyState(
                     style = FriendlyStyle.Empty,
@@ -472,12 +482,12 @@ internal fun SessionOverviewScreen(
                     }
                 }
                 layout == OverviewLayout.Grid -> LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(OverviewCardSizes.GRID_COLUMNS),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = OverviewCardSizes.GridMargin, end = OverviewCardSizes.GridMargin, top = 4.dp, bottom = com.allternit.feature.artifacts.LibraryOrbClearance),
+                    horizontalArrangement = Arrangement.spacedBy(OverviewCardSizes.GridGap),
+                    verticalArrangement = Arrangement.spacedBy(OverviewCardSizes.GridGap),
                 ) {
                     item(key = "dock-title", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(titleRoom)) }
                     if (live != null && liveShown.isNotEmpty()) {
@@ -498,10 +508,10 @@ internal fun SessionOverviewScreen(
                 ) {
                     if (live != null) items(liveShown, key = { "live-${it.sessionId}" }) { ls ->
                         val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-                        val cardW = minOf(screenW - 64, 320).coerceAtLeast(200)
+                        val cardW = OverviewCardSizes.deckWidth(screenW)
                         com.allternit.feature.code.ComputerSessionCard(
                             ls, live, openLive, SessionCardLayout.Deck,
-                            Modifier.width(cardW.dp).height((cardW * 1.2f).roundToInt().dp),
+                            Modifier.width(cardW.dp).height(OverviewCardSizes.deckHeight(cardW).dp),
                         )
                     }
                     items(shown, key = { it.id }) { s ->
@@ -781,7 +791,7 @@ private fun OverviewListRow(
                 contentDescription = if (working) "${s.title}, Working" else if (actions.unread(s)) "${s.title}, New reply" else s.title
                 if (selecting && selectable) stateDescription = if (ticked) "Selected" else "Not selected"
             }
-            .heightIn(min = 60.dp)
+            .heightIn(min = OverviewCardSizes.ListRowMin)
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -875,7 +885,7 @@ private fun OverviewCard(s: AgentSession, tall: Boolean, working: Boolean, actio
             .then(if (working && !tall) Modifier.border(3.dp, Coral.copy(alpha = 0.14f), RoundedCornerShape(19.dp)).padding(1.5.dp) else Modifier)
             .testTag("overviewCard${s.id}")
             .combinedClickable(role = Role.Button, onLongClickLabel = "Preview and actions", onLongClick = hold::show) { if (actions.armedId == s.id) actions.onDisarm() else onTap() }
-            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(200.dp)),
+            .then(if (tall) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(OverviewCardSizes.GridCardHeight)),
     ) {
         SessionOverviewCard(s, if (tall) SessionCardLayout.Deck else SessionCardLayout.Grid, working, actions, Modifier.fillMaxSize())
     }
@@ -889,7 +899,7 @@ private fun DeckCard(s: AgentSession, working: Boolean, actions: CardActions, on
     val density = androidx.compose.ui.platform.LocalDensity.current
     val threshold = with(density) { 90.dp.toPx() }
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val cardW = minOf(screenW - 64, 320).coerceAtLeast(200)
+    val cardW = OverviewCardSizes.deckWidth(screenW)
     OverviewCard(
         s,
         tall = true,
@@ -898,7 +908,7 @@ private fun DeckCard(s: AgentSession, working: Boolean, actions: CardActions, on
         onTap = onTap,
         modifier = Modifier
             .width(cardW.dp)
-            .height((cardW * 1.2f).roundToInt().dp)
+            .height(OverviewCardSizes.deckHeight(cardW).dp)
             .offset { IntOffset(0, offset.roundToInt()) }
             .alpha((1f + offset / with(density) { 400.dp.toPx() }).coerceIn(0f, 1f))
             .then(

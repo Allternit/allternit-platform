@@ -3,15 +3,109 @@ title: Sidebar navigation
 description: Find recent work and adjust the familiar Allternit sidebar on desktop and phone.
 ---
 
-The sidebar keeps New, Projects, Artifacts, Automation Tasks, Customize and Recents in their existing sections. Teammates is no longer a rail section; find your bots from the Bots mode.
+The sidebar (the rail) is the same list on Desktop, the web phone layout, the PWA, iOS and Android. This page covers the modes, the **New** menu, Pinned, your own sections, Recents and the ACI rail. The sections after [Phone and installed PWA](#phone-and-installed-pwa) describe the older Desktop details that still apply.
+
+<Note>
+Prepared for the build train (Shell IA 12-04). Not live until the train ships it.
+</Note>
+
+To change what the rail shows, open the shared **Edit** sheet from the drawer **⋯**. See [Edit your drawer](/guides/edit-sheet).
+
+## Switcher: Home, Code, Bots and ACI
+
+The switcher offers **Home**, **Code**, **Bots** and **ACI** (Allternit Computer Interface). Pick one from the mode pill on Desktop or the round mode orb on a phone. Bots opens the Bots rail over your current workspace.
+
+- **Bots.** Select Bots in the mode switcher or use a Bots widget. The former separate Bots row is removed from the other drawers. While the Bots rail is open, the switcher shows Bots. A saved Bots link or bot notification opens Home with the Bots rail.
+- **Wordmark.** Click the wordmark at the top of the rail to go to that mode's home: Home opens a new chat, Code opens Code home, ACI opens ACI home, Bots opens Bots home. The drawer header does the same on a phone.
+- **Orb.** On a phone the orb is a solid circle with a thin border. It opens to the left over the wordmark, so it never runs off the right edge.
+
+| Surface | Mode control |
+| --- | --- |
+| Desktop | Mode pill beside the wordmark. |
+| Web phone layout and PWA | Round orb at the top of the drawer; also the orb at the bottom of ACI home. |
+| iOS and Android | The same orb. |
+
+## The Home and Code rail
+
+From the top down:
+
+1. **Header.** Wordmark, and the mode pill (Desktop) or the orb (phone).
+2. **New.** On Desktop, **New ▾** sits at the top. On a phone, **New** is the pill in the footer, and tapping it opens the same menu upward. The menu has **New chat**, **New Code session**, **New automation task**, **New project** and **New section**. The phone menu on iOS and Android also has **Quick task** and **Continue CLI session**. On Desktop the **Quick task** icon (picture in picture) is at the far right of the New row, and **Continue CLI session** is in **Recents actions**. **New** is plain at rest; it is filled only while that mode's new or home page is on screen.
+3. **Your tabs and widgets.** The selected mode keeps its own tab order and two widget slots.
+4. **Pinned.**
+5. **Your sections** (see below).
+6. **Recents.** Your last 3, 5 or 10 (the default is 10). **See all in Sessions** (Home) or **See all in Code sessions** (Code) opens that mode's Sessions view in List, Grid or Deck. Bot chats show under **Bots**, not in Recents.
+7. **Bottom.** The fixed **ACI** row opens ACI. Desktop also shows **Search** (⌘K). There is no divider; the list fades above these rows.
+8. **Footer.** Your account and the existing search, inbox, phone or New controls. **Edit drawer** is beside the account on Desktop, web phone and iPhone; Android offers it in the account menu. It stays available in Bots.
+
+## Customize: sections, Add to rail and Recents
+
+Open the drawer **⋯**, then **Edit**. Four mode orbs select **Home**, **Code**, **ACI** or **Bots** for editing. One scroll contains that mode's tabs, two widget slots and its settings. The workspace mode stays unchanged. Changes save on this device.
+
+- **Tabs:** reorder with the grip, remove with minus, or choose **Add a tab**. Home and Code end with the fixed ACI row. Bots ends with Group chats.
+- **Widgets:** choose up to two cards for the selected mode.
+- **Home and Code:** manage Recents, pinned chats and Sections. ACI shows Dock settings where a dock exists.
+- **Mode switcher:** choose its placement at the end. All four modes remain reachable.
+- The drawer body has tabs and widgets. The former round view shortcut row has been removed. Header and account icons remain.
+
+See [Edit your drawer](/guides/edit-sheet) for the full editor.
+
+The drawer also has an arrange action for sections:
+
+- **Add to rail** lists every ACI view with a plus or a check. A view you add becomes a plain row under Pinned. Reorder with the grip (or Move up and Move down) and remove with **×**.
+- **Your sections** are groups you make. There are none until you create one. Use **New section** (in the New menu or in customize), then tap its name to rename it. Fill a section with ACI views or chats from the **+** picker. Drag a chat onto a section on Desktop. Fold a section by selecting its heading. Reorder sections and items with the grip, remove an item with **×**, delete a section with the minus button.
+- **Recents** has a 3, 5 or 10 setting.
+
+Touch screens have no drag. On a phone, use the **+** picker, or tap a chat and then **Add**. On Android, reorder with a row's grip or the up and down buttons. Sections and the recents setting are kept on the device.
+
+## The ACI rail
+
+**ACI** opens the view launcher. ACI has no sessions. Its rail shows the tab heading and Edit action, every visible tab in your chosen order, then your selected widget cards. The Edit action opens the same editor as **✎** on ACI home.
+
+The Pages menu in Home and Code lists the mode's own pages and ends with **More**. Views that live in ACI are not repeated there.
+
+## ACI home
+
+ACI opens on its home page. It uses the ACI Browser view's background.
+
+- **Header.** The menu button, the **ACI** wordmark with a small status line (it ends on the live Computers state), and a capsule with the **Layout** button (List, Grid, Deck) and **✎ Edit**. There is no **+** here: Computers has its own.
+- **Widgets.** **Computers** (how many are online, with a CPU dot chart on Desktop and the web), **Needs you** and **Next task**. Turn each on or off in the edit sheet.
+- **View cards.** Every view is a card in List, Grid or Deck. List shows rows. Grid and Deck show a live miniature of the real view (Automation Tasks, Projects, Artifacts, Catalog, Computers and so on), not clickable inside, with a panel in front: the view's icon and name, and one live line. With nothing to show, the card says so. **Big** cards span the full width. Previews load one after another, and only a few at a time on a phone.
+- **Browser card.** It looks like a browser: a tab strip with your open tabs, back, forward and reload, the address bar, and your last page (or the start page).
+- **Layout.** List rows are 58 pt tall. Grid has two columns. Deck is one tall card per screen, scrolling down.
+- **✎ Edit sheet.** Opens the shared editor for ACI. The tab list, widget slots and Dock settings are in one scroll. Select another mode orb to edit its drawer.
+- **Bottom dock.** On iOS and the web phone/PWA home, pinned view icons sit beside the mode orb. The dock fits its visible icons and padding; fewer pins make a shorter dock. It scrolls horizontally when the icons exceed the available width and disappears when no views are pinned. Android uses an address bar instead of a shortcut dock.
+
+## Add a computer
+
+Open **Computers** from ACI home or the ACI rail. On top are **Computers online**, **Needs you** and the list. **Your servers** is the group for servers you saved over SSH, labelled **Your server**.
+
+- **Quick connect.** Type `user@host` and tap **Connect**.
+- **Add a computer.** The button in the Computers header, and **+ New** in the Computers view, open the **Add a computer** sheet. It splits one address into **User**, **Host**, **Port** and **Key**, then **Save & connect**. The sheet shows connected, sign-in refused, host did not answer, or host key changed.
+- **First connect.** If the server refuses the key, a **one-time password** field appears. The password signs in once and is never saved. Allternit adds your public key to the server, so the next connect uses the key. **Copy public key** copies it if you would rather add it yourself.
+- **From the terminal.** `gizzi computers add user@host` does the same. It asks for the one-time password with the input hidden, and `--copy-public-key` copies your key.
+
+Where **+ New** and **Add a computer** open the sheet depends on sign-in: signed out, **+ New** still opens the hosted computer panel. Android has no hosted computer, so its **Cloud** tile points you to Desktop or ai.allternit.com. The steps, the states and the routes are in [Add a server over SSH](/guides/computers-and-apps#add-a-server-over-ssh).
+
+## Rail details that still apply
 
 ## Recent conversations
 
 Conversation titles can occupy two lines. Their latest message appears underneath when available. Working and unread indicators remain beside each conversation.
 
-The top of the rail has one round mode button. It opens the same mode wheel as the home button above the composer. Terminal sessions and Code sessions show in Recents in every mode, with readable names.
+The top of the rail has one round mode button. It opens the same mode wheel as the home button above the composer. The switcher (orb or pill) lists **Home** and **Code**. ACI is not in it: open ACI from the **ACI** row at the bottom of the rail (or the phone drawer). Inside ACI the closed orb shows ACI's glyph, and the open switcher lights neither Home nor Code. Terminal sessions and Code sessions show in Recents in every mode, with readable names.
 
 Use **+** beside Recents to start a session. Open **Recents actions** (the three-dot button) for **Open all recents**, **Filters**, or **Continue CLI session**. Select the Recents heading to collapse or expand the list. The same section controls apply in Code and Browser modes, with their existing mode-specific actions.
+
+### Show more, Show less, See all
+
+Recents opens with 10 chats by default. Under the list:
+
+- **Show N more** adds the next chats. N is 10, or fewer when fewer are left.
+- **Show less** returns to the starting count.
+- **See all in Sessions** opens the full Sessions page.
+
+Each of the three can be turned off in **Edit rail** (see below). The starting count can be 3, 5 or 10.
 
 ## The mode wheel and its glyphs
 
@@ -31,17 +125,15 @@ Point at a session row for about 0.4 seconds and a small card shows its last few
 
 ## Catalog and More
 
-**Catalog** uses a storefront icon. The **More** row (three dots) holds the rail rows you have put away.
+**Catalog** uses a storefront icon and lives in ACI. **More** opens ACI.
 
-## Edit sidebar
+## One row size
 
-Open **More**, then **Edit sidebar**. The editor opens in the rail:
+Every row in the Desktop rail uses one size: a 13 px label at weight 500 and a 16 px icon, in the same left column. New, Bots, ACI, Search and any views you add line up. On a phone the drawer keeps its touch size (16.5 px labels, 44 px rows).
 
-- Drag a row, or use its up and down buttons, to reorder. With the keyboard, press **Alt+↑** or **Alt+↓**.
-- Untick a row to move it into **More**. Tick it to bring it back.
-- Select **Done** to close the editor.
+## Edit the rail
 
-The order and the hidden rows are remembered on this device. The phone drawer reads the same hidden set.
+Customizing now lives in **More ⋯** (see [Customize](#customize-sections-add-to-rail-and-recents)). The old **Edit sidebar** editor and the Home and Code tab rows (Projects, Artifacts, Automation Tasks, Customize) are replaced by the ACI views and **Add to rail**. With the keyboard, **Alt+↑** and **Alt+↓** still move a focused row.
 
 ## Wordmark
 
@@ -63,9 +155,11 @@ On desktop, drag the sidebar edge to adjust its width. New layouts start at 286 
 
 ## Phone and installed PWA
 
-On ai.allternit.com at phone sizes and in the m.allternit.com PWA, navigation stays in the existing menu drawer. Recent conversation and Code session titles can occupy two lines. Rows retain their touch targets and existing actions, including swipe and reorder for conversations. **See all** beside Recents opens the same cards full screen.
+On ai.allternit.com at phone sizes and in the m.allternit.com PWA, navigation is the menu drawer, with the same rail as above. Tap **New** to open its menu upward. Touch has no drag, so use the **+** picker for sections. Recent conversation and Code session titles can occupy two lines. Rows retain their touch targets and existing actions, including swipe and reorder for conversations. **See all** beside Recents opens the same cards full screen.
 
-For implementation details, see [Sidebar layout](/architecture/sidebar-layout).
+The drawer has the same changes as the Desktop rail: Recents **Show more**, **Show less** and **See all**, an **ACI** row under Group chats in the Bots drawer, and **Add to rail**, which opens the Edit rail sheet. The mode switcher lists Home and Code; open ACI from its drawer row.
+
+For implementation details, see [Sidebar layout](/architecture/sidebar-layout). For small windows and the overlay rail, see [Window and panes](/surfaces/desktop#window-and-panes).
 
 ## Rail and tabs
 
@@ -81,6 +175,12 @@ Pages that list things share one header on Desktop: a block title, optional tabs
 4. **New** starts a new item, where the page has one (for example **New project** or **New task**). A page with no filter or layout leaves that button out.
 
 Recents, Artifacts, Projects, Automation Tasks, Meetings, Catalog, Files, MCP Apps, Extensions, Connectors, Plugins and Freeweights Studio use it. Computers and Teach have the header with Search and New only. Phones keep their own headers.
+
+Long titles shorten so the capsule always stays pinned at the right. Every **+ New** button says what it makes, such as **New project** or **New task**.
+
+### Intro on each ACI view
+
+Each ACI view (Browser, Computers, Files, Extensions, Teach, Meetings) has a short animation at the top of the view. The first time you open a view, a short intro explains it. The intro shows once per account, on every device, so a view you have seen on your Mac does not show it again on your phone.
 
 ### The title docks on scroll
 

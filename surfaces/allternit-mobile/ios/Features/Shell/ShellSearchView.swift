@@ -4,8 +4,25 @@ import UIKit
 /// Full-screen search over chats, code threads, ACI runs, projects and bots
 /// (the drawer's round search button; allternit-ai phone-nav.ts `searchOpen`).
 /// Matches titles locally against what the drawer already loaded.
+///
+/// Shell IA D2-9b (Spotlight): three groups first, same as web D2-4 and in
+/// this order: Views (the ACI views the user keeps on), Computers (the
+/// console's rows) and Actions (the New menu). With no query they list in
+/// full; with one they filter by name. Return opens the first match, a tap
+/// opens any row. No new rail tab: every row goes where its drawer row goes.
+struct ShellSearchAction: Identifiable {
+    let id: String
+    let label: String
+    let icon: String
+    let run: () -> Void
+}
+
 struct ShellSearchView: View {
     let sessions: [AgentSession]
+    /// Opens an ACI view by id (the drawer's `openSectionView`).
+    var onOpenView: (String) -> Void = { _ in }
+    /// The New menu's rows, run after the search closes.
+    var actions: [ShellSearchAction] = []
     let onOpenSession: (AgentSession) -> Void
     let onOpenProject: (CoworkProject) -> Void
     let onOpenBot: (AgentRecord) -> Void
@@ -13,21 +30,26 @@ struct ShellSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @StateObject private var projectStore = ProjectStore.shared
+    @ObservedObject private var homeStore = ACIHomeStore.shared
+    @ObservedObject private var live = ACIHomeLive.shared
     @State private var query = ""
+    @State private var dateMode: SessionDateMode = .list
     @FocusState private var focused: Bool
 
     private var needle: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private var matchedSessions: [AgentSession] {
-        guard !needle.isEmpty else { return [] }
+    private var calendarSessions: [AgentSession] {
+        guard !needle.isEmpty else { return sessions }
         return sessions.filter { session in
             (session.name ?? "").lowercased().contains(needle)
                 || (session.description ?? "").lowercased().contains(needle)
         }
-        .prefix(40)
-        .map { $0 }
+    }
+
+    private var matchedSessions: [AgentSession] {
+        needle.isEmpty ? [] : Array(calendarSessions.prefix(40))
     }
 
     private var matchedProjects: [CoworkProject] {
@@ -40,13 +62,46 @@ struct ShellSearchView: View {
         return agentModeStore.agents.filter { $0.name.lowercased().contains(needle) }
     }
 
+    // MARK: Spotlight groups
+
+    /// A row's text matches when the query is empty or contained in it.
+    private func hits(_ text: String) -> Bool { needle.isEmpty || text.lowercased().contains(needle) }
+
+    private var matchedViews: [String] {
+        homeStore.visible.filter { hits(ACIViewMeta.label($0)) }
+    }
+
+    private var matchedComputers: [ACIComputersClient.ConsoleComputer] {
+        guard case .ready(let rows) = live.computers else { return [] }
+        return rows.filter { hits($0.name) || hits($0.provider) }
+    }
+
+    private var matchedActions: [ShellSearchAction] {
+        actions.filter { hits($0.label) }
+    }
+
+    /// Close the search, then run: a sheet the action presents needs the cover gone first.
+    private func runAction(_ action: ShellSearchAction) {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { action.run() }
+    }
+
+    /// Return opens the first match in group order, then falls back to chats.
+    private func openFirst() {
+        if let id = matchedViews.first { dismiss(); onOpenView(id); return }
+        if !matchedComputers.isEmpty { dismiss(); onOpenView("computers"); return }
+        if let action = matchedActions.first { runAction(action); return }
+        if let session = matchedSessions.first { dismiss(); onOpenSession(session) }
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundColor(Color("TextSecondary"))
-            TextField("Search chats and projects", text: $query)
+            TextField("Search views, computers, actions and chats", text: $query)
                 .focused($focused)
-                .submitLabel(.search)
+                .submitLabel(.go)
+                .onSubmit(openFirst)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("shellSearchField")
             if !query.isEmpty {
@@ -84,70 +139,110 @@ struct ShellSearchView: View {
                 .accessibilityLabel("Close search")
                 .accessibilityIdentifier("shellSearchClose")
             }
-            List {
-                if needle.isEmpty {
-                    FriendlyStateView(
-                        style: .empty,
-                        icon: "magnifyingglass",
-                        title: "Search chats and projects",
-                        message: "Find a chat, a file or a project by what was said.",
-                        art: .search
-                    )
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                } else if matchedSessions.isEmpty && matchedProjects.isEmpty && matchedBots.isEmpty {
-                    FriendlyInlineStateView(
-                        style: .empty,
-                        icon: "magnifyingglass",
-                        title: "No results",
-                        message: "Nothing matches “\(query)”.",
-                        art: .search
-                    )
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                } else {
-                    if !matchedSessions.isEmpty {
-                        Section("Chats & threads") {
-                            ForEach(matchedSessions) { session in
-                                row(icon: Self.icon(for: session), title: session.displayTitle, subtitle: Self.surfaceLabel(for: session)) {
-                                    dismiss()
-                                    onOpenSession(session)
+            SessionDateModeControl(mode: $dateMode)
+                .padding(.horizontal, 16)
+            if dateMode != .list {
+                ScrollView {
+                    SessionDateBrowser(sessions: calendarSessions, mode: $dateMode) { session in
+                        dismiss()
+                        onOpenSession(session)
+                    }
+                    .padding(16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            } else {
+                List {
+                    if matchedViews.isEmpty && matchedComputers.isEmpty && matchedActions.isEmpty
+                        && matchedSessions.isEmpty && matchedProjects.isEmpty && matchedBots.isEmpty {
+                        FriendlyInlineStateView(
+                            style: .empty,
+                            icon: "magnifyingglass",
+                            title: "No results",
+                            message: "Nothing matches “\(query)”.",
+                            art: .search
+                        )
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                    } else {
+                        if !matchedViews.isEmpty {
+                            Section("Views") {
+                                ForEach(matchedViews, id: \.self) { id in
+                                    row(icon: ACIViewMeta.symbol(id), title: ACIViewMeta.label(id), subtitle: nil) {
+                                        dismiss()
+                                        onOpenView(id)
+                                    }
+                                    .accessibilityIdentifier("shellSearchView\(id)")
                                 }
                             }
                         }
-                    }
-                    if !matchedProjects.isEmpty {
-                        Section("Projects") {
-                            ForEach(matchedProjects) { project in
-                                row(icon: "folder", title: project.title, subtitle: nil) {
-                                    dismiss()
-                                    onOpenProject(project)
+                        if !matchedComputers.isEmpty {
+                            Section("Computers") {
+                                ForEach(matchedComputers) { computer in
+                                    row(icon: "desktopcomputer", title: computer.name, subtitle: computer.status.capitalized) {
+                                        dismiss()
+                                        onOpenView("computers")
+                                    }
+                                    .accessibilityIdentifier("shellSearchComputer\(computer.id)")
                                 }
                             }
                         }
-                    }
-                    if !matchedBots.isEmpty {
-                        Section("Bots") {
-                            ForEach(matchedBots) { bot in
-                                row(icon: "cpu", title: bot.name, subtitle: nil) {
-                                    dismiss()
-                                    onOpenBot(bot)
+                        if !matchedActions.isEmpty {
+                            Section("Actions") {
+                                ForEach(matchedActions) { action in
+                                    row(icon: action.icon, title: action.label, subtitle: nil) {
+                                        runAction(action)
+                                    }
+                                    .accessibilityIdentifier("shellSearchAction\(action.id)")
+                                }
+                            }
+                        }
+                        if !matchedSessions.isEmpty {
+                            Section("Chats & threads") {
+                                ForEach(matchedSessions) { session in
+                                    row(icon: Self.icon(for: session), title: session.displayTitle, subtitle: Self.surfaceLabel(for: session)) {
+                                        dismiss()
+                                        onOpenSession(session)
+                                    }
+                                }
+                            }
+                        }
+                        if !matchedProjects.isEmpty {
+                            Section("Projects") {
+                                ForEach(matchedProjects) { project in
+                                    row(icon: "folder", title: project.title, subtitle: nil) {
+                                        dismiss()
+                                        onOpenProject(project)
+                                    }
+                                }
+                            }
+                        }
+                        if !matchedBots.isEmpty {
+                            Section("Bots") {
+                                ForEach(matchedBots) { bot in
+                                    row(icon: "cpu", title: bot.name, subtitle: nil) {
+                                        dismiss()
+                                        onOpenBot(bot)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
         }
         .background(Color("BgPrimary").ignoresSafeArea())
+        .onChange(of: dateMode) { _, value in
+            if value != .list { focused = false }
+        }
         .onAppear {
             focused = true
             projectStore.fetchProjectsIfNeeded()
             agentModeStore.fetchAgentsIfNeeded()
         }
+        .task { if live.computers == .loading { await live.refresh() } }
     }
 
     private func row(icon: String, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {

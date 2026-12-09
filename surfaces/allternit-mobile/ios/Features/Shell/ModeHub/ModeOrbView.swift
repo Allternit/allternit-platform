@@ -11,7 +11,9 @@ private struct ModeItemFrames: PreferenceKey {
 /// Mode orb (contract "Mode orb" + "Timings and motion").
 /// Rest: a 41 pt SOLID orb (BgPrimary, 1 pt BorderSubtle, soft shadow) with the current
 /// mode's icon. Nothing blurs behind it or the open pill. Tap: it
-/// opens into a solid 46 pt pill of the four modes (icon + label) (light haptic). Hold 450 ms
+/// opens into a solid 46 pt pill of the three modes, Home · Code · ACI (icon + label)
+/// (light haptic). While the Bots rail is open (`mode == .bots`) the rest orb shows the
+/// Bots mark and the pill lights no mode (Shell IA 12-04). Hold 450 ms
 /// (medium haptic): opens the hub sheet via `onHold`; with no `onHold` the orb
 /// is tap-only (the drawer's switcher).
 /// Liquid lens (2026-11-26, Eoj OK, Option B): press the orb and slide, and the
@@ -22,6 +24,7 @@ private struct ModeItemFrames: PreferenceKey {
 /// (the orb node is removed when the pill opens, so a gesture on it would die).
 /// Reduce Motion: states change at once, no springs, no swell, stretch or magnify.
 struct ModeOrbView: View {
+    /// The current scope: a pickable mode, or `.bots` while the Bots rail is open.
     let mode: ShellMode
     /// Orb diameter.
     var size: CGFloat = ModeHubSpec.orbSize
@@ -68,7 +71,7 @@ struct ModeOrbView: View {
 
     private static let space = "modeOrbPill"
 
-    /// In Bots mode, the bot whose page or chat is open; its face replaces the icon.
+    /// On the Bots rail, the bot whose page or chat is open; its face replaces the icon.
     private var focusedBot: AgentRecord? {
         guard mode == .bots, let id = botStore.focusedBotId else { return nil }
         return botStore.bots.first { $0.id == id }
@@ -100,7 +103,7 @@ struct ModeOrbView: View {
         GlassContainer(spacing: 12) {
             HStack(spacing: 2) {
                 if open {
-                    ForEach(ShellMode.allCases, id: \.self) { m in pillItem(m) }
+                    ForEach(ModesPrefs.shared.shown, id: \.self) { m in pillItem(m) }
                 } else {
                     orb
                 }
@@ -155,7 +158,8 @@ struct ModeOrbView: View {
                 // Tap, hold and slide all come from the container drag (see `drag`);
                 // VoiceOver uses the actions below.
                 .accessibilityElement()
-                .accessibilityLabel(focusedBot.map { "Bots, in chat with \($0.botDisplayName)" } ?? "Mode: \(mode.label)")
+                .accessibilityLabel(focusedBot.map { "Bots, in chat with \($0.botDisplayName)" }
+                    ?? (mode.isPickable ? "Mode: \(mode.label)" : "Bots, no mode picked"))
                 .accessibilityHint(onHold == nil ? "Tap to switch mode" : "Tap to switch mode, hold for all modes")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { expand() }
@@ -175,6 +179,7 @@ struct ModeOrbView: View {
     // MARK: Pill
 
     private func pillItem(_ m: ShellMode) -> some View {
+        // On the Bots rail `mode` is `.bots`, which is not in the pill: nothing is lit.
         let current = m == mode
         let magnified = slid && !reduced && hover == m
         return HStack(spacing: 6) {
@@ -197,7 +202,7 @@ struct ModeOrbView: View {
         .animation(reduced ? nil : ModeHubSpec.lensSpring, value: magnified)
         .contentShape(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(m == .bots ? (focusedBot.map { "Bots, in chat with \($0.botDisplayName)" } ?? m.label) : m.label)
+        .accessibilityLabel(m.label)
         .accessibilityAddTraits(current ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { pick(m) }
         .transition(reduced ? .identity : .scale(scale: 0.8).combined(with: .opacity))
@@ -205,11 +210,11 @@ struct ModeOrbView: View {
 
     // MARK: Lens
 
-    private var framesReady: Bool { itemFrames.count == ShellMode.allCases.count }
+    private var framesReady: Bool { itemFrames.count == ModesPrefs.shared.shown.count }
 
     @ViewBuilder
     private var lensOverlay: some View {
-        if open, lensReady, framesReady, let top = itemFrames.values.map(\.minY).min(), let h = itemFrames.values.first?.height {
+        if open, lensReady, framesReady, lensW > 0, let top = itemFrames.values.map(\.minY).min(), let h = itemFrames.values.first?.height {
             let stretch = reduced ? 1 : lensStretch
             let swell = reduced ? 1 : lensSwell
             let lensH = h + ModeHubSpec.lensExtraHeight
@@ -258,8 +263,13 @@ struct ModeOrbView: View {
         guard open, framesReady else { return }
         if slid {
             placeLens(x: lastX, animated: lensReady)
-        } else if !settling, let f = itemFrames[hover ?? mode] {
-            noAnimation { lensLeft = f.minX; lensW = f.width }
+        } else if !settling {
+            if let f = itemFrames[hover ?? mode] {
+                noAnimation { lensLeft = f.minX; lensW = f.width }
+            } else {
+                // Bots rail: no mode is lit until the finger slides onto one.
+                noAnimation { lensW = 0 }
+            }
         }
         if !lensReady { noAnimation { lensReady = true } }
     }
@@ -386,7 +396,10 @@ struct ModeOrbView: View {
     /// Lift on the pill: snap to the nearest mode on the lens spring, size settles on the jelly
     /// spring, pick now, fold back after `pickSettle` so the snap is seen.
     private func lift(at x: CGFloat) {
-        let m = nearestMode(x) ?? hover ?? mode
+        guard let m = nearestMode(x) ?? [hover, mode].compactMap({ $0 }).first(where: \.isPickable) else {
+            collapse()
+            return
+        }
         hover = m
         settling = true
         slid = false
@@ -483,7 +496,8 @@ struct ModeOrbView: View {
     }
 }
 
-/// The shell's mode orb on the current mode. A pick switches mode with the
+/// The shell's mode orb on the current scope (`.bots` on the Bots rail, so no
+/// mode is lit there). A pick switches mode, leaving the Bots rail, with the
 /// polish crossfade (a fade under Reduce Motion) and posts the arrive event.
 /// `opensShelves`: the hold opens the hub sheet (the composer orb and ACI's
 /// floating orb); the drawer's switcher is tap-only.
@@ -491,11 +505,21 @@ struct ShellModeOrb: View {
     var size: CGFloat = ModeHubSpec.orbSize
     var opensShelves = true
     var onOpenChange: ((Bool) -> Void)? = nil
+    /// True for the drawer header's orb (Edit > Modes "In the drawer"); false for the composer line and ACI home's
+    /// bar ("Above the composer", off by default, Eoj 12-07).
+    var inRail = false
 
     @EnvironmentObject private var modeStore: AppModeStore
+    @ObservedObject private var modesPrefs = ModesPrefs.shared
     @ReducedMotion private var reduced
+    /// Inside an ACI home live preview the shell's own orb is the only one (I5b).
+    @Environment(\.isViewPreview) private var isViewPreview
 
     var body: some View {
+        if isViewPreview || !modesPrefs.shows(inRail: inRail) { EmptyView() } else { orb }
+    }
+
+    private var orb: some View {
         ModeOrbView(mode: modeStore.shellMode,
                     size: size,
                     onSelect: select,
@@ -506,7 +530,7 @@ struct ShellModeOrb: View {
     private func select(_ mode: ShellMode) {
         let from = modeStore.shellMode
         withAnimation(Motion.pick(PolishTokens.base, reduced: reduced)) {
-            modeStore.setShellMode(mode)
+            if mode == .bots { modeStore.openBotsRail() } else { modeStore.setShellMode(mode) }
         }
         NotificationCenter.default.post(name: ModeHubSpec.modeArrive, object: nil,
                                         userInfo: ["from": from.hubId, "to": mode.hubId])

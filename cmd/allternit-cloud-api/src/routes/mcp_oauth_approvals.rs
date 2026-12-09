@@ -45,9 +45,9 @@ fn internal(error: sqlx::Error) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "internal" }))).into_response()
 }
 
-/// `bot:<id>` / `agents` / `connectors`, or `None` for anything else.
+/// `bot:<id>` / `agents` / `connectors` / `runtimes`, or `None` for anything else.
 fn valid_target(t: &str) -> bool {
-    t == "agents" || t == "connectors" || t.strip_prefix("bot:").is_some_and(|id| !id.is_empty() && id.len() <= 128 && !id.contains('/'))
+    t == "agents" || t == "connectors" || t == "runtimes" || t.strip_prefix("bot:").is_some_and(|id| !id.is_empty() && id.len() <= 128 && !id.contains('/'))
 }
 
 /// `true` = this client may act for `user` on `target`; stamps `last_used_at` at most once a minute.
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn targets_are_a_bot_id_agents_or_connectors_only() {
-        assert!(valid_target("agents") && valid_target("bot:abc") && valid_target("connectors"));
+        assert!(valid_target("agents") && valid_target("bot:abc") && valid_target("connectors") && valid_target("runtimes"));
         for bad in ["", "bot:", "bot:a/b", "bots:abc", "agents:x", "connectors:x", "other"] {
             assert!(!valid_target(bad), "{bad}");
         }

@@ -27,6 +27,12 @@ export interface InboxItem {
   source_store: string
   status: string
   attention_id: string
+  /**
+   * The runtime's owner inbox (`inbox_needs.rs`) lists a kernel approval request as id
+   * `kernel:<request_id>` with this object. `trustHost` is set when approving it can also
+   * trust its host (CONTRACT 4.2a D9).
+   */
+  kernel?: { requestId?: string; actionClass?: string; trustHost?: string }
 }
 
 export type InboxScope = "needs_you" | "snoozed" | "all"
@@ -100,8 +106,22 @@ export async function prepareInbox(id: string, draft: Record<string, unknown>): 
   return call("POST", `/api/v1/inbox/${enc(id)}/prepare`, { draft })
 }
 
-/** A person's decision. Same wire shape as the app's inbox: deny is approve with decision "deny". */
+/** The kernel request id of a `kernel:<request_id>` inbox row; undefined for any other row. */
+export function kernelRequestId(id: string): string | undefined {
+  return id.startsWith("kernel:") ? id.slice("kernel:".length) || undefined : undefined
+}
+
+/**
+ * A person's decision. Same wire shape as the app's inbox: deny is approve with decision "deny".
+ * A kernel row answers 409 `USE_KERNEL_ROUTE` on the inbox verb, so it goes to
+ * `POST /api/v1/kernel/approvals/resolve` (CONTRACT 6.2), the route the app's card uses.
+ */
 export async function resolveInbox(id: string, decision: "approve" | "deny"): Promise<void> {
+  const requestId = kernelRequestId(id)
+  if (requestId) {
+    await call("POST", "/api/v1/kernel/approvals/resolve", { request_id: requestId, decision })
+    return
+  }
   await call("POST", `/api/v1/inbox/${enc(id)}/approve`, decision === "deny" ? { decision: "deny" } : {})
 }
 

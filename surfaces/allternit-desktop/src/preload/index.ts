@@ -1,3 +1,4 @@
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /**
  * Allternit Desktop — Preload Script
  *
@@ -204,29 +205,34 @@ type WindowState = {
   bounds: WindowBounds;
 };
 
+/** Full-screen slice of window.allternit.window (D2-14a). allternit-ai types it in src/lib/globals.d.ts (D2-14c). */
+export interface WindowFullScreenBridge {
+  /** Resolves with the state after the call; false when the caller is not the main app window. */
+  setFullScreen(on: boolean): Promise<boolean>;
+  isFullScreen(): Promise<boolean>;
+  /** Fires on enter and leave (including leaving with Esc or the green button). Returns unsubscribe. */
+  onFullScreenChange(callback: (fullscreen: boolean) => void): () => void;
+}
+
 const windowAPI = {
-  minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
-  maximize: (): Promise<{ maximized: boolean }> => ipcRenderer.invoke('window:maximize'),
-  close: (): Promise<void> => {
-    console.warn('[preload] window.close() invoked from renderer', new Error('trace').stack);
-    return ipcRenderer.invoke('window:close');
+  // D2-14a: native full screen for the app window (Desktop lock, ACI). Main accepts these
+  // from the main app window's main frame only. Renderer type: WindowFullScreenBridge below.
+  setFullScreen: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:set-full-screen', on === true),
+  isFullScreen: (): Promise<boolean> => ipcRenderer.invoke('window:is-full-screen'),
+  onFullScreenChange: (callback: (fullscreen: boolean) => void): (() => void) => {
+    const enter = () => callback(true);
+    const leave = () => callback(false);
+    ipcRenderer.on('window:event:enter-full-screen', enter);
+    ipcRenderer.on('window:event:leave-full-screen', leave);
+    return () => {
+      ipcRenderer.removeListener('window:event:enter-full-screen', enter);
+      ipcRenderer.removeListener('window:event:leave-full-screen', leave);
+    };
   },
-  isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
-  fullscreen: (enabled?: boolean): Promise<{ fullscreen: boolean }> =>
-    ipcRenderer.invoke('window:fullscreen', enabled),
-  setAlwaysOnTop: (enabled: boolean): Promise<void> =>
-    ipcRenderer.invoke('window:set-always-on-top', enabled),
   getState: (): Promise<WindowState> => ipcRenderer.invoke('window:get-state'),
   /** This window's number, tint slot and the open-window count (null outside a main window). */
   getIdentity: (): Promise<{ number: number; tintIndex: number; count: number } | null> =>
     ipcRenderer.invoke('window:get-identity'),
-  getBounds: (): Promise<WindowBounds> => ipcRenderer.invoke('window:get-bounds'),
-  setBounds: (bounds: Partial<WindowBounds>): Promise<void> =>
-    ipcRenderer.invoke('window:set-bounds', bounds),
-  center: (): Promise<void> => ipcRenderer.invoke('window:center'),
-  hide: (): Promise<void> => ipcRenderer.invoke('window:hide'),
-  show: (): Promise<void> => ipcRenderer.invoke('window:show'),
-  minimizeToTray: (): Promise<void> => ipcRenderer.invoke('window:minimize-to-tray'),
   onEvent: (event: string, handler: (payload: unknown) => void): (() => void) => {
     const listener = (_: IpcRendererEvent, payload: unknown) => handler(payload);
     ipcRenderer.on(`window:event:${event}`, listener);
@@ -446,6 +452,37 @@ const filesDriveAPI = {
     const listener = (_event: IpcRendererEvent, status: FilesDriveStatus) => callback(status);
     ipcRenderer.on('files-drive:changed', listener);
     return () => ipcRenderer.removeListener('files-drive:changed', listener);
+  },
+};
+
+// ─── Stop all hotkey (Agents wall W9) ─────────────────────────────────────────
+// main/stop-all-hotkey.ts. Settings → Computers → Safety shows whether the
+// key is live ("Hotkey unavailable: taken by another app") and offers Resume
+// for this computer's driver after a Stop all or a person-input pause.
+
+/** Mirrors main/stop-all-hotkey.ts StopAllHotkeyStatus. */
+interface StopAllHotkeyStatus {
+  /** The key the owner picked (or the default), Electron accelerator spelling ("Control+Alt+Command+."). */
+  accelerator: string;
+  /** The key the OS gave us; null when none is registered. */
+  active: string | null;
+  reason: 'ok' | 'fallback' | 'taken' | 'invalid' | 'wayland' | 'off';
+  /** Plain words for Settings; null when the picked key is live. */
+  message: string | null;
+  /** A Stop all is waiting to reach Allternit (retried every 10 s for 2 min). */
+  retrying: boolean;
+  /** This computer's driver: `halted` after Stop all until Resume; `off` = no driver here. */
+  localDriver: 'running' | 'halted' | 'paused_for_person' | 'off';
+}
+
+const stopAllHotkeyAPI = {
+  status: (): Promise<StopAllHotkeyStatus> => ipcRenderer.invoke('stop-all-hotkey:status'),
+  /** Clear a halt or person pause on this computer's driver. Call only from a person's Resume. */
+  resumeLocalDriver: (): Promise<StopAllHotkeyStatus> => ipcRenderer.invoke('stop-all-hotkey:resume-local-driver'),
+  onStatusChanged: (callback: (status: StopAllHotkeyStatus) => void): (() => void) => {
+    const listener = (_: IpcRendererEvent, status: unknown) => callback(status as StopAllHotkeyStatus);
+    ipcRenderer.on('stop-all-hotkey:status-changed', listener);
+    return () => ipcRenderer.removeListener('stop-all-hotkey:status-changed', listener);
   },
 };
 
@@ -672,7 +709,7 @@ const officeAddinsAPI = {
   getStatus: () => ipcRenderer.invoke('office-addins:get-status'),
   install: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:install', product),
   repair: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:repair', product),
-  remove: (product: 'word' | 'excel' | 'powerpoint') => ipcRenderer.invoke('office-addins:remove', product),
+  remove: (product: 'word' | 'excel' | 'powerpoint', binding?: HostDeleteBinding) => ipcRenderer.invoke('office-addins:remove', product, binding),
 };
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
@@ -848,7 +885,7 @@ const phoneLinkAPI = {
   handoverTargets: (): Promise<unknown> => ipcRenderer.invoke('phone-link:handover-targets'),
   handover: (opts: { deviceId: string; computerId: string }): Promise<unknown> => ipcRenderer.invoke('phone-link:handover', opts),
   /** Forget a linked phone on this Desktop (record + pairing secret); true when one was removed. */
-  remove: (deviceId: string): Promise<boolean> => ipcRenderer.invoke('phone-link:remove', deviceId),
+  remove: (deviceId: string, binding?: HostDeleteBinding): Promise<boolean> => ipcRenderer.invoke('phone-link:remove', deviceId, binding),
   /** Connections wizard: open a catalog app (phone-app-catalog.json id) on a linked phone so the person can sign in there. */
   openApp: (opts: { deviceId: string; app: string }): Promise<unknown> => ipcRenderer.invoke('phone-link:open-app', opts),
   /** Connections wizard: read that app's screen; { ok, signedIn: true | false | null, account?, error? }. */
@@ -885,6 +922,36 @@ const meetingsAPI = {
   },
 };
 
+// ─── Presence (main/presence.ts, D2-13a) ─────────────────────────────────────
+// The Desktop lock (allternit-ai D2-13c) asks the OS whether a person is here.
+// Narrow on purpose: availability, one confirm, and system lock/sleep events.
+// The renderer never receives a presence proof; main mints and attaches those
+// itself. Renderer type: allternit-ai src/lib/globals.d.ts `window.allternit.presence`.
+
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+export type PresenceConfirmResult =
+  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
+export type PresenceSystemEvent = { type: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'; at: number };
+export interface PresenceBridge {
+  /** Touch ID / Windows Hello / none, from the real platform check. No prompt. */
+  available(): Promise<{ method: PresenceMethod }>;
+  /** Shows the OS prompt with `reason` ("Allternit is trying to <reason>"). Rate-limited in main. */
+  confirm(reason: string): Promise<PresenceConfirmResult>;
+  /** OS screen lock/unlock and sleep/wake (Electron powerMonitor). Returns unsubscribe. */
+  onSystemEvent(callback: (event: PresenceSystemEvent) => void): () => void;
+}
+
+const presenceAPI: PresenceBridge = {
+  available: () => ipcRenderer.invoke('presence:available'),
+  confirm: (reason: string) => ipcRenderer.invoke('presence:confirm', reason),
+  onSystemEvent: (callback) => {
+    const listener = (_event: IpcRendererEvent, event: PresenceSystemEvent) => callback(event);
+    ipcRenderer.on('presence:system-event', listener);
+    return () => { ipcRenderer.removeListener('presence:system-event', listener); };
+  },
+};
+
 // ─── Voice provider keys (voice-keys-ipc.ts) ──────────────────────────────────
 // The renderer's KeyStore (allternit-ai src/lib/voice/byok/desktopStore.ts) caches
 // these in memory; main keeps them in secure-store. readClipboard backs the
@@ -906,13 +973,13 @@ const phonesAPI = {
   /** The signed-in account's cloud phones (GET /api/v1/cloud-phones), adding any running ones by address. */
   cloudPhones: (): Promise<unknown> => ipcRenderer.invoke('phone:cloud-phones'),
   cancelPairing: (): Promise<void> => ipcRenderer.invoke('phone:pair-cancel'),
-  forget: (id: string): Promise<void> => ipcRenderer.invoke('phone:forget', id),
+  forget: (id: string, binding?: HostDeleteBinding): Promise<void> => ipcRenderer.invoke('phone:forget', id, binding),
   startScrcpy: (serial: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('phone:scrcpy-start', serial),
   stopScrcpy: (serial: string): Promise<void> => ipcRenderer.invoke('phone:scrcpy-stop', serial),
   /** App maps: { platform? } → { ok, maps: Summary[] }. Errors: { ok:false, error, message } (unsupported = old or stopped local API). */
   mapsList: (args?: { platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-list', args ?? {}),
   mapsGet: (args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-get', args),
-  mapsForget: (args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-forget', args),
+  mapsForget: (args: { app: string; platform?: 'android' | 'ios' }, binding?: HostDeleteBinding): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-forget', args, binding),
   /** Starts Explore (Android only): { app, serial, minutes?, max_screens? } → { ok, run_id, status } or an error code (money_app, phone_busy, explore_running…). */
   mapsExplore: (args: { app: string; serial: string; minutes?: number; max_screens?: number }): Promise<Record<string, unknown>> => ipcRenderer.invoke('phone:maps-explore', args),
   /** Stops a task, skill or Explore run by run_id. */
@@ -1069,7 +1136,7 @@ const phonesAPI = {
   usbFirmware: (): Promise<unknown> => ipcRenderer.invoke('phone:usb-firmware'),
   usbCalibrate: (boardId: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke('phone:usb-calibrate', boardId),
   usbStop: (boardId: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke('phone:usb-stop', boardId),
-  usbForget: (boardId: string): Promise<void> => ipcRenderer.invoke('phone:usb-forget', boardId),
+  usbForget: (boardId: string, binding?: HostDeleteBinding): Promise<void> => ipcRenderer.invoke('phone:usb-forget', boardId, binding),
   onUsbDevices: (handler: (boards: unknown) => void): (() => void) => {
     const listener = (_: IpcRendererEvent, boards: unknown) => handler(boards);
     ipcRenderer.on('phone:usb-devices', listener);
@@ -1529,6 +1596,10 @@ const allternitDesktopAPI = {
   filesDrive: filesDriveAPI,
   shell: shellAPI,
   islandBar: islandBarAPI,
+  /** `window.allternit.stopAllHotkey` — Stop all hotkey status for Safety settings. */
+  stopAllHotkey: stopAllHotkeyAPI,
+  /** Short form for the Safety settings: the Stop all hotkey's current status. */
+  stopAllHotkeyStatus: stopAllHotkeyAPI.status,
   office: officeAPI,
   officeAddins: officeAddinsAPI,
   theme: themeAPI,
@@ -1572,6 +1643,7 @@ const allternitDesktopAPI = {
   voice: voiceAPI,
   voiceKeys: voiceKeysAPI,
   meetings: meetingsAPI,
+  presence: presenceAPI,
   screenContext: screenContextAPI,
   shares: sharesAPI,
 };
@@ -1705,4 +1777,11 @@ contextBridge.exposeInMainWorld('allternitAgentPill', {
   },
   notify: (input: { kind: 'credential' | 'human' | 'blocked'; runId?: string; computerId?: string; botName?: string; name?: string; domain?: string }) => ipcRenderer.send('agent-attention:notify', input),
   ensureSafariProfile: () => ipcRenderer.invoke('agent-safari-profile:ensure') as Promise<'ready' | 'card-shown' | 'not-applicable'>,
+});
+
+// Vendor bot runtime card: native "Reopen app" consent and the lane sign-in window.
+contextBridge.exposeInMainWorld('allternitVendorCard', {
+  confirmRelaunch: (app: string) => ipcRenderer.invoke('vendor-card:confirm-relaunch', { app }) as Promise<boolean>,
+  showSignin: (sessionId: string, laneKey: string) =>
+    ipcRenderer.invoke('vendor-card:show-signin', { sessionId, laneKey }) as Promise<{ shown: boolean; reason?: string }>,
 });

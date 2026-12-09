@@ -6,7 +6,8 @@ import UIKit
 /// bot tile (Home, Office and the old ⋯ moved to the Pages menu, the "+" on
 /// BOTS and the Bots gallery, R75), the promoted row, the bots in project
 /// folders (R76, bot-rail-groups.ts) and "Not in a project", and one Group
-/// chats row (count + "+") pinned at the bottom above the drawer's footer.
+/// chats row (count + "+") mounted at the bottom above the drawer's footer,
+/// no divider, the list fading out above it.
 struct BotsDrawerRail: View {
     /// Opens a Bots screen and closes the drawer (nil route = the Bots home).
     let onOpen: (BotRoute?) -> Void
@@ -15,9 +16,14 @@ struct BotsDrawerRail: View {
     /// Pull-to-search: the drawer's model (its search button grows into the
     /// blue Search pill and a release opens search). Not observed here.
     var pull: RailPullModel? = nil
+    /// Opens ACI: the row under Group chats (Eoj 12-05, same as Desktop's Bots rail).
+    var onOpenAci: (() -> Void)? = nil
+    /// Opens a Big preview's view (the drawer's section opener; closes the drawer).
+    var onOpenView: ((String) -> Void)? = nil
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
+    @ObservedObject private var railViews = RailViewsStore.shared
     @AppStorage("allternit-rail-bot-bots") private var botsExpanded = true
     /// Read marks per group chat (JSON); the Group chats row counts what is newer.
     @AppStorage(GroupReadMarks.key) private var groupMarksJSON = ""
@@ -128,6 +134,27 @@ struct BotsDrawerRail: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let onOpenView {
+                        ForEach(railViews.views(for: .bots), id: \.self) { id in
+                            Button { onOpenView(id) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: RailViewMeta.symbol(id)).frame(width: 22)
+                                    Text(RailViewMeta.label(id)).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .font(.system(size: 16))
+                                .foregroundColor(Color("TextPrimary"))
+                                .padding(.horizontal, 12).frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DrawerRowPressStyle())
+                            .accessibilityIdentifier("botsRailViewRow-\(id)")
+                        }
+                    }
+                    if let onOpenView {
+                        RailBigPreviews(onOpen: onOpenView)
+                            .padding(.top, 6)
+                    }
                     mainBotTile
                     promotedRow
                     botsSection
@@ -137,9 +164,8 @@ struct BotsDrawerRail: View {
                 .railPullToSearch(pull)
             }
             .scrollBounceBehavior(.always)
-            groupsSection
-                // Clears the floating footer (avatar, Phones, New thread).
-                .padding(.bottom, 84)
+            // Group chats + ACI are pinned by the drawer's footer block (same height as Home/Code).
+            Color.clear.frame(height: 84 + 48 + 44)
         }
         .task {
             await store.refreshAll()
@@ -547,51 +573,6 @@ struct BotsDrawerRail: View {
         .accessibilityLabel(bot.botDisplayName + (waiting ? ", needs you" : working ? ", working" : ""))
     }
 
-    /// Group chats: ONE row at the very bottom (R75 Q2 A): icon, label, total
-    /// unread (hidden at 0, 99+), "+". No chat rows; a tap opens Group chats.
-    private var groupsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
-            HStack(spacing: 0) {
-                Button { onOpen(.groups) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "person.3")
-                            .font(.system(size: 15))
-                            .foregroundColor(Color("TextSecondary"))
-                            .frame(width: 22)
-                        Text("Group chats")
-                            .font(.system(size: 15))
-                            .foregroundColor(Color("TextPrimary"))
-                        if groupUnread > 0 {
-                            Text(groupUnread > 99 ? "99+" : "\(groupUnread)")
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundColor(Color("BgPrimary"))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(Color("TextPrimary")))
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 12)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(groupUnread > 0 ? "Group chats, \(groupUnread) unread" : "Group chats")
-                Button { onOpen(.groups) } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New group chat")
-            }
-        }
-        .padding(.horizontal, 6)
-    }
-
     private func emptyLine(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12.5))
@@ -934,5 +915,63 @@ private extension String {
     var nilIfBlank: String? {
         let t = trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
+    }
+}
+
+/// Group chats: ONE row directly above the ACI row in the drawer's pinned bottom block: icon,
+/// label, total unread (hidden at 0, 99+), "+". A tap opens Group chats.
+struct BotsGroupChatsRow: View {
+    let onOpen: (BotRoute?) -> Void
+    @ObservedObject private var store = BotModeStore.shared
+    @AppStorage(GroupReadMarks.key) private var groupMarksJSON = ""
+
+    private var groupUnread: Int { GroupReadMarks.unread(in: store.groups, json: groupMarksJSON) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { onOpen(.groups) } label: {
+                HStack(spacing: QuietSessionRowMetrics.session.gap) {
+                    Image(systemName: "person.3")
+                        .font(.system(size: 16))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 20)
+                    Text("Group chats")
+                        .font(.system(size: QuietSessionRowMetrics.session.titleSize))
+                        .foregroundColor(Color("TextPrimary"))
+                    if groupUnread > 0 {
+                        Text(groupUnread > 99 ? "99+" : "\(groupUnread)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundColor(Color("BgPrimary"))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Color("TextPrimary")))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(groupUnread > 0 ? "Group chats, \(groupUnread) unread" : "Group chats")
+            Button { onOpen(.groups) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color("TextTertiary"))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New group chat")
+        }
+        .padding(.horizontal, 14)
+        .background(Color("BgPrimary"))
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [Color("BgPrimary").opacity(0), Color("BgPrimary")],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 22)
+                .offset(y: -22)
+                .allowsHitTesting(false)
+        }
     }
 }

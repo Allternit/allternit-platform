@@ -32,7 +32,7 @@ const SECTIONS = [["in_progress", "In progress"], ["scheduled", "Scheduled"], ["
 export function renderPage(s: Scenario = {}): string {
   const profile = `<nav><button data-testid="profile-button" aria-label="Open profile menu">Me</button><a href="/dots">Dots</a></nav>`;
   if (s.planRequired) return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ChatGPT</title></head><body><div role="dialog"><h2>Dots require a Pro plan</h2><p>Upgrade to Pro 100 to be eligible as access rolls out</p><button>Upgrade to Pro</button></div></body></html>`;
-  if (s.loggedOut) return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ChatGPT</title></head><body><header><a href="/auth/login" data-testid="login-button">Log in</a></header><main><h1>Get started</h1><p>Log in to continue.</p></main></body></html>`;
+  if (s.loggedOut) return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ChatGPT</title></head><body><header><button type="button">Log in</button></header><main><h1>Get started</h1><p>Log in to continue.</p></main></body></html>`;
   if (s.challenge) return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ChatGPT</title></head><body><main><h1>Verify you are human</h1><iframe src="https://challenges.cloudflare.com/turnstile/v0/b/abc123" title="verification"></iframe><p>Complete the verification to continue.</p></main></body></html>`;
   const banner = s.banner ? `<div data-testid="limit-banner" role="alert"><p>${esc(s.banner)}</p></div>` : "";
   let body: string;

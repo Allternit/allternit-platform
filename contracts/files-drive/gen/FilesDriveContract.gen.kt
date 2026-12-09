@@ -213,6 +213,21 @@ data class DeleteResponse(
 typealias DeviceId = String
 
 /**
+ * A read-only Drive mount shown beside the roots. Its IDs never resolve to an engine root or item.
+ */
+data class DriveMountView(
+    @Wire("id") val id: String,
+    @Wire("name") val name: String,
+    @Wire("kind") val kind: String,
+    @Wire("read_only") val readOnly: Boolean,
+    @Wire("path_hint") val pathHint: String,
+    @Wire("status") val status: String,
+    @Wire("files_url") val filesUrl: String,
+    @Wire("search_url") val searchUrl: String,
+    @Wire("text_url_template") val textUrlTemplate: String
+)
+
+/**
  * Sealed with XChaCha20-Poly1305. AAD is the UTF-8 string "afc1|<v>|<cipher>|<key_id>|<locator>|<plaintext_size>" (decimal integers), so changing any header field fails to open.
  */
 data class EncryptedChunkHeader(
@@ -979,7 +994,8 @@ data class RootResponse(
 data class RootsResponse(
     @Wire("computer_id") val computerId: ComputerId,
     @Wire("roots") val roots: List<Root>,
-    @Wire("freshness") val freshness: Freshness
+    @Wire("freshness") val freshness: Freshness,
+    @Wire("drive_mounts") val driveMounts: List<DriveMountView>? = null
 )
 
 data class SearchHit(

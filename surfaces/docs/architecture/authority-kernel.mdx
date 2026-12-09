@@ -33,6 +33,10 @@ Each action has a class: `read`, `ui_layout`, `run_control`, `file_write`, `netw
 
 The person picks one of three autonomy levels in onboarding: "Ask me first", "Ask only for risky actions" or "Full autonomy". The level changes what is allowed without asking for the first seven classes.
 
+### Where the level is stored
+
+The level is stored in two places, one per kernel: the computer's runtime (allternit-api, table `kernel_autonomy`) and cloud-api (migration 178, for chats with no computer). Both serve `GET` and `PUT /api/v1/kernel/autonomy` with the same body, and the cloud copy is reached with `X-Allternit-Route: cloud`. A level change is person-only: a run, agent, API key, MCP client or the model's own shell gets 403 `person_required`. The change writes a consent receipt (kind `approval`, event `consent`) in the same transaction, so no receipt means no change. From Desktop the change also needs a Touch ID or Windows Hello proof bound to the method, path and level; a cancelled prompt is 403 `presence_not_confirmed` and a bad proof is 403 `presence_invalid`. The cloud kernel's `check` reads the stored level; no row, or a database error, means `ask_first`. Control Center shows one level and writes both. Wire details and the proof format are in [ACI desktop contract](/api/aci#autonomy-level).
+
 ## Human-only classes
 
 `money`, `client_message`, `deploy`, `secret_new_host` and `irreversible` always need a human approval, at every autonomy level. Policy may allow other classes; it never approves these five.
@@ -148,6 +152,10 @@ Both routes need a person's session (the same check as resolve) and read only yo
 | `GET /api/v1/kernel/receipts` | Your receipts, newest first. Query: `limit` (up to 500), `before` (an `idx`, to page). |
 | `GET /api/v1/kernel/receipts/verify` | Recomputes every hash, link and signature in order. Returns `ok`, the row count, the first bad row (`receipt_id`, `idx`, `reason`) and `signed_by_previous_key`. |
 
+### Cloud receipt routes and the desktop client
+
+cloud-api serves the same two reads for its own chain at `GET /api/v1/kernel/relay/receipts` (`limit` default 50, at most 200; `before`; the page carries `next_before`) and `GET /api/v1/kernel/relay/receipts/verify`. Both take a Clerk session only; machine headers and API keys are 403 `person_required`, and no sign-in is 401. Each cloud row also carries `action` (the tool, a held effect, or `autonomy_level: from → to`; null when none). The ACI desktop reads either chain through `receipts-api.ts` and shows it in the Activity window; its routes, verify states and notice rules are in [ACI desktop contract](/api/aci#receipts).
+
 ### The verify rule
 
 An edited row fails with the first bad row named: `payload_hash_mismatch`, `hash_mismatch`, `broken_link` or `bad_signature`. A row signed by a different key than the one in use is not tampering: if its signature verifies against the public key stored on that row, it counts under `signed_by_previous_key` and the chain still passes. A signature that does not verify against its own stored key fails. Deleting or updating a row is refused by database triggers.
@@ -165,6 +173,8 @@ When a request is for the computer's owner, the computer also sends it to cloud-
 | `POST /api/v1/kernel/relay/requests` | A paired computer (device-token signature) | Stores the request (`kernel_approval_relay`). The first time a pending request arrives, it sends one push (category `KERNEL_APPROVAL`: approve needs device unlock, deny is shown as destructive). If the same request is sent again with a new status (approved, denied, expired, closed), the stored copy is closed. |
 | `GET /api/v1/kernel/relay/approvals` | Your signed-in session only | Your pending, unexpired requests as `kernel_approval` rows, each with `runtimeId` and `resolveRoute`. |
 | `POST /api/v1/kernel/relay/approvals/:runtime_id/:request_id/resolve` | Your signed-in session only | Body `{decision: "approve"\|"deny", note?}`. Sends the decision to that computer's own `POST /api/v1/kernel/approvals/resolve` and returns what the computer says: the signed token on approve, the denied request on deny, or the computer's error. |
+| `GET /api/v1/kernel/relay/receipts` | Your signed-in session only | Your own cloud receipt chain, newest first, in the same row shape as the computer's `GET /api/v1/kernel/receipts`. Query: `limit` (default 50, at most 200), `before` (an `idx`, to page). See [Your cloud receipts](#your-cloud-receipts). |
+| `GET /api/v1/kernel/relay/receipts/verify` | Your signed-in session only | Recomputes every hash, link and signature of your cloud chain, in the same report shape as the computer's `/verify`. |
 
 Rules:
 
@@ -172,6 +182,33 @@ Rules:
 - **Never a bot.** A request that carries a run, agent, internal-service, MCP-client or computer credential is refused with `forbidden_caller` and a `relay_refused` receipt before anything else happens. API keys are refused too.
 - **Expiry.** A copy past its deadline reads as expired and drops out of the list, and resolve answers 409 `token_expired` without contacting the computer. If the computer is offline, resolve answers 503 `kernel_unavailable` and nothing changes.
 - **Receipts on both sides.** cloud-api writes `relay_received`, `relay_forwarded` (before the decision is sent) and `relay_result` to its own log. The computer writes its usual resolve receipt.
+
+### Your cloud receipts
+
+Phones call only cloud-api, so they read your cloud-side receipts there: relay hops, `check` decisions for chats with no computer, cloud approval resolves, phone holds and autonomy level changes. Receipts kept on a computer stay on that computer (`GET /api/v1/kernel/receipts` there).
+
+Who may call: the same two checks as the phone routes above. A run, agent, internal-service, MCP-client or computer credential, or an API key, gets 403 `person_required`; no sign-in gets 401. You only ever see your own chain. Nothing is written.
+
+`GET /api/v1/kernel/relay/receipts?limit=50&before=120` answers:
+
+```json
+{ "ok": true, "body": {
+  "receipts": [ {
+    "receipt_id": "rcpt_…", "run_id": "chat_1", "idx": 119, "kind": "check", "decision": "ask",
+    "schema_id": "allternit.os.PolicyCheck", "action": "send_invoice",
+    "payload": { "tool": "send_invoice", "action_class": "money", "kind": "check", "decision": "ask" },
+    "payload_hash": "sha256:…", "prev_hash": "sha256:…", "hash": "sha256:…",
+    "signature": "…", "key_id": "…", "created_at": "2026-12-06T15:04:05.123Z"
+  } ],
+  "next_before": 70
+} }
+```
+
+- `next_before` is the `before` value for the next page, or `null` when there are no older rows.
+- `payload_hash` is computed when listed (SHA-256 of the stored payload). cloud-api's row hash covers the payload itself, so the column is not stored.
+- `action` comes from the payload: the tool for a `check`, the effect for a phone hold (`pay`), `autonomy_level: ask_first → auto_low` for an autonomy change. Relay hops and resolves carry only a request id, so for those `action` is the `kernel.actionSummary` of your own relay row with that request id (for example `Send invoice in_1 for $40.00`), found with one extra query per page. It stays `null` when no relay row of yours matches (for example a cloud resolve whose request is not in the relay); it is never guessed.
+
+`GET /api/v1/kernel/relay/receipts/verify` answers `{ "ok": true, "body": { "ok", "rows", "first_bad", "signed_by_previous_key", "previous_key_ids" } }`. `first_bad` is `null` or `{ "receipt_id", "idx", "reason" }`, where `reason` is `hash_mismatch` (a field was edited, including a `kind` or `decision` column that no longer matches the hashed payload), `broken_link` or `bad_signature`. Rows signed by an earlier cloud kernel key still verify against the key stored on the row, and count as `signed_by_previous_key`, not as tampering.
 
 ## The kernel in cloud-api
 

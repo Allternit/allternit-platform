@@ -79,6 +79,10 @@ internal class RowActions(
     val onOpenSession: (String) -> Unit = {},
 )
 
+/** The server's synthetic runtime-card message: empty content, only runtime_card parts. Renders the card alone: no bubble, no actions. */
+internal val MessageRecord.isRuntimeCardOnly: Boolean
+    get() = content.isEmpty() && runtimeCards.isNotEmpty() && toolCalls.isEmpty() && reasoning.isEmpty()
+
 /**
  * One feed row (iOS MessageRow): user bubbles trail at up to 80% width; assistant replies are
  * full width with no bubble. Order: thinking, tool calls (or the status line), the tool cards
@@ -95,6 +99,8 @@ internal fun MessageRow(
     editedVersions: List<MessageBranch>,
     backend: ChatBackend,
     actions: RowActions,
+    /** runtime session id -> the anchor key (`messageId:rcN`) of its newest anchor; earlier anchors draw collapsed. */
+    runtimeLatest: Map<String, String> = emptyMap(),
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -139,7 +145,7 @@ internal fun MessageRow(
                 }
 
                 // The bubble / reply.
-                if (!(message.content.isEmpty() && message.error != null)) {
+                if (!(message.content.isEmpty() && message.error != null) && !message.isRuntimeCardOnly) {
                     if (isUser) {
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -196,7 +202,7 @@ internal fun MessageRow(
                         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             splitAnswer(message.content, message.isStreaming).forEachIndexed { index, piece ->
                                 when (piece) {
-                                    is AnswerPiece.Text -> MarkdownText(piece.text)
+                                    is AnswerPiece.Text -> MarkdownText(piece.text, backend = backend)
                                     // The key holds the card's app view (McpAppHost) across recomposition and scrolling.
                                     is AnswerPiece.Card -> AnswerCard(piece.card, null, backend, cardKey = "${message.id}:card$index")
                                     AnswerPiece.Writing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -229,8 +235,12 @@ internal fun MessageRow(
                 message.error?.let {
                     ChatErrorCard(it, actions.onChooseModel, { actions.onRetry(message.id) }, actions.availableErrorActions, { a -> actions.onErrorAction(message.id, a) }, { chatgpt -> if (chatgpt) actions.onConnect("chatgpt") else actions.onOpenConnections() })
                 }
+                if (!isUser) message.runtimeCards.forEachIndexed { i, rsId ->
+                    val anchorKey = "${message.id}:rc$i"
+                    RuntimeCardPart(rsId, anchorKey, latest = runtimeLatest[rsId] == anchorKey, backend = backend)
+                }
                 message.artifacts.forEach { a -> ArtifactChip(a, actions.onOpenArtifact) }
-                if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant") {
+                if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant" && !message.isRuntimeCardOnly) {
                     MessageActionBar(message, isLastAssistant, actions.onRegenerate, actions.onShareLink)
                     message.perfStats?.let { p ->
                         Text(

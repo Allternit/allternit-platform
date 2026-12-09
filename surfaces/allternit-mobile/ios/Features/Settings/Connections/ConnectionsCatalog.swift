@@ -20,6 +20,19 @@ enum ConnGroup: String, CaseIterable, Sendable {
         }
     }
 
+    /// SF Symbol for the category tile in the glass picker.
+    var symbol: String {
+        switch self {
+        case .brains: return "brain"
+        case .computers: return "desktopcomputer"
+        case .phones: return "iphone"
+        case .tools: return "chevron.left.forwardslash.chevron.right"
+        case .voice: return "waveform"
+        case .apps: return "square.grid.3x3"
+        case .channels: return "bubble.left.and.bubble.right"
+        }
+    }
+
     var blurb: String {
         switch self {
         case .brains: return "The AI that thinks. Use a plan you already pay for, or ours."

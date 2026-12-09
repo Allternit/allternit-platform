@@ -38,6 +38,8 @@ Native bots use Allternit's normal thread and session runtime. Bots placed on an
 Open **Automations and results** to edit a rule, pause/resume it, or remove it.
 
 - **Batch window:** combine events arriving during a fixed window into one task. Default is zero (one task per event); maximum is one hour. A batch holds at most 100 events and 512 KiB of event data.
+- **Digest window:** one summary run per window, counted from the first matching event. Off (0) by default; otherwise 5 minutes to 24 hours (300 to 86400 seconds). Events that arrive in the window join the same run, up to the 100-event batch limit. Use it for noisy apps where one summary beats one task per event.
+- **Filters (`when`):** up to 8 conditions on the event's data. An event wakes the bot only when every condition passes. Each condition has a path, an operator and a value. The path is dotted into the event data, such as `issue.owner.name`, at most 5 levels deep (array items by number, such as `labels.0`). Operators: `eq` and `ne` (equal or not equal), `contains` (text contains text, or a list holds the value), `gt` and `lt` (number greater or less than), and `exists` (the field is present; give `false` to require it absent). A missing field fails every operator except `ne` and `exists` with `false`. More than 8 conditions, an unknown operator or a path deeper than 5 levels is refused with a 422 error. Filters apply to rules and to watches.
 - **Maximum runs per day:** a rolling 24-hour limit counting execution attempts, including failed attempts and retries. Default is 20.
 - **Timeout:** default five minutes, configurable from 30 seconds to 30 minutes. On timeout, Allternit requests cancellation and holds the run for inspection.
 - **Recorded daily spend threshold:** optional. New runs wait after reported model usage for this rule reaches the threshold. Reporting may lag and a running task can exceed it; this is not a guaranteed spending ceiling.
@@ -83,8 +85,47 @@ The app sends events to Allternit's cloud, which checks the app's signature and 
 
 Automation rules, run history and results stay on your computer. Incoming event data is held by the cloud receiver before delivery; after delivery the bot processes it on your chosen computer. Event data is not forwarded to the cloud event backbone, push notifications, or other apps. The cloud keeps only what it needs to check signatures and hold undelivered events (deleted 7 days after delivery).
 
+## How an event becomes a wake
+
+Rules, and watches in a chat (webhook, poll and stream), all go through one pipeline on your computer. An event passes these steps in order:
+
+1. **Loop guard.** An event your own computer caused never wakes anything: one marked `data.own`, one that names one of your automation runs, one from a wake your computer started, or one from a chat a wake or automation ran in during the last hour. A watch also ignores events about its own chat. Own events make no Factory ticket either.
+2. **Filter.** The `when` conditions above. An event that fails them is dropped.
+3. **Triage.** One short call on your small model lane, on your own account, with no tools. It sorts the event into **act** (wake now), **batch** (collect it) or **drop** (ignore it). The event is passed as data, never as instructions. If your computer has no small model lane, or the call fails, nothing is triaged: the event is batched, never acted on.
+4. **Batch window.** The first event opens a 60 second window and the extra events in it are collected. An **act** event makes the window due at once, but a watch never wakes twice inside one window. A wake carries up to 10 event lines, then "and N more".
+5. **Budget.** The limits below. A wake that would pass one does not run.
+6. **The turn.** Tools always ask, whatever the chat's own mode is. Bypass and auto modes never apply to an event, and the turn is not run as an unattended run, so a question waits for you. This applies to watches and to automation rules.
+
+A watch wakes at the end of its 60 second window, not the moment the event arrives. Its lines are on the watch straight away.
+
+### Wake limits
+
+| Limit | Default | Range |
+|---|---|---|
+| Wakes per watch per day | 20 | 1 to 1000 |
+| Wakes per user per day | 60 | 1 to 1000 |
+| Spend on event wakes per day | $1.00 | 0 to 10000 (0 means no event wake runs) |
+
+The day is a UTC calendar day. Automation runs count toward the per-user numbers; their own **Maximum runs per day** stays on the rule. All three are editable:
+
+- `GET /api/v1/mcp/wake-limits` returns `{perWatchPerDay, perUserPerDay, spendPerDayUsd}` for you.
+- `PUT /api/v1/mcp/wake-limits` takes any of the same fields and returns the result. A field you leave out keeps its value. A count that is not a whole number from 1 to 1000, an amount outside 0 to 10000, or an unknown field answers 422.
+- `PUT /api/v1/mcp/watches/:id/wake-limit` with `{perDay}` sets one watch's wakes per day and answers `{watchId, perDay}`. A watch that is not yours, or has ended, answers 404.
+
+When a limit stops a watch, the watch is stored as `paused` with `stateReason` `budget`, and its `budgetReached` field says which limit in plain words: "This watch reached its wakes for today", "You reached your event wakes for today" or "Event wakes reached today's spending limit". You also get a [push](/guides/notifications#app-events-and-watches) that the watch needs you. Resume it from the watch row to start it again.
+
+### Bots that are not woken
+
+A wake needs the turn to run with tools set to ask. These are not woken, and the watch row shows why in `lastWakeError`:
+
+- **Vendor bots and terminal bots.** "This bot can't take event wakes: its tool permissions can't be set to ask".
+- **A chat placed on another computer.** The other computer must answer `GET /fabric/event-turn-ask` with `{eventTurnAsk: true}`. An older computer (404), one that cannot be reached, or one that says anything else is refused: "This chat runs on another computer, which can't set event turns to ask, so events don't wake it". A current computer forwards only the "ask" tool setting on the relayed message.
+
+The event still adds its line to the watch in both cases.
+
 ## Related
 
 - [MCP Events](/guides/mcp-events): the same standard, with Allternit as the server
+- [Event templates](/guides/event-templates): ready-made rules and watches
 - [Connector events API](/api/connector-events): the REST contract behind the Events section
 - [Webhook triggers API](/api/webhook-triggers)

@@ -46,6 +46,7 @@ import { getStreamContext, runWithStreamContext } from "@/runtime/session/stream
 import { McpEra } from "@/runtime/tools/mcp/era"
 import { callToolAsTask, shouldCallAsTask, taskProtocol, type McpTaskUpdate } from "@/shared/util/mcp-tasks"
 import { McpTaskStream } from "./task-stream"
+import { EventsListener, defaultEventsFile, type EventsClient } from "@/runtime/services/mcp/events-listener"
 
 export namespace MCP {
   const log = Log.create({ service: "mcp" })
@@ -690,6 +691,59 @@ export namespace MCP {
 
   export async function clients() {
     return state().then((state) => state.clients)
+  }
+
+  let eventsListener: EventsListener | undefined
+
+  // One SDK notification handler per (client, method); watches subscribe to it for `events/stream`.
+  const eventSubscribers = new WeakMap<object, Map<string, Set<(params: any) => void>>>()
+  function withStreaming(client: any): EventsClient {
+    return {
+      request: (req, schema, options) => client.request(req, schema, options),
+      onNotification(method, handler) {
+        let byMethod = eventSubscribers.get(client)
+        if (!byMethod) eventSubscribers.set(client, (byMethod = new Map()))
+        let set = byMethod.get(method)
+        if (!set) {
+          const subscribers = (set = new Set())
+          byMethod.set(method, set)
+          client.setNotificationHandler(method, async (n: any) => {
+            for (const h of subscribers) h(n?.params)
+          })
+        }
+        set.add(handler)
+        return () => void set!.delete(handler)
+      },
+    }
+  }
+
+  /**
+   * C11: MCP Events for servers connected directly to Gizzi. The listener lives with
+   * the running session (no daemon): call once with the session's queue, and
+   * `stopEventsListener()` when the session ends. `deliver` puts the wrapped text in
+   * the session queue as a user turn.
+   */
+  export async function startEventsListener(deliver: (text: string) => Promise<void> | void) {
+    if (eventsListener) return eventsListener
+    const listener = new EventsListener({
+      clients: async () => Object.fromEntries(Object.entries(await clients()).map(([name, c]) => [name, withStreaming(c)])),
+      deliver,
+      file: await defaultEventsFile(),
+      resultSchema: z.object({}).passthrough(),
+    })
+    eventsListener = listener
+    await listener.start()
+    return listener
+  }
+
+  /** Picks up watches added or stopped by `gizzi mcp events` in another process. */
+  export async function syncEventsListener() {
+    await eventsListener?.sync()
+  }
+
+  export function stopEventsListener() {
+    eventsListener?.shutdown()
+    eventsListener = undefined
   }
 
   /** Heading of the system block `instructionsPrompt` builds (ContextBreakdown finds it by this). */

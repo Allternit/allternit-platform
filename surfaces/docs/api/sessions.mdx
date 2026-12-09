@@ -75,6 +75,8 @@ Budgets are optional limits enforced when events are appended.
 
 When `context_window` is set and projected usage crosses 80%, a `context_warning` event is emitted. When a hard `max_*` limit is exceeded, the append is rejected and a `budget_exceeded` event is recorded.
 
+Session creation, event appends, interrupts, and context edits reserve the database write lock before reading session state. This lets them wait for concurrent webhook writes before they check and update that state in one transaction.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -702,3 +704,8 @@ curl -X PUT https://api.allternit.com/api/v1/beta/sessions/sess_2f8a9c4e5d3b/too
 - [Memory API](/api/memory)
 - [Webhooks](/api/webhooks)
 - [Token Budgets guide](/guides/token-budgets)
+
+
+## Guidance integration
+
+Create accepts optional `guidance: "full" | "lean" | "auto"`. The public session exposes the requested initial choice. Its worker confirms active native state before the first task and preserves later live choices. This field is not current execution state. See [Guidance API](/api/guidance).

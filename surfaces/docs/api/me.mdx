@@ -21,6 +21,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 |--------|------|-------------|
 | GET | `/me` | Get the current user profile. |
 | GET | `/me/usage` | Get weekly usage metering for the caller. |
+| GET | `/me/usage/report` | Grouped usage rows (`group_by` day, model, project, key or client; `from`, `to`). Forwarded to the cloud API, same rows as the cloud report. |
 | POST | `/me/organization` | Create a personal organization (self-hosted/no-Clerk only). |
 | GET | `/me/flags` | Read the caller's account UI flags (Allternit Cloud). |
 | PUT | `/me/flags` | Set account UI flags (Allternit Cloud). |
@@ -119,7 +120,7 @@ Auth: a Clerk session JWT, or an API token with the `account` scope.
 
 **Device tokens may read /me/flags.** `GET` also accepts a paired computer's runtime device credential (`allternit_runtime_…`) and answers with the flags of the account that owns the device. This is how a gizzi that is only paired reads `files_drive`. It is read-only: a `PUT` with a device credential is a `403`. The credential must be valid, unexpired and not revoked. No other route accepts it because of this (device credentials elsewhere keep only their existing narrow routes, such as Cloud chat completions).
 
-The flags are all ISO-8601 times. `botsIntroSeenAt` is when the person finished or skipped the **Meet your bots** card. It also marks the Bots mode intro as seen. The first-visit intros have one key each: `introHomeSeenAt`, `introCodeSeenAt`, `introAciSeenAt`, `introProjectsSeenAt`, `introArtifactsSeenAt`, `introAutomationSeenAt`, `introCustomizeSeenAt` and `introFreeweightsSeenAt`. `mainBotSetupSeenAt` is when the person closed **Set up your main bot** without picking one; Bot Mode then stops opening it by itself (the main bot tile still opens it). See [Phone titles, intros and arrivals](/guides/phone-titles-and-intros).
+The flags are all ISO-8601 times. `botsIntroSeenAt` is when the person finished or skipped the **Meet your bots** card. It also marks the Bots mode intro as seen. The first-visit intros have one key each: `introHomeSeenAt`, `introCodeSeenAt`, `introAciSeenAt`, `introProjectsSeenAt`, `introArtifactsSeenAt`, `introAutomationSeenAt`, `introCustomizeSeenAt` (the Catalog intro), `introFreeweightsSeenAt`, `introBrowserSeenAt`, `introComputersSeenAt`, `introFilesSeenAt`, `introExtensionsSeenAt`, `introTeachSeenAt`, `introMeetingsSeenAt` and `introPhonesSeenAt`. `mainBotSetupSeenAt` is when the person closed **Set up your main bot** without picking one; Bot Mode then stops opening it by itself (the main bot tile still opens it). See [Phone titles, intros and arrivals](/guides/phone-titles-and-intros).
 
 To show an intro again, `PUT` the key with `null`. This clears it. For example, `{ "introHomeSeenAt": null }`. Every allowed flag is always present in the response, `null` when unset.
 

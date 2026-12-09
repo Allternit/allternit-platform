@@ -73,9 +73,11 @@ struct DesignProjectCanvasView: View {
                         Button("Customize") { customizing = true }.frame(minHeight: 44)
                         ProjectPadCard(store: pad, looks: looks, data: board, threads: padThreads, title: live.title,
                                        modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
-                                       onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true })
-                        ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)
-                        NativeProjectCoordinatorView(projectId: project.id)
+                                       onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
+                                       alContent: AnyView(VStack(alignment: .leading, spacing: 12) { NativeProjectStatusTable(data: board); NativeProjectCoordinatorView(projectId: project.id) }),
+                                       threadsContent: AnyView(NativeWorkspaceThreadsView(projectId: project.id,
+                                           extra: AnyView(ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)))))
+                        NavigationLink("Drive · read only") { NativeDriveView(targetKind: "project", targetId: project.id) }
                         Button("Open design canvas") { showsCanvas = true }.frame(minHeight: 44)
                     }.padding(16)
                 }

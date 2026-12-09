@@ -1,3 +1,4 @@
+import { GuidanceShell } from "@/runtime/session/guidance-shell"
 import z from "zod/v4"
 import { LabelField } from "@/runtime/primitives/gap-types"
 import { spawn } from "child_process"
@@ -47,7 +48,7 @@ type BashMetadata = {
   background?: boolean
   backgroundTaskID?: string
 }
-type BashResult = { title: string; metadata: BashMetadata; output: string }
+type BashResult = { title: string; metadata: BashMetadata; output: string; attachments?: ReturnType<typeof GuidanceShell.takeAttachments> }
 
 const resolveWasm = (asset: string) => {
   if (asset.startsWith("file://")) return fileURLToPath(asset)
@@ -128,7 +129,10 @@ export const BashTool = Tool.define("bash", async () => {
       if (params.timeout !== undefined && params.timeout < 0) {
         throw new Error(`Invalid timeout value: ${params.timeout}. Timeout must be a positive number.`)
       }
-      const timeout = params.timeout ?? DEFAULT_TIMEOUT
+      ctx.abort.throwIfAborted()
+      const remaining = typeof ctx.extra?.remainingMs === "function" ? ctx.extra.remainingMs() : Infinity
+      const timeout = ctx.extra?.guidanceCapabilityToken ? boundedCommandTimeout(params.timeout, remaining) : params.timeout ?? DEFAULT_TIMEOUT
+      if (params.run_in_background && remaining !== Infinity) throw new Error("Background execution cannot outlive this turn's bounded deadline")
       const tree = await parser().then((p) => p.parse(params.command))
       if (!tree) {
         throw new Error("Failed to parse command")
@@ -254,6 +258,13 @@ export const BashTool = Tool.define("bash", async () => {
         }
       }
 
+      ctx.abort.throwIfAborted()
+      const guidanceCtx = ctx
+      const guidanceOutput = await GuidanceShell.execute(params.command, guidanceCtx, timeout)
+      if (guidanceOutput !== undefined) return {
+        title: params.description, metadata: { output: guidanceOutput, description: params.description }, output: guidanceOutput,
+        attachments: GuidanceShell.takeAttachments(ctx),
+      }
       const shellEnv = await Plugin.trigger(
         "shell.env",
         { cwd, sessionID: ctx.sessionID, callID: ctx.callID },
@@ -268,7 +279,11 @@ export const BashTool = Tool.define("bash", async () => {
       // A cloud code environment adds its .env vars, secrets and network-policy
       // proxy here ({} for local sessions).
       const sessionEnv = EnvironmentRuntime.toolEnv(ctx.sessionID)
+      ctx.abort.throwIfAborted()
+      const bridge = ctx.extra?.guidanceCapabilityToken ? await GuidanceShell.transport(ctx) : undefined
+      await using _bridge = { [Symbol.asyncDispose]: async () => { await bridge?.dispose() } }
       const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...sessionEnv }, passthrough, approvedSecrets)
+      if (bridge) Object.assign(childEnv, bridge.env, { PATH: `${bridge.env.ALLTERNIT_GUIDANCE_BIN}${path.delimiter}${childEnv.PATH ?? process.env.PATH ?? ""}` })
       redactor = new SecretRedactor(ShellEnv.secretValues(childEnv))
 
       // ── VM Session execution ───────────────────────────────────────────────
@@ -285,6 +300,7 @@ export const BashTool = Tool.define("bash", async () => {
             networkEnabled: true,
           })
         } catch (err) {
+          if (ctx.extra?.guidanceCapabilityToken) throw new Error("Guidance VM placement unavailable; local fallback refused", { cause: err })
           log.warn("VM auto-provision failed, falling back to local execution", {
             error: err instanceof Error ? err.message : String(err),
             sessionID: ctx.sessionID,
@@ -365,6 +381,7 @@ export const BashTool = Tool.define("bash", async () => {
           // "ran fine" — fall through to the local, OS-sandboxed path below
           // rather than surfacing a bare crash or (worse) trusting a result
           // that might have run unsandboxed on a shared host.
+          if (ctx.extra?.guidanceCapabilityToken) throw new Error("Guidance VM execution unavailable; local fallback refused", { cause: err })
           log.warn("VM session exec failed, falling back to local sandboxed execution", {
             error: err instanceof Error ? err.message : String(err),
             sessionID: ctx.sessionID,
@@ -408,6 +425,10 @@ export const BashTool = Tool.define("bash", async () => {
           cwd,
           sessionID: ctx.sessionID,
           policy: sandboxState!.policy,
+          ...(bridge ? { ipc: {
+            directory: bridge.env.ALLTERNIT_GUIDANCE_BIN,
+            socketPath: bridge.env.ALLTERNIT_GUIDANCE_SOCKET,
+          } } : {}),
         })
         if (!wrapped) {
           throw new Error("Sandbox driver became unavailable while wrapping the command.")
@@ -532,6 +553,7 @@ export const BashTool = Tool.define("bash", async () => {
           description: params.description,
         },
         output,
+        attachments: GuidanceShell.takeAttachments(ctx),
       }
       })()
       return redactBashResult(result, redactor)
@@ -992,4 +1014,11 @@ function emptyDir(p: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Bound the requested timeout by actual remaining task time, with no false hard-cap claim. */
+export function boundedCommandTimeout(requested: number | undefined, remaining = Infinity) {
+  if (requested !== undefined && (!Number.isFinite(requested) || requested <= 0)) throw new Error("Command timeout must be positive and finite")
+  if (Number.isNaN(remaining) || remaining <= 0) throw new Error("Task deadline exhausted")
+  return Math.max(1, Math.min(requested ?? DEFAULT_TIMEOUT, remaining, 2_147_483_547))
 }

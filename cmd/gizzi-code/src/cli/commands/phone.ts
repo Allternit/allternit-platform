@@ -713,6 +713,405 @@ const ForgetMapCommand = cmd({
     }),
 })
 
+// ── messages on your phone ────────────────────────────────────────────────
+// Routes (contract: docs/contracts/CONTRACT-native-bridge-2026-12-04.md §5.1):
+//   GET  /api/v1/phone-messages/status | grants | activity?limit=
+//   POST /api/v1/phone-messages/tools/:name        { phone_id, args } -> envelope
+//   POST /api/v1/phone-messages/grants/:principal/revoke
+//   GET  /api/v1/inbox?scope=needs_you             held texts: subkind "text_send"
+//   POST /api/v1/inbox/approval:<id>/approve       { decision, surface: "gizzi", payloadHash }
+// Access only ever shrinks from here. Widening happens on the iPhone.
+
+export const ADD_ON_IPHONE = "Add chats on your iPhone."
+
+const MSG = "/api/v1/phone-messages"
+
+export interface Envelope {
+  ok: boolean
+  data: any
+  freshness?: { last_synced_at?: string; age_s?: number; stale?: boolean }
+  error?: { code: string; message?: string } | null
+}
+
+const MSG_ERRORS: Record<string, string> = {
+  not_enabled: "Messages on your phone isn't turned on for this account yet.",
+  device_offline: "Your iPhone isn't reachable. Open the Allternit app on it and try again.",
+  device_access_off: "Messages is switched off on your iPhone. Turn it on in the Allternit app.",
+  stale_data: "Your iPhone hasn't synced messages recently. Open the Allternit app to sync.",
+  unsupported_os: "This iPhone's iOS can't do that.",
+  permission_denied: "Not allowed. Chats are shared on your iPhone, so add the chat there first.",
+  widen_on_phone: "Access can only be widened on your iPhone.",
+  not_found: "Nothing found with that id.",
+}
+
+/** Plain-words line for an envelope or route failure. */
+export function messagesError(code: string | undefined, message?: string, status?: number): string {
+  if (code && MSG_ERRORS[code]) return MSG_ERRORS[code]!
+  return message || code || `HTTP ${status ?? "error"}`
+}
+
+/** The phone id the runtime knows an iPhone by: its serial without the "app:" prefix. */
+export function messagesPhoneId(phones: Phone[], key?: string): string {
+  const apps = phones.filter((p) => p.serial.startsWith("app:") && p.platform !== "android")
+  if (!apps.length) throw new PhoneLineError("No iPhone is linked. Open the Allternit app on your iPhone and sign in.")
+  return choosePhone(apps, key).serial.slice("app:".length)
+}
+
+async function msgGet(path: string): Promise<any> {
+  const r = await call("GET", `${MSG}/${path}`)
+  if (r.status === 401 || r.status === 403) throw new PhoneLineError("You're signed out. Run `gizzi login` first.")
+  if (r.status !== 200) throw new PhoneLineError(r.status === 404 && r.body?.error === "not_enabled" ? MSG_ERRORS.not_enabled! : messagesError(r.body?.error, r.body?.message, r.status))
+  return r.body
+}
+
+async function msgTool(name: string, args: Record<string, unknown>, phoneKey?: string): Promise<Envelope> {
+  const phone_id = messagesPhoneId(await listPhones(), phoneKey)
+  const r = await call("POST", `${MSG}/tools/phone_messages_${name}`, { phone_id, args }, 35_000)
+  if (r.status === 401 || r.status === 403) throw new PhoneLineError("You're signed out. Run `gizzi login` first.")
+  if (r.status === 404 && r.body?.error === "not_enabled") throw new PhoneLineError(MSG_ERRORS.not_enabled!)
+  const env = r.body as Envelope | undefined
+  if (!env || typeof env.ok !== "boolean") throw new PhoneLineError(messagesError(r.body?.error, r.body?.message, r.status))
+  if (!env.ok) throw new PhoneLineError(messagesError(env.error?.code, env.error?.message))
+  return env
+}
+
+const when = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "never")
+
+export function formatFreshness(f?: Envelope["freshness"]): string {
+  if (!f) return ""
+  const age = f.age_s === undefined ? "" : ` (${f.age_s < 90 ? `${f.age_s}s` : `${Math.round(f.age_s / 60)}m`} ago)`
+  return `Synced ${when(f.last_synced_at)}${age}${f.stale ? " · out of date, open the Allternit app on your iPhone" : ""}`
+}
+
+export function formatMessagesStatus(s: any, grants: any[] = []): string {
+  const lines = [s?.enabled ? "Messages on your iPhone: on" : "Messages on your iPhone: off"]
+  lines.push(`Send texts: asks you every time (a hold lasts ${s?.job_ttl_minutes ?? 30} min)`)
+  if (s?.send_without_asking?.reason) lines.push(`Send without asking: off. ${s.send_without_asking.reason}`)
+  const live = grants.filter((g) => !g.revoked)
+  if (!live.length) lines.push("No agent can read your texts yet.")
+  else {
+    lines.push("Agents with access:")
+    for (const g of live) {
+      const can = [g.can_read && "read", g.can_send && "send (asks you)", g.can_attachments && "attachments"].filter(Boolean).join(", ") || "nothing"
+      const n = Array.isArray(g.conversation_ids) ? g.conversation_ids.length : 0
+      lines.push(`  ${String(g.principal).padEnd(24).slice(0, 24)} ${can} · ${n} chat${n === 1 ? "" : "s"}`)
+    }
+  }
+  lines.push(ADD_ON_IPHONE)
+  return lines.join("\n")
+}
+
+export function formatChats(env: Envelope): string {
+  const chats: any[] = env.data?.conversations ?? []
+  const head = formatFreshness(env.freshness)
+  if (!chats.length) return [head, `No chats are shared with your agents. ${ADD_ON_IPHONE}`].filter(Boolean).join("\n")
+  const rows = chats.map(
+    (c) =>
+      `${String(c.id).padEnd(14).slice(0, 14)} ${String(c.title || "(no name)").padEnd(26).slice(0, 26)} ${c.is_group ? "group" : "     "} ${String(c.service ?? "").padEnd(8)} ${String(c.message_count ?? 0).padStart(5)} msgs  ${when(c.last_message_at)}`.trimEnd(),
+  )
+  return [head, ...rows, ADD_ON_IPHONE].filter(Boolean).join("\n")
+}
+
+export function formatHits(env: Envelope): string {
+  const hits: any[] = env.data?.hits ?? []
+  if (!hits.length) return "No matches in the chats your agents can read."
+  return [
+    formatFreshness(env.freshness),
+    ...hits.map((h) => `${when(h.date)}  ${h.conversation_id}  ${h.from_me ? "me" : h.sender || "them"}: ${h.snippet ?? ""}`),
+  ]
+    .filter(Boolean)
+    .join("\n")
+}
+
+export function formatRead(env: Envelope): string {
+  const c = env.data?.conversation ?? {}
+  const msgs: any[] = env.data?.messages ?? []
+  const lines = [`${c.title || c.id || "Chat"}${c.is_group ? " (group)" : ""}`, formatFreshness(env.freshness)].filter(Boolean)
+  if (!msgs.length) lines.push("No messages.")
+  for (const m of msgs) {
+    const att = Array.isArray(m.attachments) && m.attachments.length ? ` [${m.attachments.length} attachment${m.attachments.length === 1 ? "" : "s"}]` : ""
+    lines.push(`${when(m.date)}  ${m.from_me ? "me" : m.sender || "them"}: ${m.body ?? ""}${att}`)
+  }
+  return lines.join("\n")
+}
+
+export function formatActivity(rows: any[]): string {
+  if (!rows.length) return "No activity yet."
+  return rows
+    .map((a) => `${when(a.at)}  ${String(a.kind).padEnd(16)} ${String(a.principal ?? "").padEnd(22).slice(0, 22)} ${a.job_id ?? ""}`.trimEnd())
+    .join("\n")
+}
+
+/** Agents are named like "bot:abc"; a bare id means a bot. */
+export function principalOf(agent: string): string {
+  const a = agent.trim()
+  return /^[a-z]+:/.test(a) ? a : `bot:${a}`
+}
+
+// ── held texts ────────────────────────────────────────────────────────────
+
+export interface TextHold {
+  id: string
+  payloadHash: string
+  expiresAt?: string
+  principal?: string
+  conversationTitle?: string
+  conversationId?: string
+  isGroup: boolean
+  groupLabel?: string | null
+  channel?: string
+  text: string
+}
+
+/** The held texts in a "Needs you" list. A hold whose shown hash differs from its own hash is dropped, not approvable. */
+export function textHolds(items: any[]): TextHold[] {
+  const out: TextHold[] = []
+  for (const it of items) {
+    const t = it?.detail?.textSend
+    if (it?.subkind !== "text_send" || !t || typeof t.text !== "string") continue
+    const hash = String(t.payloadHash ?? "")
+    if (!hash || (it.payloadHash && it.payloadHash !== hash)) continue
+    out.push({
+      id: String(it.id),
+      payloadHash: hash,
+      expiresAt: t.expiresAt,
+      principal: t.principal,
+      conversationTitle: t.conversationTitle,
+      conversationId: t.conversationId,
+      isGroup: t.isGroup !== false,
+      groupLabel: t.groupLabel,
+      channel: t.channel,
+      text: t.text,
+    })
+  }
+  return out
+}
+
+export function holdId(id: string): string {
+  return id.startsWith("approval:") ? id : `approval:${id}`
+}
+
+export function formatPending(holds: TextHold[], now = Date.now()): string {
+  if (!holds.length) return "No texts are waiting for you."
+  return holds
+    .map((h) => {
+      const left = h.expiresAt ? Math.max(0, Math.round((Date.parse(h.expiresAt) - now) / 60_000)) : undefined
+      return `${h.id.replace(/^approval:/, "").padEnd(14)} ${h.principal ?? "an agent"} → ${h.conversationTitle || "a chat"}${h.isGroup ? " (group)" : ""}${left === undefined ? "" : ` · expires in ${left} min`}`
+    })
+    .join("\n") + "\nReview one with: gizzi phone messages approve <id>"
+}
+
+/** The full review: exact recipient, group label, expiry and body. Nothing is trimmed. */
+export function describeTextHold(h: TextHold, now = Date.now()): string[] {
+  const left = h.expiresAt ? Math.max(0, Math.round((Date.parse(h.expiresAt) - now) / 1000)) : undefined
+  return [
+    `${h.principal ?? "An agent"} wants to send this text:`,
+    `  To:      ${h.conversationTitle || "(no name)"}${h.channel ? ` · ${h.channel === "sms" ? "SMS" : "iMessage"}` : ""}`,
+    ...(h.isGroup ? [`  Group:   ${h.groupLabel || "Group chat"}`] : []),
+    `  Expires: ${h.expiresAt ? `${h.expiresAt}${left === undefined ? "" : ` (in ${left}s)`}` : "no expiry"}`,
+    "  Text:",
+    ...h.text.split("\n").map((l) => `    ${l}`),
+  ]
+}
+
+export interface TextIO {
+  say(line: string): void
+  /** The typed answer, or undefined when no terminal can ask. */
+  ask(question: string): Promise<string | undefined>
+  /** POST the decision; returns the HTTP status and error code. */
+  post(id: string, body: Record<string, unknown>): Promise<{ status: number; error?: string; message?: string }>
+}
+
+export type TextOutcome = "approved" | "denied" | "left" | "failed"
+
+const decideFailure = (r: { status: number; error?: string; message?: string }): string => {
+  switch (r.error) {
+    case "changed":
+      return "The text changed after you reviewed it, or it was already answered. Nothing was approved. Run `gizzi phone messages pending` and review it again."
+    case "expired":
+      return "This text expired (a hold lasts 30 minutes). Nothing was sent. Ask the agent to send it again."
+    case "review_required":
+      return "This approval needs a full review screen. Review it in the Allternit app on your iPhone or Desktop."
+    default:
+      return `Couldn't answer it: ${r.message || r.error || `HTTP ${r.status}`}`
+  }
+}
+
+/** Show the whole text, ask y/N, then approve with the hash that was shown. No answer means no approval. */
+export async function approveText(h: TextHold, io: TextIO, now = Date.now()): Promise<TextOutcome> {
+  for (const l of describeTextHold(h, now)) io.say(l)
+  const a = await io.ask("Send this text? [y/N] ")
+  if (a === undefined) {
+    io.say("No terminal to ask on, so I left it. Review it in the Allternit app.")
+    return "left"
+  }
+  if (!/^y(es)?$/i.test(a.trim())) {
+    io.say("Not approved. The text is still waiting. Deny it with: gizzi phone messages deny <id>")
+    return "left"
+  }
+  const r = await io.post(h.id, { decision: "approve", surface: "gizzi", payloadHash: h.payloadHash })
+  if (r.status === 200) {
+    io.say("Approved. It goes out from your iPhone when the Allternit app is open.")
+    return "approved"
+  }
+  io.say(decideFailure(r))
+  return "failed"
+}
+
+/** Deny needs no prompt and no review. */
+export async function denyText(id: string, io: TextIO): Promise<TextOutcome> {
+  const r = await io.post(id, { decision: "deny", surface: "gizzi" })
+  if (r.status === 200) {
+    io.say("Denied. Nothing was sent.")
+    return "denied"
+  }
+  io.say(r.error === "expired" ? "That text already expired. Nothing was sent." : `Couldn't deny it: ${r.message || r.error || `HTTP ${r.status}`}`)
+  return "failed"
+}
+
+function terminalTextIO(): TextIO {
+  return {
+    say: (l) => void process.stdout.write(l + "\n"),
+    async ask(q) {
+      if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined
+      const rl = createInterface({ input: process.stdin, output: process.stdout })
+      const a: string = await new Promise((res) => rl.question(q, res))
+      rl.close()
+      return a
+    },
+    async post(id, body) {
+      const r = await call("POST", `/api/v1/inbox/${encodeURIComponent(id)}/approve`, body)
+      return { status: r.status, error: r.body?.error, message: r.body?.message }
+    },
+  }
+}
+
+async function loadHolds(): Promise<TextHold[]> {
+  const r = await call("GET", "/api/v1/inbox?scope=needs_you")
+  if (r.status === 401 || r.status === 403) throw new PhoneLineError("You're signed out. Run `gizzi login` first.")
+  if (r.status !== 200) throw new PhoneLineError(`Couldn't read your approvals: ${reason(r)}`)
+  return textHolds((r.body?.needsYou ?? []) as any[])
+}
+
+const out = (s: string) => void process.stdout.write(s + "\n")
+
+const MsgStatus = cmd({
+  command: "status",
+  describe: "is Messages on, and which agents can read your texts",
+  builder: (y: Argv) => y,
+  handler: () =>
+    guard(async () => {
+      const s = await msgGet("status")
+      const g = await msgGet("grants").catch(() => ({ grants: [] }))
+      out(formatMessagesStatus(s, g.grants ?? []))
+    }),
+})
+
+const MsgChats = cmd({
+  command: "chats",
+  describe: "the chats your agents can read",
+  builder: (y: Argv) => phoneOpt(y).option("limit", { type: "number", default: 50 }),
+  handler: (args) =>
+    guard(async () => out(formatChats(await msgTool("list_conversations", { limit: Math.min(200, Number(args.limit) || 50) }, args.phone as string | undefined)))),
+})
+
+const MsgSearch = cmd({
+  command: "search <query..>",
+  describe: "search the chats your agents can read",
+  builder: (y: Argv) => phoneOpt(y).positional("query", { type: "string", array: true, demandOption: true }).option("limit", { type: "number", default: 20 }),
+  handler: (args) =>
+    guard(async () => {
+      const query = (args.query as string[]).join(" ").trim()
+      if (!query) throw new PhoneLineError("Say what to search for.")
+      out(formatHits(await msgTool("search", { query, limit: Math.min(200, Number(args.limit) || 20) }, args.phone as string | undefined)))
+    }),
+})
+
+const MsgRead = cmd({
+  command: "read <chat>",
+  describe: "read one shared chat (use an id from `chats`)",
+  builder: (y: Argv) => phoneOpt(y).positional("chat", { type: "string", demandOption: true }).option("limit", { type: "number", default: 30 }),
+  handler: (args) =>
+    guard(async () => out(formatRead(await msgTool("read", { conversation_id: args.chat as string, limit: Math.min(200, Number(args.limit) || 30) }, args.phone as string | undefined)))),
+})
+
+const MsgActivity = cmd({
+  command: "activity",
+  describe: "what agents did with Messages (no text, metadata only)",
+  builder: (y: Argv) => y.option("limit", { type: "number", default: 30 }),
+  handler: (args) =>
+    guard(async () => out(formatActivity((await msgGet(`activity?limit=${Math.min(200, Number(args.limit) || 30)}`)).activity ?? []))),
+})
+
+const MsgRevoke = cmd({
+  command: "revoke <agent>",
+  describe: "take an agent's Messages access away (it can only shrink here)",
+  builder: (y: Argv) => y.positional("agent", { type: "string", demandOption: true }),
+  handler: (args) =>
+    guard(async () => {
+      const principal = principalOf(args.agent as string)
+      const r = await call("POST", `${MSG}/grants/${encodeURIComponent(principal)}/revoke`, {})
+      if (r.status === 404 && r.body?.error === "not_enabled") throw new PhoneLineError(MSG_ERRORS.not_enabled!)
+      if (r.status !== 200) throw new PhoneLineError(messagesError(r.body?.error, r.body?.message, r.status))
+      const pending = ((r.body?.phones ?? []) as any[]).some((p) => p.phone === "pending")
+      out(`Revoked ${principal}. It can't read or send texts now.${pending ? " Your iPhone will apply it next time the Allternit app opens." : ""}`)
+      out(ADD_ON_IPHONE)
+    }),
+})
+
+const MsgPending = cmd({
+  command: "pending",
+  describe: "texts agents want to send, waiting for your OK",
+  builder: (y: Argv) => y,
+  handler: () => guard(async () => out(formatPending(await loadHolds()))),
+})
+
+async function holdFor(id: string): Promise<TextHold | undefined> {
+  const want = holdId(id)
+  return (await loadHolds()).find((h) => h.id === want)
+}
+
+const MsgApprove = cmd({
+  command: "approve <id>",
+  describe: "review a held text in full, then send it or not",
+  builder: (y: Argv) => y.positional("id", { type: "string", demandOption: true }),
+  handler: (args) =>
+    guard(async () => {
+      const h = await holdFor(args.id as string)
+      if (!h) throw new PhoneLineError("No waiting text has that id. It may have expired or been answered. Run `gizzi phone messages pending`.")
+      const o = await approveText(h, terminalTextIO())
+      if (o === "failed") process.exitCode = 1
+    }),
+})
+
+const MsgDeny = cmd({
+  command: "deny <id>",
+  describe: "refuse a held text",
+  builder: (y: Argv) => y.positional("id", { type: "string", demandOption: true }),
+  handler: (args) =>
+    guard(async () => {
+      if ((await denyText(holdId(args.id as string), terminalTextIO())) === "failed") process.exitCode = 1
+    }),
+})
+
+const MessagesCommand = cmd({
+  command: "messages",
+  describe: "Messages on your iPhone: see what agents can read, review texts they want to send",
+  builder: (y: Argv) =>
+    y
+      .command(MsgStatus)
+      .command(MsgChats)
+      .command(MsgSearch)
+      .command(MsgRead)
+      .command(MsgActivity)
+      .command(MsgRevoke)
+      .command(MsgPending)
+      .command(MsgApprove)
+      .command(MsgDeny)
+      .demandCommand(1, "Specify a messages command (status, chats, search, read, activity, revoke, pending, approve, deny)"),
+  handler: () => {},
+})
+
 export const PhoneCommand = cmd({
   command: "phone",
   describe: "run tasks on your linked phone and approve what it asks",
@@ -725,6 +1124,7 @@ export const PhoneCommand = cmd({
       .command(ExploreCommand)
       .command(StopCommand)
       .command(ForgetMapCommand)
-      .demandCommand(1, "Specify a phone command (list, task, runs, maps, explore, stop, forget-map)"),
+      .command(MessagesCommand)
+      .demandCommand(1, "Specify a phone command (list, task, runs, maps, explore, stop, forget-map, messages)"),
   handler: () => {},
 })

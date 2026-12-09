@@ -57,8 +57,46 @@ fn reply(r: Reply) -> (StatusCode, Json<TerminalMessageResponse>) {
 // Routes
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub fn terminal_router() -> Router<Arc<AppState>> {
-    routes()
+/// The `/terminal` routes, behind the API's own `auth_middleware`. These
+/// routes run shells and type into them, so they are never mounted without
+/// it: the data-plane listener binds 0.0.0.0 unless `ALLTERNIT_API_HOST` says
+/// otherwise (server, container and dev builds), and the global layers are
+/// only CORS + the origin gate, which a non-browser client ignores.
+/// `auth` is the app state the middleware checks credentials against; the
+/// router is still nested before `with_state` in main.rs.
+pub fn terminal_router(auth: Arc<AppState>) -> Router<Arc<AppState>> {
+    authed(routes(), auth)
+}
+
+/// `router` behind `auth_middleware` plus a signed-in-user check. The check
+/// is needed because `auth_middleware` passes some requests on without a
+/// user (fabric worker `atok_` bearers, files-drive guests): those must not
+/// reach a shell. `route_layer`, so unknown `/terminal/...` paths (the
+/// platform UI's `/terminal/clerk` page) keep falling through to the
+/// outer fallback instead of answering 401.
+pub(crate) fn authed<S>(router: Router<S>, auth: Arc<AppState>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router
+        .route_layer(axum::middleware::from_fn(require_signed_in_user))
+        .route_layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let state = auth.clone();
+                async move { crate::auth::auth_middleware(State(state), request, next).await }
+            },
+        ))
+}
+
+/// 401 unless `auth_middleware` put a user on the request.
+async fn require_signed_in_user(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if request.extensions().get::<crate::auth::AuthUser>().is_none() {
+        return crate::auth::AuthError::MissingToken.into_response();
+    }
+    next.run(request).await
 }
 
 /// The routes over any state that holds the store (tests use the store
@@ -478,5 +516,91 @@ mod list_route_tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+/// `/terminal/*` runs shells, so every route sits behind `auth_middleware`
+/// (it used to be nested outside the protected router with no auth at all).
+/// Driven through the real middleware; the routes run over a store whose
+/// pane engine is absent, so an authed request answers 503, never a shell.
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+    use axum::extract::ConnectInfo;
+    use axum::http::Request;
+    use std::net::{IpAddr, SocketAddr};
+    use tower::ServiceExt;
+
+    async fn app(self_hosted: bool) -> (Router, tempfile::TempDir) {
+        let temp = tempfile::tempdir().unwrap();
+        let config = crate::config::AppConfig {
+            company: crate::config::CompanyConfig {
+                self_hosted: Some(self_hosted),
+                ..Default::default()
+            },
+            user: crate::config::UserConfig::default(),
+        };
+        let state = crate::test_helpers::app_state_with_config(temp.path(), config).await;
+        let store = TerminalSessionStore::with_socket(
+            temp.path().join("absent.sock"),
+            temp.path().join("no-allternit-factory"),
+        );
+        let app: Router = authed(routes(), state).with_state(store);
+        (app, temp)
+    }
+
+    async fn call(app: &Router, method: &str, uri: &str, peer: &str, headers: &[(&str, &str)]) -> StatusCode {
+        let ip: IpAddr = peer.parse().unwrap();
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .extension(ConnectInfo(SocketAddr::new(ip, 50000)));
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let body = if method == "POST" { Body::from("{}") } else { Body::empty() };
+        app.clone().oneshot(builder.body(body).unwrap()).await.unwrap().status()
+    }
+
+    const REMOTE: &str = "203.0.113.9";
+
+    #[tokio::test]
+    async fn terminal_routes_require_auth() {
+        let (app, _temp) = app(false).await;
+        // No credential: every route is 401, before any shell is touched.
+        for (method, uri) in [
+            ("POST", "/create"),
+            ("GET", "/list"),
+            ("POST", "/t1/input"),
+            ("POST", "/t1/resize"),
+            ("POST", "/t1/close"),
+            ("GET", "/t1/stream"),
+        ] {
+            assert_eq!(call(&app, method, uri, REMOTE, &[]).await, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        }
+        // Junk bearer, a forged user header, and a fabric worker `atok_`
+        // bearer (which auth_middleware passes on with no user) are refused.
+        for headers in [
+            &[("authorization", "Bearer junk")][..],
+            &[("x-allternit-user-id", "someone")][..],
+            &[("authorization", "Bearer atok_anything")][..],
+        ] {
+            assert_eq!(call(&app, "POST", "/create", REMOTE, headers).await, StatusCode::UNAUTHORIZED, "{headers:?}");
+        }
+        // Unknown paths under /terminal (the platform UI's /terminal/clerk
+        // page) are not answered with 401 here: they fall through.
+        assert_eq!(call(&app, "GET", "/clerk", REMOTE, &[]).await, StatusCode::NOT_FOUND);
+
+        // Authed: a self-hosted install's same-machine caller is the local
+        // user, so the request reaches the route (engine absent → 503).
+        // `self::app`: the local `app` above shadows the helper.
+        let (app, _temp) = self::app(true).await;
+        let local = [("host", "127.0.0.1:8013")];
+        assert_eq!(call(&app, "GET", "/list", "127.0.0.1", &local).await, StatusCode::SERVICE_UNAVAILABLE);
+        #[cfg(unix)] // Windows answers 501 for create (no pane engine there).
+        assert_eq!(call(&app, "POST", "/create", "127.0.0.1", &local).await, StatusCode::SERVICE_UNAVAILABLE);
+        // The same install refuses a caller from the network.
+        assert_eq!(call(&app, "GET", "/list", REMOTE, &[("host", "127.0.0.1:8013")]).await, StatusCode::UNAUTHORIZED);
     }
 }

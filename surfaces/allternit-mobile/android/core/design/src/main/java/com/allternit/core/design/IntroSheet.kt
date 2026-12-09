@@ -89,6 +89,8 @@ fun IntroSheet(
     hero: @Composable () -> Unit = {},
     continueLabel: String = "Continue",
 ) {
+    // A live view preview (ACI home card) never shows an intro and never marks one seen.
+    if (LocalIsViewPreview.current) return
     val colors = AllternitTheme.colors
     val view = LocalView.current
     val reduced = rememberReducedMotion()

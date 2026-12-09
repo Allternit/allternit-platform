@@ -337,6 +337,113 @@ private fun DrawScope.drawClassic(variant: String, palette: List<Color>, dark: B
             )
             blob(off(w / 2, h * 1.02), w * 0.5, pick(0), 0.28 + 0.08 * k, 50 * scale * u)
         }
+        // The nine added with the Look sheet (Shell IA M4, iOS StageBackdropView): patterns and scenes.
+        "sunrise" -> drawRect(
+            Brush.radialGradient(
+                listOf(Color(0xFFFFB86B).op(if (dark) 0.30 else 0.42), pick(0).op(0.10), Color.Transparent),
+                center = off(w / 2, h * 1.05), radius = (m * 0.75).toFloat(),
+            ),
+            size = size,
+        )
+        "paper" -> hatch(max(3.0, 16 * scale) * u, vertical = false, opacity = if (dark) 0.10 else 0.12, ink = ink(dark))
+        "dots" -> {
+            val gap = max(4.0, 18 * scale) * u
+            val r = max(0.6, 1.1 * max(scale, 0.5)) * u
+            val dot = ink(dark).op(if (dark) 0.22 else 0.20)
+            var y = gap / 2
+            while (y < h) {
+                var x = gap / 2
+                while (x < w) { drawCircle(dot, r.toFloat(), off(x, y)); x += gap }
+                y += gap
+            }
+        }
+        "contours" -> {
+            val rings = 9
+            for (i in 1..rings) {
+                val k = i.toDouble() / rings
+                drawOval(
+                    pick(0).op(0.10 + 0.14 * (1 - k)),
+                    topLeft = off(w * 0.5 - m * k * 0.62, h * 0.42 - m * k * 0.5),
+                    size = Size((m * k * 1.24).toFloat(), (m * k).toFloat()),
+                    style = Stroke(width = (max(0.6, 1.1 * max(scale, 0.5)) * u).toFloat()),
+                )
+            }
+        }
+        "stripes" -> {
+            val band = max(6.0, 36 * scale) * u
+            val fill = pick(0).op(if (dark) 0.16 else 0.12)
+            var x = -h
+            while (x < w) {
+                val p = Path().apply {
+                    moveTo(x.toFloat(), h.toFloat()); lineTo((x + band).toFloat(), h.toFloat())
+                    lineTo((x + band + h).toFloat(), 0f); lineTo((x + h).toFloat(), 0f); close()
+                }
+                drawPath(p, fill)
+                x += band * 2
+            }
+        }
+        "linen" -> {
+            val gap = max(2.5, 7 * scale) * u
+            val o = if (dark) 0.06 else 0.07
+            hatch(gap, vertical = false, opacity = o, ink = ink(dark))
+            hatch(gap, vertical = true, opacity = o, ink = ink(dark))
+        }
+        "checker" -> {
+            val cell = max(5.0, 28 * scale) * u
+            val fill = ink(dark).op(if (dark) 0.07 else 0.06)
+            var row = 0
+            var y = 0.0
+            while (y < h) {
+                var col = 0
+                var x = 0.0
+                while (x < w) {
+                    if ((row + col) % 2 == 0) drawRect(fill, off(x, y), Size(cell.toFloat(), cell.toFloat()))
+                    x += cell; col++
+                }
+                y += cell; row++
+            }
+        }
+        "night" -> {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF080B1C), Color(0xFF1B2552))), size = size)
+            val rand = Ascii.seeded(31)
+            for (i in 0 until if (scale >= 0.5) 70 else 24) {
+                val x = rand() * w
+                val y = rand() * h * 0.85
+                val r = (0.5 + rand() * 1.1) * max(scale, 0.6) * u
+                val twinkle = 0.6 + 0.4 * sin(t * (0.6 + rand()) + i)
+                drawCircle(Color.White.op(0.35 + 0.6 * twinkle * rand()), r.toFloat(), off(x, y))
+            }
+        }
+        "rain" -> {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF11151B), Color(0xFF1E2631))), size = size)
+            val rand = Ascii.seeded(37)
+            for (i in 0 until if (scale >= 0.5) 60 else 22) {
+                val x = rand() * w
+                val y0 = rand() * h
+                val len = (14 + rand() * 40) * max(scale, 0.4) * u
+                val y = Ascii.wrap(y0 / h + t * 0.05 * (0.5 + rand()), 1.0) * h
+                drawLine(
+                    Color(0xFFCFE0F5).op(0.08 + 0.2 * rand()), off(x, y), off(x - len * 0.12, y + len),
+                    strokeWidth = (max(0.5, max(scale, 0.5)) * u).toFloat(),
+                )
+            }
+        }
         else -> Unit
+    }
+}
+
+/** Ink for patterns: white on a dark screen, near-black on a light one. */
+private fun ink(dark: Boolean): Color = if (dark) Color.White else Color(0xFF1F1F1F)
+
+/** Evenly spaced hairlines across the whole canvas. */
+private fun DrawScope.hatch(gap: Double, vertical: Boolean, opacity: Double, ink: Color) {
+    val color = ink.op(opacity)
+    val stroke = (0.6 * density).toFloat()
+    if (vertical) {
+        var x = gap
+        while (x < size.width) { drawLine(color, off(x, 0.0), off(x, size.height.toDouble()), stroke); x += gap }
+    } else {
+        var y = gap
+        while (y < size.height) { drawLine(color, off(0.0, y), off(size.width.toDouble(), y), stroke); y += gap }
     }
 }

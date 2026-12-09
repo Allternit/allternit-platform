@@ -1,3 +1,4 @@
+import type { HostDeleteBinding } from '../shared/host-delete-binding';
 /**
  * TypeScript type declarations for Electron APIs exposed via contextBridge.
  *
@@ -148,19 +149,7 @@ export interface WindowState {
 }
 
 export interface WindowAPI {
-  minimize(): Promise<void>;
-  maximize(): Promise<{ maximized: boolean }>;
-  close(): Promise<void>;
-  isMaximized(): Promise<boolean>;
-  fullscreen(enabled?: boolean): Promise<{ fullscreen: boolean }>;
-  setAlwaysOnTop(enabled: boolean): Promise<void>;
   getState(): Promise<WindowState>;
-  getBounds(): Promise<WindowBounds>;
-  setBounds(bounds: Partial<WindowBounds>): Promise<void>;
-  center(): Promise<void>;
-  hide(): Promise<void>;
-  show(): Promise<void>;
-  minimizeToTray(): Promise<void>;
   onEvent(event: string, handler: (payload: unknown) => void): () => void;
 }
 
@@ -202,6 +191,8 @@ export interface LinksAPI {
 }
 
 export interface AuthAccount {
+  deletionEpoch?: number;
+  deletionSessionId?: string | null;
   userId: string;
   userEmail: string;
   expiresAt: number;
@@ -325,7 +316,7 @@ export interface OfficeAddinsAPI {
   getStatus(): Promise<Record<OfficeProductId, OfficeAddinProductStatus>>;
   install(product: OfficeProductId): Promise<OfficeAddinActionResult>;
   repair(product: OfficeProductId): Promise<OfficeAddinActionResult>;
-  remove(product: OfficeProductId): Promise<OfficeAddinActionResult>;
+  remove(product: OfficeProductId, binding?: HostDeleteBinding): Promise<OfficeAddinActionResult>;
 }
 
 export interface ThemeAPI {
@@ -633,6 +624,7 @@ export type PhoneStatusSnapshot =
   | { ready: false; error: string; phones: PhoneInfoData[]; artemis: { state: 'not_installed' | 'installing' | 'ready' | 'error'; error?: string } | null };
 
 export interface PhonesAPI {
+  usbForget(boardId: string, binding?: HostDeleteBinding): Promise<void>;
   status(): Promise<PhoneStatusSnapshot>;
   startQrPairing(): Promise<{ payload: string }>;
   pairWithCode(hostPort: string, code: string): Promise<PhonePairingStatus>;
@@ -641,13 +633,13 @@ export interface PhonesAPI {
   /** The signed-in account's cloud phones; running ones are added by address over the mesh. */
   cloudPhones(): Promise<CloudPhonesSnapshot>;
   cancelPairing(): Promise<void>;
-  forget(id: string): Promise<void>;
+  forget(id: string, binding?: HostDeleteBinding): Promise<void>;
   startScrcpy(serial: string): Promise<{ ok: boolean; error?: string }>;
   stopScrcpy(serial: string): Promise<void>;
   /** App maps and Explore. Results are { ok:true, … } or { ok:false, error, message } with the contract's codes. */
   mapsList(args?: { platform?: 'android' | 'ios' }): Promise<Record<string, unknown>>;
   mapsGet(args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>>;
-  mapsForget(args: { app: string; platform?: 'android' | 'ios' }): Promise<Record<string, unknown>>;
+  mapsForget(args: { app: string; platform?: 'android' | 'ios' }, binding?: HostDeleteBinding): Promise<Record<string, unknown>>;
   mapsExplore(args: { app: string; serial: string; minutes?: number; max_screens?: number }): Promise<Record<string, unknown>>;
   mapsStop(args: { run_id: string }): Promise<Record<string, unknown>>;
   /** iPhones connected with the Allternit app (serial "app:…", route "iphone-app-store"). */

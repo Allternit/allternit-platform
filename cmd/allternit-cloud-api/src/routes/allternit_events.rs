@@ -96,6 +96,9 @@ impl EventType {
 const BOT: (&str, &str) = ("bot_id", "Only events for this bot (agent id).");
 const THREAD: (&str, &str) = ("thread_id", "Only events in this thread.");
 
+const COMPUTER: (&str, &str) = ("computer_id", "Only events for this computer.");
+const STATUS: (&str, &str) = ("status", "Only events with this status.");
+
 const P_BOT: (&str, &str) = ("bot_id", "The bot (agent) the event belongs to.");
 const P_THREAD: (&str, &str) = ("thread_id", "The thread, when there is one.");
 
@@ -146,6 +149,39 @@ pub static REGISTRY: &[EventType] = &[
         runtime_aliases: &["agent.run.completed", "run.completed"],
     },
     EventType {
+        name: "routine.failed",
+        title: "Failed routines",
+        description: "A routine run failed. The routine keeps its schedule until it fails five times in a row (then routine.paused).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[BOT],
+        payload: &[P_BOT, ("routineId", "The routine."), ("title", "The routine's name."), ("trigger", "What started the run: schedule, manual or event."), ("error", "Why it failed."), ("output", "Output the run produced before it failed, cut to 1 KB."), ("durationMs", "How long the run took, in milliseconds (number)."), ("event", "For an event-triggered run, the event it answered.")],
+        runtime_aliases: &["routine.failed"],
+    },
+    EventType {
+        name: "routine.paused",
+        title: "Paused routines",
+        description: "A routine was paused after repeated failures and will not run until the owner resumes it.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[BOT],
+        payload: &[P_BOT, ("routineId", "The routine."), ("title", "The routine's name."), ("auto", "true when the system paused it (boolean)."), ("consecutiveFailures", "Failures in a row that caused the pause (number)."), ("reason", "Plain-words reason."), ("error", "The last error.")],
+        runtime_aliases: &["routine.paused"],
+    },
+    EventType {
+        name: "computer.alert",
+        title: "Computer alerts",
+        description: "A computer crossed one of the owner's alert rules (offline, high CPU or a full disk).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[("computerId", "Only this computer.")],
+        payload: &[("computerId", "The computer."), ("rule", "Which rule fired (offline, cpu or disk)."), ("value", "The reading that fired it, rounded (number)."), ("title", "Short alert title."), ("summary", "One-line description."), ("actionUrl", "Where the owner sees it in the app."), ("level", "needs_you.")],
+        runtime_aliases: &[],
+    },
+    EventType {
         name: "thread.needs_user",
         title: "Threads that need you",
         description: "A bot's thread needs the owner (a question, a held outbound email, a blocked task).",
@@ -177,6 +213,39 @@ pub static REGISTRY: &[EventType] = &[
         filters: &[BOT, THREAD],
         payload: &[P_BOT, P_THREAD, ("sessionId", "The agent session that sent it."), ("sessionTitle", "The session's name when it has no bot."), ("kind", "message or question."), ("text", "Preview of the message (at most 200 characters)."), ("ref", "What the message points at, when given (a file id, a page).")],
         runtime_aliases: &["agent.message.sent"],
+    },
+    EventType {
+        name: "factory.node.updated",
+        title: "Factory node changes",
+        description: "A node of a Factory run changed status (started, checking, done, failed). One event per change.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("dagId", "The run (DAG) id."), ("nodeId", "The node id."), ("status", "The node's new status."), ("cause", "The ledger event that changed it."), ("eventId", "That ledger event's id.")],
+        runtime_aliases: &["factory.node.updated"],
+    },
+    EventType {
+        name: "factory.run.completed",
+        title: "Factory runs finished",
+        description: "Every node of a Factory run ended. Sent once per run.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("dagId", "The run (DAG) id."), ("status", "done, or failed when any node failed."), ("nodes", "Number of nodes (number)."), ("failed", "Number that failed (number).")],
+        runtime_aliases: &["factory.run.completed"],
+    },
+    EventType {
+        name: "intention.due",
+        title: "Reminders that come due",
+        description: "A reminder with a due time came due. Sent once per reminder, without a new agent turn.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("intentionId", "The reminder's id."), ("title", "The reminder text."), ("dueAt", "When it was due (UTC).")],
+        runtime_aliases: &["intention.due"],
     },
     EventType {
         name: "message.status",
@@ -366,6 +435,50 @@ pub static REGISTRY: &[EventType] = &[
         runtime_aliases: &["phone.approval.resolved"],
     },
     EventType {
+        name: "phone.messages.imported",
+        title: "Messages synced from your phone",
+        description: "Your phone shared a batch of conversations with Allternit (a sync you asked for, or chats you added on the phone). Metadata only: counts and ids, never message text, phone numbers or names.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("phone_id", "The phone."), ("conversations", "Conversations in the batch (number)."), ("messages", "Messages in the batch (number)."), ("principal", "Who asked, e.g. bot:<id>."), ("code", "ok, stale_data or the error code.")],
+        runtime_aliases: &["phone.messages.imported"],
+    },
+    EventType {
+        name: "phone.messages.send.requested",
+        title: "Text message waiting for approval",
+        description: "A bot or app asked to send a text from your phone and it is held until you approve it. Metadata only: ids, never the text, number or contact name.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("job_id", "The send job."), ("approval_id", "The hold in the inbox."), ("phone_id", "The phone."), ("principal", "Who asked, e.g. bot:<id>."), ("is_group", "Whether the chat is a group (boolean)."), ("expires_at", "When the hold expires (30 minutes).")],
+        runtime_aliases: &["phone.messages.send.requested"],
+    },
+    EventType {
+        name: "phone.messages.send.updated",
+        title: "Text message status",
+        description: "A held text changed state: approved, sent, failed, denied, cancelled, expired or unknown (the phone may or may not have sent it). Metadata only.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("job_id", "The send job."), ("phone_id", "The phone."), ("principal", "Who asked."), ("state", "approved, sent, failed, denied, cancelled, expired or unknown."), ("code", "The error code, when it did not send.")],
+        runtime_aliases: &["phone.messages.send.updated"],
+    },
+    EventType {
+        name: "phone.messages.access.changed",
+        title: "Messages access changed",
+        description: "Who may read or send your phone messages changed: a chat was added or removed on the phone, or access was narrowed or revoked. Metadata only: a principal and counts, never chat names.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[],
+        payload: &[("phone_id", "The phone."), ("principal", "Whose access changed."), ("change", "granted, reduced or revoked."), ("conversations", "Chats shared with that principal after the change (number).")],
+        runtime_aliases: &["phone.messages.access.changed"],
+    },
+    EventType {
         name: "files.share.accessed",
         title: "Files share access",
         description: "A guest opened, listed, downloaded from, uploaded to, commented on or woke the computer through a Files drive share, or was denied. One event per audit row (contracts/files-drive/schema/events.json, ShareAccessed). Guests only ever see the folder they were given; names are not in the event.",
@@ -421,6 +534,28 @@ pub static REGISTRY: &[EventType] = &[
         payload: &[("computer_id", "The computer."), ("conflict", "The ConflictInfo: original_item_id, base_rev, current_rev, conflict_item, conflict_name.")],
         runtime_aliases: &["files.conflict"],
     },
+    EventType {
+        name: "task.updated",
+        title: "Background task updates",
+        description: "A background tool call (an MCP task) changed state: it needs input, resumed, finished, failed or was cancelled. Progress ticks while it keeps working are not events.",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[STATUS],
+        payload: &[("task_id", "The task id (taskId in tasks/get)."), ("tool", "The tool the task runs."), ("status", "working, input_required, completed, failed or cancelled."), ("client", "The connected app the call came from."), ("error", "Why it failed, when it failed.")],
+        runtime_aliases: &[],
+    },
+    EventType {
+        name: "computer.status.changed",
+        title: "Computer status changes",
+        description: "A cloud computer started running or stopped (stopped by you, by a plan or credit limit, by the provider, or removed).",
+        platform: false,
+        agents: true,
+        bot: false,
+        filters: &[COMPUTER, STATUS],
+        payload: &[("computer_id", "The computer."), ("status", "running or stopped."), ("reason", "Why it stopped (user_stopped, credits_exhausted, provider_stopped, deleted ...); absent when it started.")],
+        runtime_aliases: &[],
+    },
 ];
 
 /// Event types a Platform API webhook can subscribe to: the 051 list, the P3
@@ -441,14 +576,17 @@ pub fn visible(audience: Audience) -> impl Iterator<Item = &'static EventType> {
     REGISTRY.iter().filter(move |e| e.visible_to(audience))
 }
 
-/// `events/list` entries for an audience.
+/// `events/list` entries for an audience. Every event is offered by webhook
+/// (`events/subscribe`), poll (`events/poll`) and push (`events/stream`):
+/// all three read the same user backbone (`mcp_events`, `mcp_events::stream`).
 pub fn mcp_list(audience: Audience) -> Vec<mcp_protocol::events::EventDef> {
+    use mcp_protocol::events::DeliveryMode;
     visible(audience)
         .filter(|e| e.agents || e.bot)
         .map(|e| mcp_protocol::events::EventDef {
             name: e.name,
             description: e.description,
-            delivery: vec![mcp_protocol::events::DeliveryMode::Webhook],
+            delivery: vec![DeliveryMode::Webhook, DeliveryMode::Poll, DeliveryMode::Push],
             input_schema: e.input_schema(audience),
             payload_schema: e.payload_schema(),
         })
@@ -523,6 +661,46 @@ pub async fn emit_user_event(
     Ok(Some(id))
 }
 
+/// `task.updated` data. `owner_id` is `mcp_tasks.owner_id` (`user|client|target`);
+/// returns the user it belongs to and the payload.
+pub fn task_updated_data(owner_id: &str, task_id: &str, tool: &str, status: &str, error: Option<&str>) -> (String, Value) {
+    let mut parts = owner_id.splitn(3, '|');
+    let user = parts.next().unwrap_or_default().to_string();
+    let client = parts.next().unwrap_or_default();
+    let mut data = json!({ "task_id": task_id, "tool": tool, "status": status, "client": client });
+    if let Some(e) = error {
+        data["error"] = json!(e);
+    }
+    (user, data)
+}
+
+/// Put a task state change on the backbone. `stamp` (the row's update time)
+/// keeps one change to one event, even when the call is repeated. A failure is
+/// logged, never returned: the task already moved.
+pub async fn emit_task_updated(db: &PgPool, owner_id: &str, task_id: &str, tool: &str, status: &str, error: Option<&str>, stamp: i64) {
+    let (user, data) = task_updated_data(owner_id, task_id, tool, status, error);
+    if user.is_empty() {
+        return;
+    }
+    let source_id = format!("{task_id}:{status}:{stamp}");
+    if let Err(e) = emit_user_event(db, &user, "task.updated", &data, None, "mcp-task", Some(&source_id)).await {
+        tracing::warn!("task.updated event: {e}");
+    }
+}
+
+/// Put a cloud computer's status change on the backbone. `change_id` is the
+/// usage session id plus the direction, so one change is one event. A failure
+/// is logged, never returned.
+pub async fn emit_computer_status(db: &PgPool, user_id: &str, computer_id: &str, status: &str, reason: Option<&str>, change_id: &str) {
+    let mut data = json!({ "computer_id": computer_id, "status": status });
+    if let Some(r) = reason {
+        data["reason"] = json!(r);
+    }
+    if let Err(e) = emit_user_event(db, user_id, "computer.status.changed", &data, None, "computer-status", Some(change_id)).await {
+        tracing::warn!("computer.status.changed event: {e}");
+    }
+}
+
 /// The servers that offer an event, as `GET /api/v1/events/catalog` names them:
 /// `agents` (the MCP agents server, `/mcp`), `bot` (a vendor-bot connector,
 /// `/mcp/bots/:id`), `platform` (Platform API project webhooks).
@@ -569,6 +747,18 @@ mod tests {
         let platform: Vec<_> = visible(Audience::Platform).map(|e| e.name).collect();
         assert_eq!(platform, PLATFORM_EVENTS.to_vec());
         assert_eq!(super::super::platform_v1::events::EVENT_TYPES, PLATFORM_EVENTS);
+    }
+
+    #[test]
+    fn routine_and_computer_alert_events_are_on_the_agents_server_only() {
+        let agents: Vec<_> = mcp_list(Audience::Agents).into_iter().map(|e| e.name).collect();
+        let bot: Vec<_> = mcp_list(Audience::Bot).into_iter().map(|e| e.name).collect();
+        for n in ["routine.failed", "routine.paused", "computer.alert"] {
+            assert!(agents.contains(&n) && !bot.contains(&n), "{n}");
+            assert!(!visible(Audience::Platform).any(|e| e.name == n), "{n} is not a platform webhook event");
+        }
+        assert_eq!(from_runtime("routine.failed", &json!({})), Some("routine.failed"));
+        assert_eq!(from_runtime("routine.paused", &json!({})), Some("routine.paused"));
     }
 
     #[test]
@@ -631,5 +821,46 @@ mod tests {
         assert_eq!(expired["servers"], json!(["platform"]));
         let msg = events.iter().find(|e| e["name"] == "message.received").unwrap();
         assert_eq!(msg["servers"], json!(["agents", "bot", "platform"]));
+    }
+
+    #[test]
+    fn registry_lists_task_updated_and_computer_status_changed() {
+        let agents: Vec<_> = mcp_list(Audience::Agents).into_iter().map(|e| e.name).collect();
+        assert!(agents.contains(&"task.updated") && agents.contains(&"computer.status.changed"));
+        let c = catalog();
+        let names: Vec<_> = c["events"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"task.updated") && names.contains(&"computer.status.changed"));
+    }
+
+    #[test]
+    fn task_updated_payload_names_task_status_and_owner() {
+        let (user, data) = task_updated_data("user_a|claude|agents", "t1", "run_code", "failed", Some("boom"));
+        assert_eq!(user, "user_a");
+        assert_eq!(data, json!({ "task_id": "t1", "tool": "run_code", "status": "failed", "client": "claude", "error": "boom" }));
+    }
+
+    #[tokio::test]
+    async fn a_task_state_change_emits_one_event_and_a_repeat_adds_none() {
+        let db = crate::routes::test_support::test_pool().await;
+        crate::routes::test_support::events_backbone_schema(&db).await;
+        emit_task_updated(&db, "user_a|claude|agents", "t1", "run_code", "completed", None, 100).await;
+        emit_task_updated(&db, "user_a|claude|agents", "t1", "run_code", "completed", None, 100).await;
+        let rows: Vec<(String, Value)> = sqlx::query_as("SELECT type, data FROM platform_events WHERE subject = 'user' AND user_id = 'user_a'").fetch_all(&db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "task.updated");
+        assert_eq!(rows[0].1["task_id"], "t1");
+        assert_eq!(rows[0].1["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn a_computer_status_change_emits_one_event_with_the_reason() {
+        let db = crate::routes::test_support::test_pool().await;
+        crate::routes::test_support::events_backbone_schema(&db).await;
+        emit_computer_status(&db, "user_a", "pi_1", "stopped", Some("credits_exhausted"), "pus_1:stopped").await;
+        emit_computer_status(&db, "user_a", "pi_1", "stopped", Some("credits_exhausted"), "pus_1:stopped").await;
+        let rows: Vec<(String, Value)> = sqlx::query_as("SELECT type, data FROM platform_events WHERE subject = 'user' AND user_id = 'user_a'").fetch_all(&db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "computer.status.changed");
+        assert_eq!(rows[0].1, json!({ "computer_id": "pi_1", "status": "stopped", "reason": "credits_exhausted" }));
     }
 }

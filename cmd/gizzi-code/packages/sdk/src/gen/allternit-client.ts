@@ -974,6 +974,20 @@ class Sandbox extends HeyApiClient {
 }
 
 class Session extends HeyApiClient {
+  /** Returns runtime state, including pending transitions and unsupported harnesses. */
+  guidance(options: { path: { sessionID: string }; query?: { directory?: string }; headers?: HeadersInit }) {
+    return this.client.get<{ 200: import("../guidance.js").GuidanceStateV1 }, unknown>({
+      ...options, url: "/session/{sessionID}/guidance",
+    });
+  }
+
+  setGuidance(options: { path: { sessionID: string }; body: import("../guidance.js").GuidancePatch; query?: { directory?: string }; headers?: HeadersInit }) {
+    return this.client.patch<{ 200: import("../guidance.js").GuidanceStateV1 }, unknown>({
+      ...options, url: "/session/{sessionID}/guidance",
+      headers: { "Content-Type": "application/json", ...options.headers },
+    });
+  }
+
   clear(options?: any) {
     const { sessionID } = options?.path ?? {}
     return (this.client as any).post({

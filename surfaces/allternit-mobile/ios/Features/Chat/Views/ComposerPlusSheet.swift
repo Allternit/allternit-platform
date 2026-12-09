@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 /// (`chatMenuHoldsExtras` false) keep them here in a fourth group. Picks
 /// stage into the shared `AttachmentStore` and show above the composer text.
 struct ComposerPlusSheet: View {
+    @State private var showingDrive = false
     @ObservedObject var attachmentStore: AttachmentStore
     /// The chat on screen. Permission acts on it (or on the pending choice
     /// for a chat that doesn't exist yet).
@@ -43,6 +44,7 @@ struct ComposerPlusSheet: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var startStore = SessionStartStore.shared
     @ObservedObject private var chatRuntime = ChatRuntimeStore.shared
+    @ObservedObject private var runtimeTargetStore = RuntimeTargetStore.shared
     @AppStorage(WaitingGamesStore.enabledKey) private var waitingGamesOn = true
     @State private var otherFolderPath = ""
     @State private var isTypingFolder = false
@@ -117,7 +119,18 @@ struct ComposerPlusSheet: View {
             // The + itself plays the light haptic as it opens the sheet.
             if fadesIn { withAnimation(Motion.fade) { appeared = true } } else { appeared = true }
         }
+        .onChange(of: sessionId) { _, _ in showingDrive = false }
         .modifier(PlusSheetBackground())
+        .sheet(isPresented: $showingDrive) {
+            NavigationStack {
+                if let sessionId, !sessionId.isEmpty, !ACILocalImageStore.isLocal(sessionId) {
+                    NativeDriveView(targetKind: "session", targetId: sessionId) { name, text in
+                        attachmentStore.add(StagedAttachment(thumbnail: nil, data: Data(text.utf8), filename: name, mediaType: "text/plain"))
+                        showingDrive = false
+                    }
+                } else { Text("Start a conversation before adding Drive context. You can upload a file now.").padding() }
+            }
+        }
         .presentationDetents(Self.sheetDetents)
         .presentationCornerRadius(28)
         .presentationDragIndicator(.hidden)
@@ -316,6 +329,8 @@ struct ComposerPlusSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("plusSheetPhotos")
+                        .disabled(attachBlocked)
+                        .opacity(attachBlocked ? 0.4 : 1)
                     }
                 }
             }
@@ -325,11 +340,16 @@ struct ComposerPlusSheet: View {
         .padding(.bottom, 6)
     }
 
+    /// A runtime "To:" chip is set: runtimes take text only, so every attach control is off.
+    private var attachBlocked: Bool { runtimeTargetStore.target != nil }
+
     // MARK: - Root
 
     private var rootPage: some View {
         VStack(alignment: .leading, spacing: 12) {
             RecentPhotosStrip(loader: recentPhotos, onPick: stageRecentPhoto, onOpenLibrary: photosTapped)
+                .disabled(attachBlocked)
+                .opacity(attachBlocked ? 0.4 : 1)
 
             if let pickerError {
                 FriendlyInlineStateView(
@@ -341,19 +361,32 @@ struct ComposerPlusSheet: View {
             }
 
             PlusGroupHeader(title: "ADD")
+            if attachBlocked {
+                Text(RuntimeTextOnly.hint)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("plusSheetAttachBlocked")
+            }
             PlusGroup {
                 PlusRow(icon: "camera", title: "Camera", testId: "plusSheetCamera") { cameraTapped() }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 PlusDivider()
                 PlusRow(icon: "doc.badge.plus", title: "Add files", testId: "plusSheetAddFiles") { isFilePickerPresented = true }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
+                PlusDivider()
+                PlusRow(icon: "externaldrive", title: "Drive context · read only") { showingDrive = true }
                 PlusDivider()
                 PlusRow(icon: "link", title: "GitHub link", isActive: isGitHubInputVisible, testId: "plusSheetGithub") {
                     withAnimation(Motion.pick(Motion.deck, reduced: reduceMotion)) { isGitHubInputVisible.toggle() }
                 }
+                .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 if isGitHubInputVisible {
                     githubField
                 }
                 PlusDivider()
                 PlusRow(icon: "scribble.variable", title: "Sketch") { isSketchPresented = true }
+                    .disabled(attachBlocked).opacity(attachBlocked ? 0.4 : 1)
                 if waitingGamesOn {
                     PlusDivider()
                     // The composer's gamepad button moved here (night N20).

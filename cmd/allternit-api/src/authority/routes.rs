@@ -16,6 +16,12 @@
 //!
 //! `GET /api/v1/kernel/approvals?state=pending` lists the caller's own open requests (person's session only).
 //!
+//! `GET|PUT /api/v1/kernel/autonomy` reads and sets the stored autonomy level ([`super::autonomy`]);
+//! the PUT uses the same two gates as resolve and writes a consent receipt first.
+//!
+//! `GET|POST /api/v1/kernel/trusted-hosts` and `DELETE /api/v1/kernel/trusted-hosts/:host` list,
+//! add and remove trusted hosts ([`super::trusted_hosts`]); POST and DELETE use the same gates.
+//!
 //! 3. CONTRACT.md 12.3: when the person proof was Desktop's window proof, an approve also needs
 //!    Electron main's user-presence proof for that request ([`super::presence`]), or it is
 //!    refused with `forbidden_caller` and a receipt. Deny needs none.
@@ -52,6 +58,9 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/v1/kernel/leases", get(super::leases::list_handler))
         .route("/api/v1/kernel/secrets/use", post(super::secrets::use_handler))
         .route("/api/v1/kernel/standing-grants", axum::routing::put(super::standing::sync_handler))
+        .route("/api/v1/kernel/autonomy", get(super::autonomy::get_handler).put(super::autonomy::put_handler))
+        .route("/api/v1/kernel/trusted-hosts", get(super::trusted_hosts::list_handler).post(super::trusted_hosts::add_handler))
+        .route("/api/v1/kernel/trusted-hosts/:host", axum::routing::delete(super::trusted_hosts::remove_handler))
         .route("/api/v1/kernel/budget/reserve", post(super::budget::reserve_handler))
         .route("/api/v1/kernel/budget/commit", post(super::budget::commit_handler))
         .route("/api/v1/kernel/budget/release", post(super::budget::release_handler))
@@ -102,7 +111,7 @@ pub(super) async fn caller_for(state: &AppState, headers: &HeaderMap, user: &Aut
 }
 
 /// [`caller_for`], plus which person proof passed (`None` for a machine caller).
-async fn caller_and_proof(
+pub(super) async fn caller_and_proof(
     state: &AppState,
     headers: &HeaderMap,
     user: &AuthUser,
@@ -204,7 +213,7 @@ async fn request(
     let (handle, owner) = (tokio::runtime::Handle::current(), user.user_id.clone());
     with_kernel(&state, Some(super::kernel_scope(&user)), move |k| {
         let created = k.request(&caller, body)?;
-        super::relay::notify(&handle, &created, &owner);
+        super::relay::notify(&handle, &created, &owner, &k.parts().0);
         Ok(created)
     })
     .await
@@ -228,6 +237,15 @@ async fn resolve(
         tracing::info!("kernel approvals: Desktop approve without a user-presence proof, refused");
         return with_kernel(&state, Some(super::kernel_scope(&user)), move |k| Err::<Value, _>(k.refuse_without_presence(&caller, &body))).await;
     }
+    // A held text is approved only from a full review surface (the inbox's text gate), never
+    // here: 409 before the kernel decides, so its row stays open for the review. Deny is allowed.
+    if caller.kind == CallerKind::Human && body.decision == Decision::Approve && super::adapters::gateway::text_hold(&state.db, &body.request_id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the full review to approve this text. You can deny it from here." })),
+        )
+            .into_response();
+    }
     // Plan step 11a: a kernel decision also closes the old store's row (factory approval, ACI
     // handoff, /beta/approvals record). The write-back never calls the kernel again: no loop, no
     // second receipt. Step 18: a decision made here also closes the phone's copy on cloud-api.
@@ -238,7 +256,7 @@ async fn resolve(
         let resolved = k.resolve(&caller, body)?;
         match &resolved {
             Resolution::Approved(t) => super::relay::notify_closed(&handle, &t.request_id, "approved", &t.expires_at),
-            Resolution::Denied(r) => super::relay::notify(&handle, r, &caller.principal),
+            Resolution::Denied(r) => super::relay::notify(&handle, r, &caller.principal, &k.parts().0),
         }
         Ok(resolved)
     })

@@ -154,24 +154,37 @@ private sealed interface ConsolePhase {
  * their last sample and are never woken. Neutral grey meters; amber at 85% or more.
  */
 @Composable
-internal fun AciConsoleSection(restorePoints: (@Composable (onDone: () -> Unit) -> Unit)? = null) {
+internal fun AciConsoleSection(
+    restorePoints: (@Composable (onDone: () -> Unit) -> Unit)? = null,
+    /** O5: the user's computer's saved SSH servers as rows (empty when there is none or it can't be reached). */
+    savedServers: (suspend () -> List<ConsoleComputer>)? = null,
+    /** Bump to re-read the list (the Add a computer sheet saved a host). */
+    reloadKey: Int = 0,
+) {
     var phase by remember { mutableStateOf<ConsolePhase>(ConsolePhase.Loading) }
     var attempt by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<ConsoleComputer?>(null) }
-    LaunchedEffect(attempt) {
-        phase = ConsolePhase.Loading
+    var saved by remember { mutableStateOf<List<ConsoleComputer>>(emptyList()) }
+    LaunchedEffect(attempt, reloadKey) {
+        // A re-read after a save keeps the list on screen instead of flashing the loading line.
+        if (phase !is ConsolePhase.Ready || reloadKey == 0) phase = ConsolePhase.Loading
         phase = when (val r = AciApi.console()) {
             is AciApi.Result.Ok -> ConsolePhase.Ready(r.value)
             is AciApi.Result.Failed -> if (r.message == CONSOLE_UNAVAILABLE) ConsolePhase.Unavailable else ConsolePhase.Failed(r.message)
         }
     }
+    // Read apart from the cloud list, so a slow or missing computer never holds it up or turns it into an error.
+    LaunchedEffect(attempt, reloadKey) {
+        val load = savedServers ?: return@LaunchedEffect
+        saved = runCatching { load() }.getOrDefault(emptyList())
+    }
     // A computer_alert tap or allternit://computers/<id> (AciNav.openComputer): open that row once the list is in.
     val wanted = AciNav.openComputerId
     var missing by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(wanted, phase) {
+    LaunchedEffect(wanted, phase, saved) {
         val ready = phase as? ConsolePhase.Ready ?: return@LaunchedEffect
         if (wanted == null) return@LaunchedEffect
-        val row = ready.rows.firstOrNull { it.matches(wanted) || it.runtimeId == wanted }
+        val row = mergeSavedServers(ready.rows, saved).firstOrNull { it.matches(wanted) || it.runtimeId == wanted }
         if (row != null) selected = row else missing = wanted
         AciNav.openComputerId = null
     }
@@ -180,6 +193,7 @@ internal fun AciConsoleSection(restorePoints: (@Composable (onDone: () -> Unit) 
         title = { Text("This computer isn't in your console") }, text = { Text("It may have been removed, or it belongs to another account.") })
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("aciConsole"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        com.allternit.feature.artifacts.DriveMountEntry("computer", "selected")
         when (val p = phase) {
             ConsolePhase.Loading -> Text("Loading computers…", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp))
@@ -188,9 +202,11 @@ internal fun AciConsoleSection(restorePoints: (@Composable (onDone: () -> Unit) 
                 Note(p.message)
                 AciPillButton("Try again", "aciConsoleRetry") { attempt++ }
             }
-            is ConsolePhase.Ready -> if (p.rows.isEmpty()) InlineEmpty("No computers yet. Add one above and it shows its health here.", art = EmptyArtKind.ConnectScene) else {
-                Text("${p.rows.size} computers · ${p.rows.count { it.isOnline }} online", color = c.textSecondary, fontSize = 13.sp)
-                val flagged = p.rows.filter { it.attention.isNotEmpty() }
+            is ConsolePhase.Ready -> {
+                val rows = mergeSavedServers(p.rows, saved)
+                if (rows.isEmpty()) InlineEmpty("No computers yet. Add one above and it shows its health here.", art = EmptyArtKind.ConnectScene) else {
+                Text("${rows.size} computers · ${rows.count { it.isOnline }} online", color = c.textSecondary, fontSize = 13.sp)
+                val flagged = rows.filter { it.attention.isNotEmpty() }
                 if (flagged.isNotEmpty()) {
                     Text("Needs attention", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     flagged.forEach { row ->
@@ -201,7 +217,8 @@ internal fun AciConsoleSection(restorePoints: (@Composable (onDone: () -> Unit) 
                         }
                     }
                 }
-                p.rows.forEach { ConsoleCard(it) { selected = it } }
+                rows.forEach { ConsoleCard(it) { selected = it } }
+                }
             }
         }
     }

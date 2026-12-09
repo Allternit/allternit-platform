@@ -326,7 +326,7 @@ struct DirectoryCard: View {
                                     action: onAdd)
             },
             extras: { DirectoryNameMark(entry: entry, size: 13) },
-            controls: { EmptyView() }
+            controls: { ConnectionHardware(state: busy ? .connecting : entry.connected ? .connected : .available).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10) }
         )
     }
 }
@@ -854,7 +854,7 @@ struct DirectoryDetailSheet: View {
     private var primaryAction: some View {
         if entry.connected {
             if entry.shelf == .connector {
-                Button("Disconnect", action: onDisconnect).buttonStyle(DirectoryQuietButton())
+                Button(holdTitle: "Disconnect", irreversible: true, action: onDisconnect).buttonStyle(DirectoryQuietButton())
             }
         } else if entry.connectable {
             Button(action: onConnect) {

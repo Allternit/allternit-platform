@@ -51,6 +51,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +101,42 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.allternit.core.design.R as DesignR
+
+/**
+ * A launch-composer send aimed at a runtime ("To:" chip): the thread is created and opened first, then the open chat takes
+ * this request and routes it through [ChatViewModel.send] (its runtime-session path), so the bubble and the card appear.
+ */
+internal object PendingRuntimeSend {
+    var sessionId: String? = null
+    var request: ChatSendRequest? = null
+
+    fun take(sid: String): ChatSendRequest? {
+        val r = request
+        if (sessionId != sid || r == null) return null
+        sessionId = null; request = null
+        return r
+    }
+}
+
+/**
+ * The generic project page's "To: <runtime>" send (shell callback): creates the project thread with the first team bot
+ * (fallback: the main bot) and queues the send for its chat. Returns (bot id, session id) to open, or null on failure.
+ */
+suspend fun BotModeStore.startProjectRuntimeThread(projectId: String, runtimeId: String, runtimeName: String?, text: String): Pair<String, String>? {
+    if (projects.none { it.id == projectId }) refreshProjects()
+    val bot = projects.firstOrNull { it.id == projectId }?.botIds?.firstNotNullOfOrNull { bot(it) } ?: agents.firstOrNull { it.isMainBot } ?: return null
+    val title = BotModeStore.projectTitle(text)
+    val sid = (newThreadSession(bot, title) as? BotsResult.Ok)?.value ?: return null
+    com.allternit.feature.artifacts.LibraryNet.send("POST", "threads", buildJsonObject {
+        put("botId", bot.id); put("title", title); put("sessionId", sid); put("createdBy", "user"); put("projectId", projectId)
+    })
+    PendingRuntimeSend.sessionId = sid
+    PendingRuntimeSend.request = ChatSendRequest(text = text, runtimeTargetId = runtimeId, runtimeTargetName = runtimeName)
+    return bot.id to sid
+}
 
 /** What the composer slot gets from a Bots screen (iOS ComposerView with placeholderOverride / accentBorder). */
 data class BotComposerSpec(
@@ -128,6 +164,9 @@ data class BotComposerSpec(
     val onTemplates: (() -> Unit)? = null,
     /** True while the composer has text (the Bots home gallery opens when typing starts). */
     val onTyping: ((Boolean) -> Unit)? = null,
+    /** The Bots home To: row owns the runtime target (id to name); the composer draws no chip when [onRuntimeTarget] is set. */
+    val runtimeTarget: Pair<String, String>? = null,
+    val onRuntimeTarget: ((Pair<String, String>?) -> Unit)? = null,
     /** Bots home: the + menu's Create a bot (null elsewhere hides the Bots group). */
     val onCreateBot: (() -> Unit)? = null,
 )
@@ -143,9 +182,13 @@ class BotsHost(
     val composer: @Composable (BotComposerSpec) -> Unit,
     /** The composer's picked model and effort, for the chat's error cards (ChatCallbacks.currentModel). */
     val currentModel: () -> Pair<String?, String?>,
-    /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope); "plain" draws the washed page. */
-    val backdrop: @Composable (botId: String, colorHex: String?) -> Unit,
+    /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope): the bot's look (`botProfile.stage`), else Settings; "plain" draws the washed page. */
+    val backdrop: @Composable (bot: BotRecord) -> Unit,
+    /** The Look sheet (Shell IA M4) from the bot's ⋯ menu: background colour + 22 looks; [onSaved] refreshes the bot. */
+    val lookSheet: @Composable (bot: BotRecord, onSaved: () -> Unit, onDismiss: () -> Unit) -> Unit,
     val openConnections: () -> Unit,
+    /** Opens the chat (host session id) that holds a runtime card: a card's `allternit://runtime-card/<id>` link and "Open live card". */
+    val openSession: (String) -> Unit = {},
     val openSignIn: () -> Unit,
     val openArtifact: (ArtifactRecord) -> Unit,
     /** Opens a bot project in the Projects section's normal project detail (since #2629). */
@@ -161,8 +204,16 @@ class BotsHost(
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
+    /** A runtime card's `allternit://code/terminal/<id>` link: the shell attaches the Code terminal and switches to Code. */
+    val openTerminal: ((String) -> Unit)? = null,
     /** Pages menu "Replay intro": the shell shows Bots mode's intro sheet again. */
     val replayIntro: () -> Unit = {},
+    /** The background colour (hex) the bot's look draws behind its chat, null for the theme colour; the chat picks readable text for it. */
+    val lookColorHex: @Composable (bot: BotRecord) -> String? = { it.stageColor },
+    /** Opens a Settings page by id (`notifications` for the account's quiet hours, `memory-drive`), from bot settings and the bot Memory page. */
+    val openSettingsPage: (String) -> Unit = {},
+    /** The bot Memory page's and Reflect's "Add a computer" (no running computer): opens Computers. Null hides the action. */
+    val openComputers: (() -> Unit)? = null,
 )
 
 /**
@@ -238,6 +289,10 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
                 onOpenSettings = host.openConnections,
                 onConnectConnector = { host.openConnections() },
                 onOpenArtifact = host.openArtifact,
+                onOpenTerminal = host.openTerminal,
+                onOpenConnect = { host.openConnections() },
+                onOpenSession = { id -> host.openSession(id) },
+                isKnownPack = { pack -> com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.any { it.isVendorBot && it.gatewayPack == pack } },
             )
         }
         Box(modifier.testTag("officeSheetThread")) {
@@ -352,7 +407,7 @@ internal class BotPauseModel(private val backend: ChatBackend) {
 enum class RosterLayout(val raw: String, val label: String) { List("list", "List"), Grid("grid", "Grid"), Deck("deck", "Deck") }
 
 /** Where the shell asks Bots mode to go on open (iOS BotModeStore.pendingOpenBotId / pendingRoute). */
-class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false)
+class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val projectId: String? = null, val openMain: Boolean = false, val openSessionId: String? = null, val resetRoot: Boolean = false, val createBot: Boolean = false, val templateIds: List<String>? = null)
 
 /**
  * Bots mode root (iOS BotsModeRootView): header "Bots" with search and the options sheet, the
@@ -372,10 +427,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     var projectsOpen by remember { mutableStateOf(false) }
     // The drawer rail's "+" (and New pill > Create bot) asks the launchpad to open its new-bot sheet.
     var createBotTick by remember { mutableStateOf(0) }
+    // A gift-email link opens the template sheet (launch.templateIds, picked first known id).
+    var templateTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(launch) {
         if (launch.resetRoot || launch.createBot) nav.reset()
         if (launch.createBot) createBotTick++
+        if (launch.templateIds != null) { nav.reset(); templateTick++ }
         launch.openBotId?.let { nav.reset(BotRoute.Chat(it, launch.openSessionId)) }
         launch.route?.let { nav.reset(it) }
         // allternit://call/main (iOS .callMain): the main bot's chat, or the bots list when there is none.
@@ -455,7 +513,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                 actionTitle = "Sign in", onAction = host.openSignIn,
             ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_house), null, tint = c.accentPrimary, modifier = Modifier.size(28.dp)) }
         } else {
-            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick)
+            BotLaunchpad(host, store, nav, query, Modifier.weight(1f), createBotTick, templateTick, launch.templateIds.orEmpty())
         }
     }
 
@@ -528,10 +586,15 @@ private fun BotsOptionsSheet(
  * coordinates.
  */
 @Composable
-private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0) {
+private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator, query: String, modifier: Modifier, createBotTick: Int = 0, templateTick: Int = 0, templateIds: List<String> = emptyList()) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var selectedBotId by remember { mutableStateOf<String?>(null) }
+    // "@ > Runtimes" or the To: sheet: the runtime (id to name) the next send goes to; × returns to the bot/project target.
+    var runtimeTo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val rtContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { runCatching { com.allternit.feature.bots.runtimes.RuntimeRegistry.load(rtContext) } }
+    val runtimeRegistry by com.allternit.feature.bots.runtimes.RuntimeRegistry.installed.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
     var newBotOpen by remember { mutableStateOf(false) }
@@ -566,6 +629,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
 
     val bots = store.bots
     LaunchedEffect(createBotTick) { if (createBotTick > 0) { newBotPicker = bots.isEmpty(); newBotOpen = true } }
+    LaunchedEffect(templateTick) { if (templateTick > 0) templatesOpen = true }
     val mainBot = bots.firstOrNull { it.isMainBot }
     val mainName = mainBot?.displayName ?: "Gizzi"
     // 68: with no main-bot record after a good load, the 65 setup opens once on its own (Desktop BotModeRail.tsx:150-153).
@@ -660,11 +724,15 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                 is BotsResult.Ok -> u.value
                 is BotsResult.Failed -> { hint = u.message; prefill = text; restore = req.attachments; busy = false; return@launch }
             }
-            val bot = selected
+            val bot = selected ?: mainBot.takeIf { req.runtimeTargetId != null }
             if (bot != null) {
                 val sid = store.newThreadSession(bot, BotModeStore.projectTitle(text))
-                val sent = (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text, refs) }
+                // A runtime target: open the thread and let its chat send into the runtime session (bubble + card), not a plain message.
+                val toRuntime = req.runtimeTargetId != null && sid is BotsResult.Ok
+                if (toRuntime) { PendingRuntimeSend.sessionId = (sid as BotsResult.Ok).value; PendingRuntimeSend.request = req.copy(text = text, attachments = emptyList()) }
+                val sent = if (toRuntime) sid else (sid as? BotsResult.Ok)?.let { BotsApi.sendUserMessage(it.value, text, refs) }
                 if (sid is BotsResult.Ok && sent is BotsResult.Ok) {
+                    if (toRuntime) runtimeTo = null
                     nav.open(BotRoute.Chat(bot.id, sid.value))
                     store.refreshThreads()
                 } else {
@@ -764,14 +832,19 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (selected != null) {
+                    if (runtimeTo != null) {
+                        val (rid, rname) = runtimeTo!!
+                        com.allternit.core.design.ProviderLogoMark(rid, 18.dp)
+                        Text("$rname · new thread", color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1)
+                    } else if (selected != null) {
                         BotAvatar(selected, 18.dp)
                         com.allternit.core.design.BotNameText(selected.displayName, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1)
                         Text("· ${statusOf(selected).word}", color = statusOf(selected).tone(), fontSize = 12.5.sp)
                     } else com.allternit.core.design.BotNameText("$mainName · new project", color = c.textSecondary, fontSize = 12.5.sp)
                     Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(12.dp))
                 }
-                if (selected != null) Text("×", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.clip(CircleShape).testTag("botsLaunchToClear").clickable { selectedBotId = null }.padding(4.dp))
+                if (runtimeTo != null) Text("×", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.clip(CircleShape).testTag("botsLaunchToClear").clickable { runtimeTo = null }.padding(4.dp))
+                else if (selected != null) Text("×", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.clip(CircleShape).testTag("botsLaunchToClear").clickable { selectedBotId = null }.padding(4.dp))
             }
             host.composer(
                 BotComposerSpec(
@@ -781,6 +854,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
                     onTyping = { typing = it; if (it) galleryHidden = false },
                     onCreateBot = { newBotPicker = bots.isEmpty(); newBotOpen = true },
                     restoreAttachments = restore, onAttachmentsRestored = { restore = null },
+                    runtimeTarget = runtimeTo, onRuntimeTarget = { runtimeTo = it },
                 ),
             )
             hint?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp).testTag("botsLaunchHint")) }
@@ -794,16 +868,26 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
     }
     if (toPickerOpen) LibrarySheet(title = "Send to", testTag = "botsToSheet", onDismiss = { toPickerOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { toPickerOpen = false }) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
-            NavRow("$mainName · new project", null, if (selected == null) "✓" else null, "botsToTeam", last = bots.isEmpty()) { selectedBotId = null; toPickerOpen = false }
+            NavRow("$mainName · new project", null, if (selected == null && runtimeTo == null) "✓" else null, "botsToTeam", last = bots.isEmpty()) { selectedBotId = null; runtimeTo = null; toPickerOpen = false }
         }
         if (bots.isNotEmpty()) {
             SectionHeader("Send it to one bot")
             RowGroup {
                 bots.sortedByDescending { it.isMainBot }.forEachIndexed { i, b ->
-                    NavRow(b.displayName, null, if (selected?.id == b.id) "✓" else null, "botsTo${b.id}", last = i == bots.lastIndex) {
+                    NavRow(b.displayName, null, if (selected?.id == b.id && runtimeTo == null) "✓" else null, "botsTo${b.id}", last = i == bots.lastIndex) {
+                        runtimeTo = null
                         selectedBotId = if (b.isMainBot) null else b.id
                         toPickerOpen = false
                     }
+                }
+            }
+        }
+        val pickable = com.allternit.feature.bots.runtimes.RuntimeRegistry.runtimes.filter { it.id != "allternit" && it.category != "native" && it.id in runtimeRegistry }
+        if (pickable.isNotEmpty()) {
+            SectionHeader("Runtimes")
+            RowGroup {
+                pickable.forEachIndexed { i, r ->
+                    NavRow("${r.name} · new thread", null, if (runtimeTo?.first == r.id) "✓" else null, "botsToRuntime${r.id}", last = i == pickable.lastIndex) { runtimeTo = r.id to r.name; toPickerOpen = false }
                 }
             }
         }
@@ -838,7 +922,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
         scope.launch { store.refreshAll() }
         (main ?: first)?.let { nav.open(BotRoute.Chat(it, null)) }
     }
-    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }) { t -> templatesOpen = false; createFromTemplate(t) }
+    if (templatesOpen) AgentTemplateSheet(onDismiss = { templatesOpen = false }, teamStarter = remember(store) { TeamStarter { store.refreshAgents() } }, preselectIds = templateIds) { t -> templatesOpen = false; createFromTemplate(t) }
     accountPage?.let { b ->
         LibrarySheet(title = b.title, testTag = "botsAccountPage", onDismiss = { accountPage = null }, trailing = LibrarySheetAction("Done", bold = true) { accountPage = null }) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

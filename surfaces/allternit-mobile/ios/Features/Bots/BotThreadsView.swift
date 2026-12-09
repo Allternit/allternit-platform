@@ -48,19 +48,14 @@ struct BotSessionsScreen: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
-    /// The window's top safe-area inset: the docking title's layer starts at the
-    /// status bar, and the header row (44 pt) sits right under it.
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     var body: some View {
         // The block title BOT SESSIONS docks into the header, 12 pt after ‹, and stops
         // left of the capsule (same setup as Code sessions).
         BotThreadsOverview(botId: nil, title: "Sessions", showsTitleRow: false,
                            externalQuery: query, statusFilter: status,
-                           dockChrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
-                                                leading: CodeGlassRoundButton.dockLeading))
+                           // The docking title's layer starts at the status bar; the header row (44 pt) sits right under it.
+                           dockChrome: .overlayBelowStatusBar(barOffset: PhoneHeaderMetrics.barHeight / 2,
+                                                              leading: CodeGlassRoundButton.dockLeading))
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: searchOpen ? 0 : PhoneHeaderMetrics.barHeight + 4) }
             .dockTrailingReserve(PhoneHeaderMetrics.capsuleWidth(icons: 3) + 12)
             .background(Color("BgPrimary").ignoresSafeArea())
@@ -636,6 +631,9 @@ struct BotThreadTasksView: View {
     /// The Tasks tab's Layout control: every thread's steps folded (true) or
     /// shown. A tap on one thread's chevron still flips just that one.
     var stepsFolded = false
+    /// List · Grid · Deck: list = stacked groups, grid = two columns, deck = tall
+    /// full-width cards with every step shown.
+    var layout: OverviewLayout = .list
 
     @ObservedObject private var store = BotModeStore.shared
     @EnvironmentObject private var navigator: BotNavigator
@@ -701,18 +699,29 @@ struct BotThreadTasksView: View {
                             .padding(.vertical, 24)
                     }
                 }
-                ForEach(rows) { thread in
-                    taskGroup(thread)
+                switch layout {
+                case .list:
+                    ForEach(rows) { thread in taskGroup(thread) }
+                case .grid:
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .top),
+                                        GridItem(.flexible(), spacing: 8, alignment: .top)], spacing: 8) {
+                        ForEach(rows) { thread in taskGroup(thread) }
+                    }
+                case .deck:
+                    ForEach(rows) { thread in
+                        taskGroup(thread, forceOpen: true)
+                            .frame(maxWidth: .infinity, minHeight: 280, alignment: .top)
+                    }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
     }
 
-    private func taskGroup(_ thread: BotThread) -> some View {
+    private func taskGroup(_ thread: BotThread, forceOpen: Bool = false) -> some View {
         let steps = thread.todo ?? []
         let done = steps.filter { $0.state == "done" }.count
-        let isFolded = stepsFolded != flipped.contains(thread.id)
+        let isFolded = !forceOpen && (stepsFolded != flipped.contains(thread.id))
         let group = BotThreadGroup(rawValue: thread.group) ?? .idle
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {

@@ -163,6 +163,13 @@
         },
         "freshness": {
           "$ref": "common.json#/$defs/Freshness"
+        },
+        "drive_mounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DriveMountView"
+          },
+          "description": "Google Drive folders mounted on this computer for the caller (owner only, never guests). Read-only views with their own routes, never engine roots."
         }
       }
     },
@@ -211,6 +218,54 @@
       "properties": {
         "root": {
           "$ref": "#/$defs/Root"
+        }
+      }
+    },
+    "DriveMountView": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A read-only Drive mount shown beside the roots. Its IDs never resolve to an engine root or item.",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "read_only",
+        "path_hint",
+        "status",
+        "files_url",
+        "search_url",
+        "text_url_template"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "gdrive_local"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "path_hint": {
+          "type": "string",
+          "description": "Display path, e.g. ~/Google Drive/<label>."
+        },
+        "status": {
+          "type": "string"
+        },
+        "files_url": {
+          "type": "string"
+        },
+        "search_url": {
+          "type": "string"
+        },
+        "text_url_template": {
+          "type": "string",
+          "description": "Contains {file_id}."
         }
       }
     }

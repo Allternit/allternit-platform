@@ -256,6 +256,15 @@ pub(crate) struct RuntimeLegacy {
     pub extra: Map<String, Value>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub(crate) struct RuntimeTerminal {
+    #[serde(default)]
+    pub argv: Vec<String>,
+    /// `null` = the CLI cannot resume by id.
+    #[serde(default)]
+    pub resume: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RuntimeEntry {
@@ -290,6 +299,15 @@ pub(crate) struct RuntimeEntry {
     pub legacy: Option<RuntimeLegacy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<String>,
+    /// How a card connects (`kind`, `launch`, `channel`, `note`). Optional until the catalog has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<Value>,
+    /// `{argv, resume}`: the real CLI and its resume command (`{id}` slot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<RuntimeTerminal>,
+    /// `{has, name, platforms, source, checked}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_app: Option<Value>,
     /// Fields this server does not know yet, kept so they reach clients.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -491,14 +509,28 @@ where
 /// `installed: {id: {installed, signedIn, version}}` from the same CLI
 /// detection the provider rows and `/cli-tools/catalog` use
 /// (`provider_routes::cli_status_by_id`). That detection reads no version, so
-/// `version` is null until it does.
+/// `version` is null here; [`installed_map_with_versions`] fills it.
 pub(crate) fn installed_map(status: &std::collections::HashMap<String, (bool, bool)>) -> Value {
+    installed_map_with_versions(status, &std::collections::HashMap::new())
+}
+
+/// [`installed_map`] with `version` from `provider_routes::cli_versions_by_id`
+/// (tool id -> version); null for a runtime whose tool has none.
+pub(crate) fn installed_map_with_versions(
+    status: &std::collections::HashMap<String, (bool, bool)>,
+    versions: &std::collections::HashMap<String, String>,
+) -> Value {
     let mut out = Map::new();
     for runtime in &runtime_registry().runtimes {
         let (installed, signed_in) = runtime_install_state(runtime, status);
+        let version = runtime
+            .tool
+            .as_deref()
+            .and_then(|t| versions.get(t))
+            .map_or(Value::Null, |v| Value::String(v.clone()));
         out.insert(
             runtime.id.clone(),
-            json!({ "installed": installed, "signedIn": signed_in, "version": Value::Null }),
+            json!({ "installed": installed, "signedIn": signed_in, "version": version }),
         );
     }
     Value::Object(out)
@@ -534,8 +566,12 @@ async fn get_runtimes(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     if caller_is_owner(&state, &headers).await {
         // Per-machine and per-owner: never a shared cache, never a 304.
         let status = owner_cli_status().await;
+        let probe = status.clone();
+        let versions = tokio::task::spawn_blocking(move || crate::provider_routes::cli_versions_by_id(&probe))
+            .await
+            .unwrap_or_default();
         let mut body = RUNTIMES_BODY.clone();
-        body["installed"] = installed_map(&status);
+        body["installed"] = installed_map_with_versions(&status, &versions);
         return (
             [(header::CACHE_CONTROL, "private, no-cache"), vary],
             Json(body),
@@ -1350,6 +1386,31 @@ mod tests {
             prompt_args: prompt_args.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cli_catalog_terminal_resume_matches_harness_table() {
+        use allternit_factory_engine::agents::harness_table::{harness_for_runtime, move_argv};
+        let mut checked = 0;
+        for rt in &runtime_registry().runtimes {
+            let Some(term) = rt.terminal.as_ref() else { continue };
+            let Some(h) = harness_for_runtime(&rt.id) else { continue };
+            let want = move_argv(h.id, "SID", &[]).map(|v| {
+                v.into_iter().map(|a| if a == "SID" { "{id}".to_string() } else { a }).collect::<Vec<_>>()
+            });
+            assert_eq!(term.resume, want, "{}: catalog terminal.resume differs from harness_table move_argv", rt.id);
+            checked += 1;
+        }
+        eprintln!("cli_catalog terminal.resume checked for {checked} runtimes");
+    }
+
+    #[test]
+    fn cli_catalog_version_line_parses() {
+        use crate::provider_routes::parse_version_line;
+        assert_eq!(parse_version_line("2.1.4 (Claude Code)").as_deref(), Some("2.1.4"));
+        assert_eq!(parse_version_line("codex-cli 0.46.0").as_deref(), Some("0.46.0"));
+        assert_eq!(parse_version_line("v1.2.3-beta\n").as_deref(), Some("1.2.3-beta"));
+        assert_eq!(parse_version_line("no version here"), None);
     }
 
     #[test]

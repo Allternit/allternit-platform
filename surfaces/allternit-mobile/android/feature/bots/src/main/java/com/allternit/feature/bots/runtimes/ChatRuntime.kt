@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
+import com.allternit.feature.chat.runtimes.RuntimeEntry
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -67,6 +68,9 @@ object ChatRuntime {
 
     /** Starts a new chat on the runtime (shell: new session + open the chat page). */
     var onStart: ((RuntimeEntry) -> Unit)? = null
+
+    /** Apps > Runtimes: after [onStart], start the runtime's session in the new chat so its card shows at once. */
+    var onOpenCard: ((RuntimeEntry) -> Unit)? = null
 
     /** Opens the pair / computers screen. */
     var onPair: (() -> Unit)? = null
@@ -132,7 +136,8 @@ fun ChatRuntimeChip(
     val current = runtimes.runtime(ChatRuntime.runtimeId) ?: BUILT_IN_ALLTERNIT
     val botBrain = buildJsonObject {
         put("runtime", current.id)
-        brainKey?.split("/", limit = 2)?.takeIf { it.size == 2 }?.let { (p, m) -> put("modelRef", buildJsonObject { put("providerID", p); put("modelID", m) }) }
+        // On another runtime the chip shows what the send carries: the pick only when that runtime can run it.
+        runtimeChatModelId(current.id, brainKey, runtimes)?.split("/", limit = 2)?.takeIf { it.size == 2 }?.let { (p, m) -> put("modelRef", buildJsonObject { put("providerID", p); put("modelID", m) }) }
     }
     val model = AgentLayersModel(
         botBrain = botBrain, agentView = null, runtimes = runtimes, brains = brains, bots = emptyList(),

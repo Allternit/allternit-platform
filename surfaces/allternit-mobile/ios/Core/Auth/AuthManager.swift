@@ -124,6 +124,7 @@ final class AuthManager: ObservableObject {
         }
 
         if isSignedIn, !wasSignedIn {
+            ProductActivity.track("signed_in")
             // Push: send this phone's APNs token for the account now signed in.
             Task { await PushNotificationManager.shared.didSignIn() }
             Task {
@@ -471,6 +472,8 @@ final class AuthManager: ObservableObject {
         if let userId = currentUserId { AccountPlanLabels.forget(userId: userId) }
         // Stop pushes to this phone for the account leaving (needs its Bearer).
         await PushNotificationManager.shared.willSignOut()
+        // Flush queued activity while the Bearer still works, then clear.
+        await ActivityClient.shared.flushThenClear()
         // Revoke the iOS runtime device credential before signing out of Clerk.
         // The revoke call needs the current device token, so it must run first.
         await RuntimePairing.shared.revoke()
@@ -612,6 +615,8 @@ enum AccountSwitchCleanup {
         DecisionsStore.shared.reset()
         BYOCStore.shared.reset()
         CodeCanvasStore.shared.reset()
+        // The chat lines' agents store: the leaving account's runs, events and stop calls end here.
+        ComputerAgentsStore.shared.resetForAccountChange()
         // Saved selections point into the leaving account; automatic again.
         ProjectStore.shared.selectedProjectId = nil
         RuntimeRelayStore.shared.select(nil)
@@ -628,6 +633,7 @@ enum AccountSwitchCleanup {
         if SampleWorkspace.isEnabled { return }
         AccountPlanStore.shared.load(force: true)
         UsageStore.shared.refresh()
+        ComputerAgentsStore.shared.restartIfRetained()
         ProjectStore.shared.fetchProjectsIfNeeded(force: true)
         AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
         ModelStore.shared.fetchModelsIfNeeded(force: true)

@@ -84,7 +84,7 @@ struct TeamRuleRow: View {
                     .foregroundStyle(Color("TextSecondary"))
             }
             if let onDelete, !rule.locked {
-                Button(role: .destructive, action: onDelete) {
+                Button(holdRole: .destructive, action: onDelete) {
                     Image(systemName: "trash")
                         .font(.footnote)
                         .frame(minWidth: 44, minHeight: 44)

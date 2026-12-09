@@ -288,6 +288,12 @@ enum APIRoute: Sendable {
 /// JSON is decoded with a plain `JSONDecoder`: models carry explicit
 /// `CodingKeys` wherever the wire casing differs (snake_case conversations,
 /// camelCase replies), so no key-decoding strategy is applied globally.
+struct NativeAccountSessionIdentity: Equatable, Sendable {
+    let userId: String?
+    let sessionId: String?
+    @MainActor static var current: Self { .init(userId: AuthManager.shared.currentUserId, sessionId: AuthManager.shared.currentSession?.id) }
+}
+
 final class APIClient: @unchecked Sendable {
     static let shared = APIClient(
         tokenProvider: { try await AuthManager.shared.apiToken() },
@@ -304,16 +310,22 @@ final class APIClient: @unchecked Sendable {
     /// Resolves how the next request reaches the runtime. Called per send,
     /// never captured — environment switches apply to the very next request.
     private let routeProvider: @Sendable () async -> APIRoute
+    private let authIdentity: NativeAccountSessionIdentity?
+    private let identityProvider: @Sendable () async -> NativeAccountSessionIdentity
 
     /// All stored state is immutable after init — safe to share across tasks.
     init(baseURL: URL = AppConfig.apiBaseURL,
          session: URLSession = .shared,
          tokenProvider: @escaping @Sendable () async throws -> String?,
-         routeProvider: (@Sendable () async -> APIRoute)? = nil) {
+         routeProvider: (@Sendable () async -> APIRoute)? = nil,
+         authIdentity: NativeAccountSessionIdentity? = nil,
+         identityProvider: @escaping @Sendable () async -> NativeAccountSessionIdentity = { await MainActor.run { NativeAccountSessionIdentity.current } }) {
         self.baseURL = baseURL
         self.session = session
         self.tokenProvider = tokenProvider
         self.routeProvider = routeProvider ?? { .direct }
+        self.authIdentity = authIdentity
+        self.identityProvider = identityProvider
     }
 
     // MARK: - Request building
@@ -344,12 +356,14 @@ final class APIClient: @unchecked Sendable {
     /// is mounted directly under `/api` on allternit-api — NOT under the
     /// `/api/v1` router — so it can't be reached by appending to `baseURL`.
     func authorizedRequest(url: URL, method: String = "GET") async throws -> URLRequest {
+        try await NativeDeleteContext.checkBinding()
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let token = try await tokenProvider()
+        try await NativeDeleteContext.checkBinding()
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -415,8 +429,64 @@ final class APIClient: @unchecked Sendable {
     /// original URL's host is irrelevant — only its path+query travels inside
     /// the proxy envelope, exactly like the web interceptor (which builds
     /// same-origin `/api/*` URLs and forwards `runtimePath(url)`).
+    /// Freeze the selected computer for a multi-step operation such as delete/Undo.
+    func pinned() async -> APIClient {
+        let route = await routeProvider()
+        let currentIdentity = await identityProvider()
+        let identity = authIdentity ?? currentIdentity
+        let credential = try? await tokenProvider()
+        let identityProvider = self.identityProvider
+        return APIClient(baseURL: baseURL, session: session, tokenProvider: {
+            guard await identityProvider() == identity else {
+                throw APIError.httpError(statusCode: 401, message: "Switch back to the account that started this action.")
+            }
+            return credential
+        }, routeProvider: { route }, authIdentity: identity, identityProvider: identityProvider)
+    }
+
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await NativeDeleteContext.checkBinding()
+        let runtime = await pinned()
+        try await NativeDeleteContext.checkBinding()
+        guard request.httpMethod == "DELETE" else { return try await runtime.sendAuthorized(request) }
+        let account = await MainActor.run { AuthManager.shared.currentUserId }
+        let humanAction = NativeDeleteContext.isUserInitiated
+        if humanAction { await MainActor.run { NativeDeleteCenter.shared.message = nil; NativeDeleteCenter.shared.deleting += 1 } }
+        let result: (Data, URLResponse)
+        do {
+            result = try await runtime.sendAuthorized(request)
+            try runtime.validate(result.1, data: result.0, method: "DELETE")
+        } catch {
+            if humanAction {
+                await MainActor.run {
+                    NativeDeleteCenter.shared.deleting -= 1
+                    NativeDeleteCenter.shared.message = "Couldn't complete deletion. \(FriendlyErrorMessage.from(error)) Try the original action again."
+                }
+            }
+            throw error
+        }
+        if humanAction { await MainActor.run { NativeDeleteCenter.shared.deleting -= 1 } }
+        if humanAction, let response = result.1 as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+           let receipt = try? JSONDecoder().decode(NativeTrashReceipt.self, from: result.0) {
+            await MainActor.run {
+                guard account == AuthManager.shared.currentUserId else { return }
+                NativeDeleteCenter.shared.receive(receipt) {
+                    try await runtime.post(path: receipt.restorePath)
+                }
+            }
+        } else if humanAction {
+            await MainActor.run { NativeDeleteCenter.shared.message = NativeDeleteContext.hasCancellationWindow ? "Deleted. Check Recently deleted for supported items." : "Completed. This action can't be undone here." }
+        }
+        return result
+    }
+
+    private func sendAuthorized(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let currentIdentity = await identityProvider()
+        let identity = authIdentity ?? currentIdentity
+        guard await identityProvider() == identity else { throw CancellationError() }
         let result = try await sendOnce(request)
+        try await NativeDeleteContext.checkBinding()
+        guard await identityProvider() == identity else { throw CancellationError() }
         // 401 with a Bearer: one silent token refresh and one retry. If the
         // refresh fails the sign-in sheet opens (AuthManager); the 401 below
         // is then returned as is.
@@ -426,9 +496,12 @@ final class APIClient: @unchecked Sendable {
               header.hasPrefix("Bearer ") else { return result }
         let rejected = String(header.dropFirst("Bearer ".count))
         guard let fresh = await AuthManager.shared.recoverFromUnauthorized(rejectedToken: rejected) else { return result }
+        guard await identityProvider() == identity else { throw CancellationError() }
         var retry = request
         retry.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
-        return try await sendOnce(retry)
+        let retried = try await sendOnce(retry)
+        guard await identityProvider() == identity else { throw CancellationError() }
+        return retried
     }
 
     /// A cancelled URL load (leaving a screen mid-request) is a CancellationError,
@@ -451,7 +524,7 @@ final class APIClient: @unchecked Sendable {
         // (InstanceConnection.resolve → the user's computer via the cloud
         // relay) always goes through RuntimeRelayClient.
         if let runtimeId = RuntimeRelayClient.runtimeId(in: request.url) {
-            return try await RuntimeRelayClient.shared.send(request, runtimeId: runtimeId)
+            return try await RuntimeRelayClient(session: session, tokenProvider: tokenProvider).send(request, runtimeId: runtimeId)
         }
         switch await routeProvider() {
         case .direct:
@@ -467,7 +540,16 @@ final class APIClient: @unchecked Sendable {
     /// runtime's status/headers/streaming body untouched, so SSE backpressure
     /// is preserved end-to-end (fetch-interceptor.ts:465-467).
     func sendStream(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        let selected = await pinned()
+        return try await selected.sendAuthorizedStream(request)
+    }
+
+    private func sendAuthorizedStream(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        let currentIdentity = await identityProvider()
+        let identity = authIdentity ?? currentIdentity
+        guard await identityProvider() == identity else { throw CancellationError() }
         let result = try await sendStreamOnce(request)
+        guard await identityProvider() == identity else { throw CancellationError() }
         // Same one-time refresh and retry as `send`. The status arrives with
         // the headers, before any body byte is read, so a half-streamed reply
         // is never replayed.
@@ -477,9 +559,12 @@ final class APIClient: @unchecked Sendable {
               header.hasPrefix("Bearer ") else { return result }
         let rejected = String(header.dropFirst("Bearer ".count))
         guard let fresh = await AuthManager.shared.recoverFromUnauthorized(rejectedToken: rejected) else { return result }
+        guard await identityProvider() == identity else { throw CancellationError() }
         var retry = request
         retry.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
-        return try await sendStreamOnce(retry)
+        let retried = try await sendStreamOnce(retry)
+        guard await identityProvider() == identity else { throw CancellationError() }
+        return retried
     }
 
     private func sendStreamOnce(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
@@ -487,7 +572,7 @@ final class APIClient: @unchecked Sendable {
             return try await session.bytes(for: request)
         }
         if let runtimeId = RuntimeRelayClient.runtimeId(in: request.url) {
-            return try await RuntimeRelayClient.shared.stream(request, runtimeId: runtimeId)
+            return try await RuntimeRelayClient(session: session, tokenProvider: tokenProvider).stream(request, runtimeId: runtimeId)
         }
         switch await routeProvider() {
         case .direct:
@@ -561,9 +646,10 @@ final class APIClient: @unchecked Sendable {
 
     /// DELETE with no request/response body (e.g. connector disconnect).
     func delete(path: String) async throws {
-        let request = try await authorizedRequest(path: path, method: "DELETE")
-        let (data, response) = try await send(request)
-        try validate(response, data: data)
+        let selected = await pinned()
+        let request = try await selected.authorizedRequest(path: path, method: "DELETE")
+        let (data, response) = try await selected.send(request)
+        try selected.validate(response, data: data, method: "DELETE")
     }
 
     // MARK: - Cloud relay envelope

@@ -508,6 +508,9 @@ async fn main() {
     // from gizzi's global event stream, whether or not a client is on
     // `/agent-sessions/sync`.
     allternit_api::code_session_status::spawn(db.clone());
+    // Projects redesign §1: Recently deleted keeps items 30 days; an hourly
+    // in-process sweep hard-deletes older ones (rows, blobs, engine sessions).
+    allternit_api::trash::spawn_purge_task(db.clone());
     // Consumer-packaged Cowork P4.2: routines tick — due routines fire one
     // canonical intent each onto Fabric Transport (claimed/leased like any
     // other run).
@@ -706,6 +709,8 @@ async fn main() {
     // Adopt projects and bots made with no computer (inert until paired).
     allternit_api::account_sync::spawn(state.db.clone());
     allternit_api::computer_idle::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
+    // Agents wall: a run with no call for 120 s (the lease TTL) ends as done.
+    allternit_api::computer_agents::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
 
     // BYOK credential revalidation sweep (P1.7): re-probe every active
     // user/org route credential against its provider on an interval and mark
@@ -904,6 +909,7 @@ async fn main() {
         shutdown_tx.subscribe(),
     );
 
+    allternit_api::webhook_subscription_routes::spawn_delivery_worker(Arc::clone(&state)); // /beta/webhooks outbox (V319): resume pending rows after a restart
     // Managed session worker: executes queued /beta/work session and
     // deployment runs through Gizzi (ALLTERNIT_SESSION_WORKER=0 disables).
     allternit_api::session_worker::spawn_session_worker(
@@ -1070,10 +1076,14 @@ async fn main() {
         .merge(inbox_router())
         .merge(allternit_api::bots_pause::router())
         .merge(allternit_api::messages_mac::router())
+        // Native Bridge (`/api/v1/phone-messages/*`): 404 `not_enabled` unless
+        // ALLTERNIT_NATIVE_BRIDGE_ENABLED / _USER_IDS lets the owner in.
+        .merge(allternit_api::phone_messages::router())
         .merge(file_router())
         // Files drive v2 (`/api/v1/files/v2`, contracts/files-drive). Off unless
         // ALLTERNIT_FILES_DRIVE=1; nothing is created on disk until first use.
         .merge(allternit_api::files_v2::router(&state.data_dir, state.db.clone()))
+        .merge(allternit_api::drive_mounts::router())
         .merge(memory_router())
         // Allternit Sleep (`/memory/sleep/*`, `/memory/disputes*`); every stage off by default.
         .merge(allternit_api::sleep::routes::sleep_router())
@@ -1085,6 +1095,8 @@ async fn main() {
         .merge(library_router())
         .merge(workflow_router())
         .merge(ssh_router())
+        // Shell IA B2: `~/.ssh/config` hosts and mDNS discover; local Desktop runtime only.
+        .merge(allternit_api::ssh_discovery_routes::ssh_discovery_router())
         .merge(swarm_router())
         .merge(board_router())
         .merge(cowork_router())
@@ -1093,6 +1105,7 @@ async fn main() {
         .merge(allternit_api::al_persona_routes::al_persona_router())
         .merge(allternit_api::deliverable_routes::deliverable_router())
         .merge(allternit_api::routine_routes::routine_router())
+        .merge(allternit_api::trash::trash_router())
         .merge(allternit_api::rails::routes_cowork::cowork_routes())
         .merge(allternit_api::rails::fabric_transport_routes::fabric_transport_routes())
         .merge(agent_router())
@@ -1149,6 +1162,8 @@ async fn main() {
         .merge(board_stream_router())
         .merge(runtime_backend_router())
         .merge(allternit_api::runtime_settings_routes::runtime_settings_router())
+        // Runtime cards: one live card per runtime session in a chat (`/runtime-sessions`).
+        .merge(allternit_api::runtime_sessions::runtime_sessions_router())
         .merge(allternit_api::monitor_routes::monitor_router())
         // Settings → Cowork "Require trusted devices" gates remote control.
         .merge(remote_control_router().layer(axum::middleware::from_fn_with_state(
@@ -1167,10 +1182,12 @@ async fn main() {
         .merge(allternit_api::connector_routes::connector_router())
         .merge(allternit_api::cloud_credentials_routes::cloud_credentials_router())
         .merge(allternit_api::usage_routes::usage_router())
+        .merge(allternit_api::reflect_routes::reflect_router())
         .merge(allternit_api::upload_routes::upload_router())
         .merge(allternit_api::tag_routes::tag_router())
         .merge(inference_router_router())
         .merge(bot_event_router())
+        .merge(allternit_api::bot_triggers_routes::bot_triggers_router())
         .merge(allternit_api::floor_routes::floor_router())
         .merge(allternit_api::thread_routes::thread_router())
         .merge(allternit_api::bot_routing::bot_routing_router())
@@ -1184,6 +1201,7 @@ async fn main() {
         .merge(allternit_api::worker_bot_tools::worker_bot_tools_router())
         .merge(allternit_api::project_send_tools::project_send_tools_router())
         .merge(allternit_api::events_feed::events_feed_router())
+        .merge(allternit_api::event_notify_prefs::event_notify_prefs_router())
         .merge(allternit_api::agent_gateway_routes::agent_gateway_router())
         .merge(allternit_api::gateway_runner::gateway_runner_router())
         .merge(allternit_api::a2a_routes::a2a_router())
@@ -1207,6 +1225,7 @@ async fn main() {
         .merge(allternit_api::coordinator_routes::coordinator_router())
         .merge(allternit_api::thread_environment::thread_environment_router())
         .merge(allternit_api::project_share::project_share_router())
+        .merge(allternit_api::project_space::project_space_router())
         .merge(allternit_api::project_actions::project_actions_router())
         .merge(allternit_api::project_activity::project_activity_router())
         .merge(allternit_api::delegate_routes::delegate_router())
@@ -1247,6 +1266,8 @@ async fn main() {
         .merge(agent_cloud_router())
         .merge(allternit_api::computer_routes::router())
         .merge(allternit_api::computer_toolset::router())
+        // The Agents wall: /computer-agents list, frame, steps, end, SSE.
+        .merge(allternit_api::computer_agents::router())
         .merge(allternit_api::factory_peer_proxy::router())
         .merge(allternit_api::computer_groups::router())
         .merge(allternit_api::computer_ws::computer_api_router())
@@ -1310,7 +1331,10 @@ async fn main() {
         .merge(automation_router())
         .merge(brain_router())
         .merge(memory_drive_router())
-        .merge(hud_router());
+        .merge(hud_router())
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(), allternit_api::trash::hide_trashed,
+        ));
 
     // Gateway control plane (virtual-key management + admin observability,
     // `/api/v1/gateway/*`): merged for roles that serve the control plane,
@@ -1321,6 +1345,7 @@ async fn main() {
 
     // ── Protected routes (require authentication) ─────────────────────────────
     let protected = Router::new()
+        .merge(allternit_api::guidance_routes::router())
         // Agency API alpha (WP11): public /v1 developer surface, behind the
         // same auth_middleware as everything else on this router.
         .merge(allternit_api::agency_api::agency_router())
@@ -1365,6 +1390,11 @@ async fn main() {
             "/ws/computers",
             allternit_api::computer_ws::computer_ws_router(),
         )
+        // The Agents wall's owner-wide event socket (purpose "agents" token).
+        .nest(
+            "/ws/computer-agents",
+            allternit_api::computer_agents::ws_router(),
+        )
         // Phones 2.0: the desktop-attached phone-link session socket. Behind
         // the auth middleware like /ws/computers/* — the Desktop's
         // `x-allternit-desktop-access-token` credential resolves to the
@@ -1378,7 +1408,11 @@ async fn main() {
             mcp_router()
                 .merge(allternit_api::mcp_server_routes::mcp_server_router())
                 // Vendor-bot connector: /mcp/bots/:vendorBotId (scope bots:act).
-                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router()),
+                .merge(allternit_api::mcp_vendor_bots::mcp_bots_router())
+                // Runtimes connector: /mcp/runtimes (scope runtimes:act).
+                .merge(allternit_api::mcp_runtimes::mcp_runtimes_router())
+                // Team board connector: /mcp/board (scope board:act).
+                .merge(allternit_api::mcp_board::mcp_board_router()),
         )
         // The web client calls the connector routes as /api/v1/mcp/*.
         .nest("/api/v1/mcp", mcp_router())
@@ -1634,11 +1668,15 @@ async fn main() {
     }
 
     // Combine protected + public; terminal routes (501 on Windows, no pane
-    // engine socket there) must be nested before `with_state`.
+    // engine socket there) must be nested before `with_state`. They carry
+    // their own auth_middleware layer (terminal_routes::terminal_router):
+    // nested here, outside `protected`, they would otherwise be open to
+    // anyone who can reach the listener.
     let combined = protected.merge(public);
-    let combined = combined.nest("/terminal", terminal_router());
+    let combined = combined.nest("/terminal", terminal_router(state.clone()));
     let mut app = combined.with_state(state.clone());
     // Automation Tasks routines with execution_domain = 'local' run here.
+    allternit_api::drive_mounts::spawn(state.clone());
     allternit_api::routine_local_scheduler::spawn(state.clone());
     allternit_api::netops::spawn(state.clone());
     // gizzi enforces bots' spend limits; bring its copy up to date (P8.1).

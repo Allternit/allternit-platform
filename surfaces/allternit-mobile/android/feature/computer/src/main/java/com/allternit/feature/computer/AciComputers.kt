@@ -29,9 +29,15 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import android.widget.Toast
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +64,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyBox
+import com.allternit.core.design.Haptics
 import com.allternit.core.design.ProvideDockScroll
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
@@ -65,6 +74,7 @@ import com.allternit.core.rfb.ComputerDriveScreen
 import com.allternit.core.rfb.ComputerRecord
 import com.allternit.core.rfb.ComputersApi
 import com.allternit.core.rfb.DriveTopBar
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.time.Instant
@@ -81,6 +91,11 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var pairOpen by remember { mutableStateOf(false) }
+    /** Add a computer sheet (A6): null = closed, else the Quick connect text. */
+    var addText by remember { mutableStateOf<String?>(null) }
+    /** Bumped after the sheet saves a host, so the console re-reads its list (and the saved SSH servers, O5). */
+    var consoleReload by remember { mutableIntStateOf(0) }
+    val sshApi = remember(host.backend) { SshAddApi(host.backend) }
     var pickerOpen by remember { mutableStateOf(false) }
     var openComputer by remember { mutableStateOf<ComputerRecord?>(null) }
     var detail by remember { mutableStateOf<AciDevice?>(null) }
@@ -103,13 +118,68 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var filterOpen by remember { mutableStateOf(false) }
     // SPEC batch 2 (Search · Filter · View): List <-> Grid, saved per view.
     val layoutContext = androidx.compose.ui.platform.LocalContext.current
-    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.loadListGrid(layoutContext, COMPUTERS_LAYOUT_KEY)) }
+    var layout by remember { mutableStateOf(com.allternit.feature.artifacts.LibraryLayout.load(layoutContext, COMPUTERS_LAYOUT_KEY, com.allternit.feature.artifacts.LibraryLayout.List)) }
     val grid = layout == com.allternit.feature.artifacts.LibraryLayout.Grid
+    // D2-10c: with the console on, Grid and Deck show each computer as its screen; List is today's screen.
+    val screensMode = consoleOn && layout != com.allternit.feature.artifacts.LibraryLayout.List
+    val agentClient = remember(host.backend) { AciAgentClient(host.backend) }
     // Status filter: null = All, true = Online, false = Offline.
     var onlineOnly by remember { mutableStateOf<Boolean?>(null) }
     val shown = devices?.filter { d ->
         (onlineOnly == null || (d.status != "offline") == onlineOnly) &&
             (query.isBlank() || d.displayName.contains(query.trim(), ignoreCase = true) || (d.hostname?.contains(query.trim(), ignoreCase = true) == true))
+    }
+
+    // The Agents wall (A2; iOS ACIComputersPane agentsSection): one column of tiles at the top while any agent runs.
+    // The one shared store (ComputerAgentsHub): the pane and any chat line each hold a reference; it runs while either is visible.
+    val agentsStore = ComputerAgentsHub.store(host.backend)
+    DisposableEffect(host.backend, host.signedIn) {
+        if (host.signedIn) {
+            ComputerAgentsHub.retain(host.backend)
+            onDispose { ComputerAgentsHub.release() }
+        } else onDispose { }
+    }
+    val agents = agentsStore.state
+    var replayAgent by remember { mutableStateOf<ComputerAgent?>(null) }
+    var showEnded by remember { mutableStateOf(false) }
+    // The relay can take ~45 s to warm up: say so after a beat instead of flashing it.
+    var slowLoad by remember { mutableStateOf(false) }
+    LaunchedEffect(agents.loaded) { slowLoad = false; if (!agents.loaded) { delay(1_500); slowLoad = true } }
+    val view = LocalView.current
+    val stopAllAgents = {
+        // LibraryIconButton already plays the tap haptic.
+        agentsStore.stopAll { stopped ->
+            if (stopped != null) {
+                Haptics.perform(view, Haptics.Kind.Success)
+                Toast.makeText(layoutContext, "Stopped $stopped agent${if (stopped == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+            } else {
+                Haptics.perform(view, Haptics.Kind.Warning)
+                Toast.makeText(layoutContext, "Couldn't stop the agents" + (agentsStore.state.error?.let { ". $it" } ?: ""), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // Take over on a needs-you tile: the existing take-control call, same as the run view's Take over.
+    val takingOver = remember { mutableStateListOf<String>() }
+    val takeScope = rememberCoroutineScope()
+    val takeOver: (ComputerAgent) -> Unit = { a ->
+        val computer = a.computerId
+        if (computer != null && a.runId !in takingOver) {
+            takingOver += a.runId
+            takeScope.launch {
+                val ok = runCatching { withContext(Dispatchers.IO) { AciAgentClient(host.backend).takeControl(computer, a.runtimeId ?: computer) } }.getOrDefault(false)
+                takingOver -= a.runId
+                if (ok) Haptics.perform(view, Haptics.Kind.Success) else Haptics.perform(view, Haptics.Kind.Warning)
+                Toast.makeText(layoutContext, if (ok) "You have control. Hand it back from the run view when you are done." else "Couldn't take control", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    // A chat line's Open: reveal the tile (Recent opens when it ended) and scroll to it. Dropped when the agent is not in the list.
+    val focusRunId = AciNav.focusRunId
+    LaunchedEffect(focusRunId, agents.agents) {
+        val id = focusRunId ?: return@LaunchedEffect
+        if (agents.agents.any { it.runId == id && !it.isActive }) showEnded = true
+        if (agents.loaded && agents.agents.none { it.runId == id }) AciNav.focusRunId = null
     }
 
     val scroll = rememberScrollState()
@@ -119,6 +189,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         searching = searching,
         search = { com.allternit.feature.artifacts.LibraryTopSearch(true, query, "Search computers", "aciComputersSearch", onCancel = { query = ""; searching = false }) { query = it } },
     ) {
+        // Stop all: instant, no confirm (P5); red, first in the capsule like iOS.
+        if (agents.hasActive) {
+            com.allternit.feature.artifacts.LibraryIconButton(
+                DesignR.drawable.ph_stop_circle, "Stop all agents", "aciAgentsStopAll", tint = AllternitStatic.StatusError,
+                iconSize = 24, enabled = !agents.stoppingAll,
+            ) { stopAllAgents() }
+        }
         com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_magnifying_glass, "Search computers", "aciComputersSearchButton") { searching = true }
         com.allternit.feature.artifacts.LibraryFilterMenu(
             open = filterOpen, onOpenChange = { filterOpen = it }, label = "Filter computers", testTag = "aciComputersFilter",
@@ -129,7 +206,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
             com.allternit.feature.artifacts.LibraryFilterRow("Online", DesignR.drawable.ph_circle_fill, onlineOnly == true, "aciComputersStatusOnline") { onlineOnly = true }
             com.allternit.feature.artifacts.LibraryFilterRow("Offline", DesignR.drawable.ph_circle, onlineOnly == false, "aciComputersStatusOffline") { onlineOnly = false }
         }
-        com.allternit.feature.artifacts.LibraryListGridButton(layout) { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, COMPUTERS_LAYOUT_KEY, it) }
+        val saveLayout: (com.allternit.feature.artifacts.LibraryLayout) -> Unit = { layout = it; com.allternit.feature.artifacts.LibraryLayout.save(layoutContext, COMPUTERS_LAYOUT_KEY, it) }
+        // The cycling List, Grid, Deck icon behind the console flag; without it the two-layout List, Grid button.
+        if (consoleOn) com.allternit.feature.artifacts.LibraryLayoutButton(layout, onPick = saveLayout)
+        else com.allternit.feature.artifacts.LibraryListGridButton(
+            if (layout == com.allternit.feature.artifacts.LibraryLayout.Deck) com.allternit.feature.artifacts.LibraryLayout.List else layout,
+            onPick = saveLayout,
+        )
     }
     Box(Modifier.fillMaxSize()) {
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
@@ -143,8 +226,17 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp).testTag("aciComputers")) {
             // Only the header gets the dock scroll: the console sheets and dialogs below must not dock their own bars.
             ProvideDockScroll(scroll) { AciViewHeader("Computers") }
+            if (host.signedIn && (agents.hasActive || agents.ended.isNotEmpty() || (!agents.loaded && slowLoad))) {
+                AciAgentsSection(
+                    agents, showEnded, { showEnded = !showEnded }, onStop = { agentsStore.stopRun(it.runId) },
+                    onReplay = { replayAgent = it }, loadFrame = { agentsStore.frame(it.runId, 480) },
+                    onTakeOver = takeOver, takingOver = takingOver, focusRunId = focusRunId, onFocused = { AciNav.focusRunId = null },
+                )
+            }
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
-            if (consoleOn) AciConsoleSection(host.restorePoints)
+            // Termius-style Quick connect (A6): user@host parses live; Connect opens the Add a computer sheet with it.
+            if (host.signedIn) AciQuickConnectField { addText = it }
+            if (consoleOn && !screensMode) AciConsoleSection(host.restorePoints, savedServers = { sshApi.savedServers() }, reloadKey = consoleReload)
             // A Linux computer that runs in this phone's WebView (CONTRACT section 5.1 label). Signed-in users only.
             if (host.signedIn && BROWSER_COMPUTER_LIVE) {
                 AciRoundedCard(Modifier.padding(bottom = 12.dp)) {
@@ -159,6 +251,19 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 }
             }
             when {
+                screensMode -> AciComputerScreens(
+                    deck = layout == com.allternit.feature.artifacts.LibraryLayout.Deck,
+                    client = agentClient,
+                    restorePoints = host.restorePoints,
+                    savedServers = { sshApi.savedServers() },
+                    reloadKey = consoleReload,
+                    filter = { cc ->
+                        (onlineOnly == null || cc.isOnline == onlineOnly) &&
+                            (query.isBlank() || cc.name.contains(query.trim(), ignoreCase = true))
+                    },
+                    isFiltering = onlineOnly != null || query.isNotBlank(),
+                    onAdd = { addText = "" },
+                )
                 devices == null -> Text("Loading computers…", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp))
                 devices.isEmpty() -> EmptyBox(
@@ -204,9 +309,19 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         }
     }
     // Item 8: no composer in ACI, so Add a computer is the dark New pill bottom-right; it hides while the page scrolls down.
-    AciNewPill("Add a computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { pairOpen = true }
+    // A6: the pill opens the Add a computer sheet (one field, Found on your network, Import / Pair / Cloud); signed out it
+    // shows the pairing steps, since the SSH routes live on a signed-in computer.
+    AciNewPill("Add computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { if (host.signedIn) addText = "" else pairOpen = true }
     }
+    replayAgent?.let { a -> AciAgentReplaySheet(a, loadSteps = { agentsStore.steps(it.runId) }, onDismiss = { replayAgent = null }) }
     if (pairOpen) AciPairComputerSheet { pairOpen = false }
+    addText?.let { initial ->
+        AciAddComputerSheet(
+            backend = host.backend, initial = initial, onDismiss = { addText = null },
+            onSaved = { consoleReload++ },
+            onPair = { addText = null; pairOpen = true },
+        )
+    }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }
     if (pickerOpen) AciComputerScreenSheet(onDismiss = { pickerOpen = false })
     detail?.let { d ->
@@ -217,6 +332,63 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     openComputer?.let { computer ->
         Dialog(onDismissRequest = { openComputer = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             ComputerDriveScreen(computer, backTitle = "Computers", onBack = { openComputer = null })
+        }
+    }
+}
+
+/**
+ * Agents (iOS ACIComputersPane.agentsSection): "Agents · N running", the paused banner, one column of tiles for
+ * running agents, then a collapsed "Recent (N)" group for ended runs.
+ */
+@Composable
+private fun AciAgentsSection(
+    s: ComputerAgentsState,
+    showEnded: Boolean,
+    onToggleEnded: () -> Unit,
+    onStop: (ComputerAgent) -> Unit,
+    onReplay: (ComputerAgent) -> Unit,
+    loadFrame: suspend (ComputerAgent) -> ByteArray?,
+    onTakeOver: (ComputerAgent) -> Unit,
+    takingOver: List<String>,
+    focusRunId: String?,
+    onFocused: () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    val ended = s.ended
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Composable fun tile(a: ComputerAgent) = androidx.compose.runtime.key(a.runId) {
+        val req = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val focused = focusRunId == a.runId
+        LaunchedEffect(focused) { if (focused) { delay(250); req.bringIntoView(); onFocused() } }
+        AciAgentTile(
+            a, s.cursors[a.runId], a.runId in s.stopping, onStop = { Haptics.perform(view, Haptics.Kind.Tap); onStop(a) },
+            onReplay = { onReplay(a) }, loadFrame = loadFrame, modifier = Modifier.bringIntoViewRequester(req),
+            onTakeOver = { onTakeOver(a) }, isTakingOver = a.runId in takingOver,
+        )
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("aciAgentsSection"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Agents", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            if (s.hasActive) Text("${s.counts.active} running", color = c.textSecondary, fontSize = 13.sp)
+            else if (!s.loaded) Text("Checking for running agents…", color = c.textSecondary, fontSize = 13.sp)
+        }
+        if (s.breaker.isStopped) {
+            Text(
+                "Paused" + (s.breaker.reason?.let { " · $it" } ?: ""), color = c.textPrimary, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp),
+            )
+        }
+        s.active.forEach { tile(it) }
+        if (ended.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = if (showEnded) "Hide recent agents" else "Show recent agents") { onToggleEnded() }.testTag("aciAgentsRecent"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Recent (${ended.size})", color = c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Icon(painterResource(if (showEnded) DesignR.drawable.ph_caret_up else DesignR.drawable.ph_caret_down), null, tint = c.textTertiary, modifier = Modifier.size(11.dp))
+            }
+            if (showEnded) ended.forEach { tile(it) }
         }
     }
 }

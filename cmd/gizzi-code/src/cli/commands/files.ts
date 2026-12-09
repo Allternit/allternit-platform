@@ -21,6 +21,7 @@
  * 10 min; ALLTERNIT_FILES_DRIVE=1 forces it): every verb then prints
  * "Files drive is not on for this account yet" and exits 2.
  */
+import { FilesDriveCommand } from "./files-drive"
 import type { Argv } from "yargs"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
@@ -159,11 +160,13 @@ const LsCommand = cmd({
     run(args, async () => {
       const { drive, segments } = await driveFor(args.path, args)
       if (!segments.length) {
-        const { roots, freshness } = await drive.rootsWithFreshness()
+        const { roots, freshness, drive_mounts } = await drive.rootsWithFreshness()
         const top = roots.filter((r) => !r.parent_root_id)
         const fresh = freshnessLine(freshness)
         const lines = top.map((r) => `${(r.name + "/").padEnd(24)} ${r.usage_bytes !== undefined ? formatBytes(r.usage_bytes) : ""}${r.policy.write ? "" : "  read-only"}${r.policy.protected ? "  protected" : ""}`)
-        out(args, { computer_id: drive.computerId, roots, freshness }, [`${drive.name}${fresh ? `  ${fresh}` : ""}`, ...lines].join("\n"))
+        // Virtual descriptors are never added to physical roots or resolvePath.
+        const virtual = drive_mounts ?? { unavailable: "This runtime did not supply virtual Drive descriptors." }
+        out(args, { computer_id: drive.computerId, roots, freshness, drive_mounts: virtual }, [`${drive.name}${fresh ? `  ${fresh}` : ""}`, ...lines, "Drive (virtual, read-only; use gizzi files drive):", JSON.stringify(virtual)].join("\n"))
         return
       }
       const at = await resolvePath(drive, segments)
@@ -796,6 +799,7 @@ export const FilesCommand = cmd({
   describe: "your computers' files: ls, cat, get, put, cp, mv, rm, mkdir, share, pin, versions, trash, search, wake, mount",
   builder: (yargs: Argv) =>
     yargs
+      .command(FilesDriveCommand)
       .command(LsCommand)
       .command(CatCommand)
       .command(GetCommand)

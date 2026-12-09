@@ -20,6 +20,7 @@ import { ShellTool } from "@/runtime/tools/builtins/shell"
 import { InboxTool } from "@/runtime/tools/builtins/inbox"
 import { CurrentTimeTool } from "@/runtime/tools/builtins/current-time"
 import { LookupTool } from "@/runtime/tools/builtins/lookup"
+import { DriveSearchTool, DriveReadTool, driveToolsAvailable } from "@/runtime/tools/builtins/drive"
 import { SendUserMessageTool } from "@/runtime/tools/builtins/send-user-message"
 import { AutomationTool } from "@/runtime/tools/builtins/automation"
 import { AskUserLaterTool } from "@/runtime/tools/builtins/ask-user-later"
@@ -60,6 +61,7 @@ import { ApplyPatchTool } from "@/runtime/tools/builtins/apply_patch"
 import { FolderAccessTool } from "@/runtime/tools/builtins/folder-access"
 import { NotebookEditTool } from "@/runtime/tools/builtins/notebook"
 import { MemoryWriteTool } from "@/runtime/tools/builtins/memory-write"
+import { MemoryUpdateTool } from "@/runtime/tools/builtins/memory-update"
 import { KnowledgeFlagTool } from "@/runtime/tools/builtins/knowledge-flag"
 import { ProjectStatusTool } from "@/runtime/tools/builtins/project-status"
 import { MemoryRecallTool } from "@/runtime/tools/builtins/memory-recall"
@@ -330,6 +332,8 @@ export namespace ToolRegistry {
       NotebookEditTool,
       MdxGraphTool,
       MemoryWriteTool,
+      // One existing memory by id, in place (about: user, or a bot's own memory with about: self).
+      MemoryUpdateTool,
       KnowledgeFlagTool,
       ProjectStatusTool,
       MemoryRecallTool,
@@ -409,7 +413,12 @@ export namespace ToolRegistry {
     sessionID?: string,
     turn?: TurnOptions,
   ) {
-    const tools = await all(turn)
+    const baseTools = await all(turn)
+    // The base catalog may be cached. Never add session-scoped tools to it:
+    // another session could inherit them, and repeated calls would duplicate them.
+    const tools: Tool.Info[] = await driveToolsAvailable(sessionID)
+      ? [...baseTools, DriveSearchTool, DriveReadTool]
+      : baseTools
     const result = await Promise.all(
       tools
         .filter((t) => {

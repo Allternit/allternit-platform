@@ -7,6 +7,8 @@ import { chatgptDots, PACING } from "./index.js";
 
 export interface DotsVendorContext {
   subscriptionProfile?: (provider: string) => Promise<{ dir: string; account_id: string } | null>;
+  /** The preferred ready account's browser: "safari" sends the dots through the Safari lane (macOS). */
+  subscriptionBrowser?: (provider: string) => Promise<{ browser: "chrome" | "safari"; account_id: string } | null>;
 }
 
 export function createAaiRegistration(env: NodeJS.ProcessEnv, ctx: DotsVendorContext = {}) {
@@ -19,6 +21,12 @@ export function createAaiRegistration(env: NodeJS.ProcessEnv, ctx: DotsVendorCon
       profileDir: env.SUBS_GATEWAY_DOTS_PROFILE_DIR || undefined,
       resolveProfileDir: ctx.subscriptionProfile
         ? async () => (await ctx.subscriptionProfile!("chatgpt"))?.dir
+        : undefined,
+      resolveBrowser: ctx.subscriptionBrowser
+        ? async () => {
+            const b = await ctx.subscriptionBrowser!("chatgpt");
+            return b ? { browser: b.browser, laneKey: b.account_id } : null;
+          }
         : undefined,
       userConsented: env.SUBS_GATEWAY_DOTS_CONSENT === "1",
       dotRef: env.SUBS_GATEWAY_DOTS_DEFAULT_DOT || undefined,

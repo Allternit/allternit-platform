@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -50,7 +49,7 @@ import com.allternit.feature.artifacts.LibrarySpinner
 import com.allternit.feature.artifacts.PillRow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -158,7 +157,7 @@ internal fun AgentHubScreen(host: BotsHost, store: BotModeStore, nav: BotNavigat
         }
     }
     pendingDelete?.let { a ->
-        ConfirmSheet("Delete ${a.displayName}?", "This permanently deletes the agent. This can't be undone.", "Delete", "hubDeleteConfirm", onDismiss = { pendingDelete = null }) {
+        ConfirmSheet("Delete ${a.displayName}?", "Supported runtimes retain the bot for 30 days. Undo appears only with a server receipt; older runtimes may delete permanently.", "Delete", "hubDeleteConfirm", onDismiss = { pendingDelete = null }) {
             pendingDelete = null
             scope.launch {
                 when (val r = BotsApi.deleteAgent(a.id)) {
@@ -194,72 +193,17 @@ private fun AgentGroup(list: List<BotRecord>, store: BotModeStore, nav: BotNavig
 }
 
 /**
- * The agent editor (iOS AgentDetailView): Edit name, look and job; the system prompt, greeting and
- * suggested prompts; the model (Pick a Brain); workspace files; webhook triggers; behavior; Publish.
+ * The bot's settings (iOS AgentDetailView): since Shell IA M1 the eight hub rows (Behavior, Memory, Abilities,
+ * Triggers, Knowledge and files, Limits, Runs on, Look) in [BotSettingsHubView]. Every control this list had
+ * (prompts, greeting, model, workspace files, webhook triggers, run limits, Publish) lives on a hub page.
  */
 @Composable
-internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNavigator, host: BotsHost? = null) {
-    val c = AllternitTheme.colors
-    val scope = rememberCoroutineScope()
-    var promptOpen by remember { mutableStateOf(false) }
-    var greetingOpen by remember { mutableStateOf(false) }
-    var filesOpen by remember { mutableStateOf(false) }
-    var webhooksOpen by remember { mutableStateOf(false) }
-    var publishOpen by remember { mutableStateOf(false) }
-    var editOpen by remember { mutableStateOf(false) }
-    var behaviorOpen by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberDockSourceScrollState()).padding(vertical = 8.dp).testTag("agentDetail")) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BotAvatar(bot, 52.dp)
-            Column(Modifier.weight(1f)) {
-                com.allternit.core.design.BotNameText(bot.displayName, color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text(bot.tagline, color = c.textSecondary, fontSize = 13.sp, maxLines = 2)
-            }
-        }
-        if (bot.isBot) RowGroup { NavRow("Edit name, look and job", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "agentEditLook") { editOpen = true } }
-        SectionHeader("Identity")
-        RowGroup {
-            NavRow("System prompt", com.allternit.core.design.R.drawable.ph_file_text, if (bot.systemPrompt.isNullOrEmpty()) "Add" else "Edit", "agentSystemPrompt", last = false) { promptOpen = true }
-            NavRow("Greeting", com.allternit.core.design.R.drawable.ph_hand, if (bot.greeting.isNullOrEmpty()) "Add" else "Edit", "agentGreeting") { greetingOpen = true }
-        }
-        Text("Both prompt sources are active: the platform layers the persona and instruction files with the system prompt — neither overrides the other.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-        SectionHeader("Model")
-        RowGroup { BotModelRow(bot, host?.backend, nav, onChanged = { scope.launch { store.refreshAgents() } }, testTag = "agentModel", onOpenConnections = host?.openConnections) }
-        SectionHeader("Workspace files")
-        RowGroup { NavRow("Workspace files", com.allternit.core.design.R.drawable.ph_folder, null, "agentWorkspaceFiles") { filesOpen = true } }
-        SectionHeader("Behavior")
-        RowGroup {
-            NavRow("Behavior", DesignR.drawable.ph_sliders_horizontal, "View", "agentBehavior", last = false) { behaviorOpen = true }
-            NavRow("Webhook triggers", DesignR.drawable.ph_webhooks_logo, null, "agentWebhooks") { webhooksOpen = true }
-        }
-        SectionHeader("Marketplace")
-        RowGroup { NavRow("Publish to Marketplace", DesignR.drawable.ph_upload_simple, null, "agentPublish") { publishOpen = true } }
-        Text("Shares a snapshot of this agent so others can install their own copy.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-    }
-    if (promptOpen) TextEditSheet("System Prompt", bot.systemPrompt.orEmpty(), "agentPromptSheet", onDismiss = { promptOpen = false }) { text ->
-        val r = BotsApi.updateAgent(bot.id, buildJsonObject { put("system_prompt", text) })
-        if (r is BotsResult.Ok) { promptOpen = false; store.refreshAgents() }
-        (r as? BotsResult.Failed)?.message
-    }
-    if (greetingOpen) GreetingEditorSheet(bot, onDismiss = { greetingOpen = false }) { greetingOpen = false; scope.launch { store.refreshAgents() } }
-    if (filesOpen) BotWorkspaceFilesSheet(bot, nav, onDismiss = { filesOpen = false })
-    if (webhooksOpen) BotWebhooksSheet(onDismiss = { webhooksOpen = false })
-    if (publishOpen) PublishAgentSheet(bot, onDismiss = { publishOpen = false })
-    if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }) { editOpen = false; scope.launch { store.refreshAgents() } }
-    if (behaviorOpen) LibrarySheet(title = "Behavior", testTag = "agentBehaviorSheet", onDismiss = { behaviorOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { behaviorOpen = false }) {
-        RowGroup(Modifier.padding(vertical = 8.dp)) {
-            NavRow("Type", null, bot.type, "behaviorType", last = false) {}
-            NavRow("Trust tier", null, bot.trustTier, "behaviorTrust", last = false) {}
-            NavRow("Max iterations", null, bot.raw["max_iterations"]?.let { (it as? JsonPrimitive)?.content } ?: "—", "behaviorIterations", last = false) {}
-            NavRow("Temperature", null, bot.raw["temperature"]?.let { (it as? JsonPrimitive)?.content } ?: "—", "behaviorTemperature") {}
-        }
-        Text("These values are set when the agent is created. Edit them from the agent registry on the web.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(20.dp))
-    }
-}
+internal fun AgentDetailView(bot: BotRecord, store: BotModeStore, nav: BotNavigator, host: BotsHost? = null) =
+    BotSettingsHubView(bot, store, nav, host)
 
 /** A long text editor sheet (iOS SystemPromptEditorSheet). [onSave] returns an error or null. */
 @Composable
-private fun TextEditSheet(title: String, initial: String, testTag: String, onDismiss: () -> Unit, onSave: suspend (String) -> String?) {
+internal fun TextEditSheet(title: String, initial: String, testTag: String, onDismiss: () -> Unit, onSave: suspend (String) -> String?) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(initial) }
@@ -281,7 +225,7 @@ private fun TextEditSheet(title: String, initial: String, testTag: String, onDis
 
 /** iOS GreetingEditorSheet: the greeting and up to four suggested prompts (blank rows dropped). */
 @Composable
-private fun GreetingEditorSheet(bot: BotRecord, onDismiss: () -> Unit, onSaved: () -> Unit) {
+internal fun GreetingEditorSheet(bot: BotRecord, onDismiss: () -> Unit, onSaved: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var greeting by remember { mutableStateOf(bot.greeting.orEmpty()) }
@@ -569,7 +513,7 @@ private fun RateSheet(id: String, onDismiss: () -> Unit, onSaved: () -> Unit) {
 
 /** iOS PublishAgentSheet: title, category, tags, description, and what publishing shares. */
 @Composable
-private fun PublishAgentSheet(bot: BotRecord, onDismiss: () -> Unit) {
+internal fun PublishAgentSheet(bot: BotRecord, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(bot.displayName) }

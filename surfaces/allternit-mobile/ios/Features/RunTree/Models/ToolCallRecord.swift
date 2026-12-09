@@ -52,6 +52,43 @@ struct ToolCallRecord: Identifiable, Equatable, Sendable {
     /// A subagent spawn (Task / Agent / delegate tools) — web `isAgentStep`.
     var isAgentStep: Bool { ToolDescriber.isAgentTool(toolName) }
 
+    /// The computer toolset's `run_subtask` / `run_parallel` (the member is the tool's own
+    /// name or rides in `input.action`). Drawn as a computer subagent line (Agents wall P9).
+    var isComputerSubagent: Bool {
+        let n = ToolDescriber.normalized(toolName)
+        let members: Set<String> = ["runsubtask", "runskill", "runparallel"]
+        if members.contains(where: { n.hasSuffix($0) }) { return true }
+        let action = ToolDescriber.normalized(input["action"] ?? input["member"] ?? "")
+        return n.contains("computer") && members.contains(action)
+    }
+
+    /// The result JSON; also reads a `content[0].text` wrapper.
+    private var outputJSON: [String: Any]? {
+        func parse(_ t: String) -> [String: Any]? {
+            t.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        guard let o = output, var j = parse(o) else { return nil }
+        if j["run_id"] == nil, let c = j["content"] as? [[String: Any]], let t = c.first?["text"] as? String, let inner = parse(t) { j = inner }
+        return j
+    }
+
+    /// The child's own run id (`sess_9:t1a2b3c4`), from the tool RESULT. Never the
+    /// input's `run_id`: that is the parent (the gizzi session). Nil until the result arrives.
+    var computerRunId: String? {
+        for v in [outputJSON?["run_id"] as? String, outputJSON?["child_run_id"] as? String] {
+            if let v, !v.isEmpty { return v }
+        }
+        return nil
+    }
+
+    var computerOutputStatus: String? { outputJSON?["status"] as? String }
+
+    /// The child's report back, when the result has one.
+    var computerOutputMessage: String? {
+        if let j = outputJSON { return (j["message"] as? String) ?? (j["summary"] as? String) }
+        return nil
+    }
+
     /// Delivery receipt for a message_agent call: "Queued", "Queued · Pushed", "Delivered",
     /// "Read", "Answered", "Held", "Failed". Mirrors the web ReceiptChip (allternit-ai
     /// ReceiptChip.tsx) so every surface says the same words. Nil for other tools.

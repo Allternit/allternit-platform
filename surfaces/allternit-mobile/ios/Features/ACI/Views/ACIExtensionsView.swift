@@ -479,7 +479,7 @@ private struct ACIExtensionCard: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(`extension`.enabled ? "Disable extension" : "Enable extension")
                     Spacer()
-                    Button(action: onRemove) {
+                    Button(holdRole: .destructive, action: onRemove) {
                         Image(systemName: `extension`.owned ? "xmark" : "trash")
                             .font(.system(size: 15))
                             .foregroundColor(Color("TextTertiary"))
@@ -621,7 +621,7 @@ private struct ACIExtensionDetailSheet: View {
                                 dismiss()
                             }
                             ACIPillButton(title: `extension`.owned ? "Remove" : "Uninstall") {
-                                perform(.remove)
+                                NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove extension"))) { perform(.remove) }
                                 dismiss()
                             }
                         }

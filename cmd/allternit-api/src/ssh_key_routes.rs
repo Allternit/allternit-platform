@@ -1,4 +1,14 @@
 //! SSH Key API routes
+//!
+//! ## At-rest encryption (Shell IA B1)
+//!
+//! Private keys and passphrases (here) and inline keys and passwords on
+//! `ssh_connections` (ssh_routes.rs) are sealed with AES-256-GCM through
+//! [`seal_ssh_secret`] before they are written. The seal is strict: with no
+//! encryption key configured the write is refused (`encryption_unavailable`),
+//! never stored as plaintext. [`open_ssh_secret`] reads sealed values and
+//! still reads rows written before this change (un-prefixed plaintext).
+//! No route returns a stored private key, passphrase or password.
 
 use axum::extract::Extension;
 use axum::{
@@ -15,6 +25,47 @@ use tracing::warn;
 
 use crate::auth::AuthUser;
 use crate::AppState;
+
+/// No encryption key on this runtime, so a secret was not stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EncryptionUnavailable;
+
+pub(crate) const ENCRYPTION_UNAVAILABLE_MESSAGE: &str =
+    "This runtime has no encryption key, so the private key was not saved. Restart Allternit and try again.";
+
+/// The response for [`EncryptionUnavailable`].
+pub(crate) fn encryption_unavailable_body() -> serde_json::Value {
+    json!({ "error": "encryption_unavailable", "message": ENCRYPTION_UNAVAILABLE_MESSAGE })
+}
+
+/// Seal an SSH secret (private key, passphrase, password) for storage.
+/// `None` or empty stays `None`. Never returns plaintext.
+pub(crate) fn seal_ssh_secret(plain: Option<&str>) -> Result<Option<String>, EncryptionUnavailable> {
+    seal_ssh_secret_with(plain, crate::token_crypto::seal_strict)
+}
+
+fn seal_ssh_secret_with(
+    plain: Option<&str>,
+    seal: impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, EncryptionUnavailable> {
+    match plain {
+        None => Ok(None),
+        Some(value) if value.is_empty() => Ok(None),
+        Some(value) => seal(value)
+            .filter(|sealed| crate::token_crypto::is_sealed(sealed))
+            .map(Some)
+            .ok_or(EncryptionUnavailable),
+    }
+}
+
+/// Read a stored SSH secret. Sealed values are decrypted; legacy plaintext
+/// rows (written before secrets were sealed) are returned as they are. A
+/// sealed value that does not decrypt, or an empty one, is `None`.
+pub(crate) fn open_ssh_secret(stored: Option<&str>) -> Option<String> {
+    let stored = stored.filter(|s| !s.is_empty())?;
+    let plain = crate::token_crypto::open(stored);
+    (!plain.is_empty()).then_some(plain)
+}
 
 fn fingerprint_public_key(public_key: &str) -> String {
     let hash = md5::compute(public_key.trim().as_bytes());
@@ -110,8 +161,13 @@ async fn create_ssh_key(
     };
     let key_type = body.key_type.unwrap_or_else(|| "ed25519".to_string());
     let bits = body.bits.unwrap_or(256);
-    let private_key = body.private_key;
-    let passphrase = body.passphrase;
+    let (private_key, passphrase) = match (
+        seal_ssh_secret(body.private_key.as_deref()),
+        seal_ssh_secret(body.passphrase.as_deref()),
+    ) {
+        (Ok(k), Ok(p)) => (k, p),
+        _ => return (StatusCode::SERVICE_UNAVAILABLE, Json(encryption_unavailable_body())),
+    };
 
     let db = state.db.clone();
     let id = uuid::Uuid::new_v4().to_string();
@@ -178,6 +234,11 @@ async fn generate_ssh_key(
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "Name is required"})),
         );
+    }
+
+    // Refuse before generating: the private key could not be stored sealed.
+    if !crate::token_crypto::encryption_enabled() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(encryption_unavailable_body()));
     }
 
     let key_type = body.key_type.unwrap_or_else(|| "ed25519".to_string());
@@ -253,7 +314,12 @@ async fn generate_ssh_key(
     let user_id = user.user_id;
     let name2 = name.clone();
     let public_key2 = public_key.clone();
-    let private_key2 = private_key.clone();
+    let private_key2 = match seal_ssh_secret(Some(private_key.as_str())) {
+        Ok(sealed) => sealed,
+        Err(EncryptionUnavailable) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(encryption_unavailable_body()));
+        }
+    };
     let fingerprint2 = fingerprint.clone();
     let key_type2 = key_type.clone();
 
@@ -326,50 +392,16 @@ async fn import_ssh_key(
         );
     }
 
-    // Derive public key from private key using ssh-keygen -y
-    let tmp_dir =
-        std::env::temp_dir().join(format!("allternit_ssh_import_{}", uuid::Uuid::new_v4()));
-    let key_file = format!("{}/key", tmp_dir.to_string_lossy());
-
-    let pub_result = tokio::task::spawn_blocking({
-        let key_file = key_file.clone();
-        let private_key = private_key.clone();
-        let tmp_dir = tmp_dir.clone();
-        let passphrase = body.passphrase.clone();
-        move || {
-            std::fs::create_dir_all(&tmp_dir)?;
-            std::fs::write(&key_file, private_key)?;
-
-            let mut cmd = std::process::Command::new("ssh-keygen");
-            cmd.arg("-y").arg("-f").arg(&key_file);
-            if let Some(pp) = passphrase {
-                if !pp.is_empty() {
-                    cmd.arg("-P").arg(pp);
-                }
-            }
-
-            let output = cmd.output()?;
-            let public_key = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-            // Cleanup
-            let _ = std::fs::remove_file(&key_file);
-            let _ = std::fs::remove_dir(&tmp_dir);
-
-            if public_key.is_empty() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "Failed to derive public key",
-                ));
-            }
-
-            Ok::<_, std::io::Error>(public_key)
-        }
-    })
-    .await;
-
-    let public_key = match pub_result {
-        Ok(Ok(pk)) => pk,
-        _ => {
+    // Derive the public key in memory. (This used to write the plaintext
+    // private key to a temp file and pass the passphrase on the ssh-keygen
+    // command line, where any local process could read them.)
+    let passphrase_in = body.passphrase.as_deref().filter(|p| !p.is_empty());
+    let public_key = match russh::keys::decode_secret_key(&private_key, passphrase_in)
+        .ok()
+        .and_then(|key| key.public_key().to_openssh().ok())
+    {
+        Some(pk) => pk.trim().to_string(),
+        None => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({"error": "Failed to derive public key from private key"})),
@@ -390,7 +422,13 @@ async fn import_ssh_key(
     .to_string();
 
     let bits = if key_type == "rsa" { 4096i64 } else { 256i64 };
-    let passphrase = body.passphrase;
+    let (private_key, passphrase) = match (
+        seal_ssh_secret(Some(private_key.as_str())),
+        seal_ssh_secret(body.passphrase.as_deref()),
+    ) {
+        (Ok(k), Ok(p)) => (k, p),
+        _ => return (StatusCode::SERVICE_UNAVAILABLE, Json(encryption_unavailable_body())),
+    };
 
     let db = state.db.clone();
     let id = uuid::Uuid::new_v4().to_string();
@@ -621,4 +659,64 @@ struct SshKeyRow {
     last_used_at: Option<String>,
     created_at: String,
     updated_at: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA-not-a-real-key\n-----END OPENSSH PRIVATE KEY-----\n";
+
+    fn ensure_test_key() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            if std::env::var("ALLTERNIT_ENCRYPTION_KEY").is_err() {
+                std::env::set_var("ALLTERNIT_ENCRYPTION_KEY", "ssh-key-routes-test-key-0123456789abcdef");
+            }
+        });
+    }
+
+    #[test]
+    fn ssh_secret_seal_round_trips_and_never_stores_plaintext() {
+        ensure_test_key();
+        let sealed = seal_ssh_secret(Some(KEY)).unwrap().unwrap();
+        assert!(crate::token_crypto::is_sealed(&sealed), "{sealed}");
+        assert!(!sealed.contains("OPENSSH"));
+        assert_eq!(open_ssh_secret(Some(&sealed)).as_deref(), Some(KEY));
+    }
+
+    #[test]
+    fn ssh_secret_empty_values_stay_empty() {
+        ensure_test_key();
+        assert_eq!(seal_ssh_secret(None), Ok(None));
+        assert_eq!(seal_ssh_secret(Some("")), Ok(None));
+        assert_eq!(open_ssh_secret(None), None);
+        assert_eq!(open_ssh_secret(Some("")), None);
+    }
+
+    #[test]
+    fn ssh_secret_legacy_plaintext_rows_still_read() {
+        // Rows written before B1 hold the key as plain TEXT.
+        assert_eq!(open_ssh_secret(Some(KEY)).as_deref(), Some(KEY));
+    }
+
+    #[test]
+    fn ssh_secret_refuses_when_no_encryption_key() {
+        // No key configured: the strict sealer gives nothing, and the write is
+        // refused instead of falling back to plaintext.
+        assert_eq!(seal_ssh_secret_with(Some(KEY), |_| None), Err(EncryptionUnavailable));
+        // A sealer that hands back a `plain:` value is refused too.
+        assert_eq!(
+            seal_ssh_secret_with(Some(KEY), |p| Some(format!("plain:{p}"))),
+            Err(EncryptionUnavailable)
+        );
+    }
+
+    #[test]
+    fn ssh_secret_that_does_not_decrypt_is_unusable() {
+        ensure_test_key();
+        let foreign = crate::token_crypto::seal_v1_with("some-other-key", KEY).unwrap();
+        assert_eq!(open_ssh_secret(Some(&foreign)), None);
+    }
 }

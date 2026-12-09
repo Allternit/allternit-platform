@@ -10,6 +10,10 @@
     "computers-mcp": "./dist/index.js"
   },
   "exports": {
+    "./driver": {
+      "import": "./dist/driver.js",
+      "types": "./dist/driver.d.ts"
+    },
     ".": {
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"

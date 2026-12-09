@@ -221,6 +221,7 @@ struct ConnectorsListView: View {
 
             Spacer(minLength: 8)
 
+            ConnectionHardware(state: pendingConnectorId == connector.id ? .connecting : connector.isConnected ? .connected : .available, compact: true)
             VStack(alignment: .trailing, spacing: 4) {
                 actionButton(connector)
                 if connector.isConnected && TeamMapFlag.isOn {
@@ -242,7 +243,7 @@ struct ConnectorsListView: View {
         if pendingConnectorId == connector.id {
             ProgressView().frame(width: 72, height: 30)
         } else if connector.isConnected {
-            Button(action: { Task { await performDisconnect(connector) } }) {
+            Button(holdRole: .destructive, irreversible: true, action: { Task { await performDisconnect(connector) } }) {
                 Text("Connected")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.statusSuccess)

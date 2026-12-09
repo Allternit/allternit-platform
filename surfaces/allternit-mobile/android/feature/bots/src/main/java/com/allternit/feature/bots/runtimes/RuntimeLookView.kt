@@ -1,5 +1,9 @@
 package com.allternit.feature.bots.runtimes
 
+import com.allternit.feature.chat.runtimes.LineSeg
+import com.allternit.feature.chat.runtimes.LookLine
+import com.allternit.feature.chat.runtimes.LookTokens
+import com.allternit.feature.chat.runtimes.RuntimeEntry
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,11 +110,11 @@ private fun palettes(tk: LookTokens): Pair<Pal, Pal> {
     val nativeDark = tk.darkFlag == true || (tk.darkFlag != false && tk.darkPalette.isEmpty() && hex(tk.bg, Color.Black).luminance() < 0.4f)
     return if (nativeDark) {
         val l = tk.light
-        val light = base + GENERIC_LIGHT + l + mapOf("ac" to (l["ac"] ?: tk.ac), "ac2" to (l["ac2"] ?: if (tk.ac2 != null) tk.ac2 else l["ac"] ?: tk.ac))
+        val light = base + GENERIC_LIGHT + l + mapOf("ac" to (l["ac"] ?: tk.ac), "ac2" to (l["ac2"] ?: tk.ac2 ?: l["ac"] ?: tk.ac))
         fit(pal(light)) to pal(base)
     } else {
         val d = tk.darkPalette
-        val dark = base + GENERIC_DARK + d + mapOf("ac" to (d["ac"] ?: tk.ac), "ac2" to (d["ac2"] ?: if (tk.ac2 != null) tk.ac2 else d["ac"] ?: tk.ac))
+        val dark = base + GENERIC_DARK + d + mapOf("ac" to (d["ac"] ?: tk.ac), "ac2" to (d["ac2"] ?: tk.ac2 ?: d["ac"] ?: tk.ac))
         pal(base) to fit(pal(dark))
     }
 }
@@ -284,7 +288,8 @@ fun RuntimeLookView(
     @Composable
     fun AgentRow(text: String, streaming: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            if (!app && tk.answerGlyph != null) Text(tk.answerGlyph, style = base.copy(color = role(tk.answerGlyphRole)), modifier = Modifier.semantics { invisibleToUser() })
+            val glyph = tk.answerGlyph
+            if (!app && glyph != null) Text(glyph, style = base.copy(color = role(tk.answerGlyphRole)), modifier = Modifier.semantics { invisibleToUser() })
             Text(
                 buildAnnotatedString {
                     withStyle(SpanStyle(color = role(tk.answerRole))) { append(text) }

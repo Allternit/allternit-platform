@@ -5,6 +5,7 @@ import type { PermissionResult } from '../../utils/permissions/PermissionResult.
 import { isOutputLineTruncated } from '../../utils/terminal.js'
 import { DESCRIPTION, PROMPT } from './prompt.js'
 import { fenceUntrusted } from '../../../../../runtime/tools/guard/untrusted.js'
+import type { MCPToolResult } from '../../utils/mcpValidation.js'
 import {
   renderToolResultMessage,
   renderToolUseMessage,
@@ -70,10 +71,15 @@ export const MCPTool = buildTool({
     return isOutputLineTruncated(output)
   },
   mapToolResultToToolResultBlockParam(content, toolUseID) {
+    // At runtime an MCP result is a string or content blocks (text, images):
+    // fence every text the model reads, keep the other blocks as they are.
+    const result: MCPToolResult = content
     return {
       tool_use_id: toolUseID,
       type: 'tool_result',
-      content: fenceUntrusted(content, 'mcp'),
+      content: Array.isArray(result)
+        ? result.map(block => (block.type === 'text' ? { ...block, text: fenceUntrusted(block.text, 'mcp') } : block))
+        : fenceUntrusted(result ?? '', 'mcp'),
     }
   },
 } satisfies ToolDef<InputSchema, Output>)

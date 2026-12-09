@@ -100,7 +100,7 @@ struct ProjectPaneScreen: View {
                     if !added.isEmpty {
                         Menu("Remove view") {
                             ForEach(added, id: \.self) { option in
-                                Button(option.label, role: .destructive) {
+                                Button(holdTitle: option.label, role: .destructive) {
                                     added.removeAll { $0 == option }
                                     saveAdded()
                                     if kind == option { kind = .threads }
@@ -242,8 +242,6 @@ struct BotProjectThreadPage: View {
     @EnvironmentObject private var navigator: BotNavigator
     @State private var reopenError: String?
     @State private var siblings: [BotThread] = []
-    @State private var environment: ThreadEnvironment?
-    @State private var showEnvironment = false
     @State private var barDismissed = false
     @State private var barNote: String?
     @State private var barNoteIsError = false
@@ -255,7 +253,6 @@ struct BotProjectThreadPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            environmentItem
             branchBar
             if thread.awaitsApproval {
                 ThreadApprovalBar(thread: thread, siblings: siblings) { await reloadThread() }
@@ -282,10 +279,6 @@ struct BotProjectThreadPage: View {
         }
         .task(id: thread.id) {
             barDismissed = UserDefaults.standard.bool(forKey: Self.dismissKey(thread.id))
-            environment = try? await ThreadsClient.shared.environment(threadId: thread.id)
-        }
-        .sheet(isPresented: $showEnvironment) {
-            if let environment { ThreadEnvironmentSheet(environment: environment) }
         }
         .task {
             while !Task.isCancelled, thread.currentSessionId == nil {
@@ -296,26 +289,6 @@ struct BotProjectThreadPage: View {
     }
 
     private static func dismissKey(_ id: String) -> String { "thread.branchBar.dismissed.\(id)" }
-
-    @ViewBuilder private var environmentItem: some View {
-        if let env = environment, env.runsOn != nil || ThreadEnvironmentSheet.hasTools(env) {
-            Button { showEnvironment = true } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label("Runs on \(env.runsOn?.label ?? "this thread")", systemImage: "desktopcomputer")
-                    Image(systemName: "desktopcomputer")
-                }
-                .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .padding(.horizontal, 16)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background(Color("BgPrimary"))
-            .accessibilityLabel(env.runsOn.map { "Runs on \($0.label). Show tools" } ?? "Show tools")
-        }
-    }
 
     @ViewBuilder private var branchBar: some View {
         let pr = thread.prs?.first
@@ -490,20 +463,47 @@ struct BotProjectThreadPage: View {
     }
 }
 
-/// "Runs on" detail (G8): skills, memory and connectors; rows without data hide.
-struct ThreadEnvironmentSheet: View {
-    let environment: ThreadEnvironment
+/// Bot thread Details (Shell IA D3): what the thread header used to carry.
+/// Same order as web ThreadEnvironmentDetails + ThreadControls: Runs on, Tools
+/// (count) with its list, then Resolve thread. Purpose has no iOS thread
+/// field, so it has no row. Rows without data hide; Resolve shows only for a
+/// task that is not resolved or proposed.
+struct BotThreadDetailsSheet: View {
+    enum LoadState { case loading, loaded, failed }
+    let title: String
+    let status: String
+    let kind: String
+    let botName: String
+    let environmentState: LoadState
+    let environment: ThreadEnvironment?
+    let resolvable: Bool
+    let acting: Bool
+    let onResolve: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    static func hasTools(_ env: ThreadEnvironment) -> Bool {
-        guard let t = env.tools else { return false }
-        return !(t.skills ?? []).isEmpty || t.memory != nil || !(t.connectors ?? []).isEmpty
+    static func toolCount(_ env: ThreadEnvironment) -> Int {
+        guard let t = env.tools else { return 0 }
+        return (t.skills ?? []).count + (t.memory != nil ? 1 : 0) + (t.connectors ?? []).count
     }
 
     var body: some View {
         NavigationStack {
             List {
-                if let on = environment.runsOn {
+                // Always present: before this, every section hid when the
+                // environment fetch had no data (or failed silently), so the
+                // sheet opened blank.
+                Section("Thread") {
+                    LabeledContent("Name", value: title)
+                    LabeledContent("Bot", value: botName)
+                    if !kind.isEmpty { LabeledContent("Type", value: kind.capitalized) }
+                    if !status.isEmpty { LabeledContent("Status", value: status.capitalized) }
+                }
+                if environmentState == .loading {
+                    Section { HStack(spacing: 8) { ProgressView(); Text("Loading details…").foregroundColor(.secondary) } }
+                } else if environmentState == .failed {
+                    Section { Text("Couldn't load where this runs and its tools. Close and reopen to try again.").foregroundColor(.secondary) }
+                }
+                if let on = environment?.runsOn {
                     Section("Runs on") {
                         HStack {
                             Text(on.label)
@@ -514,20 +514,18 @@ struct ThreadEnvironmentSheet: View {
                         }
                     }
                 }
-                if let skills = environment.tools?.skills, !skills.isEmpty {
-                    Section("Skills") { ForEach(skills, id: \.id) { Text($0.name) } }
-                }
-                if let memory = environment.tools?.memory {
-                    Section("Memory") {
-                        HStack {
-                            Text(memory.scope.capitalized)
-                            if let count = memory.count { Spacer(); Text("\(count)").foregroundColor(.secondary) }
+                if let env = environment, Self.toolCount(env) > 0 {
+                    Section("Tools (\(Self.toolCount(env)))") {
+                        ForEach(env.tools?.skills ?? [], id: \.id) { s in
+                            HStack { Text(s.name); Spacer(); Text("Skill").foregroundColor(.secondary) }
                         }
-                    }
-                }
-                if let connectors = environment.tools?.connectors, !connectors.isEmpty {
-                    Section("Connectors") {
-                        ForEach(connectors, id: \.id) { c in
+                        if let memory = env.tools?.memory {
+                            HStack {
+                                Text("Memory · \(memory.scope.capitalized)")
+                                if let count = memory.count { Spacer(); Text("\(count)").foregroundColor(.secondary) }
+                            }
+                        }
+                        ForEach(env.tools?.connectors ?? [], id: \.id) { c in
                             HStack {
                                 Text(c.name)
                                 Spacer()
@@ -536,8 +534,16 @@ struct ThreadEnvironmentSheet: View {
                         }
                     }
                 }
+                if resolvable {
+                    Section {
+                        Button { dismiss(); onResolve() } label: {
+                            Text("Resolve thread").frame(maxWidth: .infinity)
+                        }
+                        .disabled(acting)
+                    }
+                }
             }
-            .navigationTitle("Environment")
+            .navigationTitle("Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

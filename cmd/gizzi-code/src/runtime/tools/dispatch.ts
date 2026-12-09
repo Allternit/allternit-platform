@@ -57,6 +57,7 @@ export namespace ToolDispatcher {
     ctx: Tool.Context,
     execute: (args: any, ctx: Tool.Context) => Promise<T>,
   ): Promise<T> {
+    ctx.abort.throwIfAborted();
     const sessionId = ctx.sessionID;
 
     // -1. The account's tool permissions: Block wins over everything below
@@ -203,6 +204,10 @@ export namespace ToolDispatcher {
       : execute;
 
     try {
+      // Hooks and approval gates above can outlive the shell command. Never
+      // dispatch a native, MCP or remote-host effect after that lifetime ends.
+      await assertNotBlocked(toolID, args, sessionId);
+      ctx.abort.throwIfAborted();
       const result = await run(args, ctx);
 
       // 3. Emit PostToolUse Hook

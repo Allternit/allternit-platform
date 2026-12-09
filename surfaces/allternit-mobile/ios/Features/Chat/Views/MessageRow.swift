@@ -204,6 +204,11 @@ struct MessageRow: View {
                     }
                 }
 
+                // runtime_card: the built-in runtime card (chat, bot and project transcripts).
+                ForEach(message.runtimeCards) { anchor in
+                    RuntimeCardPartView(anchor: anchor)
+                }
+
                 // lookup: the fact card (weather, time zones, conversion, link,
                 // places, images) drawn from the tool part, never retyped by the model.
                 ForEach(message.toolCalls) { call in
@@ -248,7 +253,7 @@ struct MessageRow: View {
                                     .foregroundColor(Color("TextSecondary"))
                             }
                         }
-                        if (!message.content.isEmpty || message.error == nil) && !holdsBubble {
+                        if (!message.content.isEmpty || message.error == nil) && !holdsBubble && !message.isRuntimeCardOnly {
                             bubble
                         }
                         if run.status.isActive, run.step > 0 {
@@ -269,7 +274,7 @@ struct MessageRow: View {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if (!message.content.isEmpty || message.error == nil) && !holdsBubble {
+                } else if (!message.content.isEmpty || message.error == nil) && !holdsBubble && !message.isRuntimeCardOnly {
                     bubble
                 }
 
@@ -332,7 +337,7 @@ struct MessageRow: View {
                 // Phase 8 action bar (Claude parity): copy / share / speak /
                 // 👍 / 👎 / retry under completed assistant replies. Hidden
                 // while streaming and on error cards (the card owns retry).
-                if message.role == "assistant", !message.isStreaming, message.error == nil {
+                if message.role == "assistant", !message.isStreaming, message.error == nil, !message.isRuntimeCardOnly {
                     MessageActionBar(
                         message: message,
                         isLastAssistant: isLastAssistant,
@@ -1409,5 +1414,154 @@ private struct McpTasksSection: View {
             guard let taskId = form.taskId else { return true }
             return store.tasks[taskId] == nil
         }
+    }
+}
+
+extension MessageRecord {
+    /// The server's synthetic runtime-card message: empty content, only runtime_card parts.
+    /// It renders the card alone: no bubble, no copy/share/speak/thumbs/retry actions.
+    var isRuntimeCardOnly: Bool {
+        content.isEmpty && !runtimeCards.isEmpty && toolCalls.isEmpty && reasoning.isEmpty
+    }
+}
+
+// MARK: - Bot-to-bot handoff strip (vendor bot cards, contract 4d `handoff` items)
+
+/// One row per handoff under a vendor bot's runtime card: "Sent to Muse · Delivered", with
+/// "Open <peer> card" and, when the link belongs to a chain, Pause chain / Resume chain.
+/// Rows come from the session's events (long poll, stopped when the card leaves the screen).
+/// Only names and receipt states are drawn: vendor text never reaches this strip.
+/// Pause and Resume are the owner's tap only (the request carries the person's session).
+struct RuntimeHandoffStrip: View {
+    let runtimeSessionId: String
+
+    @State private var rows: [RuntimeSessionHandoff] = []
+    @State private var pausedChains: Set<String> = []
+    @State private var busyChain: String? = nil
+    @State private var error: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(rows) { row in handoffRow(row) }
+            if let error {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.horizontal, 12)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Handoffs")
+        .task(id: runtimeSessionId) { await poll() }
+    }
+
+    private func handoffRow(_ row: RuntimeSessionHandoff) -> some View {
+        let chain = row.traceId
+        let isPaused = chain.map { pausedChains.contains($0) } ?? false
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .rotationEffect(row.direction == "in" ? .degrees(180) : .zero)
+                    .foregroundColor(Color("TextSecondary"))
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                Text(row.line)
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextPrimary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { actions(row, chain: chain, isPaused: isPaused) }
+                VStack(alignment: .leading, spacing: 2) { actions(row, chain: chain, isPaused: isPaused) }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
+    }
+
+    @ViewBuilder
+    private func actions(_ row: RuntimeSessionHandoff, chain: String?, isPaused: Bool) -> some View {
+        if let peerSession = row.peer.runtimeSessionId {
+            stripButton("Open \(row.peer.name) card", systemImage: "arrow.up.forward.app") {
+                Task { await openCard(peerSession) }
+            }
+        }
+        if let chain {
+            stripButton(isPaused ? "Resume chain" : "Pause chain", systemImage: isPaused ? "play.circle" : "pause.circle") {
+                Task { await toggle(chain: chain, pause: !isPaused) }
+            }
+            .disabled(busyChain == chain)
+        }
+    }
+
+    private func stripButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: { Haptics.selection(); action() }) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func poll() async {
+        var after = 0
+        var failures = 0
+        while !Task.isCancelled && failures < 3 {
+            do {
+                let events = try await RuntimeSessionsClient().events(id: runtimeSessionId, after: after, wait: 25)
+                failures = 0
+                after = max(after, events.seq)
+                let fresh = events.items.filter { $0.kind == "handoff" }
+                if !fresh.isEmpty {
+                    rows = RuntimeSessionHandoff.latest(rows.map(\.asItem) + fresh)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                failures += 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    private func toggle(chain: String, pause: Bool) async {
+        busyChain = chain
+        error = nil
+        defer { busyChain = nil }
+        do {
+            try await TaskBoardClient.setChainPaused(chain, paused: pause)
+            if pause { pausedChains.insert(chain) } else { pausedChains.remove(chain) }
+            Haptics.success()
+        } catch {
+            self.error = pause ? "Couldn’t pause the chain. Try again." : "Couldn’t resume the chain. Try again."
+        }
+    }
+
+    /// Opens the chat that holds a runtime session's card.
+    private func openCard(_ id: String) async {
+        error = nil
+        guard let session = try? await RuntimeSessionsClient().get(id: id),
+              let chat = session.host?.sessionId, !chat.isEmpty else {
+            error = "Couldn’t open that card."
+            return
+        }
+        DeepLinkRouter.shared.enqueue(.session(chat))
+    }
+}
+
+private extension RuntimeSessionHandoff {
+    /// Back to an item so `latest` can merge the old rows with fresh ones (the newest `seq` of a link wins).
+    var asItem: RuntimeSessionItem {
+        RuntimeSessionItem(handoff: self)
     }
 }

@@ -84,6 +84,7 @@ import { SkillRoutes } from "@/runtime/server/routes/skill"
 import { VcsRoutes } from "@/runtime/server/routes/vcs"
 import { PathRoutes } from "@/runtime/server/routes/path"
 import { MemoryRoutes } from "@/runtime/server/routes/memory"
+import { ReflectRoutes } from "@/runtime/server/routes/reflect"
 import { VaultRoutes } from "@/runtime/server/routes/vault"
 import { BrainRoutes } from "@/runtime/server/routes/brain"
 import { SandboxRoutes } from "@/runtime/server/routes/sandbox"
@@ -95,6 +96,7 @@ import { AcpRoutes } from "@/runtime/server/routes/acp"
 import { PeerRoutes } from "@/runtime/server/routes/peers"
 import { RuntimeHeartbeat } from "@/runtime/runtime-heartbeat"
 import { RuntimeRoutes } from "@/runtime/server/routes/runtime"
+import { RuntimeSessionInfoRoutes } from "@/runtime/server/routes/runtime-session-info"
 import { RemoteControlRoutes } from "@/runtime/server/routes/remote_control"
 import { TerminalRoutes } from "@/runtime/server/routes/terminal"
 import { SessionStartRoutes } from "@/runtime/server/routes/session-start"
@@ -440,6 +442,7 @@ export namespace Server {
         .route("/formatter", FormatterRoutes())
         .route("/skill", SkillRoutes())
         .route("/memory", MemoryRoutes())
+        .route("/reflect", ReflectRoutes())
         .route("/vault", VaultRoutes())
         .route("/brain", BrainRoutes())
         .route("/sandbox", SandboxRoutes())
@@ -448,6 +451,7 @@ export namespace Server {
         .route("/cowork", CoworkRoutes())
         .route("/acp", AcpRoutes())
         .route("/runtime", RuntimeRoutes())
+        .route("/runtime-session-info", RuntimeSessionInfoRoutes())
         .post(
           "/log",
           describeRoute({
@@ -547,6 +551,7 @@ export namespace Server {
             .route("/formatter", FormatterRoutes())
             .route("/skill", SkillRoutes())
             .route("/memory", MemoryRoutes())
+            .route("/reflect", ReflectRoutes())
             .route("/vault", VaultRoutes())
             .route("/brain", BrainRoutes())
             .route("/sandbox", SandboxRoutes())
@@ -565,6 +570,7 @@ export namespace Server {
             .route("/tui", TuiRoutes())
             .route("/acp", AcpRoutes())
             .route("/runtime", RuntimeRoutes())
+        .route("/runtime-session-info", RuntimeSessionInfoRoutes())
             .route("/remote-control", RemoteControlRoutes())
             .route("/terminal", TerminalRoutes())
             .route("/session-start", SessionStartRoutes())

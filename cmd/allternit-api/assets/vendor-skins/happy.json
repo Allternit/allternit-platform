@@ -1,0 +1,15 @@
+{
+  "header": "left",
+  "stampTop": "Today",
+  "composerLeft": "",
+  "composerRight": [
+    "mic"
+  ],
+  "send": "↑",
+  "placeholder": "Search or message",
+  "stepStatus": "",
+  "sources": [
+    "refs/happy App Store shots 1-2; bubbles have no source",
+    "Happy (slopus, Claude Code mobile client) iOS look. SOURCE: refs/happy/appstore-1..2.jpg (white screen; header = white pill workspace switcher with round avatar, name and chevron, plus round gear button; content grouped in #f4f4f6 rounded 20px sections with ~40px rows, coloured squircle icons, small grey meta right, blue unread dots, uppercase grey section labels TODAY/YESTERDAY; bottom bar = white \"Search\" pill + round icon buttons with soft shadow; IBM Plex Sans type). NO SOURCE for the message bubbles (the chat screen is only seen under the model picker), so messages stay plain: user = soft grey rounded block, bot = plain text. INFERRED: dark-mode values, composer placeholder, step row = grouped-list row. No font bundled; falls back to system sans."
+  ]
+}

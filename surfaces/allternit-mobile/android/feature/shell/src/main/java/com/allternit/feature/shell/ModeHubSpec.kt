@@ -27,11 +27,6 @@ import com.allternit.core.design.R as DesignR
  *  | Home  | meetings       | rail "meetings" (MeetingsScreen); drawer has it with no flag              |
  *  | Home  | customize      | rail "customize" (CustomizeRoot)                                          |
  *  | Home  | freeweights    | rail "models" (ModelsRoot, Catalog = Freeweights browse)                  |
- *  | Bots  | main-bot       | rail "bots" with BotsLaunch(openMain = true)                              |
- *  | Bots  | bots           | rail "bots" (BotsModeRoot launchpad)                                      |
- *  | Bots  | groups         | rail "bots" with BotsLaunch(route = BotRoute.Groups)                      |
- *  | Bots  | office         | rail "bots" with BotsLaunch(route = BotRoute.Office)                      |
- *  | Bots  | bot-projects   | rail "bots" (launchpad lists bot projects; BotRoute.Project needs a row)  |
  *  | Code  | sessions       | ShellPage.AllChats filtered to Code (the rail list)                       |
  *  | Code  | code-projects  | rail "projects"                                                           |
  *  | Code  | code-artifacts | rail "artifacts-library"                                                  |
@@ -43,17 +38,16 @@ import com.allternit.core.design.R as DesignR
  *  No contract section is "none": every row has a screen, so none is hidden. Icon gaps (no Phosphor drawable in
  *  core/design yet): Shapes, Timer, Barbell, Robot. A1 draws the nearest existing glyph (see [HubSection.icon]);
  *  adding the four drawables is a design-asset task, not part of this lane.
+ *
+ * Shell IA 2026-12-04 (step A1): Bots left the hub. It is a rail (ShellModeState.botsRail) opened from the
+ * A://BOTS row, so the hub has no Bots mode, sections or target.
  */
 
-/** How a section opens. A2/A3 map these onto ShellPage / BotsLaunch in WorkspaceShell. */
+/** How a section opens. WorkspaceShell maps these onto ShellPage. */
 internal sealed interface HubTarget {
     data object AllChats : HubTarget
     data class Rail(val id: String) : HubTarget
-    /** Bots mode root with a launch hint. */
-    data class Bots(val hint: BotsHint) : HubTarget
 }
-
-internal enum class BotsHint { Root, MainBot, Groups, Office }
 
 /** One contract row (CONTRACT.md "Sections per mode"). [more] is the "More" row label. */
 internal data class HubSection(
@@ -66,8 +60,12 @@ internal data class HubSection(
 )
 
 internal object ModeHubSpec {
-    /** MODE_BUTTONS order: Home, Bots, Code, ACI (ShellMode declaration order). */
-    val modes: List<ShellMode> = ShellMode.entries
+    /**
+     * What the mode switcher (orb pill, hub bar) lists: Home · Code (Eoj 12-05, Desktop SWITCHER_MODES, iOS switcherModes).
+     * Bots and ACI stay modes; reach them from the drawer's Bots and ACI rows. The collapsed orb still shows the current
+     * mode's glyph, ACI and Bots included.
+     */
+    val modes: List<ShellMode> = listOf(ShellMode.Home, ShellMode.Code)
 
     private val clockBack = DesignR.drawable.ph_clock_counter_clockwise
     private val folder = DesignR.drawable.ph_folder
@@ -83,11 +81,6 @@ internal object ModeHubSpec {
         HubSection("customize", "Customize", "Customize", DesignR.drawable.ph_sliders_horizontal, HubTarget.Rail("customize"), "Open Customize"),
         HubSection("freeweights", "Freeweights Studio", "Freeweights", DesignR.drawable.ph_cpu /* Barbell: none */, HubTarget.Rail("models"), "Open Freeweights"),
     )
-    private val bots = listOf(
-        HubSection("main-bot", "Main bot", "Main bot", DesignR.drawable.ph_star, HubTarget.Bots(BotsHint.MainBot), "Open main bot"),
-        HubSection("bots", "Bots", "Bots", DesignR.drawable.ph_cpu /* Robot: none */, HubTarget.Bots(BotsHint.Root), "All bots"),
-        HubSection("groups", "Group chats", "Groups", DesignR.drawable.ph_users_three, HubTarget.Bots(BotsHint.Groups), "All group chats"),
-    )
     private val code = listOf(
         HubSection("sessions", "Sessions", "Sessions", DesignR.drawable.ph_terminal_window, HubTarget.AllChats, "All sessions"),
         HubSection("code-projects", "Projects", "Projects", folder, HubTarget.Rail("projects"), "All projects"),
@@ -100,10 +93,13 @@ internal object ModeHubSpec {
         HubSection("teach", "Teach", "Teach", DesignR.drawable.ph_record_fill, HubTarget.Rail("site-apis"), "Open Teach"),
     )
 
-    /** The sections shown on Android for [mode]; a section with no native screen would be filtered here (none today). */
+    /**
+     * The sections shown on Android for [mode]; a section with no native screen would be filtered here (none today).
+     * Bots is not a hub mode: the hub opened on the Bots rail shows the picked mode, so Bots never reaches here; it
+     * falls back to Home rather than an empty shelf.
+     */
     fun sections(mode: ShellMode, projectsNewSeen: Boolean = true): List<HubSection> = when (mode) {
-        ShellMode.Home -> home
-        ShellMode.Bots -> bots
+        ShellMode.Home, ShellMode.Bots -> home
         ShellMode.Code -> code
         ShellMode.Aci -> aci
     }.map { s ->
@@ -194,4 +190,99 @@ internal fun rememberHubReducedMotion(): Boolean {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         }.getOrDefault(false)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shell IA 2026-12-04 (ModeHubSpec.modes = ShellIA.ShellMode since step A1).
+// Mirrors CONTRACT.md "2026-12-04 Shell IA" and allternit-ai
+// src/shell/mode-hub/contract.ts (#1644). Same ids, order and strings on every surface.
+// Storage keys are the SharedPreferences key names.
+// ---------------------------------------------------------------------------
+
+internal object ShellIA {
+    enum class ShellMode(val id: String, val label: String) {
+        Home("home", "Home"),
+        Code("code", "Code"),
+        Aci("aci", "ACI"),
+    }
+
+    /** The 12 ACI views in the default order O5. */
+    val aciViewIds: List<String> = listOf(
+        "browser", "computers", "projects", "artifacts", "automation", "catalog",
+        "files", "freeweights", "extensions", "teach", "meetings", "phones",
+    )
+
+    /** Android route / screen per ACI view (CONTRACT.md "View target table"). Files has no standalone route. */
+    val aciViewTargets: Map<String, String> = mapOf(
+        "browser" to "AciWebBrowser",
+        "computers" to "AciComputers",
+        "projects" to "ProjectsListScreen",
+        "artifacts" to "artifacts-library",
+        "automation" to "AutomationRoot",
+        "catalog" to "customize",
+        "files" to "AciFiles (inside the computers pane)",
+        "freeweights" to "ModelsRoot",
+        "extensions" to "AciExtensions",
+        "teach" to "AciTeachScreen",
+        "meetings" to "MeetingsScreens",
+        "phones" to "PhonesSheet",
+    )
+
+    enum class AciLayout(val id: String) { List("list"), Grid("grid"), Deck("deck") }
+
+    val aciDefaultBig: List<String> = listOf("browser", "computers")
+    val aciDefaultHidden: List<String> = emptyList()
+    val aciDefaultLayout: AciLayout = AciLayout.Grid
+    val aciDefaultWidgets: List<String> = listOf("computers", "needs-you", "next-task")
+    /** Default dock pins (web ACI_DOCK_DEFAULT_PINS; iOS ShellIA.aciDockDefaultPins), in dock order. */
+    val aciDockDefaultPins: List<String> = listOf("browser", "computers", "projects", "automation", "artifacts", "files", "catalog")
+
+    val recentsOptions: List<Int> = listOf(3, 5, 10)
+    const val RECENTS_DEFAULT: Int = 10
+
+    data class NewMenuItem(val id: String, val label: String)
+
+    val newMenuItems: List<NewMenuItem> = listOf(
+        NewMenuItem("new-chat", "New chat"),
+        NewMenuItem("new-code-session", "New Code session"),
+        NewMenuItem("new-automation-task", "New automation task"),
+        NewMenuItem("new-project", "New project"),
+        NewMenuItem("new-section", "New section"),
+    )
+
+    /** SharedPreferences keys (the same strings as web SHELL_KEYS). Existing keys stay unchanged. */
+    object Keys {
+        const val BOTS_OPEN = "allternit:rail:bots-open"
+        const val SECTIONS = "allternit:rail:sections"
+        const val RECENTS_COUNT = "allternit:rail:recents-count"
+        /** ACI views added straight to the rail (W3b): a JSON array of view ids, in the user's order. Default none. */
+        const val RAIL_VIEWS = "allternit:rail:views"
+        const val ACI_VIEWS = "allternit:aci:views"
+        const val ACI_LAYOUT = "allternit:aci:layout"
+        const val ACI_WIDGETS = "allternit:aci:widgets"
+        const val ACI_DOCK = "allternit:aci:dock"
+        const val PINNED = "allternit:rail:pinned"
+    }
+
+    data class ParsedHost(val user: String, val host: String, val port: Int)
+
+    /** user@host:port. Host may be a bracketed IPv6. Defaults: user root, port 22. */
+    val hostParseRegex = Regex("""^(?:([^@\s]+)@)?(\[[^\]]+\]|[^:@\s]+)(?::(\d+))?$""")
+
+    fun parseHost(input: String): ParsedHost? {
+        val m = hostParseRegex.matchEntire(input.trim()) ?: return null
+        val port = m.groups[3]?.value?.let { it.toIntOrNull() ?: return null } ?: 22
+        if (port < 1 || port > 65535) return null
+        return ParsedHost(m.groups[1]?.value ?: "root", m.groups[2]!!.value, port)
+    }
+
+    val hostParseVectors: List<Pair<String, ParsedHost?>> = listOf(
+        "example.com" to ParsedHost("root", "example.com", 22),
+        "eoj@10.0.0.5" to ParsedHost("eoj", "10.0.0.5", 22),
+        "build.local:2222" to ParsedHost("root", "build.local", 2222),
+        "deploy@box.example.com:2200" to ParsedHost("deploy", "box.example.com", 2200),
+        "ops@[fe80::1]:2222" to ParsedHost("ops", "[fe80::1]", 2222),
+        "not a host" to null,
+        "eoj@" to null,
+    )
 }

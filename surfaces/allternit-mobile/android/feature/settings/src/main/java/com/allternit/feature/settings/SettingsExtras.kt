@@ -19,7 +19,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -233,14 +233,14 @@ internal fun PurgeMemories(drive: String?, content: String, revision: String, on
                 onChange = { on -> chosen = if (on) chosen + e.index else chosen - e.index })
         }
     }
-    SButton(if (busy) "Deleting..." else "Delete ${chosen.size} forever", "purge_confirm", destructive = true, enabled = chosen.isNotEmpty() && !busy) { confirm = true }
+    SButton(if (busy) "Deleting..." else "Delete ${chosen.size} forever", "purge_confirm", destructive = true, confirmNavigation = true, enabled = chosen.isNotEmpty() && !busy) { confirm = true }
     SError(error)
     if (confirm) androidx.compose.material3.AlertDialog(
         onDismissRequest = { confirm = false },
         title = { androidx.compose.material3.Text("Delete ${chosen.size} forever?") },
         text = { androidx.compose.material3.Text("They are removed from the drive and its history.") },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
+            com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                 confirm = false
                 busy = true
                 scope.launch {

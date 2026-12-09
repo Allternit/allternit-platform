@@ -181,6 +181,24 @@ enum DockChrome: Equatable {
     /// `leading` is the x where the docked title starts (default 16); pass
     /// the trailing edge of the bar's leading control plus 12 when it has one.
     case overlay(barCenter: CGFloat, leading: CGFloat = PolishTokens.dockLeadRoot)
+    /// Like `overlay`, for a header row drawn right under the status bar of a
+    /// page that runs edge to edge: the bar's centre is the window's top
+    /// safe-area inset plus `barOffset`, in the same space as `overlay`.
+    /// The page measures that inset itself (`DockWindowSafeTopProbe`), so a
+    /// screen never reads `UIWindow.safeAreaInsets` in its `body`. That read
+    /// asks UIKit for the status bar, which asks SwiftUI's root for its
+    /// preferences in the middle of the update that is computing the screen:
+    /// an AttributeGraph cycle, after which SwiftUI keeps the screen's old
+    /// body, so a changing `description` stayed on its first value (I5b).
+    case overlayBelowStatusBar(barOffset: CGFloat, leading: CGFloat = PolishTokens.dockLeadRoot)
+
+    /// The docked title's leading x for the overlay chromes; nil for the nav bar.
+    fileprivate var overlayLeading: CGFloat? {
+        switch self {
+        case .navigationBar: return nil
+        case .overlay(_, let l), .overlayBelowStatusBar(_, let l): return l
+        }
+    }
 }
 
 /// Opt-in extras for a docking page whose header row the screen draws itself
@@ -289,7 +307,7 @@ private struct DockContentHeightKey: PreferenceKey {
 /// principal area. Put it inside a NavigationStack. With the default chrome the
 /// nav bar is forced inline; the docked title is drawn by this view in the bar.
 ///
-/// - `chrome`: `.navigationBar` (default) or `.overlay(barCenter:)`.
+/// - `chrome`: `.navigationBar` (default), `.overlay(barCenter:)` or `.overlayBelowStatusBar(barOffset:)`.
 ///
 /// A page that overflows by less than the dock distance gets clear room below
 /// its content so the title still finishes docking; a page that does not
@@ -325,6 +343,9 @@ struct DockingTitleScrollView<Content: View>: View {
     @State private var leadEnd: CGFloat = 0
     /// Width of the nav bar's trailing items from its edge (measured), 0 = none.
     @State private var measuredTrail: CGFloat = 0
+    /// `.overlayBelowStatusBar`: the window's top safe-area inset, measured
+    /// outside the SwiftUI update; nil until the probe reports.
+    @State private var windowSafeTop: CGFloat?
     /// Top of the inline nav bar in window y (measured), nil until measured.
     /// Its controls sit in the 44 pt row under it. On iOS 26 the bar is taller
     /// than that row, so `safeTop - 22` put the docked title ~10 pt below the
@@ -475,6 +496,8 @@ struct DockingTitleScrollView<Content: View>: View {
             if usesNavBar {
                 DockLeadProbe(onChange: { leadEnd = $0 }, onTrailing: { measuredTrail = $0 },
                               onBarTop: { barTopWindow = $0 })
+            } else if case .overlayBelowStatusBar = chrome {
+                DockWindowSafeTopProbe { windowSafeTop = $0 }
             }
         }
         .onChange(of: frame.landed) { old, new in
@@ -538,7 +561,12 @@ struct DockingTitleScrollView<Content: View>: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .onDisappear { if offset > 0 { offset = max(offset, PolishTokens.dock) } }
-                content()
+                // Plain rows default to the system background (pure black in dark
+                // mode, not graphite), which drew black bands on Catalog and other
+                // list pages. Rows sit on the page colour; a row's own
+                // listRowBackground still wins.
+                Group { content() }
+                    .listRowBackground(listGrouped ? nil : Color("BgPrimary"))
                 if room > 0 {
                     // Bottom room so the title can finish docking (DockMath.bottomRoom).
                     Color.clear.frame(height: roomHeight)
@@ -590,6 +618,9 @@ struct DockingTitleScrollView<Content: View>: View {
         // measured, with safeTop - 22 until the probe reports.
         let barCenter: CGFloat = {
             if case .overlay(let c, _) = chrome { return c }
+            if case .overlayBelowStatusBar(let offset, _) = chrome {
+                return (windowSafeTop ?? DockWindowSafeTopProbe.lastTop) + offset
+            }
             if let top = barTopWindow, top.isFinite { return top - layerTop + 22 }
             return safeTop - 22
         }()
@@ -629,7 +660,7 @@ struct DockingTitleScrollView<Content: View>: View {
         let rtl = layoutDirection == .rightToLeft
         // dockX(leadEnd:) is max(16, leadEnd + 12); an overlay's `leading` is already dockX.
         let leadEndForMath: CGFloat = {
-            if case .overlay(_, let l) = chrome { return l - PolishTokens.dockLeadGap }
+            if let l = chrome.overlayLeading { return l - PolishTokens.dockLeadGap }
             return max(leadEnd, leadingReserveOverride ?? 0)
         }()
         let lift = g.lift
@@ -1153,6 +1184,59 @@ private struct DockLeadProbe: UIViewRepresentable {
     }
 }
 
+
+/// Reads the window's top safe-area inset for `.overlayBelowStatusBar`
+/// from UIKit, outside any SwiftUI update, and hands it over on the next
+/// turn. `lastTop` keeps the last value so the next page that opens is right
+/// on its first frame. Zero size, no touches.
+struct DockWindowSafeTopProbe: UIViewRepresentable {
+    var onChange: (CGFloat) -> Void
+
+    /// The last inset any page measured (0 before the first one).
+    @MainActor static var lastTop: CGFloat = 0
+
+    func makeUIView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.isUserInteractionEnabled = false
+        v.isAccessibilityElement = false
+        v.onChange = onChange
+        return v
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onChange = onChange
+    }
+
+    final class ProbeView: UIView {
+        var onChange: ((CGFloat) -> Void)?
+        private var last: CGFloat = .nan
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            report()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            report()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            report()
+        }
+
+        private func report() {
+            guard let window else { return }
+            let top = window.safeAreaInsets.top
+            guard top != last else { return }
+            last = top
+            DockWindowSafeTopProbe.lastTop = top
+            // UIKit can call these inside a SwiftUI commit; set state next turn.
+            Task { @MainActor [weak self] in self?.onChange?(top) }
+        }
+    }
+}
 
 /// Inset-grouped (a former Form) or plain list style; a ternary can't mix the
 /// two ListStyle types.

@@ -36,6 +36,8 @@ struct BotProjectPage: View {
     @State private var status: String?
     @State private var draft = ""
     @State private var sending = false
+    /// Holds the thread being created for a "To: <runtime>" send until it opens.
+    @State private var runtimeThread: ChatViewModel?
     @State private var dictationBase = ""
     @State private var isDictating = false
     @State private var startingBotId: String?
@@ -110,9 +112,7 @@ struct BotProjectPage: View {
                     breadcrumb
                     header
                     projectPadCard
-                    threadsCard
-                    conversation
-                        .id("conversation")
+                    NavigationLink("Drive · read only") { NativeDriveView(targetKind: "project", targetId: projectId) }
                     Button { withAnimation(.easeOut(duration: 0.2)) { showMore.toggle() } } label: {
                         HStack(spacing: 6) {
                             Image(systemName: showMore ? "chevron.up" : "chevron.down").font(.system(size: 12))
@@ -179,10 +179,10 @@ struct BotProjectPage: View {
             }
         }
         .alert("Delete project", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { deleteProject() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteProject() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Delete \"\(title)\"? Its threads aren't deleted: they stay with their bots, outside any project. This can't be undone.")
+            Text("Delete \"\(title)\"? Supported projects and captured children move to Recently deleted for up to 30 days. Older runtimes may delete permanently after the cancellation window.")
         }
         .fullScreenCover(isPresented: Binding(get: { sheet?.id == PageSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
             sheetContent(.customize)
@@ -268,7 +268,16 @@ struct BotProjectPage: View {
             colorHex: folderAppearance?.color ?? Appearance.defaultColor,
             onEdit: { sheet = .padEdit },
             onNeeds: { if waiting.isEmpty { (data.needsYou.first?.open ?? { sheet = .statusPage })() } else { openWaiting() } },
-            onStatus: { sheet = .statusPage }
+            onStatus: { sheet = .statusPage },
+            alContent: AnyView(VStack(alignment: .leading, spacing: 12) {
+                if let loadError { Text(loadError).font(.footnote).foregroundStyle(Theme.statusError) }
+                ProjectStatusCard(projectId: projectId) { sheet = .statusPage }
+                NativeProjectStatusTable(data: data)
+                conversation.id("conversation")
+            }),
+            threadsContent: AnyView(NativeProjectThreadsView(scope: "bot:\(projectId)", threads: threads, artifacts: artifacts,
+                extra: AnyView(Button("Thread graph") { sheet = .graph }.frame(minHeight: 44)),
+                onReopen: { reopen($0) }, onChanged: { await refresh() }))
         )
     }
 
@@ -693,6 +702,42 @@ struct BotProjectPage: View {
     private func send(_ staged: [StagedAttachment]) {
         let raw = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty, !sending else { Task { attachments.restore(staged) }; return }
+        // Contract E: a "To: <runtime>" chip sends this project's message to that runtime
+        // (the same picker, chip and `sendToRuntime` path as chat), in a new thread of the project.
+        if staged.isEmpty, let runtimeId = RuntimeTargetStore.shared.target?.id {
+            guard let bot = team.first ?? store.bots.first else {
+                status = "Add a bot to this project to send to a runtime."
+                return
+            }
+            sending = true
+            status = nil
+            draft = ""
+            let model = ChatViewModel()
+            runtimeThread = model
+            model.sessionContext.originSurface = "cowork"
+            model.sessionContext.projectId = projectId
+            model.sessionContext.agentId = bot.id
+            model.sessionContext.agentName = bot.botDisplayName
+            model.sendToRuntime(
+                raw, runtimeId: runtimeId,
+                onStarted: { session in
+                    sending = false
+                    runtimeThread = nil
+                    guard let session else { return }
+                    // As startThread: the thread joins this project before its chat opens.
+                    ProjectFolderStore.shared.remember(sessionId: session.id, projectId: projectId)
+                    Task { try? await BotProjectClient.shared.adoptThread(botId: bot.id, title: "New thread", sessionId: session.id, projectId: projectId) }
+                    navigator.open(.chat(botId: bot.id, sessionId: session.id))
+                },
+                onFailed: { message in
+                    sending = false
+                    runtimeThread = nil
+                    draft = raw
+                    status = FriendlyErrorMessage.from(message)
+                }
+            )
+            return
+        }
         let text = decorated(raw)
         sending = true
         status = nil

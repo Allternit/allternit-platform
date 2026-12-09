@@ -1,0 +1,54 @@
+/* hermes desktop skin. SOURCE: refs/hermes/desktop-preview.png (Hermes Desktop beta preview, light). Seen: white bordered rectangular user message boxes (~4px radius), plain agent text with bold lead-ins, grey 'Run Command' tool line, blue uppercase section labels, white composer with + / mic / black round send. INFERRED: dark palette (look-pack #0d1117), approval + task rows. */
+.card[data-vendor="hermes"] { --bg:#f8f9fd;--fg:#20242e;--mu:#6b7280;--ac:#2f5bd8;--ac2:#2f5bd8;--fill:#111318;--fillfg:#ffffff;--tint:rgba(32,36,46,.05);--rule:#e3e6ef;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#ffffff;--sk-user-fg:#20242e;--sk-bot-bg:transparent;--sk-line:#e3e6ef;--sk-quiet:#6b7280; font-family:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",sans-serif; font-size:14.5px; line-height:22px; letter-spacing:0; background:var(--bg); color:var(--fg); border-radius:12px; border:1px solid var(--sk-line); padding:12px 14px; gap:8px; background-image:linear-gradient(160deg,rgba(130,150,230,.07),transparent 40%); }
+:host([data-theme="dark"]) .card[data-vendor="hermes"] { --bg:#0d1117;--fg:#e6edf3;--mu:#8b949e;--ac:#58a6ff;--ac2:#58a6ff;--fill:#e6edf3;--fillfg:#0d1117;--tint:rgba(230,237,243,.07);--rule:#30363d;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#161b22;--sk-user-fg:#e6edf3;--sk-bot-bg:transparent;--sk-line:#30363d;--sk-quiet:#8b949e; }
+[data-vendor="hermes"] .rc-header { padding-bottom:2px;  }
+[data-vendor="hermes"] .rc-mark { width:22px;height:22px;border-radius:5px;background:var(--fill); }
+[data-vendor="hermes"] .rc-mark img { display:none; }
+[data-vendor="hermes"] .rc-name { font-size:15px; font-weight:600; letter-spacing:.01em; }
+[data-vendor="hermes"] .rc-sub { display:none; }
+[data-vendor="hermes"] .rc-status { font-size:12px; line-height:16px; color:var(--mu); }
+[data-vendor="hermes"] .rc-viewcap { background:var(--tint); color:var(--mu); font-size:12px; border-radius:999px; }
+[data-vendor="hermes"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="hermes"] .rc-body > * { flex:none; }
+[data-vendor="hermes"] .rc-body > .item, [data-vendor="hermes"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="hermes"] .item.rc-user { align-self:stretch; max-width:100%; background:var(--sk-user-bg); color:var(--sk-user-fg); border-radius:4px; padding:11px 18px; width:fit-content; border:1px solid var(--sk-line);width:auto;box-shadow:0 1px 2px rgba(20,30,60,.04); }
+[data-vendor="hermes"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="hermes"] .item.rc-bot { align-self:flex-start; max-width:100%; width:fit-content; color:var(--fg); background:transparent;padding:2px 0;border-radius:0;  }
+[data-vendor="hermes"] .rc-avatar { width:26px;height:26px;border-radius:50%;flex:none;background:var(--ac); }
+[data-vendor="hermes"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:11px; line-height:14px; color:var(--mu);  }
+[data-vendor="hermes"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--sk-line); }
+[data-vendor="hermes"] .rc-stamp.rc-new { color:var(--ac); }
+[data-vendor="hermes"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.6; }
+[data-vendor="hermes"] .rc-stamp.rc-stamp-top { justify-content:center; text-transform:none; letter-spacing:0; font-size:12px; }
+[data-vendor="hermes"] .rc-step { display:flex; align-items:center; gap:8px; border:0; background:transparent; border-radius:0px; padding:5px 10px; font-size:13px; line-height:18px; color:var(--fg); color:var(--mu);padding:2px 4px; }
+[data-vendor="hermes"] .rc-step .ln { min-height:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12.5px; }
+[data-vendor="hermes"] .rc-step .ln span { color:inherit; }
+[data-vendor="hermes"] .rc-step-status { margin-left:auto; opacity:.6; font-size:12.5px;  }
+[data-vendor="hermes"] .rc-routine, [data-vendor="hermes"] .rc-task { border:1px solid var(--sk-line); border-radius:12px; padding:8px 12px; align-items:center; font-size:13px; background:transparent;  }
+[data-vendor="hermes"] .rc-tag { background:transparent; padding:0; color:var(--mu); font-size:12.5px; }
+[data-vendor="hermes"] .rc-task-title { font-weight:500; }
+[data-vendor="hermes"] .rc-task-when { color:var(--mu); font-size:12.5px; }
+[data-vendor="hermes"] .rc-approval { background:transparent; border:1px solid var(--sk-line); border-radius:14px; padding:12px; font-size:13px; line-height:19px;  }
+[data-vendor="hermes"] .rc-approval-title { font-weight:600; font-size:14px; }
+[data-vendor="hermes"] .rc-approval-what { margin:4px 0 0; }
+[data-vendor="hermes"] .rc-approval-detail { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12px; opacity:.7; }
+[data-vendor="hermes"] .rc-approval-btns { gap:8px; margin-top:10px; }
+[data-vendor="hermes"] .rc-approval .btn, [data-vendor="hermes"] .rc-actions .btn { border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); border-radius:6px; padding:5px 14px; font-size:13px; min-height:30px; font-weight:500;  }
+[data-vendor="hermes"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="hermes"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="hermes"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="hermes"] .rc-composer { border:1px solid var(--sk-line); border-radius:8px; padding:8px 8px 8px 14px; background:var(--bg); gap:8px; margin-top:4px; box-shadow:0 1px 2px rgba(20,30,60,.05); }
+[data-vendor="hermes"] .rc-comp-left, [data-vendor="hermes"] .rc-comp-right { font-size:17px; color:var(--mu); line-height:32px; }
+[data-vendor="hermes"] .rc-input { font-size:14px; color:var(--fg); }
+[data-vendor="hermes"] .rc-send { width:32px; height:32px; border-radius:50%; border:0; background:var(--fill); color:var(--fillfg); font:inherit; font-size:16px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="hermes"] .rc-send:disabled { opacity:.35; }
+[data-vendor="hermes"] .rc-via, [data-vendor="hermes"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; }
+[data-vendor="hermes"] .rc-panel .btn { border-radius:6px; border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); padding:6px 16px; }
+[data-vendor="hermes"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="hermes"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="hermes"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="hermes"] .trow .when, [data-vendor="hermes"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="hermes"] .rc-name { white-space: nowrap; }

@@ -4,6 +4,7 @@ import { SessionStartRoutes, MODE_TO_ENGINE, appModeOf, originKey } from "../../
 import { PermissionNext } from "../../src/runtime/tools/guard/permission/next"
 import { Storage } from "../../src/runtime/session/storage/storage"
 import { tmpdir } from "../fixture/fixture"
+import { Instance } from "../../src/runtime/context/project/instance"
 
 const app = SessionStartRoutes()
 const origin = { surface: "ios", deviceName: "Test phone", depth: 0 }
@@ -20,7 +21,9 @@ describe("POST /session-start (engine kind)", () => {
     expect(body.kind).toBe("engine")
     expect(body.sessionId).toMatch(/^ses_/)
     expect(body.directory).toBe(path.resolve(tmp.path))
-    expect(await PermissionNext.getMode(body.sessionId)).toBe("plan")
+    // getMode reads per-project state, so it runs in the session's project.
+    const mode = await Instance.provide({ directory: body.directory, fn: () => PermissionNext.getMode(body.sessionId) })
+    expect(mode).toBe("plan")
     expect((await Storage.read<any>(originKey(body.sessionId))).deviceName).toBe("Test phone")
   })
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "2.28.0",
+  "version": "2.28.1",
   "name": "@allternit/gizzi-code",
   "description": "AI-powered terminal interface for the Allternit ecosystem",
   "type": "module",
@@ -44,7 +44,8 @@
   },
   "bin": {
     "gizzi": "./bin/gizzi.js",
-    "gizzi-code": "./bin/gizzi.js"
+    "gizzi-code": "./bin/gizzi.js",
+    "allternit-driver": "./bin/gizzi.js"
   },
   "exports": {
     "./*": "./src/*.ts"

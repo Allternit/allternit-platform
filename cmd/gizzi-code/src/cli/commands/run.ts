@@ -1,3 +1,7 @@
+import { Database, eq } from "@/runtime/session/storage/db"
+import { SessionTable } from "@/runtime/session/session.sql"
+import { platformSignedIn } from "@/runtime/bots/platform-api"
+import { createOwnedCliSession } from "@/runtime/session/owned-creation"
 import type { Argv } from "yargs"
 import path from "path"
 import { pathToFileURL } from "bun"
@@ -38,6 +42,7 @@ import { ToolPrinter, columns } from "@/cli/commands/run-print"
 import { TurnSummary } from "@/shared/util/turn-summary"
 import chalk from "@/shared/util/chalk"
 import { runOnComputer } from "@/cli/commands/computers"
+import { requireActiveGuidance } from "@/cli/commands/guidance-state"
 import { ModelThinking } from "@/runtime/providers/discovery/model-thinking"
 
 /** Every level some model takes; the check when the model has no row in model-thinking.json. */
@@ -116,6 +121,10 @@ export const RunCommand = cmd({
         type: "string",
         alias: ["m"],
         describe: "model to use in the format of provider/model",
+      })
+      .option("guidance", {
+        type: "string", choices: ["full", "lean", "auto"],
+        describe: "native Guidance profile (resume preserves choice when omitted)",
       })
       .option("agent", {
         type: "string",
@@ -308,7 +317,7 @@ export const RunCommand = cmd({
       .join(" ")
 
     if (args.on) {
-      process.exitCode = await runOnComputer(String(args.on), message, args.model, args.title)
+      process.exitCode = await runOnComputer(String(args.on), message, args.model, args.title, args.guidance as "full" | "lean" | "auto" | undefined)
       return
     }
 
@@ -441,8 +450,19 @@ export const RunCommand = cmd({
       if (baseID) return baseID
 
       const name = title()
+      if (!args.attach && await platformSignedIn()) {
+        const id = await createOwnedCliSession(name, args.model ? Provider.parseModel(args.model) : undefined)
+        // The API's engine must share this session store; never silently send
+        // the current run to an unrelated engine or manufacture a local row.
+        const existing = await sdk.session.get({ path: { sessionID: id } })
+        if (!existing.data) throw new Error("The authenticated runtime created a session on another engine; run with --on for that computer.")
+        Database.use(db => db.update(SessionTable).set({ directory: directory ?? process.cwd() }).where(eq(SessionTable.id, id)).run())
+        const updated = await sdk.session.update({ path: { sessionID: id }, body: { permission: rules } })
+        if (updated.error) throw new Error("Could not preserve this run's permission rules on the owned session")
+        return id
+      }
       const result = await sdk.session.create({
-        body: { title: name, permission: rules } as any,
+        body: { title: name, permission: rules, ...(args.guidance ? { guidance: args.guidance } : {}) } as any,
       })
       return (result.data as { id?: string } | undefined)?.id
     }
@@ -828,6 +848,15 @@ export const RunCommand = cmd({
       if (!sessionID) {
         UI.error("Session not found")
         process.exit(1)
+      }
+      if (args.guidance !== undefined) {
+        const selected = args.guidance as "full" | "lean" | "auto"
+        const current = await sdk.session.guidance({ path: { sessionID } })
+        if (current.error || !current.data) throw new Error(`Guidance unavailable: ${JSON.stringify(current.error ?? "no runtime state")}`)
+        const result = current.data.requested === selected ? current : await sdk.session.setGuidance({ path: { sessionID }, body: { mode: selected, expectedRevision: current.data.revision } })
+        if (result.error || !result.data) throw new Error(`Guidance unavailable: ${JSON.stringify(result.error ?? "no runtime state")}`)
+        const state = requireActiveGuidance(result.data, selected)
+        process.stderr.write(`Guidance: requested=${state.requested} effective=${state.effective} status=${state.status} pending=${state.pending ?? "none"} context=${state.context} reason=${state.reason}\n`)
       }
       await share(sdk, sessionID)
 

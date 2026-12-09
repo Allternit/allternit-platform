@@ -28,7 +28,19 @@ enum NotificationCategoryID {
     /// the app first, never approved from the lock screen.
     static let kernelApproval = "KERNEL_APPROVAL"
 
+    /// A text an agent wants to send from the iPhone, or an app asking for
+    /// Messages access (Native Bridge). Review and Deny only: a text is
+    /// approved on its full review screen, never from a notification.
+    static let textHold = "TEXT_HOLD"
+
     static let allACI: Set<String> = [aciApproval, aciHuman, aciBlocked]
+
+    /// MCP app events (platform #3645/#3661, contract C6). Event and watch
+    /// banners are Open only; the approval banner has Approve (device auth)
+    /// and Deny (destructive).
+    static let mcpEvent = "MCP_EVENT"
+    static let mcpEventApproval = "MCP_EVENT_APPROVAL"
+    static let mcpWatch = "MCP_WATCH"
 }
 
 /// Button identifiers. Fixed, like the categories.
@@ -64,6 +76,7 @@ enum NotificationStrings {
     static let signedOut = String(localized: "Open Allternit to sign in, then try again.")
     static let failed = String(localized: "That didn't go through. Open Allternit to try again.")
     static let alreadyHandled = String(localized: "Already handled")
+    static let reviewInApp = String(localized: "Open Allternit to review the exact text before it is sent.")
 }
 
 // MARK: - Categories
@@ -118,6 +131,17 @@ enum NotificationCategories {
                                    actions: [open], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.kernelApproval,
                                    actions: [open], intentIdentifiers: []),
+            // MCP app events. Approve needs the phone unlocked; Deny also works
+            // from the lock screen. Event and watch banners only open the app.
+            UNNotificationCategory(identifier: NotificationCategoryID.mcpEvent,
+                                   actions: [open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: NotificationCategoryID.mcpEventApproval,
+                                   actions: [approve, button(.deny, NotificationStrings.deny, [.destructive])],
+                                   intentIdentifiers: []),
+            UNNotificationCategory(identifier: NotificationCategoryID.mcpWatch,
+                                   actions: [open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: NotificationCategoryID.textHold,
+                                   actions: [review, deny], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.needsFix,
                                    actions: [button(.retry, NotificationStrings.retry, auth),
                                              button(.snooze, NotificationStrings.snooze, auth)],
@@ -199,6 +223,21 @@ enum NotificationActions {
         }
     }
 
+    /// Approve from a notification is refused for review-only items: text
+    /// holds (`subkind: "text_send"`), Messages access requests, any push in
+    /// the TEXT_HOLD category or marked `approveInline: false`, even when the
+    /// server sent them under a category with an Approve button. Pure, tested.
+    static func approveAllowed(category: String, data: [String: Any]) -> Bool {
+        if category == NotificationCategoryID.textHold { return false }
+        let subkind = data["subkind"] as? String
+        let kind = data["kind"] as? String
+        if subkind == "text_send" || subkind == "messages_access" || kind == "text_send" || kind == "messages_access" {
+            return false
+        }
+        if let inline = data["approveInline"] as? Bool, !inline { return false }
+        return true
+    }
+
     // MARK: Agent browser buttons (ACI_APPROVAL / ACI_HUMAN)
 
     /// What an agent browser button does. Pure, so it is tested.
@@ -246,6 +285,51 @@ enum NotificationActions {
                 case .humanDone(let computer): try await client.humanDone(computerId: computer, runtimeId: runtime, bearer: token)
                 case .stop(let run): try await client.stopRun(runId: run, runtimeId: runtime, bearer: token)
                 }
+            }
+            return .done
+        } catch {
+            return classify(error)
+        }
+    }
+
+    // MARK: MCP event approval (MCP_EVENT_APPROVAL)
+
+    /// The call an MCP event approval button turns into. Pure, so it is tested.
+    struct MCPEventRunCall: Equatable, Sendable {
+        let connector: String
+        let subscriptionId: String
+        let runId: String
+        /// `approve` or `deny`, the last path segment of `runs/:jid/:action`.
+        let verb: String
+    }
+
+    /// From the push's `data` (snake_case; camelCase is read too). nil when
+    /// the button does not belong to the category or an id is missing.
+    /// `subscription_id` is the events subscription the run belongs to: the
+    /// route path needs it (`/connectors/:id/events/subscriptions/:sid/runs/:jid/:action`).
+    static func mcpEventRunCall(category: String, action: NotificationActionID, data: [String: Any]) -> MCPEventRunCall? {
+        func value(_ snake: String, _ camel: String) -> String? {
+            ((data[snake] as? String) ?? (data[camel] as? String))?.nilIfBlank
+        }
+        guard category == NotificationCategoryID.mcpEventApproval, action == .approve || action == .deny,
+              let run = value("run_id", "runId"),
+              let connector = value("connector", "connectorId"),
+              let sid = value("subscription_id", "subscriptionId") else { return nil }
+        return MCPEventRunCall(connector: connector, subscriptionId: sid, runId: run,
+                               verb: action == .approve ? "approve" : "deny")
+    }
+
+    /// Runs an MCP event approval button against the push's own computer.
+    static func resolveMCPEvent(category: String, action: NotificationActionID, data: [String: Any]) async -> Result {
+        guard let call = mcpEventRunCall(category: category, action: action, data: data) else { return .invalid }
+        let credential = await BackgroundCredential.current()
+        guard let token = credential.token else { return .signedOut }
+        let runtime = ((data["runtime_id"] as? String) ?? (data["runtimeId"] as? String))?.nilIfBlank
+        do {
+            try await withTimeout(seconds: 25) {
+                try await McpServersClient.shared.actOnEventRun(
+                    connector: call.connector, subscriptionId: call.subscriptionId, runId: call.runId,
+                    verb: call.verb, runtimeId: runtime, bearer: token)
             }
             return .done
         } catch {
@@ -354,8 +438,19 @@ enum NotificationActions {
             await apply(followUp(for: result), request: request, inboxId: "", userInfo: userInfo)
             return
         }
+        if category == NotificationCategoryID.mcpEventApproval {
+            let assertion = await BackgroundAssertion.begin(name: "notification-\(action.rawValue)")
+            defer { Task { await assertion.end() } }
+            let result = await resolveMCPEvent(category: category, action: action, data: data)
+            await apply(followUp(for: result), request: request, inboxId: "", userInfo: userInfo)
+            return
+        }
         let inboxId = data["inboxId"] as? String ?? ""
         let reply = (response as? UNTextInputNotificationResponse)?.userText
+        if action == .approve, !approveAllowed(category: category, data: data) {
+            await apply(.notify(NotificationStrings.reviewInApp), request: request, inboxId: inboxId, userInfo: userInfo)
+            return
+        }
 
         let assertion = await BackgroundAssertion.begin(name: "notification-\(action.rawValue)")
         defer { Task { await assertion.end() } }

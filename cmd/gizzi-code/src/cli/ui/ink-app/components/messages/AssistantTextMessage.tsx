@@ -20,6 +20,9 @@ const CITE_RE = /\[\[cite:([^\]\s#]+)#L(\d+)(?:-L?(\d+))?\]\]/g;
 /** Turns [[cite:<ref>#L10-20]] tokens into a short dim-style `name:L10-20`. */
 export function formatCitations(text: string, names?: Record<string, string>): string {
   return text.replace(CITE_RE, (_m, ref: string, a: string, b?: string) => {
+    // Preserve the server locator in terminal output. It can be opened with
+    // /context drive citation <ref>, which verifies the original text hash.
+    if (ref.startsWith('file:gdrive:')) return `${ref}:L${a}${b ? `-${b}` : ''} (open with /context drive citation ${ref})`;
     const known = names?.[ref];
     const short = known ?? (ref.length > 24 ? '\u2026' + ref.slice(-20) : ref);
     return `${short}:L${a}${b ? `-${b}` : ''}`;

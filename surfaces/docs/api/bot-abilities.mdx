@@ -1,0 +1,117 @@
+---
+title: 'Bot abilities API'
+description: 'Read and change what a bot may use (MCP connectors, skills, plugins, tools) and its one permission level, plus the bot profile look fields.'
+---
+
+## Overview
+
+One read and one write for a bot's abilities: the MCP connectors it may use, its skills, plugins and tools, and how often it asks before acting. The fields are the same ones the [agent toolset](/api/agents#agent-toolset) and agent update routes write, so both keep working and stay in sync.
+
+| Ability | Stored in |
+| --- | --- |
+| `connectors` | `agents.mcp_connector_ids` |
+| `skills` | `agents.allowed_skills` |
+| `tools.allowed` | `agents.allowed_tools` |
+| `tools.permissions` | `agents.tool_permissions` |
+| `plugins` | agent `config.abilities.plugins` |
+| `permission_level` | agent `config.abilities.permissionLevel` |
+
+Both routes need a signed-in session and a bot the caller owns; any other bot id returns `404`.
+
+## `GET /api/v1/bots/:bot_id/abilities`
+
+```json
+{
+  "abilities": {
+    "bot_id": "bot_123",
+    "connectors": [{ "id": "mcp_1", "name": "Linear", "status": "enabled" }],
+    "mcp_servers": [{ "id": "mcp_1", "name": "Linear", "url": "https://…", "enabled": true, "bound": true }],
+    "connector_bindings": [],
+    "skills": ["research"],
+    "plugins": [],
+    "tools": {
+      "allowed": ["web_search"],
+      "permissions": { "web_search": "auto", "bash": "always_ask" }
+    },
+    "permission_level": "low_risk",
+    "permission_level_source": "default"
+  }
+}
+```
+
+- `connectors`: the bot's MCP connectors with their name and `status` (`enabled`, `disabled`, or `missing` when the connector was deleted).
+- `mcp_servers`: every MCP server of the user, with `bound` set for the ones on this bot. Use it to fill an add sheet.
+- `connector_bindings`: the bot's catalog connector bindings (`config.connectorBindings`), read only here; change them with `PATCH /api/v1/agents/:id`.
+- `tools.permissions`: every tool on the bot, `auto` when no permission is stored.
+- `permission_level_source`: `stored` when the level was set, `default` when the bot has none and runs at today's level.
+
+## `PUT /api/v1/bots/:bot_id/abilities`
+
+Every field is optional. A field you leave out keeps its stored value; a field you send replaces it.
+
+```json
+{
+  "connectors": ["mcp_1"],
+  "skills": ["research"],
+  "plugins": ["plugin_a"],
+  "tools": { "allowed": ["web_search"], "permissions": { "bash": "always_ask" } },
+  "permission_level": "ask"
+}
+```
+
+The answer is the same shape as `GET`. Errors are `400` for an unknown `permission_level`, an empty id, a connector the user does not own, a permission value other than `always_allow`, `always_ask` or `auto`, or a permission for a tool the bot does not have. A change bumps the agent `version` and writes one `agent_versions` snapshot.
+
+## Permission level
+
+One level per bot, set in the bot's settings:
+
+| Level | Label | What runs without asking |
+| --- | --- | --- |
+| `ask` | Ask every time | Nothing, except the runtime's private to-do list (`TodoWrite`). Every other tool asks a person first: reading and searching files, web search, the tools on the bot's allowed list, and the runtime's own built-in tools (memory, `run_code`, computer, question cards). |
+| `low_risk` | Allow low-risk | Read-only tools (read, list, search files, web search, to-dos), the tools on the bot's allowed list and the runtime's own built-in tools. Anything else asks a person, or is refused on a bot with an allowed list and no approval rules. |
+| `all` | Allow all | Everything `low_risk` runs, plus everything `low_risk` would send to a person, except risky calls (below), which still ask. A tool `low_risk` refuses (off the allowed list of a bot with no approval rules) is still refused. |
+
+A bot with no stored level runs at `low_risk`, which is how every bot ran before levels existed, so reading or saving abilities never loosens a bot. An unknown level is read as `low_risk`.
+
+What `all` still asks a person about. These are the platform's action classes (the same table the API's action reviewer uses), applied to each call:
+
+- Money: paying, charging, refunding, transferring, buying, subscribing.
+- Credentials: tools named for passwords, secrets, credentials, API or access keys, or access or auth tokens; writing a credential file such as `.env` or a private key; a shell command or file text that carries a secret.
+- Permanent deletes: delete-named tools, and shell commands that delete files (`rm`, `git clean`, `find -delete` and the like).
+- Signing documents, and granting computer access.
+- Send, upload, publish and deploy: sending mail or messages, `git push`, `npm publish`, `wrangler deploy` and similar.
+
+At `all`, a shell command the safety floor marks as never runs (for example a disk wipe or a fork bomb) is refused outright. At `ask` and `low_risk` it goes to a person, as before.
+
+What every level keeps:
+
+- Tools the account blocks (Settings, Connections, Tool permissions) stay refused.
+- A tool set to `always_ask` still asks.
+- The runtime's own safety rules, approval classes and sandbox are unchanged. A built-in tool that asks on its own (an MCP App confirmation, a credential fill, a send to another project) still asks at `all`.
+- The `GIZZI_BOT_BYPASS_PERMISSIONS` escape hatch never applies to a bot set to `ask`.
+
+How it is applied:
+
+- Bot turns: the bot marker sent to the runtime carries `permissionLevel`. For `ask` the API also adds the bot's allowed tools to its ask list and turns on its approval gate. With the Claude CLI brain, the runtime pre-approves only `TodoWrite` and passes ask rules (`--settings` with `permissions.ask`) for the read and search tools, the allowed list and its own bridge, so Claude Code asks even for reads it would otherwise run without a request; every request then goes to the approval flow. For `all`, the runtime answers each request with the rules above.
+- Cloud agent sessions: on a bot set to `ask`, the session runs as `always_ask` whatever `permission` the session asked for.
+
+## Bot profile look fields
+
+The bot profile (`config.botProfile`, saved with `POST`, `PUT` or `PATCH /api/v1/agents/:id`) also holds the bot's look, synced to every device:
+
+```json
+{
+  "config": {
+    "botProfile": {
+      "accentColor": "#3D6BFF",
+      "stage": { "variant": "aurora", "color": "#112233" }
+    }
+  }
+}
+```
+
+- `accentColor`: any 6-digit hex colour.
+- `stage.variant`: the background id (letters, digits, `-`, `_`, `:`; up to 64 characters).
+- `stage.color`: a 6-digit hex colour, or `null`.
+
+A save whose `botProfile` leaves out `stage` keeps the stored one, so apps that do not know about it yet do not erase it. Send `"stage": null` to clear it. A malformed `stage` returns `400`; every other profile field is stored as sent.

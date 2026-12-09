@@ -17,6 +17,14 @@ As you scroll, the tab row and the toolbar buttons move up into the top bar and 
 
 On phones, the same tabs are there, sized for the screen. Where they are on each phone app follows that app's own menus; no new tab is added to the iPhone rail.
 
+### Connection plugs
+
+Connector and MCP cards show a small cable, plug, and socket. A loose plug means the item is not connected or enabled. The plug seats when the existing connection or add operation succeeds. While setup runs, the plug moves toward the socket. An error leaves it unseated; the existing error message and action explain what to do.
+
+In a bot's Capabilities list, the socket names that bot. Its state shows whether the bot can use the connector or MCP server. Changing that bot's capability does not disconnect the account.
+
+Use the existing **List**, **Grid**, and **Deck** controls. Rows use a compact plug; cards have more room. The artwork follows the current theme and reduced-motion setting. It adds no new setup step or connection action.
+
 ### Connectors and MCP Apps
 
 A **connector** gives Gizzi your data and actions, such as your calendar or your files. An **MCP app** shows its own screen in your chat, such as a map or a chart you can click.
@@ -125,3 +133,9 @@ Every official cover uses the same frame: ink, the A://TERNIT wordmark, the item
 - Add from a Git repo: `AddFromGitDialog.tsx` → `POST /api/v1/skills/install-from-git` (`{url, dry_run}` lists `{skills, plugin}`; `{url, paths}` installs, pinned to the listed commit), in allternit-api `skill_catalog_install.rs`.
 - Import an agent: `ImportAgentDialog.tsx` → `GET /api/v1/agent-import/scan` and `POST /api/v1/agent-import/skills` (allternit-api `agent_capability_import.rs`); MCP servers through `POST /mcp/connectors`, the Soul through the bot workspace file API, memory through `/memory/drive/import-agents`.
 - Block type: `src/components/brand/block-type.ts` holds the full A:// alphabet (letters, digits, punctuation), copied from the brand master `Brand/Allternit/block-type/glyphs.json`. `AProtocolWordmark` (lockups such as A://TERNIT OFFICIAL) and `BlockText` (a word without the mark) both use it. Change the master first.
+
+## iPhone glass picker preview
+
+The December 7 local Simulator preview opens the full native Catalog from the drawer and Settings. Tap the category chip below the title to open a floating panel with All, Connectors, Skills, Plugins, MCP Apps, Commands, CLI tools, Webhooks, Sources and Publish. Pick a tile to change categories. The chip then shows that category; tap its × button to return to All. Tap outside the panel to close it.
+
+The panel floats above the content. It does not add category rows above the hero. Artifacts, app template groups and Find more connections use the same picker. Reduced Motion uses a short fade; Reduce Transparency uses a solid surface. This is a local design preview, not a store release.

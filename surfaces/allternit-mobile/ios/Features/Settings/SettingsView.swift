@@ -66,6 +66,7 @@ struct SettingsView: View {
     @State private var isBrainSpikePresented = false
     @State private var isMeetingsPresented = false
     #endif
+    @State private var isNBProbePresented = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -76,6 +77,10 @@ struct SettingsView: View {
                         ForEach(Array(SettingsRoot.entries.enumerated()), id: \.offset) { _, entry in
                             entryView(entry)
                         }
+                        NavigationLink { NativeProjectsLabsView() } label: {
+                            SettingsRowLabel(title: "Labs", systemImage: "flask", value: "Spaces · Beta", chevron: true)
+                                .frame(minHeight: 48).padding(.horizontal, 14)
+                        }.buttonStyle(.plain)
                     } else {
                         searchResults
                     }
@@ -123,6 +128,7 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $isBrainSpikePresented) { BrainSpikeView() }
             .navigationDestination(isPresented: $isMeetingsPresented) { MeetingsSettingsView() }
             #endif
+            .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .sheet(isPresented: $isCustomizePresented) { CustomizeSheet() }
             .sheet(isPresented: $isConnectorsPresented) { ConnectorsListView() }
             .task {
@@ -140,6 +146,7 @@ struct SettingsView: View {
             .onChange(of: plan.planName) { _, _ in rememberActivePlan() }
             .onAppear {
                 #if DEBUG
+                if launchArgumentEnabled("open-settings-privacy") { path.append(SettingsPageID.privacy) }
                 if launchArgumentEnabled("open-settings-memory") { path.append(SettingsPageID.memory) }
                 if launchArgumentEnabled("open-settings-connections") { path.append(SettingsPageID.subscriptions) }
                 if launchArgumentEnabled("open-settings-platform") { isPlatformPresented = true }
@@ -839,6 +846,11 @@ struct SettingsView: View {
                 ) { PhoneRowChevron() }
             }
             .buttonStyle(SettingsRowPress())
+            if NBProbeStore.isAvailable {
+                // Native Bridge P0 probe: Debug + TestFlight only (never App Store installs).
+                PhoneCardDivider()
+                actionRow("Messages probe (TestFlight)", systemImage: "tray.and.arrow.down") { isNBProbePresented = true }
+            }
             if filesDrive.isEnabled {
                 // Files drive dashboard: devices + wake setting, shares, audit.
                 PhoneCardDivider()
@@ -1031,7 +1043,7 @@ struct SettingsView: View {
             Button("Open Agent Hub") {
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    modeStore.selectBarItem(.agents)
+                    modeStore.openBotsRail()
                 }
             }
             .buttonStyle(SettingsQuietButtonStyle())

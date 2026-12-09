@@ -86,6 +86,14 @@ class ChatCallbacks(
     val onShareLink: () -> Unit = {},
     /** Tapping an artifact card (wave D: the shell opens ArtifactDetailsScreen / the V2 viewer). */
     val onOpenArtifact: ((ArtifactRecord) -> Unit)? = null,
+    /** A runtime card's `allternit://code/terminal/<id>` link: attach the Code terminal to it and switch to Code. Null = not handled here. */
+    val onOpenTerminal: ((String) -> Unit)? = null,
+    /** A first-party card's `allternit://connect/<pack>` link: open Connections at that pack's sign-in. Null = not handled here. */
+    val onOpenConnect: ((String) -> Unit)? = null,
+    /** A first-party card's `allternit://runtime-card/<id>` link (or "Open live card"): open the chat that holds it, by host session id. */
+    val onOpenSession: ((String) -> Unit)? = null,
+    /** A pack the vendor catalog carries; the link is refused otherwise. */
+    val isKnownPack: (String) -> Boolean = { false },
 )
 
 /** Builds the chat's backend on the shell's shared OkHttp client and API. */
@@ -151,6 +159,10 @@ fun ChatScreen(
     val messages = viewModel.messages
 
     val hasSession = viewModel.currentSessionId != null
+    // The newest runtime_card anchor of each session draws the card; earlier ones collapse.
+    val runtimeLatest = remember(messages.toList()) {
+        buildMap<String, String> { messages.forEach { m -> m.runtimeCards.forEachIndexed { i, id -> put(id, "${m.id}:rc$i") } } }
+    }
     val actions = remember(viewModel, callbacks, hasSession) {
         RowActions(
             onChooseModel = callbacks.onChooseModel,
@@ -262,6 +274,10 @@ fun ChatScreen(
         backend = backend,
         modifier = modifier.fillMaxSize(),
         resetKey = viewModel.currentSessionId,
+        onOpenTerminal = callbacks.onOpenTerminal,
+        onOpenConnect = callbacks.onOpenConnect,
+        onOpenSession = callbacks.onOpenSession,
+        isKnownPack = callbacks.isKnownPack,
         onReply = { text ->
             val (model, effort) = callbacks.currentModel()
             viewModel.send(ChatSendRequest(text = text, runtimeModelId = model, effort = effort, personTurn = true))
@@ -348,6 +364,7 @@ fun ChatScreen(
                             editedVersions = viewModel.editedVersions[m.id].orEmpty(),
                             backend = backend,
                             actions = actions,
+                            runtimeLatest = runtimeLatest,
                         )
                         }
                     }
@@ -387,6 +404,7 @@ fun ChatScreen(
         // Running generations: one chip each; tap opens the full view, press and hold peeks.
         RunningStrip()
         BrowserImageControls(viewModel)
+        GuidanceControl(viewModel)
         composer()
     }
     }

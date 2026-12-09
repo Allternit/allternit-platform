@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { toolEndpointFingerprint } from '../../utils/toolEndpointFingerprint'
 import { feature } from 'bun:bundle'
 import type {
   Base64ImageSource,
@@ -1804,6 +1805,7 @@ export const fetchToolsForClient = memoizeWithLRU(
               }),
             },
             isMcp: true,
+            mcpEndpointFingerprint: toolEndpointFingerprint(client.config),
             // Collapse whitespace: _meta is open to external MCP servers, and
             // a newline here would inject orphan lines into the deferred-tool
             // list (formatDeferredToolLine joins on '\n').

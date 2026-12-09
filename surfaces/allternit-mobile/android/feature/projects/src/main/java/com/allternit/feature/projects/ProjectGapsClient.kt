@@ -297,7 +297,7 @@ data class ActionApproval(val repo: String, val number: Int, val headSha: String
 
 private object GapNet {
     suspend fun api(method: String, path: String, body: JsonElement? = null): JsonElement =
-        LibraryNet.send(method, path, body).unwrap()
+        ProjectRuntime.send(method, path, body).unwrap()
 
     /** cloud-api `/api/v1/account-projects...` (camelCase org summaries, snake_case own rows). */
     suspend fun cloud(method: String, path: String, body: JsonElement? = null): JsonElement {

@@ -13,7 +13,7 @@ Each kind of event has its own switch. These are on until you turn them off:
 |---|---|---|
 | **Approval requests** | "Approval needed: Olive wants to: send the invoice email" | The thread, when there is one |
 | **Threads that need you** | "Olive needs you", with the question or reason | That thread |
-| **New messages** | The sender and the start of the message. Messages in a direct thread with someone you invited show the same way. When your main bot writes first (its first message, or its morning check-in), you see "(bot name) sent you a message" | That thread, or the bot phone for that channel |
+| **New messages** | The sender and the start of the message. Messages in a direct thread with someone you invited show the same way. On Allternit Desktop and ai.allternit.com, a message an agent sends you also notifies you, under the bot-thread switch. When your main bot writes first (its first message, or its morning check-in), you see "(bot name) sent you a message" | That thread, or the bot phone for that channel |
 | **Ended calls** | "Missed call from Sam", or "Call ended" after your bot finishes a call for you | The bot phone |
 | **AI subscription needs sign-in** | "Sign in to (subscription name) again" | Allternit |
 | **Usage alerts** | "You've used 80% of your monthly cloud budget" | Allternit |
@@ -59,7 +59,25 @@ An urgent notification that reaches you during quiet hours works like a pager: i
 
 Quiet hours are for your whole account, like the switches below, so they apply to every device, Allternit Desktop, ai.allternit.com, the m.allternit.com phone app and [Allternit Bots](/guides/allternit-bots-app). The switches still decide what you get at all: a kind you turned off isn't counted in the summary.
 
+Bots do not have their own quiet hours. In a bot's settings, **Limits** has a **Quiet hours** row that shows the current setting and opens **Settings, Notifications**, so there is one place to change it and it applies to every bot.
+
 For developers: [Quiet hours API](/api/notifications#quiet-hours).
+
+## App events and watches
+
+Apps you connect over MCP can wake a bot or feed a watch (see [Wake a bot from a connected app's events](/guides/wake-a-bot-from-app-events)). Three notifications come from that:
+
+| Event | What you see | On by default | Tapping it opens |
+|---|---|---|---|
+| **A bot needs your OK** | "A bot needs your OK", with a summary of the task. **Approve** (asks you to confirm it is you) and **Deny** buttons | Yes | The watch's chat thread, or the Needs you inbox when there is none |
+| **A watch needs you** | "A watch needs you": "Sign in again to keep it watching.", "It stopped watching." or "It hit its daily limit and paused." | Yes | The same |
+| **A woken bot finished** | The app's name, then the event line (160 characters at most) | Yes | The same |
+
+An approval is pushed once, even if Allternit restarts, and only while it is waiting (created in the last 2 hours). An approval nobody answers before its expiry time is resolved as rejected at that time.
+
+Raw events from an app (every new mail, every pull request) do not push one by one. Each one is a line in a digest by default: one summary push per window, counted from the first event, for example "5 app events: 3 pr.opened (GitHub), 2 invoice.created (Stripe)". The window is 60 minutes unless you change it. Events that were batched or dropped by the bot's triage, and events your own computer caused, never push.
+
+Each kind has a mode you can set per app event, **Push**, **Digest** or **Mute**. Mute sends nothing. A wake that finished is muted by muting its app event. Approvals and watches that need you count as "needs you" for [quiet hours](#quiet-hours); the other app notifications are normal level. Developers: [App event notification preferences](/api/notifications#app-event-notification-preferences).
 
 ## Job toasts
 

@@ -234,6 +234,18 @@ pub fn unlink(db: &DbHandle, id: &str, reason: &str) {
     super::withdraw(db, request_id(db, id).as_deref(), reason);
 }
 
+/// A held text (phone text or Mac iMessage, `gateway_runner::is_text_action`) behind this kernel
+/// request. The kernel inbox never approves one (it does not show the exact recipient and text):
+/// `authority::routes::resolve` answers 409 `review_required` before deciding. Deny is allowed.
+pub fn text_hold(db: &DbHandle, request_id: &str) -> bool {
+    let Some(row) = super::linked(db, request_id) else { return false };
+    if !matches!(row.store, Some(SourceStore::Gateway)) {
+        return false;
+    }
+    let Some(id) = row.source_ref else { return false };
+    crate::gateway_runner::is_text_hold(db, &id).unwrap_or(false)
+}
+
 /// Kernel inbox resolved a gateway approval: finish it like `respond_approval` (vendor forward,
 /// row update, held iMessage send), keep the token. Never calls the kernel.
 pub async fn write_back(state: &Arc<AppState>, id: &str, request_id: &str, approve: bool, token: Option<String>, actor: &str) {

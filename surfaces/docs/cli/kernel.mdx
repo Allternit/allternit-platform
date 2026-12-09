@@ -1,0 +1,96 @@
+---
+title: gizzi kernel
+description: "List the signed receipts the Allternit kernel wrote for your account, check the chain, show or set the kernel autonomy level, and list or remove trusted hosts"
+---
+
+## Overview
+
+`gizzi kernel` is the command group for the Allternit kernel. It has three commands: `receipts`, `autonomy` and `hosts`.
+
+`gizzi kernel receipts` lists your own kernel receipts, newest first, from the runtime's `GET /api/v1/kernel/receipts`. Each row is one decision the kernel recorded (what it allowed or refused), with its hash and signature.
+
+```bash
+gizzi kernel receipts
+gizzi kernel receipts --verify
+gizzi kernel receipts --json
+```
+
+## Receipts flags
+
+| Flag | What it does |
+| --- | --- |
+| `--verify` | Calls `GET /api/v1/kernel/receipts/verify`. It recomputes every hash, link and signature of your whole chain, and adds a CHECK column plus a summary line. Rows signed by an earlier kernel key show as `ok (previous key)`. That is not tampering. |
+| `--limit <n>` | How many of the newest receipts to list. Default 50, maximum 500. |
+| `--json` | Print `{ "receipts": [...] }`, plus `"verify"` when `--verify` is set. |
+
+The chain check covers the whole chain, not only the rows listed. If it fails, the failing row is marked `BAD` with the reason, the rows after it are `unchecked`, and the command exits with code 2.
+
+## Autonomy
+
+The autonomy level says how much the kernel lets agents do without asking you first. It is the same setting as the shield in Control Center.
+
+Two levels are stored: one in Allternit Cloud and one on this computer. Control Center and the phone apps show one level and write both, Cloud first and then the computer. The terminal can only write this computer's level, because Cloud accepts a change from a person's signed-in session only. `show` reads both. See [Autonomy level](/api/aci#autonomy-level) for the routes.
+
+```bash
+gizzi kernel autonomy show
+gizzi kernel autonomy set balanced
+gizzi kernel autonomy set ask_first --json
+```
+
+| Level | Control Center name | What it means |
+| --- | --- | --- |
+| `ask_first` | ask-first | Every file write and network call asks first. This is the default when you have never changed it. |
+| `ask_risky` | balanced | File writes inside the profile's scope and network calls to hosts you already trust run without asking. Other writes and calls still ask. |
+| `full` | hands-off | The same rules as `balanced`. It does not do more. |
+
+Reading files, arranging the screen and controlling runs never ask, at any level. Installing an app asks at every level for now.
+
+`set` takes either the level or its Control Center name: `ask_first`, `ask_risky` or `full`, or `ask-first`, `balanced` or `hands-off`.
+
+Deploys, payments, client messages, secrets for a new host and irreversible actions always ask, at every level. No level turns that off. Both commands print this line.
+
+`show` reads `GET /api/v1/kernel/autonomy` from this computer and from Cloud. When the two agree it prints one level, and when they differ it prints both, labelled `Cloud` and `This computer`. If the terminal cannot read Cloud's level, `show` prints this computer's level and `Cloud level: can't be read from the terminal.`, and still exits with status 0.
+
+`set` sends `PUT /api/v1/kernel/autonomy` with `{ "level": "<level>" }` to this computer only. It never writes Cloud's level: Cloud answers a change from the terminal with `403 person_required`. After the write, `set` reads Cloud's level. When it differs it adds `Allternit Cloud is still <level>. Change it in Control Center or the phone app.` `set` exits with status 0 when this computer's write succeeds. Each change writes a signed consent receipt, and `show` prints when the level was set and which receipt records it. `gizzi kernel receipts` lists that receipt.
+
+With `--json`, both commands print `{ "computer", "cloud", "cloud_readable", "agree", "always_ask" }`, plus `"level"` when both agree and `"cloud_note"` when Cloud differs or cannot be read. `computer` and `cloud` each hold `{ "level", "set_at", "consent_receipt_id" }`, and `cloud` is `null` when the terminal cannot read it. `set_at` and `consent_receipt_id` are `null` until someone sets a level.
+
+### Only a person can set it
+
+Changing the level is your decision, made at your own terminal or in Control Center. Agents cannot change it:
+
+- Gizzi's guard refuses `gizzi kernel autonomy set` from an agent's own shell before it runs, and refuses a curl, wget or httpie write to `/api/v1/kernel/autonomy`. No permission mode or setting turns that off. It works the same way as the block on `gizzi inbox approve`.
+- The runtime answers `403 {"ok": false, "error": "person_required"}` to a run token, an agent or the model shell. The command then says only a person's own session can change the level.
+
+Anyone signed in to the account can read the level with `show`. A run can read the level it runs under.
+
+## Trusted hosts
+
+Trusted hosts are the https hosts that agents may call without asking at Balanced and Hands-off. They live on this computer. See [Profile scope and trusted hosts](/api/aci#profile-scope-and-trusted-hosts) for the routes and rules.
+
+```bash
+gizzi kernel hosts
+gizzi kernel hosts --json
+gizzi kernel hosts remove api.example.com
+```
+
+`hosts` lists each host with the date it was added. `--json` prints the runtime's `{ ok, hosts }` body. `hosts remove` takes the host name, calls `DELETE /api/v1/kernel/trusted-hosts` for it, and says if the host was not on the list. Both talk to this computer only, and each error prints in plain words for its code, such as `person_required` or `presence_invalid`.
+
+You can't add a host by name. A host gets on the list from an approved network request. To approve and trust in one step:
+
+```bash
+gizzi inbox approve <id> --trust-host
+```
+
+It approves the request, then adds its host. If the approval works and the trust step fails, it prints `Approved. Couldn't trust <host>: <reason>.` and exits with code 1. A host that is already trusted exits with code 0. A request that is not a network call is refused before anything is approved.
+
+`gizzi inbox approve` also approves kernel requests directly: it resolves a `kernel:` item through `POST /api/v1/kernel/approvals/resolve`. Before this release it could not, because the inbox route answers `409 USE_KERNEL_ROUTE` for those items.
+
+Only a person at a terminal can change the list. Gizzi's guard refuses `gizzi kernel hosts remove` and `gizzi inbox approve --trust-host` from an agent's own shell, and refuses a curl, wget or httpie write to `/api/v1/kernel/trusted-hosts`. The runtime answers `403 person_required` to anything but a person's session.
+
+## Errors
+
+- Signed out, or called with a machine credential: the command says to run `gizzi login`. Only a person's session can read the receipt log or change the autonomy level.
+- The runtime is too old to have the route (404): the command says to update Allternit Desktop.
+- An unknown level: `set` lists the levels it takes and exits with code 1.
+- Runtime not reachable: the command tells you to open Allternit Desktop or set `ALLTERNIT_API_URL`.

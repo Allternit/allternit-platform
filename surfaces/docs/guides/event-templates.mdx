@@ -1,0 +1,80 @@
+---
+title: Event templates
+description: Ready-made event rules and watches that ship with Allternit, the official set of ten, community templates, and how to add one.
+---
+
+An **event template** is a rule or watch someone already wrote: which app and event to follow, which events to ignore, whether to wake a bot or only watch, and what to tell the bot. You find them in **Catalog › MCP › Events**. See [MCP Events](/guides/mcp-events) for the rest of that view.
+
+**Use template** opens the normal rule or watch form with everything filled in. You can change it. Nothing starts until you confirm. If the app is not connected yet, the card says **Connect** first.
+
+## The official set
+
+These ten ship with the app, under **A://TERNIT OFFICIAL**. The event names are the ones the app really sends.
+
+| Template | App | Event | Does |
+|---|---|---|---|
+| Review new pull requests | GitHub | `pull_request.opened` | Wakes a bot to read each non-draft pull request and write a first review. |
+| Watch failed checks | GitHub | `check_run.completed` | Watches for failed check runs and groups them into one digest. |
+| Pick up assigned issues | Linear | `issue.assigned` | Wakes a bot to write a short plan for an assigned issue. |
+| Client emails | Gmail | `message.received` | Wakes a bot when mail arrives from a client, to summarize and draft a reply. Change the address in the filter first. |
+| Watch failed payments | Stripe | `invoice.payment_failed` | Watches for failed payments and groups them into one digest. |
+| New error issues | Sentry | `issue.created` | Wakes a bot when Sentry opens an error-level issue. |
+| Watch approval requests | Allternit | `approval.requested` | Watches for an agent waiting on your approval. |
+| Watch finished runs | Allternit | `factory.run.completed` | Watches for Factory runs whose nodes have all ended. |
+| Reminders that come due | Allternit | `intention.due` | Wakes a bot when a reminder you set comes due. |
+| Watch stopped computers | Allternit | `computer.status.changed` | Watches for a cloud computer that stops. |
+
+Templates that wake a bot still go through the normal limits, triage and batching, and the bot asks before it acts. See [Wake a bot from a connected app's events](/guides/wake-a-bot-from-app-events).
+
+## Community templates
+
+**Community templates** are added by other people and reviewed before they ship. They show in their own group with the author's name. When none exist yet, the group says so and links to **Add an event template**, the section below.
+
+## Add an event template
+
+Templates live in one file, `cmd/allternit-api/assets/event_templates.json`, in the Allternit platform repository. The app and the web catalog read the same file through `GET /api/v1/mcp/events/templates`, so adding an entry adds it everywhere.
+
+Each entry in the `templates` list looks like this:
+
+```json
+{
+  "id": "linear-issue-assigned",
+  "origin": "community",
+  "author": "your-github-name",
+  "title": "Pick up assigned issues",
+  "description": "Wake a bot when a Linear issue is assigned to someone, to draft a plan.",
+  "source": { "kind": "connector", "connector": "linear" },
+  "event": "issue.assigned",
+  "mode": "wake",
+  "when": [{ "path": "issue.assignee.id", "op": "exists", "value": true }],
+  "digestWindowSeconds": 300,
+  "instruction": "Read this issue and write a short plan. Do not change the issue."
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A short unique name in lowercase with dashes. |
+| `origin` | `community` for yours. `allternit` is only for the official set. |
+| `author` | Who to credit. Shown on the card. |
+| `title`, `description` | Plain words, no hype, no promised results. |
+| `source` | `{"kind":"connector","connector":"<app id>"}` for an app, or `{"kind":"allternit"}` for an Allternit event. |
+| `event` | The event name exactly as the app or Allternit sends it. |
+| `mode` | `wake` starts a bot's turn. `watch` follows the event and tells you. |
+| `when` | Up to 8 filters. Each has a dotted `path` into the event data (up to 5 levels), an `op` (`eq`, `ne`, `contains`, `gt`, `lt` or `exists`) and a `value`. |
+| `digestWindowSeconds` | Optional. 300 to 86400: one summary per window. |
+| `instruction` | What the bot should do. Say what it must not do (send, approve, change). |
+
+Steps:
+
+1. Fork the repository and add your entry to `cmd/allternit-api/assets/event_templates.json`.
+2. Keep `origin` as `community` and set `author`.
+3. Use a real event name. Check it in the app's event list under **Catalog › MCP › Events**, or with `gizzi mcp events list <server>`.
+4. Open a pull request. A reviewer checks the event name, the filters and the instruction. An instruction that sends, approves or spends without asking is sent back.
+5. When it merges, it shows under **Community templates** after the next release.
+
+## Related
+
+- [MCP Events](/guides/mcp-events)
+- [Connector events API](/api/connector-events)
+- [gizzi mcp events](/cli/mcp#mcp-events)

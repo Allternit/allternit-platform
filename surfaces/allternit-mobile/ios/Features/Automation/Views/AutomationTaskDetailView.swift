@@ -64,7 +64,7 @@ struct AutomationTaskDetailView: View {
             AutomationWizardSheet(store: automationStore, draft: draft)
         }
         .alert("Delete this automation task?", isPresented: $isDeleteConfirmPresented) {
-            Button("Delete", role: .destructive) { deleteJob() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteJob() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Its run history is deleted with it. This can't be undone.")

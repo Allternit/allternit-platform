@@ -84,225 +84,123 @@ final class RailTabsStore: ObservableObject {
     }
 }
 
-/// Catalog (allternit-ai src/views/catalog): everything the assistant can
-/// use. Search, All / Connectors / Skills, an Interactive filter, then Your
-/// connections, Most used, Trending, New and Categories. Rows open
-/// `CatalogDetailView`. Plugins, MCP servers and webhooks stay under Manage.
-/// (The type keeps its old name: Settings presents it.)
+/// Every Catalog entry point uses the same full native screen. The former
+/// four-kind sheet hid Commands, CLI tools, MCP Apps, Webhooks, Sources and Publish.
 struct CustomizeSheet: View {
+    var isSidebarOpen: Binding<Bool>?
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var auth = AuthManager.shared
-
-    private enum Kind: String, CaseIterable { case all = "All", connectors = "Connectors", skills = "Skills" }
-
-    @State private var kind: Kind = .all
-    @State private var interactiveOnly = false
-    @State private var search = ""
-    @State private var category: String?
-    @State private var mostUsed: [CatalogEntry] = []
-    @State private var trending: [CatalogEntry] = []
-    @State private var fresh: [CatalogEntry] = []
-    @State private var results: [CatalogEntry] = []
-    @State private var yours: [Connector] = []
-    @State private var isLoading = false
-    @State private var loadError: String?
-    private let connectorsClient = ConnectorsClient()
-
-    private var groups: [String] {
-        switch kind {
-        case .all: return ["apps", "skills"]
-        case .connectors: return ["apps"]
-        case .skills: return ["skills"]
-        }
-    }
-    private var isBrowsing: Bool {
-        search.trimmingCharacters(in: .whitespaces).isEmpty && category == nil
-    }
-    private var connectedIds: Set<String> { Set(yours.filter(\.isConnected).map(\.id)) }
-    private var categories: [String] {
-        var seen = Set<String>(), out: [String] = []
-        for e in mostUsed + trending + fresh { for c in e.categories where seen.insert(c).inserted { out.append(c) } }
-        return out.sorted()
-    }
 
     var body: some View {
-        NavigationStack {
-            DockingTitleList(title: "Catalog") {
-                if !auth.isSignedIn && !auth.isSkippingAuth {
-                    FriendlyStateView(style: .empty, icon: "person.crop.circle", title: "Sign in to browse the Catalog",
-                                      message: "Skills, connectors and plugins belong to your account.",
-                                      actionTitle: "Sign in", action: {
-                                          dismiss()
-                                          auth.isPresentingAuth = true
-                                      })
-                        .listRowBackground(Color.clear)
-                } else {
-                    controls
-                    if isBrowsing { sections } else { resultsSection }
-                    Section("Manage") {
-                        NavigationLink { CapabilitiesSettingsView(kind: .skill) } label: { Label("Skills", image: "ph-book-open") }
-                        NavigationLink { CapabilitiesSettingsView(kind: .plugin) } label: { Label("Plugins", image: "ph-puzzle-piece") }
-                        NavigationLink { McpServersSettingsView() } label: { Label("MCP servers", image: "ph-cpu") }
-                        NavigationLink { WebhooksSettingsView() } label: { Label("Webhooks", image: "ph-webhooks-logo") }
+        CustomizeScreen(isSidebarOpen: isSidebarOpen ?? .constant(false))
+            .toolbar {
+                if isSidebarOpen == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
                 }
             }
-            .navigationTitle("Catalog")
-            .navigationBarTitleDisplayMode(.inline)
-            .dockSheetBar(trailingText: true)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task(id: "\(kind.rawValue)|\(interactiveOnly)") { await loadSections() }
-            .task(id: "\(kind.rawValue)|\(interactiveOnly)|\(search)|\(category ?? "")") { await loadResults() }
+    }
+}
+
+/// The ranked sections from the previous Catalog route, retained in the
+/// full native screen. Only server ranking facts decide membership.
+struct CatalogDiscoverySections: View {
+    var groups: [String] = ["apps", "skills"]
+    var query: String = ""
+    @State private var entries: [CatalogEntry] = []
+    @State private var trending: [CatalogEntry] = []
+    @State private var fresh: [CatalogEntry] = []
+    @State private var loading = true
+    @State private var failure: String?
+    @State private var retry = 0
+    @State private var connectedIDs: Set<String> = []
+
+    private var ranked: [CatalogEntry] {
+        entries.filter { $0.popularity > 0 }.sorted {
+            $0.popularity != $1.popularity ? $0.popularity > $1.popularity : $0.name.localizedCompare($1.name) == .orderedAscending
         }
     }
 
-    // MARK: Controls
-
-    private var controls: some View {
-        Section {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundColor(Color("TextSecondary"))
-                TextField("Search", text: $search).textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundColor(Color("TextSecondary")).accessibilityLabel("Clear search")
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                shelf("Most used", Array(ranked.prefix(8)))
+                shelf("Popular", Array(ranked.dropFirst(8).prefix(12)))
+                shelf("Trending", trending.filter(\.trending))
+                shelf("New", fresh.filter(\.isNew))
+            } else {
+                shelf("Catalog results", entries)
+                if !loading && failure == nil && entries.isEmpty {
+                    Text("No Catalog entries match your search.").foregroundStyle(Color("TextSecondary"))
                 }
             }
-            Picker("Show", selection: $kind) {
-                ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            if loading && entries.isEmpty {
+                ProgressView("Loading the Catalog").frame(maxWidth: .infinity)
+            } else if let failure, entries.isEmpty {
+                FriendlyInlineStateView(style: .error, icon: "wifi.exclamationmark", title: "The Catalog did not load", message: failure)
+                Button("Try again") { retry += 1 }
             }
-            .pickerStyle(.segmented)
-            Toggle("Interactive", isOn: $interactiveOnly)
-            if let category {
-                Button { self.category = nil } label: {
-                    Label("\(category)  \u{2715}", systemImage: "line.3.horizontal.decrease")
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Build for the Catalog").font(.headline)
+                Text("List your connector or plugin and reach everyone using Gizzi.")
+                    .font(.subheadline).foregroundStyle(Color("TextSecondary"))
+                Link("Developer docs", destination: URL(string: "https://docs.allternit.com")!)
+                    .font(.subheadline.weight(.medium))
             }
         }
+        .task(id: "\(groups.joined(separator: ","))|\(query)|\(retry)") { await load() }
     }
 
-    // MARK: Sections
-
-    @ViewBuilder private var sections: some View {
-        let mine = yours.filter(\.isConnected)
-        if !mine.isEmpty {
-            Section("Your connections") {
-                ForEach(mine.prefix(5)) { c in
-                    entryLink(CatalogEntry.stub(c), connected: true, subtitle: c.connection.account.map { "Connected \u{00B7} \($0)" } ?? "Connected")
-                }
-            }
-        }
-        listSection("Most used", mostUsed)
-        listSection("Trending", trending)
-        listSection("New", fresh)
-        if !categories.isEmpty {
-            Section("Categories") {
-                ForEach(categories, id: \.self) { c in
-                    Button { category = c } label: {
-                        HStack { Text(c).foregroundColor(Color("TextPrimary")); Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundColor(Color("TextSecondary")) }
+    @ViewBuilder private func shelf(_ title: String, _ list: [CatalogEntry]) -> some View {
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                ForEach(query.isEmpty ? Array(list.prefix(4)) : list) { entry in
+                    NavigationLink {
+                        CatalogDetailView(entry: entry, isConnected: connectedIDs.contains(entry.connectId), onChanged: { retry += 1 })
+                    } label: {
+                        HStack(spacing: 12) {
+                            CatalogLogo(name: entry.name, url: entry.iconURL, size: 36)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.name).font(.subheadline.weight(.medium)).foregroundStyle(Color("TextPrimary"))
+                                Text(entry.blurb.isEmpty ? entry.byline : entry.blurb)
+                                    .font(.caption).foregroundStyle(Color("TextSecondary")).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color("TextSecondary"))
+                        }
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        if isLoading && mostUsed.isEmpty {
-            HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
-        } else if let loadError, mostUsed.isEmpty {
-            FriendlyStateView(style: .error, icon: "wifi.exclamationmark", title: "Couldn't load the Catalog",
-                              message: loadError, actionTitle: "Try again", action: { Task { await loadSections() } })
-                .listRowBackground(Color.clear)
-        }
     }
 
-    @ViewBuilder private func listSection(_ title: String, _ entries: [CatalogEntry]) -> some View {
-        if !entries.isEmpty {
-            Section(title) { ForEach(entries) { entryLink($0, connected: connectedIds.contains($0.connectId)) } }
-        }
-    }
-
-    @ViewBuilder private var resultsSection: some View {
-        Section(category ?? "Results") {
-            if results.isEmpty {
-                Text(isLoading ? "Searching\u{2026}" : "Nothing matches.").foregroundColor(Color("TextSecondary"))
-            } else {
-                ForEach(results) { entryLink($0, connected: connectedIds.contains($0.connectId)) }
+    @MainActor private func load() async {
+        loading = true
+        failure = nil
+        func page(_ sort: CatalogSort, limit: Int) async throws -> [CatalogEntry] {
+            var result: [CatalogEntry] = []
+            for group in groups {
+                try Task.checkCancellation()
+                result += try await CatalogClient.page(group: group, q: query, sort: sort, limit: limit).entries
             }
-        }
-    }
-
-    private func entryLink(_ e: CatalogEntry, connected: Bool, subtitle: String? = nil) -> some View {
-        NavigationLink {
-            CatalogDetailView(entry: e, isConnected: connected, onChanged: { Task { await loadYours() } })
-        } label: {
-            HStack(spacing: 12) {
-                CatalogLogo(name: e.name, url: e.iconURL, size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(e.name).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                        if e.isVerified { Image(systemName: "checkmark.seal").font(.caption).foregroundColor(Color("TextSecondary")).accessibilityLabel("Verified") }
-                        if e.interactive {
-                            Text("Interactive").font(.caption2.weight(.medium)).foregroundColor(Color("TextSecondary"))
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
-                        }
-                    }
-                    if !e.blurb.isEmpty {
-                        Text(e.blurb).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                    }
-                    Text(subtitle ?? e.byline).font(.caption2).foregroundColor(Color("TextSecondary")).lineLimit(1)
-                }
-            }
-        }
-    }
-
-    // MARK: Loading
-
-    @MainActor private func loadYours() async {
-        if let all = try? await connectorsClient.listConnectors() { yours = all }
-    }
-
-    @MainActor private func loadSections() async {
-        guard auth.isSignedIn || auth.isSkippingAuth else { return }
-        isLoading = true
-        loadError = nil
-        await loadYours()
-        func top(_ sort: CatalogSort) async throws -> [CatalogEntry] {
-            var out: [CatalogEntry] = []
-            for g in groups { out += try await CatalogClient.page(group: g, interactive: interactiveOnly, sort: sort, limit: 8).entries }
-            return Array(out.prefix(8))
+            return result
         }
         do {
-            async let a = top(.popular), b = top(.trending), c = top(.new)
-            (mostUsed, trending, fresh) = try await (a, b, c)
-        } catch is CancellationError {
-        } catch {
-            loadError = ConnectionsClient.describe(error)
-        }
-        isLoading = false
-    }
-
-    @MainActor private func loadResults() async {
-        guard !isBrowsing, auth.isSignedIn || auth.isSkippingAuth else { results = []; return }
-        isLoading = true
-        // Debounce typing: the task is cancelled when the text changes.
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        guard !Task.isCancelled else { return }
-        var out: [CatalogEntry] = []
-        for g in groups {
-            if let page = try? await CatalogClient.page(group: g, q: search, category: category, interactive: interactiveOnly, limit: 40) {
-                out += page.entries
+            if !query.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
+            if let yours = try? await ConnectorsClient().listConnectors() {
+                connectedIDs = Set(yours.filter(\.isConnected).map(\.id))
             }
+            async let a = page(.popular, limit: 60), b = page(.trending, limit: 24), c = page(.new, limit: 24)
+            let values = try await (a, b, c)
+            try Task.checkCancellation()
+            (entries, trending, fresh) = values
+        } catch is CancellationError {
+            return
+        } catch {
+            failure = ConnectionsClient.describe(error)
         }
-        guard !Task.isCancelled else { return }
-        results = out
-        isLoading = false
-    }
-}
-
-private extension CatalogEntry {
-    /// A connected connector the Catalog has not loaded yet: enough to show a row and open its page.
-    static func stub(_ c: Connector) -> CatalogEntry {
-        CatalogEntry(id: c.id, name: c.name, blurb: c.description ?? "")
+        loading = false
     }
 }

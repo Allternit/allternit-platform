@@ -12,8 +12,10 @@ import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
 import { ComputersCommand } from "@/cli/commands/computers"
+import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
+import { TrashCommand } from "@/cli/commands/trash"
 import { FilesCommand } from "@/cli/commands/files"
 import { MeetingsCommand } from "@/cli/commands/meetings"
 import { SleepCommand } from "@/cli/commands/sleep"
@@ -55,6 +57,7 @@ import { UsageCommand } from "@/cli/commands/usage"
 import { LabsCommand } from "@/cli/commands/labs"
 import { HookCommand } from "@/cli/commands/hook"
 import { TeamMcpCommand } from "@/cli/commands/team-mcp"
+import { DriverCommand } from "@/cli/commands/driver"
 import { UdemyCommand } from "@/cli/commands/udemy"
 import { VaultCommand } from "@/cli/commands/vault"
 import { CodemapCommand } from "@/cli/commands/codemap"
@@ -137,10 +140,12 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  KernelCommand,
   StartCommand,
   SpawnCommand,
   // Files drive: your computers' files (ls, put, share, mount …), contracts/files-drive.
   FilesCommand,
+  TrashCommand,
   MeetingsCommand,
   SleepCommand,
   PhoneCommand,
@@ -190,6 +195,7 @@ export const COMMANDS: RegisteredCommand[] = [
   RemoteCommand,
   HookCommand,
   TeamMcpCommand,
+  DriverCommand,
   // Hidden: installed cron supervisors still exec `gizzi cron start`.
   CronLegacyStartCommand,
   // Hidden short form: `gizzi bot pause|resume`.

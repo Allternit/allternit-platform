@@ -32,7 +32,7 @@ import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.chat.mcpPop
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -100,4 +100,24 @@ internal fun UseAllternitInOtherApps() {
         }
     }
     SError(error)
+}
+
+/**
+ * Settings > MCP servers, atop the list (MCP Events M6 revised, step 4.12): one "Events" row with the one-line summary
+ * ("N watching · M needs sign-in"). It opens the Events list. A needs-sign-in count shows in the warning colour
+ * (#B45309 light, #FBBF24 dark). Quiet while loading and when the overview can't be read (the row still opens).
+ */
+@Composable
+internal fun McpEventsRow(onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    val (load, _) = rememberLoad("mcpEventsOverview") { LibraryNet.get("mcp/events/overview").toLoad("load events") }
+    val overview = (load as? Load.Ready)?.let { com.allternit.feature.artifacts.parseEventsOverview(it.value) }
+    val warn = overview != null && overview.needsSignIn > 0
+    SCard(Modifier.padding(bottom = 8.dp)) {
+        SRow(
+            "Events", "mcpEventsRow", icon = DesignR.drawable.ph_lightning, detail = overview?.summary() ?: "Wake a bot or watch when something happens",
+            onClick = onOpen,
+            trailing = if (warn) ({ Text("Needs sign-in", color = if (c == com.allternit.core.design.AllternitColors.Dark) androidx.compose.ui.graphics.Color(0xFFFBBF24) else androidx.compose.ui.graphics.Color(0xFFB45309), fontSize = 13.sp) }) else null,
+        )
+    }
 }

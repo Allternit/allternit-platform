@@ -318,7 +318,7 @@ struct CapabilityDetailView: View {
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Remove \(current.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove \(noun)", role: .destructive) { Task { await remove() } }
+            Button(holdTitle: "Remove \(noun)", role: .destructive) { Task { await remove() } }
             Button("Keep", role: .cancel) {}
         } message: {
             Text("This deletes the folder \(current.dirPath) from your computer. Agents stop using it right away. This can't be undone here.")

@@ -89,6 +89,7 @@ struct ConnectionsSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .onAppear(perform: takeConnectRequest)
             if isSearching || !query.isEmpty {
                 ProjectsSearchField(query: $query, placeholder: "Search connections")
                     .background(GeometryReader { g in
@@ -112,7 +113,7 @@ struct ConnectionsSettingsView: View {
         .navigationDestination(item: $page) { p in ConnPageView(page: p) }
         .connMoreRouting(moreRouter, store: store)
         .confirmationDialog("Unlink your Claude organization?", isPresented: $confirmUnlink, titleVisibility: .visible) {
-            Button("Unlink", role: .destructive) {
+            Button(holdTitle: "Unlink", role: .destructive, irreversible: true) {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 disconnect(name: "Claude organization", id: "claude-org")
             }
@@ -198,6 +199,16 @@ struct ConnectionsSettingsView: View {
             return q.isEmpty || e.name.lowercased().contains(q) || (e.blurb ?? "").lowercased().contains(q)
                 || e.group.title.lowercased().contains(q)
         }
+    }
+
+    /// A first-party card's `allternit://connect/<pack>` (VendorConnectRequest): open on that vendor bot by
+    /// searching for it, so the Runtimes section shows just its row and Connect action.
+    private func takeConnectRequest() {
+        guard let pack = VendorConnectRequest.shared.take(), !pack.isEmpty else { return }
+        let runtime = RuntimeRegistryStore.shared.runtimes.first { $0.gateway?.pack == pack }
+        status = .all
+        query = runtime?.name ?? pack
+        isSearching = true
     }
 
     /// The Runtimes section shows something (it has no status filter).
@@ -438,7 +449,9 @@ struct ConnectionsSettingsView: View {
             handleFallback(f)
         case .disconnect:
             if entry.id == "claude-org" { confirmUnlink = true; return }
-            disconnect(name: entry.name, id: entry.id)
+            NativeDeleteCenter.shared.confirm(label: AnyView(Text("Disconnect \(entry.name) · can't undo")), irreversible: true) {
+                disconnect(name: entry.name, id: entry.id)
+            }
         case .fix where entry.id == "claude-org" && store.row(entry.id).reasonCode == "spend_limit_reached":
             // Raised at Anthropic, not here.
             openURL(ConnectionsCatalog.claudeLinkedPlatformsURL)

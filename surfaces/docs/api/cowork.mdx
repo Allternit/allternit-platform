@@ -53,6 +53,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 | POST | `/cowork/memory` | Store a memory entry. |
 | GET / POST | `/cowork/memory/search` | Search memory entries. |
 | GET | `/cowork/memory/health` | Memory store health check. |
+| PATCH | `/cowork/memory/:id` | Edit one memory entry in place (`content` and/or `type`; same id, owner and grants). 204, 404, or 422 for empty or credential-like text. |
 | DELETE | `/cowork/memory/:id` | Delete a memory entry. |
 | GET | `/cowork/sessions/:id/dag` | Session execution DAG. |
 | GET | `/cowork/connectors` | List cowork connectors. |

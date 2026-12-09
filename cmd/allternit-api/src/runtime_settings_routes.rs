@@ -200,7 +200,7 @@ fn validate_project_pad(p: &Value) -> bool {
     if !o.keys().all(|k| KEYS.contains(&k.as_str())) || p.to_string().len() > PROJECT_PAD_MAX_BYTES { return false; }
     let text = |v: &Value, max: usize| v.as_str().is_some_and(|s| s.chars().count() <= max);
     let nonempty = |v: &Value, max: usize| v.as_str().is_some_and(|s| !s.is_empty() && s.chars().count() <= max);
-    if p["v"] != 1 || !p["view"].as_str().is_some_and(|s| s == "pad" || s == "list") { return false; }
+    if p["v"] != 1 || !p["view"].as_str().is_some_and(|s| matches!(s, "al" | "pad" | "list")) { return false; }
     if !p["layout"].as_str().is_some_and(|s| PAD_LAYOUTS.contains(&s)) || !text(&p["colors"], 16) { return false; }
     if !p["hidden"].as_array().is_some_and(|a| a.len() <= PAD_TILES.len() && a.iter().all(|t| t.as_str().is_some_and(|s| PAD_TILES.contains(&s)))) { return false; }
     if !(p["template"].is_null() || text(&p["template"], 40)) { return false; }
@@ -234,7 +234,7 @@ async fn get_project_pad(State(state): State<Arc<AppState>>, Extension(user): Ex
     }).await {
         Ok(Ok(value)) => {
             let pad = value.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(validate_project_pad).unwrap_or(Value::Null);
-            (StatusCode::OK, Json(json!({ "pad": pad })))
+            (StatusCode::OK, Json(json!({ "pad": pad, "supported_views": ["pad", "list", "al"] })))
         }
         _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "could not load project pad" }))),
     }
@@ -256,7 +256,7 @@ async fn put_project_pad(State(state): State<Arc<AppState>>, Extension(user): Ex
         }
         Ok(())
     }).await {
-        Ok(Ok(())) => (StatusCode::OK, Json(json!({ "pad": result }))),
+        Ok(Ok(())) => (StatusCode::OK, Json(json!({ "pad": result, "supported_views": ["pad", "list", "al"] }))),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "could not save project pad" }))),
     }
 }
@@ -891,6 +891,14 @@ mod tests {
     #[test]
     fn project_pad_validation() {
         assert!(validate_project_pad(&pad()));
+        for view in ["al", "pad", "list"] {
+            let mut p = pad();
+            p["view"] = json!(view);
+            assert!(validate_project_pad(&p), "view={view} remains valid");
+        }
+        let mut unknown = pad();
+        unknown["view"] = json!("unknown");
+        assert!(!validate_project_pad(&unknown));
         assert!(validate_project_pad(&Value::Null));
         assert!(valid_pad_scope("project:code:abc"));
         assert!(valid_pad_scope("project:task:abc"));

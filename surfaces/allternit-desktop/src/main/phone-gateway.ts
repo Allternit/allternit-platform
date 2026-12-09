@@ -20,7 +20,7 @@
 
 import * as http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { PHONE_TOOLS, type PhoneToolRunner } from './phone-tools.js';
+import { listPhoneTools, type PhoneToolRunner } from './phone-tools.js';
 import type { HandoverKey, SealedHandover } from './phone-link-handover.js';
 
 /** The receiving half of a pairing handover (phone-service.ts wires phone-link-handover.ts). */
@@ -58,7 +58,7 @@ export function handlePhoneGatewayRequest(
     res.end(JSON.stringify(body));
   };
   if (!tokenOk(req.headers[PHONE_GATEWAY_TOKEN_HEADER], deps.token)) return reply(403, { error: 'forbidden' });
-  if (req.method === 'GET' && req.url === '/phone/tools') return reply(200, { tools: PHONE_TOOLS });
+  if (req.method === 'GET' && req.url === '/phone/tools') return reply(200, { tools: listPhoneTools({ androidText: deps.runner.hasAndroidText() }) });
   if (req.url === '/phone/handover/key' || req.url === '/phone/handover') {
     const handover = deps.handover;
     if (!handover) return reply(404, { error: 'not_found' });

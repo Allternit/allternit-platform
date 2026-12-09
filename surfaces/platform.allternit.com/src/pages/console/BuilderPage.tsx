@@ -8,7 +8,8 @@ import {
   Tick01Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
-import { api, formatApiError } from "@/lib/api-client";
+import { api, formatApiError, isNoRuntime } from "@/lib/api-client";
+import { NoRuntimeState } from "@/components/console-ui/NoRuntimeState";
 import {
   CodeTemplateBlock,
   Badge,
@@ -180,12 +181,14 @@ export function BuilderPage(): React.ReactNode {
         </p>
       </div>
 
-      {error && (
+      {error && (isNoRuntime(error) ? (
+        <NoRuntimeState compact />
+      ) : (
         <p className="flex items-center gap-2 rounded-lg border border-solid border-[var(--status-error)]/30 bg-[var(--status-error)]/10 px-3 py-2 text-[13px] text-[var(--status-error)]">
           <HugeiconsIcon icon={AlertCircleIcon} size={14} />
           {error}
         </p>
-      )}
+      ))}
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <section className="space-y-4 rounded-xl border border-solid border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-5">
@@ -290,12 +293,14 @@ export function BuilderPage(): React.ReactNode {
             subagents, using your default model.
           </p>
 
-          {templatesError && (
+          {templatesError && (isNoRuntime(templatesError) ? (
+            <NoRuntimeState compact />
+          ) : (
             <p className="flex items-center gap-2 rounded-lg border border-solid border-[var(--status-error)]/30 bg-[var(--status-error)]/10 px-3 py-2 text-[12px] text-[var(--status-error)]">
               <HugeiconsIcon icon={AlertCircleIcon} size={13} />
               {templatesError}
             </p>
-          )}
+          ))}
 
           {templates === null && !templatesError ? (
             <div className="grid gap-3 sm:grid-cols-2">

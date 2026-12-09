@@ -176,6 +176,28 @@ curl -X PUT http://127.0.0.1:8013/api/agents/agent_018f3a7c.../workspace/file \
 }
 ```
 
+### Behavior
+
+```http
+GET /api/v1/agents/:id/behavior
+PUT /api/v1/agents/:id/behavior
+```
+
+Reads and writes the bot's Behavior (warmth, enthusiasm, headers and lists, emoji, instructions) in the front matter of its `SOUL.md`. Only the front matter changes; the Soul body is kept as written. A `SOUL.md` without front matter returns an empty `style`. For a bot synced from Gizzi with no workspace `SOUL.md`, GET falls back to the front matter of the agent's `system_prompt`.
+
+GET response:
+
+```json
+{
+  "style": { "emoji": "less" },
+  "effective": { "warmth": "more", "enthusiasm": "default", "headers": "default", "emoji": "less", "instructions": "" }
+}
+```
+
+`style` holds only the fields the bot sets; unset fields inherit the user's Behavior from [Agent Preferences](/api/agent-preferences#behavior). `effective` is what the bot's chat uses.
+
+PUT body: `{"style": {...}}`. Each field sent replaces the stored one, omitted fields keep theirs, `"instructions": ""` clears them. Sending `"default"` pins the bot to Default even when the user's own value differs. Instructions over 4000 characters return `400 field_too_long`; an unknown stop value returns `422`. The response has the same shape as GET.
+
 ## Path safety
 
 The API rejects paths that:

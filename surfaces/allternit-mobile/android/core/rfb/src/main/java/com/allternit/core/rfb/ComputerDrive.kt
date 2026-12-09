@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -120,6 +121,41 @@ object ComputersApi {
 
     suspend fun start(id: String): Result<Unit> = call("POST", "computers/${esc(id)}/start", "{}") { }
 
+    /**
+     * The computer's own event history, newest last: `GET computers/:id/events?limit=N`. Only lines that carry readable text
+     * (`message`, `summary` or `title`) are kept. The route reads the guest's event log, so while a computer is still booting it
+     * may answer with an error or nothing: callers treat Failed and an empty list the same way (show no lines).
+     */
+    suspend fun events(id: String, limit: Int = 8): Result<List<String>> = call("GET", "computers/${esc(id)}/events?limit=$limit") { j ->
+        val arr = ((j as? JsonObject)?.get("events") ?: j) as? kotlinx.serialization.json.JsonArray
+        arr.orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            (o.s("message") ?: o.s("summary") ?: o.s("title"))?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /**
+     * Starts a computer and waits for it, reporting only what the server says: [onPhase] gets "Starting" at once and "Running" when
+     * `GET computers` lists it running; [onLines] gets the event history's readable lines on every poll (none = nothing to show).
+     * Failed when the start call fails, the status turns error, or [BOOT_TIMEOUT_MS] passes first.
+     */
+    suspend fun boot(id: String, onPhase: (String) -> Unit, onLines: (List<String>) -> Unit): Result<Unit> {
+        onPhase("Starting")
+        (start(id) as? Result.Failed)?.let { return it }
+        val deadline = System.currentTimeMillis() + BOOT_TIMEOUT_MS
+        while (true) {
+            (events(id) as? Result.Ok)?.let { onLines(it.value) }
+            val status = ((list() as? Result.Ok)?.value?.firstOrNull { it.id == id })?.status?.lowercase()
+            if (status == "running" || status == "online" || status == "ready") { onPhase("Running"); return Result.Ok(Unit) }
+            if (status == "error" || status == "failed") return Result.Failed("This computer couldn't start. Try again.")
+            if (System.currentTimeMillis() > deadline) return Result.Failed("This is taking longer than expected. Try again.")
+            kotlinx.coroutines.delay(BOOT_POLL_MS)
+        }
+    }
+
+    private const val BOOT_POLL_MS = 3_000L
+    private const val BOOT_TIMEOUT_MS = 180_000L
+
     /** `ws.vnc` of `GET computers/:id/status`. */
     suspend fun vncPath(id: String): Result<String> = call("GET", "computers/${esc(id)}/status") { j ->
         ((j as? JsonObject)?.get("ws") as? JsonObject)?.s("vnc").orEmpty()
@@ -217,6 +253,21 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
         }
     }
 
+    var bootPhase by remember { mutableStateOf("Starting") }
+    var bootLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var bootFailure by remember { mutableStateOf<String?>(null) }
+    fun startBoot() {
+        busy = true
+        bootFailure = null
+        bootLines = emptyList()
+        scope.launch {
+            when (val r = ComputersApi.boot(computer.id, { bootPhase = it }, { bootLines = it })) {
+                is ComputersApi.Result.Ok -> { running = true; busy = false; connect() }
+                is ComputersApi.Result.Failed -> { bootFailure = r.message; busy = false }
+            }
+        }
+    }
+
     LaunchedEffect(computer.id) { connect() }
     LaunchedEffect(computer.id, running) {
         while (running) {
@@ -280,21 +331,13 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
             val path = wsPath
             when {
+                !running && (busy || bootFailure != null) -> ComputerBootView(bootPhase, bootLines, bootFailure, onRetry = { startBoot() })
                 !running -> FriendlyState(
                     style = FriendlyStyle.Offline,
                     title = "${computer.name} is off",
                     message = "Start it to see its screen.",
-                    actionTitle = if (busy) null else "Start",
-                    onAction = if (busy) null else ({
-                        busy = true
-                        scope.launch {
-                            when (val r = ComputersApi.start(computer.id)) {
-                                is ComputersApi.Result.Ok -> { running = true; connect() }
-                                is ComputersApi.Result.Failed -> error = r.message
-                            }
-                            busy = false
-                        }
-                    }),
+                    actionTitle = "Start",
+                    onAction = { startBoot() },
                     modifier = Modifier.testTag("computerOff"),
                 ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(28.dp)) }
                 path != null && !fullScreen -> key(path) { ScreenFor(path, holdsControl, keyboard) }
@@ -315,6 +358,36 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
             Column(Modifier.fillMaxSize().background(Color.Black)) {
                 DriveTopBar(backTitle = "Close", title = computer.name, onBack = { fullScreen = false }, dark = true)
                 Box(Modifier.weight(1f)) { key(fullPath) { ScreenFor(fullPath, holdsControl, keyboard) } }
+            }
+        }
+    }
+}
+
+/**
+ * The in-tile boot view (iOS D2-12d, web D2-12c): the A:// mark, the real phase word, and only the real event lines the computer
+ * reported (none = just the phase). [failure] swaps the phase for the message and a Retry. White ink: it sits on a dark scrim.
+ */
+@Composable
+fun ComputerBootView(phase: String, lines: List<String>, failure: String?, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 12.dp).testTag("computerBoot"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.allternit.core.design.AProtocolMark(height = 14.dp, ink = Color.White)
+        if (failure != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(painterResource(com.allternit.core.design.R.drawable.ph_warning), null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(failure, color = Color.White, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            Box(
+                Modifier.heightIn(min = 44.dp).clip(CircleShape).background(Color.White).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Retry") { onRetry() }
+                    .padding(horizontal = 18.dp).testTag("computerBootRetry"),
+                contentAlignment = Alignment.Center,
+            ) { Text("Retry", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (phase != "Running") CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                Text(phase, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            lines.takeLast(3).forEach {
+                Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

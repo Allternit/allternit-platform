@@ -105,6 +105,8 @@ data class AciHost(
     val openPhoneLive: ((CloudPhone) -> Unit)? = null,
     /** The existing cloud restore points page (feature:settings), opened from the console Backups tab. */
     val restorePoints: (@Composable (onDone: () -> Unit) -> Unit)? = null,
+    /** ACI home's screens, data and navigation from the shell (Shell IA 12-04 A5); null shows ACI home without them. */
+    val home: AciHomeHost? = null,
 )
 
 private sealed interface AciDestination {
@@ -114,20 +116,21 @@ private sealed interface AciDestination {
 }
 
 /**
- * ACI mode (iOS ACITabView, the web phone's AciScreen.tsx): a ☰-only header, then the view the
- * drawer's ACI rail picks. Agent is the "Computer the agent uses" picker over the browser landing,
- * the in-app browser or a live agent run; Computers lists paired computers, phones, backups and
- * workflows. The Pair suggestion sits on top until dismissed once.
+ * ACI mode (iOS ACITabView, the web phone's AciScreen.tsx). With [showHome] (ACI mode's own page) the default view is
+ * ACI home (AciHome.kt: widgets and every view as live cards); Back from Browser, Computers or Extensions returns to
+ * it. Otherwise (a pushed Computers / Extensions / Teach page) Home stands for the browser landing. Agent is the
+ * "Computer the agent uses" picker over the browser landing, the in-app browser or a live agent run; Computers lists
+ * paired computers, phones, backups and workflows. The Pair suggestion sits on top until dismissed once.
  */
 @Composable
-fun AciRoot(host: AciHost) {
+fun AciRoot(host: AciHost, showHome: Boolean = false) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     var destination by remember { mutableStateOf<AciDestination>(AciDestination.Landing) }
     var devices by remember { mutableStateOf<List<AciDevice>?>(null) }
     var pairSeen by remember { mutableStateOf(AciOnceNudge.seen(context, "pair-computer")) }
     var teachSeen by remember { mutableStateOf(AciOnceNudge.seen(context, "teach")) }
-    val tab = AciNav.tab
+    val tab = AciNav.tab.let { if (it == AciTab.Home && !showHome) AciTab.Agent else it }
     // An `aci.attention` push opens that run's screen, not the console.
     AciNav.pendingRun?.let { (computer, run) ->
         LaunchedEffect(computer, run) {
@@ -143,6 +146,9 @@ fun AciRoot(host: AciHost) {
         devices = if (host.signedIn) (AciApi.devices() as? AciApi.Result.Ok)?.value.orEmpty() else emptyList()
     }
     val showPair = devices?.isEmpty() == true && !pairSeen && (tab == AciTab.Agent || tab == AciTab.Computers)
+    // Back from a view opened on ACI home (the browser landing, Computers, Extensions) goes to ACI home. An open
+    // browser or run registers its own Back after this one, so it still goes back inside itself first.
+    androidx.activity.compose.BackHandler(enabled = showHome && tab != AciTab.Home && (tab != AciTab.Agent || landing)) { AciNav.goHome() }
 
     // The ☰'s trailing edge in dp from the screen's leading edge (LocalAciMenuEnd); null while the row is hidden.
     var menuEnd by remember { mutableStateOf<Float?>(null) }
@@ -152,6 +158,9 @@ fun AciRoot(host: AciHost) {
     val bar = remember { AciBar() }
     // The capsule reports its leading edge here (bar.lead) so an ACI page's docked title stops before it (SPEC batch 2).
     CompositionLocalProvider(LocalAciMenuEnd provides menuEnd, LocalAciBar provides bar, com.allternit.core.design.LocalDockLeadState provides bar.lead) {
+    if (tab == AciTab.Home) AciHome(host, devices, onRefreshDevices = {
+        devices = (AciApi.devices() as? AciApi.Result.Ok)?.value ?: devices
+    }) else
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreen")) {
         // The browser and a run bring their own top bar.
         if (tab != AciTab.Agent || landing) AciBarRow(bar) { pageTrailing ->
@@ -246,7 +255,17 @@ fun AciRoot(host: AciHost) {
                     devices = (AciApi.devices() as? AciApi.Result.Ok)?.value ?: devices
                 })
                 AciTab.Extensions -> AciExtensionsView()
+                AciTab.Home -> Unit // drawn by AciHome above
             }
+            // First-visit sheets, once per account (iOS ACITabView firstVisitIntro).
+            com.allternit.core.design.AciViewIntroHost(
+                when (tab) {
+                    AciTab.Agent -> com.allternit.core.design.AciViewIntro.Browser
+                    AciTab.Computers -> com.allternit.core.design.AciViewIntro.Computers
+                    AciTab.Extensions -> com.allternit.core.design.AciViewIntro.Extensions
+                },
+                host.signedIn,
+            )
         }
         // ACI has no composer, so its mode orb sits at the bottom of the screens under the ACI header
         // (iOS ACITabView): tap shows the four modes, hold opens Shelves. The browser and a run carry it in their bars.
@@ -259,11 +278,14 @@ fun AciRoot(host: AciHost) {
     }
     if (AciNav.teachOpen) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { AciNav.teachOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            AciTeachScreen(host, onRun = { prompt ->
-                AciNav.teachOpen = false
-                AciNav.open(AciTab.Agent)
-                destination = AciDestination.Agent(prompt)
-            }, onBack = { AciNav.teachOpen = false })
+            Box(Modifier.fillMaxSize()) {
+                AciTeachScreen(host, onRun = { prompt ->
+                    AciNav.teachOpen = false
+                    AciNav.open(AciTab.Agent)
+                    destination = AciDestination.Agent(prompt)
+                }, onBack = { AciNav.teachOpen = false })
+                com.allternit.core.design.AciViewIntroHost(com.allternit.core.design.AciViewIntro.Teach, host.signedIn)
+            }
         }
     }
 }
@@ -417,11 +439,10 @@ private fun AciBrowserLanding(onOpen: (String) -> Unit, onRunGoal: (String) -> U
                                 Text(item.label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1)
                             }
                             if (editMode) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(AllternitStatic.StatusError)
-                                        .clickable(onClickLabel = "Remove ${item.label}") { shortcuts.remove(item.id) },
-                                    contentAlignment = Alignment.Center,
-                                ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = Color.White, modifier = Modifier.size(10.dp)) }
+                                Box(Modifier.align(Alignment.TopEnd)) {
+                                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_x, "Remove ${item.label}", "shortcutRemove${item.id}", tint = AllternitStatic.StatusError,
+                                        localCancellationKey = "shortcut:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${item.id}") { shortcuts.remove(item.id) }
+                                }
                             }
                         }
                     }
@@ -611,6 +632,11 @@ internal fun AciWideButton(icon: Int, title: String, testTag: String, onClick: (
 
 @Composable
 internal fun AciPillButton(title: String, testTag: String, label: String? = null, onClick: () -> Unit) {
+    if (title.startsWith("Yes, delete", true)) { com.allternit.core.design.RecordDeleteAction(label ?: title, testTag, onCommit = onClick); return }
+    if (title.startsWith("Yes, remove", true) || title == "Remove") {
+        com.allternit.core.design.HoldButton("Hold to ${label ?: title.lowercase()} · can't undo", testTag, danger = true, onHeld = onClick)
+        return
+    }
     val c = AllternitTheme.colors
     Box(
         Modifier.heightIn(min = 44.dp).widthIn(min = 64.dp).clip(CircleShape).background(c.fillNeutral).border(1.dp, c.borderSubtle, CircleShape)

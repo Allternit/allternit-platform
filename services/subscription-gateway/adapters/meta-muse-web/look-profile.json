@@ -1,0 +1,73 @@
+{
+  "vendorId": "meta-muse-web",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#1668e8",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "rgba(28,43,51,.06)",
+    "border": "rgba(28,43,51,.10)",
+    "orb": "#1668e8",
+    "text": "#1c2b33",
+    "textMuted": "#68737a",
+    "surfaceDark": "#17181a",
+    "textDark": "#eceff1",
+    "accentDark": "#5b9bff",
+    "borderDark": "rgba(236,239,241,.12)",
+    "userBubble": "#cfe4fb",
+    "botBubble": "#e8e8ea",
+    "userBubbleDark": "#244a7d",
+    "botBubbleDark": "#2a2c2f",
+    "composerFill": "#ffffff",
+    "sendButton": "#1668e8",
+    "sendButtonDark": "#2f6ff0",
+    "pageGradient": "linear-gradient(180deg,#fff 0%,#fff 55%,#e8f1fd 100%)",
+    "pageGradientDark": "linear-gradient(180deg,#17181a 0%,#17181a 60%,#1b2433 100%)"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "step_done": "Done",
+    "composer_placeholder": "Message"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "Muse",
+  "laneBadge": "UI bridge",
+  "skin": "meta-muse",
+  "sources": [
+    "Real: 4 App Store shots + official renders in refs/meta-muse. Dark inferred.",
+    "Meta Muse skin. SOURCE (real): 4 App Store shots refs/meta-muse/appstore-1..4 + official renders chat-mobile-mac.jpg / goals-ideas.jpg (iOS, light): white page fading to pale blue at the bottom, round hamburger button left, centred beige Muse avatar with a white \"Muse\" pill under it, grey bot bubble ~#e8e8ea radius ~24px, pale blue user bubble ~#cfe4fb, slate text ~#1c2b33, Checkout approval card: white radius ~26px, soft shadow, grey \"Deny\" pill left + filled blue gradient \"Allow\" pill right, composer pill (white, \"+\", \"Message\", mic). INFERRED: dark mode (no dark shot): neutral graphite. Font: Meta's own sans is not bundled; system sans used (the real face is a Helvetica-like grotesque). GAPS: approval labels stay Approve/Deny (adapter words; real says Deny/Allow); order preview image + payment row have no runtime data; avatar is drawn approx.",
+    "12-04 hand tune (step 5): white page fading to pale blue at the bottom, pale blue user bubble ~#cfe4fb, grey bot bubble ~#e8e8ea, slate text ~#1c2b33, blue Allow pill with a grey Deny pill, round hamburger and the centred beige avatar under a white Muse pill read from 4 App Store shots and Meta's official renders. Dark is inferred (neutral graphite, no dark shot). Meta's own sans is not bundled. First profile for the Muse web lane; the web UI itself has never been seen live, so the lane's selectors stay inferred."
+  ],
+  "typographyHints": {
+    "sans": "system-ui, -apple-system, 'Helvetica Neue', sans-serif"
+  },
+  "inferred": {
+    "surfaceDark": true,
+    "textDark": true,
+    "accentDark": true,
+    "borderDark": true,
+    "userBubbleDark": true,
+    "botBubbleDark": true,
+    "sendButtonDark": true,
+    "pageGradientDark": true,
+    "typographyHints": true,
+    "textMuted": true
+  }
+}

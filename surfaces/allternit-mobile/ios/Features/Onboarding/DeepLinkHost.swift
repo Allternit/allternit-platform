@@ -35,11 +35,17 @@ struct DeepLinkHost: ViewModifier {
     @State private var linkError: String?
     @State private var isResolving = false
     @State private var meetingsLink: MeetingsLink?
+    @State private var connectLink: ConnectLink?
 
     struct AgentRunLink: Identifiable {
         let computerId: String
         let runId: String
         var id: String { "\(computerId)/\(runId)" }
+    }
+
+    struct ConnectLink: Identifiable {
+        let connectorId: String
+        var id: String { connectorId }
     }
 
     struct MeetingsLink: Identifiable {
@@ -69,6 +75,9 @@ struct DeepLinkHost: ViewModifier {
                     .padding(.top, 8)
                     .transition(.opacity)
                 }
+            }
+            .sheet(item: $connectLink) { link in
+                ConnectorsListView(initialConnectorId: link.connectorId)
             }
             .sheet(item: $meetingsLink) { link in
                 MeetingsView(focusMeetingId: link.meetingId)
@@ -158,7 +167,15 @@ struct DeepLinkHost: ViewModifier {
         agentRun = nil
         inviteURL = nil
         meetingsLink = nil
+        connectLink = nil
         switch link {
+        case .template(let ids):
+            ProductActivity.track("deeplink.opened", ["link": "template", "target_id": ids.first ?? ""])
+            modeStore.selectBarItem(.agents)
+            router.setPendingTemplates(ids)
+        case .connect(let id):
+            ProductActivity.track("deeplink.opened", ["link": "connect", "target_id": id])
+            connectLink = ConnectLink(connectorId: id)
         case .session(let id):
             openSession(id)
         case .thread(let botId, let threadId):
@@ -181,7 +198,9 @@ struct DeepLinkHost: ViewModifier {
         case .invite(let url):
             inviteURL = IdentifiableURL(url: url)
         case .computers:
-            isComputersPresented = true
+            // ACI Computers, the same page the drawer opens (was Settings › Devices).
+            modeStore.selectBarItem(.aci)
+            ACINavStore.shared.open(.computers)
         case .computerConsole(let id):
             consoleComputer = ConsoleComputerLink(id: id)
         case .computerRun(let computerId, let runId):

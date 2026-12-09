@@ -13,7 +13,7 @@ The Terminal API provides persistent PTY-based terminals on the [Allternit Facto
 https://api.allternit.com/terminal
 ```
 
-All endpoints require a valid Bearer token in the `Authorization` header. See [Authentication](/api/authentication) for details.
+All endpoints require a valid Bearer token in the `Authorization` header. See [Authentication](/api/authentication) for details. A request with no valid credential gets `401` before any shell is started, typed into or read. Allternit Desktop and the paired-computer relay add the credential themselves; only a self-hosted install lets a caller on the same machine in without one.
 
 The API reaches the pane engine over its Unix domain socket (on Windows, a named pipe: `\\.\pipe\` followed by the path `ensure` reports). It finds the socket with `allternit-factory pane tty ensure`, which also starts the pane engine when it isn't running. To check terminals on Windows against a released Desktop installer, run the `windows-terminal-smoke.yml` workflow (`gh workflow run windows-terminal-smoke.yml -R Allternit/allternit-platform`). `ALLTERNIT_FACTORY_BIN` names the binary (default: `allternit-factory` next to allternit-api, then on `PATH`; Allternit Desktop sets it), and `ALLTERNIT_FACTORY_PANE_SOCKET` names the socket directly. See [allternit-mux (folded into the Factory)](/cli/allternit-mux) for the socket methods.
 
@@ -225,6 +225,10 @@ On a cloud computer (or a Mac running `allternit-node` with Desktop quit), the s
 
 `engine` is `"pane"` or `"missing"`. The node never starts the pane engine. While none has answered, it checks again at most every 30 seconds. See `cmd/allternit-node/README.md` for the socket paths it checks.
 
+## Runtime sessions
+
+A [runtime session](/api/runtime-sessions) can attach one of these terminals. `POST /runtime-sessions/:id/terminal` starts the real CLI in a new terminal and returns its `terminalId`, and creating a session with `driver: "terminal"` and a `terminalId` runs the CLI in an existing one. Input to the session types into the terminal. This is the same session you see as a card in chat. Available in the next release.
+
 ## Browser computer
 
 The browser computer (see [Browser computer](/guides/browser-computer)) does not use these endpoints. Its Terminal attaches to the pty inside the browser tab, so there is no server websocket and no session on the pane engine. It does not appear in `/terminal/list`.
@@ -234,6 +238,7 @@ The browser computer (see [Browser computer](/guides/browser-computer)) does not
 | Status | Code | Description |
 |--------|------|-------------|
 | 200 | — | Success. |
+| 401 | — | No valid credential (see Base URL). |
 | 404 | `not_found` | Terminal session not found (never created, or closed). |
 | 503 | `service_unavailable` | The Factory pane engine isn't reachable and couldn't be started (for example, `allternit-factory` isn't installed). |
 | 500 | `internal_error` | The pane engine refused the request. |
@@ -244,5 +249,6 @@ Input and resize on a terminal whose shell already exited succeed and do nothing
 
 - [Authentication](/api/authentication)
 - [allternit-mux (folded into the Factory)](/cli/allternit-mux)
+- [Runtime sessions API](/api/runtime-sessions)
 - [VM Sessions API](/api/vm-sessions)
 - [Browser computer](/guides/browser-computer)

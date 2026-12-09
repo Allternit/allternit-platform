@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { sessionGuidance, beginInkGuidance } from '../utils/guidanceClient';
+import { isCliBrainModel } from '../services/api/cliBrain';
 // TODO(types): compiler-artifact decompile kept nocheck — latent ant-drift type issues (TS2367 external-vs-ant comparisons / TS2614 progress-type import drift / TS2339 untyped props), not a conversion regression.
 import { feature } from 'bun:bundle';
 import { spawnSync } from 'child_process';
@@ -315,6 +317,7 @@ import { popAllEditable, enqueue, type SetAppState, getCommandQueue, getCommandQ
 import { approachingFor, cloudOfferFor, limitInTurn, providerOfModel, quotaLandingFor, suggestionFor } from '../utils/limitPause';
 import { useLimitPauseResume } from '../hooks/useLimitPauseResume';
 import { PausedBar } from '../components/PromptInput/PausedBar';
+import { EventsStatusRow } from '../components/PromptInput/EventsStatusRow';
 import { useCommandQueue } from '../hooks/useCommandQueue';
 import { SessionBackgroundHint } from '../components/SessionBackgroundHint';
 import { startBackgroundSession } from '../tasks/LocalMainSessionTask';
@@ -3049,7 +3052,11 @@ export function REPL({
     resetTurnClassifierDuration();
 
     // Check if we should use the new harness-based streaming
-    if (shouldUseHarness() && !isRemoteSession) {
+    const inkGuidance = await sessionGuidance(getSessionId());
+    if (shouldUseHarness() && !isRemoteSession && inkGuidance.effective !== 'lean' && !isCliBrainModel(mainLoopModelParam)) {
+      const harnessGuidance = await beginInkGuidance(messagesIncludingNewMessages.some(m => m.type === 'assistant'), false);
+      try {
+      onQueryEvent(createSystemMessage(`Guidance requested=${harnessGuidance.state.requested}; effective=${harnessGuidance.state.effective}; status=${harnessGuidance.state.status}; reason=${harnessGuidance.state.reason}; harness=gizzi-ink-harness`, 'info'));
       const harnessInstance = await getHarness();
       if (harnessInstance) {
         // Harness tool-loop: stream → collect tool calls → execute → repeat
@@ -3203,6 +3210,7 @@ export function REPL({
         }
         // Fall through to legacy query on harness failure
       }
+      } finally { await harnessGuidance.end(); }
     }
 
     // Legacy query path (fallback or when harness is disabled)
@@ -5446,6 +5454,7 @@ export function REPL({
             onModelChange={setCurrentModel}
             harnessMode={FEATURE_FLAGS.HARNESS_MODE || 'byok'}
           />
+                      <EventsStatusRow />
                       <SessionBackgroundHint onBackgroundSession={handleBackgroundSession} isLoading={isLoading} />
                     </>}
                 {cursor &&

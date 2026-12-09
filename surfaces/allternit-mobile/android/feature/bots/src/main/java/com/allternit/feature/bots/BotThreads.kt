@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,7 +82,7 @@ internal fun waitingLine(n: Int) = when (n) {
  * layout switch, then the open threads (not resolved, not the main chat) as cards. Polls every 15 s.
  */
 @Composable
-internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: String = "Threads", modifier: Modifier = Modifier, showTitle: Boolean = true, frame: BotFrameState? = null, onNew: () -> Unit = {}, onOpen: (BotThread) -> Unit) {
+internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: String = "Threads", modifier: Modifier = Modifier, showTitle: Boolean = true, frame: BotFrameState? = null, onOpen: (BotThread) -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -106,11 +108,9 @@ internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: Stri
         .sortedWith(BotThread.order)
     val waiting = botId?.let { store.waitingCount(it) } ?: store.waitingCount
 
-    LazyColumn(modifier.fillMaxWidth().testTag("botThreadsOverview"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = if (frame != null && !searching) 48.dp else 0.dp, bottom = 24.dp)) {
-        if (frame != null) {
-            // The dock title (THREADS) and the waiting line are drawn by the header; the capsule rests on the title row.
-            if (!searching) item(key = "frameRow") { BotFrameRestRow(frame, tasks = false, onNew = onNew) }
-        } else item {
+    LazyColumn(modifier.fillMaxWidth().testTag("botThreadsOverview"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+        // With a frame the header owns Search · Filter · Layout in its top row; nothing is drawn above the list.
+        if (frame == null) item {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showTitle) Text(title, color = c.textPrimary, fontSize = 26.sp, fontFamily = AllternitSerif)
@@ -137,6 +137,8 @@ internal fun BotThreadsOverview(store: BotModeStore, botId: String?, title: Stri
             else ListState(false, null, true, "", "No open threads. Start one from the composer.", art = com.allternit.core.design.EmptyArtKind.Envelope) {}
         } else if (layout == RosterLayout.List) items(cards, key = { it.id }) { t ->
             BotThreadCard(t, store, showsBot = botId == null, compact = true) { onOpen(t) }
+        } else if (layout == RosterLayout.Deck) item(key = "threadsDeck") {
+            BotDeckRow(cards.size, "botThreadsDeck") { i, m -> BotThreadCard(cards[i], store, showsBot = botId == null, compact = false, modifier = m) { onOpen(cards[i]) } }
         } else items(cards.chunked(2), key = { it.first().id }) { pair ->
             Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { t -> Box(Modifier.weight(1f)) { BotThreadCard(t, store, showsBot = botId == null, compact = false) { onOpen(t) } } }
@@ -153,7 +155,7 @@ private fun threadsLayout(context: android.content.Context): RosterLayout {
 
 /** One thread card (iOS OverviewCards item): status, title, the bot, the status line, the time and progress. */
 @Composable
-private fun BotThreadCard(t: BotThread, store: BotModeStore, showsBot: Boolean, compact: Boolean, onOpen: () -> Unit) {
+private fun BotThreadCard(t: BotThread, store: BotModeStore, showsBot: Boolean, compact: Boolean, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val g = BotThreadGroup.of(t.group)
@@ -178,7 +180,7 @@ private fun BotThreadCard(t: BotThread, store: BotModeStore, showsBot: Boolean, 
         return
     }
     Column(
-        Modifier.padding(horizontal = if (compact) 16.dp else 0.dp, vertical = if (compact) 5.dp else 0.dp).fillMaxWidth()
+        modifier.padding(horizontal = if (compact) 16.dp else 0.dp, vertical = if (compact) 5.dp else 0.dp).fillMaxWidth()
             .clip(RoundedCornerShape(14.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(14.dp))
             .testTag("botThread${t.id}")
             .clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
@@ -196,6 +198,24 @@ private fun BotThreadCard(t: BotThread, store: BotModeStore, showsBot: Boolean, 
         Text(t.displayTitle, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         t.statusLine?.takeIf { it.isNotEmpty() }?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         t.progressLabel?.let { ProgressRing(t, it) }
+    }
+}
+
+/**
+ * The shared overview Deck (core/design OverviewCardSizes, the one AciHome and the Sessions overview use): one tall
+ * card per item in a sideways row, w = min(screen - 64, 320), h = w x 1.2. [card] draws item i inside the given size.
+ */
+@Composable
+private fun BotDeckRow(count: Int, tag: String, card: @Composable (Int, Modifier) -> Unit) {
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val w = com.allternit.core.design.OverviewCardSizes.deckWidth(screenW)
+    val h = com.allternit.core.design.OverviewCardSizes.deckHeight(w)
+    androidx.compose.foundation.lazy.LazyRow(
+        Modifier.fillMaxWidth().testTag(tag),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(count) { i -> card(i, Modifier.width(w.dp).height(h.dp)) }
     }
 }
 
@@ -372,7 +392,7 @@ internal fun BotThreadsPanel(store: BotModeStore, threads: List<BotThread>, botI
 
 /** The bot's plans as task groups (iOS BotThreadTasksView): each thread with steps, foldable, the open one first. */
 @Composable
-internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionId: String?, showTitle: Boolean = true, frame: BotFrameState? = null, onNew: () -> Unit = {}, onOpen: (BotThread) -> Unit) {
+internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionId: String?, showTitle: Boolean = true, frame: BotFrameState? = null, onOpen: (BotThread) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var folded by remember { mutableStateOf(emptySet<String>()) }
@@ -385,11 +405,9 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
         .filter { statusFilter == null || it.group == statusFilter }
         .filter { needle.isEmpty() || it.displayTitle.lowercase().contains(needle) }
         .sortedWith(compareByDescending<BotThread> { it.currentSessionId != null && it.currentSessionId == currentSessionId }.then(BotThread.order))
-    LazyColumn(Modifier.fillMaxSize().testTag("botTasks"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = if (frame != null && !frame.searching) 48.dp else 0.dp, bottom = 24.dp)) {
-        // Same title spot and count line as Threads (UI feedback 11-25 C2).
-        if (frame != null) {
-            if (!frame.searching) item(key = "frameRow") { BotFrameRestRow(frame, tasks = true, onNew = onNew) }
-        } else item {
+    LazyColumn(Modifier.fillMaxSize().testTag("botTasks"), state = rememberDockSourceLazyListState(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+        // With a frame the header owns the capsule in its top row; nothing is drawn above the list.
+        if (frame == null) item {
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (showTitle) Text("Tasks", color = c.textPrimary, fontSize = 26.sp, fontFamily = AllternitSerif)
                 Text(waitingLine(store.waitingCount(bot.id)), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("botTasksWaiting"))
@@ -398,7 +416,9 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
         if (rows.isEmpty()) item {
             ListState(store.isLoadingThreads, store.threadsError, true, "Couldn't load tasks", "No tasks yet. When ${bot.displayName} plans work in a thread, its steps show here.", com.allternit.core.design.EmptyArtKind.Bell) { scope.launch { store.refreshThreads() } }
         }
-        items(rows, key = { it.id }) { t ->
+        if (frame?.layout == RosterLayout.Deck && rows.isNotEmpty()) item(key = "tasksDeck") {
+            BotDeckRow(rows.size, "botTasksDeck") { i, m -> BotTaskDeckCard(rows[i], m) { onOpen(rows[i]) } }
+        } else if (frame?.layout != RosterLayout.Deck) items(rows, key = { it.id }) { t ->
             val done = t.todo.count { it.second == "done" }
             val isFolded = (t.id in folded) != compact
             val g = BotThreadGroup.of(t.group)
@@ -431,6 +451,34 @@ internal fun BotThreadTasks(store: BotModeStore, bot: BotRecord, currentSessionI
     }
 }
 
+/** A Tasks deck card: the thread, its progress and its steps (done ones struck back), in the shared deck size. */
+@Composable
+private fun BotTaskDeckCard(t: BotThread, modifier: Modifier, onOpen: () -> Unit) {
+    val c = AllternitTheme.colors
+    val view = LocalView.current
+    val done = t.todo.count { it.second == "done" }
+    val g = BotThreadGroup.of(t.group)
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(14.dp))
+            .testTag("botTaskDeck${t.id}")
+            .clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onOpen() }
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dot(groupColor(g), 7.dp)
+            Text(t.displayTitle, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("$done/${t.todo.size}", color = c.textSecondary, fontSize = 12.sp)
+        }
+        t.todo.take(8).forEach { (text, state) ->
+            Text(
+                (if (state == "done") "\u2713 " else "\u2022 ") + text,
+                color = if (state == "done") c.textTertiary else c.textPrimary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /**
  * What the bot chat's Threads and Tasks frame shares between its header and its list: search, the status filter and
  * the layout. One object for both tabs; the chat clears search and filter when the tab changes.
@@ -453,9 +501,9 @@ internal fun rememberBotFrameState(): BotFrameState {
     return remember { BotFrameState(threadsLayout(context)) }
 }
 
-/** The Search · Filter · Layout · New icons (iOS's frame capsule); the caller puts them in a [com.allternit.feature.artifacts.HeaderCapsule]. */
+/** The Search · Filter · Layout icons (iOS's frame capsule; no New, the control above the composer does that); the caller puts them in a [com.allternit.feature.artifacts.HeaderCapsule]. */
 @Composable
-private fun BotFrameIcons(frame: BotFrameState, tasks: Boolean, onNew: () -> Unit) {
+private fun BotFrameIcons(frame: BotFrameState, tasks: Boolean) {
     val context = LocalContext.current
     val noun = if (tasks) "tasks" else "threads"
     val tag = if (tasks) "botTasks" else "botThreads"
@@ -470,62 +518,35 @@ private fun BotFrameIcons(frame: BotFrameState, tasks: Boolean, onNew: () -> Uni
         }
     }
     com.allternit.feature.artifacts.LayoutCycleButton(
-        if (tasks) listOf(RosterLayout.List, RosterLayout.Grid) else RosterLayout.entries, frame.layout, { it.label },
+        RosterLayout.entries, frame.layout, { it.label },
         tag = "${tag}LayoutCycle", onPick = {
             frame.layout = it
             context.getSharedPreferences("allternit_bots", android.content.Context.MODE_PRIVATE).edit().putString("bot-threads", it.raw).apply()
         },
     )
-    LibraryIconButton(DesignR.drawable.ph_plus, "New thread", "${tag}New", onClick = onNew)
-}
-
-/** The capsule on the resting title row; it fades and drifts with the page like the description and is gone by the time the bar's capsule takes over. */
-@Composable
-private fun BotFrameRestRow(frame: BotFrameState, tasks: Boolean, onNew: () -> Unit) {
-    val scroll = com.allternit.core.design.LocalDockOffset.current
-    val visible by remember(scroll) { androidx.compose.runtime.derivedStateOf { (scroll?.invoke() ?: 0f) < com.allternit.core.design.DockSpec.DOCK / 2f } }
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(end = 10.dp)
-            .then(if (scroll != null) Modifier.dockDescription(scroll) else Modifier),
-    ) {
-        if (visible) com.allternit.feature.artifacts.HeaderCapsule(Modifier.align(Alignment.TopEnd).offset(y = (-6).dp)) { BotFrameIcons(frame, tasks, onNew) }
-    }
 }
 
 /**
- * The header of the bot chat's Threads and Tasks tabs (iOS bot chat, panel C of the frame mockup), built on the shared
- * docking header. At rest: ‹ · bot pill · ⋯, the dot-word title with the waiting line under it and the capsule on the
- * title row. Scrolled: ‹ · small bot avatar · the title docked · the capsule.
+ * The header of the bot chat's Threads and Tasks tabs (iOS threadTop): one row, ‹ · bot pill · the frame capsule
+ * (Search · Filter · Layout) top-right where the ⋯ is on the chat tab, always. Search takes the row's place while open.
  */
 @Composable
 internal fun BotFrameHeader(
-    bot: BotRecord, tasks: Boolean, frame: BotFrameState, waiting: Int,
-    onBack: () -> Unit, onNew: () -> Unit, botPill: @Composable () -> Unit, more: @Composable () -> Unit,
+    tasks: Boolean, frame: BotFrameState,
+    onBack: () -> Unit, botPill: @Composable () -> Unit,
 ) {
     val tag = if (tasks) "botTasks" else "botThreads"
     if (frame.searching) {
         com.allternit.feature.artifacts.LibraryTopSearch(true, frame.query, if (tasks) "Search tasks" else "Search threads", "${tag}SearchField", onCancel = { frame.closeSearch() }) { frame.query = it }
         return
     }
-    val offset = com.allternit.core.design.LocalDockOffset.current
-    val docked by remember(offset) { androidx.compose.runtime.derivedStateOf { (offset?.invoke() ?: 0f) >= com.allternit.core.design.DockSpec.DOCK / 2f } }
-    com.allternit.feature.artifacts.LibraryHeader(
-        title = if (tasks) "Tasks" else "Threads",
-        subtitle = waitingLine(waiting),
-        onBack = onBack, backTag = "botsBack",
-        leading = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                com.allternit.feature.artifacts.PhoneBackButton("botsBack", onBack)
-                // The small avatar fades in as the title docks; its slot is always there so the title's start never moves.
-                Box(Modifier.padding(start = 8.dp).size(26.dp).graphicsLayer {
-                    val t = (offset?.invoke() ?: 0f) / com.allternit.core.design.DockSpec.DOCK
-                    alpha = ((t - 0.45f) / 0.4f).coerceIn(0f, 1f)
-                }) { BotAvatar(bot, 26.dp) }
-            }
-        },
-        centerContent = if (docked) null else botPill,
-        trailing = { if (docked) BotFrameIcons(frame, tasks, onNew) else more() },
-    )
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        LibraryIconButton(DesignR.drawable.ph_caret_left, "Back", "botsBack", onClick = onBack)
+        androidx.compose.foundation.layout.Spacer(Modifier.width(2.dp))
+        botPill()
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        com.allternit.feature.artifacts.HeaderCapsule(Modifier) { BotFrameIcons(frame, tasks) }
+    }
 }
 
 private enum class SessionPill(val label: String) { All("All bots"), Unread("Unread"), Running("Running") }
@@ -604,6 +625,8 @@ internal fun BotSessionsView(store: BotModeStore, nav: BotNavigator, modifier: M
                 else ListState(false, null, true, "", if (pill == SessionPill.All && needle.isEmpty() && botFilter == null) "No bot sessions yet. Start one from the composer." else "No sessions match.", art = com.allternit.core.design.EmptyArtKind.Envelope) {}
             } else if (layout == RosterLayout.List) items(cards, key = { it.id }) { t ->
                 BotThreadCard(t, store, showsBot = true, compact = true) { nav.openThread(t) }
+            } else if (layout == RosterLayout.Deck) item(key = "sessionsDeck") {
+                BotDeckRow(cards.size, "botSessionsDeck") { i, m -> BotThreadCard(cards[i], store, showsBot = true, compact = false, modifier = m) { nav.openThread(cards[i]) } }
             } else items(cards.chunked(2), key = { it.first().id }) { pair ->
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { t -> Box(Modifier.weight(1f)) { BotThreadCard(t, store, showsBot = true, compact = false) { nav.openThread(t) } } }

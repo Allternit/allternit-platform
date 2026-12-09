@@ -459,6 +459,46 @@ public struct DeleteResponse: Codable, Hashable, Sendable {
 /// One of the user's own devices: a phone, Mac, PC or browser profile (dev_...), or a computer under its cloud-api runtime device id (rt_...), which is how a computer appears in the Files key device list and in placement.
 public typealias DeviceId = String
 
+/// A read-only Drive mount shown beside the roots. Its IDs never resolve to an engine root or item.
+public struct DriveMountView: Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    /// gdrive_local
+    public var kind: String
+    public var readOnly: Bool
+    /// Display path, e.g. ~/Google Drive/<label>.
+    public var pathHint: String
+    public var status: String
+    public var filesUrl: String
+    public var searchUrl: String
+    /// Contains {file_id}.
+    public var textUrlTemplate: String
+
+    public init(id: String, name: String, kind: String, readOnly: Bool, pathHint: String, status: String, filesUrl: String, searchUrl: String, textUrlTemplate: String) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.readOnly = readOnly
+        self.pathHint = pathHint
+        self.status = status
+        self.filesUrl = filesUrl
+        self.searchUrl = searchUrl
+        self.textUrlTemplate = textUrlTemplate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case kind
+        case readOnly = "read_only"
+        case pathHint = "path_hint"
+        case status
+        case filesUrl = "files_url"
+        case searchUrl = "search_url"
+        case textUrlTemplate = "text_url_template"
+    }
+}
+
 /// Sealed with XChaCha20-Poly1305. AAD is the UTF-8 string "afc1|<v>|<cipher>|<key_id>|<locator>|<plaintext_size>" (decimal integers), so changing any header field fails to open.
 public struct EncryptedChunkHeader: Codable, Hashable, Sendable {
     public var v: UInt64
@@ -2097,17 +2137,21 @@ public struct RootsResponse: Codable, Hashable, Sendable {
     public var computerId: ComputerId
     public var roots: [Root]
     public var freshness: Freshness
+    /// Google Drive folders mounted on this computer for the caller (owner only, never guests). Read-only views with their own routes, never engine roots.
+    public var driveMounts: [DriveMountView]?
 
-    public init(computerId: ComputerId, roots: [Root], freshness: Freshness) {
+    public init(computerId: ComputerId, roots: [Root], freshness: Freshness, driveMounts: [DriveMountView]? = nil) {
         self.computerId = computerId
         self.roots = roots
         self.freshness = freshness
+        self.driveMounts = driveMounts
     }
 
     enum CodingKeys: String, CodingKey {
         case computerId = "computer_id"
         case roots
         case freshness
+        case driveMounts = "drive_mounts"
     }
 }
 

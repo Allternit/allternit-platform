@@ -1,0 +1,48 @@
+{
+  "vendorId": "openmuse-copilotkit",
+  "avatarTreatment": "vendor_icon_rounded_square",
+  "accentTokens": {
+    "accent": "#6b6bdc",
+    "accentForeground": "#ffffff",
+    "surface": "#ffffff",
+    "surfaceMuted": "#f3f4f8",
+    "border": "#e8e9f0",
+    "orb": "#6b6bdc",
+    "text": "#1f2430",
+    "textMuted": "#6b7280",
+    "surfaceDark": "#14151a",
+    "textDark": "#eceef5",
+    "accentDark": "#8d8df0",
+    "borderDark": "#2a2c36"
+  },
+  "threadHeader": "bot_name_with_status",
+  "activityView": "inline_working_indicator",
+  "statusVocabulary": {
+    "idle": "Ready",
+    "streaming": "Working",
+    "working": "Working",
+    "thinking": "Thinking",
+    "paused": "Paused",
+    "needs_approval": "Needs your approval",
+    "rate_limited": "Usage limit reached",
+    "reconnecting": "Reconnecting",
+    "signed_out": "Sign in",
+    "step_done": "Done",
+    "composer_placeholder": "Ask anything"
+  },
+  "approvalCard": "approve_deny",
+  "taskCard": "none",
+  "composer": "rounded_prompt_with_send_stop",
+  "contentRenderers": [
+    "markdown",
+    "code"
+  ],
+  "viaBadge": "via Allternit",
+  "verifiedBadge": "OpenMuse (CopilotKit)",
+  "laneBadge": "Local",
+  "skin": "openmuse-copilotkit",
+  "sources": [
+    "refs/openmuse-copilotkit/now.png (OpenMuse is a skin of the same OpenBot app): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette.",
+    "openmuse-copilotkit desktop skin. SOURCE: refs/openmuse-copilotkit/now.png (OpenMuse is a skin of the same OpenBot app): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette."
+  ]
+}

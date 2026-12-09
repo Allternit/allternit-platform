@@ -106,7 +106,7 @@ import com.allternit.feature.chat.RelayPick
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.transformWhile
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -536,8 +536,8 @@ private fun SwipeDeleteRow(testTag: String, onDelete: () -> Unit, content: @Comp
     val offset = remember { Animatable(0f) }
     val reveal = 88f * LocalContext.current.resources.displayMetrics.density
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.matchParentSize().background(AllternitStatic.StatusError).clickable { scope.launch { offset.animateTo(0f) }; onDelete() }.testTag("${testTag}Delete"), contentAlignment = Alignment.CenterEnd) {
-            Text("Delete", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 20.dp))
+        Box(Modifier.matchParentSize().background(AllternitStatic.StatusError), contentAlignment = Alignment.CenterEnd) {
+            com.allternit.core.design.HoldButton("Hold to delete", "${testTag}Delete", Modifier.width(88.dp), danger = true) { scope.launch { offset.animateTo(0f) }; onDelete() }
         }
         Box(
             Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }.background(AllternitTheme.colors.bgPanel).pointerInput(Unit) {
@@ -661,7 +661,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
     confirmDelete?.let { g ->
         ConfirmSheet("Delete # ${g.name}?", "The room and its messages are deleted on every device. The bots stay.", "Delete", "groupDeleteConfirm", onDismiss = { confirmDelete = null }) {
             confirmDelete = null
-            scope.launch { store.deleteGroup(g.id) }
+            scope.launch { val r = store.deleteGroup(g.id); if (r is BotsResult.Failed) error = r.message }
         }
     }
 }

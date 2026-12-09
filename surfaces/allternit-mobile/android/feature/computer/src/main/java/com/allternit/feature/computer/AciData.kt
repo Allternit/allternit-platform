@@ -34,6 +34,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -51,14 +52,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * ACI's views: Computers and Extensions are rail pages, Agent is the landing (kept; open question Q5). MCP Apps left ACI
- * (web phone 7f6f3cba8): they live in Catalog > MCP Apps, and the manager opens full screen from there (AciMcpAppsView).
+ * ACI's views: Home is ACI home (Shell IA 12-04 A5: widgets and every view as cards), Agent is the browser landing (the
+ * Browser view), Computers and Extensions are pages. MCP Apps left ACI (web phone 7f6f3cba8): they live in
+ * Catalog > MCP Apps, and the manager opens full screen from there (AciMcpAppsView).
  */
-enum class AciTab { Agent, Computers, Extensions }
+enum class AciTab { Home, Agent, Computers, Extensions }
 
 /** Which ACI view shows, shared by the drawer rail and the ACI screen (iOS ACINavStore). */
 object AciNav {
-    var tab: AciTab by mutableStateOf(AciTab.Agent)
+    var tab: AciTab by mutableStateOf(AciTab.Home)
     /** Teach (iOS ACINavStore.isTeachOpen): a full screen over ACI, opened from the drawer's Teach row or the Teach nudge. */
     var teachOpen: Boolean by mutableStateOf(false)
     fun open(tab: AciTab) {
@@ -70,10 +72,10 @@ object AciNav {
     var homeNonce: Int by mutableStateOf(0)
         private set
 
-    /** The mode switch picked ACI (SPEC batch 2 section 3): the Agent landing, Teach closed, any open run or browser cleared. */
+    /** The mode switch picked ACI (SPEC batch 2 section 3): ACI home, Teach closed, any open run or browser cleared. */
     fun goHome() {
         teachOpen = false
-        tab = AciTab.Agent
+        tab = AciTab.Home
         homeNonce++
     }
     /** A computer_alert tap or `allternit://computers/<id>`: the Computers view opens this console row's detail once the list has loaded. */
@@ -84,6 +86,12 @@ object AciNav {
     }
     /** A computer, run pair from an `aci.attention` push (`/computers/<id>?run=<run_id>`): the Agent tab opens that run's screen. */
     var pendingRun: Pair<String, String>? by mutableStateOf(null)
+    /** An agent tile the Computers pane should scroll to (a chat line's Open; iOS `ACINavStore.focusRunId`). The shell switches to ACI. */
+    var focusRunId: String? by mutableStateOf(null)
+    fun focusAgent(runId: String) {
+        tab = AciTab.Computers
+        focusRunId = runId
+    }
     fun openRun(computerId: String, runId: String) {
         pendingRun = computerId to runId
         tab = AciTab.Agent
@@ -302,6 +310,14 @@ object AciApi {
             else -> HostRead.Failed(ApiCall.httpError(status, body).message?.takeIf { it.isNotBlank() } ?: "Couldn't load this. Try again.")
         }
     }
+
+    /**
+     * The open check for a cloud-routed computer (D2-13j): one `GET {cloud}/api/v1/computers/:id/host/snapshot`.
+     * True only on a 401, which means the Allternit session ended. Offline, asleep, 404 or any other answer is false:
+     * the tabs show those themselves, so the live view is not held back for them.
+     */
+    internal suspend fun sessionEnded(id: String): Boolean =
+        rawCall(ApiCall.request("GET", consoleUrl(id, "host/snapshot", emptyMap()), null))?.first == 401
 
     /**
      * `GET {cloud}/api/v1/computers/snippets`: `{snippets:[{id,name,command,description?}]}` or a bare array (iOS #2770).
@@ -581,9 +597,23 @@ class AciAgentClient(private val backend: ChatBackend) {
     }
 
     /** `POST /api/aci/handoff/:approval_id/approve`; `scope = "run"` is "Allow for this run", null is once. */
-    suspend fun approveHandoff(approvalId: String, scope: String? = null, target: String? = null): Boolean {
+    suspend fun approveHandoff(approvalId: String, scope: String? = null, target: String? = null): Boolean =
+        approveHandoffResult(approvalId, scope, target).ok
+
+    /**
+     * The same call, with the server's answer (B3): `note` is set when it approved once although "task" was asked, and a 403
+     * (`forbidden_caller` / `person_required`) means only the signed-in app may approve (iOS `ACIApproveError.needsSignedInApp`).
+     */
+    suspend fun approveHandoffResult(approvalId: String, scope: String? = null, target: String? = null): AciApproveResult {
         val body = if (scope != null) buildJsonObject { put("scope", scope) }.toString() else null
-        return backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target) is RuntimeCall.Ok
+        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target)) {
+            is RuntimeCall.Ok -> {
+                val o = r.body as? JsonObject
+                AciApproveResult(true, o?.str("scope"), o?.str("note")?.takeIf { it.isNotEmpty() })
+            }
+            is RuntimeCall.Http -> AciApproveResult(false, needsSignedInApp = r.status == 403)
+            else -> AciApproveResult(false)
+        }
     }
 
     suspend fun denyHandoff(approvalId: String, target: String? = null): Boolean =
@@ -649,6 +679,7 @@ class AciAgentClient(private val backend: ChatBackend) {
 
     /** Starts a run on a computer: `POST /api/v1/computers/:id/runs {task, rerun_of}`. Returns the new run id. */
     suspend fun startComputerRun(computerId: String, task: String, rerunOf: String? = null, runtimeId: String? = null): String? {
+        com.allternit.core.api.ActivityClient.track("aci.task_run", "count" to 1)
         val body = buildJsonObject {
             put("task", task)
             if (rerunOf != null) put("rerun_of", rerunOf)
@@ -661,22 +692,50 @@ class AciAgentClient(private val backend: ChatBackend) {
         }
     }
 
-    /** One frame of the computer's screen, or of one run's own display on Linux (`?run_id=`). Raw image bytes, or JSON holding a base64 image. */
-    suspend fun screenshot(computerId: String, runId: String? = null, target: String? = null): ByteArray? {
+    /** One frame of the computer's screen, or of one run's own display on Linux (`?run_id=`). Null unless a picture came back. */
+    suspend fun screenshot(computerId: String, runId: String? = null, target: String? = null): ByteArray? =
+        (screenshotResult(computerId, runId, target) as? AciScreenshot.Image)?.bytes
+
+    /**
+     * Same call with the reason kept (iOS computerStill): 404 / 409 / 501 are [AciScreenshot.NoScreen] (paired and SSH computers
+     * answer 409, an older server 404 or 501), so the tile can stop asking; no answer, any other non-2xx or an unreadable body is
+     * [AciScreenshot.Failed], so the tile asks again on its next tick.
+     */
+    suspend fun screenshotResult(computerId: String, runId: String? = null, target: String? = null): AciScreenshot {
         val path = computerPath(computerId, "screenshot") + (runId?.let { "?run_id=" + Uri.encode(it) } ?: "")
-        val (status, bytes) = backend.runtimeBytes(path, "image/png, application/json", target) ?: return null
-        if (status !in 200..299 || bytes.isEmpty()) return null
+        val (status, bytes) = backend.runtimeBytes(path, "image/png, application/json", target) ?: return AciScreenshot.Failed
+        if (status == 404 || status == 409 || status == 501) return AciScreenshot.NoScreen
+        if (status !in 200..299 || bytes.isEmpty()) return AciScreenshot.Failed
         if (bytes[0] == '{'.code.toByte()) {
-            val o = runCatching { ApiJson.default.parseToJsonElement(String(bytes)) }.getOrNull() as? JsonObject ?: return null
-            val b64 = o.str("image") ?: o.str("screenshot") ?: o.str("data") ?: return null
-            return runCatching { android.util.Base64.decode(b64.substringAfter(','), android.util.Base64.DEFAULT) }.getOrNull()
+            val o = runCatching { ApiJson.default.parseToJsonElement(String(bytes)) }.getOrNull() as? JsonObject ?: return AciScreenshot.Failed
+            val b64 = o.str("image") ?: o.str("screenshot") ?: o.str("data") ?: return AciScreenshot.Failed
+            val decoded = runCatching { android.util.Base64.decode(b64.substringAfter(','), android.util.Base64.DEFAULT) }.getOrNull()
+            return if (decoded != null && decoded.isNotEmpty()) AciScreenshot.Image(decoded) else AciScreenshot.Failed
         }
-        return bytes
+        return AciScreenshot.Image(bytes)
     }
 
     suspend fun approve(runId: String, deny: Boolean) {
         backend.runtimeJson("POST", "/api/aci/approve/" + Uri.encode(runId) + if (deny) "?deny=true" else "", "{}")
     }
+}
+
+/** The answer to an approve call (iOS `ACIApproveResult`). */
+data class AciApproveResult(val ok: Boolean, val scope: String? = null, val note: String? = null, val needsSignedInApp: Boolean = false) {
+    /** The sentence to show the person, or null when nothing needs saying. */
+    val message: String? get() = if (needsSignedInApp) "Approve from your signed-in app." else note
+}
+
+/** One line of a batch approval; [labelSource] is "screen" (read from the screen, shown and never obeyed). */
+data class AciApprovalItem(val label: String, val actionHash: String = "", val labelSource: String = "screen")
+
+/** What `GET /computers/:id/screenshot` came back with (iOS ComputerStill). */
+sealed interface AciScreenshot {
+    class Image(val bytes: ByteArray) : AciScreenshot
+    /** The computer has no screen picture to give (404 / 409 / 501): do not ask again. */
+    data object NoScreen : AciScreenshot
+    /** No answer or a bad one: try again later. */
+    data object Failed : AciScreenshot
 }
 
 /** Who is acting on a `computer.action` (the bot's name, avatar and colour). */
@@ -698,6 +757,11 @@ sealed interface AciComputerEvent {
     data class ConfirmationRequired(
         override val runId: String?, val computerId: String?, val approvalId: String, val kind: String,
         val credentialName: String?, val credentialDomain: String?, val message: String?,
+        /** Batch card (B3): one approval for a group of the same action. [title] is the server's own sentence. */
+        val isBatch: Boolean = false, val count: Int? = null, val title: String? = null,
+        val items: List<AciApprovalItem> = emptyList(), val actionClass: String? = null,
+        /** "For this task" shows only when the server says it is offered (never for delete, payment or signing). */
+        val taskGrantOffered: Boolean = false,
     ) : AciComputerEvent {
         val isCredential: Boolean get() = kind == "credential" && credentialName != null
     }
@@ -728,7 +792,12 @@ sealed interface AciComputerEvent {
                 "computer.confirmation_required" -> {
                     val cred = d["credential"] as? JsonObject
                     ConfirmationRequired(runId, d.str("computer_id"), d.str("approval_id") ?: return null, d.str("kind") ?: "action",
-                        cred?.str("name"), cred?.str("domain"), d.str("message"))
+                        cred?.str("name"), cred?.str("domain"), d.str("message"),
+                        isBatch = d.str("kind") == "batch", count = num(d, "count")?.toInt(), title = d.str("title"),
+                        items = (d["items"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { o ->
+                            o.str("label")?.takeIf { it.isNotEmpty() }?.let { AciApprovalItem(it, o.str("action_hash").orEmpty(), o.str("label_source") ?: "screen") }
+                        },
+                        actionClass = d.str("action_class"), taskGrantOffered = (d["task_grant_offered"] as? JsonPrimitive)?.booleanOrNull ?: false)
                 }
                 "computer.human_requested" -> HumanRequested(runId, d.str("reason") ?: d.str("message") ?: "", d.str("secret").let { !it.isNullOrEmpty() && it != "false" },
                     d.str("kind"), (d["steps"] as? JsonArray).orEmpty().mapNotNull { st ->
@@ -752,4 +821,52 @@ sealed interface AciComputerEvent {
 internal fun wholeDiskBody(on: Boolean): JsonObject = kotlinx.serialization.json.buildJsonObject {
     put("wholeDisk", kotlinx.serialization.json.JsonPrimitive(on))
     if (on) put("confirm", kotlinx.serialization.json.JsonPrimitive(true))
+}
+
+/**
+ * What opening one computer asks before its live view (D2 decision 7: boot only if stopped, then auth, then live view;
+ * the boot part is the tile's, D2-12e). Same three cases as iOS D2-13i and web D2-13d.
+ */
+internal sealed interface OpenAuth {
+    /** Nothing to ask: this Mac / local, a check that passed, or one that could not tell (the tabs show their own errors). */
+    data object Clear : OpenAuth
+    /** The cloud answered 401: the Allternit session ended, so the phone signs in again through the normal sign-in screen. */
+    data object SessionEnded : OpenAuth
+    /** A saved SSH server did not connect. [sshId] is its saved connection (`/api/v1/ssh-connections/:id`). */
+    data class Ssh(val sshId: String, val result: SshConnectResult) : OpenAuth
+}
+
+/**
+ * The saved SSH connection behind a "Your servers" row: a connection whose id is the row id or one of its aliases, else the
+ * only connection with the row's host. Null when none or several match (nothing is guessed). Pure; [rows] are the
+ * `GET /api/v1/ssh-connections` objects.
+ */
+internal fun sshConnectionFor(computer: ConsoleComputer, rows: List<JsonObject>): String? {
+    val ids = setOf(computer.id) + computer.aliases
+    rows.firstOrNull { it.str("id") in ids }?.str("id")?.let { return it }
+    val host = computer.address?.takeIf { it.isNotBlank() } ?: return null
+    return rows.filter { it.str("host") == host }.singleOrNull()?.str("id")
+}
+
+internal object AciOpenAuth {
+    /** This Mac / local computers ask nothing extra. */
+    fun isLocal(computer: ConsoleComputer): Boolean = computer.kind == "desktop"
+
+    /**
+     * The open check. Cloud-routed rows: one host read, 401 = [OpenAuth.SessionEnded]. Saved SSH servers: connect through the
+     * user's computer (the same `connect` the add sheet uses); anything but connected is [OpenAuth.Ssh]. No computer to dial
+     * from, or no saved connection found, is [OpenAuth.Clear]: the saved-server card already says what is missing.
+     */
+    suspend fun check(computer: ConsoleComputer, backend: ChatBackend): OpenAuth = when {
+        isLocal(computer) -> OpenAuth.Clear
+        computer.group == SAVED_SERVER_GROUP -> {
+            val rows = (backend.runtimeJson("GET", "/api/v1/ssh-connections") as? RuntimeCall.Ok)?.body.listUnder("connections", "items")
+            when (val sshId = sshConnectionFor(computer, rows)) {
+                null -> OpenAuth.Clear
+                else -> SshAddApi(backend).connect(sshId).let { r -> if (r.success) OpenAuth.Clear else OpenAuth.Ssh(sshId, r) }
+            }
+        }
+        AciApi.sessionEnded(computer.id) -> OpenAuth.SessionEnded
+        else -> OpenAuth.Clear
+    }
 }

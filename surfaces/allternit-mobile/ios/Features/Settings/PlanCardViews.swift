@@ -239,6 +239,7 @@ struct AccountUsageCardsView: View {
             }
         }
         .onAppear {
+            ProductActivity.track("plan.viewed", ["plan_id": "plans"])
             models.fetchModelsIfNeeded()
             // Plans connect on cloud-api: their rows fill `personModels`.
             Task { if !ConnectionsStore.shared.loaded { await ConnectionsStore.shared.load() } }

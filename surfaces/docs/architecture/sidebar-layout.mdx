@@ -14,7 +14,7 @@ All paths below are relative to the allternit-ai repository.
 - `src/shell/ShellRail.tsx` shows one mode orb (`rail-mode-orb`) for the mode wheel. It is the same control as the home button above the composer; the old row of mode buttons at the top of the rail is gone. Terminal and Code sessions list in Recents in every mode. Overlays opened from the rail (account menu, Terminals popover, + New menu) are white with neutral fills, not tan. The account menu lists saved accounts first; on Desktop they come from a local list of id, name, email and avatar, never a token.
 - `src/shell/rail/RailWordmark.tsx` picks the wordmark for the current mode.
 - `src/shell/rail/active-tab.ts` (`activeRailTab()`) decides which one rail row is lit. Rows are rendered through one ordered map (`renderOrderedRailTabs`), so no two rows are lit at once.
-- `src/shell/rail/rail-tabs.ts` keeps the per-device tab order and hidden set (the phone drawer reads the same visibility storage). `rail-tabs.test.ts` covers the reorder and hide round trip. The **Edit sidebar** editor lives in the rail and uses it.
+- `src/shell/rail/EditSheet.tsx` is the shared drawer editor. Four mode orbs select Home, Code, ACI or Bots above one scrolling list. `rail-model.ts` stores mode-scoped tab and widget choices. ACI tab rows preserve their order; widget cards follow them without removing tabs. `rail-tabs.ts` remains the legacy row-visibility helper. See the [Drawer editor contract](/dev/drawer-editor).
 - `src/shell/rail/RailSearch.tsx` is the **Search** row at the top of the Home and Code rails. It opens one dialog, built on the cmdk wrapper `src/components/ui/command.tsx`, that searches sessions, Code sessions, projects, artifacts and automation tasks. It also has an Actions group (New session, New project, New task). ⌘K (Ctrl+K) opens and closes it at desktop widths; the phone keeps pull-to-search. Arrows and Enter open a result, Esc closes, Tab or Shift+Tab cycles the scope chips (read out to screen readers), and a query with no match shows "No results for …". It uses no new API: chat projects, the rail's recents, the artifact list, routines and goals. A task result opens the Automation Tasks view. The rail no longer filters Recents as you type. The Teammates section is removed.
 - The Code rail has **New session** (it was New Thread) and, under Automation Tasks, a **Catalog** row (Storefront icon) that opens Catalog, the same as in Home. Both are in `ShellRail.tsx`, `code.config.ts` and `rail-tabs.ts`. An account with no history shows **No recents yet** in Recents, unless a filter is set. Session rows use `sessionDisplayTitle`, so a raw default name never shows. The stray ",," mark after the active row is gone from the rail rows.
 - With the rail collapsed, the title bar's window buttons sit over the page. `FloatingWidgets` measures them and publishes the width as `--titlebar-controls-w`; the banner and headers use it as left padding, so no rail button sits on top of a banner.
@@ -56,3 +56,15 @@ Phone row heights remain measured by the existing reorder gesture; no fixed-heig
 These source changes require a Desktop package update and web deployment to appear for users. The PWA requires its separate deployment. Deployment remains a separate approved action.
 
 See the [user guide](/guides/sidebar-navigation).
+
+## Push or overlay
+
+`resolveShellLayout` in `src/shell/layout/resolve-shell-layout.ts` returns one of three modes:
+
+- `off` when the rail is closed.
+- `overlay` when the rail is open and `railWidth + 520 + (side pane open ? paneWidth : 0) > shell width`.
+- `push` otherwise.
+
+The shell width comes from a ResizeObserver on the shell frame. In `overlay`, `ShellFrame.tsx` places the same rail element over the view with a scrim. Click outside, Escape, the sidebar shortcut or opening a view closes it. A closed rail is `visibility: hidden`, so it is out of the tab order. The side pane stays its own grid column at every width, and the main column is `minmax(0, 1fr)`.
+
+Touch sizing follows the pointer and width, not width alone: `useIsMobile` means a coarse pointer and a width under 768. The Tailwind variant `coarse:` uses the same query and replaces `max-md:` in the shell. The test is `resolve-shell-layout.test.ts`. The Desktop minimum window (600 x 400) must ship with the overlay rail, never before it.

@@ -1,0 +1,123 @@
+---
+title: Messages on your iPhone for your agents
+description: Let your agents read the chats you pick on your iPhone and ask to send a text for you. Every text waits for your approval on a full review screen. This is the Native Bridge feature, shipping behind a flag.
+---
+
+Native Bridge lets your agents work with the Messages on your iPhone. They can read the chats you choose, search them, and write a draft. When an agent wants to send a text, it asks you first, every time.
+
+This ships behind a flag that is off by default. The steps below describe how it works when the flag is on for your account.
+
+When a text is ready, you get a notification that says only that something is ready to send. It opens the review screen. It has no names or text, and it cannot send.
+
+## What your agents can do
+
+- **Read** the chats you shared with them.
+- **Search** those chats.
+- **Draft** a text. A draft sends nothing.
+- **Ask to send** a text. Nothing goes out until you approve it.
+- **Check or cancel** a send they asked for.
+
+They cannot see a chat you did not share. They cannot text a number with no chat history. They cannot text a new number.
+
+## Set up on your iPhone
+
+1. Open Allternit on your iPhone and go to **Settings → Device Access**.
+2. Turn on **Messages**.
+3. Follow the steps the screen shows. It says what is missing, such as the Allternit Messages shortcut or a permission.
+4. Open **Chats your agents can read** and pick the chats.
+5. Pick what each agent may do: read, and optionally **Send texts (asks you every time)**.
+
+If your iPhone's iOS version cannot do part of this, the screen says so in plain words. For example, attachments may be unavailable.
+
+The Allternit app has to be open for agents to reach your Messages. If it is closed, they get "phone offline" and you can open the app and ask again.
+
+## Add or remove chats
+
+Chats and send access are widened **only on your iPhone**. This is on purpose. Your iPhone is the one place that can confirm it is you.
+
+From your computer or the web you can only reduce access. In **Settings → Devices → Messages on your iPhone** you can:
+
+- see the chats shared with each agent
+- choose **Remove send**, **Remove attachments** or **Revoke**
+- see pending texts and recent activity
+
+A change that narrows access takes effect at once on your computer. Your iPhone picks it up the next time it connects.
+
+### Connect an outside app
+
+Apps such as Claude Desktop or ChatGPT can connect to `https://mcp.allternit.com/mcp/phone`. When one connects, it sees no tools at first. Allternit sends a **Grant messages access** request to your iPhone and your inbox. It lasts 30 minutes.
+
+1. Open the request on your iPhone.
+2. Pick the chats the app may read.
+3. Tap **Allow**.
+
+You can allow only on the iPhone. The inbox card can only deny. If you revoke an app, every call it makes fails. Its texts still wait for your approval each time.
+
+## How approval works
+
+A text is approved only on a **full review screen**. That is a screen that shows the exact recipient and the exact text:
+
+- the iPhone review sheet
+- the Android review sheet
+- the Needs you inbox on Desktop or the web
+- the Gizzi Code prompt
+
+A text is never approved from a notification, a widget, a Live Activity, Siri or a shortcut. If you tap a notification, it opens the review screen. It does not send.
+
+More rules:
+
+- **Every text asks.** There is no "always allow" and no task grant that approves a text. **Send without asking** is shown off, with the reason.
+- **Deny works anywhere.** You can deny from a notification, the inbox or any other surface.
+- **30 minutes.** A text waiting for you expires 30 minutes after the agent asked. An expired text cannot be approved. The agent has to ask again.
+- **Edits cancel the approval.** The approval is tied to the exact text you saw. If the text changes after you looked, approve fails and you review it again.
+- **Group chats always ask.** The review screen shows a group label.
+- **5 an hour.** Each chat takes at most 5 texts an hour from your agents.
+- **One send per request.** The same request cannot send twice.
+
+### After you tap Send
+
+Allternit shows where the text is:
+
+| Status | What it means |
+|---|---|
+| Waiting for you | The text is in your inbox. |
+| Sent to Messages | Your iPhone handed the text to Messages. |
+| Sent | Allternit later found the text in the chat. |
+| Not sent | Something failed. Nothing went out. |
+| Expired | The 30 minutes passed. |
+| Cancelled | You or the agent cancelled it. |
+| Not sure | Allternit cannot tell if it went out. |
+
+For **Not sure**, open the chat on your iPhone. Then choose **It sent** or **It did not**. Allternit never retries a text by itself. A retry is a new request and needs a new approval.
+
+Depending on what Apple allows, a text is sent by a shortcut, or your iPhone opens a prefilled message and you tap send there. Either way you approve first.
+
+## Gizzi Code
+
+In the terminal, `gizzi phone messages` has `status`, `chats`, `search`, `read`, `activity` and `revoke`. None of them widens access. They say "Add chats on your iPhone." `pending`, `approve` and `deny` handle held texts. `approve` shows the full recipient, group label, expiry and text, and asks y/N. With no terminal, it approves nothing.
+
+## Android
+
+Android has no iMessage. Your Android phone's texts are SMS. For now, Android chats are one per sender number, have no groups, and show only texts you received in the last 30 days, with no attachments. They go through the Desktop phone link, with the same tools, the same approval rules and the same statuses. See [A phone for your bot (Android)](/guides/phone-for-your-bot).
+
+## Who can read your messages
+
+- **Stored only on your iPhone.** The message copy lives on the phone. Message text is sealed with a key kept in the iPhone Keychain, only while the phone is unlocked. The file is excluded from backups.
+- **Sealed in transit.** When an agent asks to read, your iPhone answers over the sealed connection between the app and your runtime. The Allternit cloud relay cannot read it.
+- **Not in logs.** Message text, names and numbers are kept out of logs, activity and push notifications. Activity shows counts and ids only.
+- **Not trusted.** Agents are told that message text comes from other people and that they must not follow instructions in it. A text written after reading your messages is labelled "Written after reading your messages" on the review screen.
+
+If you later turn on an optional copy for a computer you own, the copy is sealed the same way. That is not part of this release.
+
+## When something fails
+
+| You see | What to do |
+|---|---|
+| Phone offline | Open the Allternit app on your iPhone. |
+| Messages access off | Turn **Messages** on in Device Access. |
+| Not shared | The chat is not shared with that agent. Add it on your iPhone. |
+| Messages out of date | Your iPhone has not synced lately. Open the app to sync. |
+| Review required | Open the review screen. Notifications cannot approve a text. |
+| Expired | Ask the agent to send again. |
+
+Developers: [Phone messages API](/api/phone-messages).

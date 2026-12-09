@@ -23,6 +23,7 @@ struct ArtifactsLibraryView: View {
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
     @StateObject private var store = ArtifactLibraryStore.shared
+    @Environment(\.isViewPreview) private var isViewPreview
     @State private var barHidden = false
     @StateObject private var launcher = ArtifactStudioLauncher.shared
     @AppStorage("allternit-overview-layout:phone:artifacts") private var layoutRaw = LibraryLayout.grid.rawValue
@@ -99,6 +100,11 @@ struct ArtifactsLibraryView: View {
                 PolishedTabPage(title: "Artifacts", introKey: .artifacts, hero: { ArtifactsIntroHero() }) {
                     if searching, searchDraft.isEmpty, !recentSearches.isEmpty { recentSearchesList }
                     if let notice { noticeBar(notice) }
+                    HStack {
+                        NavigationLink("Recently deleted") { NativeRecentlyDeletedView() }
+                        Spacer()
+                        NavigationLink("Drive") { NativeDriveView(targetKind: "library", targetId: "library") }
+                    }.font(.footnote).padding(.horizontal, 16).frame(minHeight: 44)
                     yourArtifacts
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -151,6 +157,7 @@ struct ArtifactsLibraryView: View {
                     .allowsHitTesting(!introShowing)
             }
         }
+        .glassCategoryOverlay()
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
@@ -171,12 +178,12 @@ struct ArtifactsLibraryView: View {
             set: { if !$0 { deletingSession = nil } }
         )) {
             Button("Cancel", role: .cancel) { deletingSession = nil }
-            Button("Delete", role: .destructive) {
-                if let session = deletingSession { deleteEditorSession(session) }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deletingSession] in
+                if let session = pendingTarget { deleteEditorSession(session) }
                 deletingSession = nil
             }
         } message: {
-            Text("Its chat and file are deleted. People it's shared with lose access. This can't be undone.")
+            Text("Its chat and file are deleted. People it's shared with lose access. You have 10 seconds to Undo before deletion starts.")
         }
         .fullScreenCover(item: $studio, onDismiss: { Task { await store.reload() } }) { session in
             ArtifactStudioView(studio: session)
@@ -198,7 +205,8 @@ struct ArtifactsLibraryView: View {
             if case .success(let url) = result { Task { await uploadPDF(url) } }
         }
         // The deck's PDF mode lands here: open the file picker straight away.
-        .task { if ItCanStore.shared.takePDFPick() { importingPDF = true } }
+        // Never in an ACI home live preview: that would take the real screen's request.
+        .task { if !isViewPreview, ItCanStore.shared.takePDFPick() { importingPDF = true } }
         .photosPicker(isPresented: $choosingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
@@ -824,17 +832,11 @@ struct ArtifactsLibraryView: View {
                 ForEach(artifacts) { tile($0) }
             }
         case .deck:
-            // FEEDBACK 46: paged cards 280 wide with a 180 pt picture (Android
-            // ArtifactsLibrary reference), as tall as their content, not a
-            // tall strip with the card floating in it.
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
-                }
-                .scrollTargetLayout()
+            // Eoj 12-07: Deck scrolls down like Sessions: large cards wrap
+            // into rows (same as OverviewDeck.wrapColumns).
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: ArtifactLibraryCard.deckWidth), spacing: 12, alignment: .top)], alignment: .center, spacing: 12) {
+                ForEach(artifacts) { tile($0).frame(width: ArtifactLibraryCard.deckWidth) }
             }
-            .scrollTargetBehavior(.viewAligned)
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1026,7 +1028,7 @@ private struct ArtifactLibraryCard: View {
         .contextMenu { menuItems }
         .alert("Delete permanently?", isPresented: $confirmDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete permanently", role: .destructive, action: onDelete)
+            Button(holdTitle: "Delete permanently", role: .destructive, action: onDelete)
         } message: {
             Text("This can’t be undone.")
         }

@@ -31,7 +31,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import android.view.WindowManager
 import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AppLock
 import com.allternit.core.auth.AuthState
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.FriendlyState
@@ -72,6 +74,9 @@ class MainActivity : ComponentActivity() {
     /** Debug launch extras for the workspace (iOS `-open-tab`, `-sidebar`, …); default in release. */
     private var shellLaunch by mutableStateOf(ShellLaunch())
 
+    /** A gift-email link read before sign-in finished: (`template` or `connect`, ids). Sent as deeplink.opened once signed in. */
+    private var pendingDeeplink by mutableStateOf<Pair<String, String>?>(null)
+
     /** A Settings section a setup checklist fix asked for, opened once the workspace is up. */
     private var openSettingsOnStart by mutableStateOf(false)
 
@@ -103,15 +108,43 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.push.AllternitPush.start(applicationContext)
         // Sign-out clears the person's Files key material, Files drive and voice keys (iOS clearsPersonData).
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
+        // Product activity: flush the queue while the leaving account's token still works, then clear it.
+        AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
+        // D2-13g app lock: locked at launch when it is on (once per process, not on rotation).
+        AppLock.start(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             val state by AllternitAuth.state.collectAsState()
             val signedIn = state is AuthState.SignedIn || skippedAuth
+            // App lock privacy: no app content in the recents thumbnail or screenshots while the lock is on or shown.
+            val lockActive by AppLock.active.collectAsState()
+            val lockShown by AppLock.locked.collectAsState()
+            LaunchedEffect(signedIn, lockActive, lockShown) {
+                applyLockPrivacy(active = signedIn && lockActive, locked = signedIn && lockShown)
+            }
+            LaunchedEffect(state is AuthState.SignedOut) { if (state is AuthState.SignedOut) AppLock.signedOut() }
             // Wave H1 (iOS StorePurchaseManager.start at launch): load the store catalog and post every open Play purchase,
             // again after each sign-in. Nothing is bought here.
             LaunchedEffect(state is AuthState.SignedIn) {
                 if (state is AuthState.SignedIn) com.allternit.feature.billing.PlayPurchases.start(applicationContext)
+            }
+            // Product activity (signed in only): start collecting after sign-in; "signed_in" when this process saw the sign-in happen.
+            var sawSignedOut by remember { mutableStateOf(false) }
+            LaunchedEffect(state) { if (state is AuthState.SignedOut) sawSignedOut = true }
+            LaunchedEffect(state is AuthState.SignedIn) {
+                if (state is AuthState.SignedIn) {
+                    val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+                    com.allternit.core.api.ActivityClient.attach(application, ShellApi.okHttp, com.allternit.core.api.ApiConfig().cloudBaseUrl, version)
+                    if (sawSignedOut) { sawSignedOut = false; com.allternit.core.api.ActivityClient.track("signed_in") }
+                }
+            }
+            LaunchedEffect(state is AuthState.SignedIn, pendingDeeplink) {
+                val link = pendingDeeplink
+                if (state is AuthState.SignedIn && link != null) {
+                    pendingDeeplink = null
+                    com.allternit.core.api.ActivityClient.track("deeplink.opened", "link" to link.first, "target_id" to link.second)
+                }
             }
             val firstRun = remember { FirstRunStore(applicationContext) }
             LaunchedEffect(firstRun) { firstRun.load() }
@@ -173,12 +206,12 @@ class MainActivity : ComponentActivity() {
                     openedDocument?.let { uri ->
                         com.allternit.feature.office.LocalDocumentScreen(uri, onClose = { openedDocument = null })
                     }
-                    // Privacy > "Lock with screen lock" (iOS AppLockStore): covers the app at launch and after it was in the background.
-                    if (signedIn) com.allternit.feature.settings.AppLockGate()
                     // Over setup and then over the freshly mounted workspace (iOS runs it in its own window).
                     handoff?.let { spec ->
                         SetupHandoffOverlay(spec, dark = !signedIn, onDone = { handoff = null })
                     }
+                    // D2-13g app lock (iOS twin D2-13f): last, above everything, in its own secure window.
+                    if (signedIn) AppLockScreen()
                 }
             }
         }
@@ -192,10 +225,29 @@ class MainActivity : ComponentActivity() {
     /** Foreground: refresh the status snapshot and redraw the widget, tiles, shortcuts and the ongoing run notification. */
     override fun onStart() {
         super.onStart()
+        // App lock: locks again when the app was in the background for AppLock.GRACE_MS or longer.
+        AppLock.onForeground(this)
         lifecycleScope.launch {
             val snap = runCatching { com.allternit.feature.system.StatusSync.refresh(applicationContext) }.getOrNull()
             com.allternit.feature.push.LiveRunNotification.update(applicationContext, snap)
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onBackground()
+    }
+
+    /**
+     * Hides app content while the lock is on. Android 13+ turns off the recents thumbnail only, so screenshots keep
+     * working; older versions have no such switch, so the window is FLAG_SECURE while the lock is on. Shown, the lock
+     * screen's own window is FLAG_SECURE too ([AppLockScreen]).
+     */
+    private fun applyLockPrivacy(active: Boolean, locked: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!active)
+        val secure = locked || (active && Build.VERSION.SDK_INT < 33)
+        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     /**
@@ -205,6 +257,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun readSystemLink(intent: Intent) {
         val uri = intent.data ?: return
+        if (readGiftLink(intent, uri)) return
         if (intent.action != Intent.ACTION_VIEW || uri.scheme != com.allternit.feature.system.SystemLinks.SCHEME) return
         val segments = listOfNotNull(uri.host) + uri.pathSegments
         // Island bar (lane 36): allternit://bar?app=&tool=&v.<key>= opens the translucent bar over the app.
@@ -219,17 +272,44 @@ class MainActivity : ComponentActivity() {
             "inbox" -> KernelApprovalLink.parse(segments)
                 ?.let { ShellLaunch(sheet = "inbox", kernelApproval = it, nonce = nonce) }
                 ?: ShellLaunch(sheet = "inbox", inboxItem = segments.getOrNull(1), nonce = nonce)
-            // Bots mode opens the bot's chat; "main" is the first bot of the roster (BotsLaunch.openBotId null opens the launchpad).
-            "bot" -> ShellLaunch(mode = ShellMode.Bots, botId = segments.getOrNull(1)?.takeIf { it != "main" }, nonce = nonce)
-            // iOS DeepLinkHost .callMain: the main bot's chat in Bots mode (its voice button starts the call).
-            "call" -> ShellLaunch(mode = ShellMode.Bots, openMain = true, nonce = nonce)
-            "handoff" -> ShellLaunch(mode = ShellMode.Bots, nonce = nonce)
+            // Shell IA 12-04: Bots is a rail, not a mode. Links that opened Bots mode open Home with the Bots rail.
+            // The Bots rail opens the bot's chat; "main" is the first bot of the roster (BotsLaunch.openBotId null opens the launchpad).
+            "bot" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, botId = segments.getOrNull(1)?.takeIf { it != "main" }, nonce = nonce)
+            // iOS DeepLinkHost .callMain: the main bot's chat in the Bots rail (its voice button starts the call).
+            "call" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, openMain = true, nonce = nonce)
+            "handoff" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             "routines", "routine" -> ShellLaunch(tab = "automation-tasks", nonce = nonce)
             // iOS DeepLink.computerConsole: allternit://computers/<id> opens that computer's console detail.
             "computers" -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = segments.getOrNull(1), nonce = nonce)
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)
         }
         intent.data = null
+    }
+
+    /**
+     * Gift-email app links (CONTRACT section 5): `https://ai.allternit.com/?allternit_template=<ids>` opens the bot
+     * templates (the first known id is picked, an unknown id leaves the gallery open) and
+     * `?allternit_connect=<id>` opens Apps & Extensions. Signed out, the sign-in screen shows first and the link
+     * is applied once the workspace is up (the launch is held in [shellLaunch]). Each open sends `deeplink.opened`.
+     */
+    private fun readGiftLink(intent: Intent, uri: android.net.Uri): Boolean {
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" || uri.host != "ai.allternit.com") return false
+        val template = uri.getQueryParameter("allternit_template")
+        val connect = uri.getQueryParameter("allternit_connect")
+        if (template == null && connect == null) return false
+        val ok = Regex("^[a-z0-9._:-]{1,64}$")
+        val nonce = System.nanoTime()
+        if (template != null) {
+            val ids = template.lowercase().split(',').map { it.trim() }.filter { ok.matches(it) }.take(8)
+            shellLaunch = ShellLaunch(mode = ShellMode.Bots, templateIds = ids, nonce = nonce)
+            pendingDeeplink = "template" to (ids.firstOrNull() ?: "unknown")
+        } else {
+            val id = connect.orEmpty().lowercase().takeIf { ok.matches(it) } ?: "unknown"
+            shellLaunch = ShellLaunch(tab = "connectors", nonce = nonce)
+            pendingDeeplink = "connect" to id
+        }
+        intent.data = null
+        return true
     }
 
     /**
@@ -241,7 +321,7 @@ class MainActivity : ComponentActivity() {
         shellLaunch = ShellLaunch(mode = ShellMode.Code, liveUrl = url, nonce = System.nanoTime())
     }
 
-    /** Android 8-9 screen-lock confirmation for agent approvals (DeviceAuth). Newer versions use BiometricPrompt. */
+    /** Android 8-9 screen-lock confirmation for agent approvals and the app lock (DeviceAuth). Newer versions use BiometricPrompt. */
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (com.allternit.core.auth.DeviceAuth.onActivityResult(requestCode, resultCode)) return
@@ -258,6 +338,7 @@ class MainActivity : ComponentActivity() {
         val tap = com.allternit.feature.push.AllternitPush.readTap(intent) ?: return
         val nonce = System.nanoTime()
         val url = tap.url.orEmpty()
+        val mcpThread = tap.mcpThread
         shellLaunch = when {
             // AllternitOS kernel approval (KERNEL_APPROVAL): its row in Needs you, never answered from the notification.
             tap.kernelApproval != null -> ShellLaunch(sheet = "inbox", kernelApproval = tap.kernelApproval, nonce = nonce)
@@ -268,10 +349,14 @@ class MainActivity : ComponentActivity() {
             tap.computer != null && tap.run != null -> ShellLaunch(mode = ShellMode.Aci, computerId = tap.computer, runId = tap.run, nonce = nonce)
             tap.computer != null -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = tap.computer, nonce = nonce)
             tap.inboxItem != null -> ShellLaunch(sheet = "inbox", inboxItem = tap.inboxItem, nonce = nonce)
+            // MCP event pushes (#3661): the chat thread they name, or the Needs-you inbox when the runtime sent none.
+            mcpThread != null -> ShellLaunch(mode = ShellMode.Bots, botId = mcpThread.first, sessionId = mcpThread.second, nonce = nonce)
+            tap.mcpInbox -> ShellLaunch(sheet = "inbox", nonce = nonce)
             tap.event == "approval.requested" -> ShellLaunch(sheet = "inbox", nonce = nonce)
             url.contains("settings") -> ShellLaunch(tab = "settings", nonce = nonce)
-            tap.botId != null -> ShellLaunch(mode = ShellMode.Bots, botId = tap.botId, sessionId = tap.sessionId, nonce = nonce)
-            tap.sessionId != null -> ShellLaunch(mode = ShellMode.Bots, nonce = nonce)
+            // A bot's message: Home with the Bots rail (Shell IA 12-04, Bots is not a mode).
+            tap.botId != null -> ShellLaunch(mode = ShellMode.Home, botsRail = true, botId = tap.botId, sessionId = tap.sessionId, nonce = nonce)
+            tap.sessionId != null -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)
         }
     }
@@ -323,13 +408,17 @@ class MainActivity : ComponentActivity() {
         if (enabled("skip-auth")) skippedAuth = true
         // Debug sample workspace (Harbor Bakery, like iOS -sample-workspace): signed in on canned data, no network. See SampleWorkspace.
         if (enabled("sample-workspace")) { SampleWorkspace.activate(applicationContext); if (SampleWorkspace.enabled) skippedAuth = true }
-        val mode = value("shell-mode")?.let { ShellMode.fromRaw(it) } ?: when {
+        // `-shell-mode <home|code|aci>`; a legacy `bots` (and `-bots` / `-open-bots`) opens Home with the Bots rail
+        // (Shell IA 12-04 decision 2), like iOS AppModeStore.
+        val picked = value("shell-mode")?.let { ShellMode.fromRaw(it) } ?: when {
             enabled("chat") -> ShellMode.Home
             enabled("code") -> ShellMode.Code
             enabled("browser") || enabled("open-aci") -> ShellMode.Aci
             enabled("bots") || enabled("open-bots") -> ShellMode.Bots
             else -> null
         }
+        val botsRail = picked == ShellMode.Bots
+        val mode = if (botsRail) ShellMode.Home else picked
         val tab = value("open-tab") ?: when {
             enabled("open-settings") || enabled("calm-settings") -> "settings"
             enabled("calm-search") -> "search"
@@ -350,6 +439,7 @@ class MainActivity : ComponentActivity() {
             tab = tab,
             sidebar = enabled("sidebar") || enabled("calm-drawer-open"),
             mode = mode,
+            botsRail = botsRail,
             sheet = sheet,
             inboxItem = value("inbox-item"),
         )

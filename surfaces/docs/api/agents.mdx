@@ -327,6 +327,8 @@ PUT /api/agents/:id/toolset
 
 Reads or replaces the agent's toolset fields. `PUT` uses merge semantics, bumps `version`, and writes an `agent_versions` snapshot. Unknown permission values, or permission keys naming tools the agent does not have, return `400`.
 
+For a bot, [Bot abilities](/api/bot-abilities) reads and writes the same fields together with plugins and the bot's permission level.
+
 ### Delete an agent
 
 ```http

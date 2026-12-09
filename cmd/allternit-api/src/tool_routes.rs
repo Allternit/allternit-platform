@@ -118,6 +118,13 @@ pub struct ExecuteToolRequest {
     /// The run this call belongs to (receipt chain context).
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Who a Team board call is authenticated as. Set by the server from the
+    /// request (credential, runtime headers), never read from the body (gap 29).
+    #[serde(skip)]
+    pub board_caller: crate::mcp_board_tools::Caller,
+    /// Session used for server-resolved file scope, never a client-supplied directory.
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,9 +168,11 @@ fn request_network_host(args: &Value) -> Option<String> {
 
 async fn execute_tool(
     State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     headers: HeaderMap,
-    Json(body): Json<ExecuteToolRequest>,
+    Json(mut body): Json<ExecuteToolRequest>,
 ) -> impl IntoResponse {
+    body.board_caller = crate::mcp_board_tools::Caller::from_request(&headers, credential.as_ref().map(|c| &c.0));
     let user = match headers
         .get("x-allternit-user-id")
         .and_then(|v| v.to_str().ok())
@@ -263,6 +272,10 @@ async fn execute_tool(
             out["kernel"] = json!(true);
             return (StatusCode::ACCEPTED, Json(out));
         }
+        // A board call that names a bot it is not signed in as (gap 29).
+        Err(e) if e.starts_with(crate::mcp_board_tools::IDENTITY_MISMATCH) => {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::mcp_board_tools::IDENTITY_MISMATCH, "message": e, "tool": body.tool })));
+        }
         Err(e) => {
             warn!("Tool '{}' failed: {}", body.tool, e);
             json!({
@@ -359,6 +372,7 @@ async fn deny_tool_execution(
 const NATIVE_TOOLS: &[&str] = &[
     "shell.exec", "shell.eval", "bash", "code_execution", "file.read", "file.write", "file.list", "file.exists",
     "file.remove", "system.info", "system.env", "http.get", "http.post", "document_to_markdown", "url_to_markdown",
+    "list_tasks", "claim_task", "move_task", "comment", "attach_file", "read_file", "tag_bot", "report_result",
     "time.now", "echo", "api_capture_record", "api_capture_stop", "api_capture_replay", "computer_screenshot",
     "computer_mouse", "computer_keyboard", "computer_shell", "computer_file_read", "computer_file_write",
     "computer_create", "computer_list", "computer_start", "computer_stop", "computer_resize", "computer_clone",
@@ -419,7 +433,7 @@ async fn execute_tool_unredacted(
     // (MCP `tools/call`, the routine scheduler), so the gate lives here and not in the route.
     // `tenant_id` is the caller's organization-or-tenant id (`authority::org_or_tenant`), so the
     // chain scope matches `authority::kernel_scope` and the receipts route.
-    let kernel_ctx = crate::authority::check::CheckCtx::new(state.db.clone(), user_id, tenant_id)
+    let mut kernel_ctx = crate::authority::check::CheckCtx::new(state.db.clone(), user_id, tenant_id)
         .with_run_id(request.run_id.clone())
         .with_token(request.approval_token.clone());
 
@@ -446,10 +460,27 @@ async fn execute_tool_unredacted(
             format!("Unknown tool: '{}'", request.tool)
         });
     }
-    {
-        use crate::authority::check::{check, Action, Source};
-        check(&kernel_ctx, &Action::new(Source::Native, &request.tool, &request.args)).await.into_tool_result()?;
+    if request.tool == "file.write" {
+        let scope = crate::authority::scope::resolve(&state.db, user_id, &kernel_ctx.tenant,
+            request.session_id.as_deref(), request.run_id.as_deref()).await;
+        // Scope resolution failure never grants permission: the normal approval gate still runs.
+        kernel_ctx = kernel_ctx.with_scope(scope.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "kernel file scope unavailable; write requires approval");
+            None
+        }));
     }
+    let scope_guard = {
+        use crate::authority::check::{check, Action, Source, Decision};
+        let decision = check(&kernel_ctx, &Action::new(Source::Native, &request.tool, &request.args)).await;
+        let guard = match &decision { Decision::Allow { scope_guard, .. } => scope_guard.clone(), _ => None };
+        if let Some(mut refusal) = decision.refusal() {
+            if request.tool == "file.write" {
+                refusal["scope_root"] = json!(kernel_ctx.scope.as_ref().map(|s| &s.root));
+            }
+            return Err(refusal.to_string());
+        }
+        guard
+    };
 
     match request.tool.as_str() {
         // ── Shell Execution ──────────────────────────────────────────────────
@@ -462,7 +493,7 @@ async fn execute_tool_unredacted(
 
         // ── File System ──────────────────────────────────────────────────────
         "file.read" => file_read(request).await,
-        "file.write" => file_write(request).await,
+        "file.write" => file_write(request, scope_guard.as_ref()).await,
         "file.list" => file_list(request).await,
         "file.exists" => file_exists(request).await,
         "file.remove" => file_remove(request).await,
@@ -478,6 +509,9 @@ async fn execute_tool_unredacted(
         // ── Markdown Conversion (office engine) ──────────────────────────────
         "document_to_markdown" => document_to_markdown(state, request, user_id).await,
         "url_to_markdown" => url_to_markdown(state, request).await,
+
+        // ── Team board (vendor bot cards step 11) ────────────────────────────
+        board if crate::mcp_board_tools::is_tool(board) => crate::mcp_board_tools::call_as(state, user_id, &request.board_caller, board, &request.args).await,
 
         // ── Time ─────────────────────────────────────────────────────────────
         "time.now" => time_now(request).await,
@@ -1071,7 +1105,7 @@ async fn file_read(request: &ExecuteToolRequest) -> Result<Value, String> {
     Ok(json!({ "content": content, "path": path }))
 }
 
-async fn file_write(request: &ExecuteToolRequest) -> Result<Value, String> {
+async fn file_write(request: &ExecuteToolRequest, scope: Option<&crate::authority::scope::ScopeRoot>) -> Result<Value, String> {
     let path = request
         .args
         .get("path")
@@ -1083,9 +1117,30 @@ async fn file_write(request: &ExecuteToolRequest) -> Result<Value, String> {
         .and_then(|v| v.as_str())
         .ok_or("Missing 'content' argument")?;
 
-    tokio::fs::write(path, content)
-        .await
-        .map_err(|e| format!("Failed to write file: {}", e))?;
+    // A write found in scope carries the exact scope from the policy decision. Re-check here,
+    // rather than re-inferring scope after a filesystem race (including approved Ask-first calls).
+    if let Some(scope) = scope {
+        if !scope.contains(path) {
+            return Err(json!({ "code": "scope_changed", "scope_root": scope.root,
+                "message": "File scope changed; retry the call for a new approval check." }).to_string());
+        }
+        #[cfg(unix)]
+        {
+            let (scope, path, content) = (scope.clone(), std::path::PathBuf::from(path), content.as_bytes().to_vec());
+            tokio::task::spawn_blocking(move || crate::authority::scope::write_scoped(&scope, &path, &content))
+                .await.map_err(|e| e.to_string())??;
+            return Ok(json!({ "path": request.args["path"], "written": true }));
+        }
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+    let mut file = options.open(path).await.map_err(|e| format!("Failed to open file: {e}"))?;
+    use tokio::io::AsyncWriteExt;
+    file.write_all(content.as_bytes()).await.map_err(|e| format!("Failed to write file: {e}"))?;
+    // A tokio File finishes pending writes in the background after drop: flush before answering.
+    file.flush().await.map_err(|e| format!("Failed to write file: {e}"))?;
 
     Ok(json!({ "path": path, "written": true }))
 }
@@ -1178,6 +1233,36 @@ async fn system_env(request: &ExecuteToolRequest) -> Result<Value, String> {
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
+/// D6: the native `http.get` / `http.post` client follows a redirect only on the same host as the
+/// first request (case and trailing dot ignored), on the same port unless it is an http -> https
+/// upgrade, and never from https down to http. Anything else stops, and the 3xx status and its
+/// `Location` go back to the agent, so a trusted-host pass never carries the call elsewhere.
+fn native_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let host = |u: &reqwest::Url| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase());
+        let next = attempt.url().clone();
+        let (first, last) = (attempt.previous().first().cloned(), attempt.previous().last().cloned());
+        let follow = match (first, last) {
+            (Some(first), Some(last)) => {
+                let same_host = host(&first).is_some() && host(&first) == host(&next);
+                let downgrade = last.scheme() == "https" && next.scheme() != "https";
+                let upgrade = last.scheme() == "http" && next.scheme() == "https";
+                let same_port = last.port_or_known_default() == next.port_or_known_default();
+                same_host && !downgrade && (same_port || upgrade)
+            }
+            _ => false,
+        };
+        if follow {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
 async fn http_get(request: &ExecuteToolRequest) -> Result<Value, String> {
     let url = request
         .args
@@ -1186,6 +1271,7 @@ async fn http_get(request: &ExecuteToolRequest) -> Result<Value, String> {
         .ok_or("Missing 'url' argument")?;
 
     let client = reqwest::Client::builder()
+        .redirect(native_redirect_policy())
         .timeout(std::time::Duration::from_secs(
             request.timeout.unwrap_or(30),
         ))
@@ -1199,6 +1285,7 @@ async fn http_get(request: &ExecuteToolRequest) -> Result<Value, String> {
         .map_err(|e| format!("HTTP GET failed: {}", e))?;
 
     let status = resp.status().as_u16();
+    let location = resp.headers().get(reqwest::header::LOCATION).and_then(|h| h.to_str().ok()).map(str::to_owned);
     let body = resp
         .text()
         .await
@@ -1207,6 +1294,7 @@ async fn http_get(request: &ExecuteToolRequest) -> Result<Value, String> {
     Ok(json!({
         "status": status,
         "body": body,
+        "location": location,
     }))
 }
 
@@ -1218,6 +1306,7 @@ async fn http_post(request: &ExecuteToolRequest) -> Result<Value, String> {
         .ok_or("Missing 'url' argument")?;
 
     let client = reqwest::Client::builder()
+        .redirect(native_redirect_policy())
         .timeout(std::time::Duration::from_secs(
             request.timeout.unwrap_or(30),
         ))
@@ -1244,6 +1333,7 @@ async fn http_post(request: &ExecuteToolRequest) -> Result<Value, String> {
         .map_err(|e| format!("HTTP POST failed: {}", e))?;
 
     let status = resp.status().as_u16();
+    let location = resp.headers().get(reqwest::header::LOCATION).and_then(|h| h.to_str().ok()).map(str::to_owned);
     let body = resp
         .text()
         .await
@@ -1252,6 +1342,7 @@ async fn http_post(request: &ExecuteToolRequest) -> Result<Value, String> {
     Ok(json!({
         "status": status,
         "body": body,
+        "location": location,
     }))
 }
 
@@ -1267,6 +1358,15 @@ const MAX_TOOL_MARKDOWN_CHARS: usize = 30_000;
 /// (`mcp_server_routes.rs`), and the agents-v1 deferred-tool listing
 /// (`agents_v1_routes.rs`) so every surface advertises the same
 /// name/description/schema.
+/// The eight Team board tools in this registry's shape (`id`, `name`,
+/// `description`, `parameters`), from `mcp_board_tools::descriptors`.
+pub(crate) fn board_tool_entries() -> Vec<Value> {
+    crate::mcp_board_tools::descriptors()
+        .into_iter()
+        .map(|t| json!({ "id": t["name"], "name": t["title"], "description": t["description"], "parameters": t["inputSchema"] }))
+        .collect()
+}
+
 pub(crate) fn markdown_builtin_tools() -> Vec<Value> {
     vec![
         json!({
@@ -1852,6 +1952,7 @@ async fn list_tools() -> impl IntoResponse {
             "parameters": tool.get("parameters").cloned().unwrap_or(json!({})),
         }));
     }
+    tools.extend(board_tool_entries());
     let total = tools.len();
     Json(json!({
         "tools": tools,
@@ -1932,6 +2033,28 @@ mod tests {
             .contains("Output truncated"));
     }
 
+    #[tokio::test]
+    async fn native_http_returns_cross_host_redirect_without_following() {
+        // A real loopback edge, with no external network request: following this redirect
+        // would fail rather than return 302. Exercise both native HTTP methods.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for tool in ["http.get", "http.post"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                socket.read(&mut buf).await.unwrap();
+                socket.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://different.example/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            });
+            let req = ExecuteToolRequest { tool: tool.into(), args: json!({ "url": format!("http://{address}/") }), ..Default::default() };
+            let result = if tool == "http.get" { http_get(&req).await } else { http_post(&req).await }.unwrap();
+            assert_eq!(result["status"], 302);
+            assert_eq!(result["location"], "https://different.example/next");
+            server.await.unwrap();
+        }
+    }
+
     #[test]
     fn execute_tool_request_accepts_surface_field_names() {
         // The web/desktop surface posts `tool_name`/`parameters`.
@@ -1941,6 +2064,7 @@ mod tests {
         .unwrap();
         assert_eq!(req.tool, "echo");
         assert_eq!(req.args["message"], "hi");
+        assert_eq!(req.session_id.as_deref(), Some("s1"));
 
         // And the canonical `tool`/`args` keys keep working.
         let req: ExecuteToolRequest =
@@ -2096,7 +2220,7 @@ mod tests {
             args: json!({ "message": "hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await;
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await;
         assert_eq!(response.into_response().status(), StatusCode::OK);
     }
 
@@ -2119,7 +2243,7 @@ mod tests {
             args: json!({ "command": "echo hi" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state), user_headers(), Json(body)).await.into_response();
+        let response = execute_tool(State(state), None, user_headers(), Json(body)).await.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let json = response_json(response).await;
         assert_eq!(json["tool"], "bash");
@@ -2145,7 +2269,7 @@ mod tests {
             args: json!({ "path": "/etc/test.txt", "content": "x" }),
             ..Default::default()
         };
-        let response = execute_tool(State(state.clone()), user_headers(), Json(body))
+        let response = execute_tool(State(state.clone()), None, user_headers(), Json(body))
             .await
             .into_response();
         assert_eq!(response.status(), StatusCode::ACCEPTED);

@@ -36,7 +36,16 @@ final class ReadySequenceModel: ObservableObject {
     @Published private(set) var index = 0
     @Published private(set) var busy = false
     @Published private(set) var error: String?
+    /// The Face ID / passcode check before a kernel approve is up (D2-16i). `busy` is true too.
+    @Published private(set) var authing = false
+    /// A plain line under a kernel card after its owner check did not pass (cancelled, failed,
+    /// no passcode). Tied to the card it belongs to, so the next card never shows it.
+    @Published private(set) var kernelNote: KernelNote?
+    @Published private(set) var trustedAnswerItemId: String?
+    struct KernelNote: Equatable { let itemId: String; let text: String }
 
+    private(set) var runtimeId: String?
+    private(set) var runtimeOwnerId: String?
     private(set) var answered = 0
     private(set) var skipped = 0
     private var newestSeq = 0
@@ -54,6 +63,8 @@ final class ReadySequenceModel: ObservableObject {
     private let reply: (String, String) async throws -> Void
     /// resolve: (kernel request id, approve) goes through the kernel resolve route.
     private let resolve: (String, Bool) async throws -> Void
+    /// The owner check before a kernel approve (reason in, result out). Deny never asks.
+    private let confirmApprove: (String) async -> KernelApproveAuth.Result
     private let snooze: (String) async throws -> Void
     private let dismiss: (String) async throws -> Void
     /// Fires once per sequence, as it starts to glide home.
@@ -73,6 +84,10 @@ final class ReadySequenceModel: ObservableObject {
         },
         resolve: @escaping (String, Bool) async throws -> Void = { id, approve in
             try await InboxClient.shared.resolveKernelRequest(id, approve: approve)
+            ProductActivity.track("approval.answered", ["decision": approve ? "approve" : "deny"])
+        },
+        confirmApprove: @escaping (String) async -> KernelApproveAuth.Result = { reason in
+            await KernelApproveAuth.confirm(reason: reason)
         },
         snooze: @escaping (String) async throws -> Void = { try await InboxClient.shared.snooze($0) },
         dismiss: @escaping (String) async throws -> Void = { try await InboxClient.shared.dismiss($0) }
@@ -83,6 +98,7 @@ final class ReadySequenceModel: ObservableObject {
         self.deny = deny
         self.reply = reply
         self.resolve = resolve
+        self.confirmApprove = confirmApprove
         self.snooze = snooze
         self.dismiss = dismiss
     }
@@ -108,12 +124,15 @@ final class ReadySequenceModel: ObservableObject {
         guard !items.isEmpty, phase == .idle || phase == .home else { return }
         newestSeq = ready.counts.newestSeq
         shownSeq = newestSeq
+        runtimeId = ready.runtimeId
+        runtimeOwnerId = ready.runtimeOwnerId
         queue = items
         index = 0
         answered = 0
         skipped = 0
         error = nil
         finished = false
+        trustedAnswerItemId = nil
         phase = .feed
     }
 
@@ -122,19 +141,81 @@ final class ReadySequenceModel: ObservableObject {
     /// Answer on the row below the card, by the item's `readyAnswer`: approve sends the
     /// content hash, resolve goes through the kernel route, open leaves the sequence on Skip.
     func answer() async {
-        guard !busy, let item, item.approveInline != false else { return }
+        guard !busy, let item, item.approveInline != false, trustedAnswerItemId != item.id else { return }
         switch item.answerKind {
         case .approve: await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
         case .resolve:
             guard let kernel = item.kernel else { return }
-            await perform(item) { try await self.resolve(kernel.requestId, true) }
+            // D2-16i: Face ID / passcode first; only a passed check sends the approval.
+            kernelNote = nil
+            busy = true
+            authing = true
+            let result = await confirmApprove(KernelApproveAuth.reason(actionSummary: kernel.actionSummary,
+                                                                        actionClass: kernel.actionClass))
+            authing = false
+            busy = false
+            // The card must still be the one on screen.
+            guard self.item?.id == item.id else { return }
+            switch result {
+            case .passed: await perform(item) { try await self.resolve(kernel.requestId, true) }
+            case .cancelled: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.cancelled)
+            case .noPasscode: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.noPasscode)
+            }
         case .reply, .open: return
         }
     }
 
+    /// A trust answer holds the result until Continue, including partial success.
+    /// It uses the relay approval's runtime identity, never just a request id from another computer.
+    func answerAndTrust(_ approval: KernelApproval, on target: TrustedHostsClient.Target) async {
+        guard !busy, let item, item.answerKind == .resolve, item.approveInline != false,
+              item.kernel?.requestId == approval.requestId,
+              item.kernel?.trustHost == approval.kernel.trustHost,
+              runtimeId == approval.runtimeId, target.runtimeId == runtimeId,
+              runtimeOwnerId == target.userId,
+              trustedAnswerItemId != item.id else { return }
+        busy = true
+        authing = true
+        error = nil
+        kernelNote = nil
+        defer { busy = false; authing = false }
+        let result = await confirmApprove(KernelApproveAuth.reason(actionSummary: approval.kernel.actionSummary,
+                                                                    actionClass: approval.kernel.actionClass))
+        authing = false
+        guard self.item?.id == item.id else { return }
+        switch result {
+        case .cancelled: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.cancelled); return
+        case .noPasscode: kernelNote = KernelNote(itemId: item.id, text: KernelApproveAuth.noPasscode); return
+        case .passed: break
+        }
+        guard await TrustedHostsClient().approvalTarget(approval) == target else {
+            error = "Your active computer changed. Review the request again."
+            return
+        }
+        if let failure = await InboxStore.shared.resolveKernel(approval, approve: true) {
+            error = failure
+            return
+        }
+        trustedAnswerItemId = item.id
+        InboxStore.shared.removeLocally(item.id)
+        let host = approval.kernel.trustHost ?? "this host"
+        do {
+            try await TrustedHostsClient().trust(approval, on: target)
+            kernelNote = KernelNote(itemId: item.id, text: "Approved and trusted \(host).")
+        } catch {
+            kernelNote = KernelNote(itemId: item.id, text: "Approved. Couldn't trust \(host): \(error.localizedDescription)")
+        }
+    }
+
+    func continueAfterTrust() {
+        guard !busy, trustedAnswerItemId == item?.id else { return }
+        trustedAnswerItemId = nil
+        cardAnswered(from: index, settle: false)
+    }
+
     /// Deny (approve and resolve cards): the item is answered, the next card arrives.
     func denyCurrent() async {
-        guard !busy, let item else { return }
+        guard !busy, let item, trustedAnswerItemId != item.id else { return }
         switch item.answerKind {
         case .approve: await perform(item) { try await self.deny(item.id, item.contentHash) }
         case .resolve:
@@ -388,10 +469,27 @@ struct ReadyKindCard: View {
     let item: InboxItem
     @State private var text = ""
     @FocusState private var replyFocused: Bool
+    @ObservedObject private var appLock = AppLockStore.shared
+    @ObservedObject private var environment = EnvironmentStore.shared
+    @ObservedObject private var relay = RuntimeRelayStore.shared
+    @ObservedObject private var auth = AuthManager.shared
+    @State private var trustApproval: KernelApproval?
+    @State private var trustTarget: TrustedHostsClient.Target?
+
+    private var trustScope: String {
+        "\(item.id):\(item.kernel?.trustHost ?? ""):\(auth.currentUserId ?? ""):\(auth.isSignedIn):\(environment.environment.rawValue):\(environment.pairedRuntimeId ?? ""):\(relay.activeRuntimeId ?? "")"
+    }
 
     private var kind: ReadyAnswerKind {
         // A reply card needs its thread; without one it can only be opened.
         item.answerKind == .reply && item.threadId == nil ? .open : item.answerKind
+    }
+
+    /// No passcode on the iPhone (Approve is off), or the last owner check on this card did not pass.
+    private var kernelAuthLine: String? {
+        if let note = model.kernelNote, note.itemId == item.id { return note.text }
+        if !appLock.deviceSecure { return KernelApproveAuth.noPasscode }
+        return nil
     }
 
     private var denyLabel: String {
@@ -407,11 +505,29 @@ struct ReadyKindCard: View {
                 head
             }
             if kind == .reply { replyBox }
+            if kind == .resolve, item.kernel != nil, let line = kernelAuthLine {
+                Text(line)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color("TextSecondary"))
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityIdentifier("ready-kernel-auth-line")
+            }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12.5))
                     .foregroundColor(Color("TextSecondary"))
                     .accessibilityAddTraits(.isStaticText)
+            }
+            if kind == .resolve, let approval = trustApproval, let target = trustTarget,
+               let host = approval.kernel.trustHost, model.trustedAnswerItemId != item.id {
+                Text(TrustedHostsClient.askFirstNote)
+                    .font(.footnote).foregroundColor(Color("TextSecondary"))
+                Button("Approve and trust \(host)") {
+                    Task { await model.answerAndTrust(approval, on: target) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.busy || !appLock.deviceSecure || item.approveInline == false)
+                .accessibilityIdentifier("ready-approve-trust")
             }
             HStack(spacing: 8) { actions }
         }
@@ -420,6 +536,22 @@ struct ReadyKindCard: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color("BgPrimary")))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color("BorderStrong").opacity(0.4), lineWidth: 1))
         .accessibilityIdentifier("ready-kind-\(kind.rawValue)")
+        .task(id: trustScope) {
+            trustApproval = nil
+            trustTarget = nil
+            guard kind == .resolve, item.approveInline != false,
+                  let kernel = item.kernel, let host = kernel.trustHost, !host.isEmpty,
+                  let target = try? await TrustedHostsClient().target(),
+                  let runtimeId = target.runtimeId, runtimeId == model.runtimeId,
+                  target.userId == model.runtimeOwnerId,
+                  let approvals = try? await InboxClient.shared.kernelApprovals(),
+                  let match = approvals.first(where: {
+                      $0.requestId == kernel.requestId && $0.runtimeId == runtimeId && $0.kernel.trustHost == host
+                  }), !Task.isCancelled,
+                  await TrustedHostsClient().approvalTarget(match) == target else { return }
+            trustApproval = match
+            trustTarget = target
+        }
     }
 
     private var head: some View {
@@ -481,10 +613,15 @@ struct ReadyKindCard: View {
                 Task { await model.sendReply(t) }
             }
         case .resolve:
-            primary(item.kernel == nil ? "Open" : "Approve") {
-                if item.kernel == nil { model.openCurrent() } else { Task { await model.answer() } }
+            if model.trustedAnswerItemId == item.id {
+                primary("Continue") { model.continueAfterTrust() }
+            } else {
+                primary(item.kernel == nil ? "Open" : model.authing ? "Approving…" : "Approve",
+                        disabled: item.kernel != nil && !appLock.deviceSecure) {
+                    if item.kernel == nil { model.openCurrent() } else { Task { await model.answer() } }
+                }
+                if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
             }
-            if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
         case .approve:
             if item.canApprove && item.approveInline != false {
                 primary(item.primary.label.isEmpty ? "Approve" : item.primary.label) { Task { await model.answer() } }
@@ -495,7 +632,7 @@ struct ReadyKindCard: View {
         case .open:
             primary("Open") { model.openCurrent() }
         }
-        quiet("Skip") { model.skip() }
+        if model.trustedAnswerItemId != item.id { quiet("Skip") { model.skip() } }
     }
 
     private func primary(_ title: String, disabled: Bool = false, _ run: @escaping () -> Void) -> some View {

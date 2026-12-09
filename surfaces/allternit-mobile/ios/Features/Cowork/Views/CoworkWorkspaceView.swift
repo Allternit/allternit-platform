@@ -197,9 +197,10 @@ struct CoworkWorkspaceView: View {
                             }
                             .buttonStyle(.plain)
 
-                            Button(action: {
+                            Button(holdRole: .destructive, action: {
                                 Task {
-                                    try? await store.deleteSession(id: session.id)
+                                    do { try await store.deleteSession(id: session.id) }
+                                    catch { NativeDeleteCenter.shared.message = "Couldn't delete session. \(FriendlyErrorMessage.from(error)) Try again." }
                                 }
                             }) {
                                 Image(systemName: "trash")

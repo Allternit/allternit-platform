@@ -79,6 +79,12 @@ export interface WrappedCommand {
   args: string[]
 }
 
+/** Host-created, command-scoped transport; never supplied as model policy input. */
+export interface ShellIPCGrant {
+  directory: string
+  socketPath: string
+}
+
 // ─────────────────────────────────────────────────────────────
 // Driver detection
 // ─────────────────────────────────────────────────────────────
@@ -162,6 +168,7 @@ export namespace Sandbox {
     cwd: string,
     policy: SandboxPolicy,
     proxyHandle?: NetworkProxyHandle,
+    ipc?: ShellIPCGrant,
   ): WrappedCommand {
     const args: string[] = []
     const strict = policy.strict === true
@@ -199,6 +206,7 @@ export namespace Sandbox {
     for (const p of writePaths) {
       args.push("--bind-try", p, p)
     }
+    if (ipc) args.push("--ro-bind", ipc.directory, ipc.directory)
 
     // ── Special filesystems ────────────────────────────────
     args.push("--proc", "/proc")
@@ -244,7 +252,7 @@ export namespace Sandbox {
   // macOS: sandbox-exec + Seatbelt profile
   // ─────────────────────────────────────────────────────────
 
-  function buildSeatbeltProfile(writePaths: string[], policy: SandboxPolicy, proxyHandle?: NetworkProxyHandle): string {
+  function buildSeatbeltProfile(writePaths: string[], policy: SandboxPolicy, proxyHandle?: NetworkProxyHandle, ipc?: ShellIPCGrant): string {
     const writeRules = writePaths
       .map((p) => `  (subpath "${p.replace(/"/g, '\\"')}")`)
       .join("\n")
@@ -286,9 +294,17 @@ export namespace Sandbox {
 (allow file-write*
 ${writeRules}
 )
+; \`cmd >/dev/null 2>&1\`, \`>/dev/stderr\`: the null device and the caller's
+; own streams (/dev/stdout → /dev/fd/1 only reopens an fd already held).
+(allow file-write-data
+  (literal "/dev/null")
+  (literal "/dev/stdout")
+  (literal "/dev/stderr")
+  (regex #"^/dev/fd/[0-9]+$")
+)
 
 ; ── Network ─────────────────────────────────────────────────
-${networkRule}
+${networkRule}${ipcRules(ipc)}
 
 ; ── Devices / IOKit ─────────────────────────────────────────
 (allow file-ioctl)
@@ -310,6 +326,16 @@ ${networkRule}
     return real === abs ? [abs] : [abs, real]
   }
 
+  /** Rules for a command-scoped IPC grant, each on its own line after the previous section;
+   * empty without a grant so the default profile text stays byte-identical. */
+  function ipcRules(ipc?: ShellIPCGrant): string {
+    if (!ipc) return ""
+    return [
+      ...realVariants(ipc.directory).map((p) => `(allow file-read* (subpath ${q(p)}))`),
+      ...realVariants(ipc.socketPath).map((p) => `(allow network-outbound (remote unix-socket (path-literal ${q(p)})))`),
+    ].map((rule) => `\n${rule}`).join("")
+  }
+
   /**
    * Strict (untrusted-code) Seatbelt profile. SBPL is last-match-wins:
    * reads are allowed broadly so the dyld cache, /System and /usr load, then
@@ -317,7 +343,7 @@ ${networkRule}
    * paths are re-allowed. Metadata (stat/readlink, not directory listings)
    * stays readable so path resolution through denied parents still works.
    */
-  function buildStrictSeatbeltProfile(cwd: string, policy: SandboxPolicy): string {
+  function buildStrictSeatbeltProfile(cwd: string, policy: SandboxPolicy, ipc?: ShellIPCGrant): string {
     const uniq = (list: string[]) => [...new Set(list.flatMap(realVariants))]
     const subpaths = (list: string[]) => list.map((p) => `  (subpath ${q(p)})`).join("\n")
     const denied = uniq([os.homedir(), "/Users", "/Volumes", "/private/var/folders", "/Library/Keychains"])
@@ -362,7 +388,7 @@ ${subpaths(writable)}
 )
 (allow file-write-data (literal "/dev/null"))
 
-; ── Network: none (strict) ──────────────────────────────────
+; ── Network: none (strict) ──────────────────────────────────${ipcRules(ipc)}
 ; ── Devices: ioctl on already-open fds; no IOKit ────────────
 (allow file-ioctl)
 `
@@ -370,11 +396,12 @@ ${subpaths(writable)}
 
   /**
    * The Seatbelt profile text for a policy. Exported for tests; the default
-   * (non-strict) text is unchanged from when it was written to a file.
+   * (non-strict) text is pinned by a golden test (the only change since it
+   * was written to a file: writes to /dev/null and the caller's streams).
    */
-  export function seatbeltProfile(cwd: string, policy: SandboxPolicy, proxyHandle?: NetworkProxyHandle): string {
-    if (policy.strict) return buildStrictSeatbeltProfile(cwd, policy)
-    return buildSeatbeltProfile(writeAllowlist(cwd, policy), policy, proxyHandle)
+  export function seatbeltProfile(cwd: string, policy: SandboxPolicy, proxyHandle?: NetworkProxyHandle, ipc?: ShellIPCGrant): string {
+    if (policy.strict) return buildStrictSeatbeltProfile(cwd, policy, ipc)
+    return buildSeatbeltProfile(writeAllowlist(cwd, policy), policy, proxyHandle, ipc)
   }
 
   /**
@@ -393,8 +420,9 @@ ${subpaths(writable)}
     cwd: string,
     policy: SandboxPolicy,
     proxyHandle?: NetworkProxyHandle,
+    ipc?: ShellIPCGrant,
   ): WrappedCommand {
-    const profile = seatbeltProfile(cwd, policy, proxyHandle)
+    const profile = seatbeltProfile(cwd, policy, proxyHandle, ipc)
     const finalCommand =
       proxyHandle?.mode === "tcp"
         ? `export HTTP_PROXY=http://127.0.0.1:${proxyHandle.port} HTTPS_PROXY=http://127.0.0.1:${proxyHandle.port}; ${command}`
@@ -415,7 +443,12 @@ ${subpaths(writable)}
     cwd: string
     sessionID: string
     policy: SandboxPolicy
+    ipc?: ShellIPCGrant
   }): Promise<WrappedCommand | null> {
+    if (opts.ipc && (!path.isAbsolute(opts.ipc.directory) || !path.isAbsolute(opts.ipc.socketPath)
+      || path.dirname(opts.ipc.socketPath) !== opts.ipc.directory)) {
+      throw new Error("Invalid command-scoped IPC grant")
+    }
     const driver = detect()
 
     if (driver === "none") {
@@ -440,10 +473,10 @@ ${subpaths(writable)}
     }
 
     if (driver === "bwrap") {
-      return bwrapArgs(opts.command, opts.shell, opts.cwd, opts.policy, proxyHandle)
+      return bwrapArgs(opts.command, opts.shell, opts.cwd, opts.policy, proxyHandle, opts.ipc)
     }
 
     // sandbox-exec (macOS) — the profile is passed inline with -p
-    return sandboxExecArgs(opts.command, opts.shell, opts.cwd, opts.policy, proxyHandle)
+    return sandboxExecArgs(opts.command, opts.shell, opts.cwd, opts.policy, proxyHandle, opts.ipc)
   }
 }

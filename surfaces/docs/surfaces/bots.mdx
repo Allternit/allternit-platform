@@ -11,6 +11,8 @@ Open Bots in the workspace at `ai.allternit.com` or Allternit Desktop. Choose a 
 
 ## The Bots rail
 
+You reach it from the **Bots** row at the top of the Home, Code and ACI rails. On Desktop, the web phone layout, the PWA, iOS and Android the row opens this rail and no mode is lit. Closing the rail returns you to the mode you came from. Bots is no longer one of the modes (**Home**, **Code**, **ACI**). Bot chats show here, not in Recents. Click the rail wordmark to go to Bots home. The one bottom row is **Group chats**, with no divider above it. See [Sidebar navigation](/guides/sidebar-navigation).
+
 From top to bottom:
 
 | Part | What it shows |
@@ -21,8 +23,9 @@ From top to bottom:
 | Projects | Your bot projects. Threads are not listed here; open the project to see them. |
 | Bots | One row per bot: photo, status dot and the last line from its newest thread. The time of its last activity sits at the right of the name ("2m", "Fri"; hover for the full date), and a dot at the right of the last line means unread messages. While the bot is working or waiting on you, **Working** or **Needs you** replaces the last line, the same words as the thread header. Click to open its bot screen. |
 | Group chats | Pinned at the bottom, above your account row, with the time of the last message. A group chat opens on its [group stage](#group-stage). |
+| ACI | The last row of the rail, below Group chats. It opens ACI, which is no longer in the mode switcher (Home and Code only). |
 
-Only one bot is the main bot at a time. Making a bot the main bot removes the flag from the previous one. On desktop, drag a bot from the Bots list (or a promoted icon) onto the main bot tile to make it the main bot, or onto the promoted row to promote it. On a phone, use the bot's **⋯** menu. Needs-you items appear on the bots home and the project page, not in the rail. The phone drawer (`ai.allternit.com` phone layout and the `m.allternit.com` PWA) shows the same rail.
+Only one bot is the main bot at a time. Making a bot the main bot removes the flag from the previous one. On desktop, drag a bot from the Bots list (or a promoted icon) onto the main bot tile to make it the main bot, or onto the promoted row to promote it. On a phone, use the bot's **⋯** menu. Needs-you items appear on the bots home and the project page, not in the rail. The phone drawer (`ai.allternit.com` phone layout and the `m.allternit.com` PWA) shows the same rail, including the ACI row under Group chats.
 
 ## Bots home: your team
 
@@ -284,29 +287,58 @@ Clay Contours, Ink Bloom, Spectrum, Event Horizon, Lattice and Ember Blocks borr
 
 ### Classic
 
-Thirteen soft looks drawn in the screen's colours:
+Twenty-two looks drawn in the screen's colours, in three groups. The Settings tiles list them in this order; the bot's **Look** sheet groups them (see [Each bot's look](#each-bots-look)).
+
+**Soft**
 
 | Background | What it does |
 |---|---|
+| Plain | A flat colour, no movement |
+| Dusk | A sky gradient that shifts slowly |
 | Aurora (default) | Soft colour clouds drift |
 | Glass mesh | A slow gradient with fine grain |
-| Constellation | Points drift and link up, like the bot graph |
 | Spotlight | A soft light follows whoever is speaking |
 | Horizon | Slow waves along the bottom |
+| Sunrise | A warm glow rises from the bottom edge |
 | Silk | Wide ribbons of colour sway |
-| Bokeh | Soft lights float upward |
-| Grid glow | Light passes across a dot grid |
-| Lava | Blobs merge and split |
 | Prism | A colour wheel turns very slowly |
+| Lava | Blobs merge and split |
+
+**Pattern** (still)
+
+| Background | What it does |
+|---|---|
+| Paper | Fine horizontal lines |
+| Grid glow | Light passes across a dot grid |
+| Dots | An even dot grid |
+| Contours | Thin rings, like height lines on a map |
+| Stripes | Wide diagonal stripes in the bot's colour |
+| Linen | A faint woven crosshatch |
+| Checker | A faint checkerboard |
+
+**Scene**
+
+| Background | What it does |
+|---|---|
+| Night sky | Stars on a deep gradient (still) |
+| Constellation | Points drift and link up, like the bot graph |
 | Fireflies | Small lights drift and blink |
-| Dusk | A sky gradient that shifts slowly |
-| Plain | A flat colour, no movement |
+| Bokeh | Soft lights float upward |
+| Rain glass | Fine streaks on dark glass (still) |
+
+### Each bot's look
+
+Open the **⋯** menu at the top right of a bot and choose **Look**. The sheet has a **Background colour** block (a palette and **Pick any colour** with a hex field) and the 22 looks in Soft, Pattern and Scene. Each choice shows at once on the bot's own screen behind the sheet. **Save** keeps it for that bot, **Cancel** puts the screen back, and **Reset to Settings** goes back to the default. The look syncs with the bot's profile, so it follows you to your other devices. On a phone the sheet rises from the bottom. Looks that were picked before on one device stay there until you save the bot's look again.
+
+### Accent colour
+
+The accent picker in **Create bot** and **Edit bot** has 24 swatches, **Graphite** first, and **Pick any colour** with a hex field. New bots start Graphite. Bots that already have a colour, tan included, keep it. A typed colour is checked on white and on graphite: it needs 3:1 on both, and when it falls short the picker says which stage it fails and offers **Use nearest shade**.
 
 ### Choosing and adjusting
 
 **Settings → Appearance → Background** sets the default. Switch between **ASCII** and **Classic** above the tiles. The default applies to every bot chat, group chat and bot project home, and to the banners on a bot's page and on project pages.
 
-**Each bot, group chat and Code workspace can keep its own look.** The brush button at the top right of a bot's stage, a group stage or Code's session toolbar lists both sets. A look picked there applies to that screen only: that bot's chat, threads, home and page, that one group chat, or that one Code workspace. Changing the default in Settings later doesn't change it. **Same as Settings**, at the top of the list, goes back to the default. A look picked on a screen also shows there when that surface is switched off under **Show on**. A project picks its own look from its **Customize appearance** icon; see [Project backgrounds](/guides/project-appearance#project-backgrounds).
+**Each bot, group chat and Code workspace can keep its own look.** For a bot, the **Look** item in its **⋯** menu opens the full editor. The brush button at the top right of a bot's stage, a group stage or Code's session toolbar lists both sets. A look picked there applies to that screen only: that bot's chat, threads, home and page, that one group chat, or that one Code workspace. Changing the default in Settings later doesn't change it. **Same as Settings**, at the top of the list, goes back to the default. A look picked on a screen also shows there when that surface is switched off under **Show on**. A project picks its own look from its **Customize appearance** icon; see [Project backgrounds](/guides/project-appearance#project-backgrounds).
 
 The chosen background stays behind the whole chat when the bot folds into the top pill, a little softer, so the composer sits on the same background as the rest of the screen. The sidebar beside a bot's chat, its page or a group chat wears the same background under frosted glass, in the same colours (a group's members' colours); on phones the Bots drawer does too. With the background off for group chats, the sidebar stays plain there.
 

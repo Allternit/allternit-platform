@@ -1,0 +1,17 @@
+{
+  "header": "stack",
+  "newRule": true,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "Done",
+  "composerLeft": "+",
+  "composerRight": [
+    "mic"
+  ],
+  "send": "↑",
+  "placeholder": "Message",
+  "sources": [
+    "Real: 4 App Store shots + official renders in refs/meta-muse. Dark inferred.",
+    "Meta Muse skin. SOURCE (real): 4 App Store shots refs/meta-muse/appstore-1..4 + official renders chat-mobile-mac.jpg / goals-ideas.jpg (iOS, light): white page fading to pale blue at the bottom, round hamburger button left, centred beige Muse avatar with a white \"Muse\" pill under it, grey bot bubble ~#e8e8ea radius ~24px, pale blue user bubble ~#cfe4fb, slate text ~#1c2b33, Checkout approval card: white radius ~26px, soft shadow, grey \"Deny\" pill left + filled blue gradient \"Allow\" pill right, composer pill (white, \"+\", \"Message\", mic). INFERRED: dark mode (no dark shot): neutral graphite. Font: Meta's own sans is not bundled; system sans used (the real face is a Helvetica-like grotesque). GAPS: approval labels stay Approve/Deny (adapter words; real says Deny/Allow); order preview image + payment row have no runtime data; avatar is drawn approx."
+  ]
+}

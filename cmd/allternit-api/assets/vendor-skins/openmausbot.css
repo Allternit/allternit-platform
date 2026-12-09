@@ -1,0 +1,55 @@
+/* openmausbot desktop skin. SOURCE: refs/openmausbot/hero.png, approval-card.png (dark): pure black #090909 page, #111 sidebar, grey rounded bubble, teal/green arrow-blob avatar with eyes, approval card = rounded dark card with lettered A-D option rows, pill composer 'Message <bot>'. INFERRED: user bubble colour, light palette. */
+.card[data-vendor="openmausbot"] { --bg:#ffffff;--fg:#141414;--mu:#6d6d72;--ac:#13a98b;--ac2:#13a98b;--fill:#141414;--fillfg:#ffffff;--tint:#f3f3f4;--rule:#e4e4e7;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#141414;--sk-user-fg:#ffffff;--sk-bot-bg:#f3f3f4;--sk-line:#e4e4e7;--sk-quiet:#6d6d72; font-family:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",sans-serif; font-size:14.5px; line-height:22px; letter-spacing:0; background:var(--bg); color:var(--fg); border-radius:12px; border:1px solid var(--sk-line); padding:12px 14px; gap:8px;  }
+:host([data-theme="dark"]) .card[data-vendor="openmausbot"] { --bg:#090909;--fg:#f2f2f2;--mu:#8e8e93;--ac:#18b896;--ac2:#18b896;--fill:#f2f2f2;--fillfg:#090909;--tint:#1b1b1b;--rule:#262626;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#2b2b2d;--sk-user-fg:#f2f2f2;--sk-bot-bg:#1b1b1b;--sk-line:#262626;--sk-quiet:#8e8e93; }
+[data-vendor="openmausbot"] .rc-header { padding-bottom:2px;  }
+[data-vendor="openmausbot"] .rc-mark { width:26px;height:26px;background:linear-gradient(135deg,#18b896,#0b7f69);clip-path:polygon(0 0,100% 50%,0 100%,20% 50%);border-radius:0; }
+[data-vendor="openmausbot"] .rc-mark img { display:none; }
+[data-vendor="openmausbot"] .rc-name { font-size:15px; font-weight:600;  }
+[data-vendor="openmausbot"] .rc-sub { display:none; }
+[data-vendor="openmausbot"] .rc-status { font-size:12px; line-height:16px; color:var(--mu); }
+[data-vendor="openmausbot"] .rc-viewcap { background:var(--tint); color:var(--mu); font-size:12px; border-radius:999px; }
+[data-vendor="openmausbot"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="openmausbot"] .rc-body > * { flex:none; }
+[data-vendor="openmausbot"] .rc-body > .item, [data-vendor="openmausbot"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="openmausbot"] .item.rc-user { align-self:flex-end; max-width:min(80%,560px); background:var(--sk-user-bg); color:var(--sk-user-fg); border-radius:20px; padding:7px 13px; width:fit-content;  }
+[data-vendor="openmausbot"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="openmausbot"] .item.rc-bot { align-self:flex-start; max-width:88%; width:fit-content; color:var(--fg); background:var(--sk-bot-bg)!important;border-radius:20px;padding:8px 13px;  }
+[data-vendor="openmausbot"] .rc-avatar { width:26px;height:26px;border-radius:50%;flex:none;background:var(--ac); }
+[data-vendor="openmausbot"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:11px; line-height:14px; color:var(--mu);  }
+[data-vendor="openmausbot"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--sk-line); }
+[data-vendor="openmausbot"] .rc-stamp.rc-new { color:var(--ac); }
+[data-vendor="openmausbot"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.6; }
+[data-vendor="openmausbot"] .rc-stamp.rc-stamp-top { justify-content:center; text-transform:none; letter-spacing:0; font-size:12px; }
+[data-vendor="openmausbot"] .rc-step { display:flex; align-items:center; gap:8px; border:0; background:var(--tint); border-radius:12px; padding:5px 10px; font-size:13px; line-height:18px; color:var(--fg);  }
+[data-vendor="openmausbot"] .rc-step .ln { min-height:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12.5px; }
+[data-vendor="openmausbot"] .rc-step .ln span { color:inherit; }
+[data-vendor="openmausbot"] .rc-step-status { margin-left:auto; opacity:.6; font-size:12.5px;  }
+[data-vendor="openmausbot"] .rc-routine, [data-vendor="openmausbot"] .rc-task { border:1px solid var(--sk-line); border-radius:14px; padding:8px 12px; align-items:center; font-size:13px; background:var(--tint);  }
+[data-vendor="openmausbot"] .rc-tag { background:transparent; padding:0; color:var(--mu); font-size:12.5px; }
+[data-vendor="openmausbot"] .rc-task-title { font-weight:500; }
+[data-vendor="openmausbot"] .rc-task-when { color:var(--mu); font-size:12.5px; }
+[data-vendor="openmausbot"] .rc-approval { background:var(--tint); border:1px solid var(--sk-line); border-radius:22px; padding:12px; font-size:13px; line-height:19px;  }
+[data-vendor="openmausbot"] .rc-approval-title { font-weight:600; font-size:14px; }
+[data-vendor="openmausbot"] .rc-approval-what { margin:4px 0 0; }
+[data-vendor="openmausbot"] .rc-approval-detail { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12px; opacity:.7; }
+[data-vendor="openmausbot"] .rc-approval-btns { gap:8px; margin-top:10px; }
+[data-vendor="openmausbot"] .rc-approval .btn, [data-vendor="openmausbot"] .rc-actions .btn { border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); border-radius:10px; padding:5px 14px; font-size:13px; min-height:30px; font-weight:500;  }
+[data-vendor="openmausbot"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="openmausbot"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="openmausbot"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="openmausbot"] .rc-composer { border:1px solid var(--sk-line); border-radius:999px; padding:9px 8px 9px 18px; background:var(--tint); gap:8px; margin-top:4px;  }
+[data-vendor="openmausbot"] .rc-comp-left, [data-vendor="openmausbot"] .rc-comp-right { font-size:17px; color:var(--mu); line-height:32px; }
+[data-vendor="openmausbot"] .rc-input { font-size:14px; color:var(--fg); }
+[data-vendor="openmausbot"] .rc-send { width:32px; height:32px; border-radius:50%; border:0; background:#f2f2f2; color:#090909; font:inherit; font-size:16px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="openmausbot"] .rc-send:disabled { opacity:.35; }
+[data-vendor="openmausbot"] .rc-via, [data-vendor="openmausbot"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; }
+[data-vendor="openmausbot"] .rc-panel .btn { border-radius:10px; border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); padding:6px 16px; }
+[data-vendor="openmausbot"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+.card[data-vendor="openmausbot"] { border-color:transparent; }
+[data-vendor="openmausbot"] .rc-comp-left { display:none; }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="openmausbot"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="openmausbot"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="openmausbot"] .trow .when, [data-vendor="openmausbot"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="openmausbot"] .rc-name { white-space: nowrap; }

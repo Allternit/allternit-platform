@@ -1,0 +1,72 @@
+/* Gemini Spark skin (Spark lives inside the Google Gemini app). SOURCE (real): Google Gemini iOS App Store shots refs/gemini-spark/appstore-1..4
+   (iOS, DARK): black page, round hamburger button + "Gemini Flash" with chevron at top-left, user messages in dark-grey rounded bubbles
+   (~#1e1f20, radius ~24px) right-aligned, assistant text with NO bubble in near-white, feedback row (thumbs, redo, more) + "Gemini is AI and can make
+   mistakes." caption, composer pill ~#1a1a1c with "+", "Ask Gemini", mic and a round blue (~#2745d1) waveform button. Blue accent ~#8ab4f8 on dark.
+   INFERRED: the light theme (the shots are dark only): white page, user bubble #e9eef6, accent #0b57d0, black glyphs, from Google's public Material look.
+   Spark has no screenshot of its own; this is the Gemini app look. FONT: Google Sans is not free to bundle; system sans (SF/Roboto-like) used instead.
+   GAPS: approval card has no Gemini source (styled as a Gemini dark card, inferred); thumbs/redo row and AI-disclaimer are not drawn (no runtime data). */
+.card[data-vendor="gemini-spark"] {
+  --bg:#ffffff; --fg:#1f1f1f; --mu:#5f6368; --ac:#0b57d0; --ac2:#0b57d0; --fill:#0b57d0; --fillfg:#ffffff; --tint:rgba(31,31,31,.06); --rule:rgba(31,31,31,.12);
+  --ok:#188038; --err:#d93025; --sk-user:#e9eef6; --sk-field:#f0f4f9; --sk-card:#f0f4f9;
+  font-family: ui-sans-serif, -apple-system, "SF Pro Text", Roboto, "Helvetica Neue", sans-serif; font-size:15px; line-height:23px;
+  background:var(--bg); color:var(--fg); border-radius:28px; border:1px solid var(--rule); padding:14px 14px 14px; gap:10px;
+}
+:host([data-theme="dark"]) .card[data-vendor="gemini-spark"] {
+  --bg:#000000; --fg:#e3e3e3; --mu:#9aa0a6; --ac:#8ab4f8; --ac2:#8ab4f8; --fill:#2745d1; --fillfg:#ffffff; --tint:rgba(227,227,227,.09); --rule:rgba(227,227,227,.14);
+  --ok:#81c995; --err:#f28b82; --sk-user:#1e1f20; --sk-field:#1a1a1c; --sk-card:#1a1a1c;
+}
+[data-vendor="gemini-spark"] .rc-header { position:relative; padding-left:50px; min-height:40px; align-items:center; }
+[data-vendor="gemini-spark"] .rc-header::before { content:""; position:absolute; left:0; top:0; width:38px; height:38px; border-radius:50%; background:var(--sk-field) url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%231f1f1f' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h12'/%3E%3C/svg%3E") center/22px no-repeat; box-shadow:0 0 0 1px var(--rule); }
+:host([data-theme="dark"]) [data-vendor="gemini-spark"] .rc-header::before { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23e3e3e3' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 9h12M6 15h12'/%3E%3C/svg%3E"); }
+[data-vendor="gemini-spark"] .rc-mark { display:none; }
+[data-vendor="gemini-spark"] .rc-name { font-size:15px; font-weight:500; }
+[data-vendor="gemini-spark"] .rc-name::after { content:" \2304"; color:var(--mu); font-size:13px; position:relative; top:-3px; }
+[data-vendor="gemini-spark"] .rc-sub { display:none; }
+[data-vendor="gemini-spark"] .rc-status { font-size:12px; color:var(--mu); }
+[data-vendor="gemini-spark"] .rc-viewcap { background:var(--sk-field); color:var(--mu); border-radius:999px; font-size:12px; }
+[data-vendor="gemini-spark"] .rc-body { display:flex; flex-direction:column; gap:14px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="gemini-spark"] .rc-body > * { flex:none; }
+[data-vendor="gemini-spark"] .rc-body > .item, [data-vendor="gemini-spark"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="gemini-spark"] .item.rc-user { align-self:flex-end; max-width:80%; width:fit-content; background:var(--sk-user); color:var(--fg); border-radius:24px; padding:12px 20px; margin-left:auto; font-size:14.5px; }
+[data-vendor="gemini-spark"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="gemini-spark"] .item.rc-bot { align-self:flex-start; max-width:100%; background:transparent; color:var(--fg); padding:0 4px; line-height:24px; }
+[data-vendor="gemini-spark"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--mu); text-transform:none; letter-spacing:0; }
+[data-vendor="gemini-spark"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--rule); }
+[data-vendor="gemini-spark"] .rc-stamp.rc-new { color:var(--ac); } [data-vendor="gemini-spark"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.5; }
+[data-vendor="gemini-spark"] .rc-step { display:flex; align-items:center; gap:8px; background:var(--sk-field); border-radius:16px; padding:8px 14px; font-size:13.5px; line-height:18px; color:var(--fg); }
+[data-vendor="gemini-spark"] .rc-step::before { content:"\2726"; color:var(--ac); font-size:13px; }
+[data-vendor="gemini-spark"] .rc-step .ln { min-height:0; } [data-vendor="gemini-spark"] .rc-step .ln span { color:inherit; }
+[data-vendor="gemini-spark"] .rc-step-status { margin-left:auto; color:var(--mu); font-size:12.5px; }
+[data-vendor="gemini-spark"] .rc-routine, [data-vendor="gemini-spark"] .rc-task { background:var(--sk-field); border-radius:20px; padding:11px 16px; align-items:center; font-size:14px; }
+[data-vendor="gemini-spark"] .rc-tag { background:var(--tint); color:var(--ac); border-radius:999px; padding:1px 9px; font-size:12px; }
+[data-vendor="gemini-spark"] .rc-task-title { font-weight:500; } [data-vendor="gemini-spark"] .rc-task-when { color:var(--mu); font-size:13px; }
+[data-vendor="gemini-spark"] .rc-approval { background:var(--sk-card); border:0; border-radius:26px; padding:18px; font-size:14.5px; line-height:21px; }
+[data-vendor="gemini-spark"] .rc-approval-title { font-size:16px; font-weight:500; }
+[data-vendor="gemini-spark"] .rc-approval-what { margin:6px 0 0; }
+[data-vendor="gemini-spark"] .rc-approval-detail { color:var(--mu); font-size:13px; margin-top:4px; }
+[data-vendor="gemini-spark"] .rc-approval-btns { display:flex; flex-direction:row-reverse; justify-content:flex-start; gap:10px; margin-top:14px; }
+[data-vendor="gemini-spark"] .rc-approval .btn { min-height:40px; border-radius:999px; padding:0 22px; font-size:14.5px; font-weight:500; background:transparent; color:var(--ac); border:1px solid var(--rule); box-shadow:none; }
+[data-vendor="gemini-spark"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="gemini-spark"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="gemini-spark"] .rc-actions .btn { border-radius:999px; background:var(--sk-field); border:0; color:var(--fg); padding:6px 16px; font-weight:500; }
+[data-vendor="gemini-spark"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="gemini-spark"] .rc-composer { background:var(--sk-field); border:0; border-radius:999px; padding:8px 8px 8px 18px; gap:10px; margin-top:6px; }
+[data-vendor="gemini-spark"] .rc-comp-left { font-size:26px; font-weight:300; line-height:32px; color:var(--mu); }
+[data-vendor="gemini-spark"] .rc-input { font-size:16px; color:var(--fg); }
+[data-vendor="gemini-spark"] .rc-input::placeholder { color:var(--mu); opacity:.9; }
+[data-vendor="gemini-spark"] .rc-comp-right { width:22px; height:22px; font-size:0; background:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%235f6368'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E") center/20px no-repeat; flex:none; }
+:host([data-theme="dark"]) [data-vendor="gemini-spark"] .rc-comp-right { background-image:url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c4c7c5' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3' fill='%23c4c7c5'/%3E%3Cpath d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/%3E%3C/svg%3E"); }
+[data-vendor="gemini-spark"] .rc-comp-right > * { display:none; }
+[data-vendor="gemini-spark"] .rc-send { width:40px; height:40px; border-radius:50%; border:0; background:var(--fill) url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3'/%3E%3C/g%3E%3C/svg%3E") center/22px no-repeat; font-size:0; color:transparent; cursor:pointer; flex:none; }
+[data-vendor="gemini-spark"] .rc-send:disabled { opacity:.95; }
+[data-vendor="gemini-spark"] .rc-via, [data-vendor="gemini-spark"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; text-align:center; }
+[data-vendor="gemini-spark"] .rc-panel .btn { border-radius:999px; }
+[data-vendor="gemini-spark"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="gemini-spark"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="gemini-spark"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="gemini-spark"] .trow .when, [data-vendor="gemini-spark"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="gemini-spark"] .rc-name { white-space: nowrap; }
+
+[data-vendor="gemini-spark"] .rc-hright { margin-left: auto; }

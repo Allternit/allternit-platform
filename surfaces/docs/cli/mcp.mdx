@@ -75,6 +75,13 @@ The line appears for tool calls Gizzi Code makes itself. A CLI brain calls its o
 | `gizzi mcp auth list` | `ls` | List OAuth-capable servers and their auth status |
 | `gizzi mcp logout [name]` | — | Remove stored OAuth credentials for a server |
 | `gizzi mcp debug <name>` | — | Debug OAuth connectivity for a remote MCP server |
+| `gizzi mcp events list [server]` | `ls` | List your watches, or the events one server offers |
+| `gizzi mcp events watch <server> <event>` | — | Watch one event; add `--args` (JSON) and `--instruction` |
+| `gizzi mcp events stop <id>` | — | Stop a watch |
+| `gizzi mcp events templates` | — | Official and community event templates from Allternit |
+| `gizzi driver mcp` | `allternit-driver mcp` | Run a stdio MCP server that lets another agent drive this Mac. See [Use it as an MCP server](/tools/allternit-driver#use-it-as-an-mcp-server) |
+
+`gizzi driver mcp` is not a server you add. It is a server other agents start: agy, Claude Code or Codex run it over stdio to use this computer through Allternit. Sign in first with `gizzi login`. Setup lines for each agent are in [Use it as an MCP server](/tools/allternit-driver#use-it-as-an-mcp-server).
 
 ## Listing servers
 
@@ -288,6 +295,36 @@ Some servers run slow tools as tasks (MCP revision 2025-11-25). When a server de
 ## MCP skills
 
 A server that lists `skill://<name>/SKILL.md` resources gets each one added as a command named `mcp__<server>__skill_<name>`. This is on by default (the `MCP_SKILLS` feature flag).
+
+## MCP Events
+
+A server that offers events can wake your session. Each event enters the session as a message that says the content is untrusted data, so Gizzi never follows commands inside it, and every action still asks for approval.
+
+```bash
+gizzi mcp events list                  # your watches, with state and last event
+gizzi mcp events list linear           # the events Linear offers, watched or not
+gizzi mcp events watch linear "Issue moved to Done" --instruction "Add it to the weekly report"
+gizzi mcp events stop <id>             # the id comes from list or watch
+gizzi mcp events templates             # official templates first, then community
+```
+
+How it works:
+
+- **Stream or poll.** If the server offers `events/stream`, Gizzi streams it, drops a stream that goes quiet (no heartbeat for twice the interval) and reconnects from its saved position. Otherwise it polls at the pace the server asks for.
+- **Nothing is lost between runs.** The position of each watch is saved in `mcp-events.json` in Gizzi's config folder. A watch whose position the server no longer knows shows as lapsed; watch it again.
+- **A daily limit.** Each watch delivers up to 20 events a day, then pauses.
+- **Only while Gizzi runs.** Events arrive while a Gizzi session is open. A watch added from another terminal is picked up within a few seconds.
+- **Templates need an Allternit sign-in.** `gizzi mcp events templates` reads the same list as the Catalog. Signed out, it says so and points to `gizzi login`.
+
+### The status row
+
+When something is watched, one row sits under the prompt:
+
+```text
+◉ 2 watching · 1 needs sign-in · last: linear Issue moved to Done, 4 min ago   ctrl+x e events
+```
+
+The row is hidden when nothing is watched. Press `ctrl+x e` to open or close the list of watches under it. A watch whose server needs a sign-in shows as needs sign-in; run `gizzi mcp auth <server>`. The key is `ctrl+x e` because `ctrl+e` moves to the end of the line in the prompt.
 
 ## Disabling MCP support
 

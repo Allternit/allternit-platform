@@ -185,6 +185,30 @@ pub async fn send(state: &Arc<AppState>, user_id: &str, i: SendIn<'_>) -> Result
             return Ok(v);
         }
     };
+    drop(conn);
+    deliver(state, user_id, i, hop_id).await
+}
+
+/// [`send`] for a hand-off whose hop the caller already admitted: a Team board
+/// tag (`task_chain::tag` ran `hops::admit_capped`, then woke an Allternit bot
+/// through `mcp_board_tools::LiveTurn`). It records no second hop, so one
+/// hand-off is one `agent_hops` row and the chain depth moves by one (gap 28).
+/// A `hop_id` that is not this owner's hop to this bot is ignored and the send
+/// admits its own, as [`send`] does.
+pub async fn send_admitted(state: &Arc<AppState>, user_id: &str, i: SendIn<'_>, hop_id: &str) -> Result<Value, FacadeErr> {
+    let ours: bool = {
+        let conn = state.db.connect()?;
+        conn.query_row("SELECT COUNT(*) FROM agent_hops WHERE id = ?1 AND owner = ?2 AND to_bot_id = ?3", params![hop_id, user_id, i.bot_id], |r| r.get::<_, i64>(0))? > 0
+    };
+    if !ours {
+        return send(state, user_id, i).await;
+    }
+    deliver(state, user_id, i, hop_id.to_string()).await
+}
+
+/// The turn itself, on an admitted hop: thread, provenance, run, receipts.
+async fn deliver(state: &Arc<AppState>, user_id: &str, i: SendIn<'_>, hop_id: String) -> Result<Value, FacadeErr> {
+    let conn = state.db.connect()?;
     let thread_id = match i.thread_id {
         Some(t) => {
             let (bot, _, _) = owned_thread(state, user_id, t)?;
@@ -315,5 +339,25 @@ mod tests {
         let cur = ev["cursor"].as_i64().unwrap();
         assert!(thread_events(&st, "user-a", "th-vendor", Some(cur), None).unwrap()["events"].as_array().unwrap().is_empty());
         assert!(thread_events(&st, "user-b", "th-vendor", None, None).is_err());
+    }
+
+    /// Gap 28: a send on a hop the tag already admitted records no second hop row;
+    /// the one row advances (here to failed, the paused binding refuses the turn).
+    #[tokio::test]
+    async fn send_admitted_reuses_the_hop_and_records_no_second_row() {
+        let st = setup("admitted", "PAUSED").await;
+        let conn = st.db.connect().unwrap();
+        let hop = HopIn { owner: "user-a".into(), via: "board_tag".into(), from_kind: "bot".into(), from_id: "bot-native".into(), to_bot_id: "bot-vendor".into(), thread_id: None, idempotency_key: Some("rl_1".into()), traceparent: None, text: "t-1\nPlease draft it".into() };
+        let Admit::Go { hop_id, .. } = hops::admit_capped(&conn, &hop, 10) else { panic!("admitted") };
+        let i = SendIn { bot_id: "bot-vendor", thread_id: Some("th-vendor"), text: "hand-off", correlation_id: None, consequential: false, allternit_approval_id: None, via: "board_tag", traceparent: None, idempotency_key: None, from_kind: "bot", from_id: "team_board" };
+        let e = send_admitted(&st, "user-a", i, &hop_id).await.unwrap_err();
+        assert_eq!(e.code, "BINDING_NOT_READY");
+        let rows: Vec<(String, String)> = {
+            let mut q = conn.prepare("SELECT id, state FROM agent_hops WHERE owner = 'user-a'").unwrap();
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows.len(), 1, "one hand-off, one hop row: {rows:?}");
+        assert_eq!(rows[0].0, hop_id);
+        assert_eq!(rows[0].1, "failed");
     }
 }

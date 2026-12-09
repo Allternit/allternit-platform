@@ -729,7 +729,7 @@ mod tests {
 
         // Approved: the check redeems the token, the bind records the pair.
         let token = approve(&db, &request_id.unwrap());
-        let Decision::Allow { receipt_id } = check_blocking(&c.clone().with_token(Some(token)), &action, Mode::Enforce, signer(), t0()) else {
+        let Decision::Allow { receipt_id, .. } = check_blocking(&c.clone().with_token(Some(token)), &action, Mode::Enforce, signer(), t0()) else {
             panic!("expected allow")
         };
         bind_computer_credential_blocking(&c, signer(), &args, receipt_id.as_deref(), t0()).unwrap();

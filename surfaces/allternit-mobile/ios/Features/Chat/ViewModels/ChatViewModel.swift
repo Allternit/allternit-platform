@@ -46,7 +46,7 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
         }
     }
 
-    let id: String
+    var id: String
     let role: String // "user" | "assistant" | "system"
     var content: String
     var reasoning: String = ""
@@ -68,6 +68,9 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
     var mcpTaskIds: [String] = []
     var mcpFormIds: [String] = []
     var artifacts: [ArtifactRecord] = []
+    /// Persisted `runtime_card` anchors (contract D-g): the built-in runtime card
+    /// each one draws, in order. Chat, bot and project transcripts share this.
+    var runtimeCards: [RuntimeCardAnchor] = []
     /// Structured stream/transport failure rendered as an inline error card
     /// (ChatErrorCardView) instead of raw backend text in the bubble.
     var error: ChatError? = nil
@@ -169,6 +172,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Set by an edit-resend so the branch list reloads once its reply lands.
     private var reloadBranchesAfterStream = false
     @Published var currentSessionId: String? = nil
+    /// The session `ensureSessionId` made for this model (nil when it joined an existing one).
+    private(set) var createdSession: AgentSession? = nil
     /// True only during the first message's session-create POST; the
     /// composer disables send on it so a slow create can't double-send.
     @Published var isCreatingSession: Bool = false
@@ -191,6 +196,69 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 
     /// The chat's session client: the app's current computer, or, for a
     /// thread bound to a computer (Start anywhere), that computer directly.
+    let guidance = GuidanceStore()
+    private var guidanceStartup: (id: String, mode: GuidanceMode)?
+    private var guidanceNextDirectory: String?
+    private var pendingStartBinding: (id: String, binding: StartBinding, explicit: Bool)?
+
+    /// Uses the normal new-session flow; never archives, deletes or rewrites the old session.
+    func startNewGuidanceSession(mode: GuidanceMode, navigate: (() -> Void)? = nil) {
+        guard !isStreaming, !isCreatingSession else { return }
+        let target = guidance.currentTarget
+        let bound = SessionStartStore.shared.binding(for: currentSessionId)
+        let previousClient = chatClient
+        navigate?()
+        startNewSession()
+        GuidanceDraft.shared.mode = mode
+        if let runtime = bound?.runtimeId ?? target.flatMap({ RuntimeRelayClient.runtimeId(in: $0.baseURL) }),
+           let directory = bound?.folder ?? target?.directory {
+            SessionStartStore.shared.choose(.computer(runtime), chatId: nil)
+            SessionStartStore.shared.pickFolder(.path(directory))
+            if let permission = bound.flatMap({ ChatPermissionMode(rawValue: $0.mode) }) {
+                ChatPermissionStore.shared.choose(permission, sessionId: nil)
+            }
+        } else if let target {
+            GuidanceDraft.shared.nextDirectTarget = target
+            chatClient = AgentChatClient(client: APIClient(baseURL: target.baseURL.appendingPathComponent("api/v1"),
+                                                          tokenProvider: { try await AuthManager.shared.getToken() }),
+                                         streamBaseURL: target.baseURL)
+            guidanceNextDirectory = target.directory
+        } else {
+            chatClient = previousClient
+        }
+    }
+
+    func selectGuidance(_ mode: GuidanceMode) async {
+        let id = currentSessionId
+        if let pending = guidanceStartup, pending.id == id { guidanceStartup = (pending.id, mode) }
+        await guidance.select(mode)
+    }
+
+    func refreshGuidance() async {
+        guard let id = currentSessionId, !guidance.busy else { return }
+        do {
+            let target = try await chatClient.guidanceTarget(sessionId: id, binding: SessionStartStore.shared.binding(for: id))
+            try Task.checkCancellation()
+            guard currentSessionId == id else { return }
+            await guidance.refresh(target)
+        } catch is CancellationError { } catch {
+            guard currentSessionId == id, !guidance.busy else { return }
+            guidance.unavailable("Guidance unavailable. \(error.localizedDescription)")
+        }
+    }
+
+    private func prepareInitialGuidance(sessionId: String) async throws {
+        if let pending = pendingStartBinding, pending.id == sessionId {
+            try await chatClient.updateSessionBinding(sessionId: sessionId, binding: pending.binding,
+                                                      permissionMode: pending.binding.mode, explicit: pending.explicit)
+            pendingStartBinding = nil
+        }
+        guard let pending = guidanceStartup, pending.id == sessionId else { return }
+        let target = try await chatClient.guidanceTarget(sessionId: sessionId, binding: SessionStartStore.shared.binding(for: sessionId))
+        try await guidance.initialize(target, mode: pending.mode)
+        guidanceStartup = nil
+    }
+
     private var chatClient: AgentChatClient
     private let defaultChatClient: AgentChatClient
 
@@ -281,6 +349,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         messages = []
         branches = []
         editedVersions = [:]
+        guidance.reset()
+        guidanceStartup = nil
+        pendingStartBinding = nil
+        guidanceNextDirectory = nil
         currentSessionId = nil
         SessionStartStore.shared.currentBinding = nil
         pinChat(to: nil)
@@ -306,6 +378,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         isIncognito = false
         sessionContext.ephemeral = false
         transientError = nil
+        guidance.reset()
+        guidanceStartup = nil
+        pendingStartBinding = nil
+        guidanceNextDirectory = nil
         currentSessionId = sessionId
         messages = []
         branches = []
@@ -383,6 +459,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             reasoning: record.thinking ?? "",
             toolCalls: tools,
             artifacts: artifacts,
+            runtimeCards: parts.compactMap(RuntimeCardAnchor.init(part:)),
             createdAt: parseTimestamp(record.timestamp) ?? Date(),
             memoryRefs: Array((record.metadata?.memoryRefs ?? []).prefix(10))
         )
@@ -406,6 +483,12 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return id
         }
 
+        if let target = GuidanceDraft.shared.nextDirectTarget {
+            chatClient = AgentChatClient(client: APIClient(baseURL: target.baseURL.appendingPathComponent("api/v1"),
+                                                          tokenProvider: { try await AuthManager.shared.getToken() }),
+                                         streamBaseURL: target.baseURL)
+            guidanceNextDirectory = target.directory
+        }
         let defaultName: String
         switch sessionContext.originSurface {
         case "cowork": defaultName = "New Cowork"
@@ -427,9 +510,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             // A chat without a bot runs on the composer's picked runtime.
             extraMetadata: sessionContext.agentId == nil
                 ? ChatRuntimeStore.shared.sessionMetadata(in: RuntimeRegistryStore.shared.runtimes)
-                : [:]
+                : [:],
+            workingDirectory: guidanceNextDirectory
         )
+        guidanceNextDirectory = nil
+        GuidanceDraft.shared.nextDirectTarget = nil
         currentSessionId = session.id
+        createdSession = session
+        guidanceStartup = GuidanceDraft.shared.isExplicit ? (session.id, GuidanceDraft.shared.mode) : nil
         return session.id
     }
 
@@ -592,6 +680,10 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
 
+        // Product activity: ids and counts only, never the text.
+        ProductActivity.track("chat.sent", ["model_id": runtimeModelId ?? ModelStore.shared.selectedModelId ?? "", "count": 1])
+        for attachment in attachments { ProductActivity.track("attachment.added", ["kind": ProductActivity.attachmentKind(attachment.mediaType)]) }
+
         let userMessageId = UUID().uuidString
         messages.append(MessageRecord(id: userMessageId, role: "user", content: trimmed))
         // Image or Artifact mode: the raw text rides along as `image_prompt`, and
@@ -617,6 +709,77 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             return
         }
         startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments, userMessageId: userMessageId, clientLocation: location, personInitiated: personInitiated, imagePrompt: imagePrompt)
+    }
+
+    /// Starts (or brings back) the host chat's session on a runtime and anchors its card
+    /// in the thread. Creates the chat first when it has no session yet.
+    private func startAndAnchorRuntime(_ runtimeId: String) async throws -> RuntimeSession {
+        let hostId = try await ensureSessionId()
+        let kind: String
+        if sessionContext.agentId != nil { kind = "bot_thread" }
+        else if sessionContext.projectId != nil { kind = "project_thread" }
+        else if sessionContext.originSurface == "code" { kind = "code" }
+        else { kind = "chat" }
+        let started = try await RuntimeSessionsClient().start(runtimeId: runtimeId, host: RuntimeSessionHost(sessionId: hostId, kind: kind))
+        let session = started.session
+        let anchor = RuntimeCardAnchor(session: session)
+        let alreadyAnchored = messages.contains { m in m.runtimeCards.contains { c in c.runtimeSessionId == anchor.runtimeSessionId && c.anchorSeq == anchor.anchorSeq } }
+        if !alreadyAnchored {
+            messages.append(MessageRecord(id: UUID().uuidString, role: "assistant", content: "", runtimeCards: [anchor]))
+        }
+        return session
+    }
+
+    /// Opening a runtime from Apps › Runtimes: a new chat that shows the runtime's card at once
+    /// (a `connect` state shows the connect card), before any message is sent.
+    func startRuntimeCard(runtimeId: String, onStarted: @escaping (AgentSession?) -> Void,
+                          onFailed: @escaping (String) -> Void) {
+        guard !isCreatingSession else { return }
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                _ = try await self.startAndAnchorRuntime(runtimeId)
+                onStarted(self.createdSession)
+            } catch {
+                onFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Contract E: a message to a runtime (after @ a runtime, or a bot thread
+    /// whose bot runs on one). Starts or brings back the host chat's runtime
+    /// session, then sends. A `connect` answer shows the card's connect state
+    /// (the card reads it from the session) and sends nothing, so it is never an error.
+    func sendToRuntime(_ text: String, runtimeId: String, onStarted: ((AgentSession?) -> Void)? = nil,
+                       onFailed: ((String) -> Void)? = nil) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isStreaming, !isCreatingSession else { return }
+        let userMessageId = UUID().uuidString
+        messages.append(MessageRecord(id: userMessageId, role: "user", content: trimmed))
+        isCreatingSession = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCreatingSession = false }
+            do {
+                let session = try await self.startAndAnchorRuntime(runtimeId)
+                onStarted?(self.createdSession)
+                guard session.state != "connect" else { return }
+                // The server stored the user's text as an ordinary message: swap the
+                // optimistic bubble to the stored id so a reload never shows it twice.
+                let sent = try await RuntimeSessionsClient().send(id: session.id, text: trimmed)
+                if let stored = sent.userMessageId, stored != userMessageId,
+                   let i = self.messages.firstIndex(where: { $0.id == userMessageId }) {
+                    self.messages[i].id = stored
+                }
+            } catch {
+                self.messages.removeAll { $0.id == userMessageId }
+                self.draftToRestore = trimmed
+                self.transientError = error.localizedDescription
+                onFailed?(error.localizedDescription)
+            }
+        }
     }
 
     /// The first message on a picked computer (Start anywhere, plan step 18).
@@ -649,17 +812,20 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                     chatSessionId = engineSession
                     self.pinChat(to: binding)
                     self.currentSessionId = engineSession
+                    store.bind(binding, chatSessionIds: [engineSession])
+                    self.guidanceStartup = GuidanceDraft.shared.isExplicit ? (engineSession, GuidanceDraft.shared.mode) : nil
                 } else {
                     chatSessionId = try await self.ensureSessionId()
+                    // External CLIs already received their own prompt; Guidance is unsupported.
+                    self.guidanceStartup = nil
                 }
-                self.isCreatingSession = false
                 // The pick is cleared here: it was for this first message only.
                 store.bind(binding, chatSessionIds: [chatSessionId] + (priorSessionId.map { [$0] } ?? []))
                 let mode = ChatPermissionMode(rawValue: binding.mode) ?? .ask
                 ChatPermissionStore.shared.bind(sessionId: chatSessionId, mode: mode)
-                let client = self.chatClient
-                Task { try? await client.updateSessionBinding(sessionId: chatSessionId, binding: binding,
-                                                              permissionMode: binding.mode, explicit: explicitMode != nil) }
+                self.pendingStartBinding = (chatSessionId, binding, explicitMode != nil)
+                try await self.prepareInitialGuidance(sessionId: chatSessionId)
+                self.isCreatingSession = false
                 if binding.kind == .engine && !promptInStart {
                     self.startStream(text: streamText, runtimeModelId: runtimeModelId, effort: effort, stagedAttachments: attachments,
                                      userMessageId: userMessageId, clientLocation: clientLocation,
@@ -990,6 +1156,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 }
 
                 let sessionId = try await self.ensureSessionId()
+                try await self.prepareInitialGuidance(sessionId: sessionId)
                 self.isCreatingSession = false
                 self.streamRequestStartedAt = Date()
                 self.streamFirstDeltaAt = nil
@@ -1054,6 +1221,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                         self.transientError = AgentChatClientError.noBrainMessage
                         self.needsBrainPick = true
                     } else if isComputeGateRefusal(error) {
+                        ProductActivity.track("limit.reached", ["limit_id": "compute_required"])
                         // No computer (428 / relayed compute_required): AgentChatClient opened the
                         // compute gate sheet; the draft is back in the composer, so no raw banner.
                         self.transientError = nil
@@ -1061,7 +1229,9 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                               let reason = CloudCreditsGate.reason(inRelayedError: error.localizedDescription) {
                         // The computer relayed cloud-api's 402: the credits sheet, not a banner.
                         self.cloudCreditsRequest = CloudCreditsGate.request(modelId: runtimeModelId, reason: reason)
+                        ProductActivity.track("limit.reached", ["limit_id": "cloud_credits"])
                     } else {
+                        ProductActivity.track("error.shown", ["error_code": "chat_send_failed"])
                         self.transientError = "Couldn't send the message: \(FriendlyErrorMessage.from(error.localizedDescription))"
                         self.reportPetOffer(error.localizedDescription)
                     }
@@ -1865,4 +2035,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 private extension String {
     /// No standing instructions: the field stays off the request.
     var nilIfBlankForChat: String? { isEmpty ? nil : self }
+}
+
+
+extension RuntimeCardAnchor {
+    /// The anchor the client draws right after a start, before the server's own part is read back.
+    init(session: RuntimeSession) {
+        runtimeSessionId = session.id
+        anchoredAt = nil
+        anchorSeq = session.anchorSeq
+    }
 }

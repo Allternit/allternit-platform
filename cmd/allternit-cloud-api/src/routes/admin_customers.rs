@@ -12,12 +12,13 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::services::product_activity::{top_events, EventCount};
 use crate::{error::ApiError, services::customer_emails::recipient_from_clerk_user, ApiState};
 
 /// Real customer plan rows: Stripe subscriptions (`sub_…`) and store plans
 /// (`apple:…`, `google:…`, services::store_billing). Other keys are test or
 /// hand-made rows.
-const PLAN_ROWS: &str = r"(stripe_subscription_id LIKE 'sub\_%' OR stripe_subscription_id LIKE 'apple:%' OR stripe_subscription_id LIKE 'google:%')";
+pub(crate) const PLAN_ROWS: &str = r"(stripe_subscription_id LIKE 'sub\_%' OR stripe_subscription_id LIKE 'apple:%' OR stripe_subscription_id LIKE 'google:%')";
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new().route("/api/v1/admin/customers", get(list_customers))
@@ -43,6 +44,66 @@ pub struct CustomerRow {
     /// contract §6: `{ enabled, contract_ref, set_at }`; null when never set.
     #[serde(rename = "open_research")]
     pub open_research: Option<crate::routes::admin_open_lane::OpenResearchSummary>,
+    /// Product activity (migration 176): newest event time and its surface,
+    /// segment ids and the top 3 events of the last 7 days. Null / empty
+    /// when the person has sent no activity.
+    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_surface: Option<String>,
+    pub segments: Vec<String>,
+    pub top_events: Vec<EventCount>,
+    /// Monthly newsletter opt-in (contract §10) and when they first opted in.
+    pub newsletter: bool,
+    pub newsletter_opted_in_at: Option<DateTime<Utc>>,
+}
+
+/// Newsletter opt-ins by user id. A failed read leaves everyone at "not
+/// opted in", so the Customers page still loads.
+async fn newsletter_by_user(db: &PgPool) -> HashMap<String, Option<DateTime<Utc>>> {
+    let rows: Result<Vec<(String, Option<DateTime<Utc>>)>, sqlx::Error> =
+        sqlx::query_as("SELECT user_id, newsletter_opted_in_at FROM user_usage_prefs WHERE newsletter")
+            .fetch_all(db)
+            .await;
+    match rows {
+        Ok(rows) => rows.into_iter().collect(),
+        Err(error) => {
+            tracing::warn!("admin customers: usage prefs unavailable: {}", error);
+            HashMap::new()
+        }
+    }
+}
+
+/// One row of `user_activity_rollup`.
+struct Activity {
+    last_active_at: Option<DateTime<Utc>>,
+    last_surface: Option<String>,
+    segments: Vec<String>,
+    top_events: Vec<EventCount>,
+}
+
+/// Everyone's activity rollup by user id. A failed read (for example the
+/// table not there yet) is logged and leaves the activity columns empty, so
+/// the Customers page still loads.
+async fn activity_by_user(db: &PgPool) -> HashMap<String, Activity> {
+    let rows: Result<Vec<(String, Option<DateTime<Utc>>, Option<String>, Vec<String>, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT user_id, last_active_at, last_surface, segments, counts_7d::text FROM user_activity_rollup",
+        )
+        .fetch_all(db)
+        .await;
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|(user, last_active_at, last_surface, segments, counts)| {
+                let counts: serde_json::Value = serde_json::from_str(&counts).unwrap_or_default();
+                let top_events = top_events(&counts, 3);
+                (user, Activity { last_active_at, last_surface, segments, top_events })
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!("admin customers: activity rollup unavailable: {}", error);
+            HashMap::new()
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -54,7 +115,7 @@ pub struct CustomersResponse {
 }
 
 /// Every Clerk user, newest first (paged, at most 2,000).
-async fn clerk_users() -> Result<Vec<serde_json::Value>, ApiError> {
+pub(crate) async fn clerk_users() -> Result<Vec<serde_json::Value>, ApiError> {
     let config = crate::services::user_trust::TrustConfig::from_env();
     let Some(secret) = config.clerk_secret_key.as_deref() else {
         return Err(ApiError::ServiceUnavailable("CLERK_SECRET_KEY is not set".to_string()));
@@ -132,6 +193,8 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
     }
 
     let mut research = crate::routes::admin_open_lane::research_by_user(db).await?;
+    let mut activity = activity_by_user(db).await;
+    let mut newsletter = newsletter_by_user(db).await;
 
     Ok(users
         .iter()
@@ -144,6 +207,7 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
                 .collect::<Vec<_>>()
                 .join(" ");
             let subscription = subscriptions.get(&user_id);
+            let active = activity.remove(&user_id);
             Some(CustomerRow {
                 email: recipient.map(|r| r.email),
                 name: (!name.trim().is_empty()).then_some(name),
@@ -155,6 +219,12 @@ pub async fn customer_rows(db: &PgPool) -> Result<Vec<CustomerRow>, ApiError> {
                 computer_status: computers.get(&user_id).cloned(),
                 emails_sent: emails_by_user.remove(&user_id).unwrap_or_default(),
                 open_research: research.remove(&user_id),
+                last_active_at: active.as_ref().and_then(|a| a.last_active_at),
+                last_surface: active.as_ref().and_then(|a| a.last_surface.clone()),
+                segments: active.as_ref().map(|a| a.segments.clone()).unwrap_or_default(),
+                top_events: active.map(|a| a.top_events).unwrap_or_default(),
+                newsletter_opted_in_at: newsletter.get(&user_id).copied().flatten(),
+                newsletter: newsletter.remove(&user_id).is_some(),
                 user_id,
             })
         })
@@ -291,6 +361,12 @@ mod tests {
             computer_status: computer.map(str::to_string),
             emails_sent: vec![],
             open_research: None,
+            last_active_at: None,
+            last_surface: None,
+            segments: vec![],
+            top_events: vec![],
+            newsletter: false,
+            newsletter_opted_in_at: None,
         }
     }
 

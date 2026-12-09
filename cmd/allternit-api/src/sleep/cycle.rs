@@ -576,6 +576,11 @@ pub fn spawn(state: Arc<crate::AppState>) {
                     }
                 }
             }
+            if let Ok(conn) = state.db.connect() {
+                if let Err(e) = crate::sleep::intentions::sweep_due(&conn, Utc::now()) {
+                    tracing::warn!("intention.due sweep: {e}");
+                }
+            }
             let poll = state
                 .db
                 .connect()

@@ -124,13 +124,11 @@ pub async fn update(State(st): State<Arc<AppState>>, Extension(u): Extension<Aut
 }
 
 pub async fn remove(State(st): State<Arc<AppState>>, Extension(u): Extension<AuthUser>, Path(id): Path<String>) -> KRes {
-    blocking(st.db.clone(), move |c| {
-        if c.execute("DELETE FROM kernel_ui_templates WHERE id = ?1 AND owner_id = ?2", params![id, u.user_id])? == 0 {
-            return Err(KErr::not_found("template not found"));
-        }
-        Ok(())
+    let stamp = blocking(st.db.clone(), move |c| {
+        crate::trash::move_owned(c, &u.user_id, "template", &id, "kernel_ui_templates", "owner_id", "doc_json")?
+            .ok_or_else(|| KErr::not_found("template not found"))
     }).await?;
-    Ok(Json(json!({ "deleted": true })))
+    Ok(Json(serde_json::to_value(stamp).map_err(KErr::internal)?))
 }
 
 fn s0_exec_on() -> bool {

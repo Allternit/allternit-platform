@@ -231,8 +231,41 @@ pub fn unified_status(grant: &ActionGrant, now_millis: i64) -> UnifiedApprovalSt
 #[derive(Debug, Default)]
 pub struct ActionGrantStore {
     grants: Mutex<HashMap<String, ActionGrant>>,
+    /// Grant sets (plan D8, grouped approvals): one approval id names N
+    /// member grants, each bound to its own action hash and single-use.
+    /// Lock order: `sets` before `grants`.
+    sets: Mutex<HashMap<String, Vec<String>>>,
+    /// What "For this task" would grant for an approval (computed by the
+    /// server when the approval was raised; read by the approve route).
+    offers: Mutex<HashMap<String, TaskOffer>>,
     receipts: Mutex<Vec<RedemptionReceipt>>,
     receipts_path: Option<std::path::PathBuf>,
+}
+
+/// A grouped approval may wait for the person and then cover N steps the
+/// agent runs one after another, so it lives longer than a one-step grant.
+pub const BATCH_GRANT_TTL_SECS: u64 = 600;
+
+/// The most calls one grouped approval may list.
+pub const MAX_BATCH_ITEMS: usize = 50;
+
+/// "For this task" as offered on one approval card: the computer action
+/// class (`task_grants::ComputerClass::key`), the run and computer it is
+/// scoped to, and `never` = `delete` | `payment` | `sign` when the class may
+/// never be granted (pick P8). Server-computed; never read from the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskOffer {
+    pub action_class: Option<String>,
+    pub never: Option<String>,
+    pub run_id: Option<String>,
+    pub computer_id: String,
+}
+
+impl TaskOffer {
+    /// True when "For this task" may be offered (and granted) for it.
+    pub fn offered(&self) -> bool {
+        self.never.is_none() && self.action_class.is_some() && self.run_id.as_deref().is_some_and(|r| !r.is_empty())
+    }
 }
 
 /// Grant TTL from `ALLTERNIT_ACI_GRANT_TTL_SECS` (default 300 s).
@@ -254,9 +287,8 @@ impl ActionGrantStore {
     /// file. The parent directory is created if needed.
     pub fn new_persisted(receipts_path: std::path::PathBuf) -> Self {
         let store = Self {
-            grants: Mutex::new(HashMap::new()),
-            receipts: Mutex::new(Vec::new()),
             receipts_path: Some(receipts_path),
+            ..Self::default()
         };
         store.load_receipts();
         store
@@ -345,23 +377,114 @@ impl ActionGrantStore {
         self.grants.lock().expect("grant store lock").get(id).cloned()
     }
 
+    /// Issue a grant set under `id` (a grouped approval, plan D8): one member
+    /// grant per hash in `action_hashes`, in order, each single-use and bound
+    /// to its own hash. The set's own record (`get(id)`) is bound to the hash
+    /// of the ordered hash list and carries the set's status. A hash listed
+    /// twice redeems twice. Returns the member ids (`<id>#<n>`).
+    pub fn issue_set(&self, id: &str, user_id: &str, action_hashes: &[String], ttl_secs: u64) -> Vec<String> {
+        let list: Vec<Value> = action_hashes.iter().map(|h| Value::String(h.clone())).collect();
+        let set_hash = hash_action_payload(&serde_json::json!({ "set": list }));
+        let mut sets = self.sets.lock().expect("grant set lock");
+        self.issue_with_id(id, user_id, &set_hash, ttl_secs);
+        let members: Vec<String> = (0..action_hashes.len()).map(|n| format!("{id}#{n}")).collect();
+        for (member, hash) in members.iter().zip(action_hashes) {
+            self.issue_with_id(member, user_id, hash, ttl_secs);
+        }
+        // Drop sets whose record was swept by the retention cutoff.
+        let grants = self.grants.lock().expect("grant store lock");
+        sets.retain(|k, _| grants.contains_key(k));
+        drop(grants);
+        sets.insert(id.to_string(), members.clone());
+        members
+    }
+
+    /// The member grant ids of a set, `None` when `id` is not a set.
+    pub fn set_members(&self, id: &str) -> Option<Vec<String>> {
+        self.sets.lock().expect("grant set lock").get(id).cloned()
+    }
+
+    /// Remember what "For this task" would grant for approval `id`.
+    pub fn set_offer(&self, id: &str, offer: TaskOffer) {
+        let mut offers = self.offers.lock().expect("offer lock");
+        let grants = self.grants.lock().expect("grant store lock");
+        offers.retain(|k, _| grants.contains_key(k));
+        drop(grants);
+        offers.insert(id.to_string(), offer);
+    }
+
+    /// What "For this task" would grant for approval `id`, if anything.
+    pub fn offer(&self, id: &str) -> Option<TaskOffer> {
+        self.offers.lock().expect("offer lock").get(id).cloned()
+    }
+
+    /// Approve a grant; for a set, the set and every member grant.
     pub fn approve(&self, id: &str) -> bool {
         self.set_status(id, GrantStatus::Approved)
     }
 
+    /// Deny a grant; for a set, the set and every member grant.
     pub fn deny(&self, id: &str) -> bool {
         self.set_status(id, GrantStatus::Denied)
     }
 
     fn set_status(&self, id: &str, status: GrantStatus) -> bool {
+        let members = self.set_members(id).unwrap_or_default();
         let mut grants = self.grants.lock().expect("grant store lock");
-        match grants.get_mut(id) {
+        let changed = match grants.get_mut(id) {
             Some(grant) if grant.status == GrantStatus::Pending => {
                 grant.status = status;
                 true
             }
             _ => false,
+        };
+        if changed {
+            for m in &members {
+                if let Some(g) = grants.get_mut(m).filter(|g| g.status == GrantStatus::Pending) {
+                    g.status = status;
+                }
+            }
         }
+        changed
+    }
+
+    /// Redeem one member of set `set_id` for `action_hash`: the first
+    /// approved, unconsumed member bound to that hash is consumed. A hash
+    /// not on the list is `HashMismatch`; a listed hash whose members are
+    /// all used is `AlreadyConsumed`. Returns the member id that was used
+    /// (or tried), and the denial if any.
+    fn redeem_in_set(&self, user_id: &str, set_id: &str, members: &[String], action_hash: &str) -> (String, Option<GrantDenial>) {
+        let mut grants = self.grants.lock().expect("grant store lock");
+        let now = chrono::Utc::now().timestamp_millis();
+        let set_denial = match grants.get(set_id) {
+            None => Some(GrantDenial::UnknownGrant),
+            Some(set) if set.user_id != user_id => Some(GrantDenial::WrongOwner),
+            Some(set) if set.status == GrantStatus::Denied => Some(GrantDenial::Denied),
+            Some(set) if set.status == GrantStatus::Pending => Some(GrantDenial::NotApproved),
+            Some(set) if now > set.expires_at => Some(GrantDenial::Expired),
+            Some(_) => None,
+        };
+        if let Some(d) = set_denial {
+            return (set_id.to_string(), Some(d));
+        }
+        let listed: Vec<&String> = members.iter().filter(|m| grants.get(*m).is_some_and(|g| g.action_hash == action_hash)).collect();
+        let Some(first) = listed.first() else {
+            return (set_id.to_string(), Some(GrantDenial::HashMismatch));
+        };
+        let usable = listed.iter().find(|m| grants.get(**m).is_some_and(|g| g.status == GrantStatus::Approved && now <= g.expires_at)).map(|m| m.to_string());
+        let Some(member) = usable else {
+            return (first.to_string(), Some(GrantDenial::AlreadyConsumed));
+        };
+        if let Some(g) = grants.get_mut(&member) {
+            g.status = GrantStatus::Consumed;
+        }
+        // The set is consumed once every member is.
+        if members.iter().all(|m| grants.get(m).is_none_or(|g| g.status == GrantStatus::Consumed)) {
+            if let Some(set) = grants.get_mut(set_id) {
+                set.status = GrantStatus::Consumed;
+            }
+        }
+        (member, None)
     }
 
     /// Attempt to redeem a grant for `action_hash`. On success the grant is
@@ -373,6 +496,12 @@ impl ActionGrantStore {
         id: &str,
         action_hash: &str,
     ) -> Result<RedemptionReceipt, GrantDenial> {
+        // A grouped approval: the call presents the set's id and redeems the
+        // member bound to its own action hash.
+        if let Some(members) = self.set_members(id) {
+            let (member, denial) = self.redeem_in_set(user_id, id, &members, action_hash);
+            return self.receipt(user_id, &member, action_hash, denial);
+        }
         let denial = {
             let mut grants = self.grants.lock().expect("grant store lock");
             match grants.get_mut(id) {
@@ -395,7 +524,11 @@ impl ActionGrantStore {
                 }
             }
         };
+        self.receipt(user_id, id, action_hash, denial)
+    }
 
+    /// Record (and persist) the receipt of one redemption attempt.
+    fn receipt(&self, user_id: &str, id: &str, action_hash: &str, denial: Option<GrantDenial>) -> Result<RedemptionReceipt, GrantDenial> {
         let receipt = RedemptionReceipt {
             receipt_id: uuid::Uuid::new_v4().to_string(),
             grant_id: id.to_string(),

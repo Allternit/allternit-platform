@@ -1,0 +1,54 @@
+/* openmuse-copilotkit desktop skin. SOURCE: refs/openmuse-copilotkit/now.png (OpenMuse is a skin of the same OpenBot app): OpenBot light shell (OpenDots skin): white page, #fafafa sidebar, soft dark text, gradient-orb bot avatars, 'Ask anything' large rounded composer, bordered Bot cards, indigo accent. INFERRED: chat bubbles, dark palette. */
+.card[data-vendor="openmuse-copilotkit"] { --bg:#ffffff;--fg:#1f2430;--mu:#6b7280;--ac:#6b6bdc;--ac2:#6b6bdc;--fill:#1f2430;--fillfg:#ffffff;--tint:#f3f4f8;--rule:#e8e9f0;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#eef0f6;--sk-user-fg:#1f2430;--sk-bot-bg:transparent;--sk-line:#e8e9f0;--sk-quiet:#6b7280; font-family:"Plus Jakarta Sans","Inter",-apple-system,BlinkMacSystemFont,sans-serif; font-size:14.5px; line-height:22px; letter-spacing:0; background:var(--bg); color:var(--fg); border-radius:12px; border:1px solid var(--sk-line); padding:12px 14px; gap:8px;  }
+:host([data-theme="dark"]) .card[data-vendor="openmuse-copilotkit"] { --bg:#14151a;--fg:#eceef5;--mu:#8b90a0;--ac:#8d8df0;--ac2:#8d8df0;--fill:#eceef5;--fillfg:#14151a;--tint:rgba(236,238,245,.07);--rule:#2a2c36;--ok:#1a7f37;--err:#cf222e;--sk-user-bg:#23252f;--sk-user-fg:#eceef5;--sk-bot-bg:transparent;--sk-line:#2a2c36;--sk-quiet:#8b90a0; }
+[data-vendor="openmuse-copilotkit"] .rc-header { padding-bottom:2px;  }
+[data-vendor="openmuse-copilotkit"] .rc-mark { width:30px;height:30px;border-radius:50%;background:conic-gradient(from 200deg,#23a29a,#4a7be0,#d44fb0,#f0b060,#23a29a); }
+[data-vendor="openmuse-copilotkit"] .rc-mark img { display:none; }
+[data-vendor="openmuse-copilotkit"] .rc-name { font-size:15px; font-weight:600;  }
+[data-vendor="openmuse-copilotkit"] .rc-sub { display:none; }
+[data-vendor="openmuse-copilotkit"] .rc-status { font-size:12px; line-height:16px; color:var(--mu); }
+[data-vendor="openmuse-copilotkit"] .rc-viewcap { background:var(--tint); color:var(--mu); font-size:12px; border-radius:999px; }
+[data-vendor="openmuse-copilotkit"] .rc-body { display:flex; flex-direction:column; gap:10px; padding:4px 0; max-height:none; overflow:visible; }
+[data-vendor="openmuse-copilotkit"] .rc-body > * { flex:none; }
+[data-vendor="openmuse-copilotkit"] .rc-body > .item, [data-vendor="openmuse-copilotkit"] .rc-body > .rc-stamp { margin-top:0; }
+[data-vendor="openmuse-copilotkit"] .item.rc-user { align-self:flex-end; max-width:min(80%,560px); background:var(--sk-user-bg); color:var(--sk-user-fg); border-radius:16px; padding:7px 13px; width:fit-content;  }
+[data-vendor="openmuse-copilotkit"] .rc-user .rc-user-text { color:inherit; }
+[data-vendor="openmuse-copilotkit"] .item.rc-bot { align-self:flex-start; max-width:100%; width:fit-content; color:var(--fg); background:transparent;padding:2px 0;border-radius:0;  }
+[data-vendor="openmuse-copilotkit"] .rc-avatar { width:26px;height:26px;border-radius:50%;flex:none;background:conic-gradient(from 200deg,#23a29a,#4a7be0,#d44fb0,#f0b060,#23a29a); }
+[data-vendor="openmuse-copilotkit"] .rc-stamp { display:flex; align-items:center; gap:10px; font-size:11px; line-height:14px; color:var(--mu);  }
+[data-vendor="openmuse-copilotkit"] .rc-stamp .rc-rule { flex:1; height:1px; background:var(--sk-line); }
+[data-vendor="openmuse-copilotkit"] .rc-stamp.rc-new { color:var(--ac); }
+[data-vendor="openmuse-copilotkit"] .rc-stamp.rc-new .rc-rule { background:var(--ac); opacity:.6; }
+[data-vendor="openmuse-copilotkit"] .rc-stamp.rc-stamp-top { justify-content:center; text-transform:none; letter-spacing:0; font-size:12px; }
+[data-vendor="openmuse-copilotkit"] .rc-step { display:flex; align-items:center; gap:8px; border:0; background:var(--tint); border-radius:10px; padding:5px 10px; font-size:13px; line-height:18px; color:var(--fg);  }
+[data-vendor="openmuse-copilotkit"] .rc-step .ln { min-height:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12.5px; }
+[data-vendor="openmuse-copilotkit"] .rc-step .ln span { color:inherit; }
+[data-vendor="openmuse-copilotkit"] .rc-step-status { margin-left:auto; opacity:.6; font-size:12.5px;  }
+[data-vendor="openmuse-copilotkit"] .rc-routine, [data-vendor="openmuse-copilotkit"] .rc-task { border:1px solid var(--sk-line); border-radius:14px; padding:8px 12px; align-items:center; font-size:13px; background:transparent;  }
+[data-vendor="openmuse-copilotkit"] .rc-tag { background:transparent; padding:0; color:var(--mu); font-size:12.5px; }
+[data-vendor="openmuse-copilotkit"] .rc-task-title { font-weight:500; }
+[data-vendor="openmuse-copilotkit"] .rc-task-when { color:var(--mu); font-size:12.5px; }
+[data-vendor="openmuse-copilotkit"] .rc-approval { background:transparent; border:1px solid var(--sk-line); border-radius:14px; padding:12px; font-size:13px; line-height:19px;  }
+[data-vendor="openmuse-copilotkit"] .rc-approval-title { font-weight:600; font-size:14px; }
+[data-vendor="openmuse-copilotkit"] .rc-approval-what { margin:4px 0 0; }
+[data-vendor="openmuse-copilotkit"] .rc-approval-detail { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:12px; opacity:.7; }
+[data-vendor="openmuse-copilotkit"] .rc-approval-btns { gap:8px; margin-top:10px; }
+[data-vendor="openmuse-copilotkit"] .rc-approval .btn, [data-vendor="openmuse-copilotkit"] .rc-actions .btn { border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); border-radius:999px; padding:5px 14px; font-size:13px; min-height:30px; font-weight:500;  }
+[data-vendor="openmuse-copilotkit"] .rc-approval .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+[data-vendor="openmuse-copilotkit"] .rc-approval .btn.danger { color:var(--fg); }
+[data-vendor="openmuse-copilotkit"] .rc-actions .btn.danger { color:var(--err); }
+[data-vendor="openmuse-copilotkit"] .rc-composer { border:1px solid var(--sk-line); border-radius:22px; padding:12px 12px 12px 18px; background:var(--bg); gap:8px; margin-top:4px; box-shadow:0 1px 3px rgba(30,40,80,.06); }
+[data-vendor="openmuse-copilotkit"] .rc-comp-left, [data-vendor="openmuse-copilotkit"] .rc-comp-right { font-size:17px; color:var(--mu); line-height:32px; }
+[data-vendor="openmuse-copilotkit"] .rc-input { font-size:14px; color:var(--fg); }
+[data-vendor="openmuse-copilotkit"] .rc-send { width:32px; height:32px; border-radius:50%; border:0; background:#1f2430; color:#fff; font:inherit; font-size:16px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+[data-vendor="openmuse-copilotkit"] .rc-send:disabled { opacity:.35; }
+[data-vendor="openmuse-copilotkit"] .rc-via, [data-vendor="openmuse-copilotkit"] .rc-footer { color:var(--mu); font-size:12px; line-height:16px; }
+[data-vendor="openmuse-copilotkit"] .rc-panel .btn { border-radius:999px; border:1px solid var(--sk-line); background:var(--bg); color:var(--fg); padding:6px 16px; }
+[data-vendor="openmuse-copilotkit"] .rc-panel .btn.primary { background:var(--fill); color:var(--fillfg); border-color:var(--fill); }
+
+
+/* narrow-fix (12-04 QA): rows wrap as whole words in the narrow grid */
+[data-vendor="openmuse-copilotkit"] .trow { flex-wrap: wrap; row-gap: 2px; }
+[data-vendor="openmuse-copilotkit"] .trow .tt { flex: 1 1 120px; min-width: 120px; overflow-wrap: normal; word-break: normal; }
+[data-vendor="openmuse-copilotkit"] .trow .when, [data-vendor="openmuse-copilotkit"] .rc-step-status { white-space: nowrap; flex: none; }
+[data-vendor="openmuse-copilotkit"] .rc-name { white-space: nowrap; }

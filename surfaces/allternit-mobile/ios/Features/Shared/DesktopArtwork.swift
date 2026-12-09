@@ -396,3 +396,74 @@ struct PolishCardSkeletons: View {
         }
     }
 }
+
+// MARK: - Connection hardware (visual only; existing actions own access)
+enum ConnectionHardwareState: Equatable {
+    case unknown, available, connecting, connected, error
+    var accessibilityLabel: String {
+        switch self {
+        case .unknown: return "Status unavailable"
+        case .available: return "Not connected"
+        case .connecting: return "Connecting"
+        case .connected: return "Connected"
+        case .error: return "Connection needs attention"
+        }
+    }
+}
+
+struct ConnectionHardware: View {
+    let state: ConnectionHardwareState
+    var destination: String = "Gizzi workspace"
+    var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ConnectionHardwareDrawing(progress: state == .connected ? 1 : state == .connecting ? 0.55 : 0,
+                                      error: state == .error)
+                .frame(width: compact ? 40 : 100, height: compact ? 61 : 152)
+                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: state)
+            Text(destination).font(.system(size: compact ? 9 : 10)).foregroundColor(Color("TextSecondary"))
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: compact ? 72 : 100)
+        .opacity(state == .unknown ? 0.45 : 1)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(state.accessibilityLabel) · \(destination)")
+    }
+}
+
+private struct ConnectionHardwareDrawing: View, Animatable {
+    var progress: Double
+    var error: Bool
+    nonisolated var animatableData: Double { get { progress } set { progress = newValue } }
+    var body: some View {
+        Canvas { original, size in
+            var c = original
+            c.scaleBy(x: size.width / 100, y: size.height / 152)
+            let x = 50.0, y = 60 + 49 * progress
+            let signal = error ? Color(red: 0.75, green: 0.54, blue: 0.38) : progress > 0 ? Color(red: 0.39, green: 0.56, blue: 0.78) : Color.gray
+            func rounded(_ rect: CGRect, _ radius: CGFloat) -> Path { Path(roundedRect: rect, cornerRadius: radius) }
+            c.fill(rounded(CGRect(x: 6, y: 100, width: 88, height: 50), 11), with: .color(Color("FillNeutral")))
+            c.stroke(rounded(CGRect(x: 6, y: 100, width: 88, height: 50), 11), with: .color(Color("BorderSubtle")), lineWidth: 1)
+            var cavity = Path(); cavity.move(to: CGPoint(x: 34, y: 98)); cavity.addLine(to: CGPoint(x: 66, y: 98)); cavity.addLine(to: CGPoint(x: 66, y: 108)); cavity.addQuadCurve(to: CGPoint(x: 59, y: 115), control: CGPoint(x: 66, y: 115)); cavity.addLine(to: CGPoint(x: 41, y: 115)); cavity.addQuadCurve(to: CGPoint(x: 34, y: 108), control: CGPoint(x: 34, y: 115)); cavity.closeSubpath()
+            c.fill(cavity, with: .color(Color("BgPrimary")))
+            c.stroke(Path(ellipseIn: CGRect(x: 45, y: 5, width: 10, height: 10)), with: .color(signal), lineWidth: 1.4)
+            var cable = Path(); cable.move(to: CGPoint(x: 50, y: 15))
+            cable.addCurve(to: CGPoint(x: x, y: y - 23), control1: CGPoint(x: 50, y: 15 + (y - 38) * 0.35), control2: CGPoint(x: x + 7, y: 15 + (y - 38) * 0.72))
+            c.stroke(cable, with: .color(signal), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            var plug = c; plug.clip(to: Path(CGRect(x: 0, y: 0, width: 100, height: 113))); plug.translateBy(x: x, y: y)
+            plug.addFilter(.shadow(color: .black.opacity(0.18), radius: 2, x: 0, y: 2))
+            plug.fill(rounded(CGRect(x: -4, y: -23, width: 8, height: 8), 2), with: .color(Color(white: 0.75)))
+            plug.fill(rounded(CGRect(x: -7, y: 1, width: 14, height: 15), 2), with: .linearGradient(Gradient(colors: [Color(white: 0.7), Color(white: 0.94), Color(white: 0.55)]), startPoint: CGPoint(x: -7, y: 0), endPoint: CGPoint(x: 7, y: 16)))
+            plug.fill(rounded(CGRect(x: -11, y: -18, width: 22, height: 22), 6), with: .linearGradient(Gradient(colors: [Color(white: 0.78), .white, Color(white: 0.92), Color(white: 0.7)]), startPoint: CGPoint(x: -11, y: -18), endPoint: CGPoint(x: 11, y: -12)))
+            plug.stroke(rounded(CGRect(x: -11, y: -18, width: 22, height: 22), 6), with: .color(.gray.opacity(0.6)), lineWidth: 0.6)
+            plug.fill(rounded(CGRect(x: -4, y: -10, width: 8, height: 2), 1), with: .color(signal))
+            // U-shaped recess follows the original reference. The metal tip is behind the front plane.
+            var rim = Path(); rim.move(to: CGPoint(x: 34, y: 100)); rim.addLine(to: CGPoint(x: 34, y: 108)); rim.addQuadCurve(to: CGPoint(x: 41, y: 115), control: CGPoint(x: 34, y: 115)); rim.addLine(to: CGPoint(x: 59, y: 115)); rim.addQuadCurve(to: CGPoint(x: 66, y: 108), control: CGPoint(x: 66, y: 115)); rim.addLine(to: CGPoint(x: 66, y: 100))
+            c.stroke(rim, with: .color(progress > 0.99 ? signal : Color("BorderSubtle")), lineWidth: 1.4)
+
+        }
+    }
+}

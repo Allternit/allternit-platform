@@ -33,6 +33,13 @@ pub struct Rule {
     pub timeout_seconds: u32,
     #[serde(default)]
     pub daily_spend_threshold_usd: Option<f64>,
+    /// C8 filters; every one must pass for an event to start or join a run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<crate::mcp_wake::WhenFilter>,
+    /// C8 digest window: 0 (off) or 300 to 86400. Matching events collect from
+    /// the first one and make one run per window.
+    #[serde(default)]
+    pub digest_window_seconds: u32,
 }
 fn approval() -> String {
     "REQUIRE_APPROVAL".into()
@@ -44,7 +51,14 @@ fn timeout() -> u32 {
     300
 }
 impl Rule {
+    /// The C8 part of validation (`when` and the digest window); the routes
+    /// answer a failure here with 422.
+    pub fn validate_c8(&self) -> Result<(), String> {
+        crate::mcp_wake::validate_when(&self.when)?;
+        crate::mcp_wake::validate_digest_window(self.digest_window_seconds)
+    }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_c8()?;
         if self.instructions.trim().is_empty()
             || self.instructions.len() > 16000
             || self.expected_output.len() > 4000
@@ -203,6 +217,9 @@ async fn add(
     Path((cid, sid)): Path<(String, String)>,
     Json(rule): Json<Rule>,
 ) -> Response {
+    if let Err(e) = rule.validate_c8() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
+    }
     if !crate::bot_event_routes::verify_bot_ownership(&st, &u.user_id, &rule.bot_id).await {
         return response::<Value>(Err("Bot not found".into()));
     }
@@ -219,6 +236,9 @@ async fn edit(
     Path((cid, sid, rid)): Path<(String, String, String)>,
     Json(rule): Json<Rule>,
 ) -> Response {
+    if let Err(e) = rule.validate_c8() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response();
+    }
     if !crate::bot_event_routes::verify_bot_ownership(&st, &u.user_id, &rule.bot_id).await {
         return response::<Value>(Err("Bot not found".into()));
     }
@@ -343,12 +363,30 @@ async fn action(
 }
 
 /// Acceptance and fan-out share a transaction. Jobs snapshot intent and survive subscription edits.
+/// Every rule runs as configured ([`enqueue_triaged`] with `Triage::Act`).
 pub fn enqueue(
     st: &AppState,
     owner: &str,
     sid: &str,
     event_id: &str,
     payload: &Value,
+) -> Result<(), String> {
+    enqueue_triaged(st, owner, sid, event_id, payload, crate::mcp_wake::Triage::Act)
+}
+
+/// [`enqueue`] after C5 triage: `Drop` records the receipt and starts no
+/// run; `Batch` collects into at least the 60 s window
+/// ([`crate::mcp_wake::BATCH_WINDOW_MS`]); `Act` keeps the rule's own batch
+/// setting. The loop guard (`data.own`, written at ingest by
+/// [`crate::mcp_wake::mark_own`], an own automation run or this rule's own id)
+/// and the `when` seam come first.
+pub fn enqueue_triaged(
+    st: &AppState,
+    owner: &str,
+    sid: &str,
+    event_id: &str,
+    payload: &Value,
+    triage: crate::mcp_wake::Triage,
 ) -> Result<(), String> {
     let mut c = conn(st)?;
     let tx = c
@@ -399,16 +437,28 @@ pub fn enqueue(
     };
     for (rid, version, config) in rules {
         let rule: Rule = serde_json::from_str(&config).map_err(|e| e.to_string())?;
+        let when_json = (!rule.when.is_empty()).then(|| serde_json::to_string(&rule.when).unwrap_or_default());
         if rule.paused
             || payload.pointer("/data/own") == Some(&json!(true))
             || payload
                 .pointer("/data/automationRuleId")
                 .and_then(Value::as_str)
                 == Some(rid.as_str())
+            || !crate::mcp_wake::when_passes(when_json.as_deref(), payload)
+            || triage == crate::mcp_wake::Triage::Drop
         {
             continue;
         }
-        let batch: Option<(String, String, String)> = if rule.batch_seconds > 0 {
+        // A batched triage waits at least the 60 s window; the rule's own longer window stays.
+        // A digest rule collects into the same batching job for its whole window,
+        // counted from the first event: one run per window.
+        let own_window = rule.batch_seconds.max(rule.digest_window_seconds);
+        let batch_seconds = if triage == crate::mcp_wake::Triage::Batch {
+            own_window.max((crate::mcp_wake::BATCH_WINDOW_MS / 1000) as u32)
+        } else {
+            own_window
+        };
+        let batch: Option<(String, String, String)> = if batch_seconds > 0 {
             tx.query_row("SELECT id,event_ids,payload FROM mcp_event_jobs WHERE rule_id=?1 AND rule_version=?2 AND status='batching' AND ready_at>?3 ORDER BY ready_at LIMIT 1",params![rid,version,timestamp],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?
         } else {
             None
@@ -439,14 +489,14 @@ pub fn enqueue(
             );
         }
         let id = mcp_protocol::events::subscription_id(owner, &rid, event_id, &json!(version));
-        let status = if rule.batch_seconds > 0 {
+        let status = if batch_seconds > 0 {
             "batching"
         } else if rule.execution_mode == "REQUIRE_APPROVAL" {
             "awaiting_approval"
         } else {
             "queued"
         };
-        tx.execute("INSERT OR IGNORE INTO mcp_event_jobs(id,rule_id,subscription_id,user_id,rule_version,config,status,ready_at,event_ids,payload,connector_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,rid,sid,owner,version,config,status,timestamp+i64::from(rule.batch_seconds),json!([event_id]).to_string(),json!([payload]).to_string(),cid]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO mcp_event_jobs(id,rule_id,subscription_id,user_id,rule_version,config,status,ready_at,event_ids,payload,connector_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,rid,sid,owner,version,config,status,timestamp+i64::from(batch_seconds),json!([event_id]).to_string(),json!([payload]).to_string(),cid]).map_err(|e|e.to_string())?;
     }
     tx.execute(
         "DELETE FROM mcp_event_receipts WHERE received_at<?1",
@@ -578,7 +628,7 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
             finish(st, &id, "cancelled", None, Some("Bot access revoked"))?;
             continue;
         }
-        {
+        let run_id = {
             let mut connection = conn(st)?;
             let c = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -633,6 +683,14 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
                     continue;
                 }
             }
+            // C5 budget (decision B): automation runs count toward the owner's
+            // 60 wakes a day and the $1.00 a day of recorded wake spend.
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            if let Some(reason) = crate::mcp_wake::check(&c, &owner, None, now_ms).map_err(|e| e.to_string())?.reason() {
+                c.execute("UPDATE mcp_event_jobs SET ready_at=?2,error=?3 WHERE id=?1",params![id,now+60,reason]).map_err(|e|e.to_string())?;
+                c.commit().map_err(|e| e.to_string())?;
+                continue;
+            }
             if c.execute("UPDATE mcp_event_jobs SET status='running',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND status='queued' AND NOT EXISTS(SELECT 1 FROM mcp_event_jobs WHERE status IN ('running','stopping'))",params![id]).map_err(|e|e.to_string())?==0{continue}
             c.execute(
                 "INSERT INTO mcp_event_attempts(job_id,rule_id,started_at) VALUES(?1,?2,?3)",
@@ -651,14 +709,30 @@ pub async fn dispatch(st: &Arc<AppState>, executor: &dyn Executor) -> Result<(),
                 params![run_id, rule.bot_id, owner],
             )
             .map_err(|e| e.to_string())?;
+            // Counted on the owner's day; its session becomes the runtime's own (loop guard).
+            crate::mcp_wake::take_for_run(&c, &owner, &run_id, now_ms).map_err(|e| e.to_string())?;
             c.commit().map_err(|e| e.to_string())?;
-        }
+            run_id
+        };
         let payload: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-        match tokio::time::timeout(
+        let result = tokio::time::timeout(
             std::time::Duration::from_secs(u64::from(rule.timeout_seconds)),
             executor.execute(st, &owner, &id, &rule, &payload),
         )
-        .await
+        .await;
+        {
+            let session = match &result {
+                Ok(Ok((_, session, _))) => Some(session.clone()),
+                _ => conn(st)?.query_row("SELECT session_id FROM mcp_event_jobs WHERE id=?1", params![id], |r| r.get::<_, Option<String>>(0)).optional().map_err(|e| e.to_string())?.flatten(),
+            };
+            let error = match &result {
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => Some(e.clone()),
+                Err(_) => Some("timed out".to_string()),
+            };
+            crate::mcp_wake::finish_run(&conn(st)?, &owner, &run_id, session.as_deref(), error.as_deref(), chrono::Utc::now().timestamp_millis()).map_err(|e| e.to_string())?;
+        }
+        match result
         {
             Ok(Ok((thread, session, output))) => {
                 let c = conn(st)?;
@@ -773,6 +847,7 @@ fn finish(
 /// Terminal results and their notices commit together; retrying notice delivery is idempotent.
 fn flush_notices(st: &AppState) -> Result<(), String> {
     let c = conn(st)?;
+    crate::mcp_event_push::approvals_needed(&c, &crate::mcp_event_push::CloudSink);
     let rows = {
         let mut q=c.prepare("SELECT id,bot_id,thread_id,session_id,run_id,event_type,payload FROM mcp_event_notices WHERE delivered=0 ORDER BY rowid LIMIT 100").map_err(|e|e.to_string())?;
         let rows = q
@@ -909,7 +984,92 @@ mod tests {
             max_runs_per_day: 20,
             timeout_seconds: 300,
             daily_spend_threshold_usd: None,
+            when: vec![],
+            digest_window_seconds: 0,
         }
+    }
+    fn f(path: &str, op: &str, value: Option<Value>) -> crate::mcp_wake::WhenFilter {
+        crate::mcp_wake::WhenFilter { path: path.into(), op: op.into(), value }
+    }
+    /// Jobs a rule made after the given events were enqueued.
+    fn jobs_after(st: &AppState, rule_id: &str, events: &[(&str, Value)]) -> i64 {
+        for (id, p) in events {
+            enqueue(st, OWNER, SID, id, p).unwrap();
+        }
+        conn(st).unwrap().query_row("SELECT count(*) FROM mcp_event_jobs WHERE rule_id=?1", params![rule_id], |r| r.get(0)).unwrap()
+    }
+    #[tokio::test]
+    async fn when_ops_eq_ne_contains_gt_lt_exists_and_nested_path() {
+        let st = fixture().await;
+        let cases: Vec<(&str, crate::mcp_wake::WhenFilter, Value, Value)> = vec![
+            ("eq", f("kind", "eq", Some(json!("bug"))), json!({"data":{"kind":"bug"}}), json!({"data":{"kind":"idea"}})),
+            ("ne", f("kind", "ne", Some(json!("spam"))), json!({"data":{"kind":"bug"}}), json!({"data":{"kind":"spam"}})),
+            ("contains", f("subject", "contains", Some(json!("urgent"))), json!({"data":{"subject":"re: urgent fix"}}), json!({"data":{"subject":"hello"}})),
+            ("gt", f("count", "gt", Some(json!(5))), json!({"data":{"count":9}}), json!({"data":{"count":5}})),
+            ("lt", f("count", "lt", Some(json!(5))), json!({"data":{"count":1}}), json!({"data":{"count":5}})),
+            ("exists", f("assignee", "exists", None), json!({"data":{"assignee":"ada"}}), json!({"data":{}})),
+            ("nested", f("issue.owner.name", "eq", Some(json!("ada"))), json!({"data":{"issue":{"owner":{"name":"ada"}}}}), json!({"data":{"issue":{"owner":{"name":"bob"}}}})),
+        ];
+        for (name, filter, pass, fail) in cases {
+            let rid = format!("r-{name}");
+            let mut r = rule();
+            r.when = vec![filter];
+            save(&st, OWNER, SID, &rid, &r).unwrap();
+            assert_eq!(jobs_after(&st, &rid, &[(&format!("{name}-fail"), fail)]), 0, "{name}: failing event starts no run");
+            assert_eq!(jobs_after(&st, &rid, &[(&format!("{name}-pass"), pass)]), 1, "{name}: matching event starts a run");
+        }
+    }
+    #[tokio::test]
+    async fn nine_when_filters_and_bad_ops_are_rejected_with_422() {
+        let st = fixture().await;
+        let mut r = rule();
+        r.when = (0..9).map(|i| f(&format!("k{i}"), "exists", None)).collect();
+        assert!(r.validate().is_err());
+        r.when.truncate(8);
+        assert!(r.validate().is_ok());
+        r.when = vec![f("a", "regex", Some(json!("x")))];
+        assert!(r.validate().is_err());
+        r.when = vec![f("a.b.c.d.e.f", "exists", None)];
+        assert!(r.validate().is_err());
+        for bad in [1, 299, 86401] {
+            let mut d = rule();
+            d.digest_window_seconds = bad;
+            assert!(d.validate().is_err(), "{bad}");
+        }
+        let mut body = serde_json::to_value(rule()).unwrap();
+        body["when"] = json!((0..9).map(|i| json!({"path":format!("k{i}"),"op":"exists"})).collect::<Vec<_>>());
+        let response = router()
+            .layer(Extension(user(OWNER)))
+            .with_state(st.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/connectors/conn-1/events/subscriptions/{SID}/rules"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let code = response.status();
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    #[tokio::test]
+    async fn digest_window_makes_one_run_per_window() {
+        let st = fixture().await;
+        let mut r = rule();
+        r.execution_mode = "ACCEPT_EDITS".into();
+        r.digest_window_seconds = 300;
+        save(&st, OWNER, SID, "r-d", &r).unwrap();
+        let n = jobs_after(&st, "r-d", &[("d1", json!({"data":{}})), ("d2", json!({"data":{}})), ("d3", json!({"data":{}}))]);
+        assert_eq!(n, 1, "three events in one window make one run");
+        let (status, ready, ids): (String, i64, String) = conn(&st).unwrap().query_row("SELECT status, ready_at, event_ids FROM mcp_event_jobs WHERE rule_id='r-d'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(status, "batching");
+        assert_eq!(serde_json::from_str::<Value>(&ids).unwrap(), json!(["d1", "d2", "d3"]));
+        assert!(ready >= chrono::Utc::now().timestamp() + 290);
+        // A new window starts after the first has closed.
+        conn(&st).unwrap().execute("UPDATE mcp_event_jobs SET ready_at=ready_at-1000 WHERE rule_id='r-d'", []).unwrap();
+        assert_eq!(jobs_after(&st, "r-d", &[("d4", json!({"data":{}}))]), 2);
     }
     fn user(id: &str) -> AuthUser {
         AuthUser {
@@ -1103,6 +1263,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "completed");
+    }
+    #[tokio::test]
+    async fn triage_batches_or_drops_rule_runs() {
+        use crate::mcp_wake::Triage;
+        let st = fixture().await;
+        let mut r = rule();
+        r.execution_mode = "ACCEPT_EDITS".into();
+        save(&st, OWNER, SID, "r-t", &r).unwrap();
+        let before = chrono::Utc::now().timestamp();
+        // A failed or "batch" triage collects into the 60 s window even with batchSeconds 0.
+        enqueue_triaged(&st, OWNER, SID, "t-batch", &json!({"data":{"subject":"Bug"}}), Triage::Batch).unwrap();
+        // A dropped event starts no run.
+        enqueue_triaged(&st, OWNER, SID, "t-drop", &json!({"data":{"subject":"Noise"}}), Triage::Drop).unwrap();
+        let c = conn(&st).unwrap();
+        let (status, ready, ids): (String, i64, String) = c.query_row("SELECT status, ready_at, event_ids FROM mcp_event_jobs WHERE rule_id='r-t'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((status.as_str(), ids.as_str()), ("batching", "[\"t-batch\"]"));
+        assert!(ready >= before + 60, "waits the window: {ready} vs {before}");
+        assert_eq!(c.query_row::<i64, _, _>("SELECT count(*) FROM mcp_event_jobs", [], |r| r.get(0)).unwrap(), 1, "the dropped event made no job");
     }
     #[tokio::test]
     async fn fanout_batches_dedupes_and_snapshots_intent() {

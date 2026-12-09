@@ -112,7 +112,7 @@ struct TeachView: View {
             ConnectComputerSheet()
         }
         .confirmationDialog("Delete this skill?", isPresented: $isDeleteConfirming, titleVisibility: .visible) {
-            Button("Delete skill", role: .destructive) { deleteSelected() }
+            Button(holdTitle: "Delete skill", role: .destructive) { deleteSelected() }
         } message: {
             Text("The agent won't be able to replay it any more.")
         }

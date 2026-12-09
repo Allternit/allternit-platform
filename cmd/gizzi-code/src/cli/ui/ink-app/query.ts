@@ -110,6 +110,10 @@ import {
 } from './bootstrap/state.js'
 import { createBudgetTracker, checkTokenBudget } from './query/tokenBudget.js'
 import { count } from './utils/array.js'
+import { untilToolAbort } from './utils/toolApprovalLifetime'
+import { beginInkGuidance } from './utils/guidanceClient'
+import { isCliBrainModel } from './services/api/cliBrain'
+import { leanTools, LEAN_PROMPT, LEAN_MAX_TURNS, LEAN_DEADLINE_MS } from './query/guidance'
 import { getWorkspaceSystemPrompt } from '../../../runtime/session/session-context.js'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -197,6 +201,7 @@ export type QueryParams = {
   // from cumulative API usage. See configureTaskBudgetParams in claude.ts.
   taskBudget?: { total: number }
   deps?: QueryDeps
+  inkGuidance?: { seenUsage: Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>; lean: boolean; meter: () => string; usage: { input: number; cacheRead: number; cacheWrite: number; output: number } }
 }
 
 // -- query loop state
@@ -234,9 +239,38 @@ export async function* query(
   // can run several times per prompt and is skipped on abort/API errors.
   const sleepAgentId = params.toolUseContext.agentId
   sleepPromptStarted(sleepAgentId)
+  let guidance: Awaited<ReturnType<typeof beginInkGuidance>> | undefined
+  let lean = false
+  const started = Date.now()
+  const deadline = started + LEAN_DEADLINE_MS
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const seenUsage = new Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>()
+  const usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+  const meter = () => `Guidance meter: elapsed_ms=${Date.now() - started}; input_tokens=${usage.input}; cache_read_tokens=${usage.cacheRead}; cache_write_tokens=${usage.cacheWrite}; output_tokens=${usage.output}; cost=unknown; child_usage=unknown; limit_ms=${LEAN_DEADLINE_MS}; max_iterations=${Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS)}`
   try {
-    await sleepReminderStart(sleepAgentId, params.toolUseContext.options.mainLoopModel)
+    guidance = !sleepAgentId && (params.querySource.startsWith('repl_main_thread') || params.querySource === 'sdk')
+      ? await beginInkGuidance(params.messages.some(m => m.type === 'assistant'), isCliBrainModel(params.toolUseContext.options.mainLoopModel))
+      : undefined
+    lean = guidance?.state.status !== 'unsupported' && guidance?.state.effective === 'lean'
+    if (guidance) yield createSystemMessage(`Guidance requested=${guidance.state.requested}; effective=${guidance.state.effective}; status=${guidance.state.status}; reason=${guidance.state.reason}; harness=${guidance.state.actualHarness}`, 'info')
+    if (guidance?.requiresClear) throw new Error('Lean tool frontend changed. Use /clear to begin a new conversation without rewriting the retained provider prefix.')
+    if (lean) {
+      const context = params.toolUseContext
+      const originalCanUseTool = params.canUseTool
+      const tools = leanTools(context, guidance!.scope, deadline, meter)
+      // Freeze this request/tool profile for the trajectory. Refresh affects the
+      // wrapped catalog, never replaces shell-only exposure with Full tools.
+      params = { ...params, canUseTool: (...args) => untilToolAbort(context.abortController.signal, () => originalCanUseTool(...args)), systemPrompt: asSystemPrompt([LEAN_PROMPT, ...(context.options.customSystemPrompt ? [context.options.customSystemPrompt] : []), ...(context.options.appendSystemPrompt ? [context.options.appendSystemPrompt] : [])]),
+        maxTurns: Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS),
+        toolUseContext: { ...context, options: { ...context.options, guidanceProfile: 'lean', tools, refreshTools: () => tools } },
+        inkGuidance: { lean: true, meter, usage, seenUsage },
+      }
+      timeout = setTimeout(() => context.abortController.abort(new Error('Lean turn time budget exhausted')), LEAN_DEADLINE_MS)
+      timeout.unref?.()
+    }
+    if (!lean) await sleepReminderStart(sleepAgentId, params.toolUseContext.options.mainLoopModel)
     const terminal = yield* queryLoop(params, consumedCommandUuids)
+    if (lean) yield createSystemMessage(meter(), 'info')
     // Only reached if queryLoop returned normally. Skipped on throw (error
     // propagates through yield*) and on .return() (Return completion closes
     // both generators). This gives the same asymmetric started-without-completed
@@ -246,6 +280,8 @@ export async function* query(
     }
     return terminal
   } finally {
+    if (timeout) clearTimeout(timeout)
+    await guidance?.end()
     sleepTurnEnded(sleepAgentId)
     sleepReminderEnd(sleepAgentId)
   }
@@ -280,6 +316,7 @@ async function* queryLoop(
     skipCacheWrite,
   } = params
   const deps = params.deps ?? productionDeps()
+  const lean = params.inkGuidance?.lean === true
 
   // Mutable cross-iteration state. The loop body destructures this at the top
   // of each iteration so reads stay bare-name (`messages`, `toolUseContext`).
@@ -319,7 +356,7 @@ async function* queryLoop(
   const workspacePrompt = await getWorkspaceSystemPrompt(
     state.toolUseContext.cwd,
   ).catch(() => '')
-  const systemPrompt = workspacePrompt
+  const systemPrompt = lean ? asSystemPrompt([...(workspacePrompt ? [workspacePrompt] : []), ...baseSystemPrompt]) : workspacePrompt
     ? `${workspacePrompt}\n\n${baseSystemPrompt}`
     : baseSystemPrompt
 
@@ -327,7 +364,7 @@ async function* queryLoop(
   // so per-iteration firing would ask sideQuery the same question N times.
   // Consume point polls settledAt (never blocks). `using` disposes on all
   // generator exit paths — see MemoryPrefetch for dispose/telemetry semantics.
-  using pendingMemoryPrefetch = startRelevantMemoryPrefetch(
+  using pendingMemoryPrefetch = lean ? null : startRelevantMemoryPrefetch(
     state.messages,
     state.toolUseContext,
   )
@@ -414,19 +451,21 @@ async function* queryLoop(
     // from the protected-tail assistant, which survives snip unchanged).
     let snipTokensFreed = 0
     if (feature('HISTORY_SNIP')) {
-      queryCheckpoint('query_snip_start')
-      const snipResult = snipModule!.snipCompactIfNeeded(messagesForQuery)
-      messagesForQuery = snipResult.messages
-      snipTokensFreed = snipResult.tokensFreed
-      if (snipResult.boundaryMessage) {
-        yield snipResult.boundaryMessage
+      if (!lean) {
+        queryCheckpoint('query_snip_start')
+        const snipResult = snipModule!.snipCompactIfNeeded(messagesForQuery)
+        messagesForQuery = snipResult.messages
+        snipTokensFreed = snipResult.tokensFreed
+        if (snipResult.boundaryMessage) {
+          yield snipResult.boundaryMessage
+        }
+        queryCheckpoint('query_snip_end')
       }
-      queryCheckpoint('query_snip_end')
     }
 
     // Apply microcompact before autocompact
     queryCheckpoint('query_microcompact_start')
-    const microcompactResult = await deps.microcompact(
+    const microcompactResult = lean ? { messages: messagesForQuery } : await deps.microcompact(
       messagesForQuery,
       toolUseContext,
       querySource,
@@ -444,7 +483,7 @@ async function* queryLoop(
     )
 
     queryCheckpoint('query_autocompact_start')
-    const { compactionResult, consecutiveFailures } = await deps.autocompact(
+    const { compactionResult, consecutiveFailures } = lean ? {} : await deps.autocompact(
       messagesForQuery,
       toolUseContext,
       {
@@ -614,13 +653,13 @@ async function* queryLoop(
     // the message. PTL doesn't hoist because its withholding is ungated —
     // it predates the experiment and is already the control-arm baseline.
     const mediaRecoveryEnabled =
-      reactiveCompact?.isReactiveCompactEnabled() ?? false
+      !lean && (reactiveCompact?.isReactiveCompactEnabled() ?? false)
     if (
       !compactionResult &&
       querySource !== 'compact' &&
       querySource !== 'session_memory' &&
       !(
-        reactiveCompact?.isReactiveCompactEnabled() && isAutoCompactEnabled()
+        !lean && reactiveCompact?.isReactiveCompactEnabled() && isAutoCompactEnabled()
       )
     ) {
       const { isAtBlockingLimit } = calculateTokenWarningState(
@@ -636,6 +675,12 @@ async function* queryLoop(
       }
     }
 
+    if (lean && isCliBrainModel(currentModel)) throw new Error('Lean cannot execute through an external CLI harness; start a new native conversation')
+    if (lean) {
+      const meterMessage = createUserMessage({ content: `${params.inkGuidance!.meter()}; iteration=${turnCount}; context_tokens_estimate=${tokenCountWithEstimation(messagesForQuery)}; context_source=provider_usage_plus_tail_estimate_or_transcript_estimate`, isMeta: true })
+      messagesForQuery.push(meterMessage)
+      yield meterMessage
+    }
     let attemptWithFallback = true
 
     queryCheckpoint('query_api_loop_start')
@@ -646,12 +691,13 @@ async function* queryLoop(
           let streamingFallbackOccured = false
           queryCheckpoint('query_api_streaming_start')
           for await (const message of deps.callModel({
-            messages: withSleepReminders(prependUserContext(messagesForQuery, userContext), toolUseContext.agentId),
+            messages: lean ? prependUserContext(messagesForQuery, userContext) : withSleepReminders(prependUserContext(messagesForQuery, userContext), toolUseContext.agentId),
             systemPrompt: fullSystemPrompt,
             thinkingConfig: toolUseContext.options.thinkingConfig,
             tools: toolUseContext.options.tools,
             signal: toolUseContext.abortController.signal,
             options: {
+              ...(lean ? { guidanceProfile: 'lean' as const } : {}),
               async getToolPermissionContext() {
                 const appState = toolUseContext.getAppState()
                 return appState.toolPermissionContext
@@ -789,7 +835,7 @@ async function* queryLoop(
             // tree-shaking constraint), so the collapse check is nested
             // rather than composed.
             let withheld = false
-            if (reactiveCompact?.isWithheldPromptTooLong(message)) {
+            if (!lean && reactiveCompact?.isWithheldPromptTooLong(message)) {
               withheld = true
             }
             if (
@@ -848,9 +894,24 @@ async function* queryLoop(
               }
             }
           }
+          for (const message of assistantMessages) {
+              if (params.inkGuidance && message.message.usage) {
+                const u = message.message.usage
+                const key = message.message.id
+                const before = params.inkGuidance.seenUsage.get(key) ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+                const next = { input: u.input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, output: u.output_tokens ?? 0 }
+                for (const field of ['input', 'cacheRead', 'cacheWrite', 'output'] as const) {
+                  const value = Math.max(before[field], next[field])
+                  params.inkGuidance.usage[field] += value - before[field]
+                  next[field] = value
+                }
+                params.inkGuidance.seenUsage.set(key, next)
+              }
+          }
           queryCheckpoint('query_api_streaming_end')
         } catch (innerError) {
           if (innerError instanceof FallbackTriggeredError && fallbackModel) {
+            if (lean) throw new Error('Lean model fallback needs a new conversation; preserved thinking was not rewritten')
             // Fallback was triggered - switch model and retry
             currentModel = fallbackModel
             attemptWithFallback = true
@@ -1027,7 +1088,7 @@ async function* queryLoop(
       const isWithheldMedia =
         mediaRecoveryEnabled &&
         reactiveCompact?.isWithheldMediaSizeError(lastMessage)
-      if ((isWithheld413 || isWithheldMedia) && reactiveCompact) {
+      if (!lean && (isWithheld413 || isWithheldMedia) && reactiveCompact) {
         const compacted = await reactiveCompact.tryReactiveCompact({
           hasAttempted: hasAttemptedReactiveCompact,
           querySource,
@@ -1210,54 +1271,55 @@ async function* queryLoop(
       }
 
       if (feature('TOKEN_BUDGET')) {
-        const decision = checkTokenBudget(
-          budgetTracker!,
-          toolUseContext.agentId,
-          getCurrentTurnTokenBudget(),
-          getTurnOutputTokens(),
-        )
-
-        if (decision.action === 'continue') {
-          incrementBudgetContinuationCount()
-          logForDebugging(
-            `Token budget continuation #${decision.continuationCount}: ${decision.pct}% (${decision.turnTokens.toLocaleString()} / ${decision.budget.toLocaleString()})`,
+        if (!lean) {
+          const decision = checkTokenBudget(
+            budgetTracker!,
+            toolUseContext.agentId,
+            getCurrentTurnTokenBudget(),
+            getTurnOutputTokens(),
           )
-          state = {
-            messages: [
-              ...messagesForQuery,
-              ...assistantMessages,
-              createUserMessage({
-                content: decision.nudgeMessage,
-                isMeta: true,
-              }),
-            ],
-            toolUseContext,
-            autoCompactTracking: tracking,
-            maxOutputTokensRecoveryCount: 0,
-            hasAttemptedReactiveCompact: false,
-            maxOutputTokensOverride: undefined,
-            pendingToolUseSummary: undefined,
-            stopHookActive: undefined,
-            turnCount,
-            transition: { reason: 'token_budget_continuation' },
-          }
-          continue
-        }
 
-        if (decision.completionEvent) {
-          if (decision.completionEvent.diminishingReturns) {
+          if (decision.action === 'continue') {
+            incrementBudgetContinuationCount()
             logForDebugging(
-              `Token budget early stop: diminishing returns at ${decision.completionEvent.pct}%`,
+              `Token budget continuation #${decision.continuationCount}: ${decision.pct}% (${decision.turnTokens.toLocaleString()} / ${decision.budget.toLocaleString()})`,
             )
+            state = {
+              messages: [
+                ...messagesForQuery,
+                ...assistantMessages,
+                createUserMessage({
+                  content: decision.nudgeMessage,
+                  isMeta: true,
+                }),
+              ],
+              toolUseContext,
+              autoCompactTracking: tracking,
+              maxOutputTokensRecoveryCount: 0,
+              hasAttemptedReactiveCompact: false,
+              maxOutputTokensOverride: undefined,
+              pendingToolUseSummary: undefined,
+              stopHookActive: undefined,
+              turnCount,
+              transition: { reason: 'token_budget_continuation' },
+            }
+            continue
           }
-          logEvent('tengu_token_budget_completed', {
-            ...decision.completionEvent,
-            queryChainId: queryChainIdForAnalytics,
-            queryDepth: queryTracking.depth,
-          })
+
+          if (decision.completionEvent) {
+            if (decision.completionEvent.diminishingReturns) {
+              logForDebugging(
+                `Token budget early stop: diminishing returns at ${decision.completionEvent.pct}%`,
+              )
+            }
+            logEvent('tengu_token_budget_completed', {
+              ...decision.completionEvent,
+              queryChainId: queryChainIdForAnalytics,
+              queryDepth: queryTracking.depth,
+            })
+          }
         }
       }
-
       return { reason: 'completed' }
     }
 
@@ -1317,7 +1379,7 @@ async function* queryLoop(
       | Promise<ToolUseSummaryMessage | null>
       | undefined
     if (
-      config.gates.emitToolUseSummaries &&
+      !lean && config.gates.emitToolUseSummaries &&
       toolUseBlocks.length > 0 &&
       !toolUseContext.abortController.signal.aborted &&
       !toolUseContext.agentId // subagents don't surface in mobile UI — skip the Haiku call
@@ -1564,7 +1626,7 @@ async function* queryLoop(
     // remote) generates summaries; subagents/forks don't.
     if (feature('BG_SESSIONS')) {
       if (
-        !toolUseContext.agentId &&
+        !lean && !toolUseContext.agentId &&
         taskSummaryModule!.shouldGenerateTaskSummary()
       ) {
         taskSummaryModule!.maybeGenerateTaskSummary({

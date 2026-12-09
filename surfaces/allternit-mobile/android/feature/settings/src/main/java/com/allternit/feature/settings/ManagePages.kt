@@ -21,7 +21,7 @@ import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -138,7 +138,7 @@ private fun SubagentEditor(existing: JsonObject?, onBack: () -> Unit, onSaved: (
                         busy = false
                     }
                 }
-                if (existing != null) SButton("Delete", "subagent_delete", destructive = true, enabled = !busy) { confirmDelete = true }
+                if (existing != null) SButton("Delete", "subagent_delete", destructive = true, confirmNavigation = true, enabled = !busy) { confirmDelete = true }
             }
         }
         SError(error)
@@ -147,7 +147,7 @@ private fun SubagentEditor(existing: JsonObject?, onBack: () -> Unit, onSaved: (
             title = { androidx.compose.material3.Text("Delete this subagent?") },
             text = { androidx.compose.material3.Text("Bots can't hand work to it any more.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton( onClick = {
                     confirmDelete = false
                     scope.launch {
                         val r = Net.send("DELETE", "subagent-types/${LibraryNet.escape(slug)}")
@@ -162,12 +162,15 @@ private fun SubagentEditor(existing: JsonObject?, onBack: () -> Unit, onSaved: (
 
 /** iOS McpServersSettingsView: `GET v1/mcp` on the person's computer, Connect and Disconnect per server. */
 @Composable
-internal fun McpPage(host: SettingsHost, back: () -> Unit) {
+internal fun McpPage(host: SettingsHost, back: () -> Unit, startOnEvents: Boolean = false) {
     val scope = rememberCoroutineScope()
     val (load, reload) = rememberLoad("mcp") { relay(host, "GET", "/api/v1/mcp") }
     var busyName by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var events by remember { mutableStateOf(startOnEvents) }
+    val eventsPage = host.eventsPage
+    if (events && eventsPage != null) { eventsPage { if (startOnEvents) back() else events = false }; return }
     if (adding) {
         AddMcpServer(host, onCancel = { adding = false }, onSaved = { adding = false; reload() })
         return
@@ -179,6 +182,7 @@ internal fun McpPage(host: SettingsHost, back: () -> Unit) {
         trailing = { PageSearchCapsule(search, "Search MCP servers", "mcpSearch") },
         topSearch = pageTopSearch(search, "Search MCP servers", "mcpSearchField"),
     ) {
+        if (eventsPage != null) McpEventsRow(onOpen = { events = true })
         SNote("Servers that give your bots extra tools. They run on your computer.")
         LoadView(load, reload, "load MCP servers") { body ->
             val all = body.listUnder("servers", "mcp", "items")
@@ -300,7 +304,7 @@ internal fun WebhooksPage(host: SettingsHost, back: () -> Unit, initial: JsonObj
                 title = { androidx.compose.material3.Text("Delete this webhook?") },
                 text = { androidx.compose.material3.Text("Its URL stops working right away.") },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
+                    com.allternit.core.design.HoldDeleteButton( onClick = {
                         confirmDelete = null
                         scope.launch {
                             val r = Net.send("DELETE", "webhook-triggers/${LibraryNet.escape(id)}")

@@ -58,7 +58,7 @@ export function kernelApproveRequestId(method: string, pathname: string, body: A
   }
 }
 
-const WINDOWS_HELLO_SCRIPT = `
+const WINDOWS_HELLO_AVAILABILITY = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
@@ -66,7 +66,13 @@ function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null,
 $v = [Windows.Security.Credentials.UI.UserConsentVerifier, Windows.Security.Credentials.UI, ContentType = WindowsRuntime]
 $avail = Await ($v::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
 if ("$avail" -ne 'Available') { Write-Output "unavailable:$avail"; exit 0 }
-$r = Await ($v::RequestVerificationAsync($env:ALLTERNIT_PRESENCE_REASON)) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])
+`;
+
+/** Availability only: no prompt. */
+const WINDOWS_HELLO_CHECK_SCRIPT = `${WINDOWS_HELLO_AVAILABILITY}Write-Output "available:$avail"
+`;
+
+const WINDOWS_HELLO_SCRIPT = `${WINDOWS_HELLO_AVAILABILITY}$r = Await ($v::RequestVerificationAsync($env:ALLTERNIT_PRESENCE_REASON)) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])
 Write-Output "result:$r"
 `;
 
@@ -125,4 +131,248 @@ export function presenceRefusal(result: Extract<PresenceResult, { ok: false }>):
     JSON.stringify({ ok: false, error: { code: 'forbidden_caller', message, presence: result.reason } }),
     { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
   );
+}
+
+// ─── Autonomy level change (D2-15e) ──────────────────────────────────────────
+// A person changing the kernel autonomy level from this window (PUT
+// /api/v1/kernel/autonomy, allternit-api authority/autonomy.rs, D2-15d) gets
+// the same OS presence check as an approve. Main mints a proof bound to the
+// method, path and the NEW level, so a proof for "Balanced" cannot be replayed
+// to set "Hands-off". The renderer's presence.confirm() result is never a
+// proof: main always runs its own prompt here.
+//
+//   x-allternit-presence-proof: v1.<expires unix secs>.<hex HMAC-SHA256>
+//   HMAC key  = the per-launch human-proof secret (same as approvals)
+//   HMAC data = "allternit.presence.autonomy.v1\n<METHOD>\n<path>\n<level>\n<expires>"
+//
+// The separate domain keeps an autonomy proof from ever verifying as an
+// approval proof and the other way round. Where no Touch ID / Hello exists the
+// PUT goes on with no proof and allternit-api records "no proof" (D2-15d does
+// not require it yet). A cancelled or busy prompt refuses the change.
+
+export const KERNEL_AUTONOMY_PATH = '/api/v1/kernel/autonomy';
+const AUTONOMY_DOMAIN = 'allternit.presence.autonomy.v1';
+
+export const AUTONOMY_LEVELS = ['ask_first', 'ask_risky', 'full'] as const;
+export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
+/** The names the person sees (PLAN-D2 §2.5): Ask first / Balanced / Hands-off. */
+export const AUTONOMY_LEVEL_LABELS: Record<AutonomyLevel, string> = {
+  ask_first: 'Ask first',
+  ask_risky: 'Balanced',
+  full: 'Hands-off',
+};
+
+/** `v1.<expires>.<hex HMAC-SHA256>` bound to one method + path + new autonomy level. */
+export function mintAutonomyPresenceProof(
+  secret: string,
+  method: string,
+  pathname: string,
+  level: AutonomyLevel,
+  expiresUnix: number,
+): string {
+  const mac = crypto
+    .createHmac('sha256', Buffer.from(secret, 'utf8'))
+    .update(`${AUTONOMY_DOMAIN}\n${method.toUpperCase()}\n${pathname}\n${level}\n${expiresUnix}`)
+    .digest('hex');
+  return `v1.${expiresUnix}.${mac}`;
+}
+
+/** The new level when this is a PUT to the kernel autonomy route with a known level, else null. */
+export function kernelAutonomyPutLevel(method: string, pathname: string, body: ArrayBuffer | undefined): AutonomyLevel | null {
+  if (method.toUpperCase() !== 'PUT' || pathname !== KERNEL_AUTONOMY_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { level?: unknown };
+    return (AUTONOMY_LEVELS as readonly unknown[]).includes(parsed.level) ? (parsed.level as AutonomyLevel) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** OS prompt text ("Allternit is trying to …") naming the new level. */
+export function autonomyPresenceReason(level: AutonomyLevel): string {
+  return `set how much agents may do on their own to "${AUTONOMY_LEVEL_LABELS[level]}"`;
+}
+
+/**
+ * The per-launch secret inside main's own human proof (`desktop:<secret>`,
+ * backend-manager.ts getHumanProof), or null for anything else.
+ */
+export function presenceSecretFromHumanProof(humanProof: string | null): string | null {
+  if (!humanProof || !humanProof.startsWith(DESKTOP_HUMAN_PROOF_PREFIX)) return null;
+  const secret = humanProof.slice(DESKTOP_HUMAN_PROOF_PREFIX.length);
+  return secret.length > 0 ? secret : null;
+}
+const DESKTOP_HUMAN_PROOF_PREFIX = 'desktop:';
+
+export type AutonomyPresenceOutcome =
+  /** Person confirmed: send this header value. */
+  | { kind: 'proof'; proof: string; method: 'touch-id' | 'windows-hello' }
+  /** No Touch ID / Hello on this computer: send the PUT without a proof. */
+  | { kind: 'no-proof'; detail: string }
+  /** The prompt was cancelled or another one is open: do not send the PUT. */
+  | { kind: 'refused'; result: Extract<PresenceResult, { ok: false }> };
+
+/** Run main's own OS prompt for an autonomy change and mint the bound proof. */
+export async function autonomyPresenceProof(input: {
+  secret: string;
+  method: string;
+  pathname: string;
+  level: AutonomyLevel;
+  check?: (reason: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const check = input.check ?? checkUserPresence;
+  const result = await check(autonomyPresenceReason(input.level));
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  return {
+    kind: 'proof',
+    method: result.method,
+    proof: mintAutonomyPresenceProof(input.secret, input.method, input.pathname, input.level, expires),
+  };
+}
+
+/** The refusal the window gets when the person did not confirm an autonomy change (flat, like D2-15d's 403). */
+export function autonomyPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} The autonomy level was not changed.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
+}
+
+// ─── Renderer presence bridge (D2-13a; preload `presenceAPI`) ─────────────────
+// The renderer may ask whether Touch ID / Windows Hello exists and ask the OS
+// to confirm a person is here (the Desktop lock card, D2-13c). It gets only
+// {ok, method}: never a proof token. Proof minting (mintPresenceProof) and
+// header injection (unified-main.ts protocol handler) stay main-only, and a
+// renderer confirm() never unlocks a kernel approve by itself.
+// The autonomy-change proof (D2-15e, above) is minted in the protocol handler
+// too, with main's own prompt; it adds no IPC channel. Keep this surface narrow.
+
+export const PRESENCE_IPC = {
+  available: 'presence:available',
+  confirm: 'presence:confirm',
+  systemEvent: 'presence:system-event',
+} as const;
+
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+
+export type PresenceConfirmResult =
+  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
+
+/** At most this many OS prompts per window, so a page cannot spam Touch ID / Hello. */
+export const PRESENCE_CONFIRM_LIMIT = 5;
+export const PRESENCE_CONFIRM_WINDOW_MS = 60_000;
+/** The reason is shown in the OS prompt ("Allternit is trying to <reason>"). */
+export const PRESENCE_REASON_MAX = 120;
+export const PRESENCE_DEFAULT_REASON = 'confirm it is you';
+/** Windows availability runs PowerShell; cache it briefly. */
+const WINDOWS_AVAILABILITY_TTL_MS = 30_000;
+
+/** Plain one-line text for the OS prompt: no control characters, capped length. */
+export function presenceReasonText(raw: unknown): string {
+  if (typeof raw !== 'string') return PRESENCE_DEFAULT_REASON;
+  // eslint-disable-next-line no-control-regex
+  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return PRESENCE_DEFAULT_REASON;
+  return text.length > PRESENCE_REASON_MAX ? `${text.slice(0, PRESENCE_REASON_MAX - 1).trimEnd()}…` : text;
+}
+
+let windowsAvailability: { method: PresenceMethod; at: number } | null = null;
+
+function windowsHelloAvailable(): Promise<PresenceMethod> {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_HELLO_CHECK_SCRIPT],
+      { windowsHide: true, timeout: 20_000 },
+      (_error, stdout) => {
+        resolve(String(stdout ?? '').trim() === 'available:Available' ? 'windows-hello' : 'none');
+      },
+    );
+  });
+}
+
+/** What the OS can confirm presence with on this computer (the real platform check, no prompt). */
+export async function presenceAvailability(now: number = Date.now()): Promise<PresenceMethod> {
+  if (process.platform === 'darwin') {
+    const { systemPreferences } = await import('electron');
+    return systemPreferences.canPromptTouchID() ? 'touch-id' : 'none';
+  }
+  if (process.platform === 'win32') {
+    if (windowsAvailability && now - windowsAvailability.at < WINDOWS_AVAILABILITY_TTL_MS) return windowsAvailability.method;
+    const method = await windowsHelloAvailable();
+    windowsAvailability = { method, at: now };
+    return method;
+  }
+  return 'none';
+}
+
+export interface PresenceBridge {
+  available(): Promise<{ method: PresenceMethod }>;
+  confirm(reason: unknown): Promise<PresenceConfirmResult>;
+}
+
+export function createPresenceBridge(deps: {
+  check?: (reason: string) => Promise<PresenceResult>;
+  availability?: (now: number) => Promise<PresenceMethod>;
+  now?: () => number;
+} = {}): PresenceBridge {
+  const check = deps.check ?? checkUserPresence;
+  const availability = deps.availability ?? presenceAvailability;
+  const now = deps.now ?? Date.now;
+  let prompts: number[] = [];
+  return {
+    available: async () => ({ method: await availability(now()) }),
+    confirm: async (reason) => {
+      const at = now();
+      prompts = prompts.filter((t) => at - t < PRESENCE_CONFIRM_WINDOW_MS);
+      if (prompts.length >= PRESENCE_CONFIRM_LIMIT) {
+        return { ok: false, reason: 'rate-limited', detail: 'Too many confirmation requests. Wait a minute and try again.' };
+      }
+      prompts.push(at);
+      const result = await check(presenceReasonText(reason));
+      // Copy only the allowed fields so nothing else can reach the renderer.
+      return result.ok
+        ? { ok: true, method: result.method }
+        : { ok: false, reason: result.reason, detail: result.detail };
+    },
+  };
+}
+
+type InvokeEventLike = { sender: unknown; senderFrame?: unknown };
+type IpcHandleLike = { handle(channel: string, listener: (event: InvokeEventLike, ...args: unknown[]) => unknown): void };
+
+/** Main-side handlers. Only the trusted app window may ask; others get "none" / refused and no prompt. */
+export function registerPresenceIpc(
+  ipc: IpcHandleLike,
+  isTrustedSender: (event: InvokeEventLike) => boolean,
+  bridge: PresenceBridge = createPresenceBridge(),
+): void {
+  ipc.handle(PRESENCE_IPC.available, async (event) => (isTrustedSender(event) ? bridge.available() : { method: 'none' }));
+  ipc.handle(PRESENCE_IPC.confirm, async (event, reason) => (
+    isTrustedSender(event)
+      ? bridge.confirm(reason)
+      : { ok: false, reason: 'refused', detail: 'This window cannot ask for confirmation.' }
+  ));
+}
+
+export const PRESENCE_SYSTEM_EVENTS = ['lock-screen', 'unlock-screen', 'suspend', 'resume'] as const;
+export type PresenceSystemEvent = { type: (typeof PRESENCE_SYSTEM_EVENTS)[number]; at: number };
+
+/** Forward Electron powerMonitor lock/unlock/suspend/resume to the app window. Call once the app is ready. */
+export function forwardPresenceSystemEvents(
+  monitor: { on(event: string, listener: () => void): unknown },
+  send: (event: PresenceSystemEvent) => void,
+  now: () => number = Date.now,
+): void {
+  for (const type of PRESENCE_SYSTEM_EVENTS) monitor.on(type, () => send({ type, at: now() }));
 }

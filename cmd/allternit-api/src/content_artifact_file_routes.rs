@@ -295,17 +295,22 @@ async fn delete_content_artifact_file(
         if !artifact_exists(&conn, &id, &user_id) {
             return Ok(None);
         }
-        let deleted = conn.execute(
-            "DELETE FROM content_artifact_files WHERE artifact_id = ?1 AND path = ?2",
-            params![id, path],
-        )?;
-        Ok(Some(deleted > 0))
+        let tx = conn.unchecked_transaction()?;
+        let undo = crate::trash::take_rows(&tx, "content_artifact_files", "artifact_id = ?1 AND path = ?2", params![id, path])?;
+        if undo.is_empty() { return Ok(None); }
+        let meta = fetch_artifact_meta(&tx, &id, &user_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let stamp = crate::trash::put(&tx, crate::trash::Entry {
+            kind: "file".into(), id: format!("artifact-file-{}", uuid::Uuid::new_v4()), owner: user_id,
+            name: path, parent: Some(crate::trash::Parent { kind: "artifact".into(), id, name: meta.title }),
+            undo, ..Default::default()
+        })?;
+        tx.commit()?;
+        Ok(Some(stamp))
     })
     .await;
 
     match result {
-        Ok(Ok(Some(true))) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
-        Ok(Ok(Some(false))) => not_found(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
         Ok(Ok(None)) => not_found(),
         Ok(Err(e)) => db_error("deleting content artifact file", e),
         Err(_) => (

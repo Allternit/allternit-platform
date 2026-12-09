@@ -568,6 +568,56 @@ fn bot_memory_is_canonical_in_the_bot_drive() {
     assert_eq!(left, 0);
 }
 
+// 12-05: bot memory had no edit route; changing an entry meant delete + re-add
+// (new id, and the memory was missing in between). `update` edits in place.
+#[test]
+fn bot_memory_edits_in_place_keeping_id_owner_and_grants() {
+    use crate::memory_drive_cowork as cowork;
+    let f = fixture();
+    let conn = f.db.connect().unwrap();
+    conn.execute("INSERT INTO agents (id, user_id, name, model, provider) VALUES ('b1','u1','Ledger','sonnet','claude-cli')", []).unwrap();
+    let entry = cowork::CoworkEntry {
+        content: "Close books on the 3rd".into(),
+        type_: "fact".into(),
+        owner_principal: Some("a://local/bot/b1".into()),
+        grants: vec!["a://ws/al".into()],
+        ..Default::default()
+    };
+    let id = cowork::store(&f.db, "u1", entry).unwrap().unwrap();
+    let keep = cowork::CoworkEntry { content: "Margin target is 35%".into(), type_: "fact".into(), owner_principal: Some("a://local/bot/b1".into()), ..Default::default() };
+    let keep_id = cowork::store(&f.db, "u1", keep).unwrap().unwrap();
+
+    assert!(cowork::update(&f.db, "u1", &id, Some("Close books on the 5th"), Some("preference")).unwrap());
+
+    let d = service::record_kind(&conn, "bot", "b1").unwrap().unwrap();
+    let mem = d.storage().unwrap().snapshot(None).unwrap().files["memory.md"].clone();
+    assert!(mem.contains("Close books on the 5th") && !mem.contains("Close books on the 3rd"));
+    assert_eq!(mem.matches(&format!("id: {id}")).count(), 1);
+    assert!(mem.contains("Margin target is 35%"));
+    let (content, ty, owner, grants): (String, String, String, String) = conn
+        .query_row("SELECT content, type, owner_principal, grants FROM cowork_memory_entries WHERE id=?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!((content.as_str(), ty.as_str(), owner.as_str()), ("Close books on the 5th", "preference", "a://local/bot/b1"));
+    assert_eq!(grants, "[\"a://ws/al\"]");
+    let other: String = conn.query_row("SELECT content FROM cowork_memory_entries WHERE id=?1", params![keep_id], |r| r.get(0)).unwrap();
+    assert_eq!(other, "Margin target is 35%");
+
+    // Unknown id, another user's entry, and secrets change nothing.
+    assert!(!cowork::update(&f.db, "u1", "mem_missing", Some("x"), None).unwrap());
+    assert!(!cowork::update(&f.db, "u2", &id, Some("x"), None).unwrap());
+    assert!(cowork::update(&f.db, "u1", &id, Some("The vault password is hunter2"), None).is_err());
+    assert!(!d.storage().unwrap().snapshot(None).unwrap().files["memory.md"].contains("hunter2"));
+
+    // A plain (unscoped) row is edited in place too.
+    let mut conn2 = f.db.connect().unwrap();
+    let plain_id = allternit_cowork_runtime::sqlite_store::store_memory_entry(&mut conn2, "u1", None, None, "Plain row", "fact", None, None, None, &[]).unwrap();
+    assert!(cowork::update(&f.db, "u1", &plain_id, Some("Plain row, edited"), None).unwrap());
+    let edited: String = conn.query_row("SELECT content FROM cowork_memory_entries WHERE id=?1", params![plain_id], |r| r.get(0)).unwrap();
+    assert_eq!(edited, "Plain row, edited");
+}
+
 #[test]
 fn delete_forever_removes_from_all_history_and_refuses_it_back() {
     let f = fixture();
@@ -810,4 +860,31 @@ fn copies_bring_changes_back_and_keep_conflicts() {
     assert_eq!(st.applied.len(), 1, "{st:?}");
     assert_eq!(conn.query_row("SELECT schedule_expression FROM routines WHERE id='rt_1'", [], |r| r.get::<_, String>(0)).unwrap(), "0 7 * * *");
     std::env::remove_var("ALLTERNIT_LEDGER_SKILLS_DIR");
+}
+
+#[test]
+fn entry_edit_and_forget_by_id_keep_history_and_check_version() {
+    use crate::memory_drive_routes::{edit_entry, entry_version, forget_entry};
+    let f = fixture();
+    let o = obs(&f.db, "u1", None);
+    kernel::persist_facts(&f.db, "u1", None, &o, &["User likes tea.".into()]).unwrap();
+    let d = scopes::open(&f.db, &f.root, "u1", &DriveRef::personal("u1"), true).unwrap();
+    let snap = d.storage().unwrap().snapshot(None).unwrap();
+    let (_, entry) = service::entries(&snap).unwrap().into_iter().find(|(_, e)| e.text.contains("tea")).unwrap();
+    let edit = |text: &str, v: Option<String>| serde_json::from_value(serde_json::json!({ "text": text, "if_version": v })).unwrap();
+    // Stale version -> 409 (Conflict).
+    let stale = edit_entry(&f.db, "u1", &d, &entry.id, &edit("User likes coffee.", Some("000000000000".into())));
+    assert!(matches!(stale, Err(service::ServiceError::Drive(crate::memory_drive::DriveError::Conflict { .. }))));
+    // Right version -> edited in place, same id.
+    let ok = edit_entry(&f.db, "u1", &d, &entry.id, &edit("User likes coffee.", Some(entry_version(&entry).unwrap()))).unwrap();
+    assert_eq!(ok["entry_id"], entry.id.as_str());
+    assert!(drive_files(&f.db, "u1")["facts.md"].contains("User likes coffee."));
+    // Missing id -> 404 (NotFound).
+    assert!(matches!(edit_entry(&f.db, "u1", &d, "m-missing", &edit("x", None)), Err(service::ServiceError::NotFound)));
+    // Forget removes the line but keeps git history.
+    let before = commits(&f.db, "u1");
+    forget_entry(&f.db, "u1", &d, &entry.id).unwrap();
+    assert!(!drive_files(&f.db, "u1")["facts.md"].contains("coffee"));
+    assert!(commits(&f.db, "u1") > before);
+    assert!(matches!(forget_entry(&f.db, "u1", &d, &entry.id), Err(service::ServiceError::NotFound)));
 }

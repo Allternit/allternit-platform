@@ -19,7 +19,7 @@ struct PhoneActionsSettingsSection: View {
 
     var body: some View {
         SettingsSectionHeading(text: "iPhone actions")
-        SettingsDescription(text: "Bots use Apple's own actions on this iPhone before anything else: shortcuts you add here, and Home. Sending a message, mail or call, buying something, and unlocking a door always need your approval on your computer.")
+        SettingsDescription(text: "Bots use Apple's own actions on this iPhone before anything else: shortcuts you add here, and Home. Sending a message, mail or call, buying something, and unlocking a door always need your approval. A text from Messages on your iPhone is approved only on its full review screen, never from a notification.")
 
         homeCard
 
@@ -32,6 +32,18 @@ struct PhoneActionsSettingsSection: View {
                 detail: "Messages, Mail, calls, Notes, Reminders, Calendar, Maps, Music, timers and phone settings. Built-in Apple actions only.",
                 name: catalog.actions.name,
                 link: catalog.actions.linkURL)
+        }
+
+        SettingsCardBox {
+            NavigationLink {
+                MessagesShortcutSetupView()
+            } label: {
+                SettingsLabeledRow(title: "Messages on your iPhone",
+                                   detail: "The import and send shortcuts for Messages, and the automation that keeps chats fresh.") {
+                    PhoneRowChevron()
+                }
+            }
+            .buttonStyle(.plain)
         }
 
         if !catalog.apps.isEmpty {
@@ -93,6 +105,7 @@ struct PhoneActionsSettingsSection: View {
         switch homeState {
         case .granted:
             return access.enabled[.home] == true ? "On. Bots can use your Home accessories." : "iOS access allowed. Turn on Home above to let bots use it."
+        case .unknown: return "Checking…"
         case .notDetermined: return "Not asked yet."
         case .denied: return "Denied in iOS. Bots cannot use Home until you allow it."
         case .restricted: return "Blocked on this iPhone (Screen Time or a profile)."
@@ -112,7 +125,7 @@ struct PhoneActionsSettingsSection: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
                 .buttonStyle(SettingsQuietButtonStyle())
-            case .granted, .restricted:
+            case .unknown, .granted, .restricted:
                 EmptyView()
             }
         }

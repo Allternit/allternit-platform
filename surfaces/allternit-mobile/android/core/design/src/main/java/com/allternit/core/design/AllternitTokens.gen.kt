@@ -72,7 +72,7 @@ object AllternitColors {
         onAccent = Color(0xFFFFFFFF),
         textPrimary = Color(0xFF1F1E1D),
         textSecondary = Color(0xFF6B6A68),
-        textTertiary = Color(0xFF9A9893),
+        textTertiary = Color(0xFF6F6D68),
     )
 
     val Dark = AllternitColorScheme(
@@ -92,7 +92,7 @@ object AllternitColors {
         onAccent = Color(0xFF1F1E1D),
         textPrimary = Color(0xFFECECEC),
         textSecondary = Color(0xFF9B9B9B),
-        textTertiary = Color(0xFF6E6E6E),
+        textTertiary = Color(0xFF9A9A9A),
     )
 }
 

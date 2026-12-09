@@ -35,6 +35,7 @@ export interface Attempt {
   tokens: number
   ms: number
   events_path: string
+  accounting?: { costKnown: boolean; tokensKnown: boolean; source: "session_export" | "unavailable"; childUsage: "unknown" }
 }
 
 export interface LiveOptions {
@@ -42,6 +43,7 @@ export interface LiveOptions {
   caseDir: string
   k: number
   model?: string
+  guidance?: "full" | "lean" | "auto"
   timeoutMs?: number
   gizziArgv?: string[]
   signal?: AbortSignal
@@ -111,7 +113,7 @@ function sessionIdOf(stdout: string): string | undefined {
   }
 }
 
-async function exportCost(argv: string[], sessionID: string, env: NodeJS.ProcessEnv): Promise<{ cost: number; tokens: number } | undefined> {
+async function exportCost(argv: string[], sessionID: string, env: NodeJS.ProcessEnv): Promise<{ cost: number; tokens: number; costKnown: boolean; tokensKnown: boolean } | undefined> {
   const out = await new Promise<string>((resolve) => {
     const [cmd, ...args] = argv
     const child = spawn(cmd!, [...args, "export", sessionID], { env, stdio: ["ignore", "pipe", "ignore"] })
@@ -128,14 +130,20 @@ async function exportCost(argv: string[], sessionID: string, env: NodeJS.Process
     const data = JSON.parse(out)
     let cost = 0
     let tokens = 0
+    let count = 0
+    let costKnown = true
+    let tokensKnown = true
     for (const m of data.messages ?? []) {
       const info = m.info ?? {}
       if (info.role !== "assistant") continue
+      count++
+      costKnown &&= typeof info.cost === "number" && Number.isFinite(info.cost) && (info.cost > 0 || info.costKnown === true)
+      tokensKnown &&= typeof info.tokens?.input === "number" && typeof info.tokens?.output === "number"
       cost += Number(info.cost) || 0
       const t = info.tokens ?? {}
       tokens += (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0)
     }
-    return { cost, tokens }
+    return { cost, tokens, costKnown: count > 0 && costKnown, tokensKnown: count > 0 && tokensKnown }
   } catch {
     return undefined
   }
@@ -182,6 +190,7 @@ export async function runLive(opts: LiveOptions): Promise<{ attempts: Attempt[];
         const args = [...argv, "run", "--format", "json", "--dir", work]
         if (i > 0 && sessionID) args.push("--session", sessionID)
         if (opts.model) args.push("--model", opts.model)
+        if (i === 0 && opts.guidance) args.push("--guidance", opts.guidance)
         args.push(turn.text)
         const r = await runGizzi(args, work, env, left, eventsFile, opts.signal)
         sessionID ??= sessionIdOf(r.stdout)
@@ -201,9 +210,13 @@ export async function runLive(opts: LiveOptions): Promise<{ attempts: Attempt[];
       }
       if (timedOut) trajectory = { ...trajectory, status: "failed" }
       trajectory = { ...trajectory, verifier: checks.pass }
+      let accounting: Attempt["accounting"] = { costKnown: false, tokensKnown: false, source: "unavailable", childUsage: "unknown" }
       if (sessionID) {
         const cost = await exportCost(argv, sessionID, env)
-        if (cost) trajectory = { ...trajectory, cost_usd: cost.cost, tokens: cost.tokens }
+        if (cost) {
+          trajectory = { ...trajectory, cost_usd: cost.cost, tokens: cost.tokens }
+          accounting = { costKnown: cost.costKnown, tokensKnown: cost.tokensKnown, source: "session_export", childUsage: "unknown" }
+        }
       }
       const graded = gradeAll(trajectory as any, c.graders as any)
       attempts.push({
@@ -216,6 +229,7 @@ export async function runLive(opts: LiveOptions): Promise<{ attempts: Attempt[];
         tokens: trajectory.tokens,
         ms,
         events_path: eventsFile,
+        accounting,
       })
     } finally {
       await fs.rm(base, { recursive: true, force: true }).catch(() => {})

@@ -16,7 +16,8 @@ info:
       direct gizzi-code); paths are absolute on that origin.
 
     Every route takes `Authorization: Bearer <Clerk session JWT or API token>`.
-    Errors are `{ "error": "<code>", "message"?: "<text>" }`.
+    Most historical errors are `{ "error": "<code>", "message"?: "<text>" }`.
+    Trash dispatch errors use `{ "error": { "code": "<code>", "message": "<text>" } }`.
 
     Source of truth for shapes is the Rust handler named in each operation's
     `x-handler`. Kotlin is generated from this file by
@@ -27,6 +28,84 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /trash:
+    get:
+      operationId: listTrash
+      summary: Recently deleted local items and cloud spaces
+      description: |
+        Fifty items per page, sorted by deleted_at descending then kind/id.
+        Opaque cursors are tied to the kind filter; repeat the same filter.
+        An unfiltered request or kind=space attempts the paired owner's cloud
+        spaces reader. Missing pairing, foreign owner, cloud failure, or a
+        full 200-item upstream space list returns a partial HTTP 200 response:
+        available local items remain visible, cloud_spaces is false, and
+        warnings explains the missing source. No partial response claims full
+        coverage. Explicit local kind filters work independently. Lists are
+        refreshed per request, not snapshot-isolated across pages. Empty
+        continues refusing incomplete cloud coverage.
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs list
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: query, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Available items, next_cursor, truthful coverage flags and warnings (empty when complete).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrashPage" }
+        "500": { description: Local trash could not be read. }
+    delete:
+      operationId: emptyTrash
+      summary: Permanently delete the caller's local trash and cloud spaces
+      description: |
+        Checks the paired owner and reads the full cloud spaces snapshot first.
+        Purges cloud spaces individually, then local items. Cross-store empty
+        is not atomic. A partial failure reports space_purged and preserves
+        local trash when a cloud purge fails; retry to finish. Local cleanup
+        failures remain durably queued for the hourly retry.
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs empty
+      tags: [Trash]
+      responses:
+        "200": { description: "Counts purged, local_purged and space_purged, plus coverage." }
+        "403": { description: Caller differs from paired owner. }
+        "409": { description: Computer is not paired. }
+        "502": { description: Cloud preflight or partial cloud purge failure. }
+        "500": { description: Cloud purge completed but local purge or cleanup failed. }
+  /trash/{kind}/{id}/restore:
+    post:
+      operationId: restoreTrashItem
+      summary: Restore a deleted item within its 30-day retention period
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs restore_route
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Restored id and kind. }
+        "404": { description: No deleted item owned by the caller. }
+        "409": { description: "Expired, parent still deleted, restore conflict, or unpaired computer for space." }
+        "403": { description: Space caller differs from paired owner. }
+        "502": { description: Cloud space restore failed. }
+  /trash/{kind}/{id}:
+    delete:
+      operationId: purgeTrashItem
+      summary: Permanently delete an item and its deleted descendants
+      x-base: api
+      x-handler: cmd/allternit-api/src/trash.rs purge_one
+      tags: [Trash]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/TrashKind" } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "Purged id, kind and purged=true." }
+        "404": { description: No deleted item owned by the caller. }
+        "409": { description: "Local rows purged but cleanup queued, or unpaired space request." }
+        "403": { description: Space caller differs from paired owner. }
+        "502": { description: Cloud space purge failed. }
   /me:
     get:
       operationId: getMe
@@ -665,6 +744,59 @@ paths:
             text/event-stream:
               schema: { $ref: "#/components/schemas/ComputerRunEvent" }
         default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/toolset/preflight:
+    post:
+      operationId: preflightComputerToolset
+      summary: Ask once for a turn's sibling calls (one grouped approval)
+      description: |
+        Plan D8 (Agents wall B3). List the calls the model wants to make in
+        one turn, exactly as they will be sent. Nothing runs. Each call gets
+        one `status`:
+        - `allowed`: no card is expected (a forecast, not a grant: the safety
+          monitor may still ask on the real call). `task_grant_id` is set when
+          a live "For this task" grant covers it.
+        - `grouped`: covered by the ONE grouped approval in `approval`. After
+          the person approves it, send that call with
+          `approval_grant` = `approval_id`. Each listed call redeems once;
+          a call that is not on the list, or whose `input` changed in any way
+          (key order aside), is refused.
+        - `single`: asks on its own when sent (credential fills, access
+          requests, fan-out, or the only call that needs a person).
+        - `refused`: it would fail before any approval (`error`, `message`).
+        The server writes the card's `title` and item labels (masked, at most
+        120 characters, `label_source: "screen"`: they name what is on the
+        screen and are shown as plain text). It also sends
+        `computer.confirmation_required` with `kind: "batch"` and an
+        `aci_approval` push whose text is the title. A grouped approval waits
+        600 s. `409` with `run_stopped` / `breaker_paused` while the breaker
+        holds the run or computer.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_toolset.rs preflight
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolsetPreflightRequest" }
+      responses:
+        "200":
+          description: One answer per call, in order, plus the grouped approval when two or more calls need a person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToolsetPreflightResponse" }
+        "400":
+          description: "`no_calls`, `too_many_calls` (over 50) or `invalid_run_id`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: "`run_stopped` or `breaker_paused`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
   /computers/{id}/block-resolve:
     post:
       operationId: resolveComputerBlock
@@ -734,6 +866,367 @@ paths:
           content:
             application/json:
               schema: { type: object, x-kotlin-raw: true }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents:
+    get:
+      operationId: listComputerAgents
+      summary: Every computer-use agent run of the caller (the Agents wall), live first
+      description: |
+        One row per run (`computer_agent_runs`), written by the server at the
+        toolset choke point (every executed step of a call that names a
+        `run_id`) and by `POST /api/aci/run` / `POST /computers/{id}/runs`.
+        A live run with no call for 120 s ends as `done` with
+        `stop_reason: "idle"`; a run waiting on the person ends after 1 h.
+        Owner-scoped: another owner's runs never appear. `breaker` is
+        `{state: "closed", scopes: [], reason: null, since: null, settings: null}`
+        until the breaker routes ship. `counts` follow the same filters as
+        `agents` (not the `status` scope).
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs list_h
+      tags: [Computers]
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string, enum: [active, recent, all], default: recent }, description: "active = working / needs_you / paused; recent = live plus ended in the last 24 h; all = every stored run (at most 200)." }
+        - { name: session_id, in: query, required: false, schema: { type: string }, description: "Only runs linked to this chat session (this chat's agents)." }
+        - { name: bot_id, in: query, required: false, schema: { type: string } }
+        - { name: computer_id, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: The runs, the breaker and the counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerAgentList" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/events:
+    get:
+      operationId: streamComputerAgentEvents
+      summary: Owner-wide agent events (SSE), the fan-in every Agents wall reads
+      description: |
+        One JSON object per `data:` line, shaped `ComputerAgentEvent`
+        (`{type, ts, data}`); the SSE `event:` name is the same `type`.
+        Only the caller's own runs. Types:
+        - `agent.upserted` `{agent: ComputerAgent}`: a run appeared, came back from idle, or its status changed.
+        - `agent.step`: `ComputerAgentStepEventData`, one per executed step.
+        - `agent.ended` `{run_id, status, stop_reason, agent}` (`agent` is null for a stopped phone run with no row).
+        - `breaker.changed` `{breaker: ComputerBreaker}`: a pause, resume, trip or stop-all.
+        - `computer.subtask`: `ComputerSubtaskEventData`, a `run_subtask` /
+          `run_skill` / `run_parallel` child run started, ran a step, or
+          finished (with its summary as `message`).
+        Clients ignore types they don't know. The same frames go out on
+        `/ws/computer-agents/events?token=` (token from
+        `POST /computer-agents/ws-token`), which also sends `{type: "ping"}`
+        every 25 s.
+      x-base: api
+      x-stream: sse
+      x-handler: cmd/allternit-api/src/computer_agents.rs events_sse_h
+      tags: [Computers]
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/ComputerAgentEvent" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/ws-token:
+    post:
+      operationId: issueComputerAgentsWsToken
+      summary: A 5-minute token (purpose "agents") for /ws/computer-agents/events?token=
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_ws.rs issue_agents_ws_token
+      tags: [Computers]
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_in]
+                properties:
+                  token: { type: string }
+                  expires_in: { type: integer, description: Seconds. }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/frame:
+    get:
+      operationId: getComputerAgentFrame
+      summary: The run's newest redacted step snapshot (PNG), the tile frame
+      description: |
+        The newest `computer_history` snapshot of the run (always redacted),
+        at most `w` px on its long side. 404 `run_not_found` for another
+        owner's run or an unknown id, 404 `no_frame` before the first
+        snapshot. Refresh on `agent.step` when `frame_step_id` changes.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs frame_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+        - { name: w, in: query, required: false, schema: { type: integer, minimum: 64, maximum: 1280, default: 480 } }
+      responses:
+        "200":
+          description: The frame.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/steps:
+    get:
+      operationId: getComputerAgentSteps
+      summary: The run's history steps, oldest first (Replay)
+      description: |
+        Each step has a 192 px `thumbnail` data URL when it has a snapshot; the
+        full frame is `GET /computers/{computer_id}/history/{id}/snapshot`.
+        30-day / 500-step retention per computer. 404 for another owner's run.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs steps_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, computer_id, steps]
+                properties:
+                  run_id: { type: string }
+                  computer_id: { type: [string, "null"] }
+                  steps: { type: array, items: { $ref: "#/components/schemas/ComputerHistoryStep" } }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/end:
+    post:
+      operationId: endComputerAgent
+      summary: The driving client marks its run finished (done or failed)
+      description: |
+        Sends `agent.ended`. Ending a run that already ended answers its row as
+        it is. Stopping a run is `POST /computer-agents/{run_id}/stop` (not this
+        route). 404 for another owner's run; 400 `invalid_status`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs end_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [done, failed], default: done }
+                reason: { type: string, description: Shown as stop_reason (at most 200 chars). }
+      responses:
+        "200":
+          description: The run after the call.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status, agent]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string }
+                  agent: { $ref: "#/components/schemas/ComputerAgent" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/{run_id}/stop:
+    post:
+      operationId: stopComputerAgent
+      summary: Stop one agent run (owner only; the one stop path)
+      description: |
+        `computer_agents::stop_run`, the same path as `POST /api/aci/stop/{id}`.
+        Stops ACU, phone web, phone task / skill / Explore, subtask and
+        toolset-driven runs: signals the run's loop, ends its row (and its
+        fan-out children) as `stopped`, releases its agent lease, ends its
+        agent display, revokes its run-scoped grants, writes a `stop` event row
+        and an audit row, sends `agent.ended`. The run's next toolset call gets
+        409 `run_stopped`. Stopping a run that already ended answers its row as
+        it is. 404 `run_not_found` for another owner's run.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs stop_h
+      tags: [Computers]
+      parameters:
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, description: Stored as stop_reason (at most 200 chars; default "stopped"). }
+      responses:
+        "200":
+          description: The run is stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string, description: '"stopped" (or the status of a run that had already ended).' }
+                  agent:
+                    description: The run's row; null for a phone run with no row.
+                    oneOf:
+                      - { $ref: "#/components/schemas/ComputerAgent" }
+                      - { type: "null" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/stop-all:
+    post:
+      operationId: stopAllComputerAgents
+      summary: Stop every live agent run of the caller (instant, no confirm)
+      description: |
+        Stops each live run through the one stop path, plus the caller's
+        phone runs, bumps the stored stop epoch, writes ONE `stop_all` event
+        row and an audit row, sends `breaker.changed`. Any of the owner's
+        sessions or agents may call it: stopping never acts. `source`
+        (`hotkey` | `driver`) labels who pressed it on the event row.
+
+        Cross-runtime (Agents wall B5): a Stop all pressed here by a person,
+        the hotkey or the driver is then sent up to cloud-api
+        (`POST /api/v1/computer-agents/stop-all`, runtime signature), which
+        stops the owner's other online runtimes and stores a stop epoch for
+        the offline ones. cloud-api forwards here with `source: cloud` and
+        its `epoch`; that stop is never sent back up. A cloud epoch is
+        applied once (`applied: false` when it already was); with `before`
+        (sent at relay connect) only runs started before it stop.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_agents.rs stop_all_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+                source: { type: string, enum: [person, hotkey, driver, cloud] }
+                epoch: { type: integer, description: "source cloud only: the owner's cloud stop epoch." }
+                before: { type: string, format: date-time, description: "source cloud only, at relay connect: stop only runs started before this time." }
+      responses:
+        "200":
+          description: What was stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stopped, run_ids, epoch]
+                properties:
+                  stopped: { type: integer, description: Number of runs stopped. }
+                  run_ids: { type: array, items: { type: string } }
+                  epoch: { type: integer, description: The owner's stop epoch after this call. }
+                  cloud_epoch: { type: integer, nullable: true, description: "source cloud: the cloud epoch this call carried." }
+                  applied: { type: boolean, description: "false when a cloud epoch was already applied (nothing stopped)." }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker:
+    get:
+      operationId: getComputerBreaker
+      summary: The circuit breaker's state and settings
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs get_h
+      tags: [Computers]
+      responses:
+        "200":
+          description: The breaker.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker/pause:
+    post:
+      operationId: pauseComputerBreaker
+      summary: Pause the runs on a computer (Desktop / driver person-input signal), or all runs
+      description: |
+        No `computer_id`: every run of the owner (scope `owner`). Paused runs
+        show `paused`, their leases go back to the person, and their toolset
+        calls get 409 `breaker_paused` until a person resumes. Writes a
+        `pause` event row and an audit row, sends `breaker.changed`. 404
+        `computer_not_found` for a computer the caller can't use.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs pause_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                computer_id: { type: string }
+                reason: { type: string, description: 'Shown on the banner (default "paused").' }
+                source: { type: string, enum: [person, hotkey, driver] }
+      responses:
+        "200":
+          description: The breaker after the pause.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /computer-agents/breaker/resume:
+    post:
+      operationId: resumeComputerBreaker
+      summary: Resume paused or tripped runs (a person's session only)
+      description: |
+        Closes the named scopes (`computer_id` → `computer:<id>`, `run_id` →
+        `run:<id>`), or every open scope when neither is sent, and sets each
+        paused run nothing else holds back to `working`. Only a person's
+        session: agent, run, API-key, MCP and service credentials get 403
+        `forbidden_caller` (the same gate as handoff approvals). Writes a
+        `resume` event row and an audit row, sends `breaker.changed`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_breaker.rs resume_h
+      tags: [Computers]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                computer_id: { type: string }
+                run_id: { type: string }
+      responses:
+        "200":
+          description: The breaker after the resume.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerBreaker" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/aci/stop/{id}:
+    post:
+      operationId: stopAciRun
+      summary: Stop a run (owner only; thin caller of the one stop path)
+      description: |
+        Mounted at `/api/aci/...` on the same host, not under `/api/v1`.
+        Same as `POST /api/v1/computer-agents/{run_id}/stop`, with the old
+        answer shape `{run_id, status: "cancelled", agent}`. 404
+        `run_not_found` for another owner's run or an unknown id.
+      x-base: api
+      x-handler: cmd/allternit-api/src/aci_routes.rs aci_stop
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The run is stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: { type: string }
+                  status: { type: string, enum: [cancelled] }
+                  agent: { description: The run's row (null for a phone run with no row). }
+        "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /api/aci/run:
     post:
@@ -908,8 +1401,22 @@ paths:
         credential approval (`kind: "credential"`) is "Allow for this run":
         later fills of the same credential name into the same domain in the
         same run skip the prompt. It lives in memory only and ends with the
-        run; nothing is remembered per site. Any other approval is single-use
-        and answers `scope: "once"`. Deny is `POST /api/aci/handoff/{id}/deny`.
+        run; nothing is remembered per site. `{ "scope": "task" }` is "For
+        this task" (plan D9): when the approval's `task_grant_offered` was
+        true, it writes a task grant for the server-computed `action_class`
+        (member + op + app or domain), scoped to that run on that computer,
+        and answers `scope: "task"` with `task_grant`. Later calls of that
+        class in that run go on without a card, except irreversible,
+        watch-mode, safety-monitor and credential confirmations, which still
+        ask. The grant ends at run end, Stop, Stop all, a breaker trip,
+        Revoke (`DELETE /task-grants/{id}`) or after 8 h. On a delete, payment
+        or sign class, or an approval with no grantable class, `task` answers
+        `scope: "once"` with a `note`. `task` needs a person's session:
+        agent, run, API-key, MCP and service callers get 403
+        `forbidden_caller`, a caller with no session proof 403
+        `person_required`. A grouped approval (`kind: "batch"`) approves every
+        listed call, each once. Any other approval is single-use and answers
+        `scope: "once"`. Deny is `POST /api/aci/handoff/{id}/deny`.
         Only the run's owner may approve or deny: the user the approval was
         raised for, the owner of the computer it names, or the Desktop app on
         this device (its local access token, not relayed). Anyone else gets
@@ -931,7 +1438,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HandoffApproveResponse" }
         "403":
-          description: "`not_run_owner`: the caller doesn't own this run or computer."
+          description: "`not_run_owner`: the caller doesn't own this run or computer. `forbidden_caller`: an agent, run, API-key, MCP or service credential. `person_required`: `scope: task` without a person's session."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -1327,18 +1834,798 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions:
+    post:
+      operationId: createRuntimeSession
+      summary: Start a runtime card in a host session, or bring back the host's card on that runtime (resumed true). Writes the host's runtime_card anchor. A runtime that cannot run here returns 200 with state connect, never an error
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs create
+      tags: [RuntimeSessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRuntimeSessionBody" }
+      responses:
+        "200":
+          description: The card and whether an existing one was brought back.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateRuntimeSessionResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      operationId: listRuntimeSessions
+      summary: Every runtime card of a host session, newest first
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs list
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: host, in: query, required: true, schema: { type: string }, description: The host session id. }
+      responses:
+        "200":
+          description: The cards.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions: { type: array, items: { $ref: "#/components/schemas/RuntimeSession" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}:
+    get:
+      operationId: getRuntimeSession
+      summary: One runtime card. vendorSessionId and banner are filled from the runtime engine once the CLI has run
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs read
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: patchRuntimeSession
+      summary: Switch the card's look (one of its looks) and, on a gateway card, its avatar
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs patch
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [look]
+              properties:
+                look: { type: string, enum: [terminal, desktop, window] }
+                avatar: { type: string, description: "Gateway cards: official, fighter or <packId>/<spriteId>." }
+      responses:
+        "200":
+          description: The card after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`look_not_available` (the look is not in the card's looks) or `avatar_not_available`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/send:
+    post:
+      operationId: sendToRuntimeSession
+      summary: Store the text in the host chat as an ordinary user message (returned as userMessageId; clients swap their optimistic bubble for it) and send it to the runtime as a headless turn (the card goes live, then idle when the turn ends). 409 runtime_needs_connect while the card is in state connect; nothing is stored then
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs send
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+      responses:
+        "202":
+          description: The turn started; the card in state live.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, userMessageId]
+                properties:
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+                  userMessageId: { type: string, description: Id of the user message stored in the host chat transcript. }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/stop:
+    post:
+      operationId: stopRuntimeSession
+      summary: Stop the running turn. The card goes idle and stays resumable; it is never removed
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs stop
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card after the stop.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/events:
+    get:
+      operationId: getRuntimeSessionEvents
+      summary: Long poll. Answers at once when there is news past sinceSeq (a new item, a state change, a running step on a first read, or a screen revision other than screenRev), else waits up to waitMs. Items keep their seq; later state changes number after them
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs events
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 }, description: "Last seq the client has. Alias: after." }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+        - { name: waitMs, in: query, required: false, schema: { type: integer, default: 25000, maximum: 55000 }, description: "Longest wait in ms (capped at 55000)." }
+        - { name: wait, in: query, required: false, schema: { type: integer }, description: "Alias of waitMs in whole seconds." }
+        - { name: screenRev, in: query, required: false, schema: { type: integer }, description: The screen.revision the client already draws; a different one answers at once. }
+      responses:
+        "200":
+          description: The envelope and the items after sinceSeq.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionEvents" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/stream:
+    get:
+      operationId: streamRuntimeSessionEvents
+      summary: Server-sent events. Each data line is one RuntimeSessionEvents payload, sent first for the current picture (or past sinceSeq), then on every item, state or screen change
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs stream
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sinceSeq, in: query, required: false, schema: { type: integer, default: 0 } }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: Alias of sinceSeq. }
+      responses:
+        "200":
+          description: text/event-stream of RuntimeSessionEvents JSON.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/terminal:
+    post:
+      operationId: attachRuntimeSessionTerminal
+      summary: Start the runtime's CLI (resuming the vendor session when known) in a new terminal and attach (driver terminal). Idempotent while attached. 409 runtime_busy while a turn runs. Refused with 403 when start-anywhere is off for the caller
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs attach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols: { type: integer, minimum: 1 }
+                rows: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The terminal and the card.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terminalId, session]
+                properties:
+                  terminalId: { type: string }
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: detachRuntimeSessionTerminal
+      summary: Save the last screen as one terminal_excerpt item, close the terminal when this API started it (a bound terminal is the user's and stays open), and go back to headless, idle and resumable. Idempotent when not attached
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs detach
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The card after the detach.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/connect:
+    post:
+      operationId: connectRuntimeSession
+      summary: A gateway card's connect step. sign_in opens the lane's own sign-in window on its computer (or the cloud viewer), check re-reads the account, pick_agent chooses a vendor agent, relaunch_app asks for a native app to be started. Passwords and cookies never pass through Allternit. A cloud caller names the session; the runtime maps it to the gateway lane
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs connect
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              additionalProperties: false
+              properties:
+                action: { type: string, enum: [sign_in, check, pick_agent, relaunch_app] }
+                externalAgentId: { type: string, description: With pick_agent. }
+      responses:
+        "200":
+          description: The card after the step, and a viewer link when the sign-in opens in the cloud viewer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session: { $ref: "#/components/schemas/RuntimeSession" }
+                  viewerUrl: { type: string }
+                  opened: { type: string, enum: [this_device, cloud_viewer, finish_on_computer] }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/window:
+    get:
+      operationId: getRuntimeSessionWindow
+      summary: "The newest Live window frame (JPEG, quality 60, at most 1280 wide, never stored or logged). Long poll: holds up to wait ms (capped at 25000, under the relay's 90 s response timeout) for a frame newer than after. 204 when nothing is newer. First party and owner only"
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs window_frame
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: integer }, description: The newest frame rev the card has. }
+        - { name: wait, in: query, required: false, schema: { type: integer, maximum: 25000 }, description: "Longest wait in ms. Alias: waitMs." }
+      responses:
+        "200":
+          description: The frame. A reply is about 150 KB, far under the relay's 5 MB body limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WindowFrame" }
+        "204": { description: Nothing newer than after. }
+        "403": { $ref: "#/components/responses/FirstPartyOnly" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`window_not_available`: the bot's window is not open on its computer."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`host_offline`: the computer that runs this bot is offline."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/window/input:
+    post:
+      operationId: sendRuntimeSessionWindowInput
+      summary: "Click and type into the bot's Live window. Owner and first party only, only while the person is interacting with a frame read in the last 5 s. At most 64 events and 2000 characters of text per call, 120 events per second. Never into a password field or a challenge"
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs window_input
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WindowInputBody" }
+      responses:
+        "200":
+          description: Counts only; no vendor text comes back.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, rejected, rev]
+                properties:
+                  accepted: { type: integer }
+                  rejected: { type: integer }
+                  rev: { type: integer }
+        "403": { $ref: "#/components/responses/FirstPartyOnly" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`not_interacting` (no recent frame read) or `sign_in_elsewhere` (a password field or challenge: the person finishes in the lane's own window; connect.action.kind is sign_in)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "429":
+          description: "`rate_limited`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/approvals/{approvalId}/respond:
+    post:
+      operationId: respondRuntimeSessionApproval
+      summary: "Answer an approval on a vendor bot card (MCP tool runtime_session_respond, app only). A person only: OAuth clients, API keys, bot tokens and machine callers get 403 human_only, and a hand-off is never answered here. The push for a vendor approval reads \"<Bot> needs your OK\" with no vendor text"
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_sessions.rs respond
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: approvalId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [optionId]
+              additionalProperties: false
+              properties:
+                optionId: { type: string, description: "allow_once, allow_always, deny or opt_<n>." }
+      responses:
+        "200":
+          description: The card after the answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuntimeSessionResponse" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/allows:
+    get:
+      operationId: listRuntimeSessionAllows
+      summary: The card's standing allows ("always allow this"), newest first. Owner, person only
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_session_gateway.rs allows_list_route
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The allows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allows]
+                properties:
+                  allows: { type: array, items: { type: object, additionalProperties: true } }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /runtime-sessions/{id}/allows/{allowId}:
+    delete:
+      operationId: revokeRuntimeSessionAllow
+      summary: Revoke one standing allow. Owner, person only. 404 allow_not_found when it is not active
+      x-base: api
+      x-handler: cmd/allternit-api/src/runtime_session_gateway.rs allows_revoke_route
+      tags: [RuntimeSessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: allowId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The allows that remain.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked, allows]
+                properties:
+                  revoked: { type: boolean }
+                  allows: { type: array, items: { type: object, additionalProperties: true } }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/board:
+    get:
+      operationId: getTeamBoard
+      summary: "The Team board: the cowork Tasks board with columns, per-card owner, botsMayPickUp, blocked, needsYou, runtimeSessionId, files and chain. view board (default), needs_you (cards newest first) or by_bot (cards grouped by bot and unassigned)"
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs board_h
+      tags: [TeamBoard]
+      parameters:
+        - { name: view, in: query, required: false, schema: { type: string, enum: [board, needs_you, by_bot], default: board } }
+        - { name: workspace, in: query, required: false, schema: { type: string }, description: An empty workspace is the personal list. }
+      responses:
+        "200":
+          description: The board for the view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamBoard" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}:
+    get:
+      operationId: getTeamBoardNode
+      summary: One task node page
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs node_h
+      tags: [TeamBoard]
+      parameters:
+        - { name: node, in: path, required: true, schema: { type: string }, description: "task-<id> or the bare id." }
+      responses:
+        "200":
+          description: The node page.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/claim:
+    post:
+      operationId: claimTeamBoardTask
+      summary: Claim a task for a bot. Atomic under the write lock; a second claim is 409 already_claimed and names the owner
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs claim_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentId]
+              additionalProperties: false
+              properties:
+                agentId: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "403": { $ref: "#/components/responses/IdentityMismatch" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`already_claimed`; the body names the owner."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/move:
+    post:
+      operationId: moveTeamBoardTask
+      summary: Move a task to a column. A bot may move only its own claim, only to todo, in-progress or in-review, never Done and never out of a paused chain
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs move_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [column]
+              additionalProperties: false
+              properties:
+                column: { type: string, enum: [backlog, todo, in-progress, in-review, done] }
+                note: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "403": { $ref: "#/components/responses/IdentityMismatch" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/tag:
+    post:
+      operationId: tagTeamBoardBot
+      summary: "Hand a task to another bot and wake it now, in the same request. wake: started, waiting (lane signed out or blocked), held (the injection screen flagged the payload; it waits in Needs you), paused (the chain is paused) or hop_limit (the task is now Blocked)"
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs tag_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentId, note]
+              additionalProperties: false
+              properties:
+                agentId: { type: string }
+                note: { type: string }
+      responses:
+        "202":
+          description: Accepted; wake says what happened to the handoff.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [wake]
+                properties:
+                  wake: { type: string, enum: [started, waiting, held, paused, hop_limit] }
+        "403": { $ref: "#/components/responses/IdentityMismatch" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/release:
+    post:
+      operationId: releaseTeamBoardTask
+      summary: Release a task to bots (or take it back). Owner only, a person's own click; an outside client, API key or bot gets 403 human_only
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs release_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [botsMayPickUp]
+              additionalProperties: false
+              properties:
+                botsMayPickUp: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/hold:
+    post:
+      operationId: holdTeamBoardTask
+      summary: The owner puts a hold on a task (blocked, reason owner) or lifts any hold. Owner only
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs hold_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [held]
+              additionalProperties: false
+              properties:
+                held: { type: boolean }
+                note: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/review:
+    post:
+      operationId: reviewTeamBoardTask
+      summary: The owner's review of a task In review. approve closes it (the only way a task reaches Done); changes sends it back to In progress with the note. Owner only
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs review_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              additionalProperties: false
+              properties:
+                decision: { type: string, enum: [approve, changes] }
+                note: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/nodes/{node}/report:
+    post:
+      operationId: reportTeamBoardResult
+      summary: A bot's strict result report (the report_result tool). The body is exactly taskId (the task in the path), status, result and nextBot; done moves the task to In review, never Done. An extra key or a handoff without nextBot writes nothing
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs report_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardNode" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [taskId, status, result, nextBot]
+              additionalProperties: false
+              properties:
+                taskId: { type: string, description: Must be the task in the path. }
+                status: { type: string, enum: [done, blocked, needs_approval, handoff] }
+                result: { type: string, maxLength: 4000 }
+                nextBot: { type: [string, "null"], description: "Required for handoff, null otherwise." }
+      responses:
+        "200": { $ref: "#/components/responses/BoardCard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/IdentityMismatch" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/chains/{chain}/pause:
+    post:
+      operationId: pauseTeamBoardChain
+      summary: "Pause a chain: every pending handoff stops and new ones are refused until resume (wake: paused). Owner only (MCP tool runtime_session_chain, action pause, app only and human only)"
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs pause_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardChain" }
+      responses:
+        "200": { $ref: "#/components/responses/BoardChain" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/chains/{chain}/resume:
+    post:
+      operationId: resumeTeamBoardChain
+      summary: "Resume a paused chain. Owner only (MCP tool runtime_session_chain, action resume)"
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs resume_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardChain" }
+      responses:
+        "200": { $ref: "#/components/responses/BoardChain" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/factory/tasks/chains/{chain}:
+    patch:
+      operationId: setTeamBoardChainLimit
+      summary: Raise or lower a chain's hop limit (default 10). A hop-limit stop lifts when the new limit is above the hops used. Owner only
+      x-base: instance
+      x-handler: cmd/allternit-api/src/factory_tasks.rs limit_h
+      tags: [TeamBoard]
+      parameters:
+        - { $ref: "#/components/parameters/BoardChain" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [limit]
+              additionalProperties: false
+              properties:
+                limit: { type: integer, minimum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/BoardChain" }
+        "403": { $ref: "#/components/responses/HumanOnly" }
+        default: { $ref: "#/components/responses/Error" }
+  /mcp/board:
+    post:
+      operationId: mcpBoard
+      summary: "The Team board MCP server (scope board:act, resource ui://allternit/team-board.v1.html, MIME text/html;profile=mcp-app). Model tools: open_team_board, list_tasks, comment, propose_task. App-only tools: board_events and board_act (claim, move, tag, release, review, pause, resume, set_limit), which an outside OAuth client or API key is refused (first_party_only), at the runtime and at the cloud MCP edge. Relayed untouched by the cloud relay"
+      x-base: instance
+      x-handler: cmd/allternit-api/src/mcp_board.rs
+      tags: [TeamBoard]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: A JSON-RPC 2.0 request. }
+      responses:
+        "200":
+          description: A JSON-RPC 2.0 reply. A refused tool call is a result with isError true and structuredContent.error first_party_only or human_only.
+          content:
+            application/json:
+              schema: { type: object }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
+  parameters:
+    BoardNode: { name: node, in: path, required: true, schema: { type: string }, description: "task-<id> or the bare id." }
+    BoardChain: { name: chain, in: path, required: true, schema: { type: string }, description: "The chain id, like tr_01 (the trace_id of its agent_hops rows)." }
   responses:
+    BoardCard:
+      description: The task card after the change.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [card]
+            properties:
+              card: { $ref: "#/components/schemas/TeamBoardCard" }
+    BoardChain:
+      description: The chain after the change.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [chain]
+            properties:
+              chain: { $ref: "#/components/schemas/TeamBoardChain" }
     Error:
       description: An error.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
+    HumanOnly:
+      description: "`human_only`. Only a person in an Allternit app can do this. OAuth clients, API keys and bot tokens are refused, here and at the MCP edge (MCP tools runtime_session_respond and runtime_session_chain)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    FirstPartyOnly:
+      description: "`first_party_only`. Only the card in an Allternit app can do this (window frames, window input, board_act). Outside OAuth clients and API keys are refused, here and at the MCP edge."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    IdentityMismatch:
+      description: "`identity_mismatch`. A bot tool call named a bot other than the one its key or `x-allternit-agent-id` proves. The caller's identity comes from the auth context, never from the arguments."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
   schemas:
+    TrashKind:
+      type: string
+      description: |
+        Recognized dispatcher kinds. Recognition alone does not mean a local
+        DELETE producer exists; see PROJECTS_TAKEOVER_NOTES.md route inventory.
+        skill and webhook are not supported and return bad_kind.
+      enum: [project, thread, session, chat, bot, file, artifact, routine, template, pad_tile_template, space]
+    TrashStamp:
+      type: object
+      required: [id, kind, name, deleted_at, undo_until, purge_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/TrashKind" }
+        name: { type: string }
+        deleted_at: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time, description: deleted_at plus 10 seconds. }
+        purge_at: { type: string, format: date-time, description: deleted_at plus 30 days. }
+    TrashItem:
+      type: object
+      required: [id, kind, name, parent, deleted_at, purge_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/TrashKind" }
+        name: { type: string }
+        parent:
+          oneOf:
+            - { type: "null" }
+            - type: object
+              required: [id, kind, name]
+              properties:
+                id: { type: string }
+                kind: { type: string }
+                name: { type: string }
+        deleted_at: { type: string, format: date-time }
+        purge_at: { type: string, format: date-time }
+    TrashPage:
+      type: object
+      required: [items, next_cursor, coverage, warnings]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/TrashItem" } }
+        next_cursor: { type: [string, "null"] }
+        warnings: { type: array, items: { type: string }, description: Missing-source warnings; an empty items array with warnings is not a complete empty trash. }
+        coverage:
+          type: object
+          required: [local, cloud_spaces]
+          properties:
+            local: { type: boolean }
+            cloud_spaces: { type: boolean }
     ErrorBody:
       type: object
       required: [error]
@@ -1667,6 +2954,137 @@ components:
         actor: { type: [object, "null"], x-kotlin-raw: true, description: "`{agent_id, name}` for the cursor badge." }
         step: { type: [string, "null"] }
         rerun_of: { type: [string, "null"], description: "The run this run re-runs, when the client started it with `rerun_of`." }
+    ComputerAgent:
+      type: object
+      description: |
+        One computer-use run (computer_agents.rs `AgentRun`). `session_id`,
+        `thread_id` and `project_id` are display links the server checked
+        against the caller's own rows. Times are RFC 3339 UTC with ms.
+      required: [run_id, target, status, step_count, started_at, updated_at]
+      properties:
+        run_id: { type: string }
+        computer_id: { type: [string, "null"] }
+        computer_name: { type: [string, "null"] }
+        target: { type: string, enum: [this_device, cloud, sandbox, browser, phone] }
+        bot_id: { type: [string, "null"] }
+        agent_name: { type: [string, "null"] }
+        session_id: { type: [string, "null"] }
+        thread_id: { type: [string, "null"] }
+        project_id: { type: [string, "null"] }
+        parent_run_id: { type: [string, "null"], description: "Set on a subtask child run (`run_subtask`, `run_skill`, `run_parallel`): the run that started it. Stopping the parent stops its children." }
+        app: { type: [string, "null"], description: "The app or site of the latest step (display only)." }
+        status: { type: string, enum: [working, needs_you, paused, stopped, done, failed] }
+        stop_reason: { type: [string, "null"], description: "`idle` for a run ended by the 120 s sweep; `api_restart` for a server-driven run (ACU, phone web, subtask child) whose task an API restart ended; for a subtask child that handed back to its planner, `escalated`, `use_api` or `needs_confirmation`." }
+        step_count: { type: integer }
+        step: { type: [string, "null"], description: "The latest step's few words (masked), or the run's goal before its first step." }
+        frame_step_id: { type: [string, "null"], description: "The newest history step with a snapshot; a change means a new frame." }
+        started_at: { type: string }
+        updated_at: { type: string }
+        ended_at: { type: [string, "null"] }
+    ComputerAgentList:
+      type: object
+      required: [agents, breaker, counts]
+      properties:
+        agents: { type: array, items: { $ref: "#/components/schemas/ComputerAgent" } }
+        breaker: { $ref: "#/components/schemas/ComputerBreaker" }
+        counts:
+          type: object
+          required: [active, working, needs_you, paused, ended_recent]
+          properties:
+            active: { type: integer }
+            working: { type: integer }
+            needs_you: { type: integer }
+            paused: { type: integer }
+            ended_recent: { type: integer, description: Ended in the last 24 h. }
+    ComputerBreaker:
+      type: object
+      description: |
+        computer_breaker.rs `state_json`. `state` is `closed` when no scope is
+        open, `tripped` when any open scope was tripped by the breaker, else
+        `paused`. `reason` / `since` are the owner scope's when it is open,
+        else the oldest open scope's.
+      required: [state, scopes, reason, since, epoch, settings]
+      properties:
+        state: { type: string, enum: [closed, paused, tripped] }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ComputerBreakerScope" } }
+        reason: { type: [string, "null"] }
+        since: { type: [string, "null"] }
+        epoch: { type: integer, description: The owner's stop epoch (bumped by every stop-all). }
+        settings: { $ref: "#/components/schemas/ComputerBreakerSettings" }
+    ComputerBreakerScope:
+      type: object
+      required: [scope, kind, state, since]
+      properties:
+        scope: { type: string, description: 'owner | computer:<id> | run:<id>' }
+        kind: { type: string, enum: [owner, computer, run] }
+        id: { type: [string, "null"], description: The computer or run id (null for owner). }
+        state: { type: string, enum: [paused, tripped] }
+        reason: { type: [string, "null"] }
+        since: { type: string }
+    ComputerBreakerSettings:
+      type: object
+      description: |
+        Effective settings (defaults filled in). Saved as `breaker` in the
+        owner's `default` safety scope (`PUT /computers/{id}/safety` with
+        `scope: "default"`); the run-start limits come from env only.
+      required: [max_failures, failure_window_secs, max_actions_per_minute, pause_on_person_input, hotkey, run_starts_per_minute, run_starts_per_hour]
+      properties:
+        max_failures: { type: integer, default: 5, description: Failed actions of one run in the window that pause that run. }
+        failure_window_secs: { type: integer, default: 30 }
+        max_actions_per_minute: { type: integer, default: 60, description: Over this many actions a minute across all runs pauses every run. }
+        pause_on_person_input: { type: boolean, default: true }
+        hotkey: { type: string, default: "Control+Alt+Command+." }
+        run_starts_per_minute: { type: integer, default: 30, description: "/api/aci/run starts (env ALLTERNIT_ACI_MAX_ACTIONS_PER_MINUTE)." }
+        run_starts_per_hour: { type: integer, default: 300, description: "env ALLTERNIT_ACI_MAX_ACTIONS_PER_HOUR." }
+    ComputerAgentEvent:
+      type: object
+      description: One owner-wide agent event. `data` depends on `type`.
+      required: [type, ts, data]
+      properties:
+        type: { type: string, description: "agent.upserted | agent.step | agent.ended | breaker.changed | computer.subtask (more later; ignore unknown types)" }
+        ts: { type: string }
+        data: { type: object, x-kotlin-raw: true }
+    ComputerAgentStepEventData:
+      type: object
+      description: computer_agents.rs `on_step`. Apply to the row with the same run_id.
+      required: [run_id, step_count, member, ok, at]
+      properties:
+        run_id: { type: string }
+        step_count: { type: integer }
+        step: { type: [string, "null"] }
+        member: { type: string }
+        ok: { type: boolean }
+        x: { type: [integer, "null"] }
+        y: { type: [integer, "null"] }
+        screen_w: { type: [integer, "null"] }
+        screen_h: { type: [integer, "null"] }
+        frame_step_id: { type: [string, "null"] }
+        at: { type: string, description: The row's new updated_at. }
+    ComputerSubtaskEventData:
+      type: object
+      description: |
+        computer_agents.rs `SubtaskRun`. One subtask child run's progress; the
+        child is also a ComputerAgent row (with `parent_run_id`), so
+        `agent.upserted` / `agent.ended` arrive for it too.
+      required: [phase, run_id, parent_run_id, goal]
+      properties:
+        phase: { type: string, enum: [started, step, finished] }
+        run_id: { type: string, description: "The child run (`<parent>:s1` for run_parallel, `<parent>:r1` for best-of-N, `<parent>:t<hex>` for run_subtask / run_skill)." }
+        parent_run_id: { type: string }
+        goal: { type: string, description: "The subtask's goal, masked (secrets and key=value credentials redacted). Plain text." }
+        message: { type: string, description: "step: plain server words for the kind of step (\"Reading the screen\"). finished: the child's one-line summary (\"Done in 2 actions.\"), masked. Absent on started." }
+    ComputerHistoryStep:
+      type: object
+      description: computer_history.rs `Step`.
+      required: [id, run_id, at, label, ok, snapshot]
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        at: { type: string }
+        label: { type: string }
+        ok: { type: boolean }
+        thumbnail: { type: [string, "null"], description: 192 px PNG data URL. }
+        snapshot: { type: boolean, description: A full frame exists. }
     CredentialRef:
       type: object
       description: A vault credential named for an approval. Never carries the value.
@@ -1682,11 +3100,16 @@ components:
         run_id: { type: [string, "null"] }
         computer_id: { type: string }
         approval_id: { type: string }
-        kind: { type: string, enum: [action, credential] }
+        kind: { type: string, enum: [action, credential, batch], description: "`batch`: one grouped approval over `count` listed calls (`POST /computers/{id}/toolset/preflight`); Approve approves each listed call once." }
         credential: { oneOf: [{ $ref: "#/components/schemas/CredentialRef" }, { type: "null" }], description: "Set when `kind` is `credential`." }
         confirmation_class: { type: [string, "null"], description: "`risky` or `irreversible`." }
-        member: { type: string }
-        message: { type: string }
+        member: { type: string, description: "`batch` for a grouped approval." }
+        message: { type: string, description: "For a batch (and a `run_batch` call), the title." }
+        count: { type: integer, description: "`batch` and `run_batch`: how many calls / steps the card lists." }
+        title: { type: string, description: "Server text, e.g. \"Ada wants to delete 10 items in Reminders\". Never model text." }
+        items: { type: array, items: { $ref: "#/components/schemas/ApprovalCardItem" }, description: "`batch` and `run_batch`: one row per listed call or step." }
+        action_class: { type: [string, "null"], description: "The server-computed class (member + op + app or domain) \"For this task\" would grant. Null when the calls don't share one." }
+        task_grant_offered: { type: boolean, description: "Show \"For this task\" only when true. Never true for delete, payment or sign, irreversible, watch-mode, monitor or credential confirmations." }
     ConfirmationRequiredBody:
       type: object
       description: aci_safety.rs `enforce_confirmation_with_details`. The refusal body the toolset route answers 409 `approval_required` (other ACI routes 403 `confirmation_required`) with, among the toolset result fields.
@@ -1699,6 +3122,11 @@ components:
         kind: { type: string, enum: [action, credential] }
         credential: { $ref: "#/components/schemas/CredentialRef" }
         message: { type: string }
+        action_class: { type: [string, "null"] }
+        task_grant_offered: { type: boolean }
+        count: { type: integer, description: "`run_batch` only." }
+        title: { type: string, description: "`run_batch` only." }
+        items: { type: array, items: { $ref: "#/components/schemas/ApprovalCardItem" }, description: "`run_batch` only." }
     ComputerHumanEventData:
       type: object
       description: computer_v2.rs `emit_human_event` (`human_requested` / `human_resumed`). `human_requested` is also pushed as `aci_human`. Done is `POST /computers/{id}/human-done`.
@@ -1868,14 +3296,79 @@ components:
     HandoffApproveRequest:
       type: object
       properties:
-        scope: { type: string, enum: [once, run], description: "`run` = Allow for this run (credential approvals only)." }
+        scope: { type: string, enum: [once, run, task], description: "`run` = Allow for this run (credential approvals only). `task` = For this task (computer approvals with `task_grant_offered`; never delete, payment or sign)." }
     HandoffApproveResponse:
       type: object
       required: [approval_id, status, scope]
       properties:
         approval_id: { type: string }
         status: { type: string, const: approved }
-        scope: { type: string, enum: [once, run] }
+        scope: { type: string, enum: [once, run, task], description: "The scope that took effect. `task` asked but not granted answers `once` with `note`." }
+        task_grant: { $ref: "#/components/schemas/ComputerTaskGrantRef" }
+        note: { type: string, description: "Why `task` was answered as `once` (e.g. \"For this task is never offered for deleting, paying or signing, so it was approved once.\")." }
+    ComputerTaskGrantRef:
+      type: object
+      description: task_grants.rs `create_for_run`. A run-scoped "For this task" grant for one computer action class.
+      required: [id, action_class, run_id, computer_id, expires_at]
+      properties:
+        id: { type: string, description: "Revoke with `DELETE /task-grants/{id}`." }
+        action_class: { type: string, description: "`computer.<member>.<op>@<app bundle id, app name or domain>`, e.g. `computer.act.click@com.apple.reminders`." }
+        run_id: { type: string }
+        computer_id: { type: string }
+        expires_at: { type: string, format: date-time }
+    ApprovalCardItem:
+      type: object
+      description: One listed step on an approval card. Server text read from the screen (masked, at most 120 characters); show it as plain text.
+      required: [label, action_hash, label_source]
+      properties:
+        label: { type: string }
+        action_hash: { type: string, description: "The SHA-256 the step's grant is bound to. Every step of one `run_batch` call shares the call's hash." }
+        label_source: { type: string, const: screen }
+    ToolsetPreflightRequest:
+      type: object
+      required: [calls]
+      properties:
+        run_id: { type: string, description: "The run the calls belong to. Needed for \"For this task\"." }
+        turn_id: { type: string }
+        project_id: { type: string }
+        calls: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ToolsetPreflightCall" } }
+    ToolsetPreflightCall:
+      type: object
+      description: The toolset request fields that decide what a call does. Send the real call with the identical `input`.
+      required: [toolset, member]
+      properties:
+        toolset: { type: string, enum: [computer, browser] }
+        member: { type: string }
+        input: { type: object }
+        call_index: { type: integer }
+        model_frame: { type: object, properties: { width: { type: integer }, height: { type: integer } } }
+        coordinate_space: { type: string }
+        browser_session_id: { type: string }
+        enable: { type: array, items: { type: string } }
+    ToolsetPreflightAnswer:
+      type: object
+      required: [index, member, status]
+      properties:
+        index: { type: integer, description: "Position in `calls`." }
+        call_index: { type: integer }
+        member: { type: string }
+        status: { type: string, enum: [allowed, grouped, single, refused] }
+        approval_id: { type: string, description: "With `grouped`: send the call with `approval_grant` = this id once approved." }
+        action_hash: { type: string, description: "With `grouped` / `single`: the hash the call's grant is bound to." }
+        task_grant_id: { type: string, description: "With `allowed`: the live \"For this task\" grant that covers it." }
+        error: { type: string, description: "With `refused`: unknown_member, invalid_input, member_disabled, policy_denied, target_unavailable or unimplemented." }
+        message: { type: string }
+    ToolsetPreflightResponse:
+      type: object
+      required: [computer_id, calls]
+      properties:
+        run_id: { type: [string, "null"] }
+        turn_id: { type: [string, "null"] }
+        computer_id: { type: string }
+        calls: { type: array, items: { $ref: "#/components/schemas/ToolsetPreflightAnswer" } }
+        approval:
+          description: The grouped approval, when two or more calls need a person (same fields as the `kind:"batch"` event).
+          oneOf: [{ $ref: "#/components/schemas/ComputerConfirmationRequiredEventData" }, { type: "null" }]
     AciPushNotify:
       type: object
       description: |
@@ -1899,7 +3392,8 @@ components:
         run_id: { type: string }
         computer_id: { type: string }
         approval_id: { type: string, description: "aci_approval only." }
-        approval_kind: { type: string, enum: [action, credential], description: "aci_approval only." }
+        approval_kind: { type: string, enum: [action, credential, batch], description: "aci_approval only. cloud-api's allowlist (`routes/aci_push.rs`) passes `batch` and `count` through (platform #3651); the body text is the batch title." }
+        count: { type: integer, description: "aci_approval with `approval_kind: batch`: how many calls it covers." }
         credential: { $ref: "#/components/schemas/CredentialRef" }
         message: { type: string, description: "aci_approval only." }
         reason: { type: string, description: "aci_human only: what the agent asked for." }
@@ -2116,3 +3610,205 @@ components:
         pages: { type: array, items: { $ref: "#/components/schemas/AnswerPage" } }
         nextCursor: { type: [string, "null"] }
         total: { type: integer }
+    RuntimeSessionEvents:
+      type: object
+      required: [seq, state, driver, terminalId, items, screen]
+      properties:
+        seq: { type: integer }
+        state: { type: string, enum: [connect, idle, live] }
+        driver: { type: string, enum: [headless, terminal] }
+        terminalId: { type: [string, "null"] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RuntimeSessionItem" }
+        screen:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/RuntimeSessionScreen" }
+    RuntimeSessionScreen:
+      type: object
+      description: The attached terminal's visible rows as plain text. Null in events when not attached or the read fails.
+      required: [rows, cols, cursor, styled, revision]
+      properties:
+        rows: { type: array, items: { type: string } }
+        cols: { type: integer }
+        cursor: { type: "null", description: The engine's text read has no cursor; always null. }
+        styled: { type: boolean, enum: [false] }
+        revision: { type: integer }
+    RuntimeSessionItem:
+      type: object
+      description: One transcript item. kind user, text, step or terminal_excerpt; fields beyond seq and kind depend on kind.
+      required: [seq, kind]
+      properties:
+        seq: { type: integer }
+        kind: { type: string, enum: [user, text, step, terminal_excerpt] }
+        text: { type: string, description: "user, text and terminal_excerpt (rows joined by newline)." }
+        final: { type: boolean, description: text only. }
+        tool: { type: string, description: step only. }
+        arg: { type: string, description: step only. }
+        result: { type: string, description: step only. }
+        status: { type: string, description: "step only: running or done." }
+        rows: { type: array, items: { type: string }, description: terminal_excerpt only. }
+        terminalId: { type: string, description: terminal_excerpt only. }
+        at: { type: string, format: date-time, description: terminal_excerpt only. }
+    CreateRuntimeSessionBody:
+      type: object
+      required: [runtimeId, host]
+      properties:
+        runtimeId: { type: string, description: A runtime id from GET /runtimes. }
+        host:
+          type: object
+          required: [sessionId, kind]
+          properties:
+            sessionId: { type: string }
+            kind: { type: string, enum: [chat, bot_thread, project_thread, code] }
+        cwd: { type: string }
+        driver: { type: string, enum: [terminal] }
+        gateway:
+          type: object
+          description: Gateway cards (vendor bots). The cloud caller names the session, never a gateway lane or account.
+          properties:
+            accountBindingId: { type: string }
+            externalAgentId: { type: string }
+            browser: { type: string, enum: [chrome_profile, safari, app] }
+        terminalId: { type: string, description: "With driver terminal: bind this existing terminal and type the CLI command into it. 409 terminal_busy when a program other than the shell holds it; 404 terminal_not_found; 409 terminal_attached when the card is open in another terminal." }
+    CreateRuntimeSessionResponse:
+      type: object
+      required: [session, resumed]
+      properties:
+        session: { $ref: "#/components/schemas/RuntimeSession" }
+        resumed: { type: boolean, description: True when an existing card for this host and runtime was brought back. }
+        terminalId: { type: string, description: Set when driver terminal was asked for and the terminal is attached. }
+    RuntimeSessionResponse:
+      type: object
+      required: [session]
+      properties:
+        session: { $ref: "#/components/schemas/RuntimeSession" }
+    RuntimeSession:
+      type: object
+      description: runtime_sessions.rs record (contract CONTRACT-mcp-runtimes.md §B). Stored in the host session's metadata (`runtimeSessions`); the host's anchors are its metadata `runtimeCards` (type runtime_card, runtimeSessionId, anchoredAt, anchorSeq), placed by anchoredAt among the messages.
+      required: [id, runtimeId, name, host, state, driver, resumable, resume, look, looks, banner, seq, anchorSeq, createdAt, lastActiveAt]
+      properties:
+        id: { type: string, description: "rs_<hex>" }
+        runtimeId: { type: string }
+        name: { type: string }
+        host:
+          type: object
+          properties:
+            sessionId: { type: string }
+            kind: { type: string, enum: [chat, bot_thread, project_thread, code] }
+        sessionId: { type: [string, "null"], description: The child engine session the CLI runs in; made on the first send. }
+        state: { type: string, enum: [connect, connecting, idle, live, needs_approval, paused, blocked] }
+        connect:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/RuntimeSessionConnect" }
+        driver: { type: string, enum: [headless, terminal, gateway] }
+        terminalId: { type: [string, "null"] }
+        resumable: { type: boolean }
+        resume: { type: string, enum: [native, acp_load, none] }
+        vendorSessionId: { type: [string, "null"] }
+        look: { type: string, enum: [terminal, desktop, window, launch] }
+        looks: { type: array, items: { type: string, enum: [terminal, desktop, window] } }
+        avatar: { type: object, properties: { choice: { type: string, description: "official, fighter or <packId>/<spriteId>." }, badge: { type: boolean } } }
+        gateway: { type: object, additionalProperties: true, description: "pack, profileId, adapterId, accountBindingId, vendorBotId, threadId, externalAgentId, agentName, host, lane, guarantee (exact, best_effort, read_only), verified, sources. Internal keys (bindingToken, laneHandle) never leave the server." }
+        window: { type: object, properties: { kind: { type: string, enum: [cdp, capture, none] }, available: { type: boolean }, reason: { type: [string, "null"] }, input: { type: object, additionalProperties: true } } }
+        pause: { type: [object, "null"], properties: { reason: { type: string }, retryAt: { type: string, format: date-time } } }
+        block: { type: [object, "null"], properties: { reason: { type: string, enum: [adapter_drift, lane_blocked, vendor_unavailable, refused] }, message: { type: string }, action: { type: object, additionalProperties: true } } }
+        banner:
+          type: object
+          properties:
+            version: { type: string }
+            model: { type: string }
+            plan: { type: string }
+            cwd: { type: string }
+        seq: { type: integer }
+        anchorSeq: { type: integer }
+        createdAt: { type: string, format: date-time }
+        lastActiveAt: { type: string, format: date-time }
+    RuntimeSessionConnect:
+      type: object
+      required: [reason, message, action]
+      properties:
+        reason: { type: string, enum: [not_installed, not_signed_in, no_computer, launch_only, refused, not_connected, pick_agent, host_offline, app_not_running, no_plan], description: "no_computer is set by the cloud side when no computer is reachable (the relay sends /api/v1 to the computer)." }
+        message: { type: string }
+        action:
+          type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [install, sign_in, connect_computer, launch, connect_account, pick_agent, relaunch_app, none] }
+            url: { type: string }
+        choices: { type: array, items: { type: object, properties: { externalAgentId: { type: string }, name: { type: string }, avatarUrl: { type: string } } }, description: "With reason pick_agent." }
+        preview:
+          type: object
+          properties:
+            label: { type: string }
+            image: { type: string }
+    WindowFrame:
+      type: object
+      required: [rev, mime, data, width, height]
+      properties:
+        rev: { type: integer }
+        mime: { type: string, enum: [image/jpeg] }
+        data: { type: string, description: Base64 JPEG. Never stored or logged. }
+        width: { type: integer, maximum: 1280 }
+        height: { type: integer }
+        at: { type: string, format: date-time }
+        input:
+          type: object
+          properties:
+            supported: { type: boolean }
+            via: { type: string, enum: [cdp_input, apple_events, none] }
+            scale: { type: number }
+    WindowInputBody:
+      type: object
+      required: [rev, events]
+      additionalProperties: false
+      properties:
+        rev: { type: integer, description: The frame the person was looking at. }
+        interacting: { type: boolean, description: Required true; the card sends it only while the Live window is visible and focused. }
+        events:
+          type: array
+          maxItems: 64
+          items:
+            oneOf:
+              - { type: object, required: [type, action, x, y], properties: { type: { const: mouse }, action: { type: string, enum: [move, down, up, click, dblclick, wheel] }, x: { type: number, minimum: 0, maximum: 1 }, y: { type: number, minimum: 0, maximum: 1 }, button: { type: string, enum: [left, right, middle] }, deltaX: { type: number }, deltaY: { type: number }, modifiers: { type: array, items: { type: string } } } }
+              - { type: object, required: [type, action, key], properties: { type: { const: key }, action: { type: string, enum: [down, up] }, key: { type: string }, code: { type: string }, modifiers: { type: array, items: { type: string } } } }
+              - { type: object, required: [type, text], properties: { type: { const: text }, text: { type: string, maxLength: 2000 } } }
+    TeamBoardChain:
+      type: object
+      required: [id, hops, limit, paused]
+      properties:
+        id: { type: string }
+        hops: { type: integer }
+        limit: { type: integer }
+        paused: { type: boolean }
+    TeamBoardCard:
+      type: object
+      description: The existing NodeCard (dagId, nodeId, title, status, assignee, bindingType, proof, blockedBy, needsYou, depth, gate) plus the Team board fields.
+      additionalProperties: true
+      properties:
+        taskId: { type: string }
+        column: { type: string, enum: [backlog, todo, in-progress, in-review, done] }
+        owner: { type: [object, "null"], properties: { kind: { type: string, enum: [bot, user] }, id: { type: string }, name: { type: string } } }
+        botsMayPickUp: { type: boolean }
+        blocked: { type: [object, "null"], properties: { reason: { type: string, enum: [hop_limit, injection_hold, owner] }, note: { type: string } } }
+        needsYou: { type: boolean }
+        needsYouWhy: { type: object, properties: { kind: { type: string, enum: [thread, approval, review, handoff_held, hop_limit, proposed] }, ref: { type: string } } }
+        runtimeSessionId: { type: string }
+        files: { type: array, items: { type: object, properties: { fileId: { type: string }, name: { type: string }, size: { type: integer }, mime: { type: string } } } }
+        chain: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/TeamBoardChain" }] }
+    TeamBoard:
+      type: object
+      description: "view board: campaign, summary, waves, columns, viewer. view needs_you: cards and viewer. view by_bot: bots, unassigned and viewer."
+      additionalProperties: true
+      properties:
+        view: { type: string, enum: [board, needs_you, by_bot] }
+        campaign: { type: object, additionalProperties: true }
+        summary: { type: object, additionalProperties: true }
+        waves: { type: array, items: { type: object, additionalProperties: true } }
+        columns: { type: array, items: { type: object, properties: { id: { type: string }, label: { type: string }, cards: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } } } } }
+        cards: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } }
+        bots: { type: array, items: { type: object, properties: { botId: { type: string }, name: { type: string }, kind: { type: string, enum: [vendor, allternit, runtime] }, runtimeSessionId: { type: string }, state: { type: string }, cards: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } } } } }
+        unassigned: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } }
+        viewer: { type: object, properties: { isOwner: { type: boolean }, canReview: { type: boolean }, canPause: { type: boolean }, canRelease: { type: boolean } } }

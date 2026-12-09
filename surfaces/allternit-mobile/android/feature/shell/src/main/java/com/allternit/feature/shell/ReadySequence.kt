@@ -466,6 +466,25 @@ private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatB
     val kind = if (item.answerKind == ReadyAnswerKind.Reply && item.threadId == null) ReadyAnswerKind.Open else item.answerKind
     var text by remember(item.id) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    // D2-16j: a kernel approval (resolve card) is approved only after DeviceAuth.confirm; Deny stays a plain tap.
+    val context = LocalContext.current
+    var secure by rememberDeviceSecure()
+    var authing by remember(item.id) { mutableStateOf(false) }
+    var authCancelled by remember(item.id) { mutableStateOf(false) }
+    fun approveKernel(kernel: InboxItem.ReadyKernel) {
+        if (authing || !secure) return
+        authing = true
+        authCancelled = false
+        confirmKernelApprove(context, KernelApproveAuth.reason(kernel.actionSummary, kernel.actionClass), item.botName.takeIf { it.isNotBlank() }) { result ->
+            authing = false
+            when (result) {
+                // The card must still be the one on screen; the model's answer() resolves the current item.
+                KernelAuthResult.Passed -> if (model.item?.id == item.id) scope.launch { model.answer() }
+                KernelAuthResult.Cancelled -> authCancelled = true
+                KernelAuthResult.NoLock -> secure = false
+            }
+        }
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -532,6 +551,12 @@ private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatB
             )
         }
         model.error?.let { Text(it, color = c.textSecondary, fontSize = 12.5.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("readyError")) }
+        if (kind == ReadyAnswerKind.Resolve && item.kernel != null) {
+            when {
+                !secure -> Text(KernelApproveAuth.NO_LOCK, color = c.textSecondary, fontSize = 12.5.sp, modifier = Modifier.testTag("readyNoScreenLock"))
+                authCancelled -> Text(KernelApproveAuth.CANCELLED, color = c.textSecondary, fontSize = 12.5.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("readyAuthCancelled"))
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val inline = item.approveInline != false
             when (kind) {
@@ -542,8 +567,9 @@ private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatB
                 ReadyAnswerKind.Resolve ->
                     if (item.kernel == null) ReadyPrimaryButton("Open", !model.busy, "readyAnswer") { model.openCurrent() }
                     else {
-                        ReadyPrimaryButton("Approve", !model.busy && inline, "readyAnswer") { scope.launch { model.answer() } }
-                        ReadyQuietButton("Deny", !model.busy, "readyDeny") { scope.launch { model.denyCurrent() } }
+                        val kernel = item.kernel
+                        ReadyPrimaryButton(if (authing) "Approving…" else "Approve", !model.busy && inline && secure && !authing, "readyAnswer") { approveKernel(kernel) }
+                        ReadyQuietButton("Deny", !model.busy && !authing, "readyDeny") { scope.launch { model.denyCurrent() } }
                     }
                 ReadyAnswerKind.Approve ->
                     if (item.canApprove && inline) {

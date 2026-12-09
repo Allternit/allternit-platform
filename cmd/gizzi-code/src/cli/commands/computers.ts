@@ -7,6 +7,7 @@
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
+import { formatAgentsTable, listAgents, stopAgent, stopAll, type AgentsFilter } from "@/runtime/tools/computer-toolset/agents-client"
 import {
   Asleep,
   bytes,
@@ -58,6 +59,24 @@ import {
   type Computer,
   type Runtime,
 } from "@/cli/work/api"
+
+import {
+  addComputer,
+  configHostTarget,
+  connectConnection,
+  describeResult,
+  discoverHosts,
+  foundHostTarget,
+  getPublicKey,
+  listConfigHosts,
+  parseHostOrThrow,
+  parseSelection,
+  formatHost,
+  trustNewKey,
+  describeTrust,
+  type AddResult,
+  type ParsedHost,
+} from "@/cli/work/add-computer"
 
 const DOCS_URL = "https://docs.allternit.com/api/account-compute-status"
 const HONEST_LINE = "Hosted computers run on Allternit servers. They sleep when idle."
@@ -238,6 +257,38 @@ const ComputersStatusCommand = cmd({
     }
     const s = await fetchComputeStatus()
     process.stdout.write((args.json ? JSON.stringify(s, null, 2) : formatComputeStatus(s)) + "\n")
+  }),
+})
+
+const ComputersAgentsCommand = cmd({
+  command: "agents",
+  describe: "list the agents driving your computers, or stop them (agents stop <run_id>)",
+  builder: (y: Argv) =>
+    y
+      .option("json", { type: "boolean", describe: "print JSON" })
+      .option("status", { type: "string", choices: ["active", "recent", "all"] as const, default: "active", describe: "which agents to list" })
+      .command(
+        "stop <run_id>",
+        "stop one agent run",
+        (z: Argv) => z.positional("run_id", { type: "string", demandOption: true }),
+        (args) => guard(async () => {
+          const r = await stopAgent(String(args.run_id))
+          process.stdout.write(`Stopped ${r.run_id} (${r.status})\n`)
+        }),
+      ),
+  handler: (args) => guard(async () => {
+    const r = await listAgents((args.status as AgentsFilter) ?? "active")
+    process.stdout.write((args.json ? JSON.stringify(r, null, 2) : formatAgentsTable(r)) + "\n")
+  }),
+})
+
+const ComputersStopAllCommand = cmd({
+  command: "stop-all",
+  describe: "stop every agent running on your computers, at once",
+  builder: (y: Argv) => y.option("reason", { type: "string", describe: "why (kept in the audit log)" }),
+  handler: (args) => guard(async () => {
+    const r = await stopAll(args.reason as string | undefined)
+    process.stdout.write(`Stopped ${r.stopped} agent${r.stopped === 1 ? "" : "s"}\n`)
   }),
 })
 
@@ -560,6 +611,171 @@ const ComputersSnippetCommand = cmd({
   }),
 })
 
+// ── gizzi computers add ─────────────────────────────────────────────────────
+
+function askLine(question: string): Promise<string> {
+  if (!process.stdin.isTTY) return Promise.resolve("")
+  return new Promise((resolve) => {
+    process.stdout.write(question)
+    process.stdin.setEncoding("utf8")
+    process.stdin.once("data", (d) => {
+      process.stdin.pause()
+      resolve(String(d).trim())
+    })
+  })
+}
+
+/** Read a password with no echo. It is returned to the caller only: never stored or logged. */
+function askSecret(question: string): Promise<string> {
+  const stdin = process.stdin
+  if (!stdin.isTTY || typeof stdin.setRawMode !== "function") return Promise.resolve("")
+  return new Promise((resolve) => {
+    process.stdout.write(question)
+    let text = ""
+    const done = (value: string) => {
+      stdin.setRawMode(false)
+      stdin.pause()
+      stdin.off("data", onData)
+      process.stdout.write("\n")
+      resolve(value)
+    }
+    const onData = (chunk: Buffer | string) => {
+      for (const ch of String(chunk)) {
+        if (ch === "\r" || ch === "\n") return done(text)
+        if (ch === "\u0003") return done("")
+        if (ch === "\u007f" || ch === "\b") text = text.slice(0, -1)
+        else if (ch >= " ") text += ch
+      }
+    }
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding("utf8")
+    stdin.on("data", onData)
+  })
+}
+
+type AddTarget = { parsed: ParsedHost; name?: string }
+
+async function pickMany<T>(title: string, rows: T[], label: (r: T) => string): Promise<T[]> {
+  rows.forEach((r, i) => process.stdout.write(`  ${i + 1}. ${label(r)}\n`))
+  if (!process.stdin.isTTY) throw new Error(`${title}: run this in a terminal to pick, or pass the host directly: gizzi computers add user@host`)
+  for (;;) {
+    const answer = await askLine("Pick numbers (1,3 or 2-4 or all), empty to cancel: ")
+    if (!answer) return []
+    try {
+      return parseSelection(answer, rows.length).map((i) => rows[i])
+    } catch (e) {
+      process.stdout.write((e as Error).message + "\n")
+    }
+  }
+}
+
+async function addOne(
+  t: AddTarget,
+  args: { key?: string; newKey?: boolean; json?: boolean; copyPublicKey?: boolean },
+): Promise<AddResult> {
+  const label = formatHost(t.parsed)
+  let result = await addComputer(t.parsed, { key: args.key, newKey: args.newKey }, t.name)
+  const log = (line: string) => process.stdout.write(line + "\n")
+  if (!args.json) describeResult(result, label).forEach(log)
+  if (result.state === "auth_failed") {
+    let shownKey = false
+    const showKey = async () => {
+      const pub = await getPublicKey(result.keyId!)
+      if (args.json) return pub
+      log("Add this public key to ~/.ssh/authorized_keys on the host:")
+      log(pub)
+      shownKey = true
+      return pub
+    }
+    let publicKey: string | undefined
+    if (args.copyPublicKey) publicKey = await showKey()
+    if (!args.json && process.stdin.isTTY && result.connectionId) {
+      const password = await askSecret(`One-time password for ${label} (empty to skip, never saved): `)
+      if (password) {
+        result = { ...(await connectConnection(result.connectionId, result.keyId, password)), keyId: result.keyId }
+        describeResult(result, label).forEach(log)
+      }
+      if (result.state === "auth_failed" && !shownKey) await showKey()
+    }
+    if (args.json && publicKey) (result as AddResult & { publicKey?: string }).publicKey = publicKey
+  }
+  if (result.state !== "connected") process.exitCode = 1
+  return result
+}
+
+const ComputersAddCommand = cmd({
+  command: "add [target]",
+  describe: "add a server over SSH: user@host or user@host:port (also --import-ssh-config, --discover)",
+  builder: (y: Argv) =>
+    y
+      .positional("target", { type: "string", describe: "user@host[:port]; user defaults to root, port to 22" })
+      .option("key", { type: "string", describe: "sign in with this key from your vault (id or name)" })
+      .option("new-key", { type: "boolean", describe: "make a new key in your vault and use it" })
+      .option("copy-public-key", { type: "boolean", describe: "print the public key to put on the host if the sign-in is refused" })
+      .option("import-ssh-config", { type: "boolean", describe: "pick hosts from your ~/.ssh/config" })
+      .option("discover", { type: "boolean", describe: "pick from SSH servers found on your network" })
+      .option("trust-new-key", {
+        type: "string",
+        describe: "the host key changed and you changed it yourself: trust this new fingerprint (SHA256:...) for the saved server, then connect",
+      })
+      .option("json", { type: "boolean", describe: "print the result as JSON (no prompts)" }),
+  handler: (args) => guard(async () => {
+    if (args.trustNewKey !== undefined) {
+      if (!args.target || args.importSshConfig || args.discover)
+        throw new Error("Use --trust-new-key with one saved server: gizzi computers add user@host[:port] --trust-new-key SHA256:...")
+      const parsed = parseHostOrThrow(String(args.target))
+      const label = formatHost(parsed)
+      const result = await trustNewKey(parsed, String(args.trustNewKey))
+      if (args.json) process.stdout.write(JSON.stringify({ ...result, target: label }, null, 2) + "\n")
+      else describeTrust(result, label).forEach((line) => process.stdout.write(line + "\n"))
+      if (result.state !== "connected" || result.trustRefused) process.exitCode = 1
+      return
+    }
+    const targets: AddTarget[] = []
+    if (args.importSshConfig) {
+      const cfg = await listConfigHosts()
+      if (!cfg.found || !cfg.hosts.length) throw new Error("No hosts found in ~/.ssh/config.")
+      if (cfg.skippedIncludes.length) process.stderr.write(`Not read (Include files): ${cfg.skippedIncludes.join(", ")}\n`)
+      const picked = await pickMany("~/.ssh/config", cfg.hosts, (h) => `${h.alias}  ${formatHost({ user: h.user, host: h.hostname, port: h.port })}`)
+      for (const h of picked) {
+        const t = configHostTarget(h)
+        targets.push({ parsed: t.parsed, name: t.name })
+      }
+    }
+    if (args.discover) {
+      const found = await discoverHosts()
+      if (!found.length) throw new Error("No SSH servers found on your network.")
+      const picked = await pickMany("Found on your network", found, (h) => `${h.name}  ${h.addresses?.[0] ?? h.host}:${h.port}`)
+      for (const h of picked) {
+        const t = foundHostTarget(h)
+        targets.push({ parsed: t.parsed, name: t.name })
+      }
+    }
+    if (args.target) targets.push({ parsed: parseHostOrThrow(String(args.target)) })
+    if (!targets.length) {
+      if (args.importSshConfig || args.discover) {
+        process.stdout.write("Nothing picked. Nothing was added.\n")
+        return
+      }
+      throw new Error("Give a host: gizzi computers add user@host[:port] (or --import-ssh-config, --discover).")
+    }
+    const results: Array<AddResult & { target: string }> = []
+    for (const t of targets) {
+      if (!args.json) process.stdout.write(`\n${formatHost(t.parsed)}\n`)
+      try {
+        results.push({ ...(await addOne(t, args)), target: formatHost(t.parsed) })
+      } catch (e) {
+        if (targets.length === 1) throw e
+        process.exitCode = 1
+        results.push({ state: "error", message: (e as Error).message, target: formatHost(t.parsed) })
+        if (!args.json) UI.error((e as Error).message)
+      }
+    }
+    if (args.json) process.stdout.write(JSON.stringify(results, null, 2) + "\n")
+  }),
+})
+
 export const ComputersCommand = cmd({
   command: "computers",
   describe: "your computers: list, start, stop (run a session on one with `gizzi run --on`)",
@@ -570,6 +786,8 @@ export const ComputersCommand = cmd({
       .command(lifecycle("stop"))
       .command(ComputersStatusCommand)
       .command(ComputersLinkCommand)
+      .command(ComputersAgentsCommand)
+      .command(ComputersStopAllCommand)
       .command(hostList<HostService>("services", "services", "services on a computer", formatServices))
       .command(hostList<HostPort>("ports", "ports", "listening ports on a computer", formatPorts))
       .command(hostList<HostUpdate>("updates", "updates", "available updates on a computer", formatUpdates))
@@ -582,7 +800,8 @@ export const ComputersCommand = cmd({
       .command(ComputersForwardCommand)
       .command(ComputersKeysCommand)
       .command(ComputersSnippetCommand)
-      .demandCommand(1, "Specify a computers command (ls, start, stop, status, link)"),
+      .command(ComputersAddCommand)
+      .demandCommand(1, "Specify a computers command (ls, add, start, stop, status, link)"),
   handler: () => {},
 })
 
@@ -591,7 +810,7 @@ export const ComputersCommand = cmd({
  * runtime (a cloud computer, a VPS, another Mac) through the cloud relay and
  * print where to follow it. The turn runs there, in that computer's engine.
  */
-export async function runOnComputer(key: string, message: string, model?: string, title?: string): Promise<number> {
+export async function runOnComputer(key: string, message: string, model?: string, title?: string, guidance?: "full" | "lean" | "auto"): Promise<number> {
   if (!message.trim()) {
     UI.error("Give the message to run, e.g. gizzi run --on my-cloud \"fix the failing test\"")
     return 1
@@ -608,6 +827,7 @@ export async function runOnComputer(key: string, message: string, model?: string
   try {
     const run = await runOnRuntime(target.id, message, {
       title,
+      guidance,
       model: modelRef(model),
     })
     process.stdout.write(`Running on ${target.name} · session ${run.sessionID}\n  web:   ${run.web}\n  phone: ${run.phone}\n`)

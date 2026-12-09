@@ -65,7 +65,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
@@ -139,7 +139,7 @@ internal fun DeleteAccountPage(host: SettingsHost, back: () -> Unit, onGone: () 
             SField("Type DELETE", confirm, "delete_confirm", { confirm = it }, enabled = !deleting)
             SNote("Type DELETE in capitals to turn on the button.")
             SCard {
-                SRow(if (deleting) "Deleting..." else "Delete my account", "delete_button", icon = DesignR.drawable.ph_trash, destructive = confirmed && !deleting,
+                SRow(if (deleting) "Deleting..." else "Delete my account", "delete_button", icon = DesignR.drawable.ph_trash, destructive = true,
                     enabled = confirmed && !deleting && host.account != null, chevron = false, onClick = {
                         deleting = true
                         error = null
@@ -222,17 +222,53 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
     var confirm by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    // Usage and email (CONTRACT section 4 and 10): bound to GET/PUT /api/v1/me/usage-prefs, optimistic, reverted on a failed save.
+    val usagePrefs = remember { com.allternit.core.api.UsagePrefsClient(LibraryNet.okHttp, LibraryNet.config.cloudBaseUrl) }
+    var prefs by remember { mutableStateOf(com.allternit.core.api.UsagePrefs()) }
+    var prefsFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(host.account?.userId) { if (host.account != null) usagePrefs.read()?.let { prefs = it } }
+    fun setPref(key: String, on: Boolean) {
+        val before = prefs
+        prefs = when (key) {
+            "share_usage" -> prefs.copy(shareUsage = on)
+            "tips_email" -> prefs.copy(tipsEmail = on)
+            else -> prefs.copy(newsletter = on)
+        }
+        prefsFailed = false
+        if (key == "share_usage") com.allternit.core.api.ActivityClient.setSharing(on)
+        scope.launch {
+            val saved = usagePrefs.write(key, on)
+            if (saved != null) prefs = saved else {
+                prefs = before
+                prefsFailed = true
+                if (key == "share_usage") com.allternit.core.api.ActivityClient.setSharing(before.shareUsage)
+            }
+        }
+    }
     SPage("Privacy", tag = "settingsPrivacy", onBack = back) {
         AppLockRow()
+        AutonomyRow(host)
         SCard(Modifier.padding(top = 12.dp)) {
             SToggleRow("Improve the model for everyone", "privacy_improve", improve, detail = "Allow your chats to be used to improve Allternit's models. Saved on this device.",
                 onChange = { improve = it; SettingsPrefs.setImproveModel(context, it) })
+        }
+        if (host.account != null) {
+            SLabel("Usage and email")
+            SCard {
+                SToggleRow("Share usage to improve Allternit", "privacyShareUsage", prefs.shareUsage, detail = "Sends which features you use, never what you write.", onChange = { setPref("share_usage", it) })
+                SDivider()
+                SToggleRow("Tips by email", "privacyTipsEmail", prefs.tipsEmail, detail = "Occasional emails with bots and guides for how you use Allternit.", onChange = { setPref("tips_email", it) })
+                SDivider()
+                SToggleRow("Monthly product update", "privacyNewsletter", prefs.newsletter, detail = "One short email a month on what's new. Off until you turn it on.", onChange = { setPref("newsletter", it) })
+            }
+            if (prefsFailed) SNote("Couldn't save that. Your choice was put back.")
         }
         SCard(Modifier.padding(top = 12.dp)) {
             SRow("Connected apps", "privacyConnectedApps", icon = DesignR.drawable.ph_app_window, onClick = { push("connected-apps") })
         }
         SNote("Outside apps you approved to use your Allternit credits.")
         SLabel("Your data")
+        SCard { SRow("Recently deleted", "privacy_trash", onClick = { push("recently-deleted") }) }
         SCard {
             SRow("Archive all chats", "privacy_archive", enabled = !working && host.account != null, onClick = { confirm = "archive" })
             SDivider()
@@ -248,9 +284,9 @@ internal fun PrivacyPage(host: SettingsHost, back: () -> Unit, push: (String) ->
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirm = null },
                 title = { Text(if (verb == "archive") "Archive all chats?" else "Delete all chats?") },
-                text = { Text(if (verb == "archive") "Archived chats are hidden from your history but kept on the server." else "This permanently deletes every conversation. This can't be undone.") },
+                text = { Text(if (verb == "archive") "Archived chats are hidden from your history but kept on the server." else "Supported runtimes keep deleted chats in Recently deleted. Older or private-chat runtimes may delete permanently.") },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
+                    com.allternit.core.design.HoldDeleteButton(onClick = {
                         confirm = null
                         working = true
                         result = null
@@ -558,7 +594,7 @@ private fun ConnectedAppSheet(grant: OAuthGrant, scope: CoroutineScope, onSaved:
             title = { Text("Revoke ${grant.appName}?") },
             text = { Text("${grant.appName} stops working with your account right away. You can approve it again later.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmRevoke = false; revoke() }, modifier = Modifier.testTag("connected-app-revoke-confirm")) {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { confirmRevoke = false; revoke() }, modifier = Modifier.testTag("connected-app-revoke-confirm")) {
                     Text("Revoke access", color = Danger)
                 }
             },
@@ -603,6 +639,7 @@ internal fun NotificationsPage(host: SettingsHost, back: () -> Unit) {
             }
         }
         SError(error)
+        EventsFromAppsSection()
         SLabel("Critical alerts")
         LoadView(smsLoad, reloadSms, "load your alert number") { body ->
             SmsCard(body, reloadSms)

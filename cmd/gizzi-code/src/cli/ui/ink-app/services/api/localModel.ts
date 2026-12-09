@@ -476,7 +476,15 @@ export async function* queryLocalModelWithStreaming({
   }
 
   if (tools && tools.length > 0) {
-    body.tools = toolsToOpenAI(tools)
+    // Local provider schemas also need the scoped frontend description. The
+    // canonical Tool objects use prompt(), not a serializable description field.
+    const requestTools = options.guidanceProfile === 'lean'
+      ? await Promise.all(tools.map(async tool => ({ ...tool, description: await tool.prompt({
+          getToolPermissionContext: options.getToolPermissionContext,
+          tools, agents: options.agents, allowedAgentTypes: options.allowedAgentTypes,
+        }) })))
+      : tools
+    body.tools = toolsToOpenAI(requestTools)
   }
 
   if (options.maxOutputTokensOverride) {

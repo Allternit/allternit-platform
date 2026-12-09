@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.feature.shell.ModelStore
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /**
  * The flow's drafts (iOS MeetYourBotsModel): nothing is created until "Start the job". Team, main
@@ -798,7 +798,7 @@ private fun RoutinesStep(model: MeetYourBotsModel) {
                     Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.ink, maxLines = 1)
                     Text("${model.routineBotName(r.botKey)} · ${r.scheduleLabel}", fontSize = 12.sp, color = c.sub, maxLines = 1)
                 }
-                Text("Remove", fontSize = 12.sp, color = c.mut, modifier = Modifier.clickable { model.removeRoutine(r.id) }.padding(6.dp))
+                com.allternit.core.design.HoldButton("Hold to remove routine", "meetRemoveRoutine${r.id}", Modifier.weight(1f), danger = true) { model.removeRoutine(r.id) }
                 Switch(checked = r.enabled, onCheckedChange = { model.toggleRoutine(r.id) },
                     colors = SwitchDefaults.colors(checkedTrackColor = c.coral))
             }

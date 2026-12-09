@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// ACI mode, as the web phone draws it (allternit-ai
-/// src/fabric-session/phone/screens/AciScreen.tsx): a ☰-only header, then
-/// one of three views the drawer's ACI rail picks (`ACINavStore.tab`):
+/// src/fabric-session/phone/screens/AciScreen.tsx): one of the views the
+/// drawer's ACI list or ACI home picks (`ACINavStore.tab`):
 ///
+///   - `.home` — ACI home (Shell IA 12-04): the start page and console with
+///     every view (ACIHomeView). It draws its own header and bottom bar.
 ///   - `.agent` — the computer agent: the "Computer the agent uses" picker,
 ///     the browser landing (BrowserPane.tsx: Navigator's Deck, search/URL
 ///     bar, "Allternit Computer Agent" toggle, shortcuts), the in-app
@@ -21,6 +23,7 @@ struct ACITabView: View {
     @ObservedObject private var bridge = ACIBrowserBridge.shared
     @ObservedObject private var nav = ACINavStore.shared
     @ObservedObject private var relay = RuntimeRelayStore.shared
+    @EnvironmentObject private var modeStore: AppModeStore
 
     private enum Destination {
         case landing
@@ -36,6 +39,11 @@ struct ACITabView: View {
     @State private var suppressNextNilChange = false
     @State private var pairSeen = ACIOnceNudge.seen("pair-computer")
     @State private var teachSeen = ACIOnceNudge.seen("aci-teach")
+    /// ACI home's sheets: Meetings / Phones (views with no screen of their own here) and the inbox.
+    @State private var homeSheet: ACIViewRoute.Sheet?
+    @State private var isInboxPresented = false
+    /// A view intro is open on one of the panes: the orb hides and the rest of the screen blurs (Projects pattern).
+    @State private var introShowing = false
 
     init(isSidebarOpen: Binding<Bool>, selectedSessionId: Binding<String?>) {
         self._isSidebarOpen = isSidebarOpen
@@ -55,6 +63,9 @@ struct ACITabView: View {
     /// The browser, a run and a chat bring their own top bar.
     private var showsHeader: Bool { nav.tab != .agent || isLanding }
 
+    /// ACI home draws its own orb + address bar; the other headed views get the orb line.
+    private var showsOrbLine: Bool { showsHeader && nav.tab != .home }
+
     /// Apps, Computers and Extensions draw their own nav bar (☰ + docking title).
     private var showsTopHeader: Bool { showsHeader && (nav.tab == .agent) }
 
@@ -73,12 +84,14 @@ struct ACITabView: View {
                 ACIPhoneHeader(showsWordmark: nav.tab == .agent && isLanding) {
                     isSidebarOpen.toggle()
                 }
+                .introDimmed(introShowing)
             }
             if nav.tab == .agent && isLanding && !relay.devices.isEmpty {
                 ACIAgentTargetPicker()
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
                     .padding(.bottom, 10)
+                    .introDimmed(introShowing)
             }
             VStack(spacing: 0) {
                 if showPairNudge && (nav.tab != .agent || isLanding) {
@@ -94,6 +107,7 @@ struct ACITabView: View {
                             nav.open(.computers)
                         }
                     )
+                    .introDimmed(introShowing)
                 }
                 if showTeachNudge {
                     ACINudgeCard(
@@ -108,12 +122,25 @@ struct ACITabView: View {
                             nav.openTeach()
                         }
                     )
+                    .introDimmed(introShowing)
                 }
                 Group {
                     switch nav.tab {
-                    case .agent: agentPane
-                    case .computers: ACIComputersPane(onMenu: { isSidebarOpen.toggle() })
-                    case .extensions: ACIExtensionsView(onMenu: { isSidebarOpen.toggle() })
+                    case .home:
+                        ACIHomeView(
+                            onMenu: { isSidebarOpen.toggle() },
+                            onOpenView: { id in homeSheet = ACIViewRoute.open(id, store: modeStore) },
+                            onOpenInbox: { isInboxPresented = true }
+                        )
+                    case .agent:
+                        agentPane
+                            .firstVisitIntro(key: .browser, hero: { ACIIntroHero(key: .browser, symbol: "globe") })
+                    case .computers:
+                        ACIComputersPane(onMenu: { isSidebarOpen.toggle() })
+                            .firstVisitIntro(key: .computers, hero: { ACIIntroHero(key: .computers, symbol: "desktopcomputer") })
+                    case .extensions:
+                        ACIExtensionsView(onMenu: { isSidebarOpen.toggle() })
+                            .firstVisitIntro(key: .extensions, hero: { ACIIntroHero(key: .extensions, symbol: "puzzlepiece.extension") })
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,10 +152,11 @@ struct ACITabView: View {
         // modes) and hold (Shelves). The browser and a run bring their own
         // bottom bars; a browser chat's composer carries the orb.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsHeader {
+            if showsOrbLine && !introShowing {
                 ShellOrbLine()
             }
         }
+        .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary"))
         .task { await relay.refresh() }
         .onAppear {
@@ -180,12 +208,25 @@ struct ACITabView: View {
                 destination = .landing
             }
         }
+        .sheet(item: $homeSheet) { sheet in
+            switch sheet {
+            case .meetings: MeetingsView()
+            case .phones:
+                PhonesSheet { botId in
+                    homeSheet = nil
+                    BotModeStore.shared.pendingOpenPhoneBotId = botId
+                    modeStore.openBotsRail()
+                }
+            }
+        }
+        .sheet(isPresented: $isInboxPresented) { InboxSheet() }
         .fullScreenCover(isPresented: $nav.isTeachOpen) {
             // Replay: the agent runs the skill in the Agent browser.
             TeachView(onRun: { prompt in
                 nav.open(.agent)
                 destination = .agent(prompt)
             })
+            .firstVisitIntro(key: .teach, hero: { ACIIntroHero(key: .teach, symbol: "graduationcap") })
         }
     }
 
@@ -561,8 +602,9 @@ private struct ACIBrowserLanding: View {
     }
 }
 
-/// The landing's dot pattern: 1 pt dots every 22 pt, offset 11.
-private struct ACIDotGrid: View {
+/// The landing's dot pattern: 1 pt dots every 22 pt, offset 11. ACI home
+/// draws it too (the browser view's background, Eoj 12-04).
+struct ACIDotGrid: View {
     var body: some View {
         Canvas { context, size in
             var path = Path()
@@ -627,5 +669,14 @@ final class ACIShortcutsStore: ObservableObject {
 
     func remove(_ id: String) {
         items.removeAll { $0.id == id }
+    }
+}
+
+private extension View {
+    /// Blurs and disables a part of the ACI screen outside the open view intro.
+    func introDimmed(_ on: Bool) -> some View {
+        blur(radius: on ? PolishTokens.introScrimBlur : 0)
+            .allowsHitTesting(!on)
+            .accessibilityHidden(on)
     }
 }

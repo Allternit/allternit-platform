@@ -92,6 +92,12 @@ targets:
       - path: AllternitMessages/Panel
       - path: ../shared/login-arrival/login-arrival.html
         buildPhase: resources
+      # Signed import/send Shortcuts the app's guide offers (sources + signing: tools/sign-shortcuts.sh).
+      - path: Resources/Shortcuts
+        buildPhase: resources
+        excludes:
+          - "*.plist"
+          - "*.md"
     configFiles:
       Debug: Config/Secrets.xcconfig
       Release: Config/Secrets.xcconfig
@@ -377,6 +383,8 @@ targets:
       - path: AllternitMessages
         excludes:
           - MessagesAssets.xcassets
+          - Panel
+      - path: AllternitMessages/Panel
       - path: AllternitMessages/MessagesAssets.xcassets
       - path: SystemSurfaces
       - path: Assets.xcassets

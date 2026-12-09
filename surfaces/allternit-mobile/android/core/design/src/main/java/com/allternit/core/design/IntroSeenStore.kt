@@ -15,10 +15,17 @@ object IntroKeys {
     const val AUTOMATION = "introAutomationSeenAt"
     const val CUSTOMIZE = "introCustomizeSeenAt"
     const val FREEWEIGHTS = "introFreeweightsSeenAt"
+    const val BROWSER = "introBrowserSeenAt"
+    const val COMPUTERS = "introComputersSeenAt"
+    const val FILES = "introFilesSeenAt"
+    const val EXTENSIONS = "introExtensionsSeenAt"
+    const val TEACH = "introTeachSeenAt"
+    const val MEETINGS = "introMeetingsSeenAt"
+    const val PHONES = "introPhonesSeenAt"
     /** Shared with "Meet your bots" so nobody sees two Bots intros. */
     const val BOTS = "botsIntroSeenAt"
 
-    val all = listOf(HOME, CODE, ACI, PROJECTS, ARTIFACTS, AUTOMATION, CUSTOMIZE, FREEWEIGHTS, BOTS)
+    val all = listOf(HOME, CODE, ACI, PROJECTS, ARTIFACTS, AUTOMATION, CUSTOMIZE, FREEWEIGHTS, BROWSER, COMPUTERS, FILES, EXTENSIONS, TEACH, MEETINGS, PHONES, BOTS)
 }
 
 /**
@@ -98,3 +105,11 @@ class IntroSeenStore(
  * (or outside the shell), and then no first-visit intro shows.
  */
 val LocalIntroSeenStore = staticCompositionLocalOf<IntroSeenStore?> { null }
+
+/**
+ * True inside a live view preview (Shell IA 12-04 A5: the ACI home cards draw the real screen, scaled down and not
+ * clickable). A screen checks it where it would do something on enter that only the real screen should do: show an
+ * intro, mark a badge or flag as seen, install a notifier, take a pending one-shot value. [IntroSheet] checks it, so
+ * every first-visit intro stays hidden in a preview.
+ */
+val LocalIsViewPreview = staticCompositionLocalOf { false }

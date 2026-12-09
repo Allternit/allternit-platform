@@ -32,10 +32,25 @@ Defaults from `src/main/config.ts`:
 |---|---|
 | Toggle Quick Chat mini-window | `Cmd/Ctrl+Shift+A` |
 | Toggle HUD window | `Cmd/Ctrl+Shift+H` (fallback `Alt+Shift+H`) |
+| Stop all agents | `⌃⌥⌘.` (Control+Option+Command+.) on Mac, `Ctrl+Alt+Shift+.` on Windows and Linux |
 
 The Quick Chat window loads the workspace UI with `/?mini=1`.
 
 If another app already owns one of these chords, Allternit can't register it and the shortcut does nothing. The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
+
+### Stop all
+
+The Stop all key stops every agent that is driving a computer, from any app. When you press it, Desktop does three things in order:
+
+1. It halts the computer-use driver on this computer over the driver's own local socket. This does not wait on the Allternit API, so it works offline.
+2. It asks the API to stop all your agent runs (`POST /api/v1/computer-agents/stop-all`, 2 second timeout). Agents on your other computers stop too.
+3. If the API can't be reached, Desktop keeps the request and retries when the API is back, and every 10 seconds for 2 minutes.
+
+A notification says "Stopped N agents", or "Stopped this Mac's agent. Couldn't reach Allternit; will retry." when the API was out of reach.
+
+After a Stop all, the driver on this computer stays stopped and refuses every action until you resume it. The banner "Stopped on this Mac · Resume" shows at the top of the Agents tab in Computers and at the top of the chat's agents pane. Click **Resume** to let agents drive again. Agents never resume themselves.
+
+You can change the key in Settings → Computers → Safety. A key that another app already holds is never taken: Desktop tries the default key, and if that fails too, Safety shows "Hotkey unavailable: taken by another app". The key you saved is read when the API starts, so a change applies after a restart. Developers: the contract is in [Agents wall contract](/dev/agents-wall-contract).
 
 ## Menu bar icon
 
@@ -54,6 +69,10 @@ A bot can read your recent iMessage and SMS chats on this Mac and ask to send a 
 - **Drafts on any computer.** Without this setting, a bot can still write a draft you send yourself from your phone.
 
 Allternit opens the Messages database read-only and never changes it. The database layout and the AppleScript send are not official Apple interfaces and can break after a macOS update. Routes and tools: [Messages on the Mac](/api/system-surfaces#messages-on-the-mac).
+
+## Messages on your iPhone
+
+When Native Bridge is on, a text an agent wants to send from your iPhone (or an Android phone through Phone Link) appears in **Needs you**. The review screen shows the exact recipient, a group label for group chats, the full text, a countdown and **Don't Send** and **Send**. The dialog says "Type: text". Send is allowed only from this screen, never from a notification. Deny works anywhere. A text expires 30 minutes after the agent asked. Settings → Devices → **Messages on your iPhone** shows the chats shared with each agent and lets you remove send, remove attachments or revoke. You cannot add chats here: that is done only on the iPhone. Guide: [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
 
 ## HUD
 
@@ -506,6 +525,25 @@ The top of the sidebar shows the mode's wordmark, the same as the phone menu: A:
 The selected mode, rail tab and **New** row have a translucent glass highlight with a fine Allternit double-slash detail, and no coloured strip on the left edge. Icons respond to hover and press; keyboard focus stays visible. Motion and transparency follow your system accessibility preferences.
 
 Developer notes: the controls are `RailControls` in `src/shell/FloatingWidgets.tsx`; the mode list is `src/shell/mode-buttons.ts`. `src/shell/titlebar-clearance.ts` owns the traffic-light offset (72px in Electron, 4px on the web and in full screen). It listens for the Desktop preload's `enter-full-screen` / `leave-full-screen` window events, and it updates `--titlebar-traffic-w` / `--titlebar-controls-w` for any top bar that pads past the controls. The sidebar wordmark is `src/shell/rail/RailWordmark.tsx`.
+
+## Window and panes
+
+The Desktop window can be as small as 600 x 400 (it was 1024 x 768). The window is still capped to your screen's work area.
+
+- **Rail over the view.** When the rail and the view do not both fit, the rail slides over the view with a dim layer behind it instead of squeezing the view. Click outside, press Escape, or press the sidebar shortcut to close it. Opening a view from the rail closes it too. With reduced motion there is no slide.
+- **Side pane.** The side pane keeps its own column. It never closes, resizes or moves because of window size. The view next to it shrinks to fit, with no sideways scroll at 600 wide.
+- **Small mouse windows keep desktop sizes.** A narrow window with a mouse keeps 28 px controls and the Desktop rail. The touch drawer is for touch screens.
+- **Drag the window** from any empty space in the title bar. Buttons, links and tabs in the bar still click.
+- **Rail footer.** More, Search and your account row stay at the bottom of the rail while the list scrolls.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘\ / Ctrl+\ | Show or hide the sidebar |
+| ⌘⇧\ / Ctrl+Shift+\ | Show or hide the side pane |
+
+Tooltips on both toggles show their shortcut. An empty side pane lists the panel kinds (Artifact, Changes, Activity) as buttons.
+
+Developer notes: `src/shell/layout/resolve-shell-layout.ts` decides the rail mode from the shell frame width (a ResizeObserver in `ShellFrame.tsx`). See [Sidebar layout](/architecture/sidebar-layout#push-or-overlay). The minimum size is set on the main window in `surfaces/allternit-desktop/src/main/unified-main.ts`.
 
 ## Approvals
 

@@ -12,6 +12,7 @@
 import { readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { cmd } from "@/cli/commands/cmd"
+import type { Argv } from "yargs"
 import { UI } from "@/cli/ui"
 import * as prompts from "@clack/prompts"
 import { bootstrap } from "@/cli/bootstrap"
@@ -58,6 +59,22 @@ import {
   listBotRoutines,
   removeBotRoutine,
 } from "@/runtime/bots/bot-routines"
+import {
+  abilityLines,
+  abilityPatch,
+  fetchAbilities,
+  fetchStyle,
+  fetchTriggers,
+  parseAbilityRef,
+  parseAccent,
+  parsePermissionLevel,
+  permissionLabel,
+  putAbilities,
+  saveStyle,
+  styleLines,
+  stylePatchFromArgs,
+  triggerLines,
+} from "@/runtime/bots/bot-workspace"
 import { classifyFailure } from "@/runtime/bots/failure-reasons"
 import { Bus } from "@/shared/bus"
 import { Session } from "@/runtime/session"
@@ -342,6 +359,10 @@ export const BotCreateCommand = cmd({
         type: "string",
         describe: "path to a SOUL.md file to seed the persona (default: starter template)",
       })
+      .option("accent", {
+        type: "string",
+        describe: "accent colour as a 6-digit hex, e.g. #3D6BFF",
+      })
       .example("gizzi agents bot create research-buddy --title 'Research Buddy'", "create a bot")
       .example(
         "gizzi agents bot create reviewer --model claude-cli/claude-sonnet-5-5 --soul ./SOUL.md",
@@ -367,6 +388,7 @@ export const BotCreateCommand = cmd({
         description: args.description as string | undefined,
         model: change.model !== undefined ? change.model : brain,
         botBrain: change.botBrain,
+        accent: args.accent !== undefined ? parseAccent(args.accent as string) : undefined,
         soul,
       })
       printBrainChange(change)
@@ -453,6 +475,7 @@ async function printBot(bot: Bot): Promise<void> {
     UI.println(`  Runtime:           ${r ? `${r.name} (${r.id})` : bot.botBrain.runtime}`)
     if (bot.botBrain.autoSwitchedFrom) UI.println(`  Brain switched from: ${bot.botBrain.autoSwitchedFrom}`)
   }
+  UI.println(`  Accent:            ${bot.accent ?? "—"}`)
   UI.println(`  Avatar:            ${bot.avatar ? bot.avatar.kind : "—"}`)
   UI.println(
     `  Canonical session: ${
@@ -511,6 +534,10 @@ export const BotEditCommand = cmd({
       .option("model", {
         type: "string",
         describe: "same as --brain (kept for older scripts)",
+      })
+      .option("accent", {
+        type: "string",
+        describe: "accent colour as a 6-digit hex, e.g. #3D6BFF",
       }),
   handler: async (args) => {
     await guard(async () => {
@@ -518,12 +545,13 @@ export const BotEditCommand = cmd({
       const brain = pickedBrain(args)
       const runtime = args.runtime as string | undefined
       const hasPatch =
+        args.accent !== undefined ||
         args.title !== undefined ||
         args.description !== undefined ||
         brain !== undefined ||
         runtime !== undefined
       if (!hasPatch) {
-        throw new BotStoreError("nothing to update — pass at least one of --title, --description, --runtime, --brain")
+        throw new BotStoreError("nothing to update — pass at least one of --title, --description, --runtime, --brain, --accent")
       }
       let change: BrainChange = {}
       if (brain !== undefined || runtime !== undefined) {
@@ -538,6 +566,7 @@ export const BotEditCommand = cmd({
         description: args.description as string | undefined,
         model: change.model,
         botBrain: change.botBrain,
+        accent: args.accent !== undefined ? parseAccent(args.accent as string) : undefined,
       })
       printBrainChange(change)
       UI.println(UI.Style.TEXT_SUCCESS + `✓ Bot '${bot.name}' updated` + UI.Style.RESET)
@@ -877,6 +906,125 @@ export const BotRoutineRemoveCommand = cmd({
   },
 })
 
+const botArg = <T>(yargs: Argv<T>) =>
+  yargs.positional("name", { describe: "bot name (or a platform bot id)", type: "string", demandOption: true })
+
+export const BotTriggersCommand = cmd({
+  command: "triggers <name>",
+  describe: "List what wakes a bot: schedules, webhooks and connector events",
+  builder: (yargs) => botArg(yargs),
+  handler: async (args) => {
+    await guard(async () => {
+      for (const line of triggerLines(await fetchTriggers(args.name as string))) UI.println(line)
+      exitOk()
+    })
+  },
+})
+
+const AbilitiesAddCommand = cmd({
+  command: "add <name> <ability>",
+  describe: "Add a Catalog item, as <kind>:<id> (connector, skill, plugin or tool)",
+  builder: (yargs) =>
+    botArg(yargs).positional("ability", { describe: "<kind>:<id>, e.g. skill:research", type: "string", demandOption: true }),
+  handler: async (args) => {
+    await guard(async () => {
+      const name = args.name as string
+      const ref = parseAbilityRef(args.ability as string)
+      const next = await putAbilities(name, abilityPatch(await fetchAbilities(name), "add", ref))
+      UI.println(UI.Style.TEXT_SUCCESS + `✓ Added ${ref.kind}:${ref.id}` + UI.Style.RESET)
+      for (const line of abilityLines(next)) UI.println(line)
+      exitOk()
+    })
+  },
+})
+
+const AbilitiesRemoveCommand = cmd({
+  command: ["remove <name> <ability>", "rm <name> <ability>"],
+  describe: "Remove a Catalog item, as <kind>:<id>",
+  builder: (yargs) =>
+    botArg(yargs).positional("ability", { describe: "<kind>:<id>, e.g. skill:research", type: "string", demandOption: true }),
+  handler: async (args) => {
+    await guard(async () => {
+      const name = args.name as string
+      const ref = parseAbilityRef(args.ability as string)
+      const next = await putAbilities(name, abilityPatch(await fetchAbilities(name), "remove", ref))
+      UI.println(UI.Style.TEXT_SUCCESS + `✓ Removed ${ref.kind}:${ref.id}` + UI.Style.RESET)
+      for (const line of abilityLines(next)) UI.println(line)
+      exitOk()
+    })
+  },
+})
+
+export const BotAbilitiesCommand = cmd({
+  command: "abilities [name]",
+  describe: "List the Catalog items a bot has, by kind; add or remove one",
+  builder: (yargs) =>
+    yargs
+      .positional("name", { describe: "bot name (or a platform bot id)", type: "string" })
+      .command(AbilitiesAddCommand)
+      .command(AbilitiesRemoveCommand)
+      .example("gizzi agents bot abilities research-buddy", "list")
+      .example("gizzi agents bot abilities add research-buddy skill:research", "add a skill"),
+  handler: async (args) => {
+    if (!args.name) return
+    await guard(async () => {
+      for (const line of abilityLines(await fetchAbilities(args.name as string))) UI.println(line)
+      exitOk()
+    })
+  },
+})
+
+export const BotPermissionCommand = cmd({
+  command: "permission <name> [level]",
+  describe: "Show or set how often a bot asks first: ask, low_risk or all",
+  builder: (yargs) =>
+    botArg(yargs).positional("level", {
+      describe: "ask (Ask every time), low_risk (Allow low-risk), all (Allow all)",
+      type: "string",
+    }),
+  handler: async (args) => {
+    await guard(async () => {
+      const name = args.name as string
+      if (args.level === undefined) {
+        const a = await fetchAbilities(name)
+        UI.println(`Permission: ${permissionLabel(a.permission_level ?? "low_risk")}`)
+        exitOk()
+      }
+      const level = parsePermissionLevel(args.level as string)
+      const next = await putAbilities(name, { permission_level: level })
+      UI.println(UI.Style.TEXT_SUCCESS + `✓ Permission: ${permissionLabel(next.permission_level ?? level)}` + UI.Style.RESET)
+      exitOk()
+    })
+  },
+})
+
+export const BotStyleCommand = cmd({
+  command: "style <name>",
+  describe: "Show or set a bot's Behavior: warmth, enthusiasm, headers, emoji, instructions",
+  builder: (yargs) =>
+    botArg(yargs)
+      .option("warmth", { type: "string", describe: "less | default | more" })
+      .option("enthusiasm", { type: "string", describe: "less | default | more" })
+      .option("headers", { type: "string", describe: "less | default | more (headers and lists)" })
+      .option("emoji", { type: "string", describe: "less | default | more" })
+      .option("instructions", { type: "string", describe: "extra instructions; an empty string clears them" })
+      .example("gizzi agents bot style research-buddy --warmth more --emoji less", "set two fields"),
+  handler: async (args) => {
+    await guard(async () => {
+      const name = args.name as string
+      const patch = stylePatchFromArgs(args)
+      if (Object.keys(patch).length === 0) {
+        for (const line of styleLines(await fetchStyle(name))) UI.println(line)
+        exitOk()
+      }
+      const next = await saveStyle(name, patch)
+      UI.println(UI.Style.TEXT_SUCCESS + `✓ Style saved for '${name}'` + UI.Style.RESET)
+      for (const line of styleLines(next)) UI.println(line)
+      exitOk()
+    })
+  },
+})
+
 export const BotRoutineCommand = cmd({
   command: "routine",
   describe: "Bot routines — cron jobs that deliver prompts into a bot's canonical chat (D3)",
@@ -947,6 +1095,10 @@ export const BotCommand = cmd({
       .command(BotChatCommand)
       .command(BotThreadsCommand)
       .command(BotRoutineCommand)
+      .command(BotTriggersCommand)
+      .command(BotAbilitiesCommand)
+      .command(BotPermissionCommand)
+      .command(BotStyleCommand)
       .command(BotPauseCommand)
       .command(BotResumeCommand),
   handler: async () => {},

@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tokens copied from the console (surfaces/platform.allternit.com/src/styles/global.css) so the
+   admin never imports the console bundle. Dark is the default; light via html[data-theme="light"]. */
+:root {
+  --bg-primary: #0b0b0c;
+  --bg-secondary: #141416;
+  --bg-tertiary: #1c1c1f;
+  --surface-canvas: #0a0a0c;
+  --surface-hover: rgba(255, 255, 255, 0.04);
+
+  --text-primary: #e5e5e5;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #71717a;
+  --ui-text-primary: #e5e5e5;
+  --ui-text-inverse: #0b0b0c;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.12);
+
+  --accent-primary: #ECECEB;
+  --accent-highlight: #f59e0b;
+  --accent-highlight-subtle: rgba(245, 158, 11, 0.12);
+  --status-success: #22c55e;
+  --status-warning: #f59e0b;
+  --status-error: #ef4444;
+
+  --font-allternit-sans: "Allternit Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-allternit-mono: "Allternit Mono", "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: var(--font-allternit-sans);
+  --font-mono: var(--font-allternit-mono);
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --bg-primary: #fafaf9;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #f5f5f4;
+  --surface-canvas: #f5f5f4;
+  --surface-hover: rgba(0, 0, 0, 0.04);
+
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-tertiary: #a8a29e;
+  --ui-text-primary: #1c1917;
+  --ui-text-inverse: #fafaf9;
+
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-default: rgba(0, 0, 0, 0.12);
+
+  --accent-primary: #1F1E1D;
+  --accent-highlight: #d97706;
+  --accent-highlight-subtle: rgba(217, 119, 6, 0.12);
+  --status-success: #16a34a;
+  --status-warning: #d97706;
+  --status-error: #dc2626;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+a { color: inherit; text-decoration: none; }
+button { font-family: inherit; }
+
+.clerk-page {
+  background: var(--bg-primary);
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }

@@ -15,6 +15,7 @@ import com.allternit.core.stream.ChatStreamEvent
 import java.io.IOException
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -97,6 +98,53 @@ class ChatViewModel(
         private set
     /** Called after a session is created or deleted, so the drawer's Recents reload. */
     var onSessionsChanged: () -> Unit = {}
+
+    val guidance = GuidanceStore(backend)
+    private var guidanceStartup: Pair<String, String>? = null
+
+    /** New-session navigation only: old server history and pending state are untouched. */
+    fun startNewGuidanceSession() {
+        if (isStreaming || isCreatingSession) return
+        val target = guidance.currentTarget
+        val bound = binding
+        startNewSession()
+        val runtime = bound?.runtimeId ?: target?.runtimeId
+        val folder = bound?.folder ?: target?.directory
+        if (runtime != null && folder != null) {
+            PendingStart.runtimeId = runtime
+            PendingStart.deviceName = bound?.deviceName ?: "Computer"
+            PendingStart.folder = StartFolderRef.Path(folder)
+            PendingStart.chatId = null
+            PendingStart.mode = bound?.mode
+        }
+    }
+
+    suspend fun selectGuidance(mode: String) {
+        guidanceStartup?.takeIf { it.first == currentSessionId }?.let { guidanceStartup = it.first to mode }
+        guidance.select(mode)
+    }
+
+    suspend fun refreshGuidance() {
+        val id = currentSessionId ?: return
+        if (guidance.busy || isLoadingHistory) return
+        val bound = binding
+        try {
+            val target = backend.guidanceTarget(id, bound)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (currentSessionId == id && binding == bound) guidance.refresh(target)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (currentSessionId == id && binding == bound && !guidance.busy) guidance.unavailable("Guidance unavailable. ${e.message}")
+        }
+    }
+
+    private suspend fun prepareInitialGuidance(sessionId: String, bound: StartBinding? = binding, runtimeId: String? = null) {
+        val pending = guidanceStartup ?: return
+        if (pending.first != sessionId) return
+        val target = backend.guidanceTarget(sessionId, bound, runtimeId)
+        guidance.initialize(target, pending.second)
+        guidanceStartup = null
+    }
 
     var sessionContext = SessionContext()
 
@@ -356,6 +404,8 @@ class ChatViewModel(
         messages = emptyList()
         branches = emptyList()
         editedVersions = emptyMap()
+        guidance.reset()
+        guidanceStartup = null
         currentSessionId = null
         binding = null
         startKey = null
@@ -369,6 +419,8 @@ class ChatViewModel(
         stopStreamingInternal(cancelImage = false)
         transientError = null
         computeGate = null
+        guidance.reset()
+        guidanceStartup = null
         currentSessionId = sessionId
         binding = null
         messages = emptyList()
@@ -434,11 +486,10 @@ class ChatViewModel(
     fun deleteCurrentSession(onDone: () -> Unit) {
         val id = currentSessionId ?: return
         if (browserImages?.request?.session == id) browserImages?.cancel()
-        localImages?.delete(id); refreshLocalImages()
-        if (id.startsWith("android-local-")) { startNewSession(); onSessionsChanged(); onDone(); return }
+        if (id.startsWith("android-local-")) { localImages?.delete(id); refreshLocalImages(); startNewSession(); onSessionsChanged(); onDone(); return }
         if (PlanThreadClient.isThreadId(id)) {
             scope.launch {
-                if (backend.planThreads.delete(id)) { startNewSession(); onSessionsChanged(); onDone() }
+                if (backend.planThreads.delete(id)) { localImages?.delete(id); refreshLocalImages(); startNewSession(); onSessionsChanged(); onDone() }
                 else transientError = "Couldn't delete this chat: Something went wrong on our side. Try again."
             }
             return
@@ -458,7 +509,102 @@ class ChatViewModel(
     // MARK: Sending
 
     /** The composer's send (iOS sendMessage): optimistic user bubble, then [startStream]. */
+    /** Contract B client: runtime sessions for the "To:" chip and bot threads on another runtime. */
+    private val runtimeSessionsClient by lazy { com.allternit.feature.chat.runtimes.RuntimeSessionsClient(backend) }
+
+    /**
+     * Contract E: a send aimed at a runtime (the composer's "To:" chip, or a bot thread whose runtime is not Allternit)
+     * starts or brings back that runtime's session on this chat, sends the text into it, then reloads the transcript so
+     * the `runtime_card` anchor appears. A `connect`-state session is not an error: the card shows its connect state.
+     * The user's message stays a normal bubble.
+     */
+    private fun sendToRuntimeSession(runtimeId: String, runtimeName: String?, text: String) {
+        if (isCreatingSession) return
+        val local = MessageRecord(id = "rt-user-${System.currentTimeMillis()}", role = "user", content = text)
+        messages = messages + local
+        var localSent = local
+        isCreatingSession = true
+        scope.launch {
+            try {
+                val sid = try { ensureSessionId(null) } catch (e: Exception) {
+                    messages = messages - local
+                    draftToRestore = text
+                    transientError = e.message ?: "Something went wrong. Try again."
+                    return@launch
+                }
+                val kind = if (sessionContext.agentId != null) "bot_thread" else "chat"
+                when (val r = runtimeSessionsClient.start(runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(sid, kind))) {
+                    is ApiResult.Ok -> {
+                        val session = r.value.session
+                        // Connect state: the card (after the reload) shows how to connect; nothing is sent.
+                        if (session.state != "connect") {
+                            val sent = runtimeSessionsClient.send(session.id, text)
+                            if (sent !is ApiResult.Ok) {
+                                transientError = "Couldn't send to ${runtimeName ?: session.name.ifBlank { "the runtime" }}. Try again."
+                                draftToRestore = text
+                            } else sent.value.userMessageId?.let { storedId ->
+                                // The server stored the message: the bubble takes its id, so the reload never shows it twice.
+                                val stored = local.copy(id = storedId)
+                                messages = messages.map { if (it.id == local.id) stored else it }
+                                localSent = stored
+                            }
+                        }
+                    }
+                    else -> {
+                        messages = messages - local
+                        draftToRestore = text
+                        transientError = "Couldn't reach ${runtimeName ?: "the runtime"}. Try again."
+                        return@launch
+                    }
+                }
+                // The anchor is written by the server; read the transcript back, keeping the typed bubble if the server did not store it.
+                when (val m = backend.listMessages(sid)) {
+                    is ApiResult.Ok -> if (currentSessionId == sid) {
+                        val rows = m.value.map(MessageRecord::fromWire)
+                        messages = if (rows.any { it.id == localSent.id || (it.role == "user" && it.content.trim() == text.trim()) }) rows else rows + localSent
+                    }
+                    else -> Unit
+                }
+            } finally {
+                isCreatingSession = false
+            }
+        }
+    }
+
+    /**
+     * Apps > Runtimes open: starts (or brings back) the runtime's session on this chat with nothing sent, then reads the
+     * transcript back so the `runtime_card` anchor shows at once. A `connect`-state session shows its connect card.
+     */
+    fun openRuntimeCard(runtimeId: String, runtimeName: String?) {
+        if (isCreatingSession) return
+        isCreatingSession = true
+        scope.launch {
+            try {
+                val sid = try { ensureSessionId(null) } catch (e: Exception) {
+                    transientError = e.message ?: "Something went wrong. Try again."
+                    return@launch
+                }
+                val kind = if (sessionContext.agentId != null) "bot_thread" else "chat"
+                if (runtimeSessionsClient.start(runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(sid, kind)) !is ApiResult.Ok) {
+                    transientError = "Couldn't reach ${runtimeName ?: "the runtime"}. Try again."
+                    return@launch
+                }
+                val m = backend.listMessages(sid)
+                if (m is ApiResult.Ok && currentSessionId == sid) messages = m.value.map(MessageRecord::fromWire)
+            } finally {
+                isCreatingSession = false
+            }
+        }
+    }
+
     fun send(request: ChatSendRequest) {
+        // Contract E: the chip's target, else a bot thread on a non-Allternit runtime (no @ needed). Plain text only.
+        val botRuntime = (sessionContext.botBrain?.get("runtime") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "allternit" }
+        val target = request.runtimeTargetId ?: botRuntime
+        if (target != null && request.attachments.isEmpty() && request.text.isNotBlank() && !isStreaming) {
+            sendToRuntimeSession(target, request.runtimeTargetName, request.text.trim())
+            return
+        }
         request.imagePrompt?.takeIf { request.personTurn }?.let { lastImageText = it }
         if (request.browserImage) { sendBrowserImage(request); return }
         // Image mode: a chat with a runtime sends normally (image_prompt rides along); a phone-only chat
@@ -482,6 +628,8 @@ class ChatViewModel(
     private fun sendToRuntime(request: ChatSendRequest) {
         val trimmed = request.text.trim()
         if (trimmed.isEmpty() || isStreaming || isCreatingSession || browserImages?.request != null) return
+        // Product activity: that a message was sent, with the model id. Never the text.
+        com.allternit.core.api.ActivityClient.track("chat.sent", *listOfNotNull(com.allternit.core.api.ActivityClient.id(request.runtimeModelId?.substringAfter('/'))?.let { "model_id" to it as Any }, "count" to (1 as Any)).toTypedArray())
         imagePersonTurn = request.personTurn
         val userId = UUID.randomUUID().toString()
         messages = messages + MessageRecord(id = userId, role = "user", content = trimmed, attachmentNames = request.attachments.map { it.name })
@@ -670,7 +818,7 @@ class ChatViewModel(
                 }
                 // Start anywhere: the first message with a picked computer starts a session there and
                 // binds this thread to it; a bound thread keeps going to the same computer.
-                val bound = binding ?: if (currentSessionId == null && PendingStart.appliesTo(null, messages.count { it.role == "user" } > 1)) startOnPicked(text, hasFiles = staged.isNotEmpty()) else null
+                val bound = binding ?: if (currentSessionId == null && PendingStart.appliesTo(null, messages.count { it.role == "user" } > 1)) startOnPicked(text) else null
                 if (bound?.isTerminal == true) {
                     // The CLI got the message as its prompt; the thread now shows its terminal (ChatPage).
                     ensureSessionId(agentModeId, bound)
@@ -683,20 +831,19 @@ class ChatViewModel(
                     return@launch
                 }
                 if (bound != null) {
-                    // An engine-bound thread drives the session the start opened, on its computer (web
-                    // send.ts): the first message went in as the start's prompt; later ones go to
-                    // remote-control `…/messages`. The reply follows that session's events.
+                    // An engine-bound thread drives the native session on its computer.
+                    // Every prompt follows explicit Guidance initialization through remote-control.
                     val first = binding == null
                     ensureSessionId(agentModeId, bound)
                     binding = bound
+                    prepareInitialGuidance(currentSessionId ?: error("Session missing"), bound)
                     isCreatingSession = false
                     requestStartedAt = System.currentTimeMillis()
                     firstDeltaAt = null
                     startPermissionPolling(currentSessionId ?: "")
-                    // The start carried the first message as its prompt, unless it had files.
-                    val viaMessages = !first || staged.isNotEmpty()
+                    // The start did not run a model turn.
                     val since = if (first) 0 else BoundEngine.messages(backend, bound)?.size ?: 0
-                    if (viaMessages) {
+                    run {
                         val files = staged.map { a ->
                             val (bytes, mediaType) = withContext(Dispatchers.IO) { readAttachment(a) } ?: throw SendException(uploadFailed(a.name))
                             if (bytes.size > BoundEngine.MAX_FILE_BYTES) throw SendException("${a.name} is too big to send to ${bound.deviceName} (10 MB at most).")
@@ -722,6 +869,7 @@ class ChatViewModel(
                     is RelayPick.Failed -> if (pick.gate) throw GateException(ComputeGateReason.NoComputer) else throw SendException(pick.message)
                 }
                 val sessionId = ensureSessionId(agentModeId)
+                prepareInitialGuidance(sessionId, runtimeId = runtimeId)
                 isCreatingSession = false
                 requestStartedAt = System.currentTimeMillis()
                 firstDeltaAt = null
@@ -1077,7 +1225,7 @@ class ChatViewModel(
      * relay to THAT computer). Gizzi (`allternit`) is an engine session the chat drives; any other CLI is a
      * pane terminal that gets [text] as its prompt. Null when no computer is picked (today's path).
      */
-    private suspend fun startOnPicked(text: String, hasFiles: Boolean = false): StartBinding? {
+    private suspend fun startOnPicked(text: String): StartBinding? {
         val runtimeId = PendingStart.runtimeId ?: return null
         val deviceName = PendingStart.deviceName ?: "your computer"
         val runtime = contractRuntime((sessionContext.botBrain?.get("runtime") as? JsonPrimitive)?.content ?: "allternit")
@@ -1091,8 +1239,8 @@ class ChatViewModel(
         val picked = PendingStart.mode
         val origin = StartOrigin(surface = "android", deviceName = android.os.Build.MODEL ?: "Android phone", depth = 0)
         val key = startKey ?: UUID.randomUUID().toString().also { startKey = it }
-        val request = StartRequest(folder = folder, runtime = runtime, mode = picked, // Gizzi with files: start with no prompt, then the first message (text + files) goes to remote-control.
-            prompt = if (runtime == "allternit" && hasFiles) null else strippedText(text), origin = origin)
+        val request = StartRequest(folder = folder, runtime = runtime, mode = picked, // Native startup applies Guidance before remote-control receives the prompt.
+            prompt = if (runtime == "allternit") null else strippedText(text), origin = origin)
         val binding = when (val r = SessionStartClient.start(backend, runtimeId, request, key)) {
             is StartResult.Ok -> when (val v = r.value) {
                 is StartResponse.Engine -> StartBinding(runtimeId, deviceName, v.directory.ifEmpty { (folder as? StartFolderRef.Path)?.path.orEmpty() }, runtime,
@@ -1133,6 +1281,7 @@ class ChatViewModel(
         return when (val r = backend.createSession(name, ctx.originSurface, ctx.agentId, ctx.agentName, agentModeId ?: ctx.agentModeId, bound?.mode?.id ?: PendingStart.mode?.id ?: ctx.permissionMode, ctx.sessionMode, botBrain = ctx.botBrain, extraMetadata = extra)) {
             is ApiResult.Ok -> {
                 currentSessionId = r.value.id
+                if (bound?.isTerminal != true && GuidanceDraft.isExplicit) guidanceStartup = r.value.id to GuidanceDraft.mode
                 // The + sheet's Permission pick was for this chat only.
                 PendingStart.mode = null
                 onSessionsChanged()

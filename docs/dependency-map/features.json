@@ -777,10 +777,16 @@
         "allternit-ai/src/components/browser-pane",
         "allternit-ai/src/lib/agent-cursor",
         "allternit/cmd/allternit-api/src/aci_*",
+        "allternit/cmd/allternit-api/src/aci_routes.rs",
         "allternit/cmd/allternit-api/src/computer_*",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
         "allternit/cmd/allternit-api/src/vnc_*",
+        "allternit/cmd/gizzi-code/src/runtime/integrations/acp/agent.ts",
+        "allternit/surfaces/allternit-desktop/src/main/unified-main.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/ACI/Views/ACIComputersPane.swift",
         "allternit/sdk/computer-driver",
         "allternit/mcp/computers-server",
+        "allternit/mcp/computers-server/src/server.ts",
         "allternit/platform/packages/computer-use-protocol",
         "allternit/domains/computer-use/suite",
         "allternit/domains/computer-use/driver",
@@ -965,7 +971,9 @@
         "allternit/cmd/gizzi-code/src/runtime/context/config/config.ts",
         "allternit-ai/src/views/customize/section-directory.ts",
         "allternit-ai/src/components/webhooks",
-        "allternit-ai/src/lib/webhooks"
+        "allternit-ai/src/lib/webhooks",
+        "allternit-ai/src/components/connectors/ConnectionHardware.tsx",
+        "allternit-ai/src/components/connectors/connection-hardware.css"
       ],
       "decisions": [
         {
@@ -979,6 +987,10 @@
         {
           "on": "2026-11-03",
           "note": "Eoj: Messaging channels are connector cards with their own page; plugin covers fill the card; Discover catalogs for MCP servers (15, each connected in gizzi), commands (12) and CLI tools (the coding-CLI catalog with install and sign-in); one shared capability scan per page. MCP Apps: own look, full list with 'Has a screen' first; Allternit draws screens for apps that ship none (vendor look packs + per-tool screen maps), depth pending Eoj's pick."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj: build only the plug/socket/cable/seating visual into existing connector and MCP items. Keep existing List/Grid/Deck icons. No mock size controls, mock data or destination selector. Bot socket labels use actual bot names. The dock lip must cover the inserted plug tip."
         }
       ],
       "evidence": [
@@ -1016,9 +1028,34 @@
         "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/events.rs",
         "allternit/cmd/allternit-api/src/agent_session_routes.rs",
         "allternit/cmd/allternit-api/src/mcp_event_automations.rs",
+        "allternit/cmd/allternit-api/src/event_notify_prefs.rs",
+        "allternit/cmd/allternit-api/src/mcp_events_overview.rs",
+        "allternit/cmd/allternit-api/src/mcp_event_templates.rs",
+        "allternit/cmd/allternit-api/assets/event_templates.json",
+        "allternit/cmd/allternit-api/src/mcp_watch_store.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/mcp_events_stream.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/mcp_edge.rs",
+        "allternit/mcp/mcp-client/src/events_stream.rs",
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/events-listener.ts",
+        "allternit/cmd/gizzi-code/src/runtime/services/mcp/events-view.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/mcp.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/PromptInput/EventsStatusRow.tsx",
+        "allternit-ai/src/views/catalog/CatalogEvents.tsx",
+        "allternit-ai/src/components/mcp/ConnectorEventsSection.tsx",
+        "allternit-ai/src/lib/ai/mcp/events-overview-api.ts",
+        "allternit-ai/src/lib/ai/mcp/connector-watches-api.ts",
+        "allternit-ai/src/views/tasks/AutomationEvents.tsx",
+        "allternit-ai/src/views/tasks/automation-events.ts",
+        "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/allternit_events.rs",
+        "allternit/cmd/allternit-api/src/webhook_subscription_routes.rs",
         "allternit-ai/src/lib/app-screens",
-        "allternit-ai/src/components/app-screens"
+        "allternit-ai/src/components/app-screens",
+        "allternit-ai/src/views/settings/NotificationsPanel.tsx",
+        "allternit-ai/src/components/chat/WatchingStrip.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features",
+        "allternit/surfaces/allternit-mobile/android/feature/push"
       ],
       "decisions": [
         {
@@ -1048,6 +1085,14 @@
         {
           "on": "2026-11-04",
           "note": "Eoj picked all three deep-experience steps: host vendors' own MCP Apps UI, chat cards drawn from the screen catalog, and search/detail/compose/overview views for the top 50-100 apps."
+        },
+        {
+          "on": "2026-12-04",
+          "note": "Wave 3 UI: Settings > Notifications > Events from apps (Push/Digest/Mute per row, digest window), Approve/Deny/Open push buttons with an Android App events channel, rule filters (up to 8) and digest window on web and Desktop only, watching strip with Raise limit (defaults 20 per watch, 60 per user, $1.00 per day). ai #1640 #1641, platform #3655 #3661 #3675-#3678."
+        },
+        {
+          "on": "2026-12-04",
+          "note": "Eoj: Events live in Catalog > MCP (like webhooks), universal and not in ACI; they ship with the app as official templates and community templates are added later through reviewed PRs; webhooks show in Automation Tasks with the events. \"the events in mcp apps are ones we should have tha tship with the app so that they have templates and then we add more that are community based. as far as autmation tasks we should add webhooks in ther with the events because we aer doing events.\" Wave 4: platform #3692 #3693 #3696 #3697 #3698 #3699 #3701, ai #1643 #1645 #1646 #1647; docs: guides/mcp-events.mdx, guides/event-templates.mdx, api/connector-events.mdx. iOS and Android parts are written from the plan until the native pass confirms them."
         }
       ],
       "evidence": [
@@ -3348,10 +3393,10 @@
     },
     {
       "id": "feature:session-overview",
-      "label": "All chats at a glance (session overview: list + grid + deck)",
+      "label": "All chats at a glance (session overview and date browsing)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Every open session of the current mode as live cards (latest reply, working / needs you / new reply, last activity) in a two-column grid or a sideways deck, with a project dropdown filter and no visible scrollbars. Home = chats (including former Cowork sessions), Code = code threads by repo, ACI = agent runs; a bot's deck Threads tab uses the same component for its threads (Take it / Not now on suggestions, x marks done) and its Tasks tab became nested dropdowns (thread > step > subagent). Closing a card archives (metadata.archived / setCodeSessionArchived). Desktop: Open all recents / Open all code recents open on the cards with a List switch back to RecentsView / ThreadsView. Phone (ai.allternit.com phone layout + m.allternit.com): count button in the Chats and Code headers and See all over drawer Recents open PhoneOverviewOverlay. List · Grid · Deck is the standard switch on every overview (OverviewLayoutSwitch): built-in list rows, or the caller's own list (group chat roster rows; Desktop Recents / Code Recents list pages). Projects (ProjectView + BotProjectsListView via ProjectsOverview) and Artifacts (ArtifactsView preview cards) use the same switch. Code's session switcher (CodeSessionSwitcher, top right of the Code view) follows the mode: Threads in thread mode, Terminals in Terminal mode; See all opens the Code overview on that kind in List, Grid or Deck.",
+      "description": "Every open session of the current mode as live cards (latest reply, working / needs you / new reply, last activity) in a two-column grid or a sideways deck, with a project dropdown filter and no visible scrollbars. Home = chats (including former Cowork sessions), Code = code threads by repo, ACI = agent runs; a bot's deck Threads tab uses the same component for its threads (Take it / Not now on suggestions, x marks done) and its Tasks tab became nested dropdowns (thread > step > subagent). Closing a card archives (metadata.archived / setCodeSessionArchived). Desktop: Open all recents / Open all code recents open on the cards with a List switch back to RecentsView / ThreadsView. Phone (ai.allternit.com phone layout + m.allternit.com): count button in the Chats and Code headers and See all over drawer Recents open PhoneOverviewOverlay. List · Grid · Deck is the standard switch on every overview (OverviewLayoutSwitch): built-in list rows, or the caller's own list (group chat roster rows; Desktop Recents / Code Recents list pages). Projects (ProjectView + BotProjectsListView via ProjectsOverview) and Artifacts (ArtifactsView preview cards) use the same switch. Code's session switcher (CodeSessionSwitcher, top right of the Code view) follows the mode: Threads in thread mode, Terminals in Terminal mode; See all opens the Code overview on that kind in List, Grid or Deck. Date browsing in Search, Recents and session overviews adds List / Week / Month / Year, Monday-first local days, daily counts and month drill-down, based on last activity of loaded sessions. Existing search, filters and open actions remain in use; invalid dates stay accessible separately. Native iOS and Android have their own calendar components.",
       "touches": [
         "allternit-ai/src/components",
         "allternit-ai/src/views",
@@ -3362,7 +3407,11 @@
         "allternit-ai/src/components/ui/polish",
         "allternit-ai/src/shell/rail",
         "allternit-ai/src/views/code/ThreadsView.tsx",
-        "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx"
+        "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx",
+        "allternit-ai/src/components/date-browser",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell",
+        "allternit/surfaces/allternit-mobile/android/feature/shell"
       ],
       "decisions": [
         {
@@ -3384,6 +3433,18 @@
         {
           "on": "2026-12-03",
           "note": "Desktop feedback 12-03 (Eoj, R45.4, R47, R54; not built, not live): hover preview (400 ms, last messages) on Code Sessions cards for threads and terminal sessions as well as the rail and the overview; the Code sessions overview keeps one width and one top in List, Grid and Deck; the Sessions title docks into the top bar on scroll. Phones peek by holding a card. Docs: guides/session-overview.mdx, code/terminal-and-prompt.mdx."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj supplied lueR-rp2FEv29JB8.mp4 and requested date browsing in Search, Recents and viewing sessions. Added calendar views alongside current layouts, using last activity of loaded sessions, local day boundaries and existing navigation. Working-tree change; not built or live."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj corrected the date-view control: one capsule with the current view and a menu that changes the content layout, replacing the row of List/Week/Month/Year buttons. Applied to shared web/phone/PWA and native iOS/Android controls. Local source edits; not built or live."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Eoj clarified the exact standard: icon only, no text or dropdown, press cycles List → Week → Month → Year. Web reuses ViewSwitchButton with date options; native controls follow their existing 44-point icon cycle pattern. This supersedes the labelled capsule menu."
         }
       ],
       "evidence": [
@@ -4180,12 +4241,23 @@
         "allternit/cmd/allternit-api/src/skill_use.rs",
         "allternit/cmd/allternit-api/src/agent_workspace_routes.rs",
         "allternit/cmd/allternit-api/src/v1_routes.rs",
-        "allternit/cmd/allternit-api/migrations/V284__skill_use.sql"
+        "allternit/cmd/allternit-api/migrations/V284__skill_use.sql",
+        "allternit/cmd/allternit-api/src/mcp_events_client.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/bot.ts",
+        "allternit/cmd/gizzi-code/src/runtime/bots",
+        "allternit-ai/src/views/bots",
+        "allternit-ai/src/components/bots/look",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/CreateBot/BotLookEditor.swift"
       ],
       "decisions": [
         {
           "on": "2026-10-31",
           "note": "Eoj approved Hermes parity: the workspace root is canonical for SOUL.md, USER.md, AGENTS.md, TOOLS.md and HEARTBEAT.md (web Soul edits under .allternit/bot never reached chat). Legacy paths map to root; newer mtime wins and the loser is kept as .pre-unify. File GET returns a sha256 hash and PUT takes expected_hash (409 on mismatch). USER.md now joins the chat prompt after the instruction files; a root AGENTS.md also reaches the prompt. Skill use is recorded from the agent-chat stream (skill_use, V284) and feeds /bot-hub/:id/summary and /memory-map. Spend is not recorded, so Usage shows sessions."
+        },
+        {
+          "on": "2026-12-06",
+          "note": "Shell IA 12-04: bot settings hub (Limits with a Quiet hours row linking to the account setting), per-bot Behavior, Look sheet with Banner colour. Files still on unmerged branches, to be named here after the train: allternit-api bot_triggers_routes.rs and behavior_style.rs, gizzi-code runtime/bots/behavior-style.ts, allternit-ai src/views/bots/settings, Android BotSettingsHub.kt, BotAccentPalette.kt, backdrop/BotLookSheet.kt, iOS Features/Bots/Look."
         }
       ],
       "evidence": [
@@ -4625,12 +4697,22 @@
         "allternit-ai/src/lib/agents/memory-client.ts",
         "allternit/surfaces/allternit-mobile/ios/Features/Settings/MemorySettingsView.swift",
         "allternit/surfaces/allternit-mobile/ios/Core/API/MemoryFactsClient.swift",
-        "allternit/cmd/gizzi-code/src/cli/commands/memory.ts"
+        "allternit/cmd/gizzi-code/src/cli/commands/memory.ts",
+        "allternit/cmd/allternit-api/src/memory_*",
+        "allternit/cmd/gizzi-code/src/runtime/memory",
+        "allternit-ai/src/views/settings",
+        "allternit-ai/src/views/bots/BotMemoryTab.tsx",
+        "allternit/surfaces/allternit-mobile/android/feature/settings/src/main/java/com/allternit/feature/settings/MemoryPages.kt",
+        "allternit/surfaces/docs/guides/memory.mdx"
       ],
       "decisions": [
         {
           "on": "2026-11-12",
           "note": "Built on feat/frontier-lane1, not yet released."
+        },
+        {
+          "on": "2026-12-06",
+          "note": "Shell IA 12-04: Settings > Memory becomes a hub (status strip, Summary + Ask, Saved list, Behavior, Reflect) and bots get a Memory page (BotMemoryPage). New files land with the build train and are covered by these folders and globs: allternit-api memory_summary.rs and reflect_routes.rs, gizzi-code runtime/memory/summary.ts, runtime/reflect/, runtime/server/routes/reflect.ts, runtime/tools/builtins/memory-update.ts, allternit-ai src/views/settings/memory and src/views/bots/BotMemoryPage.tsx, Android feature/bots MemoryHub.kt. Name each file here once it is on main."
         }
       ],
       "evidence": [
@@ -5547,10 +5629,10 @@
     },
     {
       "id": "feature:runtime-views",
-      "label": "Runtime views",
+      "label": "Runtimes as MCP apps (runtime cards)",
       "product": "product:digital-twin",
       "status": "building",
-      "description": "Every runtime gets its own view of a bot's work: the View switch (Allternit / Runtime / Split, Split hidden below 900 px) draws the runtime's terminal or app look from the registry's data-only look tokens, or frames its live web app from the user's computer. The runtime/brain picker sits beside it. Same feature on Desktop, web, PWA, iOS, Android and Gizzi.",
+      "description": "Every runtime is an MCP app: one live card per runtime session in any Allternit chat (never ends; @ Runtimes tab and a sticky To: chip start or bring it back), drawn from the registry's data-only look tokens (CLI look, Desktop look) or a connect state for launch-only vendor bots. Code > Terminal \"/\" and gizzi /runtime open tether the real CLI to the same session. Served by /api/v1/runtime-sessions and the mcp/runtimes MCP server. Same feature on Desktop, web, PWA, iOS, Android and Gizzi. Not live yet.",
       "touches": [
         "allternit/cmd/allternit-api/src/cli_*",
         "allternit/cmd/allternit-api/src/runtime_live.rs",
@@ -5568,13 +5650,74 @@
         {
           "on": "2026-11-20",
           "note": "Look config is data only (palette, glyphs, banner lines, step verbs, footer slots) so Swift and Kotlin draw it; agentView {view, look} is a separate config key so old clients saving botBrain don't wipe it. Phones show the look pack plus 'Open on your computer' for live web apps."
+        },
+        {
+          "on": "2026-12-03",
+          "note": "Redirect: runtime looks are MCP apps, not a full-screen view. One live card per runtime session that never ends; sticky To: chip; outside starts need approval in Ready for you; Split and the Runtime/Allternit view switch are removed everywhere; bot threads use the card. New: catalog fields connect/terminal/desktopApp, /api/v1/runtime-sessions, mcp/runtimes (scope runtimes:act), Code terminal slash, gizzi /runtime open. Docs: guides/runtime-views.mdx, api/runtime-sessions.mdx. Train-ready PRs, not live."
         }
       ],
       "evidence": [
+        "allternit/surfaces/docs/guides/runtime-views.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
         "allternit/cmd/gizzi-code/src/runtime/providers/discovery/runtime-registry.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/runtimes.rs",
         "allternit/cmd/allternit-api/src/bot_brain.rs",
         "allternit/cmd/allternit-api/src/runtime_live.rs"
+      ]
+    },
+    {
+      "id": "feature:vendor-bot-cards",
+      "label": "Vendor bot cards (live runtime cards)",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "Grok Bot, dots, Claude Duet, Muse and other vendor bots as live runtime cards: Connect account, App look and Live window, approvals only the person answers, standing allows (Always allow, never money or send-as-you, revocable), Reopen app, handoff strip. Bot identity comes from its key or session, never arguments (identity_mismatch 403). Not live yet; only Claude Duet and dots checked by hand.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/runtime_sessions.rs",
+        "allternit/cmd/allternit-api/src/runtime_session_gateway.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/mcp_vendor_bots.rs",
+        "allternit/cmd/allternit-api/src/mcp_runtimes.rs",
+        "allternit/cmd/allternit-api/assets/runtime-card.v1.html",
+        "allternit/cmd/gizzi-code/src/runtime/tools/mcp/bundled.ts",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match the server PRs 3656 to 3668: standing allows with GET and DELETE /runtime-sessions/:id/allows, money and send-as-you never covered; bot identity from key or session (identity_mismatch); proactive set in binding capabilities (Duet at connect); runtime_session_chain app-only tool (Pause chain from the card); Gizzi bot sessions send their bot id. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/vendor-bot-cards.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
+      ]
+    },
+    {
+      "id": "feature:team-board",
+      "label": "Team board",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "One Tasks board for the owner and their bots, shown as board, needs_you and by_bot views on every surface. Only the owner reviews, approves, moves to Done, releases, holds and pauses or resumes a chain (403 human_only for others). Proactive or skip-permissions bots may claim and move; others read and comment; propose_task lands in Needs you. Handoffs are screened, scoped, capped at 10 hops per chain and pausable. MCP app at /mcp/board (board_view, propose_task, app-only board_act). Not live yet.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/factory_tasks.rs",
+        "allternit/cmd/allternit-api/src/task_chain.rs",
+        "allternit/cmd/allternit-api/src/cowork_nodes.rs",
+        "allternit/cmd/allternit-api/src/mcp_board.rs",
+        "allternit/cmd/allternit-api/src/mcp_board_tools.rs",
+        "allternit/cmd/allternit-api/assets/team-board.v1.html",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Docs match PRs 3656 to 3668: board views and routes under /api/factory/tasks (claim, move, tag, release, hold, review, report, chain pause, resume, limit); eight bot tools; /mcp/board with OAuth discovery (scope board:act); propose_task writes proposed_by in the same write; owner-only actions are human_only; board_act is app-only. Train-ready PRs, not live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/team-board.mdx",
+        "allternit/surfaces/docs/api/runtime-sessions.mdx",
+        "allternit/surfaces/docs/api/mcp-servers.mdx"
       ]
     },
     {
@@ -6402,12 +6545,26 @@
         "allternit-ai/src/shell/ShellRail.tsx",
         "allternit-ai/src/shell/FloatingWidgets.tsx",
         "allternit-ai/src/components/bots",
-        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx"
+        "allternit-ai/src/shell/rail/SessionHoverPreview.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
+        "allternit-ai/src/shell/rail/EditSheet.tsx",
+        "allternit-ai/src/shell/rail/RailViews.tsx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes C and L (train-ready, not built, not live). The phone drawer reads the same hidden-rows storage. Files in the train-ready PRs (not on main yet): src/shell/rail/active-tab.ts, RailSearch.tsx, RailEditor.tsx, rail-tabs.ts, SessionHoverPreview.tsx."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Eoj selected Option A: four mode orbs above one scrolling drawer editor; one tab list and two widget slots per mode, Home/Code Recents and Sections, ACI dock where present, switcher placement at end. Category tabs, Layout for chips and round drawer-body shortcuts removed. Prepared in PR-based worktrees; runtime verification pending."
         }
       ],
       "evidence": [
@@ -6425,12 +6582,26 @@
         "allternit-ai/src/shell/mode-hub/ModeOrb.tsx",
         "allternit-ai/src/shell/mode-hub",
         "allternit-ai/src/shell/mode-buttons.ts",
-        "allternit-ai/src/components/composer-deck"
+        "allternit-ai/src/components/composer-deck",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
+        "allternit-ai/src/shell/rail/EditSheet.tsx",
+        "allternit-ai/src/shell/rail/RailViews.tsx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
       ],
       "decisions": [
         {
           "on": "2026-11-29",
           "note": "Desktop UI feedback 11-29 lanes G and L (train-ready, not built, not live): glyph geometry from handoffs/desktop-ui-feedback-2026-11-29/glyphs-mode.json; lens has no blur so text behind it stays sharp; phone variant 41 px orb, 46 px pill. Files in the train-ready PRs (not on main yet): src/shell/mode-hub/ModeGlyph.tsx."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Eoj selected Option A: four mode orbs above one scrolling drawer editor; one tab list and two widget slots per mode, Home/Code Recents and Sections, ACI dock where present, switcher placement at end. Category tabs, Layout for chips and round drawer-body shortcuts removed. Prepared in PR-based worktrees; runtime verification pending."
         }
       ],
       "evidence": [
@@ -6673,6 +6844,10 @@
         {
           "on": "2026-11-29",
           "note": "Filter menu replaces the Artifacts kind tabs (platform #3369, #3386, #3397; ai #1522)."
+        },
+        {
+          "on": "2026-12-07",
+          "note": "Local iOS simulator design preview: B + E glass category chip opens floating tiles for Artifacts, templates, Catalog and Connections. All Catalog entry points use the full native ten-category screen. No production rollout."
         }
       ],
       "evidence": [
@@ -6680,7 +6855,8 @@
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/ArtifactsLibrary.kt",
         "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/LibraryChrome.kt",
         "allternit-ai/src/views/library/ArtifactsView.tsx",
-        "allternit-ai/src/components/ui/polish/FilterMenu.tsx"
+        "allternit-ai/src/components/ui/polish/FilterMenu.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Core/DesignSystem/GlassCategoryPicker.swift"
       ]
     },
     {
@@ -7010,6 +7186,226 @@
       ],
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
+      ]
+    },
+    {
+      "id": "feature:projects-redesign-h2",
+      "label": "Projects redesign H2, shared delete and Spaces beta",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Preserve the project card and pad while adding Al/Pad/List tabs, split Threads, hold plus Undo and Recently deleted, optional Spaces beta and Drive sources without a paid Google assessment. Source recovery only; not released or verified on all surfaces.",
+      "touches": [
+        "allternit-ai/src/views/project",
+        "allternit-ai/src/components/projects",
+        "allternit-ai/src/components/arc",
+        "allternit/cmd/allternit-api/src/runtime_settings_routes.rs",
+        "allternit/cmd/allternit-api/src/drive_mounts",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit/cmd/gizzi-code/src/runtime/tools",
+        "allternit-ai/src/lib/trash",
+        "allternit-ai/src/lib/spaces",
+        "allternit-ai/src/components/spaces",
+        "allternit-ai/src/components/delete",
+        "allternit/cmd/allternit-api/src/trash.rs",
+        "allternit/cmd/allternit-api/src/project_space.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-08",
+          "note": "Eoj approved H2 preserving the pad, shared hold-to-delete with 10-second Undo and 30-day trash, and Spaces beta off by default. Eoj rejected paying for Google assessment; restricted Google scopes and paid verification are excluded. Native and engine integrations remain required; source recovery is not release acceptance."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/projects-redesign-preview.mdx"
+      ]
+    },
+    {
+      "id": "feature:adaptive-guidance",
+      "label": "Native Guidance profiles",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing, Factory selection and paired eval accounting. Source implementation under review; executable verification pending.",
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/session",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session-start.ts",
+        "allternit/cmd/gizzi-code/src/cli",
+        "allternit/cmd/gizzi-code/packages/sdk/src",
+        "allternit/cmd/gizzi-code/src/runtime/eval",
+        "allternit/cmd/allternit-api/src/guidance_routes.rs",
+        "allternit/cmd/allternit-api/src/session_start_routes.rs",
+        "allternit/cmd/allternit-api/src/session_worker.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_sessions.rs",
+        "allternit/factory/engine/src/agents",
+        "allternit/sdk/allternit-sdk/src/ai-runtime/cloud-agents",
+        "allternit/sdk/allternit-python/src/allternit/sessions.py",
+        "allternit/surfaces/docs/guides/guidance.mdx",
+        "allternit/surfaces/docs/api/guidance.mdx",
+        "allternit-ai/src/components/session-composer",
+        "allternit-ai/src/lib/guidance",
+        "allternit/surfaces/allternit-mobile"
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/guidance.mdx",
+        "allternit/surfaces/docs/api/guidance.mdx"
+      ]
+    },
+    {
+      "id": "feature:aci-desktop",
+      "label": "ACI desktop (windows, snap zones, dock, lock)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "ACI as a desktop: a widget column (computers, needs-you, next-task, optional usage), a top band, snap zones from computeZones (60/40 three-zone, halves, full; zones below 400x300 are dropped), a dock, and device-local layout in allternit:aci:desktop and allternit:aci:dock. While any window is open the widget column folds into one Widgets button in the top band. Computer windows boot if stopped, then auth (session ended, host key changed, this Mac presence), then the live view; the desktop lock needs a surface proof (Touch ID, Windows Hello or the account session) and idles after 10 minutes. AllternitOS image windows show six boot gates read from the serial console. Behind it: per-account autonomy level (GET/PUT /api/v1/kernel/autonomy, person-only, consent receipt first), the receipts Done record and verify, and the usage report for the usage widget. Phones: Android and iPhone app lock on by default (30 s grace) and an Android Done section. Most of this is on open pull requests and ships with the next release.",
+      "touches": [
+        "allternit-ai/src/shell",
+        "allternit-ai/src/shell/mode-hub/contract.ts",
+        "allternit/cmd/allternit-api/src/authority",
+        "allternit/cmd/allternit-api/src/me_routes.rs",
+        "allternit/surfaces/allternit-mobile/ios/Core/Security/AppLockStore.swift",
+        "allternit/surfaces/allternit-mobile/android/core/auth/src/main/java/com/allternit/core/auth",
+        "surface:desktop",
+        "surface:ai",
+        "surface:ios",
+        "surface:android",
+        "surface:docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-07",
+          "note": "Eoj picked how Balanced and Hands-off stop asking: the scope root is the run's project folder (a run with no project gets a per-run folder, writes outside still ask); trusted hosts come from a Trust this host button on an approval card into a list he can edit in Settings; the level table stays as in CONTRACT 4.2, so Balanced and Hands-off have the same rows and Hands-off does not do more. Deploys, money, client messages, new-host secrets and irreversible actions always ask. Most of this is on open pull requests and ships with the next release."
+        },
+        {
+          "on": "2026-12-06",
+          "note": "Eoj picked snap layout option d (a plus c): while any window is snapped the widget column folds into one glass Widgets button in the top band beside the A:// pill (widgets return when the last window closes, or open as an overlay on click), and the smallest window drops from 480x360 to 400x300 (MIN_WINDOW), so every view that opens as a window must work at 400x300 (ai #1708)."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "ACI phone dock fits its pinned icon count. iOS uses ViewThatFits with a horizontal scrolling fallback; web phone/PWA uses intrinsic CSS width capped to available room. Zero pins hide the dock. Source changed; runtime verification pending."
+        }
+      ],
+      "evidence": [
+        "allternit-ai/src/shell",
+        "allternit-ai/src/shell/mode-hub/contract.ts",
+        "allternit/surfaces/docs/api/aci.mdx",
+        "allternit/surfaces/docs/architecture/phone-shell-behaviour.mdx"
+      ]
+    },
+    {
+      "id": "feature:ready-for-you-v2",
+      "label": "Ready for you v2",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Ready for you takes all nine needs_you kinds (ready_action, email_draft, approval, held_send, suggestion, factory_approval, gizzi_permission, kernel_approval, thread) from GET /api/v1/inbox?scope=ready&v=2. Each item carries readySeq and readyAnswer (approve, reply, resolve, open), which picks the card. Non-draft items take their seq from the inbox_ready_seq ledger (V317). Answers without kinds are v1. The scan also reads open-connector links, but the sidecar's tools have no readOnlyHint, so they give no tools yet. Same cards on Desktop, web, phone layout, PWA, iOS, Android and gizzi /inbox (y n o s, inline reply). Train-ready, not live.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/allternit-api/src/inbox_routes.rs",
+        "allternit/cmd/allternit-api/src/ready_scan.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit-ai/src/lib/inbox",
+        "allternit-ai/src/views/chat/main",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/InboxClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/cmd/gizzi-code/src/runtime/services/api",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox",
+        "allternit/surfaces/docs/api/inbox.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-03",
+          "note": "2026-12-03 Eoj: Ready for you takes all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/needs-you-inbox.mdx",
+        "allternit/surfaces/docs/api/inbox.mdx"
+      ]
+    },
+    {
+      "id": "feature:company-admin",
+      "label": "Company admin (admin.allternit.com)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Staff-only admin site behind Cloudflare Access plus a staff Clerk check; platform.allternit.com is customer-only.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes",
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Admin moves to admin.allternit.com; platform /admin/* redirects there. Staff = ALLTERNIT_ADMIN_USER_IDS."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ]
+    },
+    {
+      "id": "feature:product-activity",
+      "label": "Product activity + usage sharing",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Signed-in apps send allow-listed usage events; Settings Privacy switches Share usage and Tips by email; Gizzi opt-out GIZZI_NO_USAGE=1.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/services/product_activity.rs",
+        "allternit/cmd/gizzi-code/src",
+        "allternit/surfaces/docs/api/activity.mdx",
+        "allternit/surfaces/docs/guides/usage-sharing.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Events sent only when signed in and share_usage is true; never free text; raw rows kept 180 days."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/api/activity.mdx",
+        "allternit/surfaces/docs/guides/usage-sharing.mdx",
+        "allternit/surfaces/docs/cli/configuration.mdx"
+      ]
+    },
+    {
+      "id": "feature:gift-emails-survey-newsletter",
+      "label": "Gift emails + thank-you survey + newsletter",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Segment-driven gift emails, a thank-you survey broadcast to all sign-ups, and an opt-in monthly newsletter; all approved by staff before send.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/services/customer_emails.rs",
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-04",
+          "note": "Recipients all sign-ups (not contracting clients); newsletter opt-in only; sends need ALLTERNIT_CUSTOMER_EMAILS=1 and ALLTERNIT_GIFT_EMAILS=1, throttled 1 per second."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/operations/company-admin.mdx"
+      ]
+    },
+    {
+      "id": "feature:iphone-native-messages",
+      "label": "iPhone Messages for agents (Native Bridge)",
+      "product": "product:allternit-ios",
+      "status": "building",
+      "description": "Agents read the chats the owner shares on the iPhone and ask to send a text. Thirteen phone.messages tools, sealed on-device store, every text approved on a full review screen (never a notification), 30-minute expiry, access widened only on the iPhone, Android SMS through the Desktop phone link. Behind flags.native_bridge / phone.nativeBridge, off by default.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/phone_app.rs",
+        "allternit/cmd/allternit-api/src/messages_mac.rs",
+        "allternit/surfaces/allternit-mobile/ios"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-05",
+          "note": "Eoj: build every lane now, in parallel, behind the flag. Texts approved only on a full review screen (deny anywhere); access widened only on the iPhone; Android SMS via Desktop phone link. Unbuilt, unverified on a device; docs describe the feature as it will ship, not as live."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/iphone-native-bridge.mdx",
+        "allternit/surfaces/docs/api/phone-messages.mdx"
       ]
     }
   ],

@@ -1244,6 +1244,7 @@ async function checkPermissionsAndCallTool(
     callInput = processedInput
   }
   try {
+    if (toolUseContext.abortController.signal.aborted) throw new Error('Tool cancelled before dispatch')
     const result = await tool.call(
       callInput,
       {

@@ -69,7 +69,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import com.allternit.feature.artifacts.child
 import kotlinx.serialization.json.JsonElement
@@ -289,35 +289,7 @@ internal fun <T> HostNotReady(s: HostLoad<T>, unavailable: String, asleep: Strin
  */
 @Composable
 internal fun AciHoldButton(title: String, testTag: String, danger: Boolean = false, enabled: Boolean = true, onHeld: () -> Unit) {
-    val c = AllternitTheme.colors
-    val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val tint = if (danger) AllternitStatic.StatusError else c.textPrimary
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(CircleShape).background(c.fillNeutral).border(1.dp, if (danger) tint else c.borderSubtle, CircleShape)
-            .alpha(if (enabled) 1f else 0.45f)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                if (enabled) onClick(label = title.replaceFirst("Hold to ", "").replaceFirstChar { it.uppercase() }) { onHeld(); true } else disabled()
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(onPress = {
-                    val hold = scope.launch {
-                        progress.animateTo(1f, tween(1000, easing = LinearEasing))
-                        onHeld()
-                        progress.snapTo(0f)
-                    }
-                    tryAwaitRelease()
-                    hold.cancel()
-                    scope.launch { progress.animateTo(0f, tween(150)) }
-                })
-            }.testTag(testTag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress.value).background(tint.copy(alpha = 0.18f)))
-        Text(title, color = tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-    }
+    com.allternit.core.design.HoldButton(title, testTag, danger = danger, enabled = enabled, onHeld = onHeld)
 }
 
 // ---- Access ----
@@ -382,7 +354,7 @@ internal fun AccessTab(computer: ConsoleComputer) {
             title = { Text("Remove this key?") },
             text = { Text("It can no longer sign in to this computer.") },
             confirmButton = {
-                TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                     removing = null
                     scope.launch {
                         val r = AciApi.consoleWrite("DELETE", computer.id, "ssh-keys/${java.net.URLEncoder.encode(key.id, "UTF-8").replace("+", "%20")}", null)
@@ -795,17 +767,17 @@ private fun RebuildGate(computer: ConsoleComputer, backups: HostLoad<List<CloudB
             val fresh = consoleFreshBackup(s.value)
             if (fresh != null) {
                 CText("Backup from ${consoleAgo(fresh.createdAt)}.")
-                AciHoldButton("Hold to rebuild", "aciConsoleHoldRebuild", danger = true, enabled = !busy) {
+                AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = !busy) {
                     perform("Rebuilding. This takes a few minutes.") { AciApi.consoleWrite("POST", computer.id, "rebuild", JsonObject(mapOf("confirm" to JsonPrimitive(true)))) }
                 }
             } else {
                 CText("Rebuild is held. There is no backup newer than 24 hours, and a rebuild erases the only copy of the disk.", color = warn)
-                AciHoldButton("Hold to rebuild", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
+                AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
             }
         }
         is HostRead.Asleep -> {
             CText("Asleep, not woken. Rebuild is held until the backup check can run.")
-            AciHoldButton("Hold to rebuild", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
+            AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
         }
         HostRead.Unavailable -> CText("Rebuild isn't available for this computer yet.")
         is HostRead.Failed -> CText("${s.message} Rebuild is held until the backup check works.", color = warn)
@@ -832,7 +804,7 @@ private fun PairedSettings(
     CCard {
         CTitle("Remove")
         CText("Unpair to take it off your account and away from every agent. The computer itself keeps running at ${computer.provider}.")
-        AciHoldButton("Hold to unpair", "aciConsoleHoldUnpair", danger = true, enabled = !busy) {
+        AciHoldButton("Hold to unpair · can't undo", "aciConsoleHoldUnpair", danger = true, enabled = !busy) {
             perform("Unpaired.", { AciApi.consoleUnpair(computer.id) }) { onChanged(); onGone() }
         }
     }

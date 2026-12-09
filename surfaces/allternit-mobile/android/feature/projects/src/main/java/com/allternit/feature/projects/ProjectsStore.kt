@@ -54,6 +54,7 @@ data class LibraryProject(
     val state: String? = null,
     val nextAction: String? = null,
     val closed: Boolean = false,
+    val onAccount: Boolean = false,
 ) {
     val canonicalProjectId: String get() = workspaceRowId ?: nativeId
     val id: String get() = "${mode.raw}:$nativeId"
@@ -61,7 +62,7 @@ data class LibraryProject(
 }
 
 /** A session linked to a project (iOS LinkedSessionList row). */
-data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?, val originSurface: String = "chat", val threadId: String? = null)
+data class ProjectSession(val id: String, val name: String, val updatedAt: Long, val projectId: String?, val workspaceId: String?, val originSurface: String = "chat", val threadId: String? = null, val createdAt: Long = 0)
 
 private fun plural(n: Int, one: String) = "$n $one${if (n == 1) "" else "s"}"
 
@@ -83,10 +84,10 @@ class ProjectsLibraryStore(private val context: Context) {
 
     suspend fun load() = coroutineScope {
         loading = true
-        val cowork = async { LibraryNet.get("cowork/projects") }
-        val bots = async { LibraryNet.get("bot-projects") }
-        val workspaces = async { LibraryNet.get("project-workspaces") }
-        val linked = async { LibraryNet.get("agent-sessions") }
+        val cowork = async { ProjectRuntime.get("cowork/projects") }
+        val bots = async { ProjectRuntime.get("bot-projects") }
+        val workspaces = async { ProjectRuntime.get("project-workspaces") }
+        val linked = async { ProjectRuntime.get("agent-sessions") }
         val rCowork = cowork.await(); val rBots = bots.await(); val rWs = workspaces.await(); val rSessions = linked.await()
         val errors = mutableListOf<String>()
         fun note(r: ApiResult<*>, what: String) {
@@ -101,7 +102,7 @@ class ProjectsLibraryStore(private val context: Context) {
             if (meta.str("projectRole") == "coordinator") return@mapNotNull null
             ProjectSession(
                 id, o.str("name")?.takeIf { it.isNotBlank() } ?: "", parseTime(o.str("updated_at") ?: o.str("updatedAt")),
-                o.str("projectId") ?: o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"), o.str("originSurface") ?: meta.str("originSurface") ?: "chat", o.str("threadId") ?: meta.str("threadId"),
+                o.str("projectId") ?: o.str("project_id") ?: meta.str("project_id") ?: meta.str("projectId"), meta.str("workspaceId"), o.str("originSurface") ?: meta.str("originSurface") ?: "chat", o.str("threadId") ?: meta.str("threadId"), parseTime(o.str("created_at") ?: o.str("createdAt")),
             )
         }
         sessions = sessionRows
@@ -172,7 +173,7 @@ class ProjectsLibraryStore(private val context: Context) {
             LibraryProject(
                 mode, id, o.str("title") ?: "Untitled project", o.str("description"), isFavorite = false, isArchived = false,
                 updatedAt = parseTime(o.str("updated_at")), createdAt = parseTime(o.str("created_at")),
-                countLine = if (mode == ProjectMode.Bot) "Runs when a computer connects" else "Files and runs need a computer", instructions = o.str("instructions"),
+                countLine = if (mode == ProjectMode.Bot) "Runs when a computer connects" else "Files and runs need a computer", instructions = o.str("instructions"), onAccount = true,
             )
         }
 
@@ -191,13 +192,13 @@ class ProjectsLibraryStore(private val context: Context) {
         load()
         val now = System.currentTimeMillis()
         return Result.success(projects.firstOrNull { it.mode == mode && it.nativeId == id }
-            ?: LibraryProject(mode, id, title, description, false, false, now, now, "Files and runs need a computer"))
+            ?: LibraryProject(mode, id, title, description, false, false, now, now, "Files and runs need a computer", onAccount = true))
     }
 
     // MARK: Create (iOS createProject per mode)
 
     suspend fun createChat(title: String, description: String?): Result<LibraryProject> {
-        val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject { put("title", title); description?.let { put("description", it) } })
+        val r = ProjectRuntime.send("POST", "cowork/projects", buildJsonObject { put("title", title); description?.let { put("description", it) } })
         val id = (r as? ApiResult.Ok)?.value.obj.child("project").str("id") ?: (r as? ApiResult.Ok)?.value.obj.str("id")
             ?: return (if (noComputerGate(r)) createOnAccount(ProjectMode.Chat, title, description) else null)
                 ?: Result.failure(IllegalStateException("Couldn't create the project. ${r.friendly("create the project")}"))
@@ -211,7 +212,7 @@ class ProjectsLibraryStore(private val context: Context) {
         val now = System.currentTimeMillis()
         val nativeId = if (mode == ProjectMode.Code) "ws_" + now.toString(36) else "design-$now-" + (Math.random() * 1e9).toLong().toString(36)
         val key = "${mode.raw}-$nativeId"
-        val r = LibraryNet.send("PUT", "project-workspaces/${LibraryNet.escape(key)}", buildJsonObject {
+        val r = ProjectRuntime.send("PUT", "project-workspaces/${LibraryNet.escape(key)}", buildJsonObject {
             put("nativeId", nativeId); put("mode", mode.raw); put("title", title); description?.let { put("description", it) }
             putJsonObject("settings") { put("context", "") }
         })
@@ -227,7 +228,7 @@ class ProjectsLibraryStore(private val context: Context) {
      * `POST cowork/projects` with `{"kind":"bots"}` in metadata, so both entry points make the same bot project.
      */
     suspend fun createBotProject(title: String, description: String?): Result<LibraryProject> {
-        val r = LibraryNet.send("POST", "cowork/projects", buildJsonObject {
+        val r = ProjectRuntime.send("POST", "cowork/projects", buildJsonObject {
             put("title", title)
             description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
             put("metadata", "{\"kind\":\"bots\"}")
@@ -249,10 +250,10 @@ class ProjectsLibraryStore(private val context: Context) {
         if (p.mode == ProjectMode.Bot) {
             // Bot flags live on the server: read-merge-write the project's metadata JSON string.
             val path = "cowork/projects/${LibraryNet.escape(p.nativeId)}"
-            val current = (LibraryNet.get(path) as? ApiResult.Ok)?.value.obj.child("project")
+            val current = (ProjectRuntime.get(path) as? ApiResult.Ok)?.value.obj.child("project")
             val meta = current.str("metadata")?.let { runCatching { com.allternit.core.api.ApiJson.default.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: JsonObject(emptyMap())
             val merged = JsonObject(meta + (flag to JsonPrimitive(on)))
-            LibraryNet.send("PATCH", path, buildJsonObject { put("metadata", merged.toString()) })
+            ProjectRuntime.send("PATCH", path, buildJsonObject { put("metadata", merged.toString()) })
         } else {
             toggleLocal(key, p.id, on)
         }
@@ -262,7 +263,7 @@ class ProjectsLibraryStore(private val context: Context) {
     /** iOS saveDetails: `PATCH cowork/projects/:id {title, description}` (null clears). */
     suspend fun saveDetails(p: LibraryProject, title: String, description: String?): Result<Unit> {
         val id = if (p.mode == ProjectMode.Chat || p.mode == ProjectMode.Bot) p.nativeId else p.workspaceRowId ?: p.nativeId
-        val r = LibraryNet.send("PATCH", "cowork/projects/${LibraryNet.escape(id)}", buildJsonObject {
+        val r = ProjectRuntime.send("PATCH", "cowork/projects/${LibraryNet.escape(id)}", buildJsonObject {
             put("title", title); if (description == null) put("description", JsonNull) else put("description", description)
         })
         if (r !is ApiResult.Ok) return Result.failure(IllegalStateException("Couldn't save the project details. Try again."))
@@ -271,7 +272,7 @@ class ProjectsLibraryStore(private val context: Context) {
     }
 
     suspend fun saveInstructions(p: LibraryProject, instructions: String): Result<Unit> {
-        val r = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
+        val r = ProjectRuntime.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
         if (r !is ApiResult.Ok) return Result.failure(IllegalStateException("Couldn't save instructions: ${r.friendly("save instructions")}"))
         projects = projects.map { if (it.id == p.id) it.copy(instructions = instructions) else it }
         return Result.success(Unit)
@@ -282,7 +283,7 @@ class ProjectsLibraryStore(private val context: Context) {
             ProjectMode.Chat, ProjectMode.Bot -> "cowork/projects/${LibraryNet.escape(p.nativeId)}"
             else -> "cowork/projects/${LibraryNet.escape(p.workspaceRowId ?: p.nativeId)}"
         }
-        val r = LibraryNet.send("DELETE", path)
+        val r = if (p.onAccount) LibraryNet.account("DELETE", "/${LibraryNet.escape(p.nativeId)}") else ProjectRuntime.send("DELETE", path)
         if (r !is ApiResult.Ok && !(r is ApiResult.HttpError && r.status == 404)) {
             return Result.failure(IllegalStateException("Couldn't delete ${p.title}. ${r.friendly("delete it")}"))
         }
@@ -293,8 +294,8 @@ class ProjectsLibraryStore(private val context: Context) {
     /** Code: `GET project-workspaces/:key` → settings, set `directory`, PUT the whole row back. */
     suspend fun setDirectory(p: LibraryProject, path: String): Result<Unit> {
         val route = "project-workspaces/${LibraryNet.escape(p.workspaceKey)}"
-        val settings = (LibraryNet.get(route) as? ApiResult.Ok)?.value.obj.child("settings") ?: JsonObject(emptyMap())
-        val r = LibraryNet.send("PUT", route, buildJsonObject {
+        val settings = (ProjectRuntime.get(route) as? ApiResult.Ok)?.value.obj.child("settings") ?: JsonObject(emptyMap())
+        val r = ProjectRuntime.send("PUT", route, buildJsonObject {
             put("nativeId", p.nativeId); put("mode", "code"); put("title", p.title); p.description?.let { put("description", it) }
             put("settings", JsonObject(settings + ("directory" to JsonPrimitive(path))))
         })
@@ -358,10 +359,10 @@ object AppearanceClient {
     private fun path(mode: ProjectMode, id: String) = "appearance/" + java.net.URLEncoder.encode(key(mode, id), "UTF-8").replace("+", "%20")
 
     suspend fun get(mode: ProjectMode, id: String): Appearance? =
-        (LibraryNet.get(path(mode, id)) as? ApiResult.Ok)?.value.obj.child("appearance")?.let { Appearance(it) }
+        (ProjectRuntime.get(path(mode, id)) as? ApiResult.Ok)?.value.obj.child("appearance")?.let { Appearance(it) }
 
     suspend fun put(mode: ProjectMode, id: String, a: Appearance): AppearanceSave =
-        when (val r = LibraryNet.send("PUT", path(mode, id), buildJsonObject { put("appearance", a.raw) })) {
+        when (val r = ProjectRuntime.send("PUT", path(mode, id), buildJsonObject { put("appearance", a.raw) })) {
             is ApiResult.Ok -> AppearanceSave.Ok
             is ApiResult.HttpError -> AppearanceSave.Failed(
                 when (r.status) {

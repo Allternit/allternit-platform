@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -81,8 +80,6 @@ import com.allternit.core.design.R as DesignR
 
 /** iOS BotFormData: the fixed choices of the bot form. */
 object BotFormData {
-    val createAccents = listOf("#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f97316", "#10b981", "#06b6d4", "#3b82f6", "#64748b")
-    val editAccents = listOf("#B08D6E", "#6366f1", "#8b5cf6", "#ec4899", "#f43f5e", "#f97316", "#f59e0b", "#10b981", "#06b6d4", "#0ea5e9", "#3b82f6", "#64748b")
     val categories = listOf("research" to "Research", "code" to "Code", "writing" to "Writing", "data" to "Data", "sales" to "Sales", "design" to "Design", "ops" to "Operations", "custom" to "Custom")
     val tools = listOf(
         "web_search" to "Web search", "web_fetch" to "Web fetch", "file_read" to "File read", "file_write" to "File write",
@@ -185,7 +182,7 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
     var description by remember { mutableStateOf("") }
     var systemPrompt by remember { mutableStateOf("") }
     var welcome by remember { mutableStateOf("") }
-    var accent by remember { mutableStateOf("#B08D6E") }
+    var accent by remember { mutableStateOf(BotAccentPalette.GRAPHITE) }
     var category by remember { mutableStateOf("custom") }
     val tools = remember { mutableStateListOf<String>() }
     var desktopEnabled by remember { mutableStateOf(false) }
@@ -239,7 +236,7 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                 displayName = b.displayName
                 tagline = storedProfile.str("tagline").orEmpty()
                 category = storedProfile.str("botCategory") ?: "custom"
-                accent = storedProfile.str("accentColor") ?: "#B08D6E"
+                accent = storedProfile.str("accentColor") ?: BotAccentPalette.GRAPHITE
                 welcome = storedProfile.str("welcomeMessage").orEmpty()
                 description = b.description.orEmpty()
                 systemPrompt = b.systemPrompt.orEmpty()
@@ -444,7 +441,8 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
                 else -> {
                     LibraryField("", displayName, "Name your bot", "botFormName") { displayName = it; look.push(displayName = it) }
                     if (editing && handle.isNotEmpty()) Text("Handle: @$handle", color = c.textTertiary, fontSize = 12.sp)
-                    AccentRow(if (editing) BotFormData.editAccents else BotFormData.createAccents, accent) { accent = it; look.push(accent = it) }
+                    // 24 swatches + a custom colour with the 3:1 guard (Shell IA M3).
+                    BotAccentPicker(accent, onPick = { accent = it; look.push(accent = it) })
                     Label("Look")
                     BotLookEditor(look)
                     if (editing) {
@@ -524,21 +522,6 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
 private fun SectionTitle(title: String, sub: String) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(title, color = AllternitTheme.colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     Text(sub, color = AllternitTheme.colors.textSecondary, fontSize = 12.5.sp)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AccentRow(colors: List<String>, selected: String, onPick: (String) -> Unit) {
-    val c = AllternitTheme.colors
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        colors.forEach { hex ->
-            val on = hex.equals(selected, ignoreCase = true)
-            Box(
-                Modifier.size(30.dp).clip(CircleShape).background(hexColor(hex)).border(if (on) 3.dp else 0.dp, c.textPrimary, CircleShape)
-                    .testTag("botFormAccent$hex").clickable(role = Role.RadioButton) { onPick(hex) }.semantics { contentDescription = "Accent $hex" + if (on) ", selected" else "" },
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -688,7 +671,7 @@ internal fun BotModelRow(bot: BotRecord, backend: com.allternit.feature.chat.Cha
 
 /** New from Template (iOS AgentTemplateSheet): pick one, confirm, create with the default model. */
 @Composable
-fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, onConfirm: (AgentTemplate) -> Unit) {
+fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? = null, preselectIds: List<String> = emptyList(), onConfirm: (AgentTemplate) -> Unit) {
     val c = AllternitTheme.colors
     val catalog = BundledTemplates.get(LocalContext.current)
     var openTeam by remember { mutableStateOf<TeamTemplate?>(null) }
@@ -706,6 +689,12 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? 
         loading = false
     }
     LaunchedEffect(Unit) { load() }
+    // A gift-email link: the first id the bundled catalog knows is set up ready to confirm; none known leaves the gallery.
+    LaunchedEffect(preselectIds) {
+        val b = preselectIds.firstNotNullOfOrNull { id -> catalog.bots.firstOrNull { it.id == id } }
+        if (b != null) pending = AgentTemplate(BundledTemplates.ID_PREFIX + b.id, b.name, b.tagline, b.category)
+        else preselectIds.firstNotNullOfOrNull { id -> catalog.teams.firstOrNull { it.id == id } }?.let { openTeam = it }
+    }
     LibrarySheet(title = "New from Template", testTag = "agentTemplateSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             BundledTemplatesSection(catalog, onPickBot = { b -> pending = AgentTemplate(BundledTemplates.ID_PREFIX + b.id, b.name, b.tagline, b.category) }, onPickTeam = { openTeam = it })
@@ -733,6 +722,18 @@ fun AgentTemplateSheet(onDismiss: () -> Unit, teamStarter: TeamTemplateStarter? 
 /** A vendor product (iOS ConnectProduct, `gateway/connect`). */
 private data class ConnectProduct(val product: String, val name: String, val offers: String, val connected: Boolean, val bots: List<Pair<String, String>>, val signInText: String, val terms: String?, val verifiedLive: Boolean)
 
+/**
+ * Which product of the Connect list a runtime of a pack points at: the product id is the runtime id (`grok-bot`) or the runtime id
+ * without its `meta-` prefix (`meta-muse` is product `muse`). Null when none match, so the list stays up.
+ */
+internal fun connectProductIndexFor(productIds: List<String>, runtimeIds: List<String>): Int? {
+    for (rid in runtimeIds) {
+        val i = productIds.indexOfFirst { it == rid || it == rid.removePrefix("meta-") }
+        if (i >= 0) return i
+    }
+    return null
+}
+
 private fun connectProduct(o: JsonObject): ConnectProduct? {
     val id = o.str("product") ?: o.str("id") ?: return null
     return ConnectProduct(
@@ -747,7 +748,7 @@ private fun connectProduct(o: JsonObject): ConnectProduct? {
  * connect, then one-step connect with sign-in polling, consent, extra fields and "Make it my main bot".
  */
 @Composable
-fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, onConnected: (firstBotId: String?, mainBotId: String?) -> Unit) {
+fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, focusRuntimeIds: List<String> = emptyList(), onConnected: (firstBotId: String?, mainBotId: String?) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var products by remember { mutableStateOf<List<ConnectProduct>?>(null) }
@@ -763,6 +764,14 @@ fun VendorConnectSheet(offerMain: Boolean, onDismiss: () -> Unit, onConnected: (
         }
     }
     LaunchedEffect(Unit) { load() }
+    // An `allternit://connect/<pack>` link names runtimes of that pack: open the matching product's sign-in once the list is in.
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(products) {
+        val list = products ?: return@LaunchedEffect
+        if (focused || focusRuntimeIds.isEmpty()) return@LaunchedEffect
+        focused = true
+        connectProductIndexFor(list.map { it.product }, focusRuntimeIds)?.let { open = list[it] }
+    }
     val p = open
     if (p != null) { VendorProductSheet(p, offerMain, onDismiss = { open = null }, onConnected = onConnected); return }
     LibrarySheet(title = "Add a Connected bot", testTag = "vendorConnectSheet", onDismiss = onDismiss, leading = LibrarySheetAction("Close", onClick = onDismiss)) {
@@ -867,7 +876,7 @@ private fun parseTeam(text: String): Pair<String, List<ImportedBot>> {
     fun member(m: JsonObject): ImportedBot? {
         val name = s(m, "displayName").ifEmpty { s(m, "name") }.ifEmpty { return null }
         val title = s(m, "title")
-        val color = s(m.child("appearance"), "color").ifEmpty { s(m, "accentColor").ifEmpty { "#B08D6E" } }
+        val color = s(m.child("appearance"), "color").ifEmpty { s(m, "accentColor").ifEmpty { BotAccentPalette.GRAPHITE } }
         return ImportedBot(name, s(m, "description").ifEmpty { title }, s(m, "systemPrompt"), s(m, "tagline").ifEmpty { title }, s(m, "welcomeMessage"), color)
     }
     val format = s(json, "format")

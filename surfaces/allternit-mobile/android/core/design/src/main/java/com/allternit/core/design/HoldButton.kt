@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 /**
  * Hold to confirm: a 1 second press-and-hold capsule with a fill (iOS ACIHoldButton, web ConfirmMorph hold mode).
@@ -43,10 +43,17 @@ fun HoldButton(
     modifier: Modifier = Modifier,
     danger: Boolean = false,
     enabled: Boolean = true,
+    deferDelete: Boolean = true,
     onHeld: () -> Unit,
 ) {
+    if (deferDelete && DeleteActionPolicy.recoverable(title)) {
+        RecordDeleteAction(title, testTag, modifier, enabled, onHeld)
+        return
+    }
+    val currentHeld = androidx.compose.runtime.rememberUpdatedState(onHeld)
     val c = AllternitTheme.colors
     val progress = remember { Animatable(0f) }
+    val gate = remember { HoldGate() }
     val scope = rememberCoroutineScope()
     val tint = if (danger) AllternitStatic.StatusError else c.textPrimary
     Box(
@@ -54,19 +61,26 @@ fun HoldButton(
             .alpha(if (enabled) 1f else 0.45f)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                if (enabled) onClick(label = title.replaceFirst("Hold to ", "").replaceFirstChar { it.uppercase() }) { onHeld(); true } else disabled()
+                if (enabled) onClick(label = title.replaceFirst("Hold to ", "").replaceFirstChar { it.uppercase() }) { currentHeld.value(); true } else disabled()
             }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(onPress = {
+                    // Beat: press -> linear fill over 1s; release interrupts and settles in 150ms.
+                    // The real hold clock is independent of animator duration scale (including reduced motion).
+                    val token = gate.begin(android.os.SystemClock.elapsedRealtime())
                     val hold = scope.launch {
-                        progress.animateTo(1f, tween(1000, easing = LinearEasing))
-                        onHeld()
-                        progress.snapTo(0f)
+                        val fill = launch { progress.snapTo(0f); progress.animateTo(1f, tween(1000, easing = LinearEasing)) }
+                        try {
+                            kotlinx.coroutines.delay(1000)
+                            if (gate.complete(token, android.os.SystemClock.elapsedRealtime())) currentHeld.value()
+                        } finally { fill.cancel() }
                     }
-                    tryAwaitRelease()
-                    hold.cancel()
-                    scope.launch { progress.animateTo(0f, tween(150)) }
+                    try { tryAwaitRelease() } finally {
+                        gate.cancel(token)
+                        hold.cancel()
+                        scope.launch { progress.animateTo(0f, tween(150)) }
+                    }
                 })
             }.testTag(testTag),
         contentAlignment = Alignment.Center,

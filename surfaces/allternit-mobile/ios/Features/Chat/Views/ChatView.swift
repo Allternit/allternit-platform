@@ -62,7 +62,6 @@ struct ChatView: View {
                     CodeSessionsButton(label: "Sessions") {
                         NotificationCenter.default.post(name: .shellOpenOverview, object: nil)
                     }
-                    PhonePagesButton(mode: .home)
                 }
                 .padding(.trailing, 10)
             }
@@ -152,7 +151,11 @@ struct ChatView: View {
                 if let id = viewModel.currentSessionId { sessions.markSeen(id) }
             }
         }
-        .onDisappear { sessions.setActive(nil, streaming: viewModel.isStreaming) }
+        .onDisappear {
+            sessions.setActive(nil, streaming: viewModel.isStreaming)
+            // The "To:" target belongs to this chat; it never carries into another one.
+            RuntimeTargetStore.shared.clear()
+        }
     }
 
     private func startNewChat() {
@@ -375,6 +378,17 @@ struct ChatContentView: View {
         )
     }
 
+    /// A bot thread whose bot runs on a runtime other than Allternit's own: its runs go to
+    /// that runtime's session without an @ (contract E). nil for Connected bots and custom harnesses.
+    private var botRuntimeTargetId: String? {
+        guard let bot = chatBot, BotBrainPickerSheet.connectedVendor(bot) == nil else { return nil }
+        let runtimes = RuntimeRegistryStore.shared.runtimes
+        let brain = RuntimeRegistry.resolveRuntime(bot.config?["botBrain"]?.jObject ?? [:], in: runtimes)
+        guard let id = brain["runtime"]?.jString, id != "custom",
+              let entry = RuntimeRegistry.get(id, in: runtimes), entry.category != "native" else { return nil }
+        return entry.id
+    }
+
     /// Model for the next send: the user's manual picker choice always
     /// wins; a selected agent defers to the SERVER (the bridge applies the
     /// agent's own model when runtimeModelId is absent); otherwise the
@@ -389,8 +403,12 @@ struct ChatContentView: View {
     }
 
     private var modelForSend: String? {
-        if modelStore.didManuallySelectModel { return modelStore.selectedModelId }
-        return sessionContext.agentId == nil ? modelStore.selectedModelId : nil
+        // A plain chat on another runtime sends the brain its chip shows (RuntimeChatBrain), never a
+        // pick that runtime cannot run. Bot threads (agentId set) keep the existing rule.
+        let pick = (modelStore.didManuallySelectModel || sessionContext.agentId == nil) ? modelStore.selectedModelId : nil
+        guard sessionContext.agentId == nil else { return pick }
+        return RuntimeChatBrain.modelId(runtimeId: ChatRuntimeStore.shared.runtimeId, pick: pick,
+                                        in: RuntimeRegistryStore.shared.runtimes)
     }
 
     /// Code's terminal view renders the thread as a terminal session (dark,
@@ -541,7 +559,7 @@ struct ChatContentView: View {
             editingMessageId = nil
             if let newSessionId = newSessionId {
                 viewModel.loadSession(newSessionId)
-            } else {
+            } else if viewModel.currentSessionId != nil || !viewModel.messages.isEmpty {
                 viewModel.startNewSession()
             }
         }
@@ -678,7 +696,10 @@ struct ChatContentView: View {
     private var sessionLayout: some View {
         if !isTerminal, let binding = startStore.binding(for: viewModel.currentSessionId),
            binding.kind == .terminal, binding.terminalId != nil {
-            BoundTerminalThread(binding: binding)
+            VStack(spacing: 0) {
+                GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
+                BoundTerminalThread(binding: binding)
+            }
         } else if let binding = startStore.binding(for: viewModel.currentSessionId),
                   binding.kind == .engine, binding.sessionId != nil {
             // Approvals come from the bound computer, not the app's current one.
@@ -856,6 +877,8 @@ struct ChatContentView: View {
                     ConnectSheetView(sheet: sheet, store: ConnectionsStore.shared)
                 }
 
+            GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
+
             if isTerminal {
                 codeComposer(terminal: true)
             } else if isCodeThread {
@@ -985,6 +1008,15 @@ struct ChatContentView: View {
             // sending (there is no default brain); a bot chat runs on the bot's.
             requiresModelPick: phoneRuns.armed == nil && sessionContext.agentId == nil && (modelStore.selectedModelId ?? "").isEmpty,
             onSend: { attachments in
+                // Contract E: a "To: <runtime>" chip, or a bot thread on a non-Allternit
+                // runtime (no @ needed), sends to the runtime session. The chip stays until cleared.
+                if phoneRuns.armed == nil, editingMessageId == nil, attachments.isEmpty,
+                   let runtimeId = RuntimeTargetStore.shared.target?.id ?? botRuntimeTargetId {
+                    let text = inputText
+                    inputText = ""
+                    viewModel.sendToRuntime(text, runtimeId: runtimeId)
+                    return
+                }
                 // A picked artifact mode: start its session, then send the text there.
                 if phoneRuns.armed == nil, editingMessageId == nil, attachments.isEmpty,
                    let launch = pendingArtifactLaunch(deck: deck) {
@@ -1693,18 +1725,40 @@ private struct TerminalWorkingLine: View {
 private struct TerminalEmptyState: View {
     let folder: CodeFolderInfo?
     var terminal: Bool = true
+    @AppStorage("allternit:code:show-usage") private var showUsage = false
+    @State private var greeting = CodeModeView.greetings.randomElement() ?? "What's up next?"
 
     private var dim: Color { terminal ? TerminalInk.dim : Color("TextSecondary") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if terminal {
-                GizziCodeWordmark(height: 15)
-                    .environment(\.colorScheme, .dark)
-                    .accessibilityLabel("Gizzi Code")
+            Text(greeting)
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .tracking(-0.56)
+                .foregroundColor(terminal ? TerminalInk.text : Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Run a command or describe a task to start coding.")
+                .font(.system(size: 14))
+                .lineSpacing(3)
+                .foregroundColor(dim)
+            if showUsage {
+                CodeUsageDashboard(sessions: []) { showUsage = false }
+                    .padding(.top, 8)
             } else {
-                GizziCodeWordmark(height: 15)
-                    .accessibilityLabel("Gizzi Code")
+                Button(action: { showUsage = true }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chart.bar").font(.system(size: 13))
+                        Text("Show usage").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundColor(terminal ? TerminalInk.text : Color("TextPrimary"))
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(terminal ? Color.white.opacity(0.1) : Color("BgTertiary"))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             }
             if let folder {
                 Text(folder.branch.map { "\(folder.directory) · \($0)" } ?? folder.directory)

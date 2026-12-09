@@ -214,3 +214,136 @@ describe("bots pause", () => {
     await expect(setBotPause(true)).rejects.toThrow("too old for pause. Update it.")
   })
 })
+
+describe("computers add", () => {
+  const add = () => import("../../src/cli/work/add-computer")
+
+  test("parse follows the six shared vectors", async () => {
+    const { parseHost, HOST_PARSE_VECTORS } = await add()
+    for (const v of HOST_PARSE_VECTORS) expect(parseHost(v.input)).toEqual(v.expected)
+  })
+
+  test("parse refuses a port out of range and says why", async () => {
+    const { parseHost, parseHostOrThrow } = await add()
+    expect(parseHost("box:0")).toBeNull()
+    expect(parseHost("box:65536")).toBeNull()
+    expect(() => parseHostOrThrow("box:70000")).toThrow(/port must be between 1 and 65535/)
+    expect(() => parseHostOrThrow("not a host")).toThrow(/user@host/)
+  })
+
+  test("hostForApi drops IPv6 brackets and formatHost omits defaults", async () => {
+    const { hostForApi, formatHost } = await add()
+    expect(hostForApi("[fe80::1]")).toBe("fe80::1")
+    expect(hostForApi("box.local")).toBe("box.local")
+    expect(formatHost({ user: "root", host: "box", port: 22 })).toBe("root@box")
+    expect(formatHost({ user: "ops", host: "fe80::1", port: 2222 })).toBe("ops@[fe80::1]:2222")
+  })
+
+  test("connect answers map to one state each, unknown is an error", async () => {
+    const { mapConnectAnswer, describeResult } = await add()
+    expect(mapConnectAnswer({ id: "c1", status: "connected", success: true, key_installed: true }).state).toBe("connected")
+    expect(mapConnectAnswer({ status: "auth_failed", message: "Permission denied" }).state).toBe("auth_failed")
+    expect(mapConnectAnswer({ status: "unreachable" }).state).toBe("unreachable")
+    expect(mapConnectAnswer({ status: "disconnected" }).state).toBe("error")
+    expect(mapConnectAnswer({ status: "connected", success: false }).state).toBe("error")
+    const changed = mapConnectAnswer({ status: "host_key_changed", fingerprint: "SHA256:new", expected_fingerprint: "SHA256:old" })
+    const text = describeResult(changed, "root@box").join("\n")
+    expect(text).toContain("SHA256:new")
+    expect(text).toContain("SHA256:old")
+  })
+
+  test("add saves the host with the only vault key, then connects", async () => {
+    reply = (url) => {
+      if (url.endsWith("/api/v1/ssh-keys")) return json([{ id: "key_1", name: "Gizzi", public_key: "ssh-ed25519 AAA" }])
+      if (url.endsWith("/api/v1/ssh-connections")) return json({ id: "ssh_1" }, 201)
+      return json({ id: "ssh_1", status: "connected", success: true, computer_id: "cmp_9" })
+    }
+    const { addComputer, parseHost } = await add()
+    const r = await addComputer(parseHost("deploy@[fe80::1]:2200")!, {})
+    expect(r.state).toBe("connected")
+    expect(r.computerId).toBe("cmp_9")
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://gw.test/api/v1/ssh-keys",
+      "POST http://gw.test/api/v1/ssh-connections",
+      "POST http://gw.test/api/v1/ssh-connections/ssh_1/connect",
+    ])
+    expect(calls[1].body).toMatchObject({ host: "fe80::1", port: 2200, username: "deploy", auth_type: "key", key_id: "key_1" })
+  })
+
+  test("--trust-new-key connects first, trusts only the key the server shows, prints both fingerprints", async () => {
+    const saved = [{ id: "ssh_1", host: "box", port: 22, username: "root", key_id: "key_1", host_key_fingerprint: "SHA256:old" }]
+    const changed = { id: "ssh_1", status: "host_key_changed", fingerprint: "SHA256:new", expected_fingerprint: "SHA256:old" }
+    reply = (url) => {
+      if (url.endsWith("/api/v1/ssh-connections")) return json(saved)
+      if (url.endsWith("/connect")) return json(changed)
+      return json({ id: "ssh_1", status: "connected", success: true, fingerprint: "SHA256:new" })
+    }
+    const { trustNewKey, describeTrust, parseHost } = await add()
+    const ok = await trustNewKey(parseHost("root@box")!, " SHA256:new ")
+    expect(ok.state).toBe("connected")
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://gw.test/api/v1/ssh-connections",
+      "POST http://gw.test/api/v1/ssh-connections/ssh_1/connect",
+      "POST http://gw.test/api/v1/ssh-connections/ssh_1/trust-host-key",
+    ])
+    expect(calls[2].body).toEqual({ fingerprint: "SHA256:new" })
+    expect(describeTrust(ok, "root@box").join("\n")).toContain("SHA256:new")
+
+    // A different fingerprint is never sent to trust-host-key.
+    calls.length = 0
+    const wrong = await trustNewKey(parseHost("root@box")!, "SHA256:evil")
+    expect(wrong.trustRefused).toMatchObject({ code: "fingerprint_mismatch", seenFingerprint: "SHA256:new", givenFingerprint: "SHA256:evil" })
+    expect(calls.some((c) => c.url.endsWith("/trust-host-key"))).toBe(false)
+    const text = describeTrust(wrong, "root@box").join("\n")
+    expect(text).toContain("SHA256:new")
+    expect(text).toContain("SHA256:evil")
+
+    // The runtime's 409 is a refusal with its fingerprints.
+    calls.length = 0
+    reply = (url) => {
+      if (url.endsWith("/api/v1/ssh-connections")) return json(saved)
+      if (url.endsWith("/connect")) return json(changed)
+      return json({ error: "host_key_not_seen", message: "Connect again first.", seen_fingerprint: null, given_fingerprint: "SHA256:new", trusted_fingerprint: "SHA256:old" }, 409)
+    }
+    const refused = await trustNewKey(parseHost("root@box")!, "SHA256:new")
+    expect(refused.trustRefused).toMatchObject({ code: "host_key_not_seen", givenFingerprint: "SHA256:new", trustedFingerprint: "SHA256:old" })
+
+    // No pinned saved server: a plain reason.
+    reply = () => json([{ ...saved[0], host_key_fingerprint: null }])
+    await expect(trustNewKey(parseHost("root@box")!, "SHA256:new")).rejects.toThrow(/no trusted key yet/)
+  })
+
+  test("one-time password goes only in the connect body", async () => {
+    reply = () => json({ id: "ssh_1", status: "connected", success: true, key_installed: true })
+    const { connectConnection } = await add()
+    const r = await connectConnection("ssh_1", "key_1", "hunter2")
+    expect(r.keyInstalled).toBe(true)
+    expect(calls[0].body).toEqual({ one_time_password: "hunter2" })
+    expect(JSON.stringify(r)).not.toContain("hunter2")
+  })
+
+  test("a gated or missing route gives a reason, never success", async () => {
+    reply = () => json({ code: "local_runtime_only", message: "Only the Allternit runtime on your own computer can read its SSH config." }, 404)
+    const { listConfigHosts, discoverHosts } = await add()
+    await expect(listConfigHosts()).rejects.toThrow(/own computer/)
+    reply = () => new Response("", { status: 404 })
+    await expect(discoverHosts()).rejects.toThrow(/not available on this runtime/)
+  })
+
+  test("no vault key or several keys ask for --key or --new-key", async () => {
+    const { resolveKey } = await add()
+    reply = () => json([])
+    await expect(resolveKey({})).rejects.toThrow(/--new-key/)
+    reply = () => json([{ id: "a", name: "A" }, { id: "b", name: "B" }])
+    await expect(resolveKey({})).rejects.toThrow(/--key/)
+    expect((await resolveKey({ key: "b" })).id).toBe("b")
+  })
+
+  test("selection accepts lists, ranges and all", async () => {
+    const { parseSelection } = await add()
+    expect(parseSelection("1,3", 4)).toEqual([0, 2])
+    expect(parseSelection("2-4", 4)).toEqual([1, 2, 3])
+    expect(parseSelection("all", 2)).toEqual([0, 1])
+    expect(() => parseSelection("9", 4)).toThrow(/outside/)
+  })
+})

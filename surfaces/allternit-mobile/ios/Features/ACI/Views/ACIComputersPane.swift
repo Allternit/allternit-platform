@@ -4,9 +4,10 @@ import UIKit
 /// ACI › Computers, as the web phone draws it (AciScreen.tsx `ComputersPane`):
 /// "Computers" header with plain search and Filter icons (G1: the shared top
 /// search field and `PhoneFilterMenu` with Status), the dark "+ Add computer"
-/// pill (pairing steps sheet), View a
-/// computer's screen, the paired computers (MachinesPanel `list`), linked
-/// phones, cloud computer backups, workflows and operator keys.
+/// pill (signed in: the Add a computer sheet, I6; signed out: the pairing
+/// steps), View a computer's screen, Quick connect (signed in), the paired
+/// computers (MachinesPanel `list`), linked phones, cloud computer backups,
+/// workflows and operator keys.
 struct ACIComputersPane: View {
     /// Opens the drawer from the ☰ in the nav bar.
     var onMenu: () -> Void = {}
@@ -29,6 +30,32 @@ struct ACIComputersPane: View {
     @State private var filterOpen = false
     @State private var barHidden = false
     @State private var statusFilter: StatusFilter = .all
+    /// The Agents wall (P11): tiles for the runs of this account, in the pane.
+    @StateObject private var agentsStore = ComputerAgentsStore()
+    @State private var replayAgent: ComputerAgent? = nil
+    @State private var showEndedAgents = false
+    @State private var takingOver: Set<String> = []
+    #if DEBUG
+    enum DemoSheet: String, Identifiable { case batch, chat; var id: String { rawValue } }
+    @State private var demoSheet: DemoSheet? = nil
+    #endif
+    /// Set by a chat line's Open: scroll to that tile.
+    @ObservedObject private var nav = ACINavStore.shared
+    /// The Add a computer sheet (I6): nil = closed, else the Quick connect text.
+    @State private var addRequest: AddRequest? = nil
+    /// What to open once the add sheet is gone (its Pair / Cloud tiles).
+    @State private var afterAdd: AfterAdd? = nil
+    @State private var isCloudOpen = false
+    /// Bumped after the add sheet saves a host, so the console re-reads its list (O5).
+    @State private var consoleReload = 0
+    @Environment(\.isViewPreview) private var isViewPreview
+
+    private struct AddRequest: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+
+    private enum AfterAdd { case pair, cloud }
 
     /// The Filter menu's Status group (the row's own online rule).
     private enum StatusFilter: CaseIterable {
@@ -52,6 +79,20 @@ struct ACIComputersPane: View {
     }
 
     private var loading: Bool { relay.availability == .unknown }
+
+    /// Grid and Deck show computer screens when the console is on; List is today's screen.
+    private var screensLayout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
+
+    /// Search text and Status filter for the screens (same rule as the list: not offline / asleep / stopped = online).
+    private func screenMatches(_ c: ACIComputersClient.ConsoleComputer) -> Bool {
+        switch statusFilter {
+        case .all: break
+        case .online: if !c.isOnline { return false }
+        case .offline: if c.isOnline { return false }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || c.name.localizedCaseInsensitiveContains(q)
+    }
 
     private static func isOnline(_ device: RelayRuntimeDevice) -> Bool { device.status != "offline" }
 
@@ -78,11 +119,30 @@ struct ACIComputersPane: View {
     var body: some View {
         NavigationStack {
             DockingTitleScrollView(title: "Computers") {
+                ScrollViewReader { proxy in
                 VStack(alignment: .leading, spacing: 0) {
+                    if agentsStore.isSlowFirstLoad && agentsStore.agents.isEmpty {
+                        Text("Checking for running agents…")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.bottom, 8)
+                    }
+                    if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
                     ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
-                    if consoleOn { ACIConsoleSection() }
+                    // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
+                    if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
-                    machines
+                    if consoleOn && screensLayout != .list {
+                        // Grid and Deck: each computer as its screen (D2-9a).
+                        ACIComputerScreens(layout: screensLayout, reloadKey: consoleReload,
+                                           readsSavedServers: !isViewPreview,
+                                           filter: screenMatches,
+                                           isFiltering: statusFilter != .all || !query.isEmpty,
+                                           onAdd: { addRequest = AddRequest(text: "") })
+                    } else {
+                        if consoleOn { ACIConsoleSection(reloadKey: consoleReload, readsSavedServers: !isViewPreview) }
+                        machines
+                    }
                     ACILinkedPhonesSection()
                         .padding(.top, 24)
                     ACICloudBackupsSection()
@@ -92,12 +152,15 @@ struct ACIComputersPane: View {
                 .padding(.horizontal, 2)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .onChange(of: nav.focusRunId) { _, id in focus(id, proxy) }
+                .onAppear { focus(nav.focusRunId, proxy) }
+                }
             }
             .refreshable { await relay.refresh() }
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
             // The docked title sits between ☰ and the three-icon capsule.
-            .phoneToolbarDock(icons: 3)
+            .phoneToolbarDock(icons: agentsStore.hasActive ? 4 : 3)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
@@ -105,6 +168,7 @@ struct ACIComputersPane: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Search, Filter (its menu is the overlay below), then View.
                     HStack(spacing: 8) {
+                        if agentsStore.hasActive { stopAllButton }
                         Button {
                             Haptics.light()
                             filterOpen = false
@@ -120,15 +184,20 @@ struct ACIComputersPane: View {
                         .accessibilityLabel("Search computers")
                         PhoneFilterSlotButton(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
                                               accessibilityLabelText: "Filter computers")
-                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: [.list, .grid])
+                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: OverviewLayout.allCases)
                             .frame(width: 44, height: 44)
                     }
                 }
             }
         }
         .overlay(alignment: .bottom) {
+            // I6 (P3b): signed in, the pill opens the Add a computer sheet (one field, Found on
+            // your network, Import / Pair / Cloud); signed out it keeps the pairing steps, since
+            // the SSH routes live on a signed-in computer.
             PhoneNewPill(title: "Add computer", hidden: barHidden) {
-                withAnimation(PolishTokens.sheet) { isPairOpen = true }
+                withAnimation(PolishTokens.sheet) {
+                    if auth.isSignedIn { addRequest = AddRequest(text: "") } else { isPairOpen = true }
+                }
             }
         }
         .overlay {
@@ -145,9 +214,48 @@ struct ACIComputersPane: View {
             }
         }
         .task { await relay.refresh() }
+        .onAppear { startAgents() }
+        .onDisappear { agentsStore.stop() }
+        .sheet(item: $replayAgent) { replay(for: $0) }
+        #if DEBUG
+        .sheet(item: $demoSheet) { sheet in
+            switch sheet {
+            case .batch:
+                ACIRunGateSheet(gate: .approval(ACIAgentsDemo.batchRequest), botName: "Ada",
+                                onApprove: { _ in }, onDeny: {}, onContinue: {}, onStop: {}, onRerun: { _ in })
+            case .chat:
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("open reminders and notes, clear done reminders, draft standup notes")
+                        .font(.system(size: 15)).padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PolishTokens.neutralFill))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("On it. I split this into two computer agents.").font(.system(size: 15))
+                    ToolCallsRail(calls: ACIAgentsDemo.chatCalls, isStreaming: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(20).background(Color.white).presentationBackground(Color.white)
+            }
+        }
+        #endif
         .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
+        .sheet(item: $addRequest, onDismiss: {
+            // Pair / Cloud open only after the add sheet has gone, so two sheets never race.
+            switch afterAdd {
+            case .pair: isPairOpen = true
+            case .cloud: isCloudOpen = true
+            case nil: break
+            }
+            afterAdd = nil
+        }) { request in
+            ACIAddComputerSheet(initial: request.text,
+                                onSaved: { consoleReload += 1 },
+                                onPair: { afterAdd = .pair },
+                                onCloud: { afterAdd = .cloud })
+        }
+        // The existing hosted-computer flow (the add sheet's Cloud tile).
+        .sheet(isPresented: $isCloudOpen) { ComputeGateSheet() }
         .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
         .fullScreenCover(item: $openComputer) { computer in
             ACIComputerDesktopCover(computer: computer, backTitle: "Computers")
@@ -155,6 +263,155 @@ struct ACIComputersPane: View {
         .fullScreenCover(isPresented: $isBrowserComputerOpen) { ACIBrowserComputerCover() }
         .fullScreenCover(item: $detailComputer) { device in
             ACIComputerDetailCover(computerId: device.id, name: device.displayName)
+        }
+    }
+
+    // MARK: Agents
+
+    private func startAgents() {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            agentsStore.seedDemo(ACIAgentsDemo.rows, cursors: ACIAgentsDemo.cursors)
+            ComputerAgentsStore.shared.seedDemo(ACIAgentsDemo.rows, cursors: ACIAgentsDemo.cursors)
+            if launchArgumentEnabled("AgentsWallBatch") { demoSheet = .batch }
+            if launchArgumentEnabled("AgentsWallChat") { demoSheet = .chat }
+            if launchArgumentEnabled("AgentsWallNeeds") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    nav.focusRunId = "r2"
+                }
+            }
+            if launchArgumentEnabled("AgentsWallReplay") { replayAgent = ACIAgentsDemo.rows.last }
+            return
+        }
+        #endif
+        agentsStore.start()
+    }
+
+    private var demoLoader: (ComputerAgent) async -> Data? {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") { return { ACIAgentsDemo.frame(for: $0) } }
+        #endif
+        return { try? await ComputerAgentsClient.shared.frame(runId: $0.runId, width: 480) }
+    }
+
+    /// Stop all: instant, no confirm (P5), then a toast and a haptic.
+    private var stopAllButton: some View {
+        Button {
+            Task { await stopAllAgents() }
+        } label: {
+            Image(systemName: "stop.circle")
+                .font(.system(size: 19))
+                .foregroundColor(Theme.statusError)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(agentsStore.isStoppingAll)
+        .accessibilityLabel("Stop all agents")
+    }
+
+    private func stopAllAgents() async {
+        Haptics.medium()
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            withAnimation { toast = .init(kind: .success, title: "Stopped \(agentsStore.activeAgents.count) agents") }
+            return
+        }
+        #endif
+        if let result = await agentsStore.stopAll() {
+            Haptics.success()
+            withAnimation { toast = .init(kind: .success, title: "Stopped \(result.stopped) agent\(result.stopped == 1 ? "" : "s")") }
+        } else {
+            Haptics.error()
+            withAnimation { toast = .init(kind: .error, title: "Couldn't stop the agents", detail: agentsStore.errorMessage) }
+        }
+    }
+
+    private var agentsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Agents").font(.system(size: 17, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                if agentsStore.hasActive {
+                    Text("\(agentsStore.counts.active) running")
+                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                }
+                Spacer(minLength: 0)
+            }
+            if agentsStore.breaker.isOpen {
+                Text("Paused" + (agentsStore.breaker.reason.map { " · \($0)" } ?? ""))
+                    .font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color("FillNeutral")).clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            ForEach(agentsStore.activeAgents) { tile($0) }
+            if !agentsStore.endedAgents.isEmpty {
+                Button {
+                    Haptics.light()
+                    withAnimation(PolishTokens.sheet) { showEndedAgents.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Recent (\(agentsStore.endedAgents.count))")
+                            .font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: showEndedAgents ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showEndedAgents ? "Hide recent agents" : "Show recent agents")
+                if showEndedAgents { ForEach(agentsStore.endedAgents) { tile($0) } }
+            }
+        }
+        .padding(.bottom, 20)
+    }
+
+    @ViewBuilder
+    private func replay(for agent: ComputerAgent) -> some View {
+        #if DEBUG
+        if launchArgumentEnabled("AgentsWallDemo") {
+            ACIAgentReplayView(agent: agent, loadSteps: { ACIAgentsDemo.steps(for: $0) })
+        } else { ACIAgentReplayView(agent: agent) }
+        #else
+        ACIAgentReplayView(agent: agent)
+        #endif
+    }
+
+    private func tile(_ agent: ComputerAgent) -> some View {
+        ACIAgentTile(agent: agent, cursor: agentsStore.cursors[agent.runId],
+                     isStopping: agentsStore.stopping.contains(agent.runId),
+                     onStop: { Task { await agentsStore.stop(runId: agent.runId) } },
+                     onReplay: { replayAgent = agent },
+                     onTakeOver: { takeOver(agent) },
+                     isTakingOver: takingOver.contains(agent.runId),
+                     loadFrame: demoLoader)
+            .id(agent.runId)
+    }
+
+    /// Open from a chat line: reveal and scroll to that agent's tile, then clear the request.
+    private func focus(_ runId: String?, _ proxy: ScrollViewProxy) {
+        guard let runId else { return }
+        if agentsStore.endedAgents.contains(where: { $0.runId == runId }) { showEndedAgents = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(PolishTokens.sheet) { proxy.scrollTo(runId, anchor: .top) }
+            nav.focusRunId = nil
+        }
+    }
+
+    /// The existing take-control call, same as the run view's Take over.
+    private func takeOver(_ agent: ComputerAgent) {
+        guard let computer = agent.computerId, !takingOver.contains(agent.runId) else { return }
+        takingOver.insert(agent.runId)
+        Task {
+            defer { takingOver.remove(agent.runId) }
+            do {
+                try await ACIAgentClient().takeControl(computerId: computer, runtimeId: computer)
+                withAnimation { toast = .init(kind: .success, title: "You have control", detail: "Hand it back from the run view when you are done.") }
+            } catch {
+                withAnimation { toast = .init(kind: .error, title: "Couldn't take control") }
+            }
         }
     }
 
@@ -907,17 +1164,29 @@ struct ACIWorkflowsSection: View {
 /// show their last sample and are never woken. Neutral grey meters; a
 /// meter turns amber at 85% or more.
 struct ACIConsoleSection: View {
+    /// Bump to re-read the list (the Add a computer sheet saved a host).
+    var reloadKey: Int = 0
+    /// O5: also read the user's computer's saved SSH servers (off in the ACI home live preview).
+    var readsSavedServers: Bool = true
+
     private enum Phase { case loading, ready([ACIComputersClient.ConsoleComputer]), unavailable, failed(String) }
     @State private var phase: Phase = .loading
     @State private var attempt = 0
     @State private var selected: ACIComputersClient.ConsoleComputer? = nil
+    /// Servers saved over SSH on the user's computer (runtime `GET /computers?kind=byo_vps`, provider ssh).
+    @State private var saved: [ACIComputersClient.ConsoleComputer] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             content
         }
         .padding(.bottom, 8)
-        .task(id: attempt) { await load() }
+        .task(id: "\(attempt)-\(reloadKey)") { await load() }
+        // Read apart from the cloud list, so a slow or missing computer never holds it up or turns it into an error.
+        .task(id: "\(attempt)-\(reloadKey)-\(readsSavedServers)") {
+            guard readsSavedServers else { return }
+            saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
+        }
         .sheet(item: $selected) { ACIConsoleDetailView(computer: $0) }
     }
 
@@ -935,9 +1204,10 @@ struct ACIConsoleSection: View {
                 note(message)
                 ACIPillButton(title: "Try again") { attempt += 1 }
             }
-        case .ready(let rows) where rows.isEmpty:
+        case .ready(let cloud) where ACISavedServers.merge(cloud: cloud, saved: saved).isEmpty:
             FriendlyStateView(title: "No computers yet. Add one above and it shows its health here.", art: .connectScene, size: .panel)
-        case .ready(let rows):
+        case .ready(let cloud):
+            let rows = ACISavedServers.merge(cloud: cloud, saved: saved)
             let online = rows.filter(\.isOnline).count
             Text("\(rows.count) computers · \(online) online")
                 .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
@@ -958,10 +1228,22 @@ struct ACIConsoleSection: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            ForEach(rows) { row in
+            ForEach(rows.filter { !ACISavedServers.isSaved($0) }) { row in
                 Button { selected = row } label: { card(row) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Opens details")
+            }
+            let servers = rows.filter(ACISavedServers.isSaved)
+            if !servers.isEmpty {
+                Text(ACISavedServers.group)
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                    .padding(.top, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(servers) { row in
+                    Button { selected = row } label: { card(row) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens details")
+                }
             }
         }
     }
@@ -984,7 +1266,11 @@ struct ACIConsoleSection: View {
             }
             Text([c.provider, c.region, c.os].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            if let s = c.lastSample {
+            if ACISavedServers.isSaved(c) {
+                // Saved over SSH: no Allternit runtime, so no health sample to wait for.
+                Text(ACISavedServers.noRuntime)
+                    .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+            } else if let s = c.lastSample {
                 meter("CPU", s.cpu.percent)
                 meter("Memory", s.memoryPercent)
                 meter("Disk", s.diskPercent)
@@ -1026,7 +1312,8 @@ struct ACIConsoleSection: View {
     }
 
     private func load() async {
-        phase = .loading
+        // A re-read after a save keeps the list on screen instead of flashing the loading line.
+        if case .ready = phase, reloadKey > 0 {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {
@@ -1065,6 +1352,49 @@ struct ACIConsoleDetailView: View {
     @State private var section: Section = .overview
 
     var body: some View {
+        // D2-13i: auth on open (session ended, host key changed) before the detail.
+        ACIComputerAuthGate(computer: computer) {
+            if ACISavedServers.isSaved(computer) {
+                savedServer
+            } else {
+                tabs
+            }
+        }
+    }
+
+    /// A server saved over SSH (I6, decision O5) has no Allternit runtime, so the cloud host
+    /// routes have nothing for it: say so once instead of ten tabs of "not available"
+    /// (S0 §5 "No Allternit runtime on this computer").
+    private var savedServer: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    consoleCard {
+                        Text(ACISavedServers.noRuntime)
+                            .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Allternit reaches this server over SSH. Live health, services, files and settings show here once the Allternit runtime runs on it.")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    consoleCard {
+                        if let address = computer.address { consoleRow("Address", address) }
+                        consoleRow("Added as", ACISavedServers.label)
+                        consoleRow("Status", computer.status.isEmpty ? "Unknown" : computer.status.capitalized)
+                        if !computer.os.isEmpty { consoleRow("System", computer.os) }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color("BgPrimary"))
+            .navigationTitle(computer.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .accessibilityIdentifier("aciConsoleSavedServer")
+        }
+    }
+
+    private var tabs: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1571,7 +1901,7 @@ private struct ACIConsoleAccessTab: View {
         }
         .confirmationDialog("Remove this key?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { key in
-            Button("Remove \(key.label)", role: .destructive) { Task { await remove(key) } }
+            Button(holdTitle: "Remove \(key.label)", role: .destructive, irreversible: true) { Task { await remove(key) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("It can no longer sign in to this computer.") }
     }

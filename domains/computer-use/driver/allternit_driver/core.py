@@ -5,18 +5,23 @@ status and router. Each op is routed (router.py), each read lands in our own
 element map (element_map.py), and every window has one reader and one input
 owner at a time (locks.py). A window whose tree is empty or can't see into a
 drawn region reads through the vision fallback (vision/) instead or as well.
+
+Control: halt / resume / person_activity. A halted driver, or one paused
+because a person used this Mac while an agent was acting, refuses every op
+and stops a running batch before its next step.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import os
 import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import element_map as em
 from . import live as lv
@@ -36,6 +41,15 @@ PIXEL_TOOLS = {
 DEFAULT_MAX_ELEMENTS = 200
 COALESCE_S = 0.25  # A reader that waited on another reader reuses a map this fresh.
 PREWARM_WHILE_USED_S = 600.0  # Prewarm the frontmost app while a read happened this recently.
+
+# Control (Agents wall D6/D7). These always answer, halted or not.
+CONTROL_METHODS = frozenset({"ping", "status", "hello", "router", "halt", "resume", "person_activity"})
+# Ops that put input on this computer. While one runs, and for
+# PERSON_WINDOW_S after, a person's own input pauses the driver.
+INPUT_METHODS = frozenset({"act", "run_batch", "safari_window"})
+PIXEL_READS = frozenset({"get_cursor_position", "get_screen_size"})
+PERSON_WINDOW_S = float(os.environ.get("ALLTERNIT_DRIVER_PERSON_WINDOW_S", "15"))
+HALTED, PAUSED_FOR_PERSON, RUNNING = "halted", "paused_for_person", "running"
 
 
 class DriverError(Exception):
@@ -80,6 +94,16 @@ class Driver:
         self._last_use = float("-inf")
         self.live = lv.LiveMaps(self._observer(), self._live_refresh, self._live_forget)
         self.vision = vz.Vision(state_dir, self._shoot)
+        # Control state. ``_stop`` is set while halted or paused, so a batch's
+        # wait step wakes at once; ``_ctl`` guards the rest.
+        self._ctl = threading.Lock()
+        self._stop = threading.Event()
+        self._halt: dict[str, Any] | None = None  # {"reason", "since"}
+        self._person: dict[str, Any] | None = None  # {"source", "since"}
+        self._last_person: dict[str, Any] | None = None
+        self._inputs = 0  # Input ops in flight.
+        self._input_end = float("-inf")  # monotonic end of the last input op
+        self.person_watch: Any = None  # live.macos.PersonWatch on macOS
 
     def _observer(self) -> lv.Observer:
         """This OS's accessibility notifications for the live map. Any failure
@@ -106,6 +130,7 @@ class Driver:
     def start(self) -> None:
         if self.os == "darwin":
             self.arc.start()
+            self._start_person_watch()
         if self._arc_ok():
             self._last_use = time.monotonic()  # Warm the frontmost app once at launch, too.
             threading.Thread(target=self._prewarm, name="arc-prewarm", daemon=True).start()
@@ -146,6 +171,8 @@ class Driver:
                 log.debug("prewarm skipped: %s", e)
 
     def close(self) -> None:
+        if self.person_watch is not None:
+            self.person_watch.close()
         self.vision.close()
         self.live.close()
         self.router.save()
@@ -156,6 +183,123 @@ class Driver:
                 self.native.close()
             except Exception:
                 pass
+
+    # ---- control: halt / resume / person input (Agents wall D6, D7) -----------------
+    #
+    # halt is the local-first leg of Stop all: Desktop main sends it over this
+    # socket, so it works with the API hung and no network. A halted driver
+    # refuses every op except the control methods and stops a running batch
+    # before its next step. Person input works the same way, but only while an
+    # agent is putting input on this Mac (an input op running, or one ended in
+    # the last PERSON_WINDOW_S): then the driver pauses until ``resume``.
+
+    def _start_person_watch(self) -> None:
+        if os.environ.get("ALLTERNIT_DRIVER_PERSON_WATCH", "1") == "0":
+            return
+        try:
+            from .live.macos import PersonWatch
+
+            self.person_watch = PersonWatch(self._person_seen, self._armed,
+                                            use_tap=os.environ.get("ALLTERNIT_DRIVER_PERSON_TAP", "1") != "0")
+            self.person_watch.start()
+        except Exception as e:  # The person check is lost; halt still works.
+            log.warning("person input watch unavailable: %s", e)
+            self.person_watch = None
+
+    def _armed(self) -> bool:
+        """An agent is acting on this computer now, or just was."""
+        return self._inputs > 0 or time.monotonic() - self._input_end < PERSON_WINDOW_S
+
+    def _person_seen(self, source: str) -> bool:
+        """A person used the keyboard or pointer. Pauses the driver when an
+        agent is acting; otherwise only noted. True when it paused."""
+        with self._ctl:
+            self._last_person = {"source": source, "at": time.time()}
+            if not self._armed() or self._person is not None:
+                return False
+            self._person = {"source": source, "since": time.time()}
+            self._stop.set()
+        log.info("paused: person input (%s) while an agent was acting", source)
+        return True
+
+    def gate(self) -> None:
+        """Raise when the driver may not act: halted or paused for a person."""
+        halt, person = self._halt, self._person
+        if halt is not None:
+            raise DriverError("driver_halted", f"Stopped: {halt['reason']}. Resume to let agents use this computer again.", dict(halt))
+        if person is not None:
+            raise DriverError("person_active", "Paused: someone is using this computer. Resume to let agents continue.", dict(person))
+
+    @contextlib.contextmanager
+    def op(self, method: str) -> Iterator[None]:
+        """Every RPC goes through here: the gate for ops, and the input count
+        that arms person detection for ops that put input on this computer."""
+        if method in CONTROL_METHODS:
+            yield
+            return
+        self.gate()
+        is_input = method in INPUT_METHODS or (method.startswith("pixel_") and method[6:] not in PIXEL_READS)
+        if not is_input:
+            yield
+            return
+        with self._ctl:
+            self._inputs += 1
+        try:
+            # A batch marks each input step itself, so the pointer check
+            # still sees a person during its waits.
+            if self.person_watch is not None and method != "run_batch":
+                with self.person_watch.agent_input():
+                    yield
+            else:
+                yield
+        finally:
+            with self._ctl:
+                self._inputs -= 1
+                self._input_end = time.monotonic()
+
+    def control(self) -> dict[str, Any]:
+        state = HALTED if self._halt is not None else PAUSED_FOR_PERSON if self._person is not None else RUNNING
+        return {
+            "state": state, "halt": self._halt, "person": self._person, "last_person": self._last_person,
+            "acting": self._armed(), "person_window_s": PERSON_WINDOW_S,
+            "person_watch": self.person_watch.status() if self.person_watch is not None else {"mode": "off"},
+        }
+
+    def halt(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Stop all, local leg. Params: reason (shown in every refusal).
+        Idempotent: a second halt keeps the first ``since``."""
+        reason = str((p or {}).get("reason") or "Stop all").strip()[:200] or "Stop all"
+        with self._ctl:
+            since = self._halt["since"] if self._halt is not None else time.time()
+            self._halt = {"reason": reason, "since": since}
+            self._stop.set()
+        log.info("halted: %s", reason)
+        return self.control()
+
+    def resume(self, _p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Clear a halt and a person pause. Who may resume is the caller's
+        check (a person's session); this socket is owner-only."""
+        with self._ctl:
+            self._halt = None
+            self._person = None
+            self._input_end = float("-inf")  # The person who resumed is not "new" input.
+            self._stop.clear()
+        log.info("resumed")
+        return self.control()
+
+    def person_activity(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A person-input signal from outside the driver (Desktop main, a
+        hotkey). Same rule as the driver's own watch."""
+        paused = self._person_seen(str((p or {}).get("source") or "signal")[:40])
+        return {"paused": paused, **self.control()}
+
+    def _sleep(self, seconds: float) -> None:
+        """A batch's wait step: wakes at once on halt or a person pause."""
+        if self._stop.wait(max(0.0, seconds)):
+            self.gate()
+
+    def _step_input(self) -> Any:
+        return self.person_watch.agent_input() if self.person_watch is not None else contextlib.nullcontext()
 
     # ---- engines / routing -------------------------------------------------------
 
@@ -802,37 +946,44 @@ class Driver:
         batch_engine = self.router.choose("batch", t.app, self.capable("batch"))
         results: list[dict[str, Any]] = []
         failed_at: int | None = None
+        stopped: str | None = None
         engines_used: set[str] = set()
         for i, step in enumerate(steps):
             s0 = time.perf_counter()
             timeout = int(step.get("timeout_ms", 3000))
             res: dict[str, Any] = {"i": i}
             try:
+                self.gate()  # Halted, or a person took over: stop before this step.
                 if step.get("wait_for"):
                     ok, why, _ = self._await(t, step["wait_for"], timeout)
                     if not ok:
                         raise DriverError("wait_for_failed", why)
+                    self.gate()
                 if isinstance(step.get("act"), dict) and str(step["act"].get("id") or "").startswith("v"):
                     a = step["act"]
-                    out = self._act_vision(str(a["id"]), str(a.get("op") or "click"), a.get("value"), a.get("key"))
+                    with self._step_input():
+                        out = self._act_vision(str(a["id"]), str(a.get("op") or "click"), a.get("value"), a.get("key"))
                     engines_used.add("vision")
                     if out["status"] != "done":
                         raise DriverError(out["status"], f"the window changed before step {i}")
                 elif isinstance(step.get("act"), dict):
                     a = step["act"]
                     cur = wm.current
-                    out = self._act_on(t, cur, str(a.get("id")), str(a.get("op") or "click"), a.get("value"), a.get("key"),
-                                       focus=_focus_arg(a))
+                    with self._step_input():
+                        out = self._act_on(t, cur, str(a.get("id")), str(a.get("op") or "click"), a.get("value"), a.get("key"),
+                                           focus=_focus_arg(a))
                     engines_used.add(out["engine"])
                     if out["status"] != "done":
                         raise DriverError(out["status"], f"the window changed before step {i}")
                 elif step.get("menu"):
-                    engines_used.add(self._menu(t, step["menu"])["engine"])
+                    with self._step_input():
+                        engines_used.add(self._menu(t, step["menu"])["engine"])
                 elif isinstance(step.get("pixel"), dict):
-                    self.pixel(str(step["pixel"].get("tool")), dict(step["pixel"].get("args") or {}))
+                    with self._step_input():
+                        self.pixel(str(step["pixel"].get("tool")), dict(step["pixel"].get("args") or {}))
                     engines_used.add(CUA)
                 elif step.get("wait") is not None:
-                    time.sleep(min(float(step["wait"]), 10_000) / 1000)
+                    self._sleep(min(float(step["wait"]), 10_000) / 1000)
                 elif not step.get("wait_for"):
                     raise DriverError("bad_input", f"step {i} has nothing to do")
                 if step.get("expect"):
@@ -849,6 +1000,8 @@ class Driver:
             res["ms"] = _ms(s0)
             results.append(res)
             if failed_at is not None:
+                if res.get("code") in ("driver_halted", "person_active"):
+                    stopped = res["code"]
                 break
         self.router.record("batch", t.app, batch_engine, _ms(start), failed_at is None)
         final, info = self._read(t, fresh=True)  # The one observe.
@@ -858,6 +1011,8 @@ class Driver:
         }
         if failed_at is not None:
             out["failed_at"] = failed_at
+        if stopped is not None:
+            out["stopped"] = stopped  # driver_halted | person_active: the rest of the batch did not run.
         diff = wm.diff(initial)
         out["changes"] = diff if diff is not None else self._answer(t, final, info, {})
         out["ms"] = _ms(start)
@@ -1112,7 +1267,8 @@ class Driver:
             raise DriverError("unsupported", str(e)) from e
 
     def status(self, _p: dict[str, Any] | None = None) -> dict[str, Any]:
-        return {"os": self.os, "engines": self.engines(), "live": self.live.status(), "vision": self.vision.status()}
+        return {"os": self.os, "engines": self.engines(), "live": self.live.status(), "vision": self.vision.status(),
+                "control": self.control()}
 
     def hello(self, _p: dict[str, Any] | None = None) -> dict[str, Any]:
         """What this driver can serve — the capability report a control plane
@@ -1142,6 +1298,10 @@ class Driver:
             # A Safari window per agent run, act's focus option and the Safari
             # key queue (macOS, arc engine).
             "safari_window": self._arc_ok(),
+            # halt / resume / person_activity, and the driver_halted /
+            # person_active refusals (Agents wall D6/D7).
+            "halt": True,
+            "person_watch": self.person_watch is not None,
         }
         return out
 

@@ -1,0 +1,32 @@
+---
+title: Drawer editor contract
+description: Mode-scoped drawer settings and native entry points for the approved Option A editor.
+---
+
+## Interaction
+
+The editor selects one of Home, Code, ACI and Bots without navigating the workspace. Every opener initializes the selection from the active drawer. Existing entry-point category identifiers remain internal compatibility inputs; they do not render a category tab bar.
+
+Render one ordered tab list, two widget slots, mode-specific settings and mode switcher placement. Add lists only the views absent from the selected drawer. Fixed ACI and Group chats rows are outside reorder and remove controls. Removing a tab must not disable its route elsewhere in the app.
+
+Home and Code expose Recents and Sections. ACI exposes dock pins only on surfaces with an ACI dock. Mode switcher placement is device-wide; at least one location remains on. The four mode choices stay available. Drawer-body round shortcuts and their editor are removed; legacy stored shortcut data is no longer rendered.
+
+## Persistence and migration
+
+Preferences are local to each device. No backend or CLI contract changes. Existing shared layout values provide a fallback when a mode has no saved override. A write to one mode must preserve the other modes and unrelated fields.
+
+Web mode IDs are `chat`, `code`, `browser` and `bot`. The existing `allternit:rail:mode-layouts` envelope contains mode overrides. Web adds `drawerWidgets`, an array with up to two view or mode IDs; `null` keeps an empty slot in place. Recents fields are also mode-scoped. Sections remain in their shared device collection. ACI's legacy order, hidden views and dock pins remain fallback inputs. Native stores keep their existing widget and ACI representations and add scoped drawer preferences. No preference synchronization is implied by matching key names.
+
+## Source and acceptance
+
+| Surface | Entry point |
+|---|---|
+| Desktop, web and PWA | `src/shell/rail/EditSheet.tsx` in allternit-ai |
+| iOS | `EditRailSheet` in `HistorySidebarView.swift`, with `EditSheetModels.swift` |
+| Android | `EditSheet.kt` in `feature/computer`, rendered from the shell |
+
+For each surface, open Edit from Home, Code, ACI and Bots. Confirm the correct initial orb, then choose another orb without changing the workspace. Reorder, remove and add tabs, set and clear both widget slots, close and reopen, and switch the workspace to confirm the real drawer uses the saved values. Check the fixed last rows, two themes, phone width and keyboard or screen-reader movement. Verify an empty ACI dock is hidden and overflow scrolls. Confirm old shortcut preferences cannot restore a round-icon row.
+
+Compilation and runtime verification belong to the build train. Source review and documentation checks do not establish runtime acceptance.
+
+See [Edit your drawer](/guides/edit-sheet).

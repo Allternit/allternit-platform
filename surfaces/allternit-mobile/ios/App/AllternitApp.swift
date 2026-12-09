@@ -32,12 +32,16 @@ struct AllternitApp: App {
         // Registers the scene observer that applies the saved Light/Dark/System
         // choice as soon as the first window activates.
         _ = AppearanceStore.shared
+        // Native Bridge: the send shortcut (I3) drains the send executor's
+        // queue of approved texts (I5).
+        SendExecutor.installShortcutQueue()
         #if DEBUG
         // `-reset-onboarding` (DEBUG only): also clears the Phase-10
         // onboarding gate (the ChatView site clears the dictation/priming
         // flags). Clearing here means THIS launch lands on page 1.
         PhoneSurfacesGallery.installIfRequested()
         CloudCreditsGallery.installIfRequested()
+        MessagesBridgeGallery.installIfRequested()
         if launchArgumentEnabled("reset-onboarding") {
             OnboardingStore.shared.reset()
         }
@@ -71,7 +75,12 @@ struct AllternitApp: App {
         WindowGroup {
             Group {
                 #if DEBUG
-                if CalmGallery.isEnabled {
+                if let name = McpWatchFixtureRender.outputName {
+                    Color.white.task { McpWatchFixtureRender.renderAndExit(name) }
+                } else if RuntimeCardGallery.isEnabled {
+                    // -RuntimeCardFixture / -TasksFixture: vendor cards without a signed-in session.
+                    RuntimeCardGalleryView()
+                } else if CalmGallery.isEnabled {
                     // -calm-gallery: glass, haptics and motion presets (phone calm I1).
                     CalmGalleryView()
                 } else {
@@ -102,7 +111,11 @@ struct AllternitApp: App {
                     EmptyView()
                 }
             }
+            // D2-13f app lock: locked at launch when on; signed out drops it.
             .onAppear { AppLockStore.shared.appeared() }
+            .onChange(of: isKnownSignedOut, initial: true) { _, signedOut in
+                if signedOut { AppLockStore.shared.signedOut() }
+            }
             .task { await AgentAskStore.shared.refreshAll() }
             .onChange(of: scenePhase) { _, newPhase in
                 AppLockStore.shared.sceneChanged(newPhase)
@@ -113,8 +126,10 @@ struct AllternitApp: App {
                     Task { await VoiceKeySync.shared.sync() }
                     // Pending asks (incl. async ones that arrived while closed).
                     Task { await AgentAskStore.shared.refreshAll() }
+                    ProductActivity.track("app.opened")
                 } else if newPhase == .background {
                     BackgroundRefreshManager.scheduleNextRefresh()
+                    ProductActivity.flush()
                 }
             }
             .onOpenURL { url in
@@ -190,6 +205,15 @@ struct AllternitApp: App {
         }
     }
 
+    /// True only when the app knows nobody is signed in (Clerk has loaded and
+    /// has no session, or Clerk is not set up). While Clerk is still loading
+    /// it is false, so a signed-in launch never loses its lock to a race.
+    private var isKnownSignedOut: Bool {
+        if shouldSkipAuth || authManager.isSignedIn || SampleWorkspace.isEnabled { return false }
+        guard authManager.isClerkConfigured else { return true }
+        return Clerk.shared.isLoaded && Clerk.shared.session == nil
+    }
+
     /// DEBUG-only: true when the `-skip-auth` launch argument is present or
     /// the user tapped the login gate's skip button.
     private var shouldSkipAuth: Bool {
@@ -240,6 +264,7 @@ struct AllternitApp: App {
         launchArgumentEnabled("autosend")
             || launchArgumentEnabled("open-settings")
             || launchArgumentEnabled("open-settings-memory")
+            || launchArgumentEnabled("open-settings-privacy")
             || launchArgumentEnabled("open-settings-connections")
             || launchArgumentEnabled("open-settings-platform")
             || launchArgumentEnabled("open-settings-data")

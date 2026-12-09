@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
@@ -620,7 +621,18 @@ private sealed interface TermTarget {
  */
 @Suppress("UNUSED_PARAMETER")
 @Composable
-fun TerminalScreen(store: CodeTerminalStore, backend: ChatBackend, onBack: () -> Unit, onOpenPorts: (ptyId: String) -> Unit, onConnect: () -> Unit) {
+fun TerminalScreen(
+    store: CodeTerminalStore, backend: ChatBackend, onBack: () -> Unit, onOpenPorts: (ptyId: String) -> Unit, onConnect: () -> Unit,
+    runtimes: () -> List<com.allternit.feature.chat.runtimes.RuntimeEntry> = { emptyList() },
+    installedRuntimes: () -> Set<String> = { emptySet() },
+    loadRuntimes: suspend () -> Unit = {},
+    onSetUp: () -> Unit = onConnect,
+) {
+    // The "/" list at a plain shell (D5): the registry loads when the terminal opens.
+    var registryTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { loadRuntimes(); registryTick++ }
+    var slashNotice by remember { mutableStateOf<String?>(null) }
+    val slashScope = rememberCoroutineScope()
     var target by remember { mutableStateOf<TermTarget>(TermTarget.Shell(store.selected)) }
     LaunchedEffect(Unit) { store.startIfNeeded() }
     // A terminal opened from the sessions view (a preview, a finished Move) selects its tile: show it.
@@ -687,7 +699,25 @@ fun TerminalScreen(store: CodeTerminalStore, backend: ChatBackend, onBack: () ->
                             CodePill("New shell", testTag = "codeTerminalStart", filled = true) { store.addTile(); target = TermTarget.Shell(store.tiles.lastIndex) }
                         }
                     }
-                } else ShellPane(tile.session, onConnect, Modifier.weight(1f), reader = tile.reader)
+                } else {
+                    val items = remember(registryTick) { runtimeSlashItems(runtimes(), installedRuntimes()) }
+                    val slash = RuntimeSlashHost(items, slashNotice) { item ->
+                        val tid = tile.session.terminalId
+                        if (!item.installed) onSetUp()
+                        else if (tid == null) slashNotice = "The shell isn't ready yet."
+                        else slashScope.launch {
+                            slashNotice = null
+                            slashNotice = when (val started = startRuntimeInTerminal(backend, item.runtimeId, tid)) {
+                                is com.allternit.core.api.ApiResult.Ok -> null
+                                is com.allternit.core.api.ApiResult.HttpError ->
+                                    if (started.status == 409 && started.code == "terminal_busy") "Finish or exit the program in this terminal first."
+                                    else "Couldn't start ${item.name}. Try again."
+                                else -> "Couldn't start ${item.name}. Try again."
+                            }
+                        }
+                    }
+                    ShellPane(tile.session, onConnect, Modifier.weight(1f), reader = tile.reader, slash = slash)
+                }
             }
             is TermTarget.Bot -> BotPane(store, t.bot, Modifier.weight(1f))
         }
@@ -771,7 +801,7 @@ fun PtyTerminalView(session: PtySession, modifier: Modifier = Modifier) {
  * the agent.
  */
 @Composable
-private fun ShellPane(session: ShellSession, onConnect: () -> Unit, modifier: Modifier, reader: AgentFrameReader? = null) {
+private fun ShellPane(session: ShellSession, onConnect: () -> Unit, modifier: Modifier, reader: AgentFrameReader? = null, slash: RuntimeSlashHost? = null) {
     when (session.state) {
         PtyState.Offline -> Column(modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
             Text("Connect a computer to use Shell", color = TerminalColors.foreground, fontSize = 17.sp, modifier = Modifier.testTag("codeTerminalOffline"))
@@ -801,7 +831,10 @@ private fun ShellPane(session: ShellSession, onConnect: () -> Unit, modifier: Mo
                 }
                 if (frame != null) AgentComposer(frame, onSend = session::send)
             }
-            KeyBar(screen = session.screen, onSend = session::send, typing = frame == null)
+            // "/" at a plain shell lists runtimes; with an agent running there is no field here and "/" goes to the agent.
+            var slashOpen by remember { mutableStateOf(false) }
+            if (slash != null && frame == null && slashOpen) RuntimeSlashList(slash, onClose = { slashOpen = false })
+            KeyBar(screen = session.screen, onSend = session::send, typing = frame == null, onSlash = if (slash != null && frame == null) ({ slashOpen = true }) else null)
         }
     }
 }
@@ -873,8 +906,10 @@ private fun TerminalSurface(screen: VtScreen, version: Int, modifier: Modifier, 
  * a coding agent's composer shows ([typing] false), the composer takes the text and only the keys stay.
  */
 @Composable
-private fun KeyBar(screen: VtScreen, onSend: (String) -> Unit, typing: Boolean = true) {
+private fun KeyBar(screen: VtScreen, onSend: (String) -> Unit, typing: Boolean = true, onSlash: (() -> Unit)? = null) {
     var ctrl by remember { mutableStateOf(false) }
+    // True until something is typed on the line: only a "/" that starts a line opens the runtime list (cd /usr stays a path).
+    var lineEmpty by remember { mutableStateOf(true) }
     var field by remember { mutableStateOf("") }
     fun out(s: String) {
         if (ctrl && s.isNotEmpty()) {
@@ -888,7 +923,7 @@ private fun KeyBar(screen: VtScreen, onSend: (String) -> Unit, typing: Boolean =
             KeyButton("Esc", "Escape") { onSend("\u001b") }
             KeyButton("Tab", "Tab") { onSend("\t") }
             KeyButton("Ctrl", "Control", pressed = ctrl) { ctrl = !ctrl }
-            KeyButton("^C", "Control C") { onSend("\u0003") }
+            KeyButton("^C", "Control C") { lineEmpty = true; onSend("\u0003") }
             // Full-screen apps (vim, htop) switch the arrows to application mode (ESC O x).
             val arrow = { c: Char -> if (screen.appCursor) "\u001bO$c" else "\u001b[$c" }
             KeyButton("↑", "Arrow up") { onSend(arrow('A')) }
@@ -904,12 +939,17 @@ private fun KeyBar(screen: VtScreen, onSend: (String) -> Unit, typing: Boolean =
         }
         if (typing) BasicTextField(
             value = field,
-            onValueChange = { v -> if (v.isNotEmpty()) out(v); field = "" },
+            onValueChange = { v ->
+                if (v.isNotEmpty()) {
+                    if (onSlash != null && v == "/" && lineEmpty && !ctrl) onSlash() else { lineEmpty = false; out(v) }
+                }
+                field = ""
+            },
             textStyle = TextStyle(color = TerminalColors.foreground, fontSize = 15.sp, fontFamily = CodeMono),
             cursorBrush = SolidColor(TerminalColors.foreground),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend("\r") }),
+            keyboardActions = KeyboardActions(onSend = { lineEmpty = true; onSend("\r") }),
             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp).testTag("codeTerminalInput")
                 .onPreviewKeyEvent { e ->
                     if (e.key == Key.Backspace && e.type == KeyEventType.KeyDown && field.isEmpty()) { onSend("\u007f"); true } else false
@@ -918,6 +958,40 @@ private fun KeyBar(screen: VtScreen, onSend: (String) -> Unit, typing: Boolean =
                 Box { if (field.isEmpty()) Text("Type a command", color = TerminalColors.secondary, fontSize = 15.sp, fontFamily = CodeMono); inner() }
             },
         )
+    }
+}
+
+/** What the "/" list shows and does (runtimes first installed, then "Set up"); [onPick] gets the tapped row. */
+internal class RuntimeSlashHost(val items: List<RuntimeSlashItem>, val notice: String?, val onPick: (RuntimeSlashItem) -> Unit)
+
+/** The runtime list over the key bar. The "/" key sends a literal slash to the shell; Close hides the list. */
+@Composable
+private fun RuntimeSlashList(host: RuntimeSlashHost, onClose: () -> Unit) {
+    val ready = host.items.filter { it.installed }
+    val setUp = host.items.filterNot { it.installed }
+    Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).background(TerminalColors.strip).verticalScroll(rememberScrollState()).padding(vertical = 4.dp).testTag("codeRuntimeSlash")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Runtimes", color = TerminalColors.secondary, fontSize = 12.sp, modifier = Modifier.weight(1f).semantics { heading() })
+            Text("Close", color = TerminalColors.foreground, fontSize = 13.sp, modifier = Modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onClose).padding(horizontal = 8.dp, vertical = 12.dp).testTag("codeRuntimeSlashClose"))
+        }
+        host.notice?.let { Text(it, color = TerminalColors.coral, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) }
+        if (host.items.isEmpty()) Text("No runtimes yet.", color = TerminalColors.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+        ready.forEach { RuntimeSlashRow(it, "Starts in this terminal") { host.onPick(it); onClose() } }
+        if (setUp.isNotEmpty()) {
+            Text("Set up", color = TerminalColors.secondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).semantics { heading() })
+            setUp.forEach { RuntimeSlashRow(it, "Not set up") { host.onPick(it); onClose() } }
+        }
+    }
+}
+
+@Composable
+private fun RuntimeSlashRow(item: RuntimeSlashItem, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag("codeRuntimeSlash-${item.runtimeId}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(item.name, color = TerminalColors.foreground, fontSize = 15.sp, fontFamily = CodeMono, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(detail, color = TerminalColors.secondary, fontSize = 12.sp, maxLines = 1)
     }
 }
 

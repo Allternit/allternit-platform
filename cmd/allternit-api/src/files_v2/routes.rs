@@ -199,7 +199,10 @@ async fn list_roots(Extension(files): Files, req: Req) -> Res<RootsResponse> {
             .filter(|r| v.check_disk_root(&req, r).is_ok())
             .map(|r| roots::to_wire(v, r, &all, &req))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Json(RootsResponse { computer_id: v.cfg.computer_id.clone(), roots: out, freshness: live() }))
+        let drive_mounts = if req.guest.is_none() {
+            v.cfg.memory_db.as_ref().map(|db| crate::drive_mounts::file_views(db, &req.user_id)).unwrap_or_default()
+        } else { Vec::new() };
+        Ok(Json(RootsResponse { computer_id: v.cfg.computer_id.clone(), roots: out, freshness: live(), drive_mounts: Some(drive_mounts) }))
     })
     .await
 }

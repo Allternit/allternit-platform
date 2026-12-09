@@ -12,13 +12,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,11 +36,14 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiConfig
 import com.allternit.core.api.ApiResult
+import com.allternit.core.auth.DeviceAuth
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.FriendlyErrorMessage
 import java.time.Instant
 import java.time.OffsetDateTime
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -69,6 +78,8 @@ internal data class KernelApproval(
     /** Epoch millis; the wire gives ISO-8601 or epoch seconds/milliseconds. */
     val deadlineMs: Long?,
     val humanOnly: Boolean,
+    /** D9: set by the runtime only when this request is eligible and the host is not already trusted. */
+    val trustHost: String? = null,
 ) {
     val id: String get() = key(runtimeId, requestId)
 
@@ -90,6 +101,7 @@ internal data class KernelApproval(
                 deadlineMs = deadlineMillis(k["deadline"]),
                 // Unknown means human-only: the safe reading.
                 humanOnly = (k["humanOnly"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                trustHost = k.str("trustHost")?.takeIf { it.isNotEmpty() },
             )
         }
 
@@ -201,6 +213,94 @@ internal object KernelText {
     }
 }
 
+/**
+ * Shell IA D2-16j: fingerprint, face or the phone's screen lock before a kernel approval is sent (iOS twin D2-16i:
+ * Face ID before approve). Decision 4, never a silent pass: a phone with no screen lock keeps Approve off and says
+ * why ([NO_LOCK]); a cancelled prompt is not an approval and the item stays ([CANCELLED]). Deny stays a plain tap.
+ */
+internal object KernelApproveAuth {
+    const val NO_LOCK = "Set a screen lock on this phone to approve. Deny still works."
+    const val CANCELLED = "Not approved. It's still waiting for you."
+    private const val ACTION_CHARS = 60
+
+    /** The prompt's reason, "Approve: <action>" (the action on one line, cut at [ACTION_CHARS]). */
+    fun reason(actionSummary: String?, actionClass: String?): String {
+        val action = actionSummary?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+            ?: KernelText.classLabel(actionClass)
+        val short = if (action.length > ACTION_CHARS) action.take(ACTION_CHARS - 1).trimEnd() + "…" else action
+        return "Approve: $short"
+    }
+}
+
+/** D2-15d-scope: "Approve and trust <host>" (CONTRACT 4.2a). POST /api/v1/kernel/trusted-hosts { request_id } on the paired computer. */
+internal object KernelTrust {
+    const val PATH = "/api/v1/kernel/trusted-hosts"
+
+    fun buttonLabel(host: String) = "Approve and trust $host"
+    fun failedLine(host: String, reason: String) = "Approved. Couldn't trust $host: $reason."
+
+    /** Plain reason for a refused or failed trust call (no trailing period). */
+    fun reason(status: Int, code: String?): String = when {
+        code == "person_required" || status == 403 && code != "presence_invalid" -> "only you can do this, signed in on this phone"
+        code == "presence_invalid" -> "Allternit couldn't confirm it's you"
+        code == "already_trusted" -> "it is already trusted"
+        code == "host_not_trustable" || code == "not_network" -> "this host can't be trusted"
+        code == "list_full" -> "the trusted list is full"
+        code == "not_approved" || code == "request_not_found" -> "the request is no longer there"
+        else -> "that didn't go through"
+    }
+
+    /** Null on success, else the reason. */
+    suspend fun add(backend: com.allternit.feature.chat.ChatBackend, requestId: String): String? {
+        val body = buildJsonObject { put("request_id", requestId) }.toString()
+        return when (val r = backend.runtimeJson("POST", PATH, body)) {
+            is com.allternit.feature.chat.RuntimeCall.Ok -> null
+            com.allternit.feature.chat.RuntimeCall.NoComputer -> "your computer isn't connected"
+            is com.allternit.feature.chat.RuntimeCall.Http -> reason(r.status, r.code)
+            is com.allternit.feature.chat.RuntimeCall.Failed -> "your computer couldn't be reached"
+        }
+    }
+}
+
+internal enum class KernelAuthResult { Passed, Cancelled, NoLock }
+
+/**
+ * True while the phone has a screen lock, read again each time the app comes back (from the phone's security
+ * settings, say). Writable so a prompt that finds no lock can turn Approve off at once.
+ */
+@Composable
+internal fun rememberDeviceSecure(): MutableState<Boolean> {
+    val context = LocalContext.current
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val secure = remember { mutableStateOf(DeviceAuth.isDeviceSecure(context)) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) secure.value = DeviceAuth.isDeviceSecure(context)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return secure
+}
+
+/**
+ * Runs [DeviceAuth.confirm] for one kernel approval. [onResult] gets [KernelAuthResult.Passed] only when the person
+ * passed it; no activity or no screen lock is [KernelAuthResult.NoLock], never a pass. Android 8-9 answer through
+ * MainActivity.onActivityResult -> DeviceAuth.onActivityResult.
+ */
+internal fun confirmKernelApprove(context: Context, reason: String, subtitle: String?, onResult: (KernelAuthResult) -> Unit) {
+    val activity = context.findActivity()
+    if (activity == null || !DeviceAuth.isDeviceSecure(context)) { onResult(KernelAuthResult.NoLock); return }
+    DeviceAuth.confirm(activity, reason, subtitle) { ok -> onResult(if (ok) KernelAuthResult.Passed else KernelAuthResult.Cancelled) }
+}
+
+/** Sheets and dialogs wrap the activity in a ContextWrapper. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 /** A kernel approval in the Needs-you list: the action in a few lines; the whole text and the buttons are in the detail. */
 @Composable
 internal fun KernelApprovalRow(approval: KernelApproval, focused: Boolean, onOpen: () -> Unit) {
@@ -242,20 +342,48 @@ internal fun KernelApprovalRow(approval: KernelApproval, focused: Boolean, onOpe
 @Composable
 internal fun KernelApprovalSheet(approval: KernelApproval, store: InboxStore, onClose: () -> Unit) {
     val c = AllternitTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    /** null = idle, true = approving, false = denying. */
+    /** null = idle, true = approving (phone check, then the call), false = denying. */
     var working by remember { mutableStateOf<Boolean?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    /** The phone check was cancelled: not approved, the item stays. */
+    var cancelled by remember { mutableStateOf(false) }
+    var secure by rememberDeviceSecure()
     val stillPending = store.kernelItems.any { it.id == approval.id }
 
-    fun answer(approve: Boolean) {
-        if (working != null) return
-        working = approve
-        failure = null
+    // Offered only when the request names a host and the runtime is the paired, active computer.
+    val trustHost = approval.trustHost?.takeIf { it.isNotEmpty() && store.backend.relay.activeRuntimeId == approval.runtimeId }
+
+    fun send(approve: Boolean, trust: Boolean = false) {
         scope.launch {
             val error = store.resolveKernel(approval, approve)
-            working = null
-            if (error != null) failure = error else onClose()
+            if (error != null) { working = null; failure = error; return@launch }
+            val host = trustHost
+            if (trust && host != null) {
+                val why = KernelTrust.add(store.backend, approval.requestId)
+                working = null
+                // Approved either way; say plainly when the trust did not stick and keep the sheet open to show it.
+                if (why != null) failure = KernelTrust.failedLine(host, why) else onClose()
+            } else { working = null; onClose() }
+        }
+    }
+
+    // D2-16j: Approve goes through DeviceAuth.confirm first; Deny is a plain tap. The resolve call is unchanged.
+    fun answer(approve: Boolean, trust: Boolean = false) {
+        if (working != null) return
+        failure = null
+        cancelled = false
+        if (!approve) { working = false; send(false); return }
+        if (!secure) return
+        working = true
+        val subtitle = approval.assignee?.takeIf { it.isNotEmpty() }?.let { "Asked by $it" }
+        confirmKernelApprove(context, KernelApproveAuth.reason(approval.actionSummary, approval.actionClass), subtitle) { result ->
+            when (result) {
+                KernelAuthResult.Passed -> send(true, trust)
+                KernelAuthResult.Cancelled -> { working = null; cancelled = true }
+                KernelAuthResult.NoLock -> { working = null; secure = false }
+            }
         }
     }
 
@@ -286,11 +414,20 @@ internal fun KernelApprovalSheet(approval: KernelApproval, store: InboxStore, on
             failure?.let {
                 Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Could not answer: $it" })
             }
+            if (cancelled && stillPending) {
+                Text(KernelApproveAuth.CANCELLED, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("kernelAuthCancelled"))
+            }
+            if (!secure && stillPending) {
+                Text(KernelApproveAuth.NO_LOCK, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("kernelNoScreenLock"))
+            }
             if (!stillPending && working == null) Text("Already handled", color = c.textSecondary, fontSize = 13.sp)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val enabled = working == null && stillPending
                 KernelButton(if (working == false) "Denying…" else "Deny", prominent = false, enabled = enabled, testTag = "kernelDeny") { answer(false) }
-                KernelButton(if (working == true) "Approving…" else "Approve", prominent = true, enabled = enabled, testTag = "kernelApprove") { answer(true) }
+                KernelButton(if (working == true) "Approving…" else "Approve", prominent = true, enabled = enabled && secure, testTag = "kernelApprove") { answer(true) }
+            }
+            trustHost?.let { host ->
+                KernelButton(KernelTrust.buttonLabel(host), prominent = false, enabled = working == null && stillPending && secure, testTag = "kernelApproveTrust") { answer(true, trust = true) }
             }
         }
     }

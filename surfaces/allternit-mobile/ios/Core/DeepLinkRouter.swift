@@ -18,6 +18,12 @@ import Foundation
 enum DeepLink: Equatable, Sendable {
     /// A chat session (`?session=<id>`).
     case session(String)
+    /// A gift-email link, `?allternit_template=<id>[,<id>]`: the bot template
+    /// set up and ready to start. Unknown ids open the bots gallery.
+    case template([String])
+    /// A gift-email link, `?allternit_connect=<connector_id>`: that connector's
+    /// connect step.
+    case connect(String)
     /// A bot's page (`/b/<botId>`).
     case bot(String)
     /// A bot thread (push `allternit_thread`).
@@ -138,6 +144,16 @@ enum DeepLink: Equatable, Sendable {
         if let room = query["allternit_call"] {
             return .call(room: room, from: query["from"] ?? "", threadId: query["thread"] ?? "", botId: query["bot"] ?? "")
         }
+        if let raw = query["allternit_template"] {
+            let ids = raw.split(separator: ",").compactMap { part -> String? in
+                let id = part.trimmingCharacters(in: .whitespaces).lowercased()
+                return id.isEmpty ? nil : id
+            }
+            if !ids.isEmpty { return .template(ids) }
+        }
+        if let connector = query["allternit_connect"] {
+            return .connect(connector.lowercased())
+        }
         if let provider = query["allternit_channel"] {
             return .channel(provider)
         }
@@ -146,6 +162,10 @@ enum DeepLink: Equatable, Sendable {
         }
         if query["allternit_open"] == "handoff" {
             return .handoff
+        }
+        // MCP event pushes with no thread (platform #3661): the Needs-you inbox.
+        if query["allternit_open"] == "inbox" {
+            return .inbox
         }
         if let session = query["session"] {
             return .session(session)
@@ -285,6 +305,14 @@ final class DeepLinkRouter: ObservableObject {
     /// A blocked push's target, waiting for the Code screen to take it.
     var pendingLiveTarget: OnYourComputer.PushTarget?
 
+    /// The tab title a runtime card's terminal link carried (`?title=Claude%20Code`); nil for old links.
+    var pendingLiveTitle: String?
+
+    func takeLiveTitle() -> String? {
+        defer { pendingLiveTitle = nil }
+        return pendingLiveTitle
+    }
+
     func takeLiveTarget() -> OnYourComputer.PushTarget? {
         defer { pendingLiveTarget = nil }
         return pendingLiveTarget
@@ -296,6 +324,20 @@ final class DeepLinkRouter: ObservableObject {
         lastLink = link
         lastAt = Date()
         pending = link
+    }
+
+    /// Template ids from an `allternit_template` link, waiting for the bots
+    /// launchpad to open the first one it knows (it takes them on appear).
+    private(set) var pendingTemplateIds: [String] = []
+
+    func setPendingTemplates(_ ids: [String]) {
+        pendingTemplateIds = ids
+        NotificationCenter.default.post(name: .openBotTemplateLink, object: nil)
+    }
+
+    func takePendingTemplates() -> [String] {
+        defer { pendingTemplateIds = [] }
+        return pendingTemplateIds
     }
 
     /// Text a `botChat` link puts in the next bot composer that appears.
@@ -327,4 +369,9 @@ final class DeepLinkRouter: ObservableObject {
         defer { pending = nil }
         return pending
     }
+}
+
+extension Notification.Name {
+    /// A gift-email template link is waiting in `DeepLinkRouter.pendingTemplateIds`.
+    static let openBotTemplateLink = Notification.Name("com.allternit.openBotTemplateLink")
 }

@@ -131,4 +131,99 @@ final class NotificationActionsTests: XCTestCase {
         XCTAssertNil(NotificationActions.aciOperation(category: "ACI_HUMAN", action: .approve, data: data))
         XCTAssertNil(NotificationActions.aciOperation(category: "ACI_APPROVAL", action: .approve, data: [:]))
     }
+
+    func testMCPEventCategoriesAndActions() {
+        let byId = Dictionary(uniqueKeysWithValues: NotificationCategories.all().map { ($0.identifier, $0) })
+        XCTAssertEqual(byId["MCP_EVENT"]?.actions.map(\.identifier), ["OPEN"])
+        XCTAssertEqual(byId["MCP_WATCH"]?.actions.map(\.identifier), ["OPEN"])
+        XCTAssertTrue(byId["MCP_EVENT"]?.actions.first?.options.contains(.foreground) ?? false)
+        XCTAssertTrue(byId["MCP_WATCH"]?.actions.first?.options.contains(.foreground) ?? false)
+        let approval = byId["MCP_EVENT_APPROVAL"]?.actions ?? []
+        XCTAssertEqual(approval.map(\.identifier), ["APPROVE", "DENY"])
+        XCTAssertTrue(approval[0].options.contains(.authenticationRequired))
+        XCTAssertFalse(approval[0].options.contains(.foreground))
+        XCTAssertTrue(approval[1].options.contains(.destructive))
+        XCTAssertFalse(approval[1].options.contains(.foreground))
+    }
+
+    func testMCPEventApprovalButtonsRouteToTheRunCall() {
+        let data: [String: Any] = ["run_id": "j1", "rule_id": "r1", "connector": "gmail", "subscription_id": "s1", "summary": "Send reply?"]
+        XCTAssertEqual(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .approve, data: data),
+                       .init(connector: "gmail", subscriptionId: "s1", runId: "j1", verb: "approve"))
+        XCTAssertEqual(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .deny, data: data)?.verb, "deny")
+        // Wrong category, a button the category lacks, or a missing run id does nothing.
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT", action: .approve, data: data))
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .open, data: data))
+        XCTAssertNil(NotificationActions.mcpEventRunCall(category: "MCP_EVENT_APPROVAL", action: .approve, data: ["connector": "gmail", "subscription_id": "s1"]))
+    }
+
+    func testMCPEventTapTargets() {
+        XCTAssertEqual(DeepLink.forPush(urlPath: "/?allternit_thread=t1&bot=b1", event: "mcp.event", sessionId: nil),
+                       .thread(botId: "b1", threadId: "t1"))
+        XCTAssertEqual(DeepLink.forPush(urlPath: "/?allternit_open=inbox", event: "mcp.event", sessionId: nil), .inbox)
+    }
+}
+
+/// MCP Events 3.11B: Raise limit picks the route per kind, and a notify-pref change sends the key with its mode.
+final class McpEventsSettingsTests: XCTestCase {
+    func testCountsAndWindowLabelsReadNaturally() {
+        XCTAssertEqual(McpWatchStrip.eventCountText(1), "1 event")
+        XCTAssertEqual(McpWatchStrip.eventCountText(3), "3 events")
+        XCTAssertEqual(EventNotifyPrefs.windowText(7200), "2 hours")
+        XCTAssertEqual(EventNotifyPrefs.windowText(3600), "1 hour")
+        XCTAssertEqual(EventNotifyPrefs.windowText(2700), "45 minutes")
+    }
+
+    private func json<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testRaiseLimitForAWatchPutsPerDayOnThatWatch() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w 1", budgetReached: "watch", current: 20)
+        XCTAssertEqual(r.path, "mcp/watches/w%201/wake-limit")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["perDay": 40] as NSDictionary)
+    }
+
+    func testRaiseLimitForTheUserPutsPerUserPerDay() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w1", budgetReached: "user", current: 60)
+        XCTAssertEqual(r.path, "mcp/wake-limits")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["perUserPerDay": 120] as NSDictionary)
+    }
+
+    func testRaiseLimitForSpendPutsOneMoreDollar() throws {
+        let r = McpWakeLimitRaise.make(watchId: "w1", budgetReached: "spend", current: 1)
+        XCTAssertEqual(r.path, "mcp/wake-limits")
+        XCTAssertEqual(try json(r.body) as NSDictionary, ["spendPerDayUsd": 2] as NSDictionary)
+    }
+
+    func testRaiseLimitStopsAtTheCaps() {
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "watch", current: 990).newValue, 1000)
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "user", current: 980).newValue, 1000)
+        XCTAssertEqual(McpWakeLimitRaise.make(watchId: "w", budgetReached: "spend", current: 99.5).newValue, 100)
+        XCTAssertTrue(McpWakeLimitRaise.atMax(kind: .watch, current: 1000))
+        XCTAssertTrue(McpWakeLimitRaise.atMax(kind: .spend, current: 100))
+        XCTAssertFalse(McpWakeLimitRaise.atMax(kind: .spend, current: 99))
+    }
+
+    func testNoBudgetKindMeansTheWatchItself() {
+        XCTAssertEqual(McpWakeLimitRaise.kind(of: nil), .watch)
+        XCTAssertEqual(McpWakeLimitRaise.current(kind: .watch, wakeLimit: nil, limits: nil), 20)
+    }
+
+    func testChangingAPrefSendsTheKeyWithItsMode() throws {
+        let before = EventNotifyPrefs(items: [.init(key: "app_event", mode: .digest)], digestWindowSeconds: 3600)
+        let after = before.setting("mcp_event_approval", .mute).setting("app_event", .push)
+        let body = try json(after)
+        XCTAssertEqual(body["digestWindowSeconds"] as? Int, 3600)
+        let items = try XCTUnwrap(body["items"] as? [[String: String]])
+        XCTAssertEqual(items, [["key": "mcp_event_approval", "mode": "mute"], ["key": "app_event", "mode": "push"]])
+        XCTAssertEqual(after.mode(of: "mcp_event_approval"), .mute)
+    }
+
+    func testUnsetKeysUseTheDefaults() {
+        let prefs = EventNotifyPrefs(items: [], digestWindowSeconds: 3600)
+        XCTAssertEqual(prefs.mode(of: "mcp_watch_attention"), .push)
+        XCTAssertEqual(prefs.mode(of: "stripe:invoice.paid"), .digest)
+    }
 }

@@ -45,6 +45,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,7 +112,7 @@ import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.LibrarySpinner
 import com.allternit.feature.artifacts.PillRow
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import androidx.compose.runtime.CompositionLocalProvider
 import com.allternit.core.design.DockLeadState
 import com.allternit.core.design.LocalDockLeadState
@@ -137,7 +138,14 @@ class ProjectsNav(
     val openConnections: (() -> Unit)? = null,
     /** Opens the Automation hub, where routines and watches live. */
     val openRoutines: (() -> Unit)? = null,
+    /** The runtimes the coordinator composer can aim a send at (id, name); empty hides the "To:" picker. The shell owns the registry. */
+    val runtimes: () -> List<ProjectRuntimeOption> = { emptyList() },
+    /** A send with a "To:" runtime chip: the shell creates the project thread, opens it and sends through the runtime session. */
+    val onSendToRuntime: ((projectId: String, runtimeId: String, text: String) -> Unit)? = null,
 )
+
+/** One runtime the project composer can send to. */
+data class ProjectRuntimeOption(val id: String, val name: String)
 
 private enum class ProjectSort(val label: String) { Recent("Recent"), Name("Name"), Created("Created") }
 
@@ -166,7 +174,13 @@ fun ProjectsListScreen(
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { ProjectsLibraryStore(context) }
+    val store = remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { ProjectsLibraryStore(context) }
+    val spacesOn = com.allternit.core.api.FeatureFlags.isOn(context, com.allternit.core.api.FeatureFlags.SPACES)
+    val spaces = remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { ProjectSpacesState(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) }
+    val deleteRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
+    LaunchedEffect(store, deleteRevision, signedIn, com.allternit.feature.artifacts.WorkspaceRuntime.selection) { if (signedIn) store.load() }
+    ProjectSpacesFreshness(spaces, enabled = spacesOn && signedIn)
+    LaunchedEffect(spaces, deleteRevision) { if (spacesOn && signedIn && deleteRevision > 0) spaces.load() }
     val looks = remember { mutableStateMapOf<String, Appearance?>() }
     var layout by remember { mutableStateOf(LibraryLayout.load(context, LAYOUT_KEY)) }
     var query by remember { mutableStateOf("") }
@@ -181,7 +195,7 @@ fun ProjectsListScreen(
     val visibilityMessage = remember { mutableStateMapOf<String, String>() }
     var sharedSummary by remember { mutableStateOf<SharedProjectSummary?>(null) }
     var showArchived by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf<ProjectPage?>(null) }
+    var page by remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { mutableStateOf<ProjectPage?>(null) }
     var newOpen by remember { mutableStateOf(false) }
     var explainerOpen by remember { mutableStateOf(false) }
     var actionsFor by remember { mutableStateOf<LibraryProject?>(null) }
@@ -244,14 +258,15 @@ fun ProjectsListScreen(
         }
     }
 
-    LaunchedEffect(signedIn) { if (signedIn) store.load() }
     LaunchedEffect(signedIn) {
         if (!signedIn) return@LaunchedEffect
         orgList = runCatching { ProjectGapsClient.listOrg() }.getOrNull()
         if (orgList?.noOrg != false) projScope = ProjectScope.Mine
     }
-    // Opening Projects once clears the "New" badge on the mode hub entry.
+    // Opening Projects once clears the "New" badge on the mode hub entry (not an ACI home preview of it).
+    val isPreview = com.allternit.core.design.LocalIsViewPreview.current
     LaunchedEffect(Unit) {
+        if (isPreview) return@LaunchedEffect
         context.getSharedPreferences("allternit_projects", Context.MODE_PRIVATE).edit().putBoolean("projects.newBadge.seen", true).apply()
     }
     LaunchedEffect(signedIn, introStore) {
@@ -283,6 +298,7 @@ fun ProjectsListScreen(
     }
 
     val visible = store.projects
+        .filter { !spacesOn || spaces.contains(it) }
         .filter { show == null || it.mode == show }
         .filter { showArchived || !it.isArchived }
         .filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
@@ -330,6 +346,9 @@ fun ProjectsListScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (layout == LibraryLayout.List) 8.dp else 12.dp),
             ) {
+                if (spacesOn && signedIn) item(key = "spaces-beta", span = full) {
+                    ProjectSpaceShelves(spaces, store.projects, onReload = { scope.launch { spaces.load() } }, launch = { action -> scope.launch { action() } })
+                }
                 item(key = "page", span = full) {
                     // The block title is an overlay that docks into the top bar; this spacer keeps its room.
                     TabPage(
@@ -348,7 +367,7 @@ fun ProjectsListScreen(
                             }
                             made.map { p ->
                                 // The picked built-in template becomes the new project's pad (same save the pad's template list uses).
-                                if (tpl != null) ProjectPadStore(context, ProjectPadStore.scope(p.mode, p.nativeId), p.mode).let { it.save(it.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles), scope) }
+                                if (tpl != null) ProjectPadStore(context, ProjectPadStore.scope(p.mode, p.nativeId), p.mode).let { it.load(); it.save(it.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles), scope) }
                                 open(p, asksForFolder = mode == ProjectMode.Code)
                             }
                         },
@@ -503,6 +522,7 @@ fun ProjectsListScreen(
                 LibraryRowButton(if (p.isFavorite) "Unpin" else "Pin", DesignR.drawable.ph_seal_check, "projectActionPin") { actionsFor = null; scope.launch { store.setFavorite(p, !p.isFavorite) } }
                 LibraryRowButton("Edit details", DesignR.drawable.ph_sliders_horizontal, "projectActionEdit") { actionsFor = null; editFor = p }
                 LibraryRowButton(if (p.isArchived) "Unarchive" else "Archive", DesignR.drawable.ph_floppy_disk, "projectActionArchive") { actionsFor = null; scope.launch { store.setArchived(p, !p.isArchived) } }
+                if (spacesOn && signedIn) SpacePlacementControls(spaces, p) { action -> scope.launch { action() } }
                 LibraryRowButton("Delete", DesignR.drawable.ph_trash, "projectActionDelete", destructive = true) { actionsFor = null; deleteFor = p }
             }
         }
@@ -551,9 +571,9 @@ fun ProjectsListScreen(
         AlertDialog(
             onDismissRequest = { deleteFor = null },
             title = { Text("Delete Project") },
-            text = { Text("Delete \"${p.title}\"? This cannot be undone.") },
+            text = { Text("Delete this project? Undo is available only when the runtime returns a receipt.") },
             confirmButton = {
-                TextButton(onClick = { deleteFor = null; scope.launch { store.delete(p).onFailure { notice = it.message } } }, modifier = Modifier.testTag("projectDeleteConfirm")) {
+                com.allternit.core.design.HoldDeleteButton(onClick = { deleteFor = null; scope.launch { store.delete(p).onFailure { notice = it.message } } }, modifier = Modifier.testTag("projectDeleteConfirm")) {
                     Text("Delete", color = AllternitStatic.StatusError)
                 }
             },
@@ -810,7 +830,7 @@ fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLib
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(p.canonicalProjectId) {
-        val response = LibraryNet.get("cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}")
+        val response = ProjectRuntime.get("cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}")
         if (response is ApiResult.Ok) {
             instructions = response.value.obj.child("project").str("instructions").orEmpty()
             instructionsLoaded = true
@@ -825,7 +845,7 @@ fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLib
             scope.launch {
                 val r = store.saveDetails(p, name.trim(), description.trim().ifEmpty { null })
                 r.onSuccess {
-                    val saved = LibraryNet.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
+                    val saved = ProjectRuntime.send("PUT", "cowork/projects/${LibraryNet.escape(p.canonicalProjectId)}", buildJsonObject { put("instructions", instructions) })
                     if (saved is ApiResult.Ok) onDismiss() else error = "Details saved. Instructions could not be saved; try again."
                 }.onFailure { error = it.message }
                 saving = false

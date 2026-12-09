@@ -4,6 +4,11 @@
 //! occurs, the API POSTs a signed JSON payload to the subscription URL and
 //! records the delivery attempt in `webhook_deliveries` for observability and
 //! retries.
+//!
+//! Delivery is a durable outbox: an event writes one `pending` row per
+//! matching subscription with `next_attempt_at` = now (unix ms, V319), and one
+//! background worker per database ([`spawn_delivery_worker`]) posts due rows
+//! and reschedules failures with backoff. Pending rows survive a restart.
 
 use axum::{
     extract::{Extension, Path, Query, State},
@@ -19,6 +24,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use crate::{auth::AuthUser, error::ApiError, AppState};
@@ -648,17 +654,12 @@ async fn deliver_event(state: Arc<AppState>, org_id: &str, event: &str, payload:
     let subscriptions = match tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
-            "SELECT id, url, secret, events FROM webhook_subscriptions
+            "SELECT id, events FROM webhook_subscriptions
              WHERE org_id = ?1 AND active = 1",
         )?;
         let rows = stmt
             .query_map(params![org_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok::<_, rusqlite::Error>(rows)
@@ -676,7 +677,8 @@ async fn deliver_event(state: Arc<AppState>, org_id: &str, event: &str, payload:
         }
     };
 
-    for (sub_id, url, secret, events_json) in subscriptions {
+    let mut enqueued = false;
+    for (sub_id, events_json) in subscriptions {
         let events: Vec<String> = serde_json::from_str(&events_json).unwrap_or_default();
         if !events.iter().any(|e| e == &event || e == "*") {
             continue;
@@ -687,27 +689,25 @@ async fn deliver_event(state: Arc<AppState>, org_id: &str, event: &str, payload:
         let event_for_db = event.clone();
         let db = state.db.clone();
         let delivery_id_for_spawn = delivery_id.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || {
+        let inserted = tokio::task::spawn_blocking(move || {
             let conn = db.connect()?;
             conn.execute(
-                "INSERT INTO webhook_deliveries (id, subscription_id, event, payload, status, attempts)
-                 VALUES (?1, ?2, ?3, ?4, 'pending', 0)",
-                params![delivery_id_for_spawn, sub_id, event_for_db, payload_str],
+                "INSERT INTO webhook_deliveries
+                     (id, subscription_id, event, payload, status, attempts, next_attempt_at)
+                 VALUES (?1, ?2, ?3, ?4, 'pending', 0, ?5)",
+                params![delivery_id_for_spawn, sub_id, event_for_db, payload_str, now_ms()],
             )?;
             Ok::<_, rusqlite::Error>(())
         })
-        .await
-        {
-            warn!("failed to record pending webhook delivery: {}", e);
-            continue;
+        .await;
+        match inserted {
+            Ok(Ok(())) => enqueued = true,
+            Ok(Err(e)) => warn!("failed to record pending webhook delivery {delivery_id}: {e}"),
+            Err(e) => warn!("pending webhook delivery insert panicked: {e}"),
         }
-
-        let state = state.clone();
-        let payload = payload.clone();
-        tokio::spawn(async move {
-            attempt_delivery(state, delivery_id, url, secret, payload, RetryPolicy::from_env())
-                .await;
-        });
+    }
+    if enqueued {
+        ensure_worker(&state, RetryPolicy::from_env()).notify_one();
     }
 }
 
@@ -773,114 +773,276 @@ fn webhook_client(url: &str, allow: &[String]) -> Result<reqwest::Client, String
     b.build().map_err(|e| e.to_string())
 }
 
-/// Perform up to `policy.max_attempts` HTTP attempts for one delivery row,
-/// sleeping exponential-backoff + jitter between transient failures. The
-/// existing `webhook_deliveries` row is updated in place: `attempts` counts
-/// completed attempts, `status` is `pending` while retries remain, then
-/// `delivered` or `failed`.
-///
-/// Shutdown semantics: retries live in spawned tokio tasks, so a process stop
-/// mid-retry abandons them — the row is left `pending` and is NOT resumed on
-/// restart (the event is gone; redelivery would need a durable queue).
-async fn attempt_delivery(
-    state: Arc<AppState>,
-    delivery_id: String,
+/// Lease put on a row while one attempt is in flight (unix ms added to now).
+/// Longer than the 30 s client timeout, so a live attempt is never claimed
+/// twice; if the process dies mid-post the row is due again after the lease
+/// and is retried (at-least-once delivery; receivers dedupe on `webhook-id`).
+const IN_FLIGHT_LEASE_MS: i64 = 120_000;
+/// Longest the worker sleeps when nothing is due. The wait is normally the
+/// time until the earliest `next_attempt_at`, re-armed on every enqueue; this
+/// only bounds it.
+const IDLE_WAIT: Duration = Duration::from_secs(300);
+/// Wait after a database error in the worker loop, so a broken DB cannot spin it.
+const ERROR_WAIT: Duration = Duration::from_secs(5);
+/// Rows claimed per pass.
+const CLAIM_BATCH: i64 = 50;
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// One due row, claimed by the worker for a single attempt.
+#[derive(Debug, Clone)]
+struct DueDelivery {
+    id: String,
     url: String,
     secret: String,
-    payload: Value,
-    policy: RetryPolicy,
-) {
-    let body_bytes = match serde_json::to_vec(&payload) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            warn!("failed to serialize webhook payload: {}", e);
-            record_delivery_result(
-                state,
-                delivery_id,
-                1,
-                "failed",
-                None,
-                None,
-                Some(e.to_string()),
-            )
-            .await;
-            return;
+    /// Exactly the bytes posted (the stored JSON text).
+    payload: String,
+    /// Attempts already made before this one.
+    attempts: u32,
+}
+
+/// Running workers, one per database file (tests use one DB per test; the
+/// server has one). The `Notify` wakes the worker when a row is enqueued.
+type WorkerSlot = (Arc<Notify>, tokio::task::JoinHandle<()>);
+static WORKERS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, WorkerSlot>>,
+> = std::sync::OnceLock::new();
+
+/// Start the durable delivery worker for this database. Called once at boot
+/// so rows left `pending` by a previous process are delivered without waiting
+/// for a new event; enqueueing also starts it if it is not running.
+pub fn spawn_delivery_worker(state: Arc<AppState>) {
+    ensure_worker(&state, RetryPolicy::from_env()).notify_one();
+}
+
+/// The wake handle of this database's worker, starting the worker if none is
+/// running (or the previous one ended).
+fn ensure_worker(state: &Arc<AppState>, policy: RetryPolicy) -> Arc<Notify> {
+    let key = state.db.path().to_path_buf();
+    let mut workers = WORKERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some((notify, handle)) = workers.get(&key) {
+        if !handle.is_finished() {
+            return notify.clone();
         }
-    };
-    let signature = sign_payload(&secret, &body_bytes);
+    }
+    let notify = Arc::new(Notify::new());
+    let handle = tokio::spawn(run_worker(state.clone(), policy, notify.clone()));
+    workers.insert(key, (notify.clone(), handle));
+    notify
+}
+
+/// Worker loop: post every due row, then sleep until the earliest pending
+/// `next_attempt_at` or until an enqueue / finished attempt wakes it.
+async fn run_worker(state: Arc<AppState>, policy: RetryPolicy, notify: Arc<Notify>) {
+    info!("webhook delivery worker started");
+    loop {
+        let wait = match claim_due(&state, now_ms()).await {
+            Ok(due) => {
+                for d in due {
+                    let (state, notify) = (state.clone(), notify.clone());
+                    tokio::spawn(async move {
+                        attempt_delivery(state, d, policy, now_ms).await;
+                        // Re-arm: the row's next time may now be the earliest.
+                        notify.notify_one();
+                    });
+                }
+                match earliest_pending(&state).await {
+                    Ok(Some(at)) => {
+                        Duration::from_millis((at - now_ms()).max(0) as u64).min(IDLE_WAIT)
+                    }
+                    Ok(None) => IDLE_WAIT,
+                    Err(e) => {
+                        warn!("webhook worker: next-due lookup failed: {e}");
+                        ERROR_WAIT
+                    }
+                }
+            }
+            Err(e) => {
+                warn!("webhook worker: claiming due deliveries failed: {e}");
+                ERROR_WAIT
+            }
+        };
+        if wait.is_zero() {
+            // More due rows than one batch: go round again at once.
+            continue;
+        }
+        tokio::select! {
+            _ = notify.notified() => {}
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+/// Claim up to [`CLAIM_BATCH`] due rows (`pending`, `next_attempt_at <= now`)
+/// by moving their `next_attempt_at` past the in-flight lease, in one
+/// transaction. Rows with a NULL `next_attempt_at` (written before V319) are
+/// never claimed, and rows of a paused subscription (`active = 0`, set by the
+/// owner or by [`disable_if_dead`]) wait until it is switched back on.
+async fn claim_due(state: &Arc<AppState>, now: i64) -> rusqlite::Result<Vec<DueDelivery>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut conn = db.connect()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let due = {
+            let mut stmt = tx.prepare(
+                "SELECT d.id, s.url, s.secret, d.payload, d.attempts
+                 FROM webhook_deliveries d
+                 JOIN webhook_subscriptions s ON s.id = d.subscription_id
+                 WHERE d.status = 'pending' AND d.next_attempt_at IS NOT NULL
+                   AND d.next_attempt_at <= ?1 AND s.active = 1
+                 ORDER BY d.next_attempt_at
+                 LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![now, CLAIM_BATCH], |r| {
+                    Ok(DueDelivery {
+                        id: r.get(0)?,
+                        url: r.get(1)?,
+                        secret: r.get(2)?,
+                        payload: r.get(3)?,
+                        attempts: r.get::<_, i64>(4)?.max(0) as u32,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        for d in &due {
+            tx.execute(
+                "UPDATE webhook_deliveries SET next_attempt_at = ?1 WHERE id = ?2",
+                params![now + IN_FLIGHT_LEASE_MS, d.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(due)
+    })
+    .await
+    .unwrap_or_else(|e| Err(rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
+}
+
+/// Earliest `next_attempt_at` among claimable rows (same filter as
+/// [`claim_due`], so an orphaned row can never make the worker spin).
+async fn earliest_pending(state: &Arc<AppState>) -> rusqlite::Result<Option<i64>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        conn.query_row(
+            "SELECT MIN(d.next_attempt_at) FROM webhook_deliveries d
+             JOIN webhook_subscriptions s ON s.id = d.subscription_id
+             WHERE d.status = 'pending' AND d.next_attempt_at IS NOT NULL AND s.active = 1",
+            [],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
+}
+
+/// Make one HTTP attempt for a claimed row and record the outcome on it:
+/// `delivered`; `failed` on a 4xx, a refused destination or the last attempt;
+/// otherwise `pending` again with `next_attempt_at = now() + backoff`.
+/// `now` is the clock (unix ms) used to schedule the next attempt.
+///
+/// Headers: `X-Allternit-Signature` (hex HMAC-SHA256 of the body, unchanged)
+/// plus Standard Webhooks `webhook-id` (the delivery id, stable across
+/// retries), `webhook-timestamp` (unix seconds of this attempt) and
+/// `webhook-signature` (`v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`).
+/// Both are keyed with the raw UTF-8 bytes of the subscription secret (beta
+/// secrets are not `whsec_` values); a Standard Webhooks library verifies
+/// with `whsec_` + base64(secret).
+async fn attempt_delivery(
+    state: Arc<AppState>,
+    due: DueDelivery,
+    policy: RetryPolicy,
+    now: impl Fn() -> i64,
+) {
+    let attempt = due.attempts + 1;
+    let body_bytes = due.payload.into_bytes();
+    let signature = sign_payload(&due.secret, &body_bytes);
+    let timestamp = now().div_euclid(1000);
+    let standard_headers =
+        mcp_protocol::webhooks::headers(due.secret.as_bytes(), &due.id, timestamp, &body_bytes);
 
     let allow = internal_webhook_endpoints();
-    let client = match check_webhook_target(&url, &allow).and_then(|_| webhook_client(&url, &allow)) {
+    let client = match check_webhook_target(&due.url, &allow)
+        .and_then(|_| webhook_client(&due.url, &allow))
+    {
         Ok(c) => c,
         Err(e) => {
-            warn!("webhook delivery refused for {delivery_id}: {e}");
+            warn!("webhook delivery refused for {}: {e}", due.id);
             record_delivery_result(
                 state,
-                delivery_id,
-                1,
+                due.id,
+                attempt,
                 "failed",
                 None,
                 None,
                 Some(format!("blocked destination: {e}")),
+                None,
             )
             .await;
             return;
         }
     };
 
-    for attempt in 1..=policy.max_attempts {
-        let result = client
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .header("X-Allternit-Signature", &signature)
-            .body(body_bytes.clone())
-            .send()
-            .await;
+    let mut request = client
+        .post(&due.url)
+        .header("Content-Type", "application/json")
+        .header("X-Allternit-Signature", &signature);
+    for (name, value) in &standard_headers {
+        request = request.header(*name, value);
+    }
+    let result = request.body(body_bytes).send().await;
 
-        let (response_status, response_body, error) = match result {
-            Ok(resp) => {
-                let code = resp.status().as_u16() as i32;
-                let body_text = resp.text().await.unwrap_or_default();
-                (Some(code), Some(body_text), None)
-            }
-            Err(e) => (None, None, Some(e.to_string())),
-        };
-
-        let outcome = classify_attempt(response_status);
-        let terminal = outcome != AttemptOutcome::TransientFailure
-            || attempt >= policy.max_attempts;
-        let status = match outcome {
-            AttemptOutcome::Delivered => "delivered",
-            _ if terminal => "failed",
-            _ => "pending",
-        };
-        record_delivery_result(
-            state.clone(),
-            delivery_id.clone(),
-            attempt,
-            status,
-            response_status,
-            response_body,
-            error,
-        )
-        .await;
-
-        if terminal {
-            return;
+    let (response_status, response_body, error) = match result {
+        Ok(resp) => {
+            let code = resp.status().as_u16() as i32;
+            let body_text = resp.text().await.unwrap_or_default();
+            (Some(code), Some(body_text), None)
         }
+        Err(e) => (None, None, Some(e.to_string())),
+    };
+
+    let outcome = classify_attempt(response_status);
+    let terminal = outcome != AttemptOutcome::TransientFailure || attempt >= policy.max_attempts;
+    let status = match outcome {
+        AttemptOutcome::Delivered => "delivered",
+        _ if terminal => "failed",
+        _ => "pending",
+    };
+    let next_attempt_at = if terminal {
+        None
+    } else {
         let delay = policy.backoff(attempt);
         info!(
-            delivery_id = %delivery_id,
+            delivery_id = %due.id,
             attempt,
             "webhook delivery transient failure; retrying in {delay:?}"
         );
-        tokio::time::sleep(delay).await;
-    }
+        Some(now() + delay.as_millis() as i64)
+    };
+    record_delivery_result(
+        state,
+        due.id,
+        attempt,
+        status,
+        response_status,
+        response_body,
+        error,
+        next_attempt_at,
+    )
+    .await;
 }
 
 /// Persist the outcome of one attempt onto the delivery row. Response bodies
 /// are truncated to [`MAX_RESPONSE_BODY_CHARS`] so a chatty endpoint cannot
-/// bloat the table.
+/// bloat the table. `next_attempt_at` (unix ms) is set for a row that stays
+/// `pending` and cleared once it settles.
+#[allow(clippy::too_many_arguments)]
 async fn record_delivery_result(
     state: Arc<AppState>,
     delivery_id: String,
@@ -889,6 +1051,7 @@ async fn record_delivery_result(
     response_status: Option<i32>,
     response_body: Option<String>,
     error: Option<String>,
+    next_attempt_at: Option<i64>,
 ) {
     const MAX_RESPONSE_BODY_CHARS: usize = 500;
     let db = state.db.clone();
@@ -906,9 +1069,9 @@ async fn record_delivery_result(
         conn.execute(
             "UPDATE webhook_deliveries
              SET status = ?1, response_status = ?2, response_body = ?3, error = ?4,
-                 attempts = ?5, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?6",
-            params![status, response_status, response_body, error, attempts, delivery_id],
+                 attempts = ?5, next_attempt_at = ?6, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?7",
+            params![status, response_status, response_body, error, attempts, next_attempt_at, delivery_id],
         )?;
         if status == "failed" {
             disable_if_dead(&conn, &delivery_id);
@@ -1007,6 +1170,28 @@ mod tests {
     pub(crate) struct ReceivedRequest {
         pub(crate) signature: Option<String>,
         pub(crate) body: Value,
+        /// Exact bytes received (what a receiver verifies against).
+        pub(crate) raw: Vec<u8>,
+        pub(crate) webhook_id: Option<String>,
+        pub(crate) webhook_timestamp: Option<String>,
+        pub(crate) webhook_signature: Option<String>,
+    }
+
+    fn received_request(headers: &axum::http::HeaderMap, bytes: &[u8]) -> ReceivedRequest {
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        };
+        ReceivedRequest {
+            signature: header("X-Allternit-Signature"),
+            body: serde_json::from_slice(bytes).unwrap_or(json!({})),
+            raw: bytes.to_vec(),
+            webhook_id: header("webhook-id"),
+            webhook_timestamp: header("webhook-timestamp"),
+            webhook_signature: header("webhook-signature"),
+        }
     }
 
     pub(crate) fn org_user(id: &str, org_id: &str) -> AuthUser {
@@ -1152,14 +1337,7 @@ mod tests {
             body: Body,
         ) -> StatusCode {
             let bytes = body.collect().await.unwrap().to_bytes();
-            let value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
-            received.lock().unwrap().push(ReceivedRequest {
-                signature: headers
-                    .get("X-Allternit-Signature")
-                    .and_then(|v| v.to_str().ok())
-                    .map(|s| s.to_string()),
-                body: value,
-            });
+            received.lock().unwrap().push(received_request(&headers, &bytes));
             StatusCode::OK
         }
 
@@ -1375,10 +1553,8 @@ mod tests {
         let event = json!({"type": "thinking_delta", "delta": "hello"});
         deliver_session_event(state.clone(), Some(org), "session-1", &event).await;
 
-        // Wait for the spawned HTTP delivery task.
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-        let received = received.lock().unwrap();
+        // Wait for the outbox worker's HTTP delivery (a fixed sleep raced it under a loaded test run).
+        let received = wait_for_received(&received, 1).await;
         assert_eq!(received.len(), 1);
         let req = &received[0];
         assert_eq!(req.body["event"], SESSION_EVENT);
@@ -1387,16 +1563,21 @@ mod tests {
         let signature = req.signature.as_ref().unwrap();
         assert!(verify_signature(secret, &req.body, signature));
 
-        // A delivery row should have been recorded.
+        // A delivery row should have been recorded (the worker marks it after the response).
         let conn = state.db.connect().unwrap();
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'delivered'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1);
+        let delivered = || -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'delivered'", [], |row| row.get(0)).unwrap()
+        };
+        for _ in 0..100 {
+            if delivered() >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(delivered(), 1);
+        // The inactive subscription got no delivery row at all.
+        let rows: i64 = conn.query_row("SELECT COUNT(*) FROM webhook_deliveries", [], |row| row.get(0)).unwrap();
+        assert_eq!(rows, 1);
 
         let _ = std::fs::remove_dir_all(&temp);
     }
@@ -1434,14 +1615,7 @@ mod tests {
             body: Body,
         ) -> StatusCode {
             let bytes = body.collect().await.unwrap().to_bytes();
-            let value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
-            received.lock().unwrap().push(ReceivedRequest {
-                signature: headers
-                    .get("X-Allternit-Signature")
-                    .and_then(|v| v.to_str().ok())
-                    .map(|s| s.to_string()),
-                body: value,
-            });
+            received.lock().unwrap().push(received_request(&headers, &bytes));
             if fails.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) > 0 {
                 status
             } else {
@@ -1470,12 +1644,42 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let conn = state.db.connect().unwrap();
         conn.execute(
-            "INSERT INTO webhook_deliveries (id, subscription_id, event, payload, status, attempts)
-             VALUES (?1, ?2, ?3, ?4, 'pending', 0)",
-            params![id, subscription_id, event, payload.to_string()],
+            "INSERT INTO webhook_deliveries
+                 (id, subscription_id, event, payload, status, attempts, next_attempt_at)
+             VALUES (?1, ?2, ?3, ?4, 'pending', 0, ?5)",
+            params![id, subscription_id, event, payload.to_string(), now_ms()],
         )
         .unwrap();
         id
+    }
+
+    /// Backoff short enough for real-time retry tests.
+    fn fast_policy() -> RetryPolicy {
+        RetryPolicy {
+            base: Duration::from_millis(10),
+            max_attempts: MAX_ATTEMPTS,
+        }
+    }
+
+    async fn wait_for_status(state: &Arc<AppState>, delivery_id: &str, status: &str) -> (String, i64) {
+        for _ in 0..100 {
+            let row = delivery_row(state, delivery_id);
+            if row.0 == status {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("delivery {delivery_id} never reached {status}: {:?}", delivery_row(state, delivery_id));
+    }
+
+    fn next_attempt_at(state: &Arc<AppState>, delivery_id: &str) -> Option<i64> {
+        let conn = state.db.connect().unwrap();
+        conn.query_row(
+            "SELECT next_attempt_at FROM webhook_deliveries WHERE id = ?1",
+            params![delivery_id],
+            |row| row.get(0),
+        )
+        .unwrap()
     }
 
     fn delivery_row(state: &Arc<AppState>, delivery_id: &str) -> (String, i64) {
@@ -1540,21 +1744,19 @@ mod tests {
             &json!({"id": "evt-1"}),
         );
 
-        attempt_delivery(
-            state.clone(),
-            delivery_id.clone(),
-            url,
-            secret.to_string(),
-            json!({"id": "evt-1"}),
-            RetryPolicy {
-                base: Duration::from_millis(10),
-                max_attempts: MAX_ATTEMPTS,
-            },
-        )
-        .await;
+        ensure_worker(&state, fast_policy()).notify_one();
 
-        assert_eq!(delivery_row(&state, &delivery_id), ("delivered".to_string(), 3));
-        assert_eq!(received.lock().unwrap().len(), 3);
+        assert_eq!(
+            wait_for_status(&state, &delivery_id, "delivered").await,
+            ("delivered".to_string(), 3)
+        );
+        let got = received.lock().unwrap().clone();
+        assert_eq!(got.len(), 3);
+        // webhook-id is the delivery id on every retry, so receivers can dedupe.
+        for req in &got {
+            assert_eq!(req.webhook_id.as_deref(), Some(delivery_id.as_str()));
+        }
+        assert_eq!(next_attempt_at(&state, &delivery_id), None);
 
         let _ = std::fs::remove_dir_all(&temp);
     }
@@ -1577,25 +1779,22 @@ mod tests {
             &json!({"id": "evt-1"}),
         );
 
-        attempt_delivery(
-            state.clone(),
-            delivery_id.clone(),
-            url,
-            secret.to_string(),
-            json!({"id": "evt-1"}),
-            RetryPolicy {
-                base: Duration::from_millis(10),
-                max_attempts: MAX_ATTEMPTS,
-            },
-        )
-        .await;
+        ensure_worker(&state, fast_policy()).notify_one();
 
-        assert_eq!(delivery_row(&state, &delivery_id), ("failed".to_string(), 1));
+        assert_eq!(
+            wait_for_status(&state, &delivery_id, "failed").await,
+            ("failed".to_string(), 1)
+        );
+        // Give a wrongly scheduled retry time to show up.
+        tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(received.lock().unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&temp);
     }
 
+    /// A failing endpoint: each attempt schedules the next one `backoff(n)`
+    /// after the attempt (driven with a fake clock), and the third failure
+    /// settles the row as `failed` with nothing scheduled.
     #[tokio::test]
     async fn retry_exhausts_attempts_on_persistent_failure() {
         let temp = temp_dir("retry-exhaust");
@@ -1603,12 +1802,9 @@ mod tests {
         let org = "org-retry-exhaust";
         let secret = "retry-secret";
 
-        // Nothing listens on this port: every attempt is a connect error.
-        let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let dead_port = dead_listener.local_addr().unwrap().port();
-        drop(dead_listener);
-        TEST_INTERNAL_ENDPOINTS.lock().unwrap().push(format!("127.0.0.1:{dead_port}"));
-        let url = format!("http://127.0.0.1:{dead_port}/webhook");
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let fails = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let url = start_flaky_receiver(received.clone(), fails, StatusCode::SERVICE_UNAVAILABLE).await;
         let sub_id = insert_subscription(&state, org, &url, &[events::AGENT_CREATED], secret);
         let delivery_id = insert_pending_delivery(
             &state,
@@ -1616,21 +1812,144 @@ mod tests {
             events::AGENT_CREATED,
             &json!({"id": "evt-1"}),
         );
+        let policy = RetryPolicy {
+            base: Duration::from_secs(5),
+            max_attempts: MAX_ATTEMPTS,
+        };
 
-        attempt_delivery(
-            state.clone(),
-            delivery_id.clone(),
-            url,
-            secret.to_string(),
-            json!({"id": "evt-1"}),
-            RetryPolicy {
-                base: Duration::from_millis(10),
-                max_attempts: MAX_ATTEMPTS,
-            },
-        )
-        .await;
+        let mut clock = now_ms() + 1;
+        for attempt in 1..=MAX_ATTEMPTS {
+            let due = claim_due(&state, clock).await.unwrap();
+            assert_eq!(due.len(), 1, "attempt {attempt} should be due at its scheduled time");
+            // Claimed rows are leased: not due again before the lease ends.
+            assert!(claim_due(&state, clock).await.unwrap().is_empty());
+            let at = clock;
+            attempt_delivery(state.clone(), due.into_iter().next().unwrap(), policy, move || at).await;
 
-        assert_eq!(delivery_row(&state, &delivery_id), ("failed".to_string(), 3));
+            if attempt < MAX_ATTEMPTS {
+                assert_eq!(delivery_row(&state, &delivery_id), ("pending".to_string(), attempt as i64));
+                let next = next_attempt_at(&state, &delivery_id).expect("retry scheduled");
+                // base 5 s × 4^(n-1), ±25% jitter: ~5 s, then ~20 s.
+                let nominal = 5_000 * 4i64.pow(attempt - 1);
+                let gap = next - clock;
+                assert!(
+                    gap >= nominal * 3 / 4 && gap <= nominal * 5 / 4,
+                    "attempt {attempt}: next in {gap} ms, nominal {nominal} ms"
+                );
+                // Not due a millisecond early.
+                assert!(claim_due(&state, next - 1).await.unwrap().is_empty());
+                clock = next;
+            }
+        }
+
+        assert_eq!(delivery_row(&state, &delivery_id), ("failed".to_string(), MAX_ATTEMPTS as i64));
+        assert_eq!(next_attempt_at(&state, &delivery_id), None);
+        assert_eq!(received.lock().unwrap().len(), MAX_ATTEMPTS as usize);
+        assert!(claim_due(&state, clock + 3_600_000).await.unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// Restart safety: rows a previous process left `pending` (one never
+    /// tried, one whose attempt was in flight when it died, lease expired)
+    /// are delivered by a freshly started worker with no new event.
+    #[tokio::test]
+    async fn pending_rows_from_previous_process_are_delivered_after_restart() {
+        let temp = temp_dir("restart");
+        let state = test_app_state(&temp).await;
+        let org = "org-restart";
+        let secret = "restart-secret";
+
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let url = start_receiver(received.clone()).await;
+        let sub_id = insert_subscription(&state, org, &url, &[events::AGENT_CREATED], secret);
+        let never_tried = insert_pending_delivery(&state, &sub_id, events::AGENT_CREATED, &json!({"n": 1}));
+        let was_in_flight = insert_pending_delivery(&state, &sub_id, events::AGENT_CREATED, &json!({"n": 2}));
+        {
+            let conn = state.db.connect().unwrap();
+            conn.execute(
+                "UPDATE webhook_deliveries SET attempts = 1, next_attempt_at = ?1 WHERE id = ?2",
+                params![now_ms() - 1_000, was_in_flight],
+            )
+            .unwrap();
+        }
+
+        // Boot: what main.rs does. No deliver_* call happens.
+        spawn_delivery_worker(state.clone());
+
+        assert_eq!(
+            wait_for_status(&state, &never_tried, "delivered").await,
+            ("delivered".to_string(), 1)
+        );
+        assert_eq!(
+            wait_for_status(&state, &was_in_flight, "delivered").await,
+            ("delivered".to_string(), 2)
+        );
+        let mut ids: Vec<String> = wait_for_received(&received, 2)
+            .await
+            .into_iter()
+            .filter_map(|r| r.webhook_id)
+            .collect();
+        ids.sort();
+        let mut want = vec![never_tried, was_in_flight];
+        want.sort();
+        assert_eq!(ids, want);
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// Both signatures verify against the body as received: the legacy hex
+    /// `X-Allternit-Signature`, and the Standard Webhooks headers through the
+    /// same verifier a receiver uses (key = the secret's bytes, which is what
+    /// a Standard Webhooks library gets from `whsec_` + base64(secret)).
+    #[tokio::test]
+    async fn delivery_carries_legacy_and_standard_webhooks_signatures() {
+        use base64::Engine as _;
+        use mcp_protocol::webhooks as sw;
+
+        let temp = temp_dir("std-webhooks");
+        let state = test_app_state(&temp).await;
+        let org = "org-std-webhooks";
+        let secret = "a-32-byte-or-longer-beta-secret!";
+
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let url = start_receiver(received.clone()).await;
+        insert_subscription(&state, org, &url, &[events::AGENT_CREATED], secret);
+
+        deliver_registered_event(state.clone(), Some(org), events::AGENT_CREATED, json!({"agent_id": "a1"}))
+            .await;
+        let req = wait_for_received(&received, 1).await.remove(0);
+
+        // Legacy header, unchanged: hex HMAC-SHA256 of the raw body.
+        assert_eq!(req.signature.as_deref(), Some(sign_payload(secret, &req.raw).as_str()));
+        assert!(verify_signature(secret, &req.body, req.signature.as_deref().unwrap()));
+
+        // Standard Webhooks.
+        let id = req.webhook_id.expect("webhook-id");
+        let ts = req.webhook_timestamp.expect("webhook-timestamp");
+        let sig = req.webhook_signature.expect("webhook-signature");
+        assert!(sig.starts_with("v1,"));
+        let delivery_id: String = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT id FROM webhook_deliveries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(id, delivery_id);
+        let now = chrono::Utc::now().timestamp();
+        assert_eq!(sw::verify(secret.as_bytes(), &id, &ts, &sig, &req.raw, now), Ok(()));
+        let whsec = format!(
+            "{}{}",
+            sw::SECRET_PREFIX,
+            base64::engine::general_purpose::STANDARD.encode(secret)
+        );
+        let key = sw::parse_secret(&whsec).unwrap();
+        assert_eq!(sw::verify(&key, &id, &ts, &sig, &req.raw, now), Ok(()));
+        // A changed body fails.
+        assert_eq!(
+            sw::verify(&key, &id, &ts, &sig, b"{}", now),
+            Err(sw::VerifyError::NoMatchingSignature)
+        );
 
         let _ = std::fs::remove_dir_all(&temp);
     }

@@ -270,6 +270,8 @@ pub(crate) async fn answer(
             computer_id: computer_id.to_string(),
             roots,
             freshness: freshness(&manifest.written_at),
+            // Drive mounts are local to the live computer; the snapshot has none.
+            drive_mounts: None,
         })
         .into_response()),
         SnapshotQuery::List { root_id, query } => {

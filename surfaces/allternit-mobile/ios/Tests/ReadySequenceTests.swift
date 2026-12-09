@@ -96,12 +96,38 @@ final class ReadySequenceTests: XCTestCase {
         let model = ReadySequenceModel(
             fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
             markSeen: { _ in },
-            resolve: { resolved.append(($0, $1)) }
+            resolve: { resolved.append(($0, $1)) },
+            confirmApprove: { _ in .passed }
         )
         await model.load()
         await model.answer()
         XCTAssertEqual(resolved.first?.0, "rq1")
         XCTAssertEqual(resolved.first?.1, true)
+    }
+
+    /// D2-16i: a cancelled Face ID / passcode check approves nothing; the card stays with a plain line.
+    /// Deny never asks.
+    func testKernelApproveNeedsTheOwnerCheckAndDenyDoesNot() async {
+        var resolved: [(String, Bool)] = []
+        var asked: [String] = []
+        let item = v2Item("k", kind: "kernel_approval", answer: "resolve", extra: ",\"kernel\":{\"requestId\":\"rq1\",\"actionSummary\":\"Deploy   site\",\"actionClass\":\"deploy\"}")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [item], counts: ReadyCounts(count: 1, newestSeq: 2, seenSeq: 0)) },
+            markSeen: { _ in },
+            resolve: { resolved.append(($0, $1)) },
+            confirmApprove: { asked.append($0); return .cancelled }
+        )
+        await model.load()
+        await model.answer()
+        XCTAssertEqual(asked, ["Approve: Deploy site"])
+        XCTAssertTrue(resolved.isEmpty)
+        XCTAssertEqual(model.item?.id, "k")
+        XCTAssertEqual(model.kernelNote?.text, KernelApproveAuth.cancelled)
+        XCTAssertFalse(model.busy)
+
+        await model.denyCurrent()
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertEqual(resolved.first?.1, false)
     }
 
     func testConflictReloadsTheCardInsteadOfFailing() async {
@@ -214,6 +240,31 @@ final class ReadySequenceTests: XCTestCase {
         XCTAssertEqual(model.index, 0)
         XCTAssertNotNil(model.error)
         XCTAssertEqual(model.phase, .feed)
+    }
+
+    // MARK: Trusted-host wire compatibility and source provenance (D2 I1)
+
+    func testKernelTrustHostSurvivesBothApprovalDecodersAndOlderRequestsStillDecode() throws {
+        let ready = v2Item("k", kind: "kernel_approval", answer: "resolve",
+                           extra: ",\"kernel\":{\"requestId\":\"rq1\",\"trustHost\":\"docs.example.com\"}")
+        XCTAssertEqual(ready.kernel?.trustHost, "docs.example.com")
+        let old = v2Item("old", kind: "kernel_approval", answer: "resolve",
+                         extra: ",\"kernel\":{\"requestId\":\"rq2\"}")
+        XCTAssertEqual(old.kernel?.requestId, "rq2")
+        XCTAssertNil(old.kernel?.trustHost)
+        let approval = try JSONDecoder().decode(KernelApproval.self, from: Data(#"{"runtimeId":"computer-a","kernel":{"requestId":"rq1","trustHost":"docs.example.com"}}"#.utf8))
+        XCTAssertEqual(approval.kernel.trustHost, "docs.example.com")
+        let oldApproval = try JSONDecoder().decode(KernelApproval.self, from: Data(#"{"runtimeId":"computer-a","kernel":{"requestId":"rq2"}}"#.utf8))
+        XCTAssertEqual(oldApproval.requestId, "rq2")
+        XCTAssertNil(oldApproval.kernel.trustHost)
+    }
+
+    /// Regression: a Ready response must never assert which computer supplied it.
+    /// That identity is captured from the transport, so a stale card cannot trust another box.
+    func testReadyJSONCannotSupplyTrustSourceIdentity() throws {
+        let ready = try XCTUnwrap(InboxClient.parseReady(Data(#"{"items":[],"ready":{"count":0,"newestSeq":1,"seenSeq":0},"kinds":[],"runtimeId":"another-computer","runtimeOwnerId":"another-person"}"#.utf8)))
+        XCTAssertNil(ready.runtimeId)
+        XCTAssertNil(ready.runtimeOwnerId)
     }
 
     // MARK: App model context

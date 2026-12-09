@@ -20,6 +20,7 @@ struct BotPageView: View {
     @State private var channelNames: [String]? = nil
     @StateObject private var summary = BotSummaryModel()
     @State private var isEditFormPresented = false
+    @State private var isLookPresented = false
 
     /// The bot's own colour (given, or read from its art).
     private var accent: Color? {
@@ -42,6 +43,10 @@ struct BotPageView: View {
         .sheet(isPresented: $isEditFormPresented) {
             EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
         }
+        // The hub's Look row: the same Look sheet as ⋯ › Look (banner colour lives there).
+        .sheet(isPresented: $isLookPresented) {
+            BotLookSheet(bot: bot, accent: colors.hex(for: bot))
+        }
         .task {
             desktop.fetchStatusIfNeeded(botId: bot.id)
             async let contacts: Void = InappCallStore.shared.loadCallableContacts(botId: bot.id)
@@ -55,14 +60,31 @@ struct BotPageView: View {
     private var embedded: Bool { onOpenThreads != nil }
 
     private var pageColumn: some View {
+        ScrollViewReader { proxy in
         VStack(spacing: 16) {
+            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "bot", targetId: bot.id) }
+                .font(.footnote).frame(minHeight: 44)
             banner
             BotSummaryTiles(bot: bot, model: summary)
             rows
+            // The bot settings hub rows (Shell IA M1): tiles lead, rows follow.
+            BotSettingsHubCard(bot: bot, memoryValue: summary.summary?.memory?.count.map { "\($0) saved" }) {
+                isLookPresented = true
+            }
+            .id("bot-settings-hub")
             BotReportCardSection(bot: bot)
             recentActivity
         }
         .padding(.bottom, 32)
+        #if DEBUG
+        // `-scroll-bot-settings 1`: scroll the Settings card into view (screenshots).
+        .task {
+            guard UserDefaults.standard.string(forKey: "scroll-bot-settings") != nil else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            proxy.scrollTo("bot-settings-hub", anchor: .top)
+        }
+        #endif
+        }
     }
 
     private var banner: some View {
@@ -357,7 +379,7 @@ struct BotRoutinesView: View {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load routines",
                                   message: error, actionTitle: "Retry", action: { Task { await load() } })
             } else if routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
-                Text("\(bot.botDisplayName) has no routines yet.")
+                BotNameText("\(bot.botDisplayName) has no routines yet.", size: 13, ink: "TextSecondary")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             } else {
@@ -440,114 +462,6 @@ struct BotRoutinesView: View {
         } catch {
             if botPageIsMissing(error) { routines = []; self.error = nil }
             else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
-        }
-    }
-}
-
-// MARK: - Memory
-
-/// What the bot remembers (views/bots/BotMemoryTab.tsx): server memories
-/// scoped to the bot, add and forget.
-struct BotMemoryView: View {
-    let bot: AgentRecord
-    @State private var memories: [BotMemoryItem] = []
-    @State private var isLoading = true
-    @State private var error: String? = nil
-    @State private var draft = ""
-    @State private var search = ""
-    @State private var summary: BotSummary? = nil
-    @EnvironmentObject private var navigator: BotNavigator
-
-    private var filtered: [BotMemoryItem] {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return memories }
-        return memories.filter { $0.content.localizedCaseInsensitiveContains(q) }
-    }
-
-    var body: some View {
-        BotDockList(title: "Memory") {
-            // Memory & Learning: the map first, then stored memory, then the list.
-            Section {
-                ImpactMapView(
-                    botId: bot.id,
-                    openAction: { BotMapOpen.action(bot: bot, navigator: navigator, item: $0) },
-                    onChanged: { Task { await load() } }
-                )
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                .listRowBackground(Color.clear)
-            }
-            if summary != nil {
-                Section("Stored memory") { StoredMemorySizes(summary: summary) }
-            }
-            Section("Teach \(bot.botDisplayName)") {
-                HStack {
-                    TextField("Something to remember", text: $draft, axis: .vertical)
-                    Button("Add") { add() }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            Section {
-                if isLoading && memories.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else if let error {
-                    FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load memory",
-                                      message: error, actionTitle: "Retry", action: { Task { await load() } })
-                } else if filtered.isEmpty {
-                    FriendlyInlineStateView(title: memories.isEmpty ? "Nothing remembered yet." : "No matches.", art: .memory)
-                } else {
-                    ForEach(filtered) { memory in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(memory.content)
-                            Text([memory.type, memory.source, BotTime.relative(memory.createdAt)]
-                                .compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption2)
-                                .foregroundColor(Color("TextTertiary"))
-                        }
-                        .swipeActions {
-                            Button("Forget", role: .destructive) { forget(memory) }
-                        }
-                    }
-                }
-            }
-        }
-        .searchable(text: $search)
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        summary = try? await HermesClient.shared.summary(botId: bot.id)
-        do {
-            memories = try await BotModeClient.shared.listMemories(botId: bot.id)
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            if botPageIsMissing(error) { memories = []; self.error = nil }
-            else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
-        }
-    }
-
-    private func add() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        Task {
-            do {
-                try await BotModeClient.shared.addMemory(botId: bot.id, content: text)
-                await load()
-            } catch {
-                self.error = FriendlyErrorMessage.from(error.localizedDescription)
-                draft = text
-            }
-        }
-    }
-
-    private func forget(_ memory: BotMemoryItem) {
-        memories.removeAll { $0.id == memory.id }
-        Task {
-            do { try await BotModeClient.shared.forgetMemory(id: memory.id) } catch { await load() }
         }
     }
 }

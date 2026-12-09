@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -65,7 +66,7 @@ import com.allternit.feature.chat.sortedForPicker
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
@@ -99,6 +100,12 @@ class CodeHost(
     val currentSessionId: () -> String?,
     /** Apps & Extensions, where a computer is connected. */
     val openConnections: () -> Unit,
+    /** The runtime registry for the terminal's "/" list (the shell owns it; this module does not see the bots module). */
+    val runtimes: () -> List<com.allternit.feature.chat.runtimes.RuntimeEntry> = { emptyList() },
+    /** Runtime ids installed on the computer. */
+    val installedRuntimes: () -> Set<String> = { emptySet() },
+    /** Loads the registry when the terminal opens. */
+    val loadRuntimes: suspend () -> Unit = {},
 )
 
 /**
@@ -219,6 +226,7 @@ fun CodeHome(host: CodeHost, store: CodeStore, onRoute: (CodeRoute) -> Unit, onN
                 lineHeight = 20.sp,
                 modifier = Modifier.padding(top = 8.dp).testTag("codeEmpty"),
             )
+            com.allternit.feature.chat.GuidanceInitialPicker()
             if (onNewSession != null) com.allternit.core.design.EmptyPill("New session", Modifier.padding(top = 16.dp).testTag("codeNewSession"), onNewSession)
             Row(
                 Modifier
@@ -258,7 +266,8 @@ private fun SessionRow(s: CodeSessionRow, onMore: (() -> Unit)? = null, onClick:
 @Composable
 fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute: (CodeRoute) -> Unit, onClose: () -> Unit, onNewSession: (() -> Unit)? = null) {
     when (route) {
-        CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) })
+        CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) },
+            runtimes = host.runtimes, installedRuntimes = host.installedRuntimes, loadRuntimes = host.loadRuntimes, onSetUp = host.openConnections)
         CodeRoute.Files -> FileBrowserScreen(host.backend, null, onBack = onClose)
         is CodeRoute.Changes -> SessionDiffScreen(host.backend, route.sessionId, onBack = onClose)
         is CodeRoute.Ports -> DevServerPortsScreen(host.backend, route.ptyId, onBack = { onRoute(CodeRoute.Terminal) })
@@ -726,7 +735,7 @@ fun CodeSessionBar(
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Archive") }, onClick = { jumpOpen = false; scope.launch { error = archive() } }, modifier = Modifier.testTag("codeSessionArchive"))
                     }
                     androidx.compose.material3.HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { jumpOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
+                    com.allternit.core.design.HoldButton("Hold to delete chat", "codeSessionDelete", Modifier.widthIn(max = 260.dp), danger = true) { jumpOpen = false; actions.onDelete() }
                 }
             }
         }

@@ -212,7 +212,7 @@ struct CodeModeView: View {
         }
         .sheet(isPresented: $isPairingPresented) { RuntimePairingView() }
         .confirmationDialog("Delete this session?", isPresented: $isDeleteConfirmPresented, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { if let activeSessionId { deleteSession(activeSessionId) } }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingId = activeSessionId] in if let pendingId { deleteSession(pendingId) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It can't be restored.")
@@ -345,9 +345,6 @@ struct CodeModeView: View {
                     }
                     // Code <-> Terminal, always visible (it left the composer).
                     CodeViewMenu(current: terminalLook ? .terminal : .code, tint: ink)
-                    if !inThread || emptySession {
-                        PhonePagesButton(mode: .code, tint: ink)
-                    }
                 }
                 .padding(.trailing, 10)
             }
@@ -665,6 +662,8 @@ struct CodeModeView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
 
+            GuidanceInitialPicker().padding(.horizontal, 14)
+
             CodeLaunchComposer(
                 text: $draft,
                 folder: folder,
@@ -730,11 +729,12 @@ struct CodeModeView: View {
     /// A blocked pane's push: its terminal opens in the Code shell; a pane
     /// with no terminal opens "On your computer" with its row.
     private func openLiveTarget() {
+        let linkTitle = DeepLinkRouter.shared.takeLiveTitle()
         guard let target = DeepLinkRouter.shared.takeLiveTarget() else { return }
         switch target {
         case .terminal(let id):
             Task { @MainActor in
-                if await terminalStore.attach(sessionId: id, title: "Terminal") {
+                if await terminalStore.attach(sessionId: id, title: linkTitle ?? "Terminal") {
                     closeSessionsView()
                     shellOpen = true
                 }
@@ -848,6 +848,12 @@ struct CodeModeView: View {
     }
 
     private func sessionChanged(_ id: String?) {
+        // Guidance's new-session action uses the existing empty-thread flow.
+        if id == nil, activeSessionId != nil {
+            activeSessionId = nil
+            thread = CodeThreadTarget(sessionId: nil)
+            return
+        }
         guard let id, id != activeSessionId else { return }
         let isNew = activeSessionId == nil
         if isNew, let fresh = thread?.id.uuidString, terminalKeys.remove(fresh) != nil {

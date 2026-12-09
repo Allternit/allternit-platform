@@ -1,0 +1,18 @@
+{
+  "header": "stack",
+  "newRule": false,
+  "stamp": "",
+  "stampTop": "",
+  "stepStatus": "",
+  "composerLeft": "+",
+  "composerRight": [],
+  "send": "↑",
+  "placeholder": "Message {name}",
+  "vars": {
+    "--sk-quiet": "#8a8a8e"
+  },
+  "sources": [
+    "refs/openclaw/appstore-1..2.jpg (iOS, dark). Seen: near-black #1b1b1b page, plain agent text (no bubble), grey rounded card for tool output, round dark-grey header buttons, centered round M avatar + name pill, dark-grey pill composer with + / mic / red round waveform button. INFERRED: user bubble (not in any shot), light palette (look-pack #fff / #f4f4f5), approval row.",
+    "openclaw desktop skin. SOURCE: refs/openclaw/appstore-1..2.jpg (iOS, dark). Seen: near-black #1b1b1b page, plain agent text (no bubble), grey rounded card for tool output, round dark-grey header buttons, centered round M avatar + name pill, dark-grey pill composer with + / mic / red round waveform button. INFERRED: user bubble (not in any shot), light palette (look-pack #fff / #f4f4f5), approval row."
+  ]
+}

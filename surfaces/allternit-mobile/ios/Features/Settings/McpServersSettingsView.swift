@@ -30,6 +30,7 @@ struct McpServersSettingsView: View {
     var body: some View {
         // Dot title that docks into the bar on scroll (UI feedback I18).
         DockingTitleList(title: "MCP servers", description: "MCP servers on your computer. Agents can call their tools when a server is on.") {
+            if authManager.canCallAccountAPIs { Section { McpEventsSettingsRow() } }
             Section {
                 if !authManager.canCallAccountAPIs {
                     SettingsSignedOutView(message: "Sign in to see the MCP servers on your computer.")
@@ -382,7 +383,7 @@ struct McpServerDetailView: View {
             }
         }
         .confirmationDialog("Remove \(current.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove server", role: .destructive) { Task { await remove() } }
+            Button(holdTitle: "Remove server", role: .destructive) { Task { await remove() } }
             Button("Keep", role: .cancel) {}
         } message: {
             Text("This deletes \(current.sourcePath) from your computer. Agents lose its tools. This can't be undone here.")

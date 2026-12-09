@@ -12,11 +12,13 @@ struct ModeHubItem: Identifiable, Equatable {
 /// The mode hub "Shelves" sheet, phone variant (mockup base2.jsx HubShelves,
 /// contract CONTRACT.md). Rises from the bottom edge. Top to bottom: path +
 /// More, up to 4 item rows (3 fit above the cards), the section cards (first
-/// tap selects, second tap opens), then the four modes at the bottom.
+/// tap selects, second tap opens), then the three modes (Home · Code · ACI)
+/// at the bottom. Opened on the Bots rail, it shows the picked mode's sections
+/// with no mode lit (Shell IA 12-04: Bots is a rail, not a hub mode).
 /// Hosted once by MainWorkspaceView, above every mode.
 struct ModeHubSheet: View {
     @Binding var isPresented: Bool
-    /// The app's current mode; the sheet starts here.
+    /// The app's current scope; the sheet starts here (`.bots` = the Bots rail).
     let currentMode: ShellMode
     /// Preview items for a section (empty = the card shows its label only).
     var items: (ModeHubSection) -> [ModeHubItem] = { _ in [] }
@@ -30,6 +32,8 @@ struct ModeHubSheet: View {
 
     @ReducedMotion private var reduced
     @State private var shownMode: ShellMode
+    /// False while opened from the Bots rail until a mode is tapped: no mode is lit.
+    @State private var modeLit: Bool
     @State private var shownPlay = 0
     @State private var selectedId: String?
     @State private var drag: CGFloat = 0
@@ -38,8 +42,11 @@ struct ModeHubSheet: View {
 
     private let visibleItems = 3
 
+    /// `baseMode`: the picked mode under the Bots rail, whose sections show
+    /// when `currentMode` is `.bots`.
     init(isPresented: Binding<Bool>,
          currentMode: ShellMode,
+         baseMode: ShellMode? = nil,
          items: @escaping (ModeHubSection) -> [ModeHubItem] = { _ in [] },
          enabledFlags: Set<String> = ["meetings"],
          onOpen: @escaping (ModeHubSection, ModeHubItem?) -> Void,
@@ -50,7 +57,9 @@ struct ModeHubSheet: View {
         self.enabledFlags = enabledFlags
         self.onOpen = onOpen
         self.onOpenMode = onOpenMode
-        _shownMode = State(initialValue: currentMode)
+        let start = currentMode.isPickable ? currentMode : (baseMode.flatMap { $0.isPickable ? $0 : nil } ?? .home)
+        _shownMode = State(initialValue: start)
+        _modeLit = State(initialValue: currentMode.isPickable)
     }
 
     private var sections: [ModeHubSection] { ModeHubSpec.sections(for: shownMode, enabledFlags: enabledFlags) }
@@ -204,8 +213,8 @@ struct ModeHubSheet: View {
 
     private var modeBar: some View {
         HStack(spacing: 2) {
-            ForEach(ShellMode.allCases, id: \.self) { m in
-                let on = m == shownMode
+            ForEach(ModesPrefs.shared.shown, id: \.self) { m in
+                let on = modeLit && m == shownMode
                 Button {
                     if on {
                         ModeHubSpec.fire(.openItem)
@@ -213,7 +222,7 @@ struct ModeHubSheet: View {
                         dismiss()
                     } else {
                         ModeHubSpec.fire(.lensMove)
-                        withLens { shownMode = m; selectedId = nil; shownPlay += 1 }
+                        withLens { shownMode = m; modeLit = true; selectedId = nil; shownPlay += 1 }
                     }
                 } label: {
                     VStack(spacing: 2) {

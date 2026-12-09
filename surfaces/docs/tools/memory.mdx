@@ -5,13 +5,14 @@ description: 'How an agent reads, edits and lists the user''s Memory Drive: vers
 
 ## Overview
 
-Three built-in tools give an agent safe access to the user's [Memory Drive](/guides/memory-drive). Each memory is one line holding one lasting fact. Before asking the user something they may already have said, the agent checks the Memory Drive index in its context, then `memory_list` or `memory_recall`.
+Four built-in tools give an agent safe access to the user's [Memory Drive](/guides/memory-drive). Each memory is one line holding one lasting fact. Before asking the user something they may already have said, the agent checks the Memory Drive index in its context, then `memory_list` or `memory_recall`.
 
 When memory is on, the session also carries a short guide to using it:
 
 - The assistant checks memory and the current thread before asking you for a detail. If the answer is there, it uses it without announcing the lookup.
 - It says "noted" or "saved" only after `memory_write` has succeeded, never before.
 - It applies memory quietly and only when it changes the answer, and it does not say "I remember" or "according to my notes".
+- It updates a memory that already exists instead of writing a duplicate. It looks for the fact first and, if it is there, changes it with `memory_update`.
 - "Forget X" is a standing boundary: the entry is deleted in that turn and never saved again.
 - Sensitive facts such as health or money trouble stay unmentioned unless you raise them.
 - Before acting on a remembered file, setting or flag, it checks the thing still exists. The newest correction wins over older notes.
@@ -21,10 +22,11 @@ When memory is on, the session also carries a short guide to using it:
 | `memory_list` | Topics with entry counts, or the entries in one topic. |
 | `memory_recall` | Search by words. Each hit carries its drive, topic, id, version, source and date. |
 | `memory_write` | Save, append, replace or delete one entry. |
+| `memory_update` | Change or forget one existing memory by id, in place: new text, type or topic. With `about: "self"`, a bot changes its own memory. |
 
 ## Used memory chip
 
-Under a reply, ai and iOS show a "Used memory (n)" chip, and the TUI shows a dim "used memory (n)" line. The count comes from the memory tools the turn actually ran (`memory_list`, `memory_recall`, `memory_write`), recorded on the reply as `memory_refs` (up to 10 entries, each with an id, an optional title and the action: recalled, saved and so on). It never comes from the model's own claim that it used memory.
+Under a reply, ai and iOS show a "Used memory (n)" chip, and the TUI shows a dim "used memory (n)" line. The count comes from the memory tools the turn actually ran (`memory_list`, `memory_recall`, `memory_write`, `memory_update`), recorded on the reply as `memory_refs` (up to 10 entries, each with an id, an optional title and the action: recalled, saved and so on). It never comes from the model's own claim that it used memory.
 
 ## Past chats in recall
 
@@ -55,6 +57,55 @@ Every entry has a version: the first 12 hex characters of a SHA-256 hash of its 
 Changing or deleting an existing entry needs `if_version`. The check runs against the latest head after a sync. If the entry changed since the agent read it, nothing is written and the result is a refusal that carries the current text and version. The agent checks that its change still makes sense and retries with the new version.
 
 Results carry the new `version`. In chat, the row reads "Memory edited" or "Memory edit refused".
+
+## memory_update
+
+`memory_update` changes one memory that already exists, so an agent never saves a second copy of a fact. The agent finds the memory first with `memory_list` or `memory_recall`, then passes its id. If nothing matches, it saves a new memory with `memory_write`.
+
+| Parameter | Meaning |
+|---|---|
+| `id` | The memory's id. Required. A topic name is not an id: the tool never rewrites a whole topic file. |
+| `action` | `update` (default) or `forget`. Forget removes that one memory; the rest of its topic stays. |
+| `text` | The whole new fact. Leave it out to keep the current text. |
+| `type` | `user`, `feedback`, `project` or `reference`. A type-only change keeps the text. |
+| `topic` | Moves the memory to another topic file, keeping its id. User memories only. |
+| `if_version` | The version from `memory_list` or `memory_recall`. Required for user memories, checked the same way as `memory_write`: a stale or missing version is refused with the current text and version. |
+| `about` | `user` (default) or `self`. |
+
+With `about: "user"` the tool edits the user's Memory Drive through the same in-place update the `PUT /memory/:name` route uses. The reply carries the new version and the "Used memory" chip records it as updated or deleted.
+
+With `about: "self"` the tool works only in a bot's chat and changes a memory the bot keeps about itself (the bot's Memory tab). The bot is taken from the calling session, never from the parameters. The tool reads the bot's own memories (`GET /api/v1/cowork/memory?bot=<id>`) and only changes an id that is one of them, with `PATCH` or `DELETE /api/v1/cowork/memory/:id`. Any other id changes nothing, and the reply lists the bot's own memories with their ids. It needs the runtime to be signed in to the Allternit account. `topic` and `if_version` do not apply, and these changes add no "Used memory" chip because they are not memories about the user.
+
+## Editing and deleting one memory from an app
+
+The runtime HTTP routes change one memory at a time. They never add a second copy and never take the rest of a topic with them.
+
+| Method | Path | Effect |
+|---|---|---|
+| PUT | `/memory/:name` | Updates one memory in place. `:name` is an entry id (`entry-…`, `legacy-…`) or a legacy memory name, and the entry keeps its id and topic. Body: `name`, `description`, `type`, `body`; the new text is `description — body`. If `:name` is a topic file such as `user.md`, `body` becomes that file's whole new content. Returns 404 when nothing has that name. It never creates a memory: new memories come from `memory_write`. |
+| DELETE | `/memory/:name` | Forgets one memory (entry id or legacy memory name). The other memories in its topic stay. A topic filename returns 404 here. |
+| DELETE | `/memory/topic/:path` | Deletes a whole topic file, such as `projects/gizzi.md`, and every memory in it. This is a separate route on purpose. |
+
+### Bot memory
+
+A bot's own memories (the bot's Memory tab) live in the bot's Memory Drive and are reached through `/api/v1/cowork/memory`. `PATCH /api/v1/cowork/memory/:id` edits one entry in place. Send `content`, `type` or both. The entry keeps its id, owner and grants, and the change is one drive commit, so the memory is never missing partway through and a concurrent write is never lost. Replies: 204 when saved, 404 for an unknown id or one that is not yours, 422 when the new text is empty, too long or looks like a credential, and 400 when the body has neither field. `DELETE /api/v1/cowork/memory/:id` forgets one entry. On the web, `updateBotMemory(botId, memoryId, { content, type })` in `src/lib/bots/bot-memory-server.ts` calls the PATCH route and refreshes the bot's recall cache.
+
+### Workspace memory ids
+
+`GET /v1/workspace/memory` returns the 50 most recent entries of a layered workspace. Entries written from 12-05 on carry a stable `id`, and `POST /v1/workspace/memory` returns it in `entry.id`. Older entries are identified by their `ts`. Clients key entries by these ids, never by list position, because positions shift when an entry is added.
+
+## Memory summary
+
+The summary is a short Overview plus a few topic sections, written from the saved memories and kept as `SUMMARY.md`. For the user it sits in the account's memory folder next to the Memory Drive, not inside the drive (drive files hold only memories). A bot's twin sits in the bot's own folder (`bots/<id>/SUMMARY.md`). Scope is `user` or `bot:<id>`.
+
+| Method | Path | Effect |
+|---|---|---|
+| GET | `/memory/summary?scope=` | Returns `{overview, sections: [{title, body}], updated_at, stale, entry_count}`. `stale` is true when a memory was added, changed or forgotten after the summary was written, or when no summary exists yet. |
+| POST | `/memory/summary/regenerate` | Body `{scope}`. The model rewrites the Overview and sections using only the saved memories, writes `SUMMARY.md`, and returns the summary. |
+| POST | `/memory/summary/ask` | Body `{scope, text}`. The model proposes changes (`add`, `edit`, `forget`); edit and forget may use only ids that exist. They are applied, the summary is rewritten, and the reply is `{changes, undo_token}`. |
+| POST | `/memory/summary/undo` | Body `{undo_token}`. Restores the memories the ask changed. The token lasts 15 minutes in memory (404 `undo_expired` after that). |
+
+Regenerate and ask use the session's default model, so each call spends model tokens on the user's own brain. Nothing runs on a timer. When no model can be reached the routes return 503 `{"error": "no_engine"}` and change nothing.
 
 ## Credential check
 

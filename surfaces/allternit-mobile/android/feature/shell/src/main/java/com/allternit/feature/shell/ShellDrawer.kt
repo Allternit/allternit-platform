@@ -3,11 +3,14 @@ package com.allternit.feature.shell
 import com.allternit.core.design.GizziCodeWordmark
 import com.allternit.core.design.PixelWordmark
 import com.allternit.core.design.MatrixLogo
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -42,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -53,13 +58,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.api.gen.AgentSession
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.auth.Account
 import com.allternit.core.design.AllternitRadii
 import com.allternit.core.design.GlassCircleButton
@@ -80,15 +89,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
-import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 
 /**
- * The drawer (iOS HistorySidebarView, phone Arc drawer), sessions only. Top line: the pixel
- * wordmark, Needs you and Search. Then Recents with "View all ›" and the filter, the session
- * rows (mode glyph, title, unread dot), and a floating footer: the account avatar (Settings)
- * bottom-left and the dark New pill bottom-right. Pages (Projects, Artifacts, Automation Tasks,
- * Customize, ACI rows, Phones, Meetings) live in the wordmark pages menu, not here.
+ * The drawer (iOS HistorySidebarView, phone Arc drawer), Shell IA 12-04 (A2). Top to bottom: the header
+ * (pixel wordmark, Needs you, and the solid mode orb that opens left over the wordmark), the A://BOTS row,
+ * Pinned, Recents (last 10, filter) and "See all in Sessions" / "See all in Code sessions", then More
+ * (opens ACI) mounted at the bottom with no divider and a soft fade, and the footer: account (Settings),
+ * Search and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
+ * the wordmark pages menu, not as drawer rows. Your sections (A3, RailSections.kt) sit between Pinned and
+ * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting). ACI views added in customize's
+ * "Add to rail" (A7, web W3b) are plain rows under Pinned and above the sections (`allternit:rail:views`).
  */
 @Composable
 internal fun ShellDrawer(
@@ -97,25 +108,38 @@ internal fun ShellDrawer(
     store: ShellSessionsStore,
     /** A mode picked in the drawer's mode orb (tap-only; Shelves is the composer orb's hold). */
     onPickMode: (ShellMode) -> Unit,
+    /** Wordmark tap: the current mode's home, then close the drawer (Shell IA 12-04 A-home). */
+    onHome: () -> Unit = {},
     /** Bots' waiting count on the mode orb (iOS drawer orb badge). */
     botsWaiting: Int = 0,
-    onRow: (RailRow) -> Unit,
     onOpenSession: (AgentSession) -> Unit,
     onNew: () -> Unit,
     onSettings: () -> Unit,
     onRetry: () -> Unit,
     onSearch: () -> Unit,
     onViewAll: () -> Unit,
-    onInbox: () -> Unit = {},
-    inboxCount: Int = 0,
+    /** The A://BOTS row: open the Bots rail over the current mode (WorkspaceShell.openBotsRail, O6). */
+    onBots: () -> Unit = {},
+    /** More: open ACI (every view lives there). */
+    onMore: () -> Unit = {},
+    /** A section's ACI view item: open that view's page (WorkspaceShell maps the view id; Browser opens ACI). */
+    onOpenView: (String) -> Unit = {},
+    /** A view added to the rail ("Add to rail", A7): opens the view in ACI, the way ACI's own rows do. */
+    onOpenRailView: (String) -> Unit = onOpenView,
+    /** The ACI rail (A5): the view on screen (lit), null on ACI home. Its rows open views through [onOpenView]. */
+    aciActiveView: String? = null,
     newOptions: List<NewOption> = emptyList(),
     /**
      * Bots mode's rail (RAIL-SPEC-R75-77): the shell fills it from feature:bots (`botsDrawerRail`), since feature:bots
      * cannot be reached from here without a cycle the other way. Non-null in Bots mode replaces Recents.
      */
     botsRail: (LazyListScope.() -> Unit)? = null,
+    /** The Bots rail's one mounted bottom row (Group chats), above the footer; drawn only with [botsRail]. */
+    botsBottom: (@Composable () -> Unit)? = null,
     /** The "+" on the BOTS label: create a bot. */
     onCreateBot: (() -> Unit)? = null,
+    /** True while the drawer is settled open (Shell IA 3A1): the ACI rail's Big card previews play only then. */
+    settledOpen: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
@@ -123,7 +147,7 @@ internal fun ShellDrawer(
     var date by remember { mutableStateOf(RecentsDateFilter.All) }
     val filtered = status != RecentsStatusFilter.All || date != RecentsDateFilter.All
     val now = System.currentTimeMillis()
-    val recents = store.sessions
+    val base = store.sessions
         .filter { it.belongs(mode) }
         .filter {
             when (status) {
@@ -132,8 +156,60 @@ internal fun ShellDrawer(
             }
         }
         .filter { s -> date.days?.let { d -> now - s.timestampMillis <= d * 86_400_000L } ?: true }
+    // Pinned (local ids, RailPinPrefs) come first; Recents are the rest, last 10, then "See all in ...".
+    val pinContext = LocalContext.current
+    var pinTick by remember { mutableStateOf(0) }
+    val pins = remember(pinTick, store.sessions) { RailPinPrefs.pinned(pinContext) }
+    val pinned = base.filter { it.id in pins }
+    val rest = base.filter { it.id !in pins }
+    // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
+    val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
+    var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
+    // The editor and arrange header share this drawer's Recents count.
+    val editMode = com.allternit.feature.computer.DrawerEditMode.of(mode.raw).id
+    val recentsCount = com.allternit.feature.computer.ShellEditPrefs.drawerRecents(pinContext, editMode)
+    var customizing by remember { mutableStateOf(false) }
+    var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
+    var renamingId by remember { mutableStateOf<String?>(null) }
+    var pickerFor by remember { mutableStateOf<String?>(null) }
+    var deleteFor by remember { mutableStateOf<String?>(null) }
+    val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
+    val isCustomizing = customizing && hasSections
+    // The ACI store supplies its tab rows; each other drawer reads its own view and widget choices.
+    val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
+    val railViewRows = com.allternit.feature.computer.ShellEditPrefs.drawerViews(pinContext, editMode)
+    val drawerWidgets = com.allternit.feature.computer.ShellEditPrefs.drawerWidgets(pinContext, editMode)
+    LaunchedEffect(mode, account?.userId) {
+        if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
+    }
+    // Edit > Rail > "Put chats into sections": enter the drawer's arrange mode.
+    LaunchedEffect(com.allternit.feature.computer.EditSheetHost.arrange) {
+        if (com.allternit.feature.computer.EditSheetHost.arrange) { customizing = true; com.allternit.feature.computer.EditSheetHost.arrange = false }
+    }
+    fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
+    fun newSection() {
+        val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
+        editSections(next)
+        renamingId = next.last().id
+    }
+    // Every unpinned chat; the drawer shows [visibleRecents] (the count, plus what "Show N more" opened).
+    val recents = rest
+    val shownCount = pinned.size + recents.size
+    // Chats open normally; in customize, tapping one picks it for "Add" on a section.
+    val sessionTap: (AgentSession) -> Unit = { s ->
+        if (isCustomizing) {
+            pendingChat = if (pendingChat?.id == s.id) null else s
+        } else {
+            onOpenSession(s)
+        }
+    }
     // The "On <computer>" group (Code only): one live-sessions fetch per reveal, keyed to the recents load.
     val context = LocalContext.current
+    // Recents preview: the setting, plus what "Show N more" opened (Desktop recentsExtra, iOS recentsExtra). Edit rail changes the setting.
+    val recentsMore = com.allternit.feature.computer.ShellEditPrefs.recentsMore(pinContext)
+    val recentsSeeAll = com.allternit.feature.computer.ShellEditPrefs.recentsSeeAll(pinContext)
+    var recentsExtra by remember(mode, status, date) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val visibleRecents = recents.take(recentsCount + if (recentsMore) recentsExtra else 0)
     val live = com.allternit.feature.code.rememberComputerSessions(
         enabled = mode == ShellMode.Code && account != null, periodMs = 0L, refreshKey = store.isLoading,
     )
@@ -148,6 +224,17 @@ internal fun ShellDrawer(
     var armed by remember { mutableStateOf(false) }
     val openSearch by androidx.compose.runtime.rememberUpdatedState(onSearch)
     val listState = rememberLazyListState()
+    // Shell IA 3A1 (M11): the ACI rail's Big cards show their poster while the list scrolls and play their loop once
+    // it has been still for ACI_CARD_STILL_MS, for cards at least a quarter on screen, while the drawer is open;
+    // animations off = poster only.
+    val aciReduceMotion = com.allternit.core.design.rememberReducedMotion()
+    var aciListStill by remember { mutableStateOf(true) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) aciListStill = false
+        else { kotlinx.coroutines.delay(ACI_CARD_STILL_MS); aciListStill = true }
+    }
+    val aciOnScreen by remember(listState) { androidx.compose.runtime.derivedStateOf { aciRowsOnScreen(listState.layoutInfo) } }
+    val aciPlayKeys: Set<Any> = if (mode == ShellMode.Aci && settledOpen && aciListStill && !aciReduceMotion) aciOnScreen else emptySet()
     val pullConnection = remember(thresholdPx, listState) {
         object : NestedScrollConnection {
             // Handled before the list (and Compose's overscroll effect) sees the drag, so it works on a
@@ -181,10 +268,79 @@ internal fun ShellDrawer(
     }
     Box(modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned { drawerCoords[0] = it }) {
         Column(Modifier.fillMaxSize()) {
-            DrawerHeader(mode = mode, onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null, onInbox = onInbox, inboxCount = inboxCount, onSearch = onSearch, pullProgress = (pull / thresholdPx).coerceIn(0f, 1f), pullArmed = armed)
+            DrawerHeader(
+                mode = mode, botsWaiting = botsWaiting, onPickMode = onPickMode, onHome = onHome,
+                onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null,
+                onSearch = onSearch, pullArmed = armed,
+            )
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
-            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(pullConnection)) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {
+              if (mode != ShellMode.Aci) {
+                items(railViewRows, key = { "rv-$it" }) { id -> AciViewRow(id, lit = false, onClick = { onOpenView(id) }) }
+                drawerWidgets.chunked(2).forEachIndexed { i, pair ->
+                    item(key = "drawer-widgets-$i") {
+                        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { id ->
+                                val target = when (id) { "chat" -> ShellMode.Home; "code" -> ShellMode.Code; "bot" -> ShellMode.Bots; else -> null }
+                                if (target != null) DrawerModeWidget(target, onClick = { onPickMode(target) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                                else AciBigCard(id, lit = false, play = settledOpen && aciListStill && !aciReduceMotion && "drawer-widgets-$i" in aciOnScreen, onClick = { onOpenView(id) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+              }
               if (rail != null) rail() else {
+                if (mode == ShellMode.Aci) aciRailViews(
+                    views = aciViews,
+                    active = aciActiveView,
+                    playKeys = aciPlayKeys,
+                    onOpen = onOpenView,
+                ) else {
+                // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
+                if (isCustomizing) railCustomizeHeader(
+                    pendingChat = pendingChat,
+                    recentsCount = recentsCount,
+                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setDrawerRecents(pinContext, editMode, it) },
+                    onNewSection = ::newSection,
+                    onDone = { customizing = false; pendingChat = null; renamingId = null },
+                    onClearPending = { pendingChat = null },
+                )
+                if (pinned.isNotEmpty()) {
+                    item(key = "pinned-label") {
+                        Text(
+                            "Pinned", color = c.textSecondary, fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 4.dp).semantics { heading() }.testTag("drawerPinnedLabel"),
+                        )
+                    }
+                    items(pinned, key = { "p-${it.id}" }) { session ->
+                        RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
+                    }
+                }
+                if (hasSections) railSections(
+                    RailSectionsUi(
+                        sections = sections,
+                        sessions = store.sessions.associateBy { it.id },
+                        customizing = isCustomizing,
+                        pendingChat = pendingChat,
+                        renamingId = renamingId,
+                        onToggle = { editSections(RailSectionsPrefs.toggle(sections, it)) },
+                        onStartRename = { renamingId = it },
+                        onRename = { id, name -> editSections(RailSectionsPrefs.rename(sections, id, name)); renamingId = null },
+                        onMoveSection = { from, to -> editSections(RailSectionsPrefs.move(sections, from, to)) },
+                        onMoveItem = { id, from, to -> editSections(RailSectionsPrefs.moveItem(sections, id, from, to)) },
+                        onOpenView = onOpenView,
+                        onOpenSession = onOpenSession,
+                        onAddPending = { id ->
+                            pendingChat?.let { editSections(RailSectionsPrefs.addItem(sections, id, RailSectionItem(RailSectionItem.KIND_SESSION, it.id))) }
+                            pendingChat = null
+                        },
+                        onOpenPicker = { pickerFor = it },
+                        onDeleteSection = { deleteFor = it },
+                        onRemoveItem = { id, item -> editSections(RailSectionsPrefs.removeItem(sections, id, item)) },
+                    ),
+                )
                 item(key = "recents-label") {
                     RecentsLabel(
                         filtered = filtered,
@@ -192,7 +348,6 @@ internal fun ShellDrawer(
                         date = date,
                         onStatus = { status = it },
                         onDate = { date = it },
-                        onViewAll = onViewAll,
                     )
                 }
                 when {
@@ -220,7 +375,7 @@ internal fun ShellDrawer(
                             onRetry = onRetry,
                         )
                     }
-                    recents.isEmpty() -> item(key = "recents-empty") {
+                    shownCount == 0 -> item(key = "recents-empty") {
                         if (filtered) EmptyStateDrawer(
                             title = "Nothing matches",
                             message = "Try another filter.",
@@ -235,10 +390,24 @@ internal fun ShellDrawer(
                             onNew = onNew,
                         )
                     }
-                    else -> items(recents, key = { "s-${it.id}" }) { session ->
-                        RecentRow(session, store, unread = store.isUnread(session)) { onOpenSession(session) }
+                    else -> {
+                        items(visibleRecents, key = { "s-${it.id}" }) { session ->
+                            RecentRow(session, store, unread = store.isUnread(session), onPinChanged = { pinTick++ }, picked = pendingChat?.id == session.id) { sessionTap(session) }
+                        }
+                        // "Show N more" (N = min(10, left)), then "Show less", then "See all in Sessions" / "See all in Code
+                        // sessions" (Eoj 12-05, Desktop R1, iOS). Show more and See all can be switched off in Edit rail.
+                        val remaining = recents.size - visibleRecents.size
+                        if (recentsMore && remaining > 0) item(key = "recents-more") {
+                            DrawerActionRow("Show ${minOf(RailRecentsPrefs.MORE_STEP, remaining)} more", DesignR.drawable.ph_caret_down, "recentsShowMore") {
+                                recentsExtra += RailRecentsPrefs.MORE_STEP
+                            }
+                        } else if (recentsMore && recentsExtra > 0) item(key = "recents-less") {
+                            DrawerActionRow("Show less", DesignR.drawable.ph_caret_up, "recentsShowLess") { recentsExtra = 0 }
+                        }
+                        if (recentsSeeAll) item(key = "recents-see-all") { SeeAllRow(label = mode.seeAllLabel, onClick = onViewAll) }
                     }
                 }
+                } // ACI has no sessions (DECISIONS "ACI = More"): no Pinned, sections or Recents on its rail.
                 // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
                 // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
                 val liveRows = live?.rows.orEmpty()
@@ -258,42 +427,347 @@ internal fun ShellDrawer(
                         }
                     }
                 }
+                // The end of the drawer's sections: Add to rail opens the Edit sheet on Rail (Eoj 12-05 E2, 12-07 one editor). Bots is the row at the
+                // top and ACI the mounted row at the bottom, so neither repeats here.
+                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail } }
               }
-                // Room for the floating footer.
-                item(key = "foot-space") { Spacer(Modifier.height(92.dp)) }
+                item(key = "list-end") { Spacer(Modifier.height(12.dp)) }
+            }
+            // Soft fade into the mounted bottom: no divider.
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, c.bgPrimary))),
+            )
+            }
+            // Fixed bottom row: ACI on Home and Code, Group chats on Bots, then the footer.
+            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
+            // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
+            if (mode == ShellMode.Bots) botsBottom?.invoke()
+            DrawerFooter(
+                mode = mode,
+                account = account,
+                onSettings = onSettings,
+                onSearch = onSearch,
+                onNew = onNew,
+                newOptions = newOptions,
+                onNewSection = if (hasSections) ({ customizing = false; newSection() }) else null,
+            )
+            // The + picker and the delete confirm for a section.
+            pickerFor?.let { id ->
+                sections.firstOrNull { it.id == id }?.let { section ->
+                    RailAddPicker(
+                        section = section,
+                        sessions = store.sessions.filter { it.belongs(mode) || it.id in section.items.map { i -> i.id } },
+                        onToggle = { item ->
+                            editSections(if (item in section.items) RailSectionsPrefs.removeItem(sections, id, item) else RailSectionsPrefs.addItem(sections, id, item))
+                        },
+                        onDismiss = { pickerFor = null },
+                    )
+                }
+            }
+            deleteFor?.let { id ->
+                sections.firstOrNull { it.id == id }?.let { section ->
+                    RailDeleteSectionDialog(
+                        section,
+                        onConfirm = { editSections(RailSectionsPrefs.remove(sections, id)); deleteFor = null },
+                        onDismiss = { deleteFor = null },
+                    )
+                }
             }
         }
-        DrawerFooter(
-            mode = mode,
-            account = account,
-            onSettings = onSettings,
-            onNew = onNew,
-            newOptions = newOptions,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
     }
 }
 
-/** `phone-drawer-top-modes`: the mode dial, the wordmark, Inbox and Search (iOS header). */
+/** One drawer row the same size as a recent: glyph, title, optional trailing text (iOS railActionRow). */
 @Composable
-private fun DrawerHeader(mode: ShellMode, onCreateBot: (() -> Unit)? = null, onInbox: () -> Unit, inboxCount: Int, onSearch: () -> Unit, pullProgress: Float = 0f, pullArmed: Boolean = false) {
+private fun DrawerActionRow(title: String, icon: Int, testTag: String, trailing: String = "", onClick: () -> Unit) {
+    val view = LocalView.current
+    com.allternit.core.design.QuietSessionRow(
+        title = title,
+        time = trailing,
+        testTag = testTag,
+        onClick = { PolishHaptic.perform(view, PolishHaptic.Kind.Light); onClick() },
+        leading = { com.allternit.core.design.QuietSessionGlyph(icon) },
+    )
+}
+
+private val ShellMode.seeAllLabel: String
+    get() = when (this) {
+        ShellMode.Home -> "See all in Sessions"
+        ShellMode.Code -> "See all in Code sessions"
+        else -> "See all"
+    }
+
+/**
+ * The ACI drawer has all tab rows in saved order, followed by two independent widgets (live line:
+ * "Recent: host" for Browser, "2 of 3 online" for Computers). The one
+ * on screen lit. ⋯ opens the one Edit sheet on its Rail tab (Eoj 12-07), the same sheet as ACI home's ✎.
+ * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`.
+ */
+private fun LazyListScope.aciRailViews(
+    views: com.allternit.feature.computer.AciViewsState,
+    active: String?,
+    /** The rows whose Big cards play their preview loop now (Shell IA 3A1); empty = posters. */
+    playKeys: Set<Any>,
+    onOpen: (String) -> Unit,
+) {
+    item(key = "aci-views-label") {
+        val c = AllternitTheme.colors
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp).testTag("drawerAciViewsLabel"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Views", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).testTag("drawerAciEdit")
+                        .clickable(role = Role.Button, onClickLabel = "Edit", onClick = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
+                        .semantics { contentDescription = "Edit" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
+        }
+    }
+    val shown = views.visible
+    items(shown, key = { "aci-row-$it" }) { id ->
+        AciViewRow(id, lit = active == id, onClick = { onOpen(id) })
+    }
+    val big = views.big.filter { it in com.allternit.feature.computer.AciViews.ids }.take(2)
+    big.chunked(2).forEachIndexed { i, pair ->
+        val rowKey = "aci-big-$i"
+        item(key = rowKey) {
+            Row(
+                Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEach { id -> AciBigCard(id, lit = active == id, play = rowKey in playKeys, onClick = { onOpen(id) }, modifier = Modifier.weight(1f).fillMaxHeight()) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+
+}
+
+/** A mode widget uses the same native glyph and routes through the shell's mode action. */
+@Composable
+private fun DrawerModeWidget(mode: ShellMode, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.clip(shape).background(c.bgPrimary).border(1.dp, c.borderSubtle, shape)
+        .clickable(role = Role.Button, onClickLabel = "Open ${mode.label}", onClick = onClick)
+        .padding(10.dp).testTag("drawerModeWidget_${mode.raw}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        com.allternit.core.design.ModeGlyph(mode.glyph, tint = mode.accent, size = 18.dp)
+        Text(mode.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("Open ${mode.label}", color = c.textSecondary, fontSize = 12.sp)
+    }
+}
+
+/**
+ * A Big card on the ACI rail: the view's hero preview (poster, or the muted loop while [play]; Shell IA 3A1), then
+ * icon, name and one live line. A tap opens the view.
+ */
+@Composable
+private fun AciBigCard(id: String, lit: Boolean, play: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val meta = com.allternit.feature.computer.AciViews.meta(id)
+    val line = when (id) {
+        "browser" -> com.allternit.feature.computer.AciBrowserRecent.current(context)?.let { "Recent: ${it.host.ifEmpty { it.url }}" } ?: "Start page"
+        "computers" -> com.allternit.feature.computer.AciComputersStore.state.keyLine
+        // The live line ACI home loaded ("15 projects", "No models yet"); the blurb until then.
+        else -> com.allternit.feature.computer.AciKeyLines.of(id) ?: meta.blurb.substringBefore('.')
+    }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (lit) c.fillNeutral else c.bgPrimary)
+            .border(1.dp, c.borderSubtle, shape)
+            .clickable(role = Role.Button, onClickLabel = "Open ${meta.label}", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${meta.label}, $line"
+                if (lit) stateDescription = "Open"
+            }
+            .padding(10.dp)
+            .testTag("drawerAciBig_$id"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (hasAciCardPreview(id)) {
+            AciCardPreview(
+                id, play,
+                Modifier.fillMaxWidth().aspectRatio(ACI_CARD_PREVIEW_RATIO).clip(RoundedCornerShape(8.dp)).testTag("drawerAciBigPreview_$id"),
+            )
+            Spacer(Modifier.height(2.dp))
+        }
+        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+        Text(meta.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(line, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** An ACI view row on the rail (the same row shape as the drawer's other rows). */
+@Composable
+private fun AciViewRow(id: String, lit: Boolean, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val meta = com.allternit.feature.computer.AciViews.meta(id)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (lit) c.fillNeutral else Color.Transparent)
+            .testTag("drawerAciRow_$id")
+            .clickable(role = Role.Button, onClickLabel = "Open ${meta.label}", onClick = onClick)
+            .semantics { if (lit) stateDescription = "Open" }
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+        Text(meta.label, color = c.textPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The Bots row: a normal drawer row (Bots mode glyph at row-icon size, played once on press, "Bots" in row text) with the waiting-bots badge (test id `drawerBotsRow`). */
+@Composable
+private fun BotsRow(waiting: Int, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    var press by remember { mutableIntStateOf(0) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("drawerBotsRow")
+            .clickable(role = Role.Button, onClickLabel = "Opens Bots", onClick = { press++; onClick() })
+            .semantics { contentDescription = if (waiting > 0) "Bots, $waiting unread" else "Bots" }
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Motion plays once per press; ModeGlyph keeps it still when system animations are off.
+        com.allternit.core.design.ModeGlyph(com.allternit.core.design.ModeGlyphKind.Bots, tint = c.textPrimary, size = 20.dp, playKey = press)
+        Text("Bots", color = c.textPrimary, fontSize = 16.sp)
+        Spacer(Modifier.weight(1f))
+        if (waiting > 0) ModeDialBadge(waiting)
+    }
+}
+
+/** "See all in Sessions" under Recents (test id `recentsSeeAll`). */
+@Composable
+private fun SeeAllRow(label: String, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("recentsSeeAll")
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, color = c.textSecondary, fontSize = 14.sp)
+        Icon(painterResource(DesignR.drawable.ph_caret_right), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(11.dp))
+    }
+}
+
+/** More: the one bottom row; opens ACI, which holds every view (test id `drawerMore`). */
+@Composable
+private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(c.bgPrimary)
+            .padding(start = 8.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .testTag("drawerMore")
+                .clickable(role = Role.Button, onClickLabel = "Opens ACI", onClick = onClick)
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(painterResource(DesignR.drawable.ph_squares_four), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            Text("ACI", color = c.textPrimary, fontSize = 16.sp)
+        }
+        // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).testTag("drawerMoreCustomize")
+                .clickable(role = Role.Button, onClickLabel = "Edit", onClick = onCustomize)
+                .semantics { contentDescription = "Edit" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
+    }
+}
+
+/**
+ * `phone-drawer-top-modes`: the pixel wordmark and the
+ * solid mode orb at the right; its pill opens LEFT over the wordmark (Shell IA 12-04). Search lives in the footer.
+ */
+@Composable
+private fun DrawerHeader(
+    mode: ShellMode,
+    botsWaiting: Int,
+    onPickMode: (ShellMode) -> Unit,
+    /** Wordmark tap: the home page of the current mode (Shell IA 12-04 A-home). */
+    onHome: () -> Unit = {},
+    onCreateBot: (() -> Unit)? = null,
+    onSearch: () -> Unit,
+    pullArmed: Boolean = false,
+) {
     val c = AllternitTheme.colors
     val view = LocalView.current
+    var orbOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = orbOpen) { orbOpen = false }
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // ShellWordmark: A://TERNIT on Home; Bots and ACI show their word alone (Eoj 2026-11-24).
+        // ShellWordmark: A://TERNIT on Home; ACI shows its word alone (Eoj 2026-11-24); the Bots rail shows A://BOTS.
         Box(
             modifier = Modifier.padding(start = 8.dp).weight(1f).heightIn(min = 44.dp).testTag("shellWordmark${mode.raw}"),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val homeLabel = when (mode) {
+                    ShellMode.Home -> "Go to Home"
+                    ShellMode.Code -> "Go to Code home"
+                    ShellMode.Aci -> "Go to ACI home"
+                    else -> "Go to Bots home"
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("drawerWordmarkHome")
+                        .clickable(role = Role.Button, onClickLabel = homeLabel) {
+                            PolishHaptic.perform(view, PolishHaptic.Kind.Light)
+                            onHome()
+                        }
+                        .semantics { contentDescription = homeLabel },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                 when {
                     mode == ShellMode.Code -> GizziCodeWordmark(height = 15.dp)
+                    // The Bots rail: pixel A:// mark + BOTS, matching the A://BOTS row that opens it (Shell IA 12-04).
+                    mode == ShellMode.Bots -> {
+                        com.allternit.core.design.AProtocolMark(height = 16.dp)
+                        PixelWordmark(height = 16.dp, suffix = "BOTS", wordOnly = true)
+                    }
                     mode.wordmarkSuffix.isNotEmpty() -> PixelWordmark(height = 16.dp, suffix = mode.wordmarkSuffix, wordOnly = true)
                     else -> PixelWordmark(height = 16.dp)
+                }
                 }
                 // Bots: "+" on the BOTS label creates a bot (RAIL-SPEC section 1).
                 if (onCreateBot != null) Box(
@@ -302,49 +776,14 @@ private fun DrawerHeader(mode: ShellMode, onCreateBot: (() -> Unit)? = null, onI
                 ) { Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = "Create bot", tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
             }
         }
-        // A skipped Ready item pulses the badge once (iOS readyBadgePulse); reduced motion dims it instead.
-        val reducedMotion = rememberReducedMotion()
-        val pulse = remember { androidx.compose.animation.core.Animatable(0f) }
-        val pulseTick = ReadySignals.badgePulse
-        LaunchedEffect(pulseTick) {
-            if (pulseTick > 0) {
-                pulse.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 400f))
-                kotlinx.coroutines.delay(350)
-                pulse.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 300f))
-            }
-        }
-        Box {
-            RoundButton(com.allternit.core.design.R.drawable.ph_tray, if (inboxCount > 0) "Needs you, $inboxCount waiting" else "Needs you", "drawerInbox", onInbox)
-            if (inboxCount > 0) {
-                // The waiting count (iOS inbox badge on the drawer's Inbox button).
-                Text(
-                    if (inboxCount > 99) "99+" else "$inboxCount",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .graphicsLayer {
-                            val s = if (reducedMotion) 1f else 1f + 0.18f * pulse.value
-                            scaleX = s
-                            scaleY = s
-                            alpha = if (reducedMotion) 1f - 0.6f * pulse.value else 1f
-                        }
-                        .clip(CircleShape)
-                        .background(AllternitStatic.AccentChat)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                        .testTag("drawerInboxCount"),
-                )
-            }
-        }
         if (pullArmed) {
-            // Past the threshold: the blue Search pill; releasing the pull opens search, a tap does too.
+            // Past the pull threshold: the blue Search pill; releasing the pull opens search, a tap does too.
             Row(
                 modifier = Modifier
                     .height(40.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF2563EB))
-                    .testTag("drawerSearch")
+                    .testTag("drawerPullSearch")
                     .clickable(role = Role.Button, onClickLabel = "Search chats, projects and bots", onClick = onSearch)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -353,18 +792,25 @@ private fun DrawerHeader(mode: ShellMode, onCreateBot: (() -> Unit)? = null, onI
                 Icon(painterResource(DesignR.drawable.ph_magnifying_glass), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Text("Search", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
-        } else {
-            Box(Modifier.graphicsLayer { scaleX = 1f + 0.25f * pullProgress; scaleY = 1f + 0.25f * pullProgress }) {
-                RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
-            }
         }
+        // The resting orb keeps the waiting badge A1 gave it (botsWaiting); the A://BOTS row carries its own.
+        ModeOrb(
+            mode = mode,
+            expanded = orbOpen,
+            onExpandedChange = { orbOpen = it },
+            onPick = { orbOpen = false; onPickMode(it) },
+            onOpenHub = null,
+            botsWaiting = botsWaiting,
+            popupAlignment = Alignment.TopEnd,
+            inRail = true,
+        )
     }
 }
 
 /** How far the rail list is pulled down before the search button becomes the Search pill (iOS pullThreshold 60). */
 private val PullSearchThreshold = 60.dp
 
-/** 40dp glass circle (`phone-round-btn`): Inbox and Search. */
+/** 40dp glass circle (`phone-round-btn`): Search. */
 @Composable
 private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -> Unit) {
     val c = AllternitTheme.colors
@@ -373,7 +819,7 @@ private fun RoundButton(icon: Int, label: String, testTag: String, onClick: () -
     }
 }
 
-/** Recents · View all › · filter (iOS recentsLabel). */
+/** Recents · filter (iOS recentsLabel; View all became the See all row, Eoj 12-05). */
 @Composable
 private fun RecentsLabel(
     filtered: Boolean,
@@ -381,7 +827,6 @@ private fun RecentsLabel(
     date: RecentsDateFilter,
     onStatus: (RecentsStatusFilter) -> Unit,
     onDate: (RecentsDateFilter) -> Unit,
-    onViewAll: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     var menu by remember { mutableStateOf(false) }
@@ -391,19 +836,6 @@ private fun RecentsLabel(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text("Recents", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-        Row(
-            modifier = Modifier
-                .heightIn(min = 32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .testTag("recentsSeeAll")
-                .clickable(role = Role.Button, onClickLabel = "Shows all your chats", onClick = onViewAll)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text("View all", color = c.textSecondary, fontSize = 14.sp)
-            Icon(painterResource(com.allternit.core.design.R.drawable.ph_caret_right), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(11.dp))
-        }
         Box {
             Box(
                 modifier = Modifier
@@ -491,7 +923,7 @@ private fun EmptyStateDrawer(title: String, message: String, newLabel: String, o
 }
 
 @Composable
-internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onClick: () -> Unit) {
+internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread: Boolean = false, onPinChanged: () -> Unit = {}, picked: Boolean = false, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
@@ -506,6 +938,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
         onRename = if (editable) ({ draft = session.name.orEmpty(); renaming = true }) else null,
         onArchive = if (editable) ({ scope.launch { store.setArchived(session.id, true)?.let { failure = it } } }) else null,
         onDelete = { confirmDelete = true },
+        onPinChanged = onPinChanged,
     )
     com.allternit.core.design.SessionHoldOverlay(hold)
     if (renaming) androidx.compose.material3.AlertDialog(
@@ -526,7 +959,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
         title = { Text(if (session.isTerminal) "End and delete?" else "Delete this chat?") },
         text = { Text("“${session.title}” will be deleted for good.") },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
+            com.allternit.core.design.HoldDeleteButton(onClick = {
                 confirmDelete = false
                 scope.launch { store.delete(session.id)?.let { failure = it } }
             }) { Text("Delete", color = AllternitStatic.StatusError) }
@@ -543,6 +976,7 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
     }
     com.allternit.core.design.QuietSessionRow(
         title = session.title,
+        emphasized = picked,
         onLongClick = hold::show,
         time = relativeTime(session.timestampMillis),
         testTag = "recentRow${session.id}",
@@ -569,23 +1003,26 @@ internal fun RecentRow(session: AgentSession, store: ShellSessionsStore, unread:
 }
 
 /**
- * `phone-rail-foot` (iOS footer): the account avatar in its ring (Settings) bottom-left and the
- * mode's dark floating New pill bottom-right.
+ * `phone-rail-foot` (iOS footer): account (status menu, Settings), Search, and the dark New pill.
+ * Mounted at the bottom in the rail's own colour; the New menu opens upward from the pill.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerFooter(
     mode: ShellMode,
     account: Account?,
     onSettings: () -> Unit,
+    onSearch: () -> Unit,
     onNew: () -> Unit,
     newOptions: List<NewOption>,
+    /** "New section" in the New menu (Home and Code); null hides it. */
+    onNewSection: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     var newMenu by remember { mutableStateOf(false) }
-    // The New pill is a glass pill (press scale .94) that keeps its press-and-hold menu.
+    // The New pill is a glass pill (press scale .94); a tap opens the New menu upward (Shell IA 12-04 DECISIONS item 2,
+    // as phone web P3 and iOS I5).
     val pillSource = remember { MutableInteractionSource() }
     val pillPressed by pillSource.collectIsPressedAsState()
     val pillScale by animateFloatAsState(if (pillPressed) 0.94f else 1f, spring(dampingRatio = 0.49f, stiffness = 600f), label = "newPillPress")
@@ -598,7 +1035,7 @@ private fun DrawerFooter(
             .navigationBarsPadding()
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // The account row: "Name · Status" with a dot; the menu holds the 4 statuses and "Account settings" (iOS UserStatusAccountMenu).
         var statusMenu by remember { mutableStateOf(false) }
@@ -648,19 +1085,20 @@ private fun DrawerFooter(
                 }
                 androidx.compose.material3.HorizontalDivider()
                 androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Edit drawer", color = c.textPrimary, fontSize = 15.sp) },
+                    onClick = { statusMenu = false; com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail },
+                )
+                androidx.compose.material3.DropdownMenuItem(
                     text = { Text("Account settings", color = c.textPrimary, fontSize = 15.sp) },
                     onClick = { statusMenu = false; onSettings() },
                 )
             }
         }
-        androidx.compose.runtime.LaunchedEffect(account) {
-            if (account == null) { com.allternit.feature.phones.PhonesUnread.clear(); return@LaunchedEffect }
-            while (true) { com.allternit.feature.phones.PhonesUnread.refresh(); kotlinx.coroutines.delay(60_000) }
-        }
         val meetingsContext = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.refreshFlag(meetingsContext, signedIn = account != null) }
         // iOS keeps the agenda watched app-wide: banners post with the Meetings screen closed.
         androidx.compose.runtime.LaunchedEffect(account) { com.allternit.feature.meetings.MeetingsStore.watch(meetingsContext, signedIn = account != null) }
+        RoundButton(DesignR.drawable.ph_magnifying_glass, "Search chats, projects and bots", "drawerSearch", onSearch)
         Spacer(Modifier.weight(1f))
         Box {
         Row(
@@ -670,28 +1108,24 @@ private fun DrawerFooter(
                 .clip(CircleShape)
                 .background(c.textPrimary)
                 .testTag("drawerNewPill")
-                // Tap starts the mode's new item; press and hold opens more ways to start (iOS newPill Menu).
-                .combinedClickable(
+                // Tap opens the New menu (iOS I5 newPill Menu, phone web P3); no press-and-hold.
+                .clickable(
                     interactionSource = pillSource,
                     indication = null,
                     role = Role.Button,
-                    onLongClickLabel = "More ways to start",
-                    onLongClick = if (newOptions.isEmpty()) null else ({
-                        Haptics.perform(view, Haptics.Kind.Tap)
-                        newMenu = true
-                    }),
+                    onClickLabel = "Open the New menu",
                 ) {
                     PolishHaptic.perform(view, PolishHaptic.Kind.Light)
-                    onNew()
+                    newMenu = true
                 }
-                .semantics { contentDescription = "${mode.newLabel}. Press and hold for more ways to start" }
+                .semantics { contentDescription = "New" }
                 .height(44.dp)
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(painterResource(com.allternit.core.design.R.drawable.ph_plus), contentDescription = null, tint = c.bgPrimary, modifier = Modifier.size(18.dp))
-            Text(mode.newLabel, color = c.bgPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("New", color = c.bgPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
         DropdownMenu(
             expanded = newMenu,
@@ -699,7 +1133,30 @@ private fun DrawerFooter(
             shape = RoundedCornerShape(16.dp),
             containerColor = c.bgPrimary,
         ) {
-            newOptions.forEach { option ->
+            // Home / Code: the contract order (New chat, New Code session, New automation task, New project, New section),
+            // then the phone extras Quick task and Continue CLI session (DECISIONS "New menu extras", iOS I5).
+            // ACI and the Bots rail have no contract items: the mode's own new item (the old tap) comes first.
+            val split = newOptions.indexOfLast { it.id in CONTRACT_NEW_IDS } + 1
+            if (split == 0) {
+                MenuRow(
+                    if (mode == ShellMode.Aci) DesignR.drawable.ph_globe else com.allternit.core.design.R.drawable.ph_note_pencil,
+                    mode.newLabel, testTag = "drawerNewmode",
+                ) {
+                    newMenu = false
+                    onNew()
+                }
+            }
+            newOptions.take(split).forEach { option ->
+                MenuRow(option.icon, option.label, testTag = "drawerNew${option.id}") {
+                    newMenu = false
+                    option.action()
+                }
+            }
+            if (onNewSection != null) MenuRow(com.allternit.core.design.R.drawable.ph_folder_plus, "New section", testTag = "drawerNewSection") {
+                newMenu = false
+                onNewSection()
+            }
+            newOptions.drop(split).forEach { option ->
                 MenuRow(option.icon, option.label, testTag = "drawerNew${option.id}") {
                     newMenu = false
                     option.action()
@@ -710,7 +1167,10 @@ private fun DrawerFooter(
     }
 }
 
-/** A press-and-hold way to start from the New pill (iOS HistorySidebarView NewOption). */
+/** The ids of the Home / Code contract New items in [NewOption] (ShellIA.newMenuItems without New section, which the drawer owns). */
+private val CONTRACT_NEW_IDS = setOf("chat", "code", "automation", "project")
+
+/** A way to start from the New pill's menu (iOS HistorySidebarView NewOption). */
 internal data class NewOption(val id: String, val label: String, val icon: Int, val action: () -> Unit)
 
 /** Presence dot colours, as iOS UserStatusDot: green, blue, red, gray. */

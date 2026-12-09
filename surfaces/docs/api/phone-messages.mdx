@@ -1,0 +1,186 @@
+---
+title: Phone messages API (Native Bridge)
+description: The 13 phone.messages tools, the result envelope, error codes, runtime routes, the send state machine, and the principals and scopes. Ships behind the native_bridge flag.
+---
+
+Native Bridge gives agents tools for the Messages on a paired phone. User guide: [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
+
+Status: built behind a flag, not yet live. The phone side is unverified until the device matrix is complete. The contract is `docs/contracts/CONTRACT-native-bridge-2026-12-04.md`. Code is in `cmd/allternit-api/src/phone_messages.rs` and `phone_app.rs`.
+
+## Flag
+
+- Server: `flags.native_bridge`. On for everyone when `ALLTERNIT_NATIVE_BRIDGE_ENABLED` is `1`, `true`, `on` or `yes`. Otherwise on only for ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`. Off by default.
+- Web: `phone.nativeBridge`, default off.
+- With the flag off, every runtime route answers 404 `{"error":"not_enabled"}` and no tool is listed.
+
+## Where the text lives
+
+The tools run in the runtime and reach the phone over the existing sealed control socket (`POST /phones/app/:phone_id/rpc`) with `device.messages.*` methods. The cloud relay never sees message text. The phone holds the only copy and checks its own grants on every call. If the app is not open, calls answer `device_offline`.
+
+## Tools
+
+Canonical ids are `phone.messages.<name>`. The model-provider alias is `phone_messages_<name>`, because provider tool names reject dots. Every description ends with a warning that message text is outside content.
+
+| Tool | Scope | Side effect |
+|---|---|---|
+| `list_conversations` | `messages:read` | none |
+| `search` | `messages:read` | none |
+| `read` | `messages:read` | none |
+| `draft` | `messages:draft` | a draft row; nothing is sent |
+| `send` | `messages:send` | a job and a hold; returns `job_id` |
+| `reply` | `messages:send` | as `send`; thread fidelity is not promised |
+| `wait` | `messages:read` | none; at most 20 seconds |
+| `attachments` | `messages:attachments` | none; size capped |
+| `sync` | `messages:read` | best effort `{requested, mode}` |
+| `sync_status` | `messages:read` | none |
+| `permissions` | none | none |
+| `send_status` | none, own jobs | none |
+| `cancel_send` | none, own jobs | cancels before dispatch |
+
+Inputs (JSON Schema, no extra properties):
+
+- `list_conversations`: `cursor?`, `limit?` (1-200).
+- `search`: `query` (1-400 chars), `conversation_ids?` (up to 50), `since?`, `until?` (RFC 3339), `limit?`.
+- `read`: `conversation_id`, `cursor?`, `limit?`.
+- `draft`: `conversation_id`, `body` (1-4000 chars).
+- `send`: `draft_id`, or `conversation_id` plus `body`; and `idempotency_key` (8-200 chars of `A-Za-z0-9_:.-`). A `to` argument is refused. Sends name a shared `conversation_id`, never a free number.
+- `reply`: `conversation_id`, `body`, `idempotency_key`.
+- `wait`: `conversation_id`, `cursor?`, `timeout_s?` (1-20).
+- `attachments`: `attachment_id`.
+- `send_status`, `cancel_send`: `job_id`.
+
+`send_status` and `cancel_send` still work for a revoked agent on its own jobs.
+
+`platform:` principals (Platform API project runtimes) never get these tools.
+
+## Envelope
+
+```json
+{ "ok": true, "data": {},
+  "freshness": { "last_synced_at": "2026-12-04T15:00:00.000Z", "age_s": 42, "stale": false },
+  "provenance": { "trust": "contact", "source": "phone_messages" },
+  "executed_via": "native_bridge",
+  "error": null }
+```
+
+- `stale` is true when the last import is older than 15 minutes or unknown.
+- `provenance.trust` is `contact` only when the phone says so. Otherwise it is `stranger`.
+- `executed_via` is `native_bridge`, `runtime`, `runtime_mirror`, `screen_automation`, `hardware_hid` or `phone_link` (an Android text through the Desktop phone link).
+- On failure `ok` is false, `data` is null and `error` is `{code, message}`.
+- `wait` may answer `ok: true` with `error.code` set to `stale_data`.
+- `send` and `reply` return the job plus `replayed` and `"needs": "approval"`. They never claim delivery.
+
+## Error codes
+
+| Code | When | HTTP |
+|---|---|---|
+| `permission_denied` | Not allowed, including an unshared chat. The answer is the same so it is no oracle. | 403 |
+| `device_offline` | The app is not open or the socket closed. | 409 |
+| `device_access_off` | The Messages switch is off on the phone. | 409 |
+| `stale_data` | The phone has not synced lately. | 409 |
+| `unsupported_os` | The phone's iOS cannot do this. | 409 |
+| `confirmation_required` | Reserved: the person must be at the phone. | 409 |
+| `execution_unknown` | The job is `unknown`. The owner must settle it. | 409 |
+| `no_prior_thread` | The chat has no history. | 403 |
+| `idempotency_conflict` | The key was used for a different text. | 409 |
+| `review_required` | Approve from a surface that is not a full review screen. | 409 |
+| `expired` | The hold or job is past `expires_at`. | 409 |
+| `changed` | The text changed after review, or the job was already answered. | 409 |
+| `rate_limited` | More than 5 texts to one chat in an hour. | 429 |
+| `widen_on_phone` | A non-phone surface tried to widen access. | 403 |
+| `bad_request`, `not_found`, `internal` | As named. | 400, 404, 500 |
+
+## Runtime routes
+
+Base: `/api/v1/phone-messages/`, with the owner's token.
+
+| Route | Purpose |
+|---|---|
+| `GET status` | Flag state, the 13 tools, `send_without_asking` (always unavailable, with a reason), `approve_from`, `job_ttl_minutes: 30`. |
+| `GET grants` | Grants per principal: read, send, attachments, chats, revoked. |
+| `POST grants/:principal/revoke` | Revoke. Answers per phone `applied` or `pending`. |
+| `PUT policy` | Reduce only. A `true` anywhere answers 403 `widen_on_phone`. |
+| `GET jobs`, `GET jobs/:id` | Send jobs. No text in the answer. |
+| `POST jobs/:id/cancel` | Cancel before dispatch. |
+| `POST jobs/:id/resolve-unknown` | Body `{sent: bool}`. Owner's word only. Never sends. |
+| `GET activity` | Metadata only. |
+| `POST tools/:name` | Body `{phone_id, args}`. Answers the envelope. |
+
+On `POST tools/:name`, the principal is never read from the body. It comes from the caller's auth: `local:desktop` for a Clerk session, `mcp:api` for any other credential. Over MCP it comes from the session: `bot:<id>`, `local:gizzi`, or `mcp:connector`.
+
+## Remote MCP server
+
+Outside apps, such as Claude Desktop or ChatGPT, connect to a dedicated MCP server for phone messages. It is separate from the connectors server.
+
+- URL: `https://mcp.allternit.com/mcp/phone` (`POST /mcp/phone` on the cloud API). It is tools only.
+- Metadata: RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp/phone`. Sign-in is Clerk only.
+- Scopes the metadata lists: `profile`, `messages:read`, `messages:draft`, `messages:send`, `messages:attachments`.
+- The cloud checks the token's audience and scopes, then relays the call (signed) to `POST /webhooks/mcp-edge/phone` on the runtime. The principal is `mcp:<client id>`. A call with no client id answers 400 `client_required`.
+- Access is the narrower of the token's scopes and the app's own grant on the phone. A tool outside the token's scopes is refused at the edge.
+- With the flag off, the server lists no tools.
+
+`openapi/platform-v1.yaml` does not change.
+
+### Grant messages access
+
+1. An outside app connects. It sees **no tools** yet, because it has no grant.
+2. An access request goes to your iPhone and to your inbox as "Grant messages access". It is valid for 30 minutes.
+3. On your iPhone, choose the chats and tap **Allow**. Only the iPhone can allow.
+4. The inbox card has no Approve button. It opens the iPhone, and the inbox can only deny.
+5. After Allow, the app lists the tools its grant and scopes allow. Every text it asks to send is still held for review.
+
+A revoked app fails every call. The request is recorded as activity kind `access.requested`. The item is `messages_access` in the inbox, with `approveInline: false` and `approveFrom: ["ios_sheet"]`. The phone method is `device.messages.access.request`.
+
+### Approval routes
+
+Approvals use the inbox: `POST /api/v1/inbox/approval:<id>/approve` with `{decision?, surface, payloadHash}`.
+
+- A text hold is listed with `subkind: "text_send"`, `approveInline: false` and `private: true`. Its `detail.textSend` holds the recipient, group label, full text, `payloadHash` and `expiresAt`. Its summary quotes nothing.
+- `surface` must be one of `ios_sheet`, `android_sheet`, `desktop_inbox`, `web_inbox`, `gizzi`. Any other surface, or none, answers 409 `review_required`. Deny works from any surface.
+- `payloadHash` is the hex SHA-256 of `"phone.messages.send/v1\0" + conversation_id + "\0" + body`. A different hash answers 409 `changed`.
+- Every other approve path refuses a text with 409 `review_required`: the gateway respond route, channel card actions, and the kernel resolve route. A held Mac iMessage follows the same rule.
+
+## Send state machine
+
+`drafted → awaiting_approval → approved → queued → executing → submitted_to_os → confirmed_sent | failed | expired | cancelled | unknown`
+
+- Jobs expire 30 minutes after creation until the phone has them. Later states do not expire.
+- `confirmed_sent` needs evidence: a later import found the outgoing message. Without it the state stays `submitted_to_os`.
+- `unknown` is never retried. The owner marks it sent or not sent. A retry is a new job with a new key and a new approval.
+- Dispatch claims once: `queued → executing` and the hold is marked consumed in one transaction.
+- If a call never left the runtime, the job returns to `queued`. If it left and nothing came back, the job becomes `unknown`.
+- The same `idempotency_key` with the same text returns the first job with `replayed: true`. With different text it answers 409 `idempotency_conflict`.
+
+Each chat takes at most 5 texts per hour. More answers `rate_limited`. Quiet hours are planned.
+
+`phone.actions.run` with `messages.send` is refused on every phone, with no hold, and points to `phone.messages.send` (`reason: use_phone_messages_send`).
+
+A read marks its session as having read messages. A `send` or `reply` from that session puts `provenance {tainted, trust, read_at}` on the hold, and the review screen shows "Written after reading your messages". When a text is ready for approval, the push says only that something is ready to send. It has no names or text.
+
+## Principals and scopes
+
+- Principals: `bot:<id>`, `mcp:<client_id>`, `runtime:openclaw`, `runtime:hermes`, `workflow:<id>`, `local:<model>`.
+- Scopes: `messages:read`, `messages:draft`, `messages:send`, `messages:attachments`. Each applies only to the grant's chats.
+- Access is widened only on the phone. Other surfaces can reduce or revoke.
+- External agents ask through an inbox item "grant messages access" (30 minutes). The owner picks chats on the phone and taps Allow.
+- A phone `text` guard effect covers `phone.sms.send`, `phone.actions.run` with `messages.send`, and a shortcut run whose name has "allternit" plus "message". It is never lifted by a task grant.
+
+## Phone control-socket methods
+
+`device.messages.describe`, `conversations.list`, `search`, `read`, `attachments.get`, `permissions.get`, `permissions.reduce`, `access.request`, `sync.request`, `send.execute`, `send.status`, `send.cancel`. Each call carries `principal`, and the phone re-checks its grants each time. A waiting call survives the socket closing.
+
+`send.execute` takes `job_id`, `conversation_id`, `body`, `payload_hash`, `idempotency_key`, `is_group` and `expires_at`. The phone claims the key once, refuses after expiry, recomputes the hash, and refuses a chat with no history.
+
+## Data
+
+Migration V336 `phone_messages` adds `phone_message_grants` (with `send_without_asking` held at 0 by a CHECK), `phone_message_send_jobs`, `phone_message_activity` and a nullable `gateway_approvals.expires_at`. Activity rows hold metadata only. Job `body` is cleared at every end state.
+
+Events, metadata only: `phone.messages.imported`, `phone.messages.send.requested`, `phone.messages.send.updated`, `phone.messages.access.changed`.
+
+## Android
+
+SMS runs in the Desktop tool plane (`sendSms` and `readSms` in `phone-link-backend.ts`) with the same tool names, envelope, rules and states. `service` is `sms` and `executed_via` is `phone_link`. Eight tools are mapped: `list_conversations`, `search`, `read`, `draft`, `send`, `reply`, `send_status` and `cancel_send`. They are listed only when a linked Android phone can text. A chat is one sender number, from the last 30 days of received texts. There are no group chats, no outgoing messages (`from_me`) and no attachments yet. Android job state is kept in memory, so a Desktop restart clears it.
+
+## Not verified yet
+
+What Apple's Shortcuts expose (field names, stable message ids, locked-phone behavior) and the exact phone result fields are unverified until the device matrix is complete.

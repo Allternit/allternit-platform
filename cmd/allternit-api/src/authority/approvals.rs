@@ -61,6 +61,29 @@ pub struct SqlAuthority {
     tenant: String,
 }
 
+/// Candidate from the stored request only. The request receipt is the authoritative tenant:
+/// approval_requests predates tenant columns. Missing/ambiguous provenance offers no trust UI.
+/// Never export the payload itself to the inbox or relay.
+pub fn request_trust_candidate(conn: &Connection, owner: &str, request_id: &str) -> Option<String> {
+    let (class, payload): (String, String) = conn.query_row(
+        "SELECT action_class, action_payload FROM approval_requests
+         WHERE request_id = ?1 AND owner_user_id = ?2 AND status = 'open'",
+        params![request_id, owner], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).ok()?;
+    if class != "network" { return None; }
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT tenant FROM kernel_receipts WHERE principal = ?1 AND kind = 'approval'
+         AND decision = 'request' AND json_valid(payload)
+         AND json_extract(payload, '$.event') = 'request'
+         AND json_extract(payload, '$.request_id') = ?2",
+    ).ok()?;
+    let tenants = stmt.query_map(params![owner, request_id], |r| r.get::<_, String>(0)).ok()?
+        .collect::<rusqlite::Result<Vec<_>>>().ok()?;
+    let [tenant] = tenants.as_slice() else { return None; };
+    let payload: Value = serde_json::from_str(&payload).ok()?;
+    super::trusted_hosts::trust_candidate(conn, owner, tenant, &payload)
+}
+
 /// The kernel's view of the caller's pending approvals (CONTRACT.md 6.4): the inbox row and
 /// `GET /api/v1/kernel/approvals?state=pending` both build from this. Open, unexpired,
 /// assigned to `owner` or to the literal "owner". Newest first. Read-only.
@@ -82,11 +105,14 @@ pub fn pending_requests(conn: &Connection, owner: &str, now: DateTime<Utc>) -> r
         }
         // An unreadable class is treated as the strictest one, like `load`.
         let human_only = enum_from::<ActionClass>(&class).map_or(true, allternit_authority::policy::is_human_only);
-        out.push(json!({
+        let trust_host = request_trust_candidate(conn, owner, &request_id);
+        let mut kernel = json!({
             "requestId": request_id, "runId": run_id, "assignee": assignee, "actionClass": class,
             "actionSummary": summary, "actionHash": hash, "deadline": deadline, "humanOnly": human_only,
             "attentionId": attention_id, "createdAt": created_at,
-        }));
+        });
+        if let Some(host) = trust_host { kernel["trustHost"] = json!(host); }
+        out.push(kernel);
     }
     Ok(out)
 }
@@ -359,7 +385,37 @@ impl SqlAuthority {
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
+        // Kernel-origin only: the adapters (Factory, Gateway, Cowork, ...) already ledger their own events.
+        if body.source_store == SourceStore::Kernel {
+            self.announce(
+                &caller.principal,
+                "approval.requested",
+                json!({ "approvalId": request_id, "summary": body.action_summary, "run_id": body.run_id, "action": enum_str(body.action_class), "source": "kernel" }),
+                format!("kernel:approval.requested:{request_id}"),
+            );
+        }
         Ok(body)
+    }
+
+    fn announce_resolved(&self, caller: &Caller, req: &ApprovalRequestV1, state: &str, note: Option<&str>) {
+        if req.source_store != SourceStore::Kernel {
+            return;
+        }
+        let id = req.request_id.clone().unwrap_or_default();
+        let mut payload = json!({ "approvalId": id, "decision": state, "state": state, "source": "kernel" });
+        if let Some(n) = note.filter(|n| !n.is_empty()) {
+            payload["reason"] = json!(n);
+        }
+        self.announce(&caller.principal, "approval.resolved", payload, format!("kernel:approval.resolved:{id}"));
+    }
+
+    /// Best effort: put an owner-level event on the runtime ledger so the cloud backbone hears
+    /// about it. A failed write never fails the approval. Idempotent per key.
+    fn announce(&self, owner: &str, event: &str, payload: Value, key: String) {
+        let written = self.connect().ok().map(|c| crate::runtime_events::record_user_event(&c, owner, event, None, &payload, Some(&key)));
+        if let Some(Err(e)) = written {
+            tracing::warn!(error = %e, "could not write the {event} event");
+        }
     }
 
     /// Refuse an approve that came through the Desktop window without a user-presence proof
@@ -467,6 +523,7 @@ impl SqlAuthority {
                     return Err(self.deny(&caller.principal, &chain, ErrorCode::Conflict, "request changed while resolving", ctx));
                 }
                 tx.commit().map_err(db_err)?;
+                self.announce_resolved(caller, &stored.request, "approved", body.note.as_deref());
                 Ok(Resolution::Approved(token))
             }
             Decision::Deny => {
@@ -484,6 +541,7 @@ impl SqlAuthority {
                     return Err(self.deny(&caller.principal, &chain, ErrorCode::Conflict, "request changed while resolving", ctx));
                 }
                 tx.commit().map_err(db_err)?;
+                self.announce_resolved(caller, &stored.request, "denied", body.note.as_deref());
                 let mut out = stored.request;
                 out.status = Some(ApprovalStatus::Denied);
                 out.resolved_at = Some(resolved_at);
@@ -708,6 +766,45 @@ mod tests {
         SqlAuthority::new(db, Arc::new(ReceiptSigner::from_seed([7u8; 32]))).at(t0())
     }
 
+    #[test]
+    fn trust_offer_uses_stored_network_payload_and_request_receipt_tenant() {
+        let k = kernel().with_tenant(Some("org_one".into()));
+        let mut b = body(None);
+        b.action_class = ActionClass::Network;
+        b.action_payload = json!({"tool": "http.post", "args": {"url": "https://API.Example.com/path", "body": "private"}}).as_object().unwrap().clone();
+        let req = k.request(&run(), b).unwrap();
+        let id = req.request_id.as_deref().unwrap();
+        let c = k.db.connect().unwrap();
+        assert_eq!(request_trust_candidate(&c, OWNER, id), Some("api.example.com".into()));
+        assert_eq!(request_trust_candidate(&c, "someone_else", id), None);
+        let rows = pending_requests(&c, OWNER, t0()).unwrap();
+        assert_eq!(rows[0]["trustHost"], "api.example.com");
+        assert!(rows[0].get("action_payload").is_none());
+        // Trust in another tenant cannot hide this request's offer.
+        c.execute("INSERT INTO kernel_trusted_hosts (owner_user_id, tenant, host, from_request_id, consent_receipt_id, added_at) VALUES (?1, 'org_two', 'api.example.com', ?2, 'receipt', 'now')", params![OWNER, id]).unwrap();
+        assert!(request_trust_candidate(&c, OWNER, id).is_some());
+        c.execute("INSERT INTO kernel_trusted_hosts (owner_user_id, tenant, host, from_request_id, consent_receipt_id, added_at) VALUES (?1, 'org_one', 'api.example.com', ?2, 'receipt', 'now')", params![OWNER, id]).unwrap();
+        assert_eq!(request_trust_candidate(&c, OWNER, id), None);
+    }
+
+    #[test]
+    fn trust_offer_excludes_non_network_non_native_and_untrustable_urls() {
+        let k = kernel();
+        for (class, tool, url) in [
+            (ActionClass::Money, "http.get", "https://api.example.com/"),
+            (ActionClass::Network, "url_to_markdown", "https://api.example.com/"),
+            (ActionClass::Network, "http.get", "http://api.example.com/"),
+            (ActionClass::Network, "http.get", "https://localhost/"),
+        ] {
+            let mut b = body(None);
+            b.action_class = class;
+            b.action_payload = json!({"tool": tool, "args": {"url": url}}).as_object().unwrap().clone();
+            let req = k.request(&run(), b).unwrap();
+            assert_eq!(request_trust_candidate(&k.db.connect().unwrap(), OWNER, req.request_id.as_deref().unwrap()), None);
+        }
+        assert!(pending_requests(&k.db.connect().unwrap(), OWNER, t0()).unwrap().iter().all(|r| r.get("trustHost").is_none()));
+    }
+
     fn human() -> Caller {
         Caller { kind: CallerKind::Human, principal: OWNER.into() }
     }
@@ -870,6 +967,48 @@ mod tests {
             .query_row("SELECT prev_hash FROM kernel_receipts WHERE run_id = 'run_1' AND idx = 0", [], |r| r.get(0))
             .unwrap();
         assert_eq!(first_prev, super::super::GENESIS_HASH);
+    }
+
+    fn ledger(k: &SqlAuthority, ty: &str) -> Vec<Value> {
+        let c = k.db.connect().unwrap();
+        let mut st = c.prepare("SELECT payload FROM runtime_user_events WHERE user_id = ?1 AND event_type = ?2 ORDER BY rowid").unwrap();
+        st.query_map(params![OWNER, ty], |r| r.get::<_, String>(0)).unwrap().map(|p| serde_json::from_str(&p.unwrap()).unwrap()).collect()
+    }
+
+    #[test]
+    fn kernel_request_and_decision_reach_the_owner_ledger_once() {
+        let k = kernel();
+        let req = k.request(&run(), body(None)).unwrap();
+        let id = req.request_id.clone().unwrap();
+        let asked = ledger(&k, "approval.requested");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["approvalId"], id.as_str());
+        assert_eq!(asked[0]["summary"], "Send invoice in_1 for $10");
+        k.resolve(&human(), ResolveBody { request_id: id.clone(), decision: Decision::Deny, note: Some("too much".into()) }).unwrap();
+        let done = ledger(&k, "approval.resolved");
+        assert_eq!(done.len(), 1);
+        assert_eq!((done[0]["approvalId"].as_str(), done[0]["decision"].as_str(), done[0]["reason"].as_str()), (Some(id.as_str()), Some("denied"), Some("too much")));
+    }
+
+    #[test]
+    fn approve_emits_approved_and_a_refused_resolve_emits_nothing() {
+        let k = kernel();
+        let (req, _token) = approved(&k, None);
+        let done = ledger(&k, "approval.resolved");
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0]["state"], "approved");
+        let again = k.resolve(&human(), ResolveBody { request_id: req.request_id.unwrap(), decision: Decision::Approve, note: None });
+        assert!(again.is_err());
+        assert_eq!(ledger(&k, "approval.resolved").len(), 1, "a refused resolve writes no event");
+    }
+
+    #[test]
+    fn adapter_requests_do_not_double_emit() {
+        let k = kernel();
+        let mut b = body(None);
+        b.source_store = SourceStore::Factory;
+        k.request(&run(), b).unwrap();
+        assert!(ledger(&k, "approval.requested").is_empty());
     }
 
     #[test]

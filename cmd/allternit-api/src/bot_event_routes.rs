@@ -556,6 +556,7 @@ pub(crate) fn append_event(
     match insert_result {
         Ok(_) => {
             tx.commit()?;
+            crate::ledger_signal::notify();
             let mut stored = event;
             stored.seq = seq;
             Ok((stored, true))

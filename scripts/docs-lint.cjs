@@ -273,6 +273,8 @@ for (const mdxPath of collectMdxFiles(DOCS_DIR)) {
       // session start does the same in its terminal payload. The catalog guide lists the CLI catalog and the Git/Import sources by name;
       // usage and billing names the ChatGPT/Claude sign-ins listed under the bars; open-lane upstreams names the OpenAI-compatible API it serves.
       if (['architecture/picker-catalog.mdx', 'architecture/session-start.mdx', 'guides/catalog.mdx', 'guides/start-anywhere.mdx', 'guides/usage-and-billing.mdx', 'operations/open-lane-upstreams.mdx'].some((p) => mdxPath.endsWith(p))) continue;
+      // Catalog compatibility docs quote upstream manifest paths, attribution and vendor config files.
+      if (['api/catalog.mdx', 'cli/plugin.mdx', 'dev/catalog-contract.mdx'].some((p) => mdxPath.endsWith(p))) continue;
       fail(
         `competitor mention in ${path.relative(ROOT, mdxPath)}:${i + 1}: ${line.trim()}`
       );

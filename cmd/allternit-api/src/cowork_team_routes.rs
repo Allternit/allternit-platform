@@ -873,6 +873,7 @@ async fn assign_board_item(
             )",
             params![body.assignee_type, body.assignee_id, item_id, user_id],
         )?;
+        crate::ledger_signal::notify_board();
         Ok::<_, rusqlite::Error>(())
     }).await;
 
@@ -906,6 +907,7 @@ async fn unassign_board_item(
             )",
             params![item_id, user_id],
         )?;
+        crate::ledger_signal::notify_board();
         Ok::<_, rusqlite::Error>(())
     }).await;
 

@@ -35,6 +35,7 @@ struct SessionOverviewView: View {
     /// The chosen layout, kept across launches (useOverviewLayout).
     @AppStorage("allternit-phone-overview-layout") private var layoutRaw = Layout.grid.rawValue
     @State private var query = ""
+    @State private var dateMode: SessionDateMode = .list
     /// nil = all projects.
     @State private var group: String? = nil
     /// The card whose title is being renamed in place (⋯ → Rename).
@@ -135,13 +136,6 @@ struct SessionOverviewView: View {
 
     private var searchOpen: Bool { searching || !query.isEmpty }
 
-    /// The window's top safe-area inset: the overview is a full-screen cover,
-    /// so the docking title's layer starts at the status bar and the header
-    /// row (44 pt) sits right under it (same setup as Bot sessions).
-    private var windowSafeTop: CGFloat {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 0
-    }
-
     /// Room the scroll keeps above its content for the row drawn over it.
     private var headerRoom: CGFloat {
         if select.selecting { return 52 }
@@ -154,8 +148,10 @@ struct SessionOverviewView: View {
             // into the header row, 12 pt after ‹, as the list scrolls, and
             // stops left of the capsule (same as Code sessions / Bot sessions).
             DockingTitleScrollView(title: title,
-                                   chrome: .overlay(barCenter: windowSafeTop + PhoneHeaderMetrics.barHeight / 2,
-                                                    leading: CodeGlassRoundButton.dockLeading)) {
+                                   // A full-screen cover: the title's layer starts at the status bar and
+                                   // the header row (44 pt) sits right under it (same setup as Bot sessions).
+                                   chrome: .overlayBelowStatusBar(barOffset: PhoneHeaderMetrics.barHeight / 2,
+                                                                  leading: CodeGlassRoundButton.dockLeading)) {
                 VStack(spacing: 0) {
                     HStack {
                         Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
@@ -166,6 +162,10 @@ struct SessionOverviewView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    if !select.selecting {
+                        SessionDateModeControl(mode: $dateMode)
+                            .padding(.horizontal, 16)
+                    }
                     content
                         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: shown.map(\.id))
                 }
@@ -220,10 +220,10 @@ struct SessionOverviewView: View {
             isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; deleteHold(s) } }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deleteTarget] in if let s = pendingTarget { deleteTarget = nil; deleteHold(s) } }
             Button("Cancel", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("This can't be undone.")
+            Text("You have 10 seconds to Undo before deletion starts.")
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -302,6 +302,10 @@ struct SessionOverviewView: View {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 80)
+        } else if !select.selecting && dateMode != .list {
+            SessionDateBrowser(sessions: shown, mode: $dateMode, onOpen: open, loading: store.isLoading, error: store.loadError)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 96)
         } else if shown.isEmpty {
             VStack(spacing: 8) {
                 EmptyArt(kind: .search, size: .panel)
@@ -478,23 +482,13 @@ struct SessionOverviewView: View {
 
     /// Delete is press and hold, never a tap or a dialog (Allternit rule).
     private func holdDeleteButton(count: Int, disabled: Bool) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: "trash").font(.system(size: 18))
-            Text("Hold to delete").font(.system(size: 11, weight: .medium))
+        ACIHoldButton(title: "Hold to delete \(count) items", danger: true, disabled: disabled) {
+            let selected = select.selected
+            NativeDeleteCenter.shared.deferAction(label: AnyView(Text("Delete \(count) items"))) {
+                guard select.selected == selected else { return }
+                bulkDelete()
+            }
         }
-        .foregroundColor(Theme.statusError)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 1.0) {
-            guard !disabled else { return }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            bulkDelete()
-        }
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-        .accessibilityLabel("Hold to delete \(count) \(count == 1 ? "item" : "items")")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { bulkDelete() }
     }
 
     private func barButton(_ text: String, icon: String, disabled: Bool, destructive: Bool = false, action: @escaping () -> Void) -> some View {

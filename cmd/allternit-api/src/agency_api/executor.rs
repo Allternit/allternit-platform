@@ -218,6 +218,55 @@ pub(crate) fn begin_drive(h: &Handle, st: &AppState, s: &AgencyStore, run_id: &s
     })
 }
 
+/// Wakes the approval-expiry waiter; the store calls it after every ledger write.
+static ATTENTION_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub fn attention_changed() {
+    ATTENTION_WAKE.notify_one();
+}
+
+/// Earliest `expires_at` among open attention requests, if any.
+pub fn next_attention_expiry<'a>(items: impl Iterator<Item = &'a Value>) -> Option<chrono::DateTime<chrono::Utc>> {
+    items
+        .filter(|a| a["status"] == "open")
+        .filter_map(|a| a["expires_at"].as_str())
+        .filter_map(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .min()
+}
+
+/// Sleep until `next()` says the earliest expiry is due (or until `wake`
+/// fires, which re-reads it), then run `sweep()`. `clock` is the wall clock
+/// (`Utc::now` in production); tests inject one driven by the paused tokio clock. `sweep` returns false on
+/// error; the loop then backs off 5 s so a failing store is not spun on.
+pub async fn expiry_waiter<C, N, NF, S, SF>(wake: &tokio::sync::Notify, clock: C, next: N, sweep: S)
+where
+    C: Fn() -> chrono::DateTime<chrono::Utc>,
+    N: Fn() -> NF,
+    NF: std::future::Future<Output = Option<chrono::DateTime<chrono::Utc>>>,
+    S: Fn() -> SF,
+    SF: std::future::Future<Output = bool>,
+{
+    loop {
+        match next().await {
+            None => wake.notified().await,
+            Some(at) => {
+                let wait = (at - clock()).to_std().unwrap_or_default();
+                if wait.is_zero() {
+                    if !sweep().await {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                    continue;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = wake.notified() => {}
+                }
+            }
+        }
+    }
+}
+
 /// After a restart: runs left `running`/`waiting` are re-queued once.
 pub fn resume_inflight_once(st: &Arc<AppState>) {
     if !enabled() {
@@ -225,22 +274,40 @@ pub fn resume_inflight_once(st: &Arc<AppState>) {
     }
     RESUMED.call_once(|| {
         let st = st.clone();
-        // Attention `expires_at`: every 60 s, expired approvals resolve as
-        // rejections (`store::expire_attention`); re-queue the runs it names.
+        // Attention `expires_at`: sleep until the earliest open expiry, then
+        // resolve what is due as rejections (`store::expire_attention`) and
+        // re-queue the runs it names. Any ledger write wakes the waiter, so a
+        // new or changed approval resets the wait. No polling sweep.
         let sweep = st.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(60));
-            loop {
-                tick.tick().await;
-                match super::store(&sweep).expire_attention().await {
-                    Ok(ids) => {
-                        for id in ids {
-                            spawn(sweep.clone(), id);
+            expiry_waiter(
+                &ATTENTION_WAKE,
+                chrono::Utc::now,
+                || async {
+                    match super::store(&sweep).runs_with_status(&["needs_attention"]).await {
+                        Ok(runs) => next_attention_expiry(runs.iter().flat_map(|r| r.attention.iter())),
+                        Err(e) => {
+                            tracing::warn!("agency attention expiry scan: {e}");
+                            None
                         }
                     }
-                    Err(e) => tracing::warn!("agency attention expiry: {e}"),
-                }
-            }
+                },
+                || async {
+                    match super::store(&sweep).expire_attention().await {
+                        Ok(ids) => {
+                            for id in ids {
+                                spawn(sweep.clone(), id);
+                            }
+                            true
+                        }
+                        Err(e) => {
+                            tracing::warn!("agency attention expiry: {e}");
+                            false
+                        }
+                    }
+                },
+            )
+            .await
         });
         tokio::spawn(async move {
             let s = super::store(&st);
@@ -1644,5 +1711,62 @@ mod s1_shadow_tests {
     fn agency_s0_error_code_known_and_unknown() {
         assert_eq!(s0_error_code("SyntaxError: bad"), "SYNTAX_ERROR");
         assert_eq!(s0_error_code("something odd"), "UNKNOWN");
+    }
+}
+
+#[cfg(test)]
+mod expiry_wait_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    type Pending = Arc<StdMutex<Vec<chrono::DateTime<chrono::Utc>>>>;
+
+    /// An approval expires on time with no sweep tick, and a write made while
+    /// the waiter sleeps resets the wait to the new, earlier expiry. The wall
+    /// clock is injected from the paused tokio clock, so nothing is real time.
+    #[tokio::test(start_paused = true)]
+    async fn approval_expiry_waits_for_deadline_and_wakes_on_write() {
+        let base = chrono::Utc::now();
+        let t0 = tokio::time::Instant::now();
+        let clock = move || base + chrono::Duration::from_std(tokio::time::Instant::now() - t0).unwrap();
+        let at = |ms: i64| base + chrono::Duration::milliseconds(ms);
+        let pending: Pending = Arc::new(StdMutex::new(vec![at(600_000)]));
+        let sweeps = Arc::new(StdMutex::new(0u32));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let (p, n, w) = (pending.clone(), sweeps.clone(), wake.clone());
+        let task = tokio::spawn(async move {
+            expiry_waiter(
+                &w,
+                clock,
+                || { let p = p.clone(); async move { p.lock().unwrap().iter().min().copied() } },
+                || {
+                    let (p, n) = (p.clone(), n.clone());
+                    async move {
+                        *n.lock().unwrap() += 1;
+                        let now = clock();
+                        p.lock().unwrap().retain(|t| *t > now);
+                        true
+                    }
+                },
+            )
+            .await
+        });
+        // `advance` fires the due timers, but the test body (the `block_on`
+        // future) is polled again before the woken waiter task runs. One more
+        // yield lets the waiter run; the paused clock does not move meanwhile.
+        async fn advance(secs: u64) {
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            tokio::task::yield_now().await;
+        }
+        advance(60).await;
+        assert_eq!(*sweeps.lock().unwrap(), 0, "nothing is swept before the deadline (a 60 s tick would have fired)");
+        // New approval with an earlier deadline, announced by a write.
+        pending.lock().unwrap().push(at(120_000));
+        wake.notify_one();
+        advance(61).await;
+        assert_eq!(pending.lock().unwrap().clone(), vec![at(600_000)], "the earlier approval expired after the write woke the waiter");
+        advance(480).await;
+        assert!(pending.lock().unwrap().is_empty(), "the first approval expired on time, no sweep interval involved");
+        task.abort();
     }
 }

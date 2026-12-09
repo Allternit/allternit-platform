@@ -10,6 +10,7 @@
  * PostToolUseFailure hooks. A hook or permission denial throws, so the call
  * rejects inside the script.
  */
+import { untilToolAbort } from '../../utils/toolApprovalLifetime'
 import { ScriptSandbox } from '@/runtime/services/mcp/script-sandbox'
 import { McpScriptShared as McpScript } from '@/runtime/tools/builtins/mcp-script-shared'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
@@ -128,7 +129,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         const asked = Date.now()
         input.onPermissionStart?.(innerID)
-        const resolved = await resolveHookPermissionDecision(
+        const resolved = await untilToolAbort(context.abortController.signal, () => resolveHookPermissionDecision(
             hookPermissionResult,
             tool,
             callArgs,
@@ -136,7 +137,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
             canUseTool,
             parentMessage,
             innerID,
-          ).finally(() => input.onPermissionEnd?.(innerID))
+          )).finally(() => input.onPermissionEnd?.(innerID))
         const { decision, input: askedInput } = resolved
         input.onPermissionWait?.(Date.now() - asked)
         if (decision.behavior !== 'allow') {
@@ -151,6 +152,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         let result: Awaited<ReturnType<Tool['call']>>
         try {
+          if (context.abortController.signal.aborted) throw new Error('Tool cancelled before dispatch')
           result = await tool.call(callArgs, context, canUseTool, parentMessage)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -173,7 +175,6 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         // PostToolUse hooks may rewrite an MCP tool's output, as in toolExecution.
         let data: unknown = result.data
-        let rewritten = false
         for await (const r of runPostToolUseHooks(
           context,
           tool,
@@ -185,9 +186,13 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
           serverType,
           serverBaseUrl,
         )) {
-          if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput; rewritten = true }
+          if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput }
         }
-        return scriptValueOf(data, rewritten ? undefined : result.mcpMeta?.structuredContent)
+        // The script reads the (hook-rewritten) result as data, so it gets the
+        // content, not the model-facing block (whose untrusted-content fence
+        // would turn JSON into prose). Raw structuredContent is display
+        // metadata and must not bypass PostToolUse rewrites, so it is not used.
+        return scriptValueOf(data, undefined)
       },
     }
   })

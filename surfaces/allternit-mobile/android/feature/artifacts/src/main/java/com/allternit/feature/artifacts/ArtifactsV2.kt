@@ -138,12 +138,10 @@ object ArtifactsV2Client {
     }
 
     private suspend fun call(method: String, path: String, body: JsonElement? = null, query: Map<String, String?> = emptyMap()): ApiResult<JsonElement> {
-        val r = ApiCall.execute(
-            LibraryNet.okHttp, ApiJson.default,
+        return ApiCall.executeJson(
+            LibraryNet.okHttp,
             ApiCall.request(method, url(path, query), body?.toString() ?: if (method == "GET" || method == "DELETE") null else "{}"),
-            JsonElement.serializer(),
         )
-        return if (r is ApiResult.Decode && method != "GET") ApiResult.Ok(JsonNull) else r
     }
 
     private inline fun <T> ApiResult<JsonElement>.map(f: (JsonElement) -> T): ApiResult<T> = when (this) {

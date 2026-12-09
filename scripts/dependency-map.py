@@ -368,7 +368,7 @@ def brief():
     work = json.loads((MAP/'features.json').read_text())
     catalog = json.loads((MAP/'products.json').read_text())
     product = {p['id']: p for p in catalog['products']}
-    out = ['Allternit dependency map: products, features, user journeys and the code under them (admin.allternit.com for Eoj).',
+    out = ['Allternit dependency map: products, features, user journeys and the code under them (admin.allternit.com/map/ for Eoj).',
            'Before you change code, see what it can break and which features and journeys it is part of:',
            '  python3.11 scripts/dependency-map.py --impact <path or id> [more paths] --summary   (in the allternit platform repo)',
            'If your change adds a feature, changes its status or components, or changes a user journey, update',

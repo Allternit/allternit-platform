@@ -775,7 +775,7 @@ struct MemoryDrivePurgeView: View {
                     if let error { Text(error).foregroundColor(Theme.statusError) }
                 }
                 Section {
-                    Button(role: .destructive) { Task { await run() } } label: {
+                    Button(holdRole: .destructive, irreversible: true) { Task { await run() } } label: {
                         HStack {
                             if busy { ProgressView() }
                             Text(busy ? "Deleting…" : chosen.count == 1 ? "Delete 1 memory forever" : "Delete \(chosen.count) memories forever")

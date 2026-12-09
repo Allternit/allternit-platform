@@ -181,7 +181,7 @@ interface ToolsetResult {
 }
 
 /** Executor result → MCP content (text stays text, images become image content). */
-function toolsetToMcp(result: ToolsetResult): CallToolResult {
+export function toolsetToMcp(result: ToolsetResult): CallToolResult {
   const content: CallToolResult['content'] = [];
   for (const item of result.content ?? []) {
     if (item.type === 'image' && item.data) {

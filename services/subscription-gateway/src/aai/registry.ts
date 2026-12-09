@@ -37,6 +37,8 @@ export interface AaiRegistration {
   fixtures?: ConformanceFixtures;
   /** Start disabled (kill switch on). */
   disabled?: boolean;
+  /** Serves the host-level op `app.relaunch` (desktop-app lanes only; others answer UNSUPPORTED). */
+  relaunch?: (input: Record<string, unknown>) => Promise<AaiResult<unknown>>;
 }
 
 // Ops that never reach the vendor's account/lane and stay available while the lane is killed.
@@ -182,7 +184,7 @@ export class AaiHost {
       } catch (e) { error = (e as Error).message; }
       // A provider may say how it reads the app (AxChatAppProvider: "structured").
       const declared = (r.provider as { routeReliability?: unknown }).routeReliability;
-      const reliability = declared === "exact" || declared === "structured" || declared === "best_effort" ? declared : undefined;
+      const reliability: "exact" | "structured" | "best_effort" | undefined = declared === "exact" || declared === "structured" || declared === "best_effort" ? declared : undefined;
       out.push({ adapterId, disabled: this.disabled.has(adapterId), ...(r.pacing ? { pacing: r.pacing } : {}), manifest, ...(error ? { error } : {}), ...(reliability ? { reliability } : {}) });
     }
     for (const [adapterId, error] of this.loadErrors) {
@@ -338,6 +340,14 @@ export class AaiHost {
   }
 
   async call(op: string, binding: BotExecutionBinding, input: Record<string, unknown>): Promise<AaiResult<unknown>> {
+    // Host-level op outside the AAI v0.1 enum: restart a desktop app with its debugging port (consent-gated per lane).
+    if (op === "app.relaunch") {
+      const id = binding.adapterId;
+      const reg = id ? this.regs.get(id) : undefined;
+      if (!id || !reg?.relaunch) return fail("UNSUPPORTED", `adapter ${id ?? "(none)"} cannot relaunch its app`, { retryable: false });
+      if (this.disabled.has(id)) return fail("LANE_BLOCKED", `adapter ${id} is disabled`, { retryable: false });
+      return reg.relaunch(input);
+    }
     const parsed = aaiOperationSchema.safeParse(op);
     if (!parsed.success) return fail("UNSUPPORTED", `unknown AAI op ${op}`, { retryable: false });
     // §4 route router, turn start only: an open/message on a vendor binding is
@@ -439,7 +449,7 @@ export class AaiHost {
 const VENDOR_NAMES: Record<string, string> = {
   grok: "Grok", xai: "Grok", openai: "ChatGPT", chatgpt: "ChatGPT", anthropic: "Claude", claude: "Claude",
   kimi: "Kimi", moonshot: "Kimi", google: "Gemini", gemini: "Gemini", copilot: "Copilot", microsoft: "Copilot", github: "Copilot",
-  abacusai: "Abacus.AI", "abacus-ai": "Abacus.AI", "gemini-spark": "Gemini Spark", "claude-duet": "Claude Duet",
+  abacusai: "Abacus.AI", "abacus-ai": "Abacus.AI", "gemini-spark": "Gemini Spark", "claude-duet": "Claude Duet", meta: "Muse", "meta-muse": "Muse",
 };
 const vendorName = (v: string) => VENDOR_NAMES[v.toLowerCase()] ?? (v ? v[0].toUpperCase() + v.slice(1) : "vendor");
 
@@ -448,6 +458,7 @@ export { botExecutionBindingSchema };
 /**
  * Registration point for vendor adapters. Next waves add here (each a `host.register({ provider, pacing, fixtures })`):
  * grok-bot, claude, chatgpt-dots, muse, openclaw.
+ * meta-muse-web (Muse web lane, 12-04) registers through adapters/meta-muse-web/aai.ts like the rest: no code here beyond its name above.
  */
 /**
  * Vendor adapters register themselves: any `adapters/<id>/aai.js` (or `aai.ts`) that exports
@@ -463,6 +474,8 @@ export { botExecutionBindingSchema };
  */
 export interface VendorContext {
   subscriptionProfile?: (provider: string) => Promise<{ dir: string; account_id: string } | null>;
+  /** Which browser holds the preferred ready account's session (Safari lane or the Chrome profile). */
+  subscriptionBrowser?: (provider: string) => Promise<{ browser: "chrome" | "safari"; account_id: string } | null>;
   /** This gateway's own task API (submit/get over its UDS) plus "is a subscription login Ready". */
   gatewayTasks?: {
     submit(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>;

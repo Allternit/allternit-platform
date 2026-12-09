@@ -108,3 +108,21 @@ Content runs never edit `catalog.json`. Each run owns only its own plugin folder
 ## Run records
 
 `catalog/runs/<id>/<skill>.md` records one real run of the skill in Gizzi with a CLI brain. Its frontmatter has `plugin`, `skill`, `date` (YYYY-MM-DD), `brain` (provider/model), `gizzi` (version) and `verdict` (`pass`, or `fixed` when the skill was changed and run again). The body has `## Prompt`, `## Output` and `## Verdict` sections. Records sit outside `plugins/`, so they are never installed.
+
+## Connection hardware presentation
+
+`allternit-ai/src/components/connectors/ConnectionHardware.tsx` renders passive SVG hardware from `unknown`, `available`, `connecting`, `connected`, or `error`. It has no network calls, interaction handlers, timers, mock data, or view controls. The existing catalog and connector components still own their layouts and actions. The native counterparts use SwiftUI Canvas and Compose Canvas.
+
+The destination defaults to Gizzi workspace. Bot Capabilities passes the actual bot name and its current allow-list state, with the existing save operation as pending. An account connection and a bot's enabled capability are separate states. Configured MCP directory entries use the existing Added state; the artwork does not add a server-health probe.
+
+All implementations use the same insertion geometry: the white body ends at y=113 when seated, inside a U-shaped recess from y=100 to y=115 on the top edge of the receiving dock. The front plane clips the metal insert at y=113. Draw the U rim after the plug. Animate only a real state change. Honor reduced motion and keep the idle pose still. Web does not replay seating when an item mounts or changes layout.
+
+The preview-only size buttons, destination selector, theme switch, sample records, and simulated completion delay are not part of the product component. No backend schema or permission path changes are required.
+
+## Native category picker preview
+
+`CustomizeSheet` now hosts `CustomizeScreen`, so the drawer, ACI preview and Settings use the same ten-category screen. The old four-kind sheet must not be reintroduced as a separate Catalog route. Existing Commands, CLI tools, MCP, Webhooks, Sources and Publish destinations retain their runtime and account behavior.
+
+`Core/DesignSystem/GlassCategoryPicker.swift` emits an anchor preference. Hosts attach `glassCategoryOverlay()` outside their scroll containers, so the tile panel can receive taps without List clipping. Each category has a stable ID, label, SF Symbol and optional real count. A binding remains the source of truth. The clear button resets to the declared default ID. The control reuses `glassSurface` for native Liquid Glass and accessibility fallbacks.
+
+The December 7 continuation is isolated in the local simulator merge. It changes no backend contract and does not claim deployment on other surfaces.

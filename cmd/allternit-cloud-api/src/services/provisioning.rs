@@ -2327,18 +2327,23 @@ pub async fn record_instance_started(db: &PgPool, instance_id: &str) -> Result<(
     let Some(user_id) = user_id_for_instance(db, instance_id).await? else {
         return Err(ApiError::NotFound("Provisioned instance not found".to_string()));
     };
-    sqlx::query(
+    let session_id = format!("pus_{}", Uuid::new_v4().simple());
+    let opened = sqlx::query(
         r#"
         INSERT INTO provisioned_instance_usage_sessions (id, instance_id, user_id, started_at)
         VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
         ON CONFLICT DO NOTHING
         "#,
     )
-    .bind(format!("pus_{}", Uuid::new_v4().simple()))
+    .bind(&session_id)
     .bind(instance_id)
-    .bind(user_id)
+    .bind(&user_id)
     .execute(db)
-    .await?;
+    .await?
+    .rows_affected();
+    if opened == 1 {
+        crate::routes::allternit_events::emit_computer_status(db, &user_id, instance_id, "running", None, &format!("{session_id}:running")).await;
+    }
     Ok(())
 }
 
@@ -2349,7 +2354,7 @@ pub async fn record_instance_stopped(
     instance_id: &str,
     reason: &str,
 ) -> Result<(), ApiError> {
-    sqlx::query(
+    let closed: Vec<(String, String)> = sqlx::query_as(
         r#"
         UPDATE provisioned_instance_usage_sessions
         SET ended_at = CURRENT_TIMESTAMP,
@@ -2359,12 +2364,17 @@ pub async fn record_instance_stopped(
             ),
             stop_reason = $1
         WHERE instance_id = $2 AND ended_at IS NULL
+        RETURNING id, user_id
         "#,
     )
     .bind(reason)
     .bind(instance_id)
-    .execute(db)
+    .fetch_all(db)
     .await?;
+    // Only a session that was open ends: a repeated stop emits nothing.
+    for (session_id, user_id) in closed {
+        crate::routes::allternit_events::emit_computer_status(db, &user_id, instance_id, "stopped", Some(reason), &format!("{session_id}:stopped")).await;
+    }
     Ok(())
 }
 

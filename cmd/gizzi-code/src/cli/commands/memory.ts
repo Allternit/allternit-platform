@@ -5,7 +5,18 @@ import { DrivePlatform } from "@/runtime/memory/drive/platform"
 import { applyMemdirImport, legacyMemdirRoots, planMemdirImport } from "@/runtime/memory/drive/import"
 import { formatDreams, formatFileView, formatHistory, formatOverview, formatSearch, syncLine } from "@/runtime/memory/drive/report"
 import { sleepApi, sleepStatusLine, type SleepOutcome } from "@/runtime/memory/sleep/client"
-import { PlatformApiError, PlatformSignedOutError, platformRequest } from "@/runtime/bots/platform-api"
+import { PlatformApiError, PlatformSignedOutError } from "@/runtime/bots/platform-api"
+import {
+  fileUndoSlot,
+  formatList,
+  listSaved,
+  NO_ENGINE_LINE,
+  OLD_RUNTIME_LINE,
+  plainError,
+  platformMemoryApi,
+  runMemoryVerb,
+  SIGNED_OUT_LINE,
+} from "@/runtime/memory/commands"
 
 /**
  * `gizzi memory` — the user's Memory Drive from the terminal.
@@ -19,9 +30,12 @@ import { PlatformApiError, PlatformSignedOutError, platformRequest } from "@/run
  *   gizzi memory import --apply    run it (one commit, idempotent)
  *   gizzi memory dreams            server Dream history
  *   gizzi memory undo-dream <id>   revert one Dream (later edits are kept)
- *   gizzi memory list              twin memory + facts, newest first (--source, --json)
- *   gizzi memory edit <id> "text"  edit one twin memory or fact
- *   gizzi memory forget <id>       delete one twin memory or fact
+ *   gizzi memory summary [--regenerate]   the memory summary (SUMMARY.md)
+ *   gizzi memory ask "<text>"      change memories in plain words; prints what changed
+ *   gizzi memory undo              revert the last ask (15 minutes)
+ *   gizzi memory list              saved memories with refs (store:id) (--source, --json)
+ *   gizzi memory edit <ref> "text" edit one memory
+ *   gizzi memory forget <ref>      delete one memory
  *   gizzi memory sleep [status|run|report|undo|on|off]   Allternit Sleep
  *   gizzi memory disputes [resolve <id> a|b|both_scoped|neither]
  *   gizzi memory pages [<topic>]   memory pages Sleep wrote
@@ -237,9 +251,10 @@ const QuestionsCommand = cmd({
 
 const AskCommand = cmd({
   command: "ask <text>",
-  describe: "ask a question on a shared drive's questions board",
-  builder: (yargs) => yargs.option("drive", { type: "string", demandOption: true }).positional("text", { type: "string", demandOption: true }),
+  describe: "change memories in plain words; with --drive, ask a question on a shared drive's board",
+  builder: (yargs) => yargs.option("drive", { type: "string", describe: "team:<id>, project:<id> or swarm:<id>" }).positional("text", { type: "string", demandOption: true }),
   handler: async (args) => {
+    if (!args.drive) return runVerb(`ask ${quote(String(args.text))}`)
     try {
       const r = await DrivePlatform.ask(String(args.drive), String(args.text))
       UI.println(`Asked (${r.question.id}).`)
@@ -271,152 +286,65 @@ const AnswerCommand = cmd({
   },
 })
 
-// --- runtime memory: twin memory + facts (local allternit-api) ---
-
-type MemorySource = "twin" | "facts"
-interface MemoryRow {
-  id: string
-  source: MemorySource
-  text: string
-  kind?: string
-  createdAt: string
-}
-
-const LOOKUP_MS = 8_000
-
-async function loadTwin(): Promise<MemoryRow[]> {
-  const res = await platformRequest<{ memory?: any[] }>("GET", "/api/v1/twin/memory", undefined, { timeoutMs: LOOKUP_MS })
-  return (res.memory ?? []).map((m) => ({
-    id: String(m.id),
-    source: "twin" as const,
-    text: [m.subject, m.content].filter(Boolean).join(": "),
-    kind: m.kind,
-    createdAt: String(m.updatedAt ?? m.createdAt ?? ""),
-  }))
-}
-
-async function loadFacts(): Promise<MemoryRow[]> {
-  const res = await platformRequest<{ facts?: any[] }>("GET", "/api/v1/memory/v2/facts?limit=500", undefined, { timeoutMs: LOOKUP_MS })
-  return (res.facts ?? []).map((f) => ({
-    id: String(f.id),
-    source: "facts" as const,
-    text: String(f.fact ?? ""),
-    kind: f.memory_type,
-    createdAt: String(f.valid_from ?? ""),
-  }))
-}
+// --- runtime memory: summary, ask, undo, list, edit, forget (shared with /memory in the TUI) ---
 
 const sourceOption = (yargs: any) =>
-  yargs.option("source", { type: "string", choices: ["twin", "facts"], describe: "twin memory or facts (default: detect from the id)" })
+  yargs.option("source", { type: "string", choices: ["twin", "facts", "drive", "bot"], describe: "store to use when the ref has no store: prefix" })
 
-/** Run the twin call, then the facts call, unless --source pins one. A 404 means "not in that store". */
-async function bySource<T>(
-  source: string | undefined,
-  twin: () => Promise<T>,
-  facts: () => Promise<T>,
-  id: string,
-): Promise<T> {
-  if (source === "twin") return twin()
-  if (source === "facts") return facts()
-  try {
-    return await twin()
-  } catch (error) {
-    if (!(error instanceof PlatformApiError) || (error.status !== 404 && error.status !== 400)) throw error
-  }
-  try {
-    return await facts()
-  } catch (error) {
-    if (error instanceof PlatformApiError && error.status === 404) throw new Error(`No memory with id ${id} (checked twin memory and facts).`)
-    throw error
-  }
+/** Print the shared command's text; a failure is one plain line and exit 1. */
+async function runVerb(line: string): Promise<void> {
+  const text = await runMemoryVerb(line, platformMemoryApi, fileUndoSlot())
+  UI.println(text ?? "")
+  if (text && FAILURE_LINES.some((l) => text.startsWith(l))) process.exit(1)
 }
+const FAILURE_LINES = [NO_ENGINE_LINE, SIGNED_OUT_LINE, OLD_RUNTIME_LINE, "Cannot reach the Allternit runtime", "No memory with ref"]
+const quote = (s: string) => JSON.stringify(s)
+const withSource = (ref: string, source?: string) => (source && !ref.includes(":") ? `${source}:${ref}` : ref)
+
+const SummaryCommand = cmd({
+  command: "summary",
+  describe: "show the memory summary (SUMMARY.md); --regenerate rewrites it",
+  builder: (yargs) => yargs.option("regenerate", { type: "boolean", default: false, describe: "rewrite it now (spends model tokens)" }),
+  handler: (args) => runVerb(args.regenerate ? "summary --regenerate" : "summary"),
+})
+
+const UndoCommand = cmd({
+  command: "undo",
+  describe: "revert the last `gizzi memory ask` (kept for 15 minutes)",
+  handler: () => runVerb("undo"),
+})
 
 const ListCommand = cmd({
   command: "list",
-  describe: "list twin memory and facts from the runtime, newest first",
+  describe: "list saved memories with refs (store:id), newest first",
   builder: (yargs) => sourceOption(yargs).option("json", { type: "boolean", describe: "print JSON" }),
   handler: async (args) => {
     try {
       const source = args.source as string | undefined
-      const rows = [...(source === "facts" ? [] : await loadTwin()), ...(source === "twin" ? [] : await loadFacts())]
-      rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      if (args.json) {
-        UI.println(JSON.stringify(rows, null, 2))
-        return
-      }
-      if (rows.length === 0) {
-        UI.println("No memories.")
-        return
-      }
-      const idWidth = Math.min(36, Math.max(2, ...rows.map((r) => r.id.length)))
-      UI.println(`${"ID".padEnd(idWidth)}  ${"SOURCE".padEnd(6)}  TEXT`)
-      for (const r of rows) {
-        const flat = r.text.replace(/\s+/g, " ").trim()
-        UI.println(`${r.id.padEnd(idWidth)}  ${r.source.padEnd(6)}  ${flat.length > 80 ? flat.slice(0, 79) + "…" : flat}`)
-      }
+      const rows = (await listSaved(platformMemoryApi)).filter((r) => !source || r.store === source)
+      UI.println(args.json ? JSON.stringify(rows, null, 2) : formatList(rows))
     } catch (error) {
-      fail(error)
+      UI.println(UI.Style.TEXT_ERROR + plainError(error) + UI.Style.RESET)
+      process.exit(1)
     }
   },
 })
 
 const EditCommand = cmd({
-  command: "edit <id> <text>",
-  describe: "replace the text of one twin memory or fact",
+  command: "edit <ref> <text>",
+  describe: "replace the text of one memory (ref = store:id from `gizzi memory list`)",
   builder: (yargs) =>
     sourceOption(yargs)
-      .positional("id", { type: "string", demandOption: true })
+      .positional("ref", { type: "string", demandOption: true })
       .positional("text", { type: "string", demandOption: true }),
-  handler: async (args) => {
-    const id = args.id as string
-    const text = args.text as string
-    if (!text.trim()) fail(new Error("Text cannot be empty."))
-    try {
-      const enc = encodeURIComponent(id)
-      const done = await bySource(
-        args.source as string | undefined,
-        async () => {
-          await platformRequest("PATCH", `/api/v1/twin/memory/${enc}`, { content: text }, { timeoutMs: LOOKUP_MS })
-          return `Updated twin memory ${id}.`
-        },
-        async () => {
-          const res = await platformRequest<{ id?: string }>("PATCH", `/api/v1/memory/v2/facts/${enc}`, { fact: text }, { timeoutMs: LOOKUP_MS })
-          return `Updated fact ${id}. New id: ${res?.id ?? "(unknown)"}`
-        },
-        id,
-      )
-      UI.println(done)
-    } catch (error) {
-      fail(error)
-    }
-  },
+  handler: (args) => runVerb(`edit ${withSource(String(args.ref), args.source as string | undefined)} ${quote(String(args.text))}`),
 })
 
 const ForgetCommand = cmd({
-  command: "forget <id>",
-  describe: "delete one twin memory or fact",
-  builder: (yargs) => sourceOption(yargs).positional("id", { type: "string", demandOption: true }),
-  handler: async (args) => {
-    const id = args.id as string
-    try {
-      const enc = encodeURIComponent(id)
-      const done = await bySource(
-        args.source as string | undefined,
-        async () => {
-          await platformRequest("DELETE", `/api/v1/twin/memory/${enc}`, undefined, { timeoutMs: LOOKUP_MS })
-          return `Forgot twin memory ${id}.`
-        },
-        async () => {
-          await platformRequest("DELETE", `/api/v1/memory/v2/facts/${enc}`, undefined, { timeoutMs: LOOKUP_MS })
-          return `Forgot fact ${id}.`
-        },
-        id,
-      )
-      UI.println(done)
-    } catch (error) {
-      fail(error)
-    }
-  },
+  command: "forget <ref>",
+  describe: "delete one memory (ref = store:id from `gizzi memory list`)",
+  builder: (yargs) => sourceOption(yargs).positional("ref", { type: "string", demandOption: true }),
+  handler: (args) => runVerb(`forget ${withSource(String(args.ref), args.source as string | undefined)}`),
 })
 
 /** Print a Sleep outcome; refusals and older runtimes exit 2, errors exit 1. */
@@ -612,6 +540,8 @@ export const MemoryCommand = cmd({
       .command(ImportCommand)
       .command(QuestionsCommand)
       .command(AskCommand)
+      .command(SummaryCommand)
+      .command(UndoCommand)
       .command(AnswerCommand)
       .command(DreamsCommand)
       .command(UndoDreamCommand)

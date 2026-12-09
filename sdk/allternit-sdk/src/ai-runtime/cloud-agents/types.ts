@@ -19,7 +19,11 @@ export interface CloudSessionBudget {
   tool_calls_used?: number;
 }
 
+export type GuidanceMode = "full" | "lean" | "auto";
+
 export interface CloudSession {
+  /** Requested initial selection; read native endpoint for executed state. */
+  guidance?: GuidanceMode | null;
   id: string;
   agent_id?: string | null;
   name?: string | null;
@@ -48,6 +52,7 @@ export type CloudSessionAgentRef =
     };
 
 export interface CreateCloudSessionOptions {
+  guidance?: GuidanceMode;
   /** Existing agent id, versioned reference, or an inline agent definition. */
   agent?: CloudSessionAgentRef;
   /** Packaged bot id (BA-8). Used as the session agent when `agent` is omitted. */

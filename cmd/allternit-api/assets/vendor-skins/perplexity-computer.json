@@ -1,0 +1,7 @@
+{
+  "header": "left",
+  "sources": [
+    "Real: refs/perplexity-computer/app-control-desktop.jpg. Launch only. Dark glass in both themes.",
+    "Perplexity Computer skin (launch-only card: launch panel + preview, no chat). SOURCE (real): refs/perplexity-computer/app-control-desktop.jpg (Perplexity marketing frame of the desktop launcher): dark olive-green blurred wallpaper, frosted glass panel (radius ~40px, 1px light edge), light grey \"Start a task...\" pill with a laptop-face glyph left, \"+\" right, glass icon row below, white sans text. The glyph is redrawn approximately (laptop with two eyes). INFERRED: the card is the same dark glass in light and dark themes (the app is shown on a wallpaper only). FONT: Perplexity's FK Grotesk is not free; system sans used. GAP: no chat/approval source, so none is skinned."
+  ]
+}

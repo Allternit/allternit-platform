@@ -1,0 +1,12 @@
+Change or forget ONE saved memory by its id, in place. If nothing matches, save a new one with memory_write.
+
+Recall first (memory_list or memory_recall) for the id and version.
+
+- action update (default): pass `text` (the whole new fact, one sentence), `type` and/or `topic`. Fields you leave out stay. `topic` moves it to another topic file.
+- action forget: removes that one memory.
+
+`if_version` (about the user): the version you read. If the memory changed, nothing is written; you get its current text and version. Recheck, then retry. Never retry blindly.
+
+about: "user" (default) or "self" (only as a bot: your own memory; `topic` and `if_version` do not apply).
+
+memory_write's rules apply: no credentials, ID numbers, sensitive history or guesses.

@@ -86,3 +86,91 @@ final class ShellSessionsStoreTests: XCTestCase {
         XCTAssertNotEqual(morning, nextDay)
     }
 }
+
+
+/// Shell IA 2026-12-04 contract constants (CONTRACT.md "2026-12-04 Shell IA").
+final class ShellIASpecTests: XCTestCase {
+    func testHostParseVectors() {
+        for v in ShellIA.hostParseVectors {
+            XCTAssertEqual(ShellIA.parseHost(v.input), v.expected, v.input)
+        }
+    }
+
+    func testHostParseRejectsBadPorts() {
+        XCTAssertNil(ShellIA.parseHost("box:0"))
+        XCTAssertNil(ShellIA.parseHost("box:65536"))
+    }
+
+    func testViewIdsOrderAndTargets() {
+        XCTAssertEqual(ShellIA.aciViewIds.count, 12)
+        XCTAssertEqual(ShellIA.aciViewIds.first, "browser")
+        XCTAssertEqual(ShellIA.aciViewIds.last, "phones")
+        XCTAssertEqual(Set(ShellIA.aciViewTargets.keys), Set(ShellIA.aciViewIds))
+    }
+
+    func testDefaultsAndMenu() {
+        XCTAssertEqual(ShellIA.shellModes.map(\.rawValue), ["home", "code", "aci"])
+        XCTAssertEqual(ShellIA.aciDefaultBig, ["browser", "computers"])
+        XCTAssertEqual(ShellIA.aciDefaultLayout, .grid)
+        XCTAssertEqual(ShellIA.recentsOptions, [3, 5, 10])
+        XCTAssertEqual(ShellIA.recentsDefault, 10)
+        XCTAssertEqual(ShellIA.newMenuItems.map(\.label),
+                       ["New chat", "New Code session", "New automation task", "New project", "New section"])
+    }
+}
+
+/// Shell IA step I1: Bots is a rail, not a mode; a saved Bots mode migrates once.
+final class ShellIABotsRailTests: XCTestCase {
+    func testPickableModesAreHomeCodeACI() {
+        XCTAssertEqual(ShellMode.pickable, [.home, .code, .aci])
+        XCTAssertEqual(ModeHubSpec.modes, [.home, .code, .aci])
+        XCTAssertFalse(ModeHubSpec.sections.contains { $0.mode == .bots })
+    }
+
+    func testMigratedShellMode() {
+        for raw in ["bots", "Bots", "bot"] {
+            let m = AppModeStore.migratedShellMode(raw)
+            XCTAssertEqual(m?.picked, .home, raw)
+            XCTAssertEqual(m?.botsRail, true, raw)
+            XCTAssertEqual(m?.migrated, true, raw)
+        }
+        XCTAssertEqual(AppModeStore.migratedShellMode("code")?.picked, .code)
+        XCTAssertEqual(AppModeStore.migratedShellMode("code")?.migrated, false)
+        XCTAssertNil(AppModeStore.migratedShellMode("nope"))
+    }
+
+    @MainActor
+    func testSavedBotsOpensHomeWithBotsRailAndWritesBack() throws {
+        let suite = "ShellIABotsRailTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("bots", forKey: AppModeStore.shellStorageKey)
+
+        let store = AppModeStore(defaults: defaults)
+        XCTAssertEqual(store.pickedMode, .home)
+        XCTAssertTrue(store.botsRail)
+        XCTAssertEqual(store.shellMode, .bots)
+        XCTAssertEqual(store.activeTab, .agents)
+        XCTAssertEqual(defaults.string(forKey: AppModeStore.shellStorageKey), "home")
+        XCTAssertTrue(defaults.bool(forKey: AppModeStore.botsRailStorageKey))
+    }
+
+    @MainActor
+    func testPickingAModeLeavesTheBotsRail() throws {
+        let suite = "ShellIABotsRailTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("code", forKey: AppModeStore.shellStorageKey)
+
+        let store = AppModeStore(defaults: defaults)
+        store.openBotsRail()
+        XCTAssertEqual(store.shellMode, .bots)
+        XCTAssertEqual(store.pickedMode, .code)
+        store.closeBotsRail()
+        XCTAssertFalse(store.botsRail)
+        XCTAssertEqual(store.shellMode, .code)
+        store.setShellMode(.bots) // legacy pick: Home with the Bots rail
+        XCTAssertEqual(store.pickedMode, .home)
+        XCTAssertTrue(store.botsRail)
+    }
+}

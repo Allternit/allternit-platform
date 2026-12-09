@@ -16,6 +16,8 @@ pub mod error;
 /// AllternitOS kernel embedded in cloud-api: receipts, shadow `check` (plan step 18).
 pub mod kernel;
 pub mod kernel_approvals;
+/// The stored kernel autonomy level (migration 178): GET/PUT /api/v1/kernel/autonomy.
+pub mod kernel_autonomy;
 /// Tool to action-class table for the tools cloud-api runs itself.
 pub mod kernel_tools;
 pub mod middleware;
@@ -60,6 +62,8 @@ pub const DEFAULT_CORS_ORIGINS: &[&str] = &[
     "https://bots.allternit.com",
     // Allternit Mobile (phone PWA), formerly fabrictransport.allternit.com.
     "https://m.allternit.com",
+    // Company admin SPA (Cloudflare Access + Clerk; /api/v1/admin/* checks ALLTERNIT_ADMIN_USER_IDS).
+    "https://admin.allternit.com",
 ];
 
 /// Production CORS decision: any configured origin on any route, or a
@@ -637,12 +641,23 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Account projects (migration 149): Clerk session or a paired
         // runtime's signed request; never gated on compute.
         .merge(routes::account_projects::routes())
+        .merge(routes::drive_google::routes())
+        // Spaces beta (migration 181): Clerk session or a paired runtime's
+        // signed request; membership checked on every route.
+        .merge(routes::spaces::routes())
         // Routed approvals for the runtime device token / Clerk session
         // (lane 14b); `/api/v1/approvals` itself stays API-token only.
         .merge(routes::approvals::routed_routes())
         // AllternitOS kernel approval relay to phones (step 18): runtime signature on
         // /requests, Clerk session only on the phone routes; self-authenticating.
         .merge(routes::kernel_relay::routes())
+        // Agents wall B5: cross-runtime Stop all (person's session or runtime
+        // signature) and the merged agents list (session); self-authenticating.
+        .merge(routes::computer_agents::routes())
+        // The cloud kernel's stored autonomy level (D2-15d-cloud): GET for any caller of the
+        // account, PUT a person's Clerk session only (403 person_required) with a consent
+        // receipt in the same transaction; self-authenticating.
+        .merge(kernel_autonomy::routes())
         // API keys verify the Clerk session per-request and store only hashes.
         .merge(routes::api_keys::routes())
         // Allternit Platform API (/v1/accounts, /v1/usage, … plus console
@@ -657,6 +672,11 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::billing_webhooks::routes())
         .merge(routes::clerk_webhooks::routes())
         .merge(routes::admin_customers::routes())
+        // Product activity, usage prefs, email unsubscribe/newsletter links and the admin activity views (migration 176).
+        .merge(routes::product_activity::routes())
+        // Admin emails/broadcast/newsletter/surveys + public survey pages (migration 177).
+        .merge(routes::admin_emails::routes())
+        .merge(routes::survey_pages::routes())
         // Upstream funding coverage (admin only): provider balances, burn, wallet liability.
         .merge(routes::admin_funding::routes())
         .merge(routes::admin_open_lane::routes())

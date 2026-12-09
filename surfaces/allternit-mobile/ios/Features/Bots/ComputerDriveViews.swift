@@ -99,6 +99,8 @@ struct ComputerDriveView: View {
     var body: some View {
         VStack(spacing: 0) {
             controlBar
+            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "computer", targetId: computer.id) }
+                .font(.footnote).frame(minHeight: 44)
             ZStack {
                 Color.black
                 if !running {
@@ -448,7 +450,7 @@ struct BotComputerView: View {
                         }
                     }
                 } else {
-                    Text("\(bot.botDisplayName) has no desktop running.")
+                    BotNameText("\(bot.botDisplayName) has no desktop running.", size: 15, ink: "TextSecondary")
                         .foregroundColor(Color("TextSecondary"))
                     Button(entry?.isProvisioning == true ? "Starting…" : "Start a desktop") {
                         Task { await desktop.provision(botId: bot.id) }

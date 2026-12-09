@@ -23,9 +23,14 @@ struct CatalogEntry: Decodable, Identifiable, Equatable, Sendable {
     var unavailableReason: String?
     var appId: String?
     var connectorId: String?
+    /// Server ranking facts (web `buildCatalogSections` reads the same three).
+    var popularity: Int
+    var trending: Bool
+    var isNew: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case id, group, name, blurb, author, categories, interactive, tier, available
+        case id, group, name, blurb, author, categories, category, interactive, tier, available, popularity, trending
+        case isNew = "is_new"
         case authorURL = "author_url", serverURL = "server_url", screenPack = "screen_pack"
         case iconURL = "icon_url", unavailableReason = "unavailable_reason"
         case appId = "app_id", connectorId = "connector_id"
@@ -39,6 +44,9 @@ struct CatalogEntry: Decodable, Identifiable, Equatable, Sendable {
         categories = []
         interactive = false
         available = true
+        popularity = 0
+        trending = false
+        isNew = false
     }
 
     init(from decoder: Decoder) throws {
@@ -51,6 +59,10 @@ struct CatalogEntry: Decodable, Identifiable, Equatable, Sendable {
         authorURL = (try? c.decodeIfPresent(String.self, forKey: .authorURL)) ?? nil
         serverURL = (try? c.decodeIfPresent(String.self, forKey: .serverURL)) ?? nil
         categories = ((try? c.decodeIfPresent([String].self, forKey: .categories)) ?? nil) ?? []
+        if categories.isEmpty, let one = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? nil, !one.isEmpty { categories = [one] }
+        popularity = ((try? c.decodeIfPresent(Int.self, forKey: .popularity)) ?? nil) ?? 0
+        trending = ((try? c.decodeIfPresent(Bool.self, forKey: .trending)) ?? nil) ?? false
+        isNew = ((try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? nil) ?? false
         interactive = ((try? c.decodeIfPresent(Bool.self, forKey: .interactive)) ?? nil) ?? false
         screenPack = (try? c.decodeIfPresent(String.self, forKey: .screenPack)) ?? nil
         tier = (try? c.decodeIfPresent(String.self, forKey: .tier)) ?? nil

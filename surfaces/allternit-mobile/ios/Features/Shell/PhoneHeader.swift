@@ -247,14 +247,18 @@ enum PhonePage: String, CaseIterable {
         }
     }
 
+    /// The pages of a picked mode. The Bots rail is not a mode (Shell IA 12-04)
+    /// and has no pages: its menu is the actions only (Projects and Group chats
+    /// are actions there; R75 Q4 D).
     static func pages(for mode: ShellMode) -> [PhonePage] {
         switch mode {
-        case .home: return [.chat, .projects, .artifacts, .automation, .catalog, .phones, .meetings]
-        // Bots mode has no shared pages: its menu is the actions only (Projects and
-        // Group chats are actions there; R75 Q4 D), so Projects is not listed twice.
-        case .bots: return []
-        case .code: return [.codeHome, .projects, .artifacts, .automation]
-        case .aci: return [.computers, .extensions, .teach]
+        // Home and Code list only their own home row, then More (ACI holds every
+        // view; Shell IA 12-04 "Pages menu"). The ACI-view cases stay for ACI's own pages.
+        case .home: return [.chat]
+        case .code: return [.codeHome]
+        // ACI home first, as on the phone web (Shell IA 12-04, P3).
+        case .aci: return [.aciHome, .computers, .extensions, .teach]
+        case .bots: return [] // the Bots rail's scope, not a mode
         }
     }
 }
@@ -299,11 +303,22 @@ struct PhonePagesButton: View {
     @State private var isMeetingsPresented = false
     @State private var isPhonesPresented = false
 
-    private var here: PhonePage { current ?? PhonePage.home(of: mode) }
+    /// The page on screen. ACI reads its open view: the browser is not a page,
+    /// so there no row is marked and every row (ACI home too) navigates.
+    private var here: PhonePage? {
+        if let current { return current }
+        guard mode == .aci else { return PhonePage.home(of: mode) }
+        switch ACINavStore.shared.tab {
+        case .home: return .aciHome
+        case .computers: return .computers
+        case .extensions: return .extensions
+        case .agent: return nil
+        }
+    }
     /// The highlighted row: a pick's target while the popover closes, else the
     /// page on screen. Read at render time, so the popover never opens with
     /// no row marked (the @State write and the popover's first render raced).
-    private var shown: PhonePage { highlight ?? here }
+    private var shown: PhonePage? { highlight ?? here }
 
     var body: some View {
         PhoneCapsuleIcon(systemName: "square.on.square", label: "\(mode.label) pages", tint: tint) {
@@ -318,7 +333,7 @@ struct PhonePagesButton: View {
         .sheet(isPresented: $isPhonesPresented) {
             PhonesSheet { botId in
                 BotModeStore.shared.pendingOpenPhoneBotId = botId
-                modeStore.selectBarItem(.agents)
+                modeStore.openBotsRail()
             }
         }
     }
@@ -330,6 +345,22 @@ struct PhonePagesButton: View {
                 Button { pick(page) } label: { pageRow(page) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(shown == page ? .isSelected : [])
+            }
+            if mode == .home || mode == .code {
+                Button { pickMore() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "ellipsis").font(.system(size: 15)).frame(width: 22)
+                        Text("More").font(.system(size: 15))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(Color("TextPrimary"))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens ACI, where every view lives")
+                .accessibilityIdentifier("pagesMore")
             }
             if !actions.isEmpty {
                 if !PhonePage.pages(for: mode).isEmpty { Divider().padding(.vertical, 4) }
@@ -420,6 +451,18 @@ struct PhonePagesButton: View {
         }
     }
 
+    /// More: the same action as the drawer's More row, opens ACI.
+    private func pickMore() {
+        Haptics.light()
+        open = false
+        let store = modeStore
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            ACINavStore.shared.goHome()
+            store.selectBarItem(.aci)
+        }
+    }
+
     private func run(_ action: PhonePageAction) {
         Haptics.light()
         open = false
@@ -438,9 +481,9 @@ struct PhonePagesButton: View {
         }
         switch page {
         case .chat: store.selectBarItem(.chats)
-        case .botsHome: store.selectBarItem(.agents)
+        case .botsHome: store.openBotsRail()
         case .codeHome: store.selectBarItem(.code)
-        case .aciHome: aci(.agent)
+        case .aciHome: aci(.home)
         case .projects: store.selectBarItem(.projects)
         case .artifacts: store.selectBarItem(.artifacts)
         case .automation: store.selectBarItem(.automation)
@@ -565,7 +608,7 @@ struct PhoneMenuButton: View {
         }
         .buttonStyle(PhoneMenuPressStyle())
         .accessibilityLabel("Open menu")
-        .accessibilityValue("\(modeStore.shellMode.label) mode")
+        .accessibilityValue(modeStore.botsRail ? "Bots" : "\(modeStore.shellMode.label) mode")
         .accessibilityIdentifier("phoneMenuButton")
     }
 

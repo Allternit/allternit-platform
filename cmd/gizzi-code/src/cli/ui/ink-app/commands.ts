@@ -29,6 +29,7 @@ import customize from './commands/customize/index.js'
 import factory from './commands/factory/index.js'
 import board from './commands/board/index.js'
 import sessions from './commands/sessions/index.js'
+import guidance from './commands/guidance/index.js'
 import diff from './commands/diff/index.js'
 import doctor from './commands/doctor/index.js'
 import memory from './commands/memory/index.js'
@@ -231,6 +232,7 @@ const COMMANDS = memoize((): Command[] => [
   factory,
   board,
   sessions,
+  guidance,
   swarm,
   mission,
   inbox,

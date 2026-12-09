@@ -66,6 +66,11 @@ pub(crate) trait Io: Send + Sync {
     fn cached(&self, key: &str) -> Option<replay::Entry>;
     fn save(&self, entry: &replay::Entry) -> Result<(), String>;
     fn hit(&self, id: &str);
+    /// The run was stopped or the breaker paused it (`computer_breaker`):
+    /// checked before each decision so a stopped loop spends no model call.
+    async fn halted(&self) -> Option<Fail> {
+        None
+    }
 }
 
 struct Live<'a> {
@@ -80,6 +85,11 @@ struct Live<'a> {
 impl Io for Live<'_> {
     async fn step(&self, member: &str, input: Value) -> Result<Value, Fail> {
         execute_step(self.state, self.user, self.computer, self.target, member, input, self.run_id).await
+    }
+    async fn halted(&self) -> Option<Fail> {
+        crate::computer_breaker::gate(self.state, &self.user.user_id, Some(self.run_id), Some(&self.computer.id))
+            .await
+            .map(|b| Fail::coded(b.code(), b.message()))
     }
     async fn decide(&self, body: Value) -> Result<Value, String> {
         crate::agency_api::decisions::decide_value(self.state, self.user, body).await
@@ -106,6 +116,102 @@ impl Io for Live<'_> {
             tracing::warn!("run_subtask: replay hit not counted: {e}");
         }
     }
+}
+
+/// The loop's Io with its child run (`computer_agents::SubtaskRun`, plan
+/// step B4): every step sends `computer.subtask` `step`, and a stop of the
+/// child alone halts the loop like a stop of its parent.
+struct Tracked<'a> {
+    io: &'a dyn Io,
+    child: &'a crate::computer_agents::SubtaskRun,
+}
+
+/// Plain server words for one loop step (the event's `message`): never
+/// screen or model text.
+fn step_words(member: &str) -> &'static str {
+    match member {
+        "read_ui" => "Reading the screen",
+        "act" => "Acting on the screen",
+        "run_batch" => "Running a batch of actions",
+        "verify" => "Checking the result",
+        _ => "Running a step",
+    }
+}
+
+#[async_trait::async_trait]
+impl Io for Tracked<'_> {
+    async fn step(&self, member: &str, input: Value) -> Result<Value, Fail> {
+        let out = self.io.step(member, input).await;
+        self.child.step(step_words(member)).await;
+        out
+    }
+    async fn decide(&self, body: Value) -> Result<Value, String> {
+        self.io.decide(body).await
+    }
+    fn outcome(&self, id: &str, status: &str, label: Option<&str>, detail: Option<&str>) {
+        self.io.outcome(id, status, label, detail)
+    }
+    fn cached(&self, key: &str) -> Option<replay::Entry> {
+        self.io.cached(key)
+    }
+    fn save(&self, entry: &replay::Entry) -> Result<(), String> {
+        self.io.save(entry)
+    }
+    fn hit(&self, id: &str) {
+        self.io.hit(id)
+    }
+    async fn halted(&self) -> Option<Fail> {
+        if let Some(f) = self.io.halted().await {
+            return Some(f);
+        }
+        self.child
+            .stopped()
+            .await
+            .then(|| Fail::coded(crate::computer_breaker::RUN_STOPPED, "This subtask was stopped. Stop and do not retry it."))
+    }
+}
+
+/// Start the child run of one subtask loop. `step_run_id` is the run id the
+/// loop's steps carry (the parent's for a single `run_subtask` / `run_skill`,
+/// the child's own for a `run_parallel` subtask).
+#[allow(clippy::too_many_arguments)]
+async fn start_child(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    target: &Target,
+    child_id: String,
+    parent_run_id: &str,
+    step_run_id: &str,
+    goal: &str,
+) -> crate::computer_agents::SubtaskRun {
+    let actor = crate::computer_toolset::run_actor(step_run_id);
+    let n = crate::computer_agents::NewSubtask {
+        count_steps: child_id != step_run_id,
+        run_id: child_id,
+        parent_run_id: parent_run_id.to_string(),
+        owner: user.user_id.clone(),
+        computer_id: Some(computer.id.clone()),
+        computer_name: Some(computer.name.chars().take(200).collect()),
+        target: crate::computer_agents::target_kind(target).to_string(),
+        bot_id: actor.agent_id.clone().or_else(|| computer.bot_id.clone().filter(|b| !b.trim().is_empty())),
+        agent_name: actor.name.clone(),
+        goal: goal.to_string(),
+    };
+    crate::computer_agents::subtask_started(&state.db, n).await
+}
+
+/// The child id of a single `run_subtask` / `run_skill` under `run_id`.
+fn single_child_id(run_id: &str) -> String {
+    format!("{run_id}:t{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+}
+
+/// [`drive`] with its child run: `step` events while it runs, then the row
+/// ended and `finished` sent with the summary.
+async fn drive_child(io: &dyn Io, run_id: &str, spec: Spec, pinned: Option<replay::Entry>, child: crate::computer_agents::SubtaskRun) -> Result<Value, Fail> {
+    let out = drive(&Tracked { io, child: &child }, run_id, spec, pinned).await;
+    child.finished(out.as_ref().map_err(|f| f.message.as_str())).await;
+    out
 }
 
 const DEFAULT_MAX_STEPS: u64 = 12;
@@ -1322,6 +1428,18 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Puts the child's own run id (its Agents-wall row) and its parent's into a
+/// subtask result body, so a client can link the tool call to the child's
+/// tile and its `computer.subtask` events. The child id carries a random
+/// suffix, so the result is the only place a client can learn it.
+fn with_run_ids(mut body: Value, child_run_id: &str, parent_run_id: &str) -> Value {
+    if let Some(m) = body.as_object_mut() {
+        m.insert("run_id".into(), json!(child_run_id));
+        m.insert("parent_run_id".into(), json!(parent_run_id));
+    }
+    body
+}
+
 /// The model-facing result for one subtask body.
 pub(crate) fn as_result(body: &Value) -> ToolsetResult {
     ToolsetResult {
@@ -1344,11 +1462,17 @@ pub async fn run(
     input: &Value,
     run_id: &str,
 ) -> Result<ToolsetResult, Fail> {
-    run_body(state, user, computer, target, input, run_id).await.map(|b| as_result(&b))
+    let spec = parse(input)?;
+    let child_id = single_child_id(run_id);
+    let child = start_child(state, user, computer, target, child_id.clone(), run_id, run_id, &spec.goal).await;
+    let io = Live { state, user, computer, target, run_id };
+    drive_child(&io, run_id, spec, None, child).await.map(|b| as_result(&with_run_ids(b, &child_id, run_id)))
 }
 
-/// `run`, returning the result body (status, trace, cost) as JSON — what
-/// `run_parallel` and Best-of-N aggregate and judge.
+/// One `run_parallel` / best-of-N subtask, returning the result body
+/// (status, trace, cost) as JSON — what `run_parallel` and Best-of-N
+/// aggregate and judge. `run_id` is the child's own id (`<parent>:s1`); its
+/// row gets `parent_run_id`.
 pub(crate) async fn run_body(
     state: &Arc<AppState>,
     user: &AuthUser,
@@ -1356,10 +1480,12 @@ pub(crate) async fn run_body(
     target: &Target,
     input: &Value,
     run_id: &str,
+    parent_run_id: &str,
 ) -> Result<Value, Fail> {
     let spec = parse(input)?;
+    let child = start_child(state, user, computer, target, run_id.to_string(), parent_run_id, run_id, &spec.goal).await;
     let io = Live { state, user, computer, target, run_id };
-    drive(&io, run_id, spec, None).await
+    drive_child(&io, run_id, spec, None, child).await.map(|b| with_run_ids(b, run_id, parent_run_id))
 }
 
 /// Run a saved skill (`run_skill`): its recording replays with the given
@@ -1381,7 +1507,9 @@ pub async fn run_skill(
     .ok_or_else(|| Fail::from(format!("There is no saved skill named \"{name}\". The skills member lists them; run_subtask with save_as teaches one.")))?;
     let io = Live { state, user, computer, target, run_id };
     let spec = skill_spec(&entry, input)?;
-    drive(&io, run_id, spec, Some(entry)).await.map(|b| as_result(&b))
+    let child_id = single_child_id(run_id);
+    let child = start_child(state, user, computer, target, child_id.clone(), run_id, run_id, &spec.goal).await;
+    drive_child(&io, run_id, spec, Some(entry), child).await.map(|b| as_result(&with_run_ids(b, &child_id, run_id)))
 }
 
 /// The subtask a skill runs as: its goal and success checks with this call's
@@ -1501,6 +1629,9 @@ async fn drive(io: &dyn Io, run_id: &str, spec: Spec, pinned: Option<replay::Ent
                 Some("safety_paused") => "paused",
                 Some("needs_confirmation") => "needs_confirmation",
                 Some("safety_denied") => "denied",
+                // Stop / the breaker (computer_breaker): the planner stops too.
+                Some("run_stopped") => "stopped",
+                Some("breaker_paused") => "paused",
                 _ => return Err(f),
             };
             Ok(run.finish(status, Some(f.message), &screen, json!(false)))
@@ -1566,6 +1697,9 @@ async fn drive_loop(run: &mut Run<'_>, screen: &mut Screen, pinned: Option<repla
     }
 
     loop {
+        if let Some(f) = run.io.halted().await {
+            return Err(f);
+        }
         if run.left().is_zero() {
             let why = format!("budget_ms ({} ms) spent", run.spec.budget.as_millis());
             return Ok(ending("escalated", Some(why), json!(false)));
@@ -1978,6 +2112,64 @@ mod tests {
             "inputs": [{ "name": "email", "value": email }],
             "success": [{ "role": "StaticText", "name": format!("Thanks, {email}") }],
         }))
+    }
+
+    /// Plan step B4: one subtask's child run sends `computer.subtask`
+    /// started, a step per loop step, then finished with its summary, on the
+    /// owner's fan-in stream; its stored row has `parent_run_id` and ends
+    /// `done`. The goal is masked. Real store; the app is the simulated one.
+    #[tokio::test]
+    async fn computer_subtask_events_started_step_finished_carry_summary() {
+        let dir = std::env::temp_dir().join(format!("allternit-subtask-events-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = crate::test_helpers::app_state(&dir).await;
+        let mut events = crate::computer_agents::AGENT_EVENTS.subscribe();
+        let child = crate::computer_agents::subtask_started(
+            &st.db,
+            crate::computer_agents::NewSubtask {
+                run_id: "run-ev:t1".into(),
+                parent_run_id: "run-ev".into(),
+                owner: "owner-subtask-ev".into(),
+                target: "this_device".into(),
+                goal: "Sign up with password=hunter2secret99".into(),
+                count_steps: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        let io = FakeIo::new();
+        let body = drive_child(&io, "run-ev", signup("ada@example.com"), None, child).await.expect("subtask ran");
+        assert_eq!(body["status"], "done", "{body}");
+
+        let mut got: Vec<Value> = Vec::new();
+        loop {
+            match events.try_recv() {
+                Ok((owner, ev)) if owner == "owner-subtask-ev" && ev["type"] == "computer.subtask" => got.push(ev["data"].clone()),
+                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+        let phases: Vec<&str> = got.iter().map(|e| e["phase"].as_str().unwrap()).collect();
+        assert_eq!(phases.first(), Some(&"started"), "{phases:?}");
+        assert_eq!(phases.last(), Some(&"finished"), "{phases:?}");
+        let steps = phases.iter().filter(|p| **p == "step").count();
+        assert!(steps >= 2, "a step event per loop step: {phases:?}");
+        for e in &got {
+            assert_eq!(e["run_id"], "run-ev:t1");
+            assert_eq!(e["parent_run_id"], "run-ev");
+            let goal = e["goal"].as_str().unwrap();
+            assert!(goal.starts_with("Sign up with password=") && !goal.contains("hunter2secret99"), "masked goal: {goal}");
+        }
+        let finished = got.last().unwrap();
+        let message = finished["message"].as_str().expect("finished carries the summary");
+        assert!(message.starts_with("Done in "), "{message}");
+        assert!(message.contains(&format!("{} action", body["actions"])), "{message}");
+
+        let conn = st.db.connect().unwrap();
+        let row = crate::computer_agents::get_run(&conn, "owner-subtask-ev", "run-ev:t1").unwrap().expect("child row");
+        assert_eq!(row.parent_run_id.as_deref(), Some("run-ev"));
+        assert_eq!((row.status.as_str(), row.ended_at.is_some()), ("done", true));
+        assert_eq!(row.step_count as usize, steps);
     }
 
     async fn go(io: &FakeIo, s: Spec, pinned: Option<replay::Entry>) -> Value {

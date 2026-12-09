@@ -102,6 +102,8 @@ export namespace Tool {
             )
           }
           ToolValidationRetry.recordSuccess(ctx.sessionID, id)
+          // Early exit only; in-process callers (bot routing, tests) may pass a context without a signal.
+          ctx.abort?.throwIfAborted()
           const run = await execute(args, ctx)
           const result = label ? { ...run, metadata: { ...run.metadata, label } } : run
           // skip truncation for tools that handle it themselves

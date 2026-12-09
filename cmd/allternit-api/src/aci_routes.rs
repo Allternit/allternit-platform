@@ -396,9 +396,12 @@ fn buffer_mark_done(run_id: &str) {
 }
 
 /// Drain one ACU SSE response into the per-run buffer (runs detached).
-async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
+/// Returns the `data` of the run's `done` frame (ACU `run.ended`), or `None`
+/// when the stream ended without one.
+async fn drain_acu_events(run_id: String, resp: reqwest::Response) -> Option<serde_json::Value> {
     let mut byte_stream = resp.bytes_stream();
     let mut buf = String::new();
+    let mut ended: Option<serde_json::Value> = None;
     while let Some(chunk) = byte_stream.next().await {
         let bytes = match chunk {
             Ok(b) => b,
@@ -428,6 +431,9 @@ async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
                 Some(mapped) => {
                     let done =
                         mapped.get("type").and_then(|t| t.as_str()) == Some("done");
+                    if done {
+                        ended = Some(mapped.get("data").cloned().unwrap_or(serde_json::Value::Null));
+                    }
                     buffer_push(&run_id, mapped, done);
                 }
                 None => warn!("aci run {}: unparseable frame skipped", run_id),
@@ -435,6 +441,19 @@ async fn drain_acu_events(run_id: String, resp: reqwest::Response) {
         }
     }
     buffer_mark_done(&run_id);
+    ended
+}
+
+/// The Agents wall status of a finished ACU run (`computer_agents`): from the
+/// `run.ended` data's `status`, else failed (the stream broke off).
+fn acu_end_status(ended: Option<&serde_json::Value>) -> (&'static str, Option<String>) {
+    let Some(data) = ended else { return ("failed", Some("stream_ended".into())) };
+    let status = data.get("status").and_then(|s| s.as_str()).unwrap_or("completed").to_ascii_lowercase();
+    match status.as_str() {
+        "completed" | "complete" | "succeeded" | "success" | "done" => ("done", None),
+        "cancelled" | "canceled" | "stopped" => ("stopped", Some("cancelled".into())),
+        other => ("failed", Some(other.chars().take(80).collect())),
+    }
 }
 
 /// True when the owner gave a live one-task grant on this bot thread covering
@@ -671,6 +690,11 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
         )
             .into_response();
     }
+    // The breaker (computer_breaker): a paused owner (or the named computer)
+    // starts nothing until a person resumes it.
+    if let Some(block) = crate::computer_breaker::gate(&state, &user.user_id, None, body.computer_id.as_deref()).await {
+        return (StatusCode::CONFLICT, Json(json!({ "error": block.code(), "message": block.message() }))).into_response();
+    }
     // A run aimed at the iPhone app's browser must never fall through to this
     // runtime's own browser: it runs as a phone web task (phone_task.rs) that
     // drives the app's ACI browser over its control socket, streamed through
@@ -763,7 +787,7 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     let decision = crate::aci_safety::evaluate_request(&goal, &actor_key);
     let mut granted = false;
     if !decision.allowed {
-        crate::aci_safety::record_aci_error(&actor_key);
+        crate::computer_breaker::run_start_error(&actor_key);
 
         if decision.handoff_required {
             // The action payload the grant is bound to: the goal the client
@@ -901,12 +925,27 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
         let model = crate::phone_replay::brain(&state.db, body.bot_id.as_deref(), body.model.as_deref());
         buffer_create(&run_id);
         PHONE_WEB_RUNS.lock().map(|mut m| m.insert(run_id.clone(), false)).ok();
+        crate::computer_agents::on_run_started(
+            &state.db,
+            crate::computer_agents::NewRun {
+                run_id: run_id.clone(),
+                owner: user.user_id.clone(),
+                target: "phone".into(),
+                computer_name: Some("iPhone".into()),
+                bot_id: body.bot_id.clone(),
+                thread_id: body.thread_id.clone(),
+                step: Some(decision.sanitized_goal.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
         let (id, goal, db) = (run_id.clone(), decision.sanitized_goal.clone(), state.db.clone());
         // The signed-in caller owns the run: its approval holds ask them.
         let (data_dir, ctx) = (
             state.data_dir.clone(),
             crate::phone_guard::TaskCtx { owner: user.user_id.clone(), bot_id: body.bot_id.clone(), source: "api".into(), ..Default::default() },
         );
+        let ctx_owner = user.user_id.clone();
         tokio::spawn(async move {
             let push_id = id.clone();
             let cancel_id = id.clone();
@@ -924,6 +963,12 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
             )
             .await;
             crate::phone_runs::record_run_completed(&db, &report, "aci");
+            let (wall_status, wall_reason) = match report["status"].as_str() {
+                Some("done") => ("done", None),
+                Some("cancelled") => ("stopped", Some("cancelled")),
+                _ => ("failed", report["status"].as_str()),
+            };
+            crate::computer_agents::on_run_ended(&db, &ctx_owner, &id, wall_status, wall_reason).await;
             let status = match report["status"].as_str() {
                 Some("done") => "Done",
                 Some("cancelled") => "Idle",
@@ -983,21 +1028,55 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     {
         Ok(r) => r,
         Err(e) => {
-            crate::aci_safety::record_aci_error(&actor_key);
+            crate::computer_breaker::run_start_error(&actor_key);
             return acu_unavailable(e);
         }
     };
     if !resp.status().is_success() {
-        crate::aci_safety::record_aci_error(&actor_key);
+        crate::computer_breaker::run_start_error(&actor_key);
         return forward_acu_error(resp).await;
     }
-    crate::aci_safety::record_aci_success(&actor_key);
+    crate::computer_breaker::run_start_ok(&actor_key);
     buffer_create(&run_id);
     register_run_cards(&state.db, &run_id, &user.user_id, body.bot_id.as_deref(), body.thread_id.as_deref(), &decision.sanitized_goal);
     // A browser run's first toolset call on this device (macOS) opens its
     // own Safari window (computer_safari_window).
     crate::computer_safari_window::mark_browser_run(&run_id);
-    tokio::spawn(drain_acu_events(run_id.clone(), resp));
+    // The Agents wall row; the engine's toolset calls (same run id) count
+    // its steps and fill in the computer.
+    // No computer named: the engine drives this device's browser.
+    let (computer_id, computer_name, target) = match body.computer_id.as_deref() {
+        Some(cid) => match crate::computer_routes::fetch_computer(&state, &user, cid).await {
+            Ok(Some(c)) => {
+                let target = if crate::computer_routes::is_this_device(&c) { "this_device" } else { "cloud" };
+                (Some(c.id), Some(c.name), target)
+            }
+            _ => (None, None, "browser"),
+        },
+        None => (None, None, "browser"),
+    };
+    crate::computer_agents::on_run_started(
+        &state.db,
+        crate::computer_agents::NewRun {
+            run_id: run_id.clone(),
+            owner: user.user_id.clone(),
+            target: target.into(),
+            computer_id,
+            computer_name,
+            bot_id: body.bot_id.clone(),
+            thread_id: body.thread_id.clone(),
+            step: Some(decision.sanitized_goal.clone()),
+        },
+    )
+    .await;
+    {
+        let (id, owner, db) = (run_id.clone(), user.user_id.clone(), state.db.clone());
+        tokio::spawn(async move {
+            let ended = drain_acu_events(id.clone(), resp).await;
+            let (status, reason) = acu_end_status(ended.as_ref());
+            crate::computer_agents::on_run_ended(&db, &owner, &id, status, reason.as_deref()).await;
+        });
+    }
 
     (
         StatusCode::OK,
@@ -1235,32 +1314,56 @@ async fn aci_stream_passthrough(state: Arc<AppState>, id: String) -> Response {
 
 // ─── POST /api/aci/stop/:id ───────────────────────────────────────────────────
 
-async fn aci_stop(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
-    if let Ok(mut runs) = PHONE_WEB_RUNS.lock() {
-        if let Some(stop) = runs.get_mut(&id) {
-            *stop = true;
-            return Json(json!({"run_id": id, "status": "cancelled"})).into_response();
+/// A thin caller of the one stop path (`computer_agents::stop_run`): ACU,
+/// phone web, phone task / skill / Explore and toolset-driven runs. Owner
+/// only: another owner's run (or an unknown id) answers 404. The answer keeps
+/// the old shape, `{run_id, status: "cancelled"}`, plus the run's `agent` row.
+pub(crate) async fn aci_stop(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let actor = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    match crate::computer_agents::stop_run(&state, &user.user_id, &id, Some("stopped"), &actor).await {
+        Ok(stopped) => Json(json!({"run_id": stopped.run_id, "status": "cancelled", "agent": stopped.agent})).into_response(),
+        Err(crate::computer_agents::StopError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "run_not_found", "message": "No run with that id on your account."})),
+        )
+            .into_response(),
+        Err(crate::computer_agents::StopError::Db(_)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "db_error", "message": "The run couldn't be stopped."})),
+        )
+            .into_response(),
+    }
+}
+
+/// Set a phone web run's stop flag (its loop checks it before each step).
+/// `false` when no such run is in flight.
+pub(crate) fn request_phone_web_stop(run_id: &str) -> bool {
+    match PHONE_WEB_RUNS.lock() {
+        Ok(mut runs) => runs.get_mut(run_id).map(|stop| *stop = true).is_some(),
+        Err(_) => false,
+    }
+}
+
+/// Ask the ACU engine to cancel a run it plans (detached, 5 s cap): the
+/// run's row is already `stopped`, so its next toolset call is refused even
+/// when ACU can't be reached.
+pub(crate) fn cancel_acu_run(state: &AppState, run_id: &str) {
+    let url = format!("{}/v1/computer-use/runs/{}/cancel", acu_base(state), run_id);
+    let id = run_id.to_string();
+    tokio::spawn(async move {
+        let sent = crate::net_client::client().post(url).timeout(std::time::Duration::from_secs(5)).send().await;
+        match sent {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => warn!(run_id = %id, status = %r.status(), "ACU cancel answered an error"),
+            Err(e) => warn!(run_id = %id, error = %e, "ACU cancel not sent"),
         }
-    }
-    // A phone task, skill or App Map Explore run: its loop checks the flag before each step.
-    if crate::phone_runs::request_stop(&id) {
-        return Json(json!({"run_id": id, "status": "cancelled"})).into_response();
-    }
-    crate::computer_agent_display::end_run(&id);
-    let acu = acu_base(&state);
-    let client = crate::net_client::client();
-    match client
-        .post(format!("{}/v1/computer-use/runs/{}/cancel", acu, id))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
-            Ok(v) => Json(v).into_response(),
-            Err(_) => Json(json!({"run_id": id, "status": "cancelled"})).into_response(),
-        },
-        Ok(r) => forward_acu_error(r).await,
-        Err(e) => acu_unavailable(e),
-    }
+    });
 }
 
 // ─── POST /api/aci/approve/:id[?deny=true] ────────────────────────────────────
@@ -1504,12 +1607,22 @@ fn not_the_owner() -> Response {
         .into_response()
 }
 
-/// Approve a handoff. The body is optional: `{ "scope": "run" }` on a
-/// credential approval (`kind: "credential"`, from `use_credential`) is
-/// "Allow for this run": later fills of the same credential name into the
-/// same domain in the same run skip the prompt. Memory only, gone when the
-/// run ends; any other approval is single-use (`scope: "once"`). Only the
-/// run's owner may approve ([`may_decide`]).
+/// Approve a handoff. The body is optional, `{ "scope": "once" | "run" | "task" }`:
+/// * `run` on a credential approval (`kind: "credential"`, from
+///   `use_credential`) is "Allow for this run": later fills of the same
+///   credential name into the same domain in the same run skip the prompt.
+///   Memory only, gone when the run ends.
+/// * `task` on a computer approval is "For this task" (plan D9): a
+///   `task_grants` row for the action class the server computed when it
+///   raised the approval (member + op + app or domain), scoped to that run
+///   on that computer. It needs a person's session (machine callers 403,
+///   `forbidden_caller`; no session proof 403, `person_required`). On a
+///   delete, payment or sign class, or an approval with no grantable class,
+///   it answers `scope: "once"` with a `note` saying why (pick P8).
+/// * Anything else is single-use (`scope: "once"`). A grouped approval
+///   (`kind: "batch"`) approves every listed call, each once.
+///
+/// Only the run's owner may approve ([`may_decide`]).
 pub(crate) async fn aci_handoff_approve(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1523,21 +1636,72 @@ pub(crate) async fn aci_handoff_approve(
         warn!(approval_id = %id, "handoff approve refused: caller isn't the run's owner");
         return not_the_owner();
     }
+    let wanted = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|b| b.get("scope").and_then(serde_json::Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    // "For this task" is a standing grant: only a person's own session may
+    // give it, whatever mode the kernel runs in (same rule as POST /task-grants).
+    if wanted == "task" {
+        if crate::authority::routes::machine_marker(&headers, credential.is_some(), &user.user_id).is_some() {
+            warn!(approval_id = %id, "task-scope approve refused: machine caller");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden_caller", "message": "Only a person can allow an action for a whole task."}))).into_response();
+        }
+        if let Err(why) = crate::subscription_routes::person_acted(&state, &headers, &user.user_id).await {
+            warn!(approval_id = %id, reason = why, "task-scope approve refused: no person's session");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "message": "Approve from a signed-in Allternit app to allow it for this task."}))).into_response();
+        }
+    }
     if let Err(r) = kernel_decide(&state, &user, credential.as_ref().map(|c| &c.0), &headers, &id, true).await {
         return r;
     }
-    let wants_run = serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|b| b.get("scope").and_then(serde_json::Value::as_str).map(|s| s == "run"))
-        .unwrap_or(false);
     if state.approval_store.approve(&id) {
-        // Mirror the human decision into the action-hash grant so a
-        // subsequent run carrying this approval_id can redeem it.
+        // Mirror the human decision into the action-hash grant (for a grouped
+        // approval: every listed call's grant) so the calls can redeem it.
         crate::aci_approvals::GRANTS.approve(&id);
-        let scope = if wants_run { allow_credential_for_run(&state, &id) } else { "once" };
-        Json(json!({"approval_id": id, "status": "approved", "scope": scope})).into_response()
+        let mut out = json!({"approval_id": id, "status": "approved", "scope": "once"});
+        match wanted.as_str() {
+            "run" => out["scope"] = json!(allow_credential_for_run(&state, &id)),
+            "task" => {
+                let owner = if req.user_id.is_empty() { user.user_id.clone() } else { req.user_id.clone() };
+                match allow_computer_for_task(&state, &owner, &id) {
+                    Ok(grant) => {
+                        out["scope"] = json!("task");
+                        out["task_grant"] = grant;
+                    }
+                    Err(note) => out["note"] = json!(note),
+                }
+            }
+            _ => {}
+        }
+        Json(out).into_response()
     } else {
         handoff_not_found()
+    }
+}
+
+/// "For this task" on an approved computer approval: write the run-scoped
+/// task grant for the class the server stored when it raised the approval
+/// (`aci_approvals::TaskOffer`). `Err(note)` when it answers "once" instead.
+fn allow_computer_for_task(state: &AppState, owner: &str, id: &str) -> Result<serde_json::Value, &'static str> {
+    let Some(offer) = crate::aci_approvals::GRANTS.offer(id) else {
+        return Err("For this task isn't offered on this approval, so it was approved once.");
+    };
+    if offer.never.is_some() {
+        return Err("For this task is never offered for deleting, paying or signing, so it was approved once.");
+    }
+    if !offer.offered() {
+        return Err("For this task isn't offered on this approval (it asks every time, or names no single kind of action), so it was approved once.");
+    }
+    let (Some(class), Some(run_id)) = (offer.action_class.as_deref(), offer.run_id.as_deref()) else {
+        return Err("For this task isn't offered on this approval, so it was approved once.");
+    };
+    match crate::task_grants::create_for_run(&state.db, owner, run_id, &offer.computer_id, class, None, id) {
+        Ok(g) => Ok(json!({ "id": g.id, "action_class": class, "run_id": run_id, "computer_id": offer.computer_id, "expires_at": g.expires_at })),
+        Err(e) => {
+            warn!(approval_id = %id, error = %e, "task grant not written; approved once");
+            Err("The task grant couldn't be saved, so it was approved once.")
+        }
     }
 }
 

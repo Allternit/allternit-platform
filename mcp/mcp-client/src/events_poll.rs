@@ -21,6 +21,8 @@ pub struct PollBatch {
     pub cursor: Option<String>,
     /// Milliseconds the server asks us to wait (clamped), else the default.
     pub next_poll_ms: u64,
+    /// The server dropped events it could not replay (`truncated: true`).
+    pub truncated: bool,
 }
 
 /// Parse an `events/poll` result. Tolerant of the server hint being given as
@@ -41,14 +43,24 @@ pub fn parse_poll(result: &Value, previous_cursor: Option<&str>) -> PollBatch {
     // (we keep the 1 s floor so a bad server cannot cause a tight loop).
     let has_more = result.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
     let wait = if has_more { MIN_POLL_MS } else { hint.clamp(MIN_POLL_MS, MAX_POLL_MS) };
-    PollBatch { events, cursor, next_poll_ms: wait }
+    let truncated = result.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+    PollBatch { events, cursor, next_poll_ms: wait, truncated }
 }
 
 impl McpClient {
     /// One `events/poll` for `(name, arguments)` after `cursor`.
     pub async fn poll_events(&self, name: &str, arguments: &Value, cursor: Option<&str>) -> Result<PollBatch> {
+        self.poll_events_max_age(name, arguments, cursor, None).await
+    }
+
+    /// Like [`Self::poll_events`]; `max_age_ms` is sent as `maxAgeMs` only when
+    /// given (how far back a server may replay when there is no cursor).
+    pub async fn poll_events_max_age(&self, name: &str, arguments: &Value, cursor: Option<&str>, max_age_ms: Option<u64>) -> Result<PollBatch> {
         // SEP-3415: `cursor` is always sent; `null` means "start from now".
-        let params = json!({ "name": name, "arguments": arguments, "cursor": cursor });
+        let mut params = json!({ "name": name, "arguments": arguments, "cursor": cursor });
+        if let Some(ms) = max_age_ms {
+            params["maxAgeMs"] = json!(ms);
+        }
         let result = self.request("events/poll", Some(params)).await?;
         Ok(parse_poll(&result, cursor))
     }
@@ -64,6 +76,12 @@ mod tests {
         assert_eq!(b.events.len(), 1);
         assert_eq!(b.cursor.as_deref(), Some("c2"));
         assert_eq!(b.next_poll_ms, 30_000);
+    }
+
+    #[test]
+    fn truncated_is_read() {
+        assert!(parse_poll(&json!({ "truncated": true }), None).truncated);
+        assert!(!parse_poll(&json!({}), None).truncated);
     }
 
     #[test]

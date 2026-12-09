@@ -1280,6 +1280,11 @@ export namespace Config {
 
   export const Info = z
     .object({
+      guidance: z.object({
+        autoEvidence: z.array(z.object({ version: z.literal(1), id: z.string().min(1),
+          providerID: z.string().min(1), modelID: z.string().min(1), task: z.string().min(1),
+          environment: z.string().min(1), profile: z.literal("lean") })).optional(),
+      }).optional().describe("Explicit versioned Guidance evaluation evidence. Without an exact model/task/environment match Auto uses Full."),
       $schema: z.string().optional().describe("JSON schema reference for configuration validation"),
       theme: z.string().optional().describe("Theme name to use for the interface"),
       keybinds: Keybinds.optional().describe("Custom keybind configurations"),
@@ -1628,6 +1633,16 @@ export namespace Config {
             .max(0.95)
             .optional()
             .describe("Share of the usable window that triggers a handoff (default: 0.7)"),
+        })
+        .optional(),
+      usage: z
+        .object({
+          share: z
+            .boolean()
+            .optional()
+            .describe(
+              "Share which Gizzi commands you use (names only, never arguments or content) with Allternit when signed in to Allternit Cloud. Set false to turn off (also: GIZZI_NO_USAGE=1). Default: true.",
+            ),
         })
         .optional(),
       experimental: z

@@ -22,7 +22,7 @@ struct BotArtifactsList: View {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load artifacts",
                                   message: error, actionTitle: "Retry", action: { Task { await load() } })
             } else if artifacts.isEmpty {
-                Text("Artifacts \(bot.botDisplayName) makes in its chats show here.")
+                BotNameText("Artifacts \(bot.botDisplayName) makes in its chats show here.", size: 13, ink: "TextSecondary")
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             } else {

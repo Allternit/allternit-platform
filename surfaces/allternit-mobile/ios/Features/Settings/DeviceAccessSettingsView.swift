@@ -1,13 +1,15 @@
 import SwiftUI
 
 /// Settings > Device Access: which parts of this iPhone your bots may reach.
-/// Calendar, Reminders, Contacts, Shortcuts, Home and Location (no Health).
+/// Calendar, Reminders, Contacts, Shortcuts, Home, Location and Messages (no Health).
 /// Each switch is off until you turn it on, and shows what iOS itself says
 /// about access. Location is when-in-use and approximate; precise asks each time.
 /// The iPhone actions section below (PhoneActionsSettingsSection) adds the
-/// shortcuts and Home access.
+/// shortcuts and Home access. Messages opens its own page (Messages on your
+/// iPhone: chats, agents, access requests, shortcuts).
 struct DeviceAccessSettingsView: View {
     @ObservedObject private var access = DeviceAccessStore.shared
+    @ObservedObject private var messages = MessagesSettingsModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -35,9 +37,9 @@ struct DeviceAccessSettingsView: View {
                 KeyboardModeSettingsSection()
             }
         }
-        .onAppear { access.refresh() }
+        .onAppear { access.refresh(); messages.reload() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { access.refresh() }
+            if phase == .active { access.refresh(); messages.reload() }
         }
     }
 
@@ -48,6 +50,21 @@ struct DeviceAccessSettingsView: View {
         )
     }
 
+    private var messagesStatus: String {
+        let on = access.enabled[.messages] == true ? "On" : "Off"
+        switch messages.state {
+        case .notSetUp: return "\(on). Not set up yet. Choose chats and agents."
+        case .locked: return "\(on). Unlock your iPhone to see chats."
+        case .loaded:
+            if !messages.requests.isEmpty {
+                return "\(on). \(messages.requests.count) asking for access. Review."
+            }
+            let chats = messages.sharedConversations.count
+            return "\(on). \(chats) chat\(chats == 1 ? "" : "s") shared · synced \(MessagesWords.lastSync(messages.lastSyncedAt))."
+        default: return "\(on). Choose chats and agents."
+        }
+    }
+
     @ViewBuilder
     private func statusLine(_ kind: DeviceAccessKind) -> some View {
         let system = access.system[kind] ?? .notDetermined
@@ -55,6 +72,23 @@ struct DeviceAccessSettingsView: View {
             Text("Home arrives in the next Allternit update.")
                 .font(.system(size: 13))
                 .foregroundColor(Color("TextSecondary"))
+        } else if kind == .messages {
+            // No iOS permission: the switch, the chats and each agent's grant are the gates.
+            NavigationLink {
+                MessagesOnIPhoneView()
+            } label: {
+                HStack(spacing: 8) {
+                    Text(messagesStatus)
+                        .font(.system(size: 13))
+                        .foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PhoneRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Messages on your iPhone. \(messagesStatus)")
         } else if kind == .shortcuts {
             Text(access.enabled[kind] == true ? "On. Add shortcuts under iPhone actions below." : "Off.")
                 .font(.system(size: 13))
@@ -63,6 +97,10 @@ struct DeviceAccessSettingsView: View {
             switch system {
             case .granted:
                 Text(access.enabled[kind] == true ? "On. iOS access allowed." : "Off. iOS access allowed.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color("TextSecondary"))
+            case .unknown:
+                Text("Checking iOS access…")
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
             case .notDetermined:

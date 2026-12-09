@@ -226,6 +226,18 @@ data class PushTap(
     val run: String?
         get() = url?.let { runCatching { android.net.Uri.parse("https://app$it").getQueryParameter("run") }.getOrNull() }?.takeIf { it.isNotBlank() }
 
+    /** An MCP event push's tap target (`/?allternit_thread=<t>&bot=<b>` or `/?allternit_open=inbox`), else null. */
+    private val mcpTarget: McpEventPush.Target?
+        get() = McpEventPush.tapTarget(url)
+
+    /** (bot id, thread id) of an MCP event push that names a chat thread. */
+    val mcpThread: Pair<String, String>?
+        get() = (mcpTarget as? McpEventPush.Target.Thread)?.let { it.botId to it.threadId }
+
+    /** An MCP event push with no thread: open Needs you. */
+    val mcpInbox: Boolean
+        get() = mcpTarget == McpEventPush.Target.Inbox
+
     /** The inbox item: `inboxId`, else the `allternit_inbox` query of the url (`/?allternit_inbox=approval%3Aap1`). */
     val inboxItem: String?
         get() = inboxId ?: url?.let { runCatching { android.net.Uri.parse("https://app$it").getQueryParameter("allternit_inbox") }.getOrNull() }

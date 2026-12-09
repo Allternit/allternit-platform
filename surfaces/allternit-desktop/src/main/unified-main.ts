@@ -1,3 +1,5 @@
+import { guardHostDelete, guardProtocolDelete } from './host-delete-binding.js';
+import type { HostDeleteBinding } from '../shared/host-delete-binding.js';
 /**
  * Allternit Desktop — Unified Main Process
  * 
@@ -44,6 +46,7 @@ import { INACTIVE_GAME_OVERLAY, startHudGameOverlayWatch } from './hud-game-over
 import { enumerateWindowsFrontToBack, enumerationFailed } from './window-below.js';
 import { installAgentCursorWindow } from './agent-cursor-window.js';
 import { installAgentAttention } from './agent-attention-ipc.js';
+import { installVendorCard } from './vendor-card-ipc.js';
 import { startPetHookServer, type PetHookServer } from './pet-hook-server.js';
 import { isPairingLink, pairingCodeFromUrl } from './pairing-link.js';
 import { isModelLink, modelLinkTarget } from './model-link.js';
@@ -54,7 +57,7 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { checkUserPresence, kernelApproveRequestId, PRESENCE_PROOF_HEADER, presenceRefusal } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc } from './presence.js';
 import { officeEngineManager } from './office-engine-manager.js';
 import { factoryEngineManager, bundledGizziBinary } from './factory-engine-manager.js';
 import { fabricWorkerManager, type FabricWorkerState } from './fabric-worker-manager.js';
@@ -84,7 +87,7 @@ import {
 import { systemOne } from './system-one-manager.js';
 import { gizziManager } from './gizzi-manager.js';
 import { connectorSidecarManager } from './connector-sidecar-manager.js';
-import { subsGatewayManager } from './subs-gateway-manager.js';
+import { subsGatewayManager, gatewayStateDir } from './subs-gateway-manager.js';
 import { filesDriveWinManager } from './files-drive-win-manager.js';
 import { gizziDaemonManager } from './gizzi-daemon-manager.js';
 import { PORTS, URLS, devUiUrl, apiUrl, notebookUrl, staticUiUrl } from './config.js';
@@ -134,6 +137,7 @@ import { workerBus } from './workers/worker-bus.js';
 import { mcpHostManager } from './mcp-host-manager.js';
 import { isLimaInstalled, installLima, startVM, stopVM, getVMStatus } from './lima.js';
 import { computerUseDriverManager } from './computer-use-driver-manager.js';
+import { createStopAllHotkey } from './stop-all-hotkey.js';
 import { decisionRuntimeManager } from './decision-runtime-manager.js';
 import { acuGatewayManager } from './acu-gateway-manager.js';
 import { phoneRemoteManager } from './phone-remote-manager.js';
@@ -165,11 +169,13 @@ import { isProvisionedMode } from './provisioned-bootstrap.js';
 import { startIdleApply } from './provisioned-runtime-apply.js';
 import { buildAppMenu, type AppMenuCommand } from './app-menu.js';
 import { registerScreenContextIpc } from './screen-context.js';
+import { senderMainWindow, senderWindow } from './window-controls.js';
 import {
   broadcastToMainWindows,
   getFocusedMainWindow,
   listMainWindows,
   mainWindowIdentity,
+  getMainWindowEntry,
   sendMainWindowIdentities,
   noteMainWindowFocused,
   onMainWindowsChanged,
@@ -1024,6 +1030,32 @@ const agentAttention = installAgentAttention({
   isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
 });
 
+// Vendor bot card: native consent before "Reopen app", and the lane sign-in window.
+installVendorCard({
+  mainWindow: () => mainWindow,
+  isAppSender: (event) => BrowserWindow.fromWebContents(event.sender) === mainWindow,
+  // The lane key is the account id; the bundled gateway moves that lane's off-screen Chrome
+  // window onto the display (POST /v1/accounts/:id/window/show, geometry only). Local only.
+  showLaneWindow: async (_sessionId, laneKey) => {
+    const port = Number(subsGatewayManager.getApiEnvironment().ALLTERNIT_LOCAL_SUBS_GATEWAY_PORT);
+    if (!Number.isInteger(port) || port <= 0) return false;
+    try {
+      const raw = fs.readFileSync(join(gatewayStateDir(), 'keychain.json'), 'utf8');
+      const token = (JSON.parse(raw) as Record<string, unknown>)['cli-token'];
+      if (typeof token !== 'string' || !token) return false;
+      const res = await fetch(`http://127.0.0.1:${port}/v1/accounts/${encodeURIComponent(laneKey)}/window/show`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(8000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+});
+
 // Terminal agents (gizzi, Claude Code, Codex, scripts) drive the same pet through a loopback hook port.
 let petHookServer: PetHookServer | null = null;
 // Editors block a close while they hold unsaved work. Electron would cancel it
@@ -1188,6 +1220,10 @@ void app.whenReady().then(() => {
   powerMonitor.on('shutdown', () => {
     quitCompletely = true;
   });
+  // D2-13a: lock-screen / unlock-screen / suspend / resume for the Desktop lock (preload presenceAPI).
+  forwardPresenceSystemEvents(powerMonitor, (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PRESENCE_IPC.systemEvent, event);
+  });
 });
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
@@ -1256,8 +1292,9 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
   // is 1280x720, and 1366x768 laptops lose height to the taskbar. Larger
   // minimums pushed the bottom of the app (composer, wizard buttons) off-screen.
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const minWidth = Math.min(1024, workArea.width);
-  const minHeight = Math.min(768, workArea.height);
+  // Smallest window is 600 x 400 (Eoj 12-05); the shell slides the rail over the view at that width (ai #1706).
+  const minWidth = Math.min(600, workArea.width);
+  const minHeight = Math.min(400, workArea.height);
 
   log.info(`[Main] Creating window with bounds:`, bounds);
 
@@ -1902,6 +1939,8 @@ async function initializeBundledMode(): Promise<void> {
     runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
+    // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
+    void stopAllHotkey.apiUp();
     store.set('backend.lastLocalVersion', PLATFORM_MANIFEST.backend.version);
 
     // Step 2.5 — managed Fabric Transport worker (consumer-packaged Cowork
@@ -2740,6 +2779,15 @@ ipcMain.on('meetings:presence', (event, value: unknown) => {
   void updateTrayMenu();
 });
 
+// ─── Presence bridge (D2-13a; preload presenceAPI, presence.ts) ─────────────
+// The app window may ask for Touch ID / Windows Hello (lock card). It gets
+// {ok, method} only; presence proofs stay in the protocol handler below.
+registerPresenceIpc(ipcMain, (event) => Boolean(
+  mainWindow && !mainWindow.isDestroyed()
+  && event.sender === mainWindow.webContents
+  && event.senderFrame === mainWindow.webContents.mainFrame,
+));
+
 async function updateTrayMenu(): Promise<void> {
   if (!tray) return;
 
@@ -3263,6 +3311,7 @@ app.whenReady().then(async () => {
 
   protocol.handle('allternit-api', async (request) => {
     const url = new URL(request.url);
+    const deleteCheck = request.method === 'OPTIONS' ? () => {} : guardProtocolDelete(request, url, isTrustedAppUrl);
     if (url.hostname === 'local' && url.pathname.startsWith('/aci-images/')) {
       const caller = request.headers.get('origin');
       const referrer = request.headers.get('referer');
@@ -3379,6 +3428,30 @@ app.whenReady().then(async () => {
         if (proof) headers.set(PRESENCE_PROOF_HEADER, proof);
       }
 
+      // D2-15e: a person changing the kernel autonomy level (PUT
+      // /api/v1/kernel/autonomy, person-only) gets main's own Touch ID / Hello
+      // prompt naming the new level; the proof is bound to method + path +
+      // level. No Touch ID / Hello here: sent with no proof (allternit-api
+      // records "no proof"). Cancelled or busy: the change is refused.
+      const personWindow = Boolean(desktopProof) && headers.get(HUMAN_PROOF_HEADER) === desktopProof;
+      const autonomyLevel = personWindow ? kernelAutonomyPutLevel(request.method, url.pathname, requestBody) : null;
+      const presenceSecret = autonomyLevel ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (autonomyLevel && presenceSecret) {
+        const outcome = await autonomyPresenceProof({
+          secret: presenceSecret,
+          method: request.method,
+          pathname: url.pathname,
+          level: autonomyLevel,
+        });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] Autonomy change refused: presence ${outcome.result.reason}`);
+          return autonomyPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info('[Protocol] Autonomy change sent without a presence proof: no Touch ID / Windows Hello');
+      }
+
+      deleteCheck();
       const response = await fetch(targetUrl, {
         method: request.method,
         headers,
@@ -3407,6 +3480,8 @@ app.whenReady().then(async () => {
   // credential and streams the response without exposing the secret.
   protocol.handle('allternit-gizzi', async (request) => {
     const url = new URL(request.url);
+    const boundDelete = url.searchParams.has('allternit_delete_binding');
+    const deleteCheck = request.method === 'OPTIONS' ? () => {} : guardProtocolDelete(request, url, isTrustedAppUrl);
     const targetUrl = `${gizziManager.getUrl()}${url.pathname}${url.search}`;
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -3425,6 +3500,8 @@ app.whenReady().then(async () => {
       const body = request.method === 'GET' || request.method === 'HEAD'
         ? undefined
         : await request.arrayBuffer();
+      deleteCheck();
+      if (boundDelete && (targetUrl !== `${gizziManager.getUrl()}${url.pathname}${url.search}` || authHeader !== gizziManager.getAuthHeader())) throw new Error('DeleteContextError: the original Gizzi provider changed before dispatch');
       const response = await fetch(targetUrl, { method: request.method, headers, body });
       const responseHeaders = new Headers(response.headers);
       responseHeaders.set('Access-Control-Allow-Origin', '*');
@@ -3515,6 +3592,14 @@ app.whenReady().then(async () => {
     log.info(`[Main] Registered global HUD hotkey: ${HUD_HOTKEY}`);
   } else {
     log.warn(`[Main] Failed to register global hotkey: ${HUD_HOTKEY}. On macOS this usually means Allternit needs Accessibility permission in System Settings > Privacy & Security > Accessibility.`);
+  }
+
+  // Global hotkey: ⌃⌥⌘. (Ctrl+Alt+Shift+. off macOS) → Stop all agents (stop-all-hotkey.ts, Agents wall D6).
+  // Halts this computer's driver first, then calls the API; queued when the API is down.
+  {
+    const stopAll = stopAllHotkey.start();
+    noteShortcutResult(stopAll.accelerator, stopAll.reason === 'ok' || stopAll.reason === 'fallback');
+    computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
   }
 
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
@@ -3828,6 +3913,7 @@ async function shutdownAllServices(): Promise<void> {
     log.warn('[Main] gizzi daemon stop on quit failed', err);
   }
 
+  stopAllHotkey.stop();
   if (app.isReady()) {
     globalShortcut.unregisterAll();
   }
@@ -3950,6 +4036,36 @@ handleGuarded('backend:restart', async () => {
 });
 
 ipcMain.handle('computer-use-driver:get-status', () => computerUseDriverManager.getStatus());
+
+/**
+ * Stop all hotkey (Agents wall W9). Main owns it: the driver socket and the
+ * local API's spawn-time secret live here. Settings → Computers → Safety
+ * reads `stop-all-hotkey:status` and listens for `stop-all-hotkey:status-changed`.
+ */
+const stopAllHotkey = createStopAllHotkey({
+  platform: process.platform,
+  sessionType: process.env.XDG_SESSION_TYPE,
+  register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
+  unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  haltDriver: (reason) => computerUseDriverManager.haltAll(reason),
+  resumeDriver: () => computerUseDriverManager.resume(),
+  fetch: (url, init) => fetch(url, init),
+  apiBase: () => URLS.API,
+  authHeaders: () => {
+    const session = authManager.getSessionSnapshot();
+    return {
+      ...backendManager.getLocalAuthHeaders(session?.userId),
+      ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
+      // `computer_id: "this-device"` resolves to this computer by its device id.
+      ...coworkDeviceHeaders(coworkDevice),
+    };
+  },
+  notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
+  onStatus: (status) => broadcastToMainWindows('stop-all-hotkey:status-changed', status),
+  log,
+});
+handleGuarded('stop-all-hotkey:status', () => stopAllHotkey.status());
+handleGuarded('stop-all-hotkey:resume-local-driver', () => stopAllHotkey.resumeLocalDriver());
 ipcMain.handle('decision-runtime:get-status', () => decisionRuntimeManager.getStatus());
 
 // Phones (Lane 2a): Android over Wi-Fi, no cable — see phone-device-manager.ts
@@ -5481,7 +5597,7 @@ ipcMain.handle('office-addins:get-status', async () => {
 });
 handleGuarded('office-addins:install', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).install(product));
 handleGuarded('office-addins:repair', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).repair(product));
-handleGuarded('office-addins:remove', async (_event, product: OfficeProductId) => (await getOfficeAddinManager()).remove(product));
+handleGuarded('office-addins:remove', async (_event, product: OfficeProductId, binding?: HostDeleteBinding) => { const check = guardHostDelete(binding); const manager = await getOfficeAddinManager(); check(); return manager.remove(product); });
 
 // Desktop auth
 ipcMain.handle('auth:get-session', async () => {
@@ -5493,6 +5609,8 @@ ipcMain.handle('auth:get-session', async () => {
   return {
     userId: session.userId,
     userEmail: session.userEmail,
+    deletionEpoch: authManager.getDeletionSessionEpoch(),
+    deletionSessionId: authManager.getDeletionSessionIdentity()?.sessionId ?? null,
     expiresAt: session.expiresAt,
     runtimeId: session.runtimeId,
     organizationId: session.organizationId,
@@ -5532,61 +5650,34 @@ handleGuarded('auth:sign-out', async () => {
 // IPC: Window Controls
 // ============================================================================
 
-ipcMain.handle('window:minimize', () => { mainWindow?.minimize(); });
+// D2-15e-ipc: every window-control call acts on the window that sent it, from its main frame
+// (window-controls.ts). The renderer only reads state, identity and full screen; minimize, maximize,
+// close, always-on-top, bounds, center, hide, show and minimize-to-tray had no caller and are gone.
+const fromSender = (sender: never): BrowserWindow | null => BrowserWindow.fromWebContents(sender);
+const isWorkspaceWindow = (win: BrowserWindow): boolean => getMainWindowEntry(win) !== undefined;
 
-ipcMain.handle('window:maximize', () => {
-  if (!mainWindow) return { maximized: false };
-  if (mainWindow.isMaximized()) {
-    mainWindow.unmaximize();
-    return { maximized: false };
-  }
-  mainWindow.maximize();
-  return { maximized: true };
+ipcMain.handle('window:set-full-screen', (event, on: unknown) => {
+  const win = senderMainWindow(event, fromSender, isWorkspaceWindow);
+  if (!win) return false;
+  win.setFullScreen(on === true);
+  return on === true;
 });
+ipcMain.handle('window:is-full-screen', (event) => senderMainWindow(event, fromSender, isWorkspaceWindow)?.isFullScreen() ?? false);
 
-ipcMain.handle('window:close', (event) => {
-  log.warn('[Main] window:close invoked by renderer at', event.sender.getURL());
-  mainWindow?.close();
-});
+ipcMain.handle('window:get-identity', (event) => mainWindowIdentity(senderWindow(event, fromSender)));
 
-ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false);
-
-ipcMain.handle('window:fullscreen', (_event, enabled?: boolean) => {
-  if (!mainWindow) return { fullscreen: false };
-  const next = enabled !== undefined ? enabled : !mainWindow.isFullScreen();
-  mainWindow.setFullScreen(next);
-  return { fullscreen: next };
-});
-
-ipcMain.handle('window:set-always-on-top', (_event, enabled: boolean) => {
-  mainWindow?.setAlwaysOnTop(enabled);
-});
-
-ipcMain.handle('window:get-identity', (event) => mainWindowIdentity(BrowserWindow.fromWebContents(event.sender)));
-
-ipcMain.handle('window:get-state', () => {
-  if (!mainWindow) return null;
+ipcMain.handle('window:get-state', (event) => {
+  const win = senderWindow(event, fromSender);
+  if (!win) return null;
   return {
-    maximized: mainWindow.isMaximized(),
-    minimized: mainWindow.isMinimized(),
-    fullscreen: mainWindow.isFullScreen(),
-    focused: mainWindow.isFocused(),
-    bounds: mainWindow.getBounds(),
+    maximized: win.isMaximized(),
+    minimized: win.isMinimized(),
+    fullscreen: win.isFullScreen(),
+    focused: win.isFocused(),
+    bounds: win.getBounds(),
   };
 });
 
-ipcMain.handle('window:get-bounds', () => mainWindow?.getBounds());
-
-ipcMain.handle('window:set-bounds', (_event, bounds: Partial<{ x: number; y: number; width: number; height: number }>) => {
-  if (mainWindow && bounds) {
-    mainWindow.setBounds({ ...mainWindow.getBounds(), ...bounds });
-  }
-});
-
-ipcMain.handle('window:center', () => { mainWindow?.center(); });
-ipcMain.handle('window:hide', () => { mainWindow?.hide(); });
-ipcMain.handle('window:show', () => { showOrReopenMainWindow(); });
-ipcMain.handle('window:minimize-to-tray', () => { mainWindow?.hide(); });
 ipcMain.on('mini-window:hide', () => { miniWindow?.hide(); });
 ipcMain.on('mini-window:toggle', () => toggleMiniWindow());
 

@@ -1,8 +1,8 @@
 //! MCP edge: Server Card (SEP-2127) and AI catalog for mcp.allternit.com.
 //!
 //! * `GET /.well-known/mcp` (alias `/.well-known/mcp/server-card.json`): the
-//!   Server Card, `application/mcp-server-card+json`. One card, three remotes
-//!   (agents, connectors, bots by id), all streamable-http.
+//!   Server Card, `application/mcp-server-card+json`. One card, four remotes
+//!   (agents, connectors, bots by id, runtimes), all streamable-http.
 //! * `GET /.well-known/ai-catalog.json`: the AI catalog listing the card,
 //!   `application/ai-catalog+json`.
 //!
@@ -82,6 +82,7 @@ pub fn server_card(origin: &str) -> Value {
                 format!("{origin}/mcp/bots/{{vendor_bot_id}}"),
                 json!({ "vendor_bot_id": { "description": "The id of the vendor bot to talk to", "isRequired": true, "format": "string" } }),
             ),
+            remote(format!("{origin}/mcp/runtimes"), Value::Null),
         ],
         "_meta": {
             "com.allternit/auth": {
@@ -157,11 +158,12 @@ mod tests {
             }
             assert!(card["description"].as_str().unwrap().len() <= 100);
             let remotes = card["remotes"].as_array().unwrap();
-            assert_eq!(remotes.len(), 3);
+            assert_eq!(remotes.len(), 4);
             assert!(remotes.iter().all(|r| r["type"] == "streamable-http"));
             assert_eq!(remotes[0]["url"], "https://mcp.allternit.com/mcp");
             assert_eq!(remotes[1]["url"], "https://mcp.allternit.com/mcp/connectors");
             assert_eq!(remotes[2]["url"], "https://mcp.allternit.com/mcp/bots/{vendor_bot_id}");
+            assert_eq!(remotes[3]["url"], "https://mcp.allternit.com/mcp/runtimes");
             assert_eq!(remotes[0]["supportedProtocolVersions"], json!(mcp_protocol::SUPPORTED));
             for e in [EXT_TASKS, "events", EXT_UI, EXT_SKILLS] {
                 assert!(remotes[0]["extensionsInfo"].get(e).is_some(), "{e}");

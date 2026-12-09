@@ -25,7 +25,7 @@ flowchart TB
     BOT["Bot<br/><i>who it is</i><br/>name, soul, memory, phone"]
     RT["Runtime<br/><i>how it works</i><br/>Allternit, Claude Code, Codex, agy …"]
     BR["Brain<br/><i>how it thinks</i><br/>provider → model → settings"]
-    VW["View<br/><i>how you watch it</i><br/>Allternit · Runtime · Split"]
+    VW["View<br/><i>how you watch it</i><br/>Allternit chat + runtime card"]
   end
   ACC(["Access badge<br/>plan · API key · local · credits"])
   BR --- ACC
@@ -65,17 +65,9 @@ There are two kinds of bot:
 
 ## View: how you watch it
 
-The same session can be drawn in more than one way:
+The chat is always the Allternit chat: the request, each tool step as a checked line, the answer and a provenance line. When a session runs on a coding runtime, the runtime shows up as one live card inside that chat, drawn the way the runtime draws itself: Claude Code's terminal, Codex's terminal, or a desktop app's own screen. The card is an MCP app, and it never ends: you can pick it up again later.
 
-- **Allternit view.** Our chat: the request, each tool step as a checked line, the answer and a provenance line.
-- **Runtime view.** The session drawn the way the runtime draws it: Claude Code's terminal, Codex's terminal, Goose's desktop app.
-- **Split.** Both side by side, on wide screens.
-
-A runtime with a web app of its own (OpenCode, OpenClaw, Aider) can also open that app live inside Allternit on Desktop. See [Runtime views](/guides/runtime-views).
-
-<Frame caption="One session, two views. Left: the Runtime view in Claude Code's look. Right: the Allternit view, with the line that says it ran on Claude Code, that three tool calls passed policy and that it was saved to the record.">
-  <img src="/images/runtimes/split-claude-code.jpg" alt="Split view: Claude Code's terminal look on the left, the Allternit chat view on the right, showing the same three tool steps" />
-</Frame>
+This is available in the next release. See [Runtimes as MCP apps](/guides/runtime-views).
 
 ## Why the parts are separate
 
@@ -100,8 +92,7 @@ A bot's runtime, brain and view live in its agent record. All fields are optiona
     "runtime": "claude",
     "modelRef": "claude-cli/claude-sonnet-5-5",
     "access": "plan"
-  },
-  "agentView": { "view": "runtime", "look": "terminal" }
+  }
 }
 ```
 

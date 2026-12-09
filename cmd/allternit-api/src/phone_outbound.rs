@@ -448,13 +448,13 @@ pub fn is_tool(name: &str) -> bool {
 }
 
 /// The calling session's id, from the MCP call's `_meta` (gizzi >= 2.2.4 sends it).
-fn meta_session(meta: Option<&Value>) -> Option<&str> {
+pub(crate) fn meta_session(meta: Option<&Value>) -> Option<&str> {
     meta.and_then(|m| m.get(crate::platform_tools::SESSION_META)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// The bot a session belongs to (its metadata's `agentId` / `botCanonicalFor` /
 /// `botThreadOf`), when that bot is one of `owner`'s.
-fn session_agent(db: &DbHandle, owner: &str, session_id: &str) -> Option<String> {
+pub(crate) fn session_agent(db: &DbHandle, owner: &str, session_id: &str) -> Option<String> {
     let bag = db.get_session_metadata(session_id).ok().flatten()?;
     let agent = ["agentId", "botCanonicalFor", "botThreadOf"]
         .iter()

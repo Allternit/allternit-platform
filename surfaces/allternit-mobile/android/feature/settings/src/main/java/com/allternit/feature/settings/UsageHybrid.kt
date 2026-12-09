@@ -90,6 +90,33 @@ private fun clientName(g: String) = when (g) {
     else -> g.split('-', '_').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
 }
 
+/** The last 7 UTC days of `me/usage/report?group_by=day` for the ACI home Usage widget: [requests] oldest first, missing days 0. */
+class UsageWeek(val requests: List<Long>, val costUsd: Double)
+
+/** [fetchUsageWeek] outcome: the week, signed out (401), or unavailable. */
+sealed interface UsageWeekResult {
+    data class Ready(val week: UsageWeek) : UsageWeekResult
+    data object SignedOut : UsageWeekResult
+    data object Unavailable : UsageWeekResult
+}
+
+private fun utcDay(ms: Long): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
+
+/** The one report client (same `Net.get` path as [rememberUsageExtras]), asking only for the last 7 days; `to` is exclusive. */
+suspend fun fetchUsageWeek(nowMs: Long = System.currentTimeMillis()): UsageWeekResult {
+    val day = 86_400_000L
+    val keys = (0 until 7).map { utcDay(nowMs - (6 - it) * day) }
+    return when (val r = Net.get("me/usage/report?group_by=day&from=${keys.first()}&to=${utcDay(nowMs + day)}")) {
+        is ApiResult.Ok -> {
+            val byDay = parseRows(r.value) { it }.associateBy { it.group.take(10) }
+            UsageWeekResult.Ready(UsageWeek(keys.map { byDay[it]?.requests ?: 0L }, keys.sumOf { byDay[it]?.costUsd ?: 0.0 }))
+        }
+        is ApiResult.HttpError -> if (r.status == 401) UsageWeekResult.SignedOut else UsageWeekResult.Unavailable
+        else -> UsageWeekResult.Unavailable
+    }
+}
+
 @Composable
 internal fun rememberUsageExtras(): UsageExtras? {
     var extras by remember { mutableStateOf<UsageExtras?>(null) }

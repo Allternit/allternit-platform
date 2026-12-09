@@ -125,8 +125,8 @@ struct BenchmarkView: View {
                 // Capture ids before mutating — removing by index while
                 // iterating stale offsets would shift later indices.
                 let ids = offsets.map { benchmarkStore.results[$0].id }
-                for id in ids {
-                    benchmarkStore.remove(id)
+                NativeDeleteCenter.shared.confirm(label: AnyView(Text("Delete benchmark runs"))) {
+                    for id in ids { benchmarkStore.remove(id) }
                 }
             }
         } header: {

@@ -152,6 +152,7 @@ const EFFECT_TEXT: Record<string, string> = {
   pay: 'spend money',
   delete: 'delete something',
   send: 'send a message',
+  text: 'send a text',
   call: 'place a call',
   credential: 'reveal a password or a code',
   money_app: 'open a banking or payment app',
@@ -180,12 +181,13 @@ export function holdDialog(client: PhoneHoldClient, pollMs = HOLD_POLL_MS): (not
     }, pollMs);
     const left = Date.parse(notice.expiresAt) - Date.now();
     const expiry = setTimeout(() => closer.abort(), Number.isFinite(left) && left > 0 ? left : APPROVAL_TIMEOUT_MS);
-    const verb = notice.effect === 'send' ? 'Send' : notice.effect === 'call' ? 'Call' : 'Allow';
+    const verb = notice.effect === 'send' || notice.effect === 'text' ? 'Send' : notice.effect === 'call' ? 'Call' : 'Allow';
     const detail = [
       notice.summary,
       '',
       `Phone: ${notice.phoneName ?? notice.serial}`,
       ...(notice.app ? [`App: ${notice.app}`] : []),
+      ...(notice.effect === 'text' ? ['Type: text'] : []),
       `This would ${EFFECT_TEXT[notice.effect] ?? 'change something on your phone'}.`,
       '',
       'You can also answer in Needs you on any of your devices.',
@@ -196,7 +198,7 @@ export function holdDialog(client: PhoneHoldClient, pollMs = HOLD_POLL_MS): (not
         title: 'Allow this on your phone?',
         message: `Your bot wants to ${EFFECT_TEXT[notice.effect] ?? 'act'} on ${notice.phoneName ?? 'your phone'}`,
         detail,
-        buttons: [verb, 'Deny'],
+        buttons: [verb, notice.effect === 'text' ? 'Don\'t Send' : 'Deny'],
         defaultId: 1,
         cancelId: 1,
         noLink: true,
@@ -776,6 +778,33 @@ class PhoneService {
           onError: (error) => log.debug(`[Phone] run history step not recorded: ${error instanceof Error ? error.message : String(error)}`),
         }),
         api: () => phoneApi,
+        // Android send jobs and drafts survive a restart: user-only file, hash of the text, never in logs.
+        messageJobs: {
+          load: () => readJson(path.join(this.dir(), 'messages-jobs.json'), { jobs: [], drafts: [] }),
+          save: (state) => writeJson(path.join(this.dir(), 'messages-jobs.json'), state),
+        },
+        // phone.messages.* on an iPhone: the runtime's Native Bridge tools (the runtime holds every text).
+        messages: () => {
+          const userId = this.signedInUser();
+          if (!userId) return null;
+          return {
+            call: async (tool, serial, args) => {
+              try {
+                const res = await fetch(`${URLS.API.replace(/\/$/, '')}/api/v1/phone-messages/tools/${encodeURIComponent(tool)}`, {
+                  method: 'POST',
+                  headers: { ...backendManager.getLocalAuthHeaders(userId), 'content-type': 'application/json' },
+                  body: JSON.stringify({ phone_id: serial.startsWith('app:') ? serial.slice(4) : serial, args }),
+                  signal: AbortSignal.timeout(130_000),
+                });
+                const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+                if (json && typeof json === 'object' && 'ok' in json) return json;
+                return { ok: false, data: null, executed_via: 'native_bridge', error: { code: res.status === 404 ? 'not_enabled' : 'internal', message: `Messages answered ${res.status}.` } };
+              } catch (error) {
+                return { ok: false, data: null, executed_via: 'native_bridge', error: { code: 'device_offline', message: `Allternit Desktop's local API did not answer (${error instanceof Error ? error.message : String(error)}).` } };
+              }
+            },
+          };
+        },
         // Phone Use lanes: 2a iPhone Mirroring on this Mac, 2b this Mac as the iPhone's Bluetooth keyboard
         // and mouse (phone-bt-mac.ts), 2d the person's Android phone as one (phone-bt-android.ts).
         lanes: {
@@ -1023,8 +1052,11 @@ class PhoneService {
   }
 
   /** phone:maps-*: app maps and Explore in the local allternit-api (phone-runs.ts phoneMapsCall). */
-  mapsCall(op: PhoneMapsOp, args: unknown): Promise<Record<string, unknown>> {
-    const api = httpPhoneApi(() => URLS.API, () => backendManager.getLocalAuthHeaders());
+  mapsCall(op: PhoneMapsOp, args: unknown, check: () => void = () => {}): Promise<Record<string, unknown>> {
+    check();
+    const base = URLS.API;
+    const headers = backendManager.getLocalAuthHeaders();
+    const api = httpPhoneApi(() => base, () => headers, (input, init) => { check(); return fetch(input, init); });
     return phoneMapsCall(api, op, args && typeof args === 'object' ? (args as Record<string, unknown>) : {});
   }
 

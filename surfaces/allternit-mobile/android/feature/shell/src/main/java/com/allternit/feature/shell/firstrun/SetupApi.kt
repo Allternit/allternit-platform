@@ -360,7 +360,17 @@ internal object ConnectionsClient {
      * Returns the login to show next, or null when the row is already on. [way] is `code` for plan
      * sign-ins and `oauth` for the Claude organization link (a redirect sign-in the server starts and polls).
      */
-    suspend fun connect(id: String, target: String?, acceptDisclosure: String? = null, way: String = "code"): Pair<ConnState?, ConnLogin?> {
+    suspend fun connect(id: String, target: String?, acceptDisclosure: String? = null, way: String = "code"): Pair<ConnState?, ConnLogin?> =
+        connectRaw(id, target, acceptDisclosure, way).also { (state, _) ->
+            val cid = com.allternit.core.api.ActivityClient.id(id) ?: return@also
+            when (state) {
+                ConnState.On -> com.allternit.core.api.ActivityClient.track("connector.connected", "connector_id" to cid)
+                ConnState.Needs -> com.allternit.core.api.ActivityClient.track("connector.failed", "connector_id" to cid, "error_code" to "needs")
+                else -> Unit
+            }
+        }
+
+    private suspend fun connectRaw(id: String, target: String?, acceptDisclosure: String? = null, way: String = "code"): Pair<ConnState?, ConnLogin?> {
         val json = send("$id/connect", target, "POST", buildJsonObject {
             put("way", way)
             if (acceptDisclosure != null) put("accept_disclosure", acceptDisclosure)

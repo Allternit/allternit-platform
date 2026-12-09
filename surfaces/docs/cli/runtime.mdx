@@ -82,6 +82,16 @@ Where the choice is saved:
 
 A **Connected bot** (one its vendor runs) shows both layers locked as `Run by <Vendor>`. Its runtime and brain can't be changed from Allternit.
 
+## Open a runtime's own CLI
+
+Available in the next release. These subcommands tie the TUI to a runtime's card (see [Runtimes as MCP apps](/guides/runtime-views)).
+
+| Command | What it does |
+|---|---|
+| `/runtime open <id>` | Starts or brings back the runtime session, hands the terminal to the real CLI (resuming its session when it can), and returns to the TUI when the CLI exits. The card is printed after. |
+| `/runtime sessions` | Lists runtime sessions with their state and last activity. Pick one to open it. |
+| `/runtime stop <session>` | Stops the turn. The session goes idle. |
+
 ## Pick a runtime for a bot
 
 Use `--runtime` and `--brain` on `gizzi agents bot create` and `gizzi agents bot edit`. See [gizzi agents bot](/cli/bot).

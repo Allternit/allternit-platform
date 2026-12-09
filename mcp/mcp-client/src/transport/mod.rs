@@ -80,6 +80,22 @@ pub trait McpTransport: Send + Sync + std::fmt::Debug {
         )))
     }
 
+    /// Open a long-lived request (`events/stream`, `subscriptions/listen`)
+    /// whose notifications carry its id in `params._meta` (SEP-3415). No
+    /// request timeout applies; dropping the stream cancels it. The default
+    /// refuses.
+    async fn open_stream(&self, method: &str, params: Option<Value>) -> crate::error::Result<crate::events_stream::RawStream> {
+        let _ = (method, params);
+        Err(crate::error::McpError::Protocol(format!("{} transport does not support streams", self.transport_type())))
+    }
+
+    /// Server notifications that belong to no stream (resources/updated,
+    /// list changes, progress), as raw JSON-RPC messages. `None` (the
+    /// default) when the transport has no server-to-client channel.
+    fn subscribe_notifications(&self) -> Option<tokio::sync::broadcast::Receiver<Value>> {
+        None
+    }
+
     /// Check if the transport is healthy and connected
     async fn is_healthy(&self) -> bool;
 
@@ -126,6 +142,14 @@ where
 
     async fn receive(&self) -> crate::error::Result<Option<JsonRpcMessage>> {
         (**self).receive().await
+    }
+
+    async fn open_stream(&self, method: &str, params: Option<Value>) -> crate::error::Result<crate::events_stream::RawStream> {
+        (**self).open_stream(method, params).await
+    }
+
+    fn subscribe_notifications(&self) -> Option<tokio::sync::broadcast::Receiver<Value>> {
+        (**self).subscribe_notifications()
     }
 
     async fn is_healthy(&self) -> bool {
