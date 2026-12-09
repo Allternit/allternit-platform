@@ -17,7 +17,7 @@ private func receipt(for error: Error) -> String {
 
 struct ImportMessagesIntent: AppIntent {
     static let title: LocalizedStringResource = "Import Messages to Allternit"
-    static let description = IntentDescription("Saves the messages Find Messages found into Allternit, sealed on this iPhone.")
+    static let description = IntentDescription("Saves the messages Find Messages found into Allternit, sealed on this device.")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Text") var text: String?
