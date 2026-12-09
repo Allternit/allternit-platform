@@ -100,7 +100,7 @@ android {
         // models feature includes :ondevice; Phone Link remains a separate flavor.
         create("nativeapp") {
             dimension = "dist"
-            versionCode = 1000
+            versionCode = 1001
             versionNameSuffix = "-native"
             // Wave I1: Firebase options for push (see firebaseResValues above); none → push off.
             firebaseResValues.forEach { (name, value) -> resValue("string", name, value) }
@@ -136,6 +136,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             if (releaseSigningEnv != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
