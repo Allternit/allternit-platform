@@ -11,6 +11,14 @@
          only when the scan sheet opens. Not required: a phone without a camera pastes the key instead. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Override hardware implied by CAMERA and RECORD_AUDIO in Google Play filtering.
+         Text chat and pasted voice keys work without a rear camera, autofocus or microphone. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- ML Kit's document scanner is portrait-only; the native shell also works on
+         landscape-only screens, so do not filter the entire app by that activity. -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
     <!-- Android 11+ package visibility: the speech recognizer and the text-to-speech engine. -->
     <queries>
