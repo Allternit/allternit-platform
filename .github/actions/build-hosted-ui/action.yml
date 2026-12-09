@@ -6,6 +6,11 @@ inputs:
     description: PAT that can read private Allternit/allternit-ai (ALLTERNIT_AI_CHECKOUT_TOKEN)
     required: true
 
+  ref:
+    description: Exact workspace UI ref to package
+    required: false
+    default: main
+
 runs:
   using: composite
   steps:
@@ -13,6 +18,7 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: Allternit/allternit-ai
+        ref: ${{ inputs.ref }}
         path: .hosted-ui
         token: ${{ inputs.token }}
 

@@ -1,5 +1,12 @@
 # Allternit Desktop Release Package
 
+## Production signing gate
+
+Desktop 1.1.30 exposed a CI gap: macOS builds passed while missing notarization credentials. Version 1.1.31 restores production signing. The macOS job imports the Developer ID into an ephemeral keychain and configures API-key notarization before compiling. Missing credentials fail immediately. After packaging, both apps must pass strict signature verification, stapler validation and Gatekeeper assessment. Public publication requires the matching signing receipt and verifies both DMG hashes.
+
+Required encrypted Actions secrets: `MACOS_DEVELOPER_ID_P12` (base64 PKCS#12), `MACOS_DEVELOPER_ID_PASSWORD`, `APPLE_NOTARY_API_KEY_P8` (base64 API private key), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`. Private values stay out of source and logs. CI removes its ephemeral signing files after the job. Local Keychain-profile notarization remains supported. Set the release workflow’s `ui_ref` input to the approved AI train commit so a later main update cannot change the packaged UI.
+
+
 ## Voice dependency cache
 
 Windows and macOS use `scripts/restore-voice-native-cache.sh` before each voice target. The helper checks all 13 static libraries for the locked sherpa version. A missing library clears only that dependency and its extracted native directory, so Cargo reruns the download and link setup.

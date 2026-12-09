@@ -30,9 +30,8 @@
  *   5. pnpm .cmd shim ENOENT on Windows (needs shell: true)
  *      → regression guard: prepare-platform-static.cjs must keep the
  *        shell: true fix on its execFileSync('pnpm', ...) call.
- *   6. notarize.cjs hard-failed with no Apple secrets in the repo
- *      → secrets/notarize: notarize.cjs must contain the loud-skip path
- *        for missing APPLE_* env vars.
+ *   6. CI passed and published macOS without signing/notarization secrets
+ *      → production signing must fail closed before artifacts can publish.
  *   7. Packaged connector sidecar crash-looped ("Cannot find package
  *      '@hono/node-server'") because services/open-connector is excluded
  *      from the pnpm workspace and nothing installed its node_modules
@@ -47,13 +46,12 @@
  * Zero dependencies; runs in seconds against the checked-out repo.
  * Exits non-zero with an actionable message per failure.
  *
- * LIMITATION: repo secrets cannot be read from CI, so this script cannot
- * verify the APPLE_* secrets actually exist — it only asserts the notarize
- * skip path is present so a secrets-absent build warns instead of dying
- * silently after "searching for node modules".
+ * LIMITATION: this static check cannot read repository secret values. The
+ * macOS job validates required signing configuration before starting a build.
  */
 
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -428,52 +426,22 @@ function checkDesktopPrepareScripts() {
   }
 }
 
-/* ── Check 4: notarize.cjs must skip loudly when Apple secrets are absent ── */
-
+/* ── Check 4: production signing must fail closed ── */
 function checkNotarize(jobs) {
-  const notarizePath = path.join(desktopDir, 'scripts', 'notarize.cjs');
-  let source;
-  try {
-    source = fs.readFileSync(notarizePath, 'utf8');
-  } catch {
-    fail('notarize: surfaces/allternit-desktop/scripts/notarize.cjs is missing (afterSign hook target).');
+  const testPath = path.join(desktopDir, 'scripts', 'notarize.test.cjs');
+  const result = spawnSync(process.execPath, ['--test', testPath], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    fail('notarize: production signing contract tests failed: ' + (result.stdout + result.stderr).slice(-3000));
     return;
   }
-
-  // Accepts direct reads and destructuring with all three required credentials,
-  // including an additional APPLE_KEYCHAIN_PROFILE in the same declaration.
-  const checksEnv =
-    /process\.env\.(APPLE_ID|APPLE_ID_PASSWORD|APPLE_TEAM_ID)/.test(source) ||
-    /\{(?=[^}]*\bAPPLE_ID\b)(?=[^}]*\bAPPLE_ID_PASSWORD\b)(?=[^}]*\bAPPLE_TEAM_ID\b)[^}]+\}\s*=\s*process\.env/.test(
-      source
-    );
-  const checksWarn = /console\.warn/.test(source);
-  const skips = /Skipping notarization/.test(source);
-
-  if (!(checksEnv && checksWarn && skips)) {
-    fail(
-      'notarize: notarize.cjs has no loud-skip path for missing APPLE_* secrets ' +
-        `(env check: ${checksEnv}, warn: ${checksWarn}, skip: ${skips}). With no secrets in the ` +
-        'repo, electron-builder would die silently after "searching for node modules" — ' +
-        'restore the skip-with-warn block (desktop-v1.1.1 incident, PR #182).'
-    );
-    return;
-  }
-  pass('notarize: notarize.cjs skips loudly (console.warn + return) when APPLE_* secrets are absent');
-
-  const macosJob = Object.entries(jobs).find(
-    ([name, text]) => /runs-on:\s*macos/.test(text) && /electron-builder/.test(text)
-  );
-  if (macosJob && !/APPLE_ID/.test(macosJob[1])) {
-    fail(
-      `notarize: macOS job \`${macosJob[0]}\` does not map APPLE_* secrets into env — ` +
-        'if secrets are ever provisioned, notarization would silently never run.'
-    );
-  } else if (macosJob) {
-    pass(
-      `notarize: macOS job \`${macosJob[0]}\` maps APPLE_* secrets (note: this script cannot ` +
-        'verify the secrets exist in repo settings — if absent, the skip path above applies)'
-    );
+  pass('notarize: missing credentials, ad-hoc signatures and wrong teams fail CI; valid authentication remains supported');
+  const macosJob = Object.entries(jobs).find(([, text]) => /runs-on:\s*macos/.test(text) && /electron-builder/.test(text));
+  if (!macosJob || !/setup-macos-release-signing\.py/.test(macosJob[1]) ||
+      !/verify-macos-release-signing\.py/.test(macosJob[1]) || !/forceCodeSigning=true/.test(macosJob[1]) ||
+      /ALLTERNIT_RUNTIME_ALLOW_ADHOC/.test(macosJob[1])) {
+    fail('notarize: macOS release must configure Developer ID, force code signing and validate the final notarized apps');
+  } else {
+    pass('notarize: macOS release configures signing early and verifies both final apps');
   }
 }
 
