@@ -285,6 +285,44 @@ declare class Sandbox extends HeyApiClient {
     toggle(options?: Parameters<typeof sandboxToggle>[0]): any;
 }
 declare class Session extends HeyApiClient {
+    /** Returns runtime state, including pending transitions and unsupported harnesses. */
+    guidance(options: {
+        path: {
+            sessionID: string;
+        };
+        query?: {
+            directory?: string;
+        };
+        headers?: HeadersInit;
+    }): Promise<({
+        data: import("../guidance.js").GuidanceStateV1;
+        error: undefined;
+    } | {
+        data: undefined;
+        error: unknown;
+    }) & {
+        request: Request;
+        response: Response;
+    }>;
+    setGuidance(options: {
+        path: {
+            sessionID: string;
+        };
+        body: import("../guidance.js").GuidancePatch;
+        query?: {
+            directory?: string;
+        };
+        headers?: HeadersInit;
+    }): Promise<({
+        data: import("../guidance.js").GuidanceStateV1;
+        error: undefined;
+    } | {
+        data: undefined;
+        error: unknown;
+    }) & {
+        request: Request;
+        response: Response;
+    }>;
     private convertOptions;
     abort(options?: Parameters<typeof sessionAbort>[0]): any;
     allstatus(options?: Parameters<typeof sessionAllStatus>[0]): any;

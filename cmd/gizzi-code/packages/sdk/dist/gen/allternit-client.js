@@ -615,6 +615,18 @@ class Sandbox extends HeyApiClient {
     }
 }
 class Session extends HeyApiClient {
+    /** Returns runtime state, including pending transitions and unsupported harnesses. */
+    guidance(options) {
+        return this.client.get({
+            ...options, url: "/session/{sessionID}/guidance",
+        });
+    }
+    setGuidance(options) {
+        return this.client.patch({
+            ...options, url: "/session/{sessionID}/guidance",
+            headers: { "Content-Type": "application/json", ...options.headers },
+        });
+    }
     clear(options) {
         const { sessionID } = options?.path ?? {};
         return this.client.post({
