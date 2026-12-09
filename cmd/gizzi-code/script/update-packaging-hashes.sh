@@ -114,7 +114,9 @@ if winget.exists() and "windows-x64" in hashes:
 # every manifest fail its checksum (they sat at 2.0.5 with newer hashes).
 def sub_version(path: pathlib.Path, pattern: str) -> None:
     if path.exists():
-        path.write_text(re.sub(pattern, rf'\g<1>{version}\g<2>', path.read_text(), count=1, flags=re.M))
+        text = path.read_text()
+        if "@@VERSION@@" not in text:
+            path.write_text(re.sub(pattern, rf'\g<1>{version}\g<2>', text, count=1, flags=re.M))
 
 sub_version(root / "packaging/homebrew/gizzi-code.rb", r'^(\s*version ")[^"]+(")')
 sub_version(root / "cli-package/install/gizzi.rb", r'^(\s*version ")[^"]+(")')
@@ -124,7 +126,7 @@ if scoop.exists():
     old = m.group(1) if m else None
     # The live url pins a version too (only autoupdate uses $version).
     text = re.sub(r'(gizzi-code/v)\d+\.\d+\.\d+(/gizzi-code-v)\d+\.\d+\.\d+', rf'\g<1>{version}\g<2>{version}', text)
-    if old and old != version:
+    if old and old != "@@VERSION@@" and old != version:
         text = text.replace(f'"version": "{old}"', f'"version": "{version}"')
     scoop.write_text(text)
 sub_version(root / "packaging/arch/PKGBUILD", r'^(pkgver=)[^\n]+()')
