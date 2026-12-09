@@ -144,6 +144,27 @@ if [ "${COMPONENTS[*]}" = voice-docker ]; then
   fi
   export OPENSSL_DIR=/opt/openssl OPENSSL_STATIC=1
   cd /src
+  # Cargo may restore sherpa's build-script output without its downloaded native
+  # archives. The upstream script accepts an existing lib/ directory, even when
+  # the static libraries were pruned from it. Re-run that script and re-extract
+  # only this locked version when any required static library is absent.
+  SHERPA_VERSION=$(awk '/^name = "sherpa-onnx-sys"$/ { found=1; next } found && /^version = / { gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+  [[ "$SHERPA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || { echo "cannot resolve locked sherpa-onnx-sys version" >&2; exit 1; }
+  case "$TARGET" in
+    x86_64-*) SHERPA_ARCH=x64 ;;
+    aarch64-*) SHERPA_ARCH=aarch64 ;;
+    *) echo "unsupported Linux voice target: $TARGET" >&2; exit 1 ;;
+  esac
+  SHERPA_NATIVE_CACHE="${CARGO_TARGET_DIR:-/src/target}/sherpa-onnx-prebuilt/sherpa-onnx-v$SHERPA_VERSION-linux-$SHERPA_ARCH-static-lib"
+  SHERPA_NATIVE_READY=true
+  for SHERPA_LIB in sherpa-onnx-c-api sherpa-onnx-core kaldi-decoder-core sherpa-onnx-kaldifst-core sherpa-onnx-fstfar sherpa-onnx-fst kaldi-native-fbank-core kissfft-float piper_phonemize espeak-ng ucd onnxruntime ssentencepiece_core; do
+    if [ ! -f "$SHERPA_NATIVE_CACHE/lib/lib$SHERPA_LIB.a" ]; then SHERPA_NATIVE_READY=false; break; fi
+  done
+  if [ "$SHERPA_NATIVE_READY" = false ]; then
+    echo "Restaging missing sherpa-onnx $SHERPA_VERSION native libraries ($SHERPA_ARCH)"
+    cargo clean --release --target "$TARGET" -p "sherpa-onnx-sys@$SHERPA_VERSION"
+    rm -rf "$SHERPA_NATIVE_CACHE"
+  fi
   cargo build --release --locked -p voice-service -p allternit-tts --target "$TARGET"
   install -m 0755 "$CARGO_TARGET_DIR/$TARGET/release/voice-service" /out/allternit-voice-service
   install -m 0755 "$CARGO_TARGET_DIR/$TARGET/release/allternit-tts" /out/allternit-tts
