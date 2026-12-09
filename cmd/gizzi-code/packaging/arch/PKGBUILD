@@ -8,7 +8,9 @@ url="https://docs.gizziio.com"
 license=('Apache-2.0')
 depends=('ripgrep')  # Glob/Grep use rg on PATH (not statically linked)
 # Release assets are version-named tarballs (tag gizzi-code/v${pkgver})
-source=("https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v${pkgver}/gizzi-code-v${pkgver}-linux-${CARCH}.tar.gz")
+# Arch uses x86_64/aarch64; published assets use x64/arm64.
+source_x86_64=("https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v${pkgver}/gizzi-code-v${pkgver}-linux-x64.tar.gz")
+source_aarch64=("https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v${pkgver}/gizzi-code-v${pkgver}-linux-arm64.tar.gz")
 sha256sums_x86_64=('bcbf6e6de94415ed6878c8b5f2916ab1e208513ea85e097e2bbcc938b1d761b3')
 sha256sums_aarch64=('afb19a286905014a6cd788842078179c6834a06456865d9b00a65a6850854468')
 
