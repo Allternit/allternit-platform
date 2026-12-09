@@ -1,5 +1,17 @@
 # Allternit Desktop Release Package
 
+## Voice dependency cache
+
+Windows and macOS use `scripts/restore-voice-native-cache.sh` before each voice target. The helper checks all 13 static libraries for the locked sherpa version. A missing library clears only that dependency and its extracted native directory, so Cargo reruns the download and link setup.
+
+The Linux voice build checks that all required static libraries for the locked
+Sherpa version exist inside the container's native cache. Cargo's cached build-script
+output can survive when the downloaded native libraries are absent. In that
+case, the build cleans only `sherpa-onnx-sys` and removes that version's extracted
+native directory, so Sherpa runs its download/extraction again. Other Rust
+dependencies stay cached. This applies to both x64 and arm64 and preserves the
+existing Ubuntu 18.04/glibc 2.27 build floor.
+
 ## Status: READY FOR DISTRIBUTION
 
 The desktop app has been prepared for distribution. Here's what's been done and what needs to happen:
