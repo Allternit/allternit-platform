@@ -165,8 +165,9 @@ internal fun ShellDrawer(
     // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
     val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
     var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
-    // Recents count: the Edit sheet's Recents tab and the arrange header share one state.
-    val recentsCount = com.allternit.feature.computer.ShellEditPrefs.recentsCount(pinContext)
+    // The editor and arrange header share this drawer's Recents count.
+    val editMode = com.allternit.feature.computer.DrawerEditMode.of(mode.raw).id
+    val recentsCount = com.allternit.feature.computer.ShellEditPrefs.drawerRecents(pinContext, editMode)
     var customizing by remember { mutableStateOf(false) }
     var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
     var renamingId by remember { mutableStateOf<String?>(null) }
@@ -174,10 +175,10 @@ internal fun ShellDrawer(
     var deleteFor by remember { mutableStateOf<String?>(null) }
     val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
     val isCustomizing = customizing && hasSections
-    // ACI rail (Shell IA 12-04 A5, web AciRailViews): every view from the ACI home store, Big cards on top; ⋯ edits it.
+    // The ACI store supplies its tab rows; each other drawer reads its own view and widget choices.
     val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
-    val railIcons = com.allternit.feature.computer.ShellEditPrefs.railIcons(pinContext)
-    val railViewRows = com.allternit.feature.computer.ShellEditPrefs.railViews(pinContext)
+    val railViewRows = com.allternit.feature.computer.ShellEditPrefs.drawerViews(pinContext, editMode)
+    val drawerWidgets = com.allternit.feature.computer.ShellEditPrefs.drawerWidgets(pinContext, editMode)
     LaunchedEffect(mode, account?.userId) {
         if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
     }
@@ -275,9 +276,22 @@ internal fun ShellDrawer(
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {
+              if (mode != ShellMode.Aci) {
+                items(railViewRows, key = { "rv-$it" }) { id -> AciViewRow(id, lit = false, onClick = { onOpenView(id) }) }
+                drawerWidgets.chunked(2).forEachIndexed { i, pair ->
+                    item(key = "drawer-widgets-$i") {
+                        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { id ->
+                                val target = when (id) { "chat" -> ShellMode.Home; "code" -> ShellMode.Code; "bot" -> ShellMode.Bots; else -> null }
+                                if (target != null) DrawerModeWidget(target, onClick = { onPickMode(target) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                                else AciBigCard(id, lit = false, onClick = { onOpenView(id) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+              }
               if (rail != null) rail() else {
-                // Bots row: the Bots rail opens over this mode; closing it returns here (O6). Not on the Bots rail itself.
-                if (mode != ShellMode.Bots) item(key = "bots-row") { BotsRow(waiting = botsWaiting, onClick = onBots) }
                 if (mode == ShellMode.Aci) aciRailViews(
                     views = aciViews,
                     active = aciActiveView,
@@ -285,39 +299,10 @@ internal fun ShellDrawer(
                     onOpen = onOpenView,
                 ) else {
                 // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
-                if (railIcons.isNotEmpty()) item(key = "drawer-icons") {
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(railIcons.size) { index ->
-                            val id = railIcons[index]
-                            val meta = com.allternit.feature.computer.AciViews.meta(id)
-                            androidx.compose.material3.IconButton(
-                                onClick = { onOpenView(id) },
-                                modifier = Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(c.bgPrimary).testTag("drawerShortcut_$id"),
-                            ) { Icon(painterResource(meta.icon), meta.label, tint = c.textPrimary, modifier = Modifier.size(20.dp)) }
-                        }
-                    }
-                }
-                items(railViewRows, key = { "rv-$it" }) { id ->
-                    val meta = com.allternit.feature.computer.AciViews.meta(id)
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                            .clickable(role = Role.Button) { onOpenRailView(id) }
-                            .padding(horizontal = 20.dp).testTag("drawerRailView_$id"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
-                        Text(meta.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1)
-                    }
-                }
                 if (isCustomizing) railCustomizeHeader(
                     pendingChat = pendingChat,
                     recentsCount = recentsCount,
-                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setRecentsCount(pinContext, it) },
+                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setDrawerRecents(pinContext, editMode, it) },
                     onNewSection = ::newSection,
                     onDone = { customizing = false; pendingChat = null; renamingId = null },
                     onClearPending = { pendingChat = null },
@@ -454,10 +439,10 @@ internal fun ShellDrawer(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, c.bgPrimary))),
             )
             }
-            // Mounted bottom: More (opens ACI) on Home and Code, Group chats on the Bots rail, then the footer. No divider.
+            // Fixed bottom row: ACI on Home and Code, Group chats on Bots, then the footer.
             if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
             // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
-            if (rail != null) botsBottom?.invoke()
+            if (mode == ShellMode.Bots) botsBottom?.invoke()
             DrawerFooter(
                 mode = mode,
                 account = account,
@@ -514,8 +499,8 @@ private val ShellMode.seeAllLabel: String
     }
 
 /**
- * The ACI rail's views (A5; web src/shell/rail/AciRailViews.tsx): "Views ⋯", the Big cards two to a row (live line:
- * "Recent: host" for Browser, "2 of 3 online" for Computers), then every other shown view in the user's order, the one
+ * The ACI drawer has all tab rows in saved order, followed by two independent widgets (live line:
+ * "Recent: host" for Browser, "2 of 3 online" for Computers). The one
  * on screen lit. ⋯ opens the one Edit sheet on its Rail tab (Eoj 12-07), the same sheet as ACI home's ✎.
  * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`.
  */
@@ -542,7 +527,10 @@ private fun LazyListScope.aciRailViews(
         }
     }
     val shown = views.visible
-    val big = shown.filter { it in views.big }
+    items(shown, key = { "aci-row-$it" }) { id ->
+        AciViewRow(id, lit = active == id, onClick = { onOpen(id) })
+    }
+    val big = views.big.filter { it in com.allternit.feature.computer.AciViews.ids }.take(2)
     big.chunked(2).forEachIndexed { i, pair ->
         val rowKey = "aci-big-$i"
         item(key = rowKey) {
@@ -555,8 +543,20 @@ private fun LazyListScope.aciRailViews(
             }
         }
     }
-    items(shown.filter { it !in views.big }, key = { "aci-row-$it" }) { id ->
-        AciViewRow(id, lit = active == id, onClick = { onOpen(id) })
+
+}
+
+/** A mode widget uses the same native glyph and routes through the shell's mode action. */
+@Composable
+private fun DrawerModeWidget(mode: ShellMode, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.clip(shape).background(c.bgPrimary).border(1.dp, c.borderSubtle, shape)
+        .clickable(role = Role.Button, onClickLabel = "Open ${mode.label}", onClick = onClick)
+        .padding(10.dp).testTag("drawerModeWidget_${mode.raw}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        com.allternit.core.design.ModeGlyph(mode.glyph, tint = mode.accent, size = 18.dp)
+        Text(mode.label, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("Open ${mode.label}", color = c.textSecondary, fontSize = 12.sp)
     }
 }
 
@@ -696,12 +696,8 @@ private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-            // D1 (Eoj 12-05): "ACI" with the long name in small type under it (web row, ai #1663).
-            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                Text("ACI", color = c.textPrimary, fontSize = 16.sp)
-                Text("Allternit Computer Interface", color = c.textSecondary, fontSize = 12.sp)
-            }
+            Icon(painterResource(DesignR.drawable.ph_squares_four), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+            Text("ACI", color = c.textPrimary, fontSize = 16.sp)
         }
         // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
         Box(
@@ -1088,6 +1084,10 @@ private fun DrawerFooter(
                     )
                 }
                 androidx.compose.material3.HorizontalDivider()
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Edit drawer", color = c.textPrimary, fontSize = 15.sp) },
+                    onClick = { statusMenu = false; com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail },
+                )
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text("Account settings", color = c.textPrimary, fontSize = 15.sp) },
                     onClick = { statusMenu = false; onSettings() },

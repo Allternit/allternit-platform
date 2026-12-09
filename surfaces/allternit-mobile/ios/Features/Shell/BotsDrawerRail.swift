@@ -23,6 +23,7 @@ struct BotsDrawerRail: View {
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
+    @ObservedObject private var railViews = RailViewsStore.shared
     @AppStorage("allternit-rail-bot-bots") private var botsExpanded = true
     /// Read marks per group chat (JSON); the Group chats row counts what is newer.
     @AppStorage(GroupReadMarks.key) private var groupMarksJSON = ""
@@ -133,6 +134,23 @@ struct BotsDrawerRail: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let onOpenView {
+                        ForEach(railViews.views(for: .bots), id: \.self) { id in
+                            Button { onOpenView(id) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: RailViewMeta.symbol(id)).frame(width: 22)
+                                    Text(RailViewMeta.label(id)).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .font(.system(size: 16))
+                                .foregroundColor(Color("TextPrimary"))
+                                .padding(.horizontal, 12).frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DrawerRowPressStyle())
+                            .accessibilityIdentifier("botsRailViewRow-\(id)")
+                        }
+                    }
                     if let onOpenView {
                         RailBigPreviews(onOpen: onOpenView)
                             .padding(.top, 6)

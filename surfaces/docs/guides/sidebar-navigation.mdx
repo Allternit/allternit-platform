@@ -9,13 +9,13 @@ The sidebar (the rail) is the same list on Desktop, the web phone layout, the PW
 Prepared for the build train (Shell IA 12-04). Not live until the train ships it.
 </Note>
 
-To change what the rail shows, open the shared **Edit** sheet from the drawer **⋯**. See [Edit the rail, widgets, dock and modes](/guides/edit-sheet).
+To change what the rail shows, open the shared **Edit** sheet from the drawer **⋯**. See [Edit your drawer](/guides/edit-sheet).
 
 ## Switcher: Home, Code, Bots and ACI
 
 The switcher offers **Home**, **Code**, **Bots** and **ACI** (Allternit Computer Interface). Pick one from the mode pill on Desktop or the round mode orb on a phone. Bots opens the Bots rail over your current workspace.
 
-- **Bots row.** At the top of the Home and Code rails (and the ACI rail) a **Bots** row opens the Bots rail. While it is open, the switcher shows Bots. Close it by picking a mode, or by closing the rail: you go back to the mode you came from. A saved Bots link or a bot notification opens Home with the Bots rail.
+- **Bots.** Select Bots in the mode switcher or use a Bots widget. The former separate Bots row is removed from the other drawers. While the Bots rail is open, the switcher shows Bots. A saved Bots link or bot notification opens Home with the Bots rail.
 - **Wordmark.** Click the wordmark at the top of the rail to go to that mode's home: Home opens a new chat, Code opens Code home, ACI opens ACI home, Bots opens Bots home. The drawer header does the same on a phone.
 - **Orb.** On a phone the orb is a solid circle with a thin border. It opens to the left over the wordmark, so it never runs off the right edge.
 
@@ -31,21 +31,24 @@ From the top down:
 
 1. **Header.** Wordmark, and the mode pill (Desktop) or the orb (phone).
 2. **New.** On Desktop, **New ▾** sits at the top. On a phone, **New** is the pill in the footer, and tapping it opens the same menu upward. The menu has **New chat**, **New Code session**, **New automation task**, **New project** and **New section**. The phone menu on iOS and Android also has **Quick task** and **Continue CLI session**. On Desktop the **Quick task** icon (picture in picture) is at the far right of the New row, and **Continue CLI session** is in **Recents actions**. **New** is plain at rest; it is filled only while that mode's new or home page is on screen.
-3. **Bots row.**
+3. **Your tabs and widgets.** The selected mode keeps its own tab order and two widget slots.
 4. **Pinned.**
-5. **Add to rail** views, then **your sections** (see below).
+5. **Your sections** (see below).
 6. **Recents.** Your last 3, 5 or 10 (the default is 10). **See all in Sessions** (Home) or **See all in Code sessions** (Code) opens that mode's Sessions view in List, Grid or Deck. Bot chats show under **Bots**, not in Recents.
-7. **Bottom.** On Desktop: **More** and **Search** (⌘K). On a phone: **More** only. There is no divider; the list fades above these rows.
-8. **Footer.** Desktop: your account, **Inbox** and **Phones**. Phone: your account (opens Settings), a **Search** icon, **Phones**, **Inbox** and the **New** pill.
+7. **Bottom.** The fixed **ACI** row opens ACI. Desktop also shows **Search** (⌘K). There is no divider; the list fades above these rows.
+8. **Footer.** Your account and the existing search, inbox, phone or New controls. **Edit drawer** is beside the account on Desktop, web phone and iPhone; Android offers it in the account menu. It stays available in Bots.
 
 ## Customize: sections, Add to rail and Recents
 
-Open the drawer **⋯**, then **Edit**. The editor has **Rail**, **Widgets**, **Dock**, **Modes** and **Recents** tabs; Android has no Dock tab. Changes save on this device.
+Open the drawer **⋯**, then **Edit**. Four mode orbs select **Home**, **Code**, **ACI** or **Bots** for editing. One scroll contains that mode's tabs, two widget slots and its settings. The workspace mode stays unchanged. Changes save on this device.
 
-- **Rail → Add a view** adds a view row. **Pinned chats** opens the chat picker. Both stay usable while the lists show reorder handles.
-- **Rail → Drawer icons** adds round shortcuts with the same shape as Search. Select a view to add its icon; select it again to remove it. Each icon opens that view. The shortcuts scroll horizontally on a narrow drawer and follow the order added.
-- **Modes** offers Home, Code, Bots and ACI. Reorder or hide entries and choose the drawer or composer switcher. At least one entry and one switcher location stay enabled. Saved two-entry preferences gain Bots and ACI automatically.
-- **Web layout scope:** editing a mode that follows All modes creates its own layout on the first change. Switching off its own layout restores inheritance.
+- **Tabs:** reorder with the grip, remove with minus, or choose **Add a tab**. Home and Code end with the fixed ACI row. Bots ends with Group chats.
+- **Widgets:** choose up to two cards for the selected mode.
+- **Home and Code:** manage Recents, pinned chats and Sections. ACI shows Dock settings where a dock exists.
+- **Mode switcher:** choose its placement at the end. All four modes remain reachable.
+- The drawer body has tabs and widgets. The former round view shortcut row has been removed. Header and account icons remain.
+
+See [Edit your drawer](/guides/edit-sheet) for the full editor.
 
 The drawer also has an arrange action for sections:
 
@@ -57,12 +60,7 @@ Touch screens have no drag. On a phone, use the **+** picker, or tap a chat and 
 
 ## The ACI rail
 
-**More** opens ACI. ACI has no sessions: it holds every view. Its rail shows:
-
-1. The **Bots** row.
-2. **Views ⋯**. This is the same list as the **✎** on ACI home. Hide, reorder, mark **Big** or **Reset** in either place.
-3. The **Big** cards on top. By default these are **Browser** and **Computers**, each with a live line such as "2 of 3 online".
-4. Every other view in your order. The default is Projects, Artifacts, Automation Tasks, Catalog, Files, Freeweights Studio, ACI Extensions, Teach, Meetings and Phones.
+**ACI** opens the view launcher. ACI has no sessions. Its rail shows the tab heading and Edit action, every visible tab in your chosen order, then your selected widget cards. The Edit action opens the same editor as **✎** on ACI home.
 
 The Pages menu in Home and Code lists the mode's own pages and ends with **More**. Views that live in ACI are not repeated there.
 
@@ -75,7 +73,7 @@ ACI opens on its home page. It uses the ACI Browser view's background.
 - **View cards.** Every view is a card in List, Grid or Deck. List shows rows. Grid and Deck show a live miniature of the real view (Automation Tasks, Projects, Artifacts, Catalog, Computers and so on), not clickable inside, with a panel in front: the view's icon and name, and one live line. With nothing to show, the card says so. **Big** cards span the full width. Previews load one after another, and only a few at a time on a phone.
 - **Browser card.** It looks like a browser: a tab strip with your open tabs, back, forward and reload, the address bar, and your last page (or the start page).
 - **Layout.** List rows are 58 pt tall. Grid has two columns. Deck is one tall card per screen, scrolling down.
-- **✎ Edit sheet.** Opens the shared editor on **Widgets**. Use **Rail** to reorder or hide views and **Dock** on iOS and web to choose dock entries. **Modes** and **Recents** use the same settings as the drawer editor.
+- **✎ Edit sheet.** Opens the shared editor for ACI. The tab list, widget slots and Dock settings are in one scroll. Select another mode orb to edit its drawer.
 - **Bottom dock.** On iOS and the web phone/PWA home, pinned view icons sit beside the mode orb. The dock fits its visible icons and padding; fewer pins make a shorter dock. It scrolls horizontally when the icons exceed the available width and disappears when no views are pinned. Android uses an address bar instead of a shortcut dock.
 
 ## Add a computer

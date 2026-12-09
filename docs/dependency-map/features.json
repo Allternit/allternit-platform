@@ -6548,7 +6548,10 @@
         "allternit-ai/src/shell/rail/SessionHoverPreview.tsx",
         "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
         "allternit-ai/src/shell/rail/EditSheet.tsx",
-        "allternit-ai/src/shell/rail/RailViews.tsx"
+        "allternit-ai/src/shell/rail/RailViews.tsx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
       ],
       "decisions": [
         {
@@ -6558,6 +6561,10 @@
         {
           "on": "2026-12-08",
           "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Eoj selected Option A: four mode orbs above one scrolling drawer editor; one tab list and two widget slots per mode, Home/Code Recents and Sections, ACI dock where present, switcher placement at end. Category tabs, Layout for chips and round drawer-body shortcuts removed. Prepared in PR-based worktrees; runtime verification pending."
         }
       ],
       "evidence": [
@@ -6578,7 +6585,10 @@
         "allternit-ai/src/components/composer-deck",
         "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
         "allternit-ai/src/shell/rail/EditSheet.tsx",
-        "allternit-ai/src/shell/rail/RailViews.tsx"
+        "allternit-ai/src/shell/rail/RailViews.tsx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
       ],
       "decisions": [
         {
@@ -6588,6 +6598,10 @@
         {
           "on": "2026-12-08",
           "note": "Drawer editor correction (Eoj 2026-12-08, PR 3838 and ai 1748): Add a view and Pinned chats use explicit navigation buttons during reordering; the switcher offers Home, Code, Bots and ACI; round view shortcuts use device-local allternit:rail:icons. Code prepared, runtime verification pending."
+        },
+        {
+          "on": "2026-12-08",
+          "note": "Eoj selected Option A: four mode orbs above one scrolling drawer editor; one tab list and two widget slots per mode, Home/Code Recents and Sections, ACI dock where present, switcher placement at end. Category tabs, Layout for chips and round drawer-body shortcuts removed. Prepared in PR-based worktrees; runtime verification pending."
         }
       ],
       "evidence": [

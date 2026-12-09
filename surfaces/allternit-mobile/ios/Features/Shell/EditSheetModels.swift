@@ -22,26 +22,69 @@ final class RailViewsStore: ObservableObject {
     static let shared = RailViewsStore()
     static let key = "allternit:rail:views"
     @Published private(set) var views: [String]
-    @Published private(set) var icons: [String]
+    @Published private var layouts: [String: [String: Any]]
     private let defaults: UserDefaults
+    private static let layoutsKey = "allternit:rail:mode-layouts"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let iconData = defaults.string(forKey: "allternit:rail:icons").flatMap { $0.data(using: .utf8) }
-        let savedIcons = iconData.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-        var iconSeen = Set<String>()
-        icons = savedIcons.filter { ShellIA.aciViewIds.contains($0) && iconSeen.insert($0).inserted }
         let raw = defaults.string(forKey: Self.key).flatMap { $0.data(using: .utf8) }
         let list = raw.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] } ?? []
-        var seen = Set<String>()
-        views = list.filter { ShellIA.aciViewIds.contains($0) && seen.insert($0).inserted }
+        views = Self.validViews(list)
+        let profiles = defaults.string(forKey: Self.layoutsKey).flatMap { $0.data(using: .utf8) }
+        layouts = profiles.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: [String: Any]] } ?? [:]
     }
 
-    func toggleIcon(_ id: String) {
+    private static func validViews(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { ShellIA.aciViewIds.contains($0) && seen.insert($0).inserted }
+    }
+    private static func scope(_ mode: ShellMode) -> String {
+        switch mode { case .home: return "chat"; case .code: return "code"; case .bots: return "bot"; case .aci: return "browser" }
+    }
+    func views(for mode: ShellMode) -> [String] {
+        if let list = layouts[Self.scope(mode)]?["views"] as? [String] { return Self.validViews(list) }
+        return mode == .bots ? [] : views
+    }
+    func toggle(_ id: String, in mode: ShellMode) {
         guard ShellIA.aciViewIds.contains(id) else { return }
-        if icons.contains(id) { icons.removeAll { $0 == id } } else { icons.append(id) }
-        if let data = try? JSONEncoder().encode(icons), let text = String(data: data, encoding: .utf8) {
-            defaults.set(text, forKey: "allternit:rail:icons")
+        let now = views(for: mode)
+        set("views", now.contains(id) ? now.filter { $0 != id } : now + [id], in: mode)
+    }
+    func move(fromOffsets source: IndexSet, toOffset destination: Int, in mode: ShellMode) {
+        var ids = views(for: mode)
+        ids.move(fromOffsets: source, toOffset: destination)
+        set("views", ids, in: mode)
+    }
+    func recentsCount(for mode: ShellMode) -> Int {
+        let value = layouts[Self.scope(mode)]?["recentsCount"] as? Int
+            ?? (defaults.object(forKey: RailRecentsPrefs.countKey) as? Int) ?? RailRecentsPrefs.defaultCount
+        return RailRecentsPrefs.options.contains(value) ? value : RailRecentsPrefs.defaultCount
+    }
+    func recentsMore(for mode: ShellMode) -> Bool {
+        layouts[Self.scope(mode)]?["recentsMore"] as? Bool ?? (defaults.object(forKey: RailRecentsPrefs.moreKey) as? Bool) ?? true
+    }
+    func recentsSeeAll(for mode: ShellMode) -> Bool {
+        layouts[Self.scope(mode)]?["recentsSeeAll"] as? Bool ?? (defaults.object(forKey: RailRecentsPrefs.seeAllKey) as? Bool) ?? true
+    }
+    func set(_ field: String, _ value: Any, in mode: ShellMode) {
+        var layout = layouts[Self.scope(mode)] ?? [:]
+        layout[field] = value
+        layouts[Self.scope(mode)] = layout
+        saveLayouts()
+    }
+    func reset(_ mode: ShellMode) {
+        var layout = layouts[Self.scope(mode)] ?? [:]
+        layout["views"] = [String]()
+        layout["recentsCount"] = RailRecentsPrefs.defaultCount
+        layout["recentsMore"] = true
+        layout["recentsSeeAll"] = true
+        layouts[Self.scope(mode)] = layout
+        saveLayouts()
+    }
+    private func saveLayouts() {
+        if let data = try? JSONSerialization.data(withJSONObject: layouts), let text = String(data: data, encoding: .utf8) {
+            defaults.set(text, forKey: Self.layoutsKey)
         }
     }
     func contains(_ id: String) -> Bool { views.contains(id) }
@@ -87,8 +130,7 @@ final class ModesPrefs: ObservableObject {
         }
         let saved = modes(obj["order"])
         order = saved + Self.all.filter { !saved.contains($0) }
-        let h = modes(obj["hidden"])
-        hidden = h.count >= Self.all.count ? [] : h
+        hidden = [] // All four modes stay reachable; the editor changes placement only.
         let rail = (obj["inRail"] as? Bool) ?? true
         let composer = (obj["inComposer"] as? Bool) ?? false
         inRail = rail || !composer

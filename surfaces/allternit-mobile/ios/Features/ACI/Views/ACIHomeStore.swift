@@ -172,6 +172,24 @@ final class ACIHomeStore: ObservableObject {
         save()
     }
 
+    /// Reorder only the visible tabs; hidden tabs retain their relative order.
+    func moveVisible(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var shown = visible
+        shown.move(fromOffsets: source, toOffset: destination)
+        order = shown + order.filter { hidden.contains($0) }
+        save()
+    }
+    func resetBig(for mode: ShellMode) { writeBig(ShellIA.aciDefaultBig, mode: mode) }
+
+    /// Reset the ACI drawer without erasing other modes' widget choices.
+    func resetAciLayout() {
+        order = ShellIA.aciItemIds
+        hidden = ShellIA.aciDefaultHidden
+        dock = ShellIA.aciDockDefaultPins
+        bigOverrides[ShellMode.aci.rawValue] = ShellIA.aciDefaultBig
+        save()
+    }
+
     /// Reset to O5: order, hidden, Big, layout and widgets.
     func reset() {
         order = ShellIA.aciItemIds

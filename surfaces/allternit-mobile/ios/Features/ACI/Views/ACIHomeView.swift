@@ -286,6 +286,7 @@ struct ACIHomeView: View {
         .task { await live.refresh() }
         .sheet(isPresented: $editing) {
             EditRailSheet(chats: [], startTab: .widgets)
+                .environmentObject(modeStore)
         }
         .aciViewSheets($viewSheet)
         .accessibilityIdentifier("aciHome")
@@ -584,8 +585,8 @@ struct ACIDrawerViewList: View {
     }
 
     var body: some View {
-        // Every Big preview (views and modes) drops out of the row list, so nothing shows twice.
-        let rest = store.visible.filter { !store.isBig($0, in: modeStore.shellMode) }
+        // Tab order stays independent of the two widget slots below the tabs.
+        let rest = store.visible
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 Text("Views")
@@ -609,9 +610,6 @@ struct ACIDrawerViewList: View {
             }
             .padding(.leading, 12)
             .padding(.top, 10)
-
-            // Big views: the shared rail previews (same in every drawer).
-            RailBigPreviews(onOpen: onOpen)
 
             ForEach(rest, id: \.self) { id in
                 Button {
@@ -639,6 +637,7 @@ struct ACIDrawerViewList: View {
                 .accessibilityAddTraits(lit(id) ? .isSelected : [])
                 .accessibilityIdentifier("aciDrawerView\(id)")
             }
+            RailBigPreviews(onOpen: onOpen)
         }
         .aciViewSheets($viewSheet)
     }

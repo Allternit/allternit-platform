@@ -220,8 +220,6 @@ struct HistorySidebarView: View {
     /// The user's own sections and the Recents count (Shell IA I3).
     @ObservedObject private var railSections = RailSectionsStore.shared
     @ObservedObject private var railViewRows = RailViewsStore.shared
-    /// Big previews: a Big item hides its own row.
-    @ObservedObject private var aciBig = ACIHomeStore.shared
     @ObservedObject private var store = ShellSessionsStore.shared
     @ObservedObject private var usage = UsageStore.shared
 
@@ -281,8 +279,9 @@ struct HistorySidebarView: View {
     @State private var isEditRailPresented = false
     /// Recents rows past the preview that "Show N more" has opened (Desktop recentsExtra).
     @State private var recentsExtra = 0
-    @AppStorage(RailRecentsPrefs.moreKey) private var recentsMore = true
-    @AppStorage(RailRecentsPrefs.seeAllKey) private var recentsSeeAll = true
+    private var recentsCount: Int { railViewRows.recentsCount(for: modeStore.shellMode) }
+    private var recentsMore: Bool { railViewRows.recentsMore(for: modeStore.shellMode) }
+    private var recentsSeeAll: Bool { railViewRows.recentsSeeAll(for: modeStore.shellMode) }
     @State private var isConnectorsPresented = false
     /// "Continue CLI session": the surface the picked-up session opens in.
     @State private var cliPickerSurface: CLIPickerSurface? = nil
@@ -404,13 +403,15 @@ struct HistorySidebarView: View {
             }
         }
         .sheet(isPresented: $isAciEditPresented) {
-            EditRailSheet(chats: sectionCandidates, startTab: .rail)
+            EditRailSheet(chats: store.sessions.filter { $0.active && !$0.archived }, startTab: .rail)
+                .environmentObject(modeStore)
         }
         .sheet(isPresented: $isCustomizePresented) {
             CustomizeSheet()
         }
         .sheet(isPresented: $isEditRailPresented) {
-            EditRailSheet(chats: sectionCandidates)
+            EditRailSheet(chats: store.sessions.filter { $0.active && !$0.archived })
+                .environmentObject(modeStore)
         }
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
@@ -617,36 +618,13 @@ struct HistorySidebarView: View {
             .listRowBackground(Color.clear)
             .accessibilityHidden(true)
 
-            // Up to 2 Big previews on top of Home and Code (ACI draws them inside its list).
-            if modeStore.shellMode != .aci {
-                RailBigPreviews(onOpen: openSectionView)
-                    .drawerRow()
-            }
-
-            // A row never repeats a Big preview (Eoj 12-07: Bots big + Bots row = two).
-            if !aciBig.isBig("mode.bots", in: modeStore.shellMode) {
-                botsRow
-            }
-
             if modeStore.shellMode == .aci {
-                // ACI has no sessions (Shell IA 12-04): every view, Big ones as cards on top.
+                // ACI has no sessions: one ordered tab list, then the selected widgets.
                 ACIDrawerViewList(onOpen: openSectionView, onEdit: { isAciEditPresented = true })
                     .drawerRow()
             } else {
                 // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
-                if !railViewRows.icons.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(railViewRows.icons, id: \.self) { id in
-                                roundButton(systemName: RailViewMeta.symbol(id), label: RailViewMeta.label(id), id: "drawerShortcut-\(id)") {
-                                    Haptics.light()
-                                    openSectionView(id)
-                                }
-                            }
-                        }.padding(.horizontal, 14).padding(.vertical, 6)
-                    }.drawerRow(inset: false)
-                }
-                ForEach(railViewRows.views, id: \.self) { id in
+                ForEach(railViewRows.views(for: modeStore.shellMode), id: \.self) { id in
                     Button {
                         Haptics.light()
                         openSectionView(id)
@@ -670,6 +648,9 @@ struct HistorySidebarView: View {
                     .drawerRow()
                     .accessibilityIdentifier("railViewRow-\(id)")
                 }
+
+                RailBigPreviews(onOpen: openSectionView)
+                    .drawerRow()
 
                 if !pinnedSessions.isEmpty {
                     sectionLabel("Pinned")
@@ -811,8 +792,8 @@ struct HistorySidebarView: View {
         .accessibilityIdentifier("drawerBotsRow")
     }
 
-    /// How many Recents show (the shared rail setting: 3, 5 or 10; default 10).
-    private var recentsLimit: Int { railSections.recentsCount }
+    /// Use the current drawer's saved count, including the legacy fallback.
+    private var recentsLimit: Int { recentsCount }
 
 
     /// "See all in Sessions" / "See all in Code sessions": that mode's
@@ -845,14 +826,10 @@ struct HistorySidebarView: View {
     /// Recents · filter. "See all" is the row under the list (`seeAllRow`).
     private var recentsLabel: some View {
         HStack(spacing: 2) {
-            Text(isCustomizing && hasSections ? "Recents · show" : "Recents")
+            Text("Recents")
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            if isCustomizing && hasSections {
-                RailRecentsCountSetting(value: railSections.recentsCount) { railSections.setRecentsCount($0) }
-            } else {
-                recentsFilterMenu
-            }
+            recentsFilterMenu
         }
         .font(.system(size: 14))
         .foregroundColor(Color("TextSecondary"))
@@ -1195,6 +1172,10 @@ struct HistorySidebarView: View {
             moreRow
             HStack(spacing: 10) {
                 accountAvatar
+                roundButton(systemName: "slider.horizontal.3", label: "Edit drawer", id: "drawerEdit") {
+                    Haptics.light()
+                    isEditRailPresented = true
+                }
                 // The pull-to-search button, now the footer's Search icon.
                 pullSearchButton
                 Spacer(minLength: 0)
@@ -1210,8 +1191,7 @@ struct HistorySidebarView: View {
         .background(Color("BgPrimary").allowsHitTesting(false))
     }
 
-    /// The one bottom block of every rail: the ACI row (More opens ACI, its ⋯ opens Edit rail).
-    /// The Bots rail adds its Group chats row directly above.
+    /// Fixed final tabs: ACI in Home/Code, Group chats in Bots.
     @ViewBuilder
     private var moreRow: some View {
         if hasSections || modeStore.shellMode == .bots {
@@ -1219,15 +1199,16 @@ struct HistorySidebarView: View {
                 if modeStore.shellMode == .bots {
                     BotsGroupChatsRow(onOpen: { openBotRoute($0) })
                 }
-                DrawerAciRow(
-                    onOpenAci: {
-                        selectedSessionId = nil
-                        // More lands on ACI home, where every view lives.
-                        ACINavStore.shared.goHome()
-                        go(.aci)
-                    },
-                    onMore: { isEditRailPresented = true }
-                )
+                if modeStore.shellMode != .bots {
+                    DrawerAciRow(
+                        onOpenAci: {
+                            selectedSessionId = nil
+                            ACINavStore.shared.goHome()
+                            go(.aci)
+                        },
+                        onMore: { isEditRailPresented = true }
+                    )
+                }
             }
         }
     }
@@ -1731,24 +1712,25 @@ enum RailRecentsPrefs {
 }
 
 /// Edit (Eoj 12-07; web EditSheet): the ONE editor for the drawer, widgets, dock, modes and recents. It replaces
-/// Edit rail and Edit ACI home. Every entry point opens it; the entry point only picks the tab (ACI row ⋯ and the ACI
-/// drawer's Views ⋯ → Rail, ACI home ✎ → Widgets). Taps only.
+/// Edit rail and Edit ACI home. Every entry point opens the current mode. Four mode orbs select the
+/// drawer to edit; one scrolling list contains tabs, widgets and that mode's settings.
 struct EditRailSheet: View {
     /// Chats that can be pinned or put in a section (this mode's open chats).
     let chats: [AgentSession]
+    /// Kept for existing entry points; the unified sheet always opens on the current mode.
     var startTab: EditTab = .rail
 
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var modeStore: AppModeStore
+    @ObservedObject private var sessionStore = ShellSessionsStore.shared
     @ObservedObject private var sections = RailSectionsStore.shared
     @ObservedObject private var pins = RailPinsStore.shared
     @ObservedObject private var aciStore = ACIHomeStore.shared
-    @AppStorage(RailRecentsPrefs.moreKey) private var more = true
-    @AppStorage(RailRecentsPrefs.seeAllKey) private var seeAll = true
     @ObservedObject private var railViews = RailViewsStore.shared
     @ObservedObject private var modes = ModesPrefs.shared
-    @State private var tab: EditTab = .rail
+    @State private var selectedMode: ShellMode = .home
+    @State private var didInitialize = false
     @State private var confirmReset = false
-    @State private var viewsPickerOpen = false
     @State private var pinsPickerOpen = false
 
     @State private var bigSlot = 0
@@ -1762,9 +1744,14 @@ struct EditRailSheet: View {
 
     private struct PickerTarget: Identifiable { let id: String }
 
+    private var modeChats: [AgentSession] {
+        let candidates = sessionStore.hasLoaded ? sessionStore.sessions : chats
+        return candidates.filter { $0.active && !$0.archived && ShellSessionsStore.belongs($0, to: selectedMode) }
+    }
+
     private var pinnedChats: [AgentSession] {
         let ids = Set(pins.pins.map(\.id))
-        return chats.filter { ids.contains($0.id) }
+        return modeChats.filter { ids.contains($0.id) }
     }
 
     private static let widgetLabels: [String: String] = [
@@ -1773,32 +1760,24 @@ struct EditRailSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Picker("Edit", selection: $tab) {
-                        ForEach(EditTab.allCases) { Text($0.title).tag($0) }
+            VStack(spacing: 0) {
+                modeOrbs
+                List {
+                    tabsSection
+                    widgetsTab
+                    if selectedMode == .home || selectedMode == .code {
+                        recentsTab
+                        sectionsSection
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("editTabs")
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-
-                switch tab {
-                case .rail: railTab
-                case .widgets: widgetsTab
-                case .dock: dockTab
-                case .modes: modesTab
-                case .recents: recentsTab
+                    if selectedMode == .aci { dockTab }
+                    modesTab
                 }
             }
-            // Drag handles for the ordered lists (ACI views, rail views, modes); rows' buttons still work.
-            .environment(\.editMode, .constant(tab == .rail || tab == .modes ? .active : .inactive))
+            .environment(\.editMode, .constant(.inactive))
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $bigPickerOpen) { BigPreviewPickerView(slot: bigSlot) }
-            .navigationDestination(isPresented: $viewsPickerOpen) { RailViewsPickerView().environment(\.editMode, .constant(.inactive)) }
-            .navigationDestination(isPresented: $pinsPickerOpen) { RailPinPickerView(chats: chats).environment(\.editMode, .constant(.inactive)) }
+            .navigationDestination(isPresented: $pinsPickerOpen) { RailPinPickerView(chats: modeChats).environment(\.editMode, .constant(.inactive)) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Reset") { confirmReset = true }.accessibilityIdentifier("editReset")
@@ -1807,14 +1786,14 @@ struct EditRailSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .confirmationDialog("Reset \(tab.title)?", isPresented: $confirmReset, titleVisibility: .visible) {
+            .confirmationDialog("Reset \(selectedMode.label) drawer?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) { reset() }
             }
             .sheet(item: Binding(
                 get: { pickerSectionId.map { PickerTarget(id: $0) } },
                 set: { pickerSectionId = $0?.id }
             )) { target in
-                RailAddToSectionSheet(store: sections, sectionId: target.id, chats: chats)
+                RailAddToSectionSheet(store: sections, sectionId: target.id, chats: modeChats)
             }
             .alert("Rename section", isPresented: Binding(get: { renameId != nil }, set: { if !$0 { renameId = nil } })) {
                 TextField("Name", text: $renameDraft)
@@ -1839,48 +1818,113 @@ struct EditRailSheet: View {
                 Text("The views and chats in it stay where they are.")
             }
         }
-        .onAppear { tab = startTab }
+        .onAppear {
+            guard !didInitialize else { return }
+            didInitialize = true
+            selectedMode = modeStore.shellMode
+            aciStore.bigEditScope = modeStore.shellMode
+        }
+        .task { if !sessionStore.hasLoaded { await sessionStore.load() } }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
-    private func reset() {
-        switch tab {
-        case .modes: modes.reset()
-        case .recents: sections.setRecentsCount(RailRecentsPrefs.defaultCount); more = true; seeAll = true
-        default: aciStore.reset()
+    private var modeOrbs: some View {
+        HStack(spacing: 12) {
+            ForEach([ShellMode.home, .code, .aci, .bots], id: \.self) { mode in
+                Button {
+                    Haptics.selection()
+                    selectedMode = mode
+                    aciStore.bigEditScope = mode
+                } label: {
+                    VStack(spacing: 6) {
+                        ModeGlyphView(kind: mode.glyph, size: 24)
+                            .foregroundColor(Color("TextPrimary"))
+                            .frame(width: 46, height: 46)
+                            .background(Circle().fill(Color(selectedMode == mode ? "FillNeutral" : "BgPanel")))
+                            .overlay(Circle().stroke(Color(selectedMode == mode ? "TextPrimary" : "BorderSubtle"), lineWidth: 1))
+                        Text(mode.label).font(.system(size: 12, weight: selectedMode == mode ? .semibold : .regular))
+                            .foregroundColor(Color("TextPrimary"))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit \(mode.label) drawer")
+                .accessibilityAddTraits(selectedMode == mode ? .isSelected : [])
+                .accessibilityIdentifier("editModeOrb-\(mode.rawValue)")
+            }
         }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
     }
 
-    @ViewBuilder private var railTab: some View {
-        Section {
-            ForEach(aciStore.order, id: \.self) { id in aciRow(id) }
-                .onMove { aciStore.move(fromOffsets: $0, toOffset: $1) }
-        } header: {
-            Text("ACI views")
-        } footer: {
-            Text("ACI home, the ACI list and the dock follow this order.")
-        }
+    private func reset() {
+        railViews.reset(selectedMode)
+        if selectedMode == .aci { aciStore.resetAciLayout() }
+        else { aciStore.resetBig(for: selectedMode) }
+    }
 
+    private var tabIds: [String] {
+        selectedMode == .aci ? aciStore.visible : railViews.views(for: selectedMode)
+    }
+    private var addableIds: [String] {
+        selectedMode == .aci ? aciStore.order.filter(aciStore.isHidden) : ShellIA.aciViewIds.filter { !tabIds.contains($0) }
+    }
+
+    @ViewBuilder private var tabsSection: some View {
         Section {
-            ForEach(railViews.views, id: \.self) { id in
+            ForEach(tabIds, id: \.self) { id in
                 HStack(spacing: 12) {
-                    Image(systemName: RailViewMeta.symbol(id)).foregroundColor(Color("TextSecondary")).frame(width: 22)
-                    Text(RailViewMeta.label(id)).foregroundColor(Color("TextPrimary"))
+                    ACIViewIcon(id: id).foregroundColor(Color("TextSecondary")).frame(width: 24)
+                    Text(ACIViewMeta.label(id)).foregroundColor(Color("TextPrimary"))
                     Spacer()
-                    Button { Haptics.selection(); railViews.toggle(id) } label: {
-                        Image(systemName: "minus.circle.fill").font(.system(size: 20)).foregroundColor(Color("TextTertiary")).frame(width: 36, height: 36)
+                    Button {
+                        Haptics.selection()
+                        if selectedMode == .aci { aciStore.toggleHidden(id) }
+                        else { railViews.toggle(id, in: selectedMode) }
+                    } label: {
+                        Image(systemName: "minus.circle.fill").font(.system(size: 20))
+                            .foregroundColor(Color("TextTertiary")).frame(width: 36, height: 36)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(RailViewMeta.label(id)) from the drawer")
+                    .accessibilityLabel("Remove \(ACIViewMeta.label(id)) tab")
                 }
-                .accessibilityIdentifier("editRailViewRow-\(id)")
+                .accessibilityIdentifier("editTabRow-\(id)")
             }
-            .onMove { railViews.move(fromOffsets: $0, toOffset: $1) }
-            Button { viewsPickerOpen = true } label: { Label("Add a view", systemImage: "plus") }
-                .buttonStyle(.borderless)
+            .onMove { source, destination in
+                if selectedMode == .aci { aciStore.moveVisible(fromOffsets: source, toOffset: destination) }
+                else { railViews.move(fromOffsets: source, toOffset: destination, in: selectedMode) }
+            }
+            if selectedMode != .aci {
+                HStack {
+                    Label(selectedMode == .bots ? "Group chats" : "ACI", systemImage: selectedMode == .bots ? "person.2" : "square.grid.2x2")
+                    Spacer()
+                    Image(systemName: "lock.fill").foregroundColor(Color("TextTertiary"))
+                }
+                .moveDisabled(true)
+                .accessibilityLabel(selectedMode == .bots ? "Group chats, fixed last tab" : "ACI, fixed last tab")
+            }
+            if !addableIds.isEmpty {
+                Menu {
+                    ForEach(addableIds, id: \.self) { id in
+                        Button {
+                            if selectedMode == .aci { aciStore.toggleHidden(id) }
+                            else { railViews.toggle(id, in: selectedMode) }
+                        } label: { Label(ACIViewMeta.label(id), systemImage: ACIViewMeta.symbol(id)) }
+                    }
+                } label: { Label("Add a tab", systemImage: "plus") }
                 .environment(\.editMode, .constant(.inactive))
-                .accessibilityIdentifier("editRailViews")
+                .accessibilityIdentifier("editAddTab")
+                .moveDisabled(true)
+            }
+        } header: { Text("Tabs") } footer: { Text("Drag to reorder. Remove a tab with minus, or add it back below.") }
+        .environment(\.editMode, .constant(.active))
+    }
+
+    @ViewBuilder private var sectionsSection: some View {
+        Section {
             Button { pinsPickerOpen = true } label: {
                 HStack {
                     Label("Pinned chats", systemImage: "pin")
@@ -1888,26 +1932,9 @@ struct EditRailSheet: View {
                     if !pinnedChats.isEmpty { Text("\(pinnedChats.count)").foregroundColor(Color("TextTertiary")) }
                 }
             }
-            .environment(\.editMode, .constant(.inactive))
             .buttonStyle(.borderless)
             .accessibilityIdentifier("editRailPins")
-        } header: {
-            Text("On the Home and Code drawer")
-        } footer: {
-            Text("A view added here is its own row. Use a section to put views in a folder.")
         }
-
-        Section {
-            ForEach(aciStore.order, id: \.self) { id in
-                Toggle(isOn: Binding(get: { railViews.icons.contains(id) }, set: { _ in railViews.toggleIcon(id) })) {
-                    Label(RailViewMeta.label(id), systemImage: RailViewMeta.symbol(id))
-                }
-                .accessibilityIdentifier("editDrawerIcon-\(id)")
-            }
-        } header: { Text("Drawer icons") } footer: {
-            Text("Add round shortcuts like Search. Each icon opens its view. Icons follow the order you add them.")
-        }
-
         Section {
             ForEach(Array(sections.sections.enumerated()), id: \.element.id) { index, section in
                 sectionRow(section, index: index)
@@ -1927,32 +1954,16 @@ struct EditRailSheet: View {
         }
     }
 
-    private func aciRow(_ id: String) -> some View {
-        let hidden = aciStore.isHidden(id)
-        return HStack(spacing: 10) {
-            ACIViewIcon(id: id).foregroundColor(Color(hidden ? "TextTertiary" : "TextSecondary")).frame(width: 24)
-            Text(ACIViewMeta.label(id)).foregroundColor(Color(hidden ? "TextTertiary" : "TextPrimary")).lineLimit(1)
-            Spacer(minLength: 4)
-            Button { Haptics.selection(); aciStore.toggleHidden(id) } label: {
-                Image(systemName: hidden ? "plus.circle.fill" : "minus.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundColor(Color(hidden ? "AccentPrimary" : "TextTertiary"))
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(hidden ? "Show \(ACIViewMeta.label(id))" : "Hide \(ACIViewMeta.label(id))")
-        }
-        .accessibilityIdentifier("editAciRow-\(id)")
-    }
-
     @ViewBuilder private var widgetsTab: some View {
         Section {
-            BigPreviewSlots { bigSlot = $0; bigPickerOpen = true }
+            BigPreviewSlots(onPick: { bigSlot = $0; bigPickerOpen = true }, mode: selectedMode)
         }
-        Section("ACI home widgets") {
-            ForEach(ACIHomeStore.widgetIds, id: \.self) { id in
-                Toggle(Self.widgetLabels[id] ?? id, isOn: Binding(get: { aciStore.showsWidget(id) }, set: { _ in aciStore.toggleWidget(id) }))
-                    .tint(Color("AccentPrimary"))
+        if selectedMode == .aci {
+            Section("ACI home widgets") {
+                ForEach(ACIHomeStore.widgetIds, id: \.self) { id in
+                    Toggle(Self.widgetLabels[id] ?? id, isOn: Binding(get: { aciStore.showsWidget(id) }, set: { _ in aciStore.toggleWidget(id) }))
+                        .tint(Color("AccentPrimary"))
+                }
             }
         }
     }
@@ -1972,57 +1983,48 @@ struct EditRailSheet: View {
         } header: {
             Text("In the dock · rail order")
         } footer: {
-            Text("The dock shows these in the ACI views order. Change the order on the Rail tab.")
+            Text("The dock follows the tab order above and fits the number of pinned icons.")
         }
     }
 
-    @ViewBuilder private var modesTab: some View {
+    private var modesTab: some View {
         Section {
-            ForEach(modes.order, id: \.self) { m in
-                let hidden = modes.hidden.contains(m)
-                HStack {
-                    Text(m.label).foregroundColor(Color(hidden ? "TextTertiary" : "TextPrimary"))
-                    Spacer()
-                    Button { Haptics.selection(); modes.toggleHidden(m) } label: {
-                        Image(systemName: hidden ? "plus.circle.fill" : "minus.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(Color(hidden ? "AccentPrimary" : "TextTertiary"))
-                            .frame(width: 36, height: 36)
+            Picker("Mode switcher", selection: Binding(
+                get: { modes.inComposer && modes.inRail ? "both" : modes.inComposer ? "composer" : "drawer" },
+                set: { place in
+                    if place == "both" {
+                        modes.setInRail(true)
+                        modes.setInComposer(true)
+                    } else if place == "composer" {
+                        modes.setInComposer(true)
+                        modes.setInRail(false)
+                    } else {
+                        modes.setInRail(true)
+                        modes.setInComposer(false)
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(!hidden && modes.shown.count <= 1)
-                    .accessibilityLabel(hidden ? "Show \(m.label)" : "Hide \(m.label)")
                 }
-                .accessibilityIdentifier("editMode-\(m.rawValue)")
+            )) {
+                Text("In the drawer").tag("drawer")
+                Text("Above the composer").tag("composer")
+                Text("In both places").tag("both")
             }
-            .onMove { modes.move(fromOffsets: $0, toOffset: $1) }
-        } header: {
-            Text("Modes")
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("editModeSwitcherPlace")
         } footer: {
-            Text("ACI and Bots have their own rows in the drawer.")
-        }
-        Section {
-            Toggle("In the drawer", isOn: Binding(get: { modes.inRail }, set: { modes.setInRail($0) }))
-                .tint(Color("AccentPrimary")).accessibilityIdentifier("editModesInRail")
-            Toggle("Above the composer", isOn: Binding(get: { modes.inComposer }, set: { modes.setInComposer($0) }))
-                .tint(Color("AccentPrimary")).accessibilityIdentifier("editModesInComposer")
-        } header: {
-            Text("Show the mode switcher")
-        } footer: {
-            Text("One stays on, so you can always change mode.")
+            Text("Home, Code, ACI and Bots stay available in the switcher.")
         }
     }
 
     @ViewBuilder private var recentsTab: some View {
         Section {
-            Picker("Recents shown", selection: Binding(get: { sections.recentsCount }, set: { sections.setRecentsCount($0) })) {
+            Picker("Recents shown", selection: Binding(get: { railViews.recentsCount(for: selectedMode) }, set: { railViews.set("recentsCount", $0, in: selectedMode) })) {
                 ForEach(RailRecentsPrefs.options, id: \.self) { Text("\($0)").tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("editRailCount")
-            Toggle("Show more in the drawer", isOn: $more)
+            Toggle("Show more in the drawer", isOn: Binding(get: { railViews.recentsMore(for: selectedMode) }, set: { railViews.set("recentsMore", $0, in: selectedMode) }))
                 .accessibilityIdentifier("editRailMore")
-            Toggle("See all", isOn: $seeAll)
+            Toggle("See all", isOn: Binding(get: { railViews.recentsSeeAll(for: selectedMode) }, set: { railViews.set("recentsSeeAll", $0, in: selectedMode) }))
                 .accessibilityIdentifier("editRailSeeAll")
         } header: {
             Text("Recents")
@@ -2088,16 +2090,17 @@ struct EditRailSheet: View {
 /// Edit > Rail > Add a view: tap an ACI view to add it to the drawer as its own row, or take it off (Eoj 12-07:
 /// plain rows, not a folder; sections hold folders).
 struct RailViewsPickerView: View {
+    var mode: ShellMode = .home
     @ObservedObject private var railViews = RailViewsStore.shared
 
     var body: some View {
         List {
             Section("Views from ACI") {
                 ForEach(ShellIA.aciViewIds, id: \.self) { id in
-                    let isIn = railViews.contains(id)
+                    let isIn = railViews.views(for: mode).contains(id)
                     Button {
                         Haptics.selection()
-                        railViews.toggle(id)
+                        railViews.toggle(id, in: mode)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: RailViewMeta.symbol(id))

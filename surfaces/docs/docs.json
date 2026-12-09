@@ -477,7 +477,8 @@
               "dev/aci-image-jobs",
               "dev/shared-art",
               "dev/refresh-catalog",
-              "dev/catalog-contract"
+              "dev/catalog-contract",
+              "dev/drawer-editor"
             ],
             "icon": "/icons/book.svg"
           },
