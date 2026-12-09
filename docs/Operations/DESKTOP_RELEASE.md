@@ -186,3 +186,12 @@ pnpm rebuild
 ⏳ Website deploy: NEED TO UPLOAD  
 
 **Next Action**: Run `pnpm run build:electron:dmg` in the desktop directory to create the distributable installer.
+
+## App Store Siri metadata validation
+
+Apple rejected iOS 1.0.4 build 62 after upload with error 90626 because an App
+Intent description contained “iPhone.” Keep those descriptions device-neutral,
+such as “this device,” and inspect generated App Intents metadata in the Release
+archive before uploading. A successful Transporter upload only confirms delivery;
+check the App Store Connect build upload state for processing errors before
+reporting that a build is available in TestFlight.
