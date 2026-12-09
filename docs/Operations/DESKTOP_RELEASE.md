@@ -1,6 +1,6 @@
 # Allternit Desktop Release Package
 
-## Linux voice dependency cache
+## Voice dependency cache
 
 The Linux voice build checks that all required static libraries for the locked
 Sherpa version exist inside the container's native cache. Cargo's cached build-script
@@ -196,3 +196,5 @@ pnpm rebuild
 ⏳ Website deploy: NEED TO UPLOAD  
 
 **Next Action**: Run `pnpm run build:electron:dmg` in the desktop directory to create the distributable installer.
+
+Windows and macOS use `scripts/restore-voice-native-cache.sh` before each voice target. The helper checks all 13 static libraries for the locked sherpa version. A missing library clears only that dependency and its extracted native directory, so Cargo reruns the download and link setup.

@@ -291,7 +291,9 @@ jobs:
         # prepare-platform-static hard-requires both in resources/bin.
         # Both apple targets are already installed for the allternit-api build.
         run: |
+          bash scripts/restore-voice-native-cache.sh x86_64-apple-darwin
           cargo build --release -p voice-service -p allternit-tts --target x86_64-apple-darwin
+          bash scripts/restore-voice-native-cache.sh aarch64-apple-darwin
           cargo build --release -p voice-service -p allternit-tts --target aarch64-apple-darwin
           mkdir -p surfaces/allternit-desktop/resources/bin
           lipo -create \
@@ -747,6 +749,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
+          bash scripts/restore-voice-native-cache.sh x86_64-pc-windows-msvc
           cargo build --release -p voice-service -p allternit-tts --target x86_64-pc-windows-msvc
           mkdir -p surfaces/allternit-desktop/resources/bin
           cp target/x86_64-pc-windows-msvc/release/voice-service.exe \
