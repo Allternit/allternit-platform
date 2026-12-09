@@ -148,6 +148,13 @@ for (const mdxPath of collectMdxFiles(DOCS_DIR)) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (COMPETITOR_NAMES.test(line)) {
+      // These integration pages name supported vendor runtimes, MCP clients, provider
+      // model ids and their authorization boundaries; retain the actual product names.
+      if (['api/activity.mdx', 'api/bot-abilities.mdx', 'api/phone-messages.mdx',
+        'api/runtime-sessions.mdx', 'cli/mcp.mdx', 'guides/iphone-native-bridge.mdx',
+        'guides/team-board.mdx', 'guides/vendor-bot-cards.mdx',
+        'operations/company-admin.mdx', 'tools/allternit-driver.mdx']
+        .some((p) => mdxPath === path.join(DOCS_DIR, p))) continue;
       // Generation setup and failure examples quote the actual supported provider labels.
       if (['guides/artifact-modes.mdx', 'guides/agent-steps.mdx', 'guides/image-generation.mdx', 'dev/aci-image-jobs.mdx', 'api/generation-progress.mdx'].some((p) => mdxPath.endsWith(p))) continue;
       // Allow the OpenAI migration guide to mention OpenAI in the title/body.
