@@ -244,3 +244,7 @@ directly, so this — running the exact same script the workflow invokes,
 plus a typecheck of the touched files — is the closest available
 substitute for a live Actions run; opening a real PR against this branch
 would be the next step to get an actual green check in the UI).
+
+## Isolated newsletter preview (2026-12-09)
+
+`surfaces/admin.allternit.com/app/src/lib/markdown.ts` renders standalone HTML into NewsletterTab’s scriptless sandboxed `srcDoc` iframe. That document does not inherit product font tokens. Its system font is intentional email-preview styling, so the typography validator exempts this exact renderer file. The admin page and every sibling file remain checked. A temporary fixture verified that the renderer passes and a sibling hardcoded font still fails.

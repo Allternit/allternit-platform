@@ -22,6 +22,9 @@ APPROVED_FILES = {"DESIGN.md", "typography.css", "typography.json", "validate-ty
 #     product UI (newsletter editions, demo pages, plugin examples, docs)
 # See docs/learnings/CI_ISSUE_6_NOTES.md for the evidence behind each entry.
 EXEMPT_PATH_PREFIXES = [
+    # Newsletter srcDoc is an isolated email preview, without product CSS.
+    # Keep this exception exact; the surrounding admin UI still uses tokens.
+    "surfaces/admin.allternit.com/app/src/lib/markdown.ts",
     "platform/packages/ix",
     "platform/packages/plugin-sdk/docs-site",
     "platform/packages/plugin-sdk/website",

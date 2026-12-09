@@ -50,6 +50,17 @@ jobs:
         run: |
           [ -n "$GH_TOKEN" ] || { echo "::error::secret DESKTOP_RELEASE_TOKEN is not set"; exit 1; }
 
+      - name: Require successful release build
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, subprocess
+          run = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['RUN_ID']}"]))
+          assert run['conclusion'] == 'success', 'Release build must pass before publication'
+          assert run['path'] == '.github/workflows/release-desktop.yml', 'Unexpected build workflow'
+          PYTHON
+
       - name: Download the run's installers
         uses: actions/download-artifact@v4
         with:
@@ -60,6 +71,26 @@ jobs:
           pattern: allternit-desktop-*
           merge-multiple: true
           path: raw
+
+      - name: Require verified macOS signing receipt
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          receipt = json.loads(Path('raw/macos-signing.json').read_text())
+          assert receipt['version'] == os.environ['V']
+          assert {app['arch'] for app in receipt['apps']} == {'arm64', 'x64'}
+          assert all(app['developerID'] and app['notarized'] and app['teamIdentifier'] == 'MQ85968PQP' for app in receipt['apps'])
+          assert len(receipt['dmgSha256']) == 2
+          for name, expected in receipt['dmgSha256'].items():
+              path = Path('raw') / name
+              assert path.parent == Path('raw') and name.endswith('.dmg')
+              digest = hashlib.sha256()
+              with path.open('rb') as stream:
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      digest.update(chunk)
+              assert digest.hexdigest() == expected, 'Installer differs from notarization receipt'
+          PYTHON
 
       - name: Pick the release files
         env:
