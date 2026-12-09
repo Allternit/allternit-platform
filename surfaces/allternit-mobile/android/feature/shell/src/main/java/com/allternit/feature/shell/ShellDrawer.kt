@@ -284,7 +284,7 @@ internal fun ShellDrawer(
                             pair.forEach { id ->
                                 val target = when (id) { "chat" -> ShellMode.Home; "code" -> ShellMode.Code; "bot" -> ShellMode.Bots; else -> null }
                                 if (target != null) DrawerModeWidget(target, onClick = { onPickMode(target) }, modifier = Modifier.weight(1f).fillMaxHeight())
-                                else AciBigCard(id, lit = false, play = settledOpen, onClick = { onOpenView(id) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                                else AciBigCard(id, lit = false, play = settledOpen && aciListStill && !aciReduceMotion && "drawer-widgets-$i" in aciOnScreen, onClick = { onOpenView(id) }, modifier = Modifier.weight(1f).fillMaxHeight())
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
