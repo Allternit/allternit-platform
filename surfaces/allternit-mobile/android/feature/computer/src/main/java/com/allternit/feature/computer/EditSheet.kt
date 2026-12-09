@@ -27,6 +27,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -504,6 +506,20 @@ private fun RecentsTab(mode: String) {
         SwitchRow("See all", ShellEditPrefs.recentsSeeAll(context), "editRecentsSeeAll", first = false) {
             ShellEditPrefs.setRecentsSeeAll(context, !ShellEditPrefs.recentsSeeAll(context))
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, on: Boolean, tag: String, first: Boolean, onToggle: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch) { onToggle() }
+            .then(if (!first) Modifier.topBorder() else Modifier)
+            .padding(horizontal = 12.dp, vertical = 6.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = c.textPrimary, checkedThumbColor = c.bgPrimary))
     }
 }
 
