@@ -7,6 +7,7 @@ pub mod artifacts;
 #[path = "../../allternit-api/src/answer_contract.rs"]
 pub mod answer_contract;
 pub mod auth;
+pub mod interpret;
 #[path = "../../allternit-api/src/net_client.rs"]
 pub mod net_client;
 pub mod carriers;
@@ -526,6 +527,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::voice_recordings::routes())
         // User file uploads to R2 with per-plan caps (presigned PUT/GET); 503 when ALLTERNIT_R2_* is unset.
         .merge(routes::files::routes())
+        .merge(interpret::routes(state.clone()))
         // Review & sign (migration 167): each handler resolves the caller itself; /sign, /decline and
         // /signature take an interactive Clerk session only, never an agent, runtime or API key.
         .merge(routes::sign_requests::routes())
@@ -664,7 +666,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Spaces beta (migration 181): Clerk session or a paired runtime's
         // signed request; membership checked on every route.
         .merge(routes::spaces::routes())
-        // Delivery crew (migration 184): Clerk session only, workspace role per
+        // Delivery crew (migration 187): Clerk session only, workspace role per
         // request (owner / dispatcher / driver); public tracking and the Square
         // webhook authenticate themselves.
         .merge(routes::delivery::routes())
@@ -885,6 +887,10 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 axum::http::HeaderName::from_static("x-request-id"),
                 axum::http::HeaderName::from_static("x-next-cursor"),
                 axum::http::header::CONTENT_DISPOSITION,
+                axum::http::header::ETAG,
+                axum::http::header::CONTENT_RANGE,
+                axum::http::header::ACCEPT_RANGES,
+                axum::http::header::RETRY_AFTER,
                 axum::http::header::WWW_AUTHENTICATE,
             ])
             .allow_methods([
@@ -913,6 +919,11 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 // Agency API: idempotent creates and SSE resume.
                 header::HeaderName::from_static("idempotency-key"),
                 header::HeaderName::from_static("last-event-id"),
+                // Interpret capture admission, revision checks and private media.
+                header::HeaderName::from_static("x-allternit-interpret-session"),
+                header::HeaderName::from_static("x-allternit-interpret-role"),
+                header::HeaderName::from_static("x-allternit-route"),
+                header::RANGE,
                 // Stateless MCP delivery transport (also used by modern MCP clients).
                 header::HeaderName::from_static("mcp-protocol-version"),
                 header::HeaderName::from_static("mcp-method"),

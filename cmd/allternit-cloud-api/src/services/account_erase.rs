@@ -33,6 +33,11 @@ const PROJECT: &str = "project_id IN (SELECT id FROM platform_projects WHERE own
 /// Kept after an account is erased, with the reason. Holds no contact details:
 /// see [`SCRUB`]. Only finance, dispute and audit records belong here.
 pub const RETAIN: &[(&str, &str)] = &[
+    ("interpret_provider_jobs", "dispatch outcomes and dedupe; private content scrubbed by Interpret erasure"),
+    ("interpret_reservations", "finance: prepaid holds and refunds"),
+    ("interpret_usage", "finance: aggregate usage without content"),
+    ("interpret_idempotency", "dedupe: hashes and status only after erasure"),
+    ("interpret_agency_sessions", "finance: which agency allowance paid for a session; ids only, no content"),
     ("users", "empty tombstone: the id only, see the module comment"),
     ("audit_log", "audit trail, contact fields cleared"),
     ("audit_logs", "audit trail, address cleared"),
@@ -53,6 +58,21 @@ pub const RETAIN: &[(&str, &str)] = &[
 /// `(table, condition)`, run in this order with the user id as `$1`. A table
 /// that another table references without a cascade comes after that table.
 pub const ERASE: &[(&str, &str)] = &[
+    ("interpret_uploads", OWNER_USER),
+    ("interpret_connections", USER),
+    ("interpret_participants", USER),
+    ("interpret_objects", OWNER_USER),
+    ("interpret_turns", "actor_id = $1"),
+    // Material this person showed in someone else's conversation (that whole
+    // conversation is already closed by interpret::erase_user).
+    ("interpret_contexts", "source_owner_id = $1"),
+    ("interpret_sessions", OWNER_USER),
+    // Their agency staff record; open requests assigned to them were cancelled
+    // and their audio rooms closed by interpret::erase_user before this runs.
+    ("interpret_agency_staff", USER),
+    // An agency this person funded (staff rows cascade). Its sessions were
+    // owned by this person as payer and are erased above.
+    ("interpret_agencies", "sponsor_user_id = $1"),
     // Delivery: erase a sole-owner workspace; preserve a business with another owner.
     // Events have no FK and must go explicitly before the cascading workspace delete.
     ("dl_events", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
@@ -337,6 +357,11 @@ pub const ERASE: &[(&str, &str)] = &[
 /// Clears the user from rows that stay: kept records, and work that belongs to
 /// someone else. Runs after [`ERASE`], in the same transaction.
 const SCRUB: &[&str] = &[
+    // Requests and corrections in another person's conversation stay readable to
+    // that person; only who asked for or wrote them goes.
+    "UPDATE interpret_reviews SET requester_id = 'deleted' WHERE requester_id = $1",
+    "UPDATE interpret_reviews SET assigned_user_id = 'deleted' WHERE assigned_user_id = $1",
+    "UPDATE interpret_corrections SET reviewer_id = 'deleted' WHERE reviewer_id = $1",
     // Delivery audit and business records in someone else's workspace keep no account attribution.
     "UPDATE dl_workspaces SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
     "UPDATE dl_photos SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
@@ -427,6 +452,9 @@ pub async fn erase_account(state: &ApiState, user_id: &str) -> Result<(), ApiErr
     let db = &state.db;
     run_all(db, &["UPDATE users SET status = 'inactive' WHERE id = $1"], user_id).await?;
     run_all(db, STOP_CHARGES, user_id).await?;
+    crate::interpret::erase_user(db, user_id).await.map_err(|_| {
+        ApiError::ServiceUnavailable("Interpret erasure is pending.".into())
+    })?;
     run_all(db, REVOKE, user_id).await?;
 
     let mut failures: Vec<String> = Vec::new();

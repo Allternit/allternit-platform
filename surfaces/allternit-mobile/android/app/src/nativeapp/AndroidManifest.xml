@@ -31,6 +31,23 @@
     </queries>
 
     <application>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.interpret.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/interpret_file_paths" />
+        </provider>
+        <activity android:name="com.allternit.feature.shell.interpret.InterpretShareActivity"
+            android:exported="true" android:excludeFromRecents="true" android:label="Interpret with Allternit"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/mp4" />
+                <data android:mimeType="video/webm" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="com.allternit.feature.shell.MainActivity"
             android:exported="true"

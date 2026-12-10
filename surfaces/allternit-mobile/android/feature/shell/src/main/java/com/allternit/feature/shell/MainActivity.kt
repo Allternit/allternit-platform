@@ -377,6 +377,7 @@ class MainActivity : ComponentActivity() {
 
     /** An ACTION_VIEW on a content or file Uri (a PDF, text, Word or Excel file) opens in the local document viewer. */
     private fun readOpenedDocument(intent: Intent) {
+        if (com.allternit.feature.shell.interpret.InterpretInbox.accept(intent)) return
         val uri = intent.data
         if (intent.action == Intent.ACTION_VIEW && uri != null && (uri.scheme == "content" || uri.scheme == "file")) openedDocument = uri
     }
