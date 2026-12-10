@@ -185,3 +185,40 @@ For a newly uploaded Interpret microphone/audio-input WAV, POST the normal /api/
 ## Additive source extension, 2026-12-09
 
 See INTERPRET_AGENCY_CONTRACT.ts and the API/operator guides for the current candidate: PDF/text sources, explicit agency/controller/sponsor identity, budget and policy, consented queue/assignment, immutable corrections and real LiveKit human rooms. Shared web adds focused landing/start and staff desk routes. Native iOS includes room controls; Android uses an explicitly labeled browser handoff. None of these source additions establishes deployment or runtime acceptance. Sponsored unauthenticated guests, external plugin/MCP App distribution and actual per-language/pilot evidence remain unfinished. Existing Allternit billing is reused; no new Interpret price or trial was created.
+
+
+## Additive Phase 0 contract, 2026-12-10
+
+All additions are additive; v1 audio, media and existing endpoints are unchanged. Types are in `INTERPRET_CONTRACT_V1.ts` and `INTERPRET_AGENCY_CONTRACT.ts`.
+
+### Speech routes and evidence
+
+Each speech operation (`stt`, `tts`, `liveStt`) of each language reports `{state, provider: "addis"|"azure"|"openai_compat", sttMode: "live"|"segmented", tts: "ready"|"unsupported", reason?, evidence: "validated"|"demo-unreviewed", evidenceId?}` (`SpeechCapability`; the older `Capability` gains these as optional fields). Routes come from env `ALLTERNIT_INTERPRET_SPEECH_ROUTES`. Default: om to addis; so, am, en, es, ar to azure. `openai_compat` is optional per language and always `segmented`. The demo grant label `internal-demo-unreviewed-2026-12` is account-scoped only (never plans); capability reports `evidence: "demo-unreviewed"` and every client shows an "Unreviewed demo" badge.
+
+### DeviceProfile and ConversationMode
+
+`DeviceProfile {deviceClass: phone|tablet|desktop|kiosk|web|link|pack, input, output}` where input and output are `builtin|bluetooth|wired|usb|speakerphone|system_audio`. It is informational and feeds echo policy only; bounded enums, never an authorization input. `ConversationMode` is `personal|face_to_face|two_headset|kiosk|call`, optional on CreateSession and Session (default personal).
+
+Rule: in `face_to_face` and `two_headset`, the controller's own connection may send turns for track B only while no remote participant holds track B. A later join for B is refused (`track-in-use`) while the controller holds it, and the controller is refused while a remote participant holds it.
+
+### Guest (no account)
+
+| Method and path | Request → response |
+|---|---|
+| POST /api/v1/interpret/sessions/:sid/guest-invites | controller only; needs agency `allowGuests` and budget headroom → `{inviteId, url, expiresAt}` |
+| POST /api/v1/interpret/guest/join | public, rate-limited; `{inviteId, secret, clientNonce, consentVersion, language}` → `{guestToken, sessionId, track:"b", expiresAt, limits:{maxTurns:20, maxSeconds:1800, maxSpendMicrousd}}` |
+| DELETE /api/v1/interpret/sessions/:sid/guests/:gid | controller revokes a guest → 204 |
+
+The secret appears only in the URL fragment `#g=<secret>`. Invite expiry is 5 minutes, one use. Join errors: `invite-expired`, `invite-used`, `guests-disabled`, `budget-exhausted`, `rate-limited`. The guest token works only on that session's track B. Sponsor and agency still cannot read transcripts that were not shared.
+
+### Profile
+
+`GET|PUT /api/v1/interpret/profile` with `{languages, consentVersion, consentAt, onboardedAt, deviceProfile}`.
+
+### Agency setup
+
+`GET /api/v1/orgs/:org/interpret/setup-status` returns items `{org, staff, languages, vocabulary, budget, desk, guests}`, each `done|missing`. `POST /api/v1/orgs/:org/interpret/staff-invites` with `{email, role: "staff"|"admin"}`; no org-invite route exists today, so the implementation may use Clerk org invitations server-side. Agency settings gain `allowGuests` (default false) and `guestMaxSpendMicrousd`.
+
+### Wizard prompt bank
+
+`docs/interpret-wizard-prompts.v1.json` maps `promptId` → per language `{text, audio, review: "unreviewed"|"reviewed", reviewer?}`. Shape only here; the file is written in step 0.3.

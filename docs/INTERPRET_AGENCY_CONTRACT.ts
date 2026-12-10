@@ -4,7 +4,7 @@ export type StaffRole = 'manager' | 'reviewer' | 'interpreter';
 export type ReviewState = 'queued' | 'assigned' | 'human' | 'completed' | 'cancelled';
 export interface VocabularyTerm { sourceLanguage: Language; targetLanguage: Language; source: string; target: string }
 export interface AgencyPolicy {
-  displayName: string; enabled: boolean; allowGuests: boolean; directoryListed: boolean;
+  displayName: string; enabled: boolean; allowGuests: boolean; guestMaxSpendMicrousd: number; /* additive; allowGuests default false */ directoryListed: boolean;
   retentionDays: number; monthlyCapMicrousd: number; terminology: VocabularyTerm[];
 }
 export interface Agency {
@@ -27,6 +27,11 @@ export interface HumanRoom {
 }
 export interface GuestInvitation { inviteId: string; secret: string; expiresAt: string; url: string }
 export interface GuestAdmission { sessionId: string; participantId: string; track: 'b'; token: string; expiresAt: string }
+export type SetupItem = 'org' | 'staff' | 'languages' | 'vocabulary' | 'budget' | 'desk' | 'guests';
+/** GET /orgs/:org/interpret/setup-status */
+export interface SetupStatus { items: Record<SetupItem, 'done' | 'missing'> }
+/** POST /orgs/:org/interpret/staff-invites (admin) */
+export interface StaffInviteRequest { email: string; role: 'staff' | 'admin' }
 export interface AgencySessionRequest { session: CreateSession; consentToAgencyReview: boolean }
 /** All /orgs/:org/interpret endpoints require a verified active org session.
  * GET/PUT settings (admin), GET/PUT staff/:user (admin/manager), POST presence,
@@ -38,7 +43,9 @@ export interface AgencySessionRequest { session: CreateSession; consentToAgencyR
  * Personal /sessions/:sid/reviews requests consented review in a configured agency.
  * /sessions/:sid/human-room returns short-lived credentials only after assignment
  * and explicit audio consent. No room token appears in events or records.
- * Planned, unimplemented guest endpoints: POST /sessions/:sid/guest-invites requires controller and agency guest policy.
+ * Guest endpoints (contract 2026-12-10; guest types in INTERPRET_CONTRACT_V1.ts):
+ * DELETE /interpret/sessions/:sid/guests/:gid revokes a guest. Controller-only, no transcript read for sponsor/agency unless shared.
+ * Earlier note: POST /sessions/:sid/guest-invites requires controller and agency guest policy.
  * Public POST /interpret/guest/join exchanges one-use invite+client nonce+consent.
  * Guest bearer permits only the bound B track/session, with 30min/20turn ceiling.
  */

@@ -15,16 +15,49 @@ export type Code =
   | 'media-too-large' | 'media-not-ready' | 'context-expired'
   | 'revision-conflict' | 'idempotency-conflict' | 'operation-in-progress'
   | 'outcome-unknown' | 'ticket-expired' | 'ticket-used' | 'track-in-use'
-  | 'audio-sequence-gap' | 'replay-expired' | 'device-capability-required';
+  | 'audio-sequence-gap' | 'replay-expired' | 'device-capability-required'
+  | GuestError;
 export interface Failure {
   code: Code; message: string; requestId: Id; retryable: boolean;
   retryAfterMs?: number; operationId?: Id; billingUrl?: string;
 }
 export interface Capability {
   state: 'ready' | 'unconfigured' | 'unverified' | 'unsupported' | 'degraded';
-  reason?: Code; provider?: 'openrouter' | 'azure' | 'addis';
+  reason?: Code; provider?: 'openrouter' | 'azure' | 'addis' | 'openai_compat';
   validationId?: string; // operator-recorded evidence; never inferred from key presence
+  /** Additive 2026-12-10, speech ops (stt/tts/liveStt) only. See "Speech routes and evidence". */
+  sttMode?: 'live' | 'segmented'; tts?: 'ready' | 'unsupported';
+  evidence?: 'validated' | 'demo-unreviewed'; evidenceId?: string;
 }
+/** Strict shape of a speech capability entry; `provider` here is never 'openrouter'. */
+export interface SpeechCapability {
+  state: Capability['state']; provider: 'addis' | 'azure' | 'openai_compat';
+  sttMode: 'live' | 'segmented'; tts: 'ready' | 'unsupported'; reason?: Code;
+  evidence: 'validated' | 'demo-unreviewed'; evidenceId?: string;
+}
+/** Grant label that marks demo evidence. Account-scoped only, never a plan; clients show an "Unreviewed demo" badge. */
+export const DEMO_GRANT_LABEL = 'internal-demo-unreviewed-2026-12';
+export type DeviceClass = 'phone' | 'tablet' | 'desktop' | 'kiosk' | 'web' | 'link' | 'pack';
+export type AudioRoute = 'builtin' | 'bluetooth' | 'wired' | 'usb' | 'speakerphone' | 'system_audio';
+/** Informational plus echo policy only; never an authorization input. */
+export interface DeviceProfile { deviceClass: DeviceClass; input: AudioRoute; output: AudioRoute }
+export type ConversationMode = 'personal' | 'face_to_face' | 'two_headset' | 'kiosk' | 'call';
+export interface InterpretProfile {
+  languages: Language[]; consentVersion: string | null; consentAt: string | null;
+  onboardedAt: string | null; deviceProfile: DeviceProfile | null;
+}
+export interface GuestInvite { inviteId: Id; url: string; expiresAt: string } // secret only in url fragment #g=<secret>
+export interface GuestJoin {
+  inviteId: Id; secret: string; clientNonce: string; consentVersion: string; language: Language;
+}
+export interface GuestJoined {
+  guestToken: string; sessionId: Id; track: 'b'; expiresAt: string;
+  limits: { maxTurns: number; maxSeconds: number; maxSpendMicrousd: number };
+}
+export type GuestError = 'invite-expired' | 'invite-used' | 'guests-disabled' | 'budget-exhausted' | 'rate-limited';
+/** Shape of docs/interpret-wizard-prompts.v1.json: promptId -> language -> entry. */
+export interface WizardPrompt { text: string; audio: string | null; review: 'unreviewed' | 'reviewed'; reviewer?: string }
+export type WizardPromptBank = Record<string, Record<Language, WizardPrompt>>;
 export interface Capabilities {
   version: 1; revision: string;
   languages: Record<Language, Record<'text' | 'vision' | 'stt' | 'tts' | 'liveStt', Capability>>;
@@ -38,10 +71,12 @@ export interface Usage {
 }
 export interface CreateSession {
   mode: 'single' | 'two_person'; preferredLanguage: Language;
+  conversationMode?: ConversationMode; // additive; default 'personal'
   tracks: Array<{ track: Track; sourceLanguage: Language; targetLanguage: Language }>;
 }
 export interface Session {
   id: Id; revision: number; mode: 'single' | 'two_person';
+  conversationMode?: ConversationMode;
   preferredLanguage: Language; state: 'open' | 'closed';
   tracks: Array<{ track: Track; sourceLanguage: Language; targetLanguage: Language;
     participantId: Id | null; epoch: number }>;
@@ -131,6 +166,7 @@ export const LIMITS = {
   audioChunkMs: 100, maxAudioChunkMs: 200,
   pendingTurnsPerTrack: 2, activeSessionsPerOwner: 2,
   ticketTtlSeconds: 60, inviteTtlSeconds: 300,
+  guestMaxTurns: 20, guestMaxSeconds: 1800,
   sessionRetentionDays: 30, rawAudioRetentionHours: 24,
   pageSize: 50, maxEventsPage: 200, maxSpeechChunkBytes: 65536,
 } as const;
