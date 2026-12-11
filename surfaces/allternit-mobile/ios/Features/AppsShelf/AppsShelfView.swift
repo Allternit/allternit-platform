@@ -6,6 +6,9 @@ import UIKit
 /// share links. Rows install (consent sheet first), pin, and open.
 struct AppsShelfView: View {
     @StateObject private var model = AppsShelfModel()
+    @StateObject private var texts = DeliveryTextsModel()
+    /// `<order_id>|<message>` left by the app after a photo was added from the share sheet.
+    @State private var draftNotice: String? = OutboxStore.deliveryDraftNotice
     @State private var opened: OpenedApp?
     @State private var stopping: AppsShareLink?
     /// Inside the MCP Apps docking page: no scroll view of its own.
@@ -46,7 +49,11 @@ struct AppsShelfView: View {
             }
         }
         .background(Color("BgPrimary"))
-        .task { await model.refresh() }
+        .task { await model.refresh(); await texts.refresh() }
+        .sheet(item: $texts.reviewing) { hold in
+            DeliveryTextReviewSheet(hold: hold, model: texts)
+                .presentationDetents([.large])
+        }
         .sheet(item: $model.consent) { request in
             AppsConsentSheet(request: request,
                              onAllow: { Task { await model.confirmInstall(request) } },
@@ -96,6 +103,8 @@ struct AppsShelfView: View {
                     .background(Color("FillNeutral"))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                if let draft = draftNotice { deliveryDraftRow(draft) }
+                if show == .all && query.isEmpty { DeliveryTextsSection(model: texts) }
                 if show != .servers {
                     section("Made by you / your org", rows: matching(model.yours), art: .apps,
                             emptyTitle: "No apps yet",
@@ -152,6 +161,39 @@ struct AppsShelfView: View {
                                      onStop: { stopping = link })
                 }
             }
+        }
+    }
+
+    private func deliveryDraftRow(_ raw: String) -> some View {
+        let parts = raw.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        let orderId = parts.first.map(String.init) ?? ""
+        let message = parts.count > 1 ? String(parts[1]) : raw
+        return HStack(spacing: 12) {
+            Text(message).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !orderId.isEmpty, let row = (model.yours + model.servers).first(where: { $0.slug == "delivery" }) {
+                Button("Open draft") { openDraft(row, orderId: orderId) }
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary")).frame(minHeight: 44)
+            }
+            Button("Dismiss") { OutboxStore.deliveryDraftNotice = nil; draftNotice = nil }
+                .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).underline().frame(minHeight: 44)
+        }
+        .padding(12)
+        .background(Color("FillNeutral"))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// Opens the Delivery app on the draft: its hosted link plus `?intake=<order_id>` (same as web).
+    private func openDraft(_ row: AppsShelfRow, orderId: String) {
+        Task {
+            let link = await model.openLink(for: row)
+            guard let base = AppsShelfLinks.openURL(for: link),
+                  var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "intake", value: orderId)]
+            guard let url = parts.url else { return }
+            OutboxStore.deliveryDraftNotice = nil
+            draftNotice = nil
+            opened = OpenedApp(url: url, name: row.name)
         }
     }
 

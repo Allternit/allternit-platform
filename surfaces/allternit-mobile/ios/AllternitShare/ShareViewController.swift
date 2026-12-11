@@ -63,6 +63,7 @@ final class ShareModel: ObservableObject {
         case picking
         case consent
         case saving
+        case deliverySaved
         case failed(String)
     }
 
@@ -110,6 +111,44 @@ final class ShareModel: ObservableObject {
 
     func cancel() { cancelAction() }
     func openApp() { openAppAction() }
+
+    // MARK: Add delivery order
+
+    /// "Add delivery order" shows only for an owner or dispatcher of a delivery workspace
+    /// (the app writes that flag; a 404 or empty list hides it) and only for images.
+    var deliveryAvailable: Bool {
+        OutboxStore.deliveryAccess && AppGroupStore.signedIn && providers.contains {
+            $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+    }
+
+    /// The delivery form shows until it is saving, saved or failed.
+    var showsDeliveryForm: Bool {
+        switch phase {
+        case .saving, .deliverySaved, .failed: return false
+        default: return true
+        }
+    }
+
+    /// Saves the photos for the app to upload and turn into draft orders. Nothing is booked or texted.
+    func sendDelivery() {
+        phase = .saving
+        Task {
+            do {
+                var item = OutboxStore.Item(id: UUID().uuidString, createdAt: Date(), botId: "delivery", botName: "Delivery order")
+                item.delivery = true
+                for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    guard item.files.count < OutboxStore.maxFilesPerItem else { throw ShareError.tooMany }
+                    item.files.append(try await copyFile(provider, type: .image, itemId: item.id))
+                }
+                guard !item.files.isEmpty else { throw ShareError.empty }
+                guard OutboxStore.save(item) else { throw ShareError.storage }
+                phase = .deliverySaved
+            } catch {
+                phase = .failed((error as? ShareError)?.message ?? "Couldn't save this photo. Nothing was added.")
+            }
+        }
+    }
 
     func send() {
         guard let bot = selectedBot else { return }
@@ -249,7 +288,7 @@ final class ShareModel: ObservableObject {
 // MARK: - View
 
 struct ShareView: View {
-    enum Destination: Hashable { case computer, bot }
+    enum Destination: Hashable { case computer, bot, delivery }
 
     @ObservedObject var model: ShareModel
     @ObservedObject var files: FilesShareModel
@@ -267,10 +306,11 @@ struct ShareView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if files.isAvailable && files.phase == .picking && model.phase != .saving {
+                if (files.isAvailable || model.deliveryAvailable) && files.phase == .picking && model.phase != .saving && model.phase != .deliverySaved {
                     Picker("Send to", selection: $destination) {
-                        Text("A computer").tag(Destination.computer)
+                        if files.isAvailable { Text("A computer").tag(Destination.computer) }
                         Text("A bot").tag(Destination.bot)
+                        if model.deliveryAvailable { Text("Delivery order").tag(Destination.delivery) }
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
@@ -278,6 +318,8 @@ struct ShareView: View {
                 }
                 if files.isAvailable && destination == .computer {
                     FilesShareView(model: files, finish: finish)
+                } else if model.deliveryAvailable && destination == .delivery, model.showsDeliveryForm {
+                    deliveryContent
                 } else {
                     content
                 }
@@ -287,6 +329,18 @@ struct ShareView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.cancel() } }
                 }
+        }
+    }
+
+    private var deliveryContent: some View {
+        Form {
+            Section {
+                Text("Makes a draft order from this photo. You check it and book it in Delivery. Nothing is booked and no text is sent.")
+                    .font(.subheadline)
+            }
+            Section {
+                Button("Add delivery order") { model.sendDelivery() }
+            }
         }
     }
 
@@ -326,6 +380,12 @@ struct ShareView: View {
             }.padding()
         case .saving:
             ProgressView("Saving").padding()
+        case .deliverySaved:
+            VStack(spacing: 16) {
+                Text("Added to your delivery drafts. Open Allternit to check the order.").multilineTextAlignment(.center)
+                Button("Open Allternit") { model.openApp() }.buttonStyle(.borderedProminent)
+                Button("Done", action: finish)
+            }.padding()
         case .failed(let message):
             VStack(spacing: 16) {
                 Text(message).multilineTextAlignment(.center)

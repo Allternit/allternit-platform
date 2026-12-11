@@ -38,7 +38,12 @@ final class ShareOutboxDrainer {
             OutboxStore.botProviders = providers
         }
 
-        for var item in OutboxStore.pending() {
+        // "Add delivery order" items go to the delivery workspace, never to a bot.
+        await DeliveryIntakeDrain.refreshAccess()
+        await DeliveryIntakeDrain.drain(OutboxStore.pending())
+        await DeliveryLocationService.shared.refresh()
+
+        for var item in OutboxStore.pending() where item.delivery != true {
             if await send(&item, records: records) {
                 OutboxStore.remove(item)
             } else {

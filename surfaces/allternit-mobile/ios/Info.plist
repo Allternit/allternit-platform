@@ -145,7 +145,9 @@
 		<string>Your bot asked for your exact location to answer you. Allow it once, or keep sharing only your rough area.</string>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Allternit lets Gizzi see roughly where you are when you ask, only after you turn on Location in Device Access. Precise location asks each time.</string>
+	<string>Allternit lets Gizzi see roughly where you are when you ask, only after you turn on Location in Device Access. Precise location asks each time. If you drive deliveries, Allternit also shares where your truck is with your customers while a delivery is marked on the way, so they can see how close you are. It stops when you arrive or finish the route.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Allternit lets Gizzi see roughly where you are when you ask, only after you turn on Location in Device Access. Precise location asks each time. If you drive deliveries, Allternit also shares where your truck is with your customers while a delivery is marked on the way, so they can see how close you are. It stops when you arrive or finish the route.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allternit uses the microphone so you can talk to your agent (voice chat) and dictate messages in chat. Voice runs on this phone; your speech isn't sent to Allternit.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -164,6 +166,7 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>location</string>
 		<string>remote-notification</string>
 	</array>
 	<key>UILaunchScreen</key>
