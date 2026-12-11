@@ -207,8 +207,9 @@ final class DeliveryLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        // Read the status here: CLLocationManager is not Sendable, so it must not cross to the main actor.
+        let status = manager.authorizationStatus
         Task { @MainActor in
-            let status = manager.authorizationStatus
             if status != .notDetermined {
                 let reply = self.permissionReply
                 self.permissionReply = nil
