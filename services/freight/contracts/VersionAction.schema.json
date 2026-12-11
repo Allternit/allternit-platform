@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "exclusiveMinimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "evidence": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    }
+  },
+  "required": [
+    "expected_version",
+    "evidence"
+  ],
+  "title": "VersionAction",
+  "type": "object"
+}

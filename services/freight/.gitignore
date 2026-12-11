@@ -1,0 +1,9 @@
+.venv/
+data/
+*.sqlite*
+*.lockfile
+*.token
+__pycache__/
+*.pyc
+artifacts/
+docs/screenshots/
