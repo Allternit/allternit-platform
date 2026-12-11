@@ -119,7 +119,7 @@ fn seed_triggers(key: &str) -> Value {
     ];
     if key != "removal_only" {
         t.push(
-            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": false }),
+            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": true }),
         );
     }
     if key != "transfer" {
@@ -346,7 +346,7 @@ pub fn stop_effect(
 /// The order summary every list shows. Needs aliases `o` (dl_orders) and `t` (dl_order_types).
 pub const ORDER_SUMMARY: &str = "jsonb_build_object('id', o.id, 'order_no', o.order_no, 'type', t.key, \
     'status', o.status, 'revision', o.revision, 'customer_name', o.customer_name, 'address_text', o.address_text, \
-    'lat', o.lat, 'lng', o.lng, 'geocode_status', o.geocode_status, 'booked_date', o.booked_date, \
+    'lat', o.lat, 'lng', o.lng, 'pickup_location', o.pickup_location, 'geocode_status', o.geocode_status, 'booked_date', o.booked_date, \
     'window_start', o.window_start, 'window_end', o.window_end, 'truck_id', o.truck_id, 'store_id', o.store_id, \
     'payment_status', o.payment_status, 'opted_out', o.opted_out_at IS NOT NULL)";
 
@@ -378,6 +378,7 @@ impl Locked {
 }
 
 pub async fn lock_order(conn: &mut PgConnection, ws: &str, id: &str) -> DlResult<Locked> {
+    texts::lock(conn, ws).await?;
     let row: Option<(Value, Value)> = sqlx::query_as(
         "SELECT to_jsonb(o.*), to_jsonb(t.*) FROM dl_orders o JOIN dl_order_types t ON t.id = o.type_id \
          WHERE o.id = $1 AND o.workspace_id = $2 FOR UPDATE OF o",
@@ -610,6 +611,7 @@ const ITEM_FIELDS: &[&str] = &[
     "is_removal",
     "removal_text",
     "dump_run",
+    "length_in", "width_in", "height_in", "weight_lb", "cargo_zone",
 ];
 const MAX_TEXT: usize = 2_000;
 const MAX_ITEMS: usize = 100;
@@ -693,6 +695,7 @@ async fn replace_items(conn: &mut PgConnection, order_id: &str, items: &Value) -
         let obj = item
             .as_object()
             .ok_or_else(|| DlError::bad("Each item is an object."))?;
+        super::equipment::validate_item(item)?;
         let mut row = pick(obj, ITEM_FIELDS);
         row.insert("id".into(), json!(new_id("dli2_")));
         row.insert("order_id".into(), json!(order_id));
@@ -859,9 +862,10 @@ pub async fn order_bundle(conn: &mut PgConnection, ws: &str, id: &str) -> DlResu
            'stops', COALESCE((SELECT jsonb_agg(to_jsonb(st.*) ORDER BY st.seq) FROM dl_stops st WHERE st.order_id = o.id), '[]'::jsonb), \
            'events', COALESCE((SELECT jsonb_agg(to_jsonb(e.*) ORDER BY e.at, e.id) FROM dl_events e WHERE e.order_id = o.id), '[]'::jsonb), \
            'attempts', COALESCE((SELECT jsonb_agg(to_jsonb(a.*) ORDER BY a.at) FROM dl_attempts a WHERE a.order_id = o.id), '[]'::jsonb), \
-           'messages', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'kind', m.kind, 'status', m.status, \
+           'messages', COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', m.id, 'kind', m.kind, 'status', m.status, \
                'to_last4', m.to_last4, 'expires_at', m.expires_at, \
-               'body', CASE WHEN m.status IN ('held', 'queued') THEN m.body END) ORDER BY m.created_at) \
+               'recipient_e164', CASE WHEN m.status IN ('held','queued') THEN m.to_e164 END, \
+               'body', CASE WHEN m.status IN ('held', 'queued') THEN m.body END)) ORDER BY m.created_at) \
                FROM dl_messages m WHERE m.order_id = o.id), '[]'::jsonb), \
            'payment', (SELECT jsonb_build_object('url', p.url, 'amount_cents', p.amount_cents, 'status', p.status) \
                FROM dl_payment_links p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1), \
@@ -884,11 +888,16 @@ async fn fetch(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     ctx.need_some(Cap::OrdersRead)?;
-    let mut conn = state.db.acquire().await?;
+    let mut conn = state.db.begin().await?;
+    texts::lock(&mut conn, &ctx.workspace_id).await?;
+    let swept = texts::sweep(&mut conn, &ctx.workspace_id).await?;
     if !ctx.is_staff() && !driver_sees_order(&mut conn, &ctx.user_id, &id).await? {
         return Err(DlError::forbidden());
     }
-    Ok(Json(order_bundle(&mut conn, &ctx.workspace_id, &id).await?).into_response())
+    let result = order_bundle(&mut conn, &ctx.workspace_id, &id).await?;
+    conn.commit().await?;
+    fire(&state.db, &ctx.workspace_id, swept);
+    Ok(Json(result).into_response())
 }
 
 async fn create(
@@ -1082,8 +1091,27 @@ async fn patch_order(
         .execute(&mut *tx)
         .await?;
     }
+    if geocode
+        || b.contains_key("items")
+        || set.keys().any(|key| {
+            matches!(
+                key.as_str(),
+                "lat"
+                    | "lng"
+                    | "window_start"
+                    | "window_end"
+                    | "ready_at"
+                    | "pickup_location"
+                    | "store_id"
+                    | "type_id"
+            )
+        })
+    {
+        invalidate_route_plan(&mut tx, &ctx.workspace_id, &id).await?;
+    }
+    let drivers = order_drivers(&mut tx, &ctx.workspace_id, &id).await?;
     let changed: Vec<&String> = set.keys().collect();
-    log_event(
+    let edited = log_event(
         &mut tx,
         &ctx.workspace_id,
         Some(&id),
@@ -1096,10 +1124,44 @@ async fn patch_order(
     .await?;
     let bundle = order_bundle(&mut tx, &ctx.workspace_id, &id).await?;
     tx.commit().await?;
+    fire(
+        &state.db,
+        &ctx.workspace_id,
+        vec![Emit {
+            name: "delivery.order.updated",
+            row_id: edited.to_string(),
+            drivers: Some(drivers),
+            data: json!({"workspace_id":ctx.workspace_id,"order_id":id,"order_no":bundle["order"]["order_no"],
+            "status":bundle["order"]["status"],"previous_status":l.order["status"]}),
+        }],
+    );
     if geocode {
         intake::spawn_geocode(state.db.clone(), id.clone());
     }
     Ok(Json(json!({ "order": bundle["order"] })).into_response())
+}
+
+/// Destination/window/item changes invalidate old route geometry and all
+/// downstream ETAs. Stops resolve coordinates from the current order, so no
+/// stale destination copy is kept. Caller holds the workspace write lock.
+pub async fn invalidate_route_plan(conn: &mut PgConnection, ws: &str, order: &str) -> DlResult<()> {
+    let routes: Vec<String> = sqlx::query_scalar("SELECT DISTINCT r.id FROM dl_routes r JOIN dl_stops st ON st.route_id=r.id WHERE r.workspace_id=$1 AND st.order_id=$2 AND r.status NOT IN ('done','cancelled')")
+        .bind(ws).bind(order).fetch_all(&mut *conn).await?;
+    if !routes.is_empty() {
+        sqlx::query("UPDATE dl_routes SET vroom_solution=NULL,vroom_request=NULL,optimized_at=NULL,revision=revision+1 WHERE id=ANY($1)")
+            .bind(&routes).execute(&mut *conn).await?;
+        sqlx::query("UPDATE dl_stops SET eta=NULL,revision=revision+1 WHERE route_id=ANY($1) AND status IN ('pending','en_route')")
+            .bind(&routes).execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+pub async fn order_drivers(
+    conn: &mut PgConnection,
+    ws: &str,
+    order: &str,
+) -> DlResult<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT DISTINCT unnest(r.driver_ids) FROM dl_routes r JOIN dl_stops st ON st.route_id=r.id WHERE r.workspace_id=$1 AND st.order_id=$2 AND r.status NOT IN ('done','cancelled')")
+        .bind(ws).bind(order).fetch_all(conn).await?)
 }
 
 async fn transition(
@@ -1180,6 +1242,7 @@ pub async fn run_transition(
     let order = to_status(&mut tx, ctx, &l, to, dry, None, &mut emits, &mut holds).await?;
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(json!({ "order": order, "pending_texts": holds, "approved": approved }))
 }
@@ -1316,8 +1379,12 @@ pub async fn run_book(
             place_stops(&mut tx, ctx, &l, &truck, date).await?;
         }
     }
+    if !dry {
+        invalidate_route_plan(&mut tx, &ctx.workspace_id, id).await?;
+    }
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(
         json!({ "order": l.order, "pending_texts": holds, "approved": approved, "tracking": tracking }),
@@ -1600,6 +1667,7 @@ pub async fn run_stop_action(
         .to_string();
     let dry = flag(b, "dry_run");
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     let row: Option<(Value, Value)> = sqlx::query_as(
         "SELECT to_jsonb(st.*), to_jsonb(r.*) FROM dl_stops st JOIN dl_routes r ON r.id = st.route_id \
          WHERE st.id = $1 AND r.workspace_id = $2 FOR UPDATE OF st",
@@ -1798,6 +1866,7 @@ pub async fn run_stop_action(
     }
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(json!({ "stop": stop_now, "order": order, "pending_texts": holds, "approved": approved }))
 }
@@ -1808,6 +1877,36 @@ mod tests {
 
     fn order(fields: Value) -> Value {
         fields
+    }
+
+    #[tokio::test]
+    async fn editing_a_destination_invalidates_stale_geometry_and_downstream_etas() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let state = super::super::public_track::tests::fixture().await;
+        sqlx::raw_sql("UPDATE dl_members SET role='owner'; UPDATE dl_routes SET vroom_request='{}',vroom_solution='{}',optimized_at=now(); UPDATE dl_stops SET eta=now();")
+            .execute(&state.db).await.unwrap();
+        let response = routes().with_state(state.clone()).oneshot(Request::builder().method("PATCH")
+            .uri("/api/v2/delivery/orders/order").header("content-type","application/json")
+            .header("x-test-session-user","driver")
+            .body(Body::from(json!({"revision":1,"address_text":"New destination","lat":45.0,"lng":-93.0}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let fresh: bool = sqlx::query_scalar("SELECT vroom_solution IS NULL AND vroom_request IS NULL AND optimized_at IS NULL FROM dl_routes WHERE id='route'").fetch_one(&state.db).await.unwrap();
+        assert!(fresh);
+        let stale: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM dl_stops WHERE route_id='route' AND eta IS NOT NULL",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(stale, 0);
+        let (lat, status): (f64, String) =
+            sqlx::query_as("SELECT lat,geocode_status FROM dl_orders WHERE id='order'")
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(lat, 45.0);
+        assert_eq!(status, "manual");
     }
 
     #[test]
@@ -1969,7 +2068,7 @@ mod tests {
             .collect();
         assert_eq!(
             enabled,
-            vec!["received", "booked", "on_the_way", "delivered"]
+            vec!["received", "booked", "picked_up", "on_the_way", "delivered"]
         );
         let transfer = types
             .iter()

@@ -35,6 +35,8 @@ struct DeepLinkHost: ViewModifier {
     @State private var linkError: String?
     @State private var isResolving = false
     @State private var meetingsLink: MeetingsLink?
+    @State private var deliveryLink: DeliveryLink?
+    struct DeliveryLink: Identifiable { let id = UUID(); let intake: String?; let workspace: String? }
     @State private var connectLink: ConnectLink?
 
     struct AgentRunLink: Identifiable {
@@ -74,6 +76,12 @@ struct DeepLinkHost: ViewModifier {
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                     .padding(.top, 8)
                     .transition(.opacity)
+                }
+            }
+            .sheet(item: $deliveryLink) { link in
+                NavigationStack {
+                    DeliveryNativeAppView(intake: link.intake, requestedWorkspace: link.workspace)
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { deliveryLink = nil } } }
                 }
             }
             .sheet(item: $connectLink) { link in
@@ -169,6 +177,8 @@ struct DeepLinkHost: ViewModifier {
         meetingsLink = nil
         connectLink = nil
         switch link {
+        case .delivery(let intake, let workspace):
+            deliveryLink = DeliveryLink(intake: intake, workspace: workspace)
         case .template(let ids):
             ProductActivity.track("deeplink.opened", ["link": "template", "target_id": ids.first ?? ""])
             modeStore.selectBarItem(.agents)

@@ -90,6 +90,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS dl_sender_phones_active_idx ON dl_sender_phone
 
 -- 4.2 Master data ------------------------------------------------------------
 
+-- S8: one-time Android sender credential; never store its plaintext.
+ALTER TABLE dl_sender_phones ADD COLUMN IF NOT EXISTS credential_hash TEXT;
+ALTER TABLE dl_sender_phones ADD COLUMN IF NOT EXISTS credential_created_at TIMESTAMPTZ;
+ALTER TABLE dl_sender_phones ADD COLUMN IF NOT EXISTS credential_revoked_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS dl_sender_credential_hash_idx ON dl_sender_phones(credential_hash)
+    WHERE credential_hash IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS dl_trucks (
     id             TEXT PRIMARY KEY,
     workspace_id   TEXT NOT NULL REFERENCES dl_workspaces(id) ON DELETE CASCADE,
@@ -405,6 +412,9 @@ CREATE TABLE IF NOT EXISTS dl_tokens (
     last_seen_at TIMESTAMPTZ,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- S4 amendment to the still-unmerged migration: encrypted bearer recovery
+-- for approved text templates. NULL preserves legacy hash-only tokens.
+ALTER TABLE dl_tokens ADD COLUMN IF NOT EXISTS token_encrypted TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS dl_tokens_live_idx ON dl_tokens (order_id) WHERE revoked_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS dl_requests (

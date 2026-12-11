@@ -414,6 +414,7 @@ fn build_items(snapshot: &str) -> Vec<Item> {
         if id.is_empty() || BASE_IDS.contains(&id.as_str()) || !seen.insert(id.clone()) {
             continue;
         }
+        let cloud_delivery = id == "allternit-delivery";
         let category = app.category.trim().to_string();
         let blurb = match (app.blurb.trim(), app.one_liner.trim()) {
             ("", "") => category.clone(),
@@ -427,14 +428,14 @@ fn build_items(snapshot: &str) -> Vec<Item> {
             name: app.name.trim().to_string(),
             blurb,
             category,
-            ways: app_ways(app.auth.trim()),
-            runs_on: "computer",
+            ways: if cloud_delivery { vec!["open"] } else { app_ways(app.auth.trim()) },
+            runs_on: if cloud_delivery { "server" } else { "computer" },
             key_page: None,
             logo: None,
             // Set per request (see `page`).
-            available: false,
-            unavailable_reason: Some(NEEDS_COMPUTER),
-            fallbacks: vec!["this-mac"],
+            available: cloud_delivery,
+            unavailable_reason: if cloud_delivery { None } else { Some(NEEDS_COMPUTER) },
+            fallbacks: if cloud_delivery { Vec::new() } else { vec!["this-mac"] },
             tier: non_empty(app.tier),
             listed_at: non_empty(app.listed_at),
             server_url: non_empty(app.server_url),
@@ -536,7 +537,7 @@ pub fn detail(id: &str, computer_online: bool) -> Option<Entry> {
 
 /// Whether [`detail`] for this id needs the "computer online" fact.
 pub fn detail_needs_computer_fact(id: &str) -> bool {
-    items().iter().any(|i| i.entry.id == id && i.entry.group == "apps")
+    items().iter().any(|i| i.entry.id == id && i.entry.group == "apps" && id != "allternit-delivery")
 }
 
 /// One page of the catalog. `computer_online` decides `available` for apps.

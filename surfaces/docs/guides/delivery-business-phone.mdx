@@ -1,0 +1,41 @@
+---
+title: "Delivery business phone"
+description: "Enroll an Android business SIM, enable locked-screen dispatch, and review delivery texts."
+---
+
+Delivery uses an Android business SIM for approved texts. iPhone, Desktop, and browser screens review orders and texts; they do not send SMS through an iPhone or a cloud SMS provider. These native integrations are source-complete changes awaiting train and device verification, not a released store build.
+
+## Enroll the sender
+
+1. Sign in to the native Android app as a Delivery workspace owner. Open Delivery, then **Business phone setup** (`allternit://delivery`).
+2. Choose a workspace when you belong to several. Sender setup lists only this account's existing registered Android phones whose Desktop runtime link has not been revoked.
+3. If this phone is missing, use the existing Desktop **Phones → Connect Android / Phone Link** pairing flow first. Pair the physical phone over the supported USB/wireless debugging flow and wait for its registration to sync. Return to setup and reopen the workspace list. A push registration, a random UUID, a device label, or a bot phone pairing code is not this registry identity. Desktop need not remain online after enrollment; revoking its registration/link disables the sender.
+4. Explicitly select **this physical phone** from the registered list. This is the owner's device selection, not an automatic hardware identity guess. Grant phone/SMS access when prompted, then choose the actual business SIM. Removing or changing that SIM pauses dispatch; the app never falls back to a different SIM.
+5. Tap **Authorize this phone and business SIM**. The app stores the scoped credential encrypted with Android Keystore in storage excluded from backups. Enrollment replaces the workspace's previous sender credential.
+6. Tap **Enable business sender** while the app is visible. A persistent **Delivery business sender enabled** notification offers **Stop**. Enable is separate from enrollment and never approves a text.
+
+## Locked screen and stopping
+
+The owner-started `remoteMessaging` foreground service polls every 30 seconds while enabled, including with the display locked and between routes. It is separate from the route location service. Stop it from its notification or setup screen. It also stops on sign-out, loss of owner/registration access, required SMS/phone/notification permission loss, or missing selected SIM. Network outages pause cloud work. After Android kills the process, the user must enable it again; there is no boot receiver or automatic service restart. Android battery/process restrictions can interrupt service; keep an eye on the persistent notification.
+
+Every text still needs an exact body/recipient review and a separate approval tap. No standing approval exists. “Submitted” means handed to Android's SMS service, not delivered to a customer. A lost claim response or an interrupted/ambiguous submission becomes **unknown** and is never automatically resent. Check the business phone before deciding what to do next.
+
+## Review and shared order photos
+
+Review shows the complete E.164 recipient, body, hash and expiry. Changed, expired, unavailable or blocked texts require a fresh review; network refusal does not mean approval. iPhone keeps review in Apps and Delivery sheets, without adding a rail tab. A shared photo opens the same Delivery app with its intake draft id and selected workspace. With several workspaces, choose one before importing the photo.
+
+Gizzi uses `/delivery login` for Delivery OAuth; `gizzi login` device/API keys do not authenticate this MCP server. A named Clerk OAuth client needs Delivery consent. `/delivery workspace <dlw_id>` selects a workspace for that terminal session; `/delivery today`, `/delivery load <truck name>`, and `/delivery add <photo path>` use the authenticated MCP tools. Load distinguishes current cargo, planned peak, and unknown capacity. `/delivery texts` opens the first-party Delivery review screen. Standalone OAuth has no host-held Clerk session proof, so Gizzi leaves approval to that screen.
+
+## Reply and location privacy
+
+**Allow business SIM reply classification** separately requests RECEIVE_SMS. While the sender is enabled, the app filters incoming broadcasts to the selected SIM and an exact locally cached delivery customer/rep number. Unknown senders and other SIMs produce no cloud request. Only `stop`, `start` or `other` plus the permitted source number and timestamp are sent; never the reply body or arbitrary inbox contents. STOP/STOPALL/UNSUBSCRIBE/CANCEL/END/QUIT opt out; START/UNSTOP opt back in. Opted-out numbers remain in the limited matching set so START can work. Other replies stay on the phone for the crew to read. Classification pauses when the recipient cache is unavailable/stale.
+
+Location is separate: Android uses a visible foreground location service during an `en_route` stop; iOS supports background location for an assigned `en_route` stop. Location stops when that stop ends, route finishes, permission/access is lost or the user signs out. Browser/PWA location follows their foreground limitations. Customers see position only while their stop is on the way.
+
+## Store release checklist
+
+The release owner must review and complete SMS/RECEIVE_SMS, foreground remote messaging, notification and location declarations/disclosures before releasing this native build. Restricted SMS permission approval is a human/store step, not implied by this source implementation. Explain the business sender's locked-screen behavior, explicit enable/Stop controls, exact per-text approval, and local reply filtering in store materials. iOS needs background-location App Review disclosure and purpose strings; it requests no SMS permission. The old Play/TWA and Phone Link flavors do not compile the native Delivery sender module. No Firebase project is required for this polling service.
+
+## Location consent
+
+In Delivery, an assigned driver turns on **Share my location** for the current en-route stop. Android and iPhone show a native confirmation and request location permission. The explicit grant belongs to that workspace, route and stop. Native tracking can continue with the screen locked; turning the checkbox off, closing the Delivery view, switching workspace, signing out or ending the stop stops it. Starting another stop never silently starts native sharing. Browser and PWA sharing runs only while the page is visible.

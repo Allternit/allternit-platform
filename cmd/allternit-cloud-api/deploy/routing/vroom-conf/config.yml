@@ -1,0 +1,21 @@
+cliArgs:
+  geometry: true
+  planmode: false
+  threads: 2
+  explore: 5
+  limit: '2mb'
+  logdir: '/tmp'
+  logsize: '1M'
+  maxlocations: 1000
+  maxvehicles: 100
+  override: ['g']
+  path: ''
+  port: 3000
+  router: 'osrm'
+  timeout: 18000
+  baseurl: '/'
+routingServers:
+  osrm:
+    car:
+      host: 'osrm'
+      port: '5000'
