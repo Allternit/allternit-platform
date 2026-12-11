@@ -914,7 +914,6 @@ async fn master_delete(
     let mut tx = state.db.begin().await?;
     texts::lock(&mut tx, &ctx.workspace_id).await?;
     if m.table == "dl_trucks" {
-        if let Some(profile) = set.get("rig_profile") { super::equipment::validate_profile(profile)?; }
         // A truck with routes keeps its history: it is retired, not deleted.
         let used: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM dl_routes WHERE truck_id = $1 AND workspace_id = $2)",
