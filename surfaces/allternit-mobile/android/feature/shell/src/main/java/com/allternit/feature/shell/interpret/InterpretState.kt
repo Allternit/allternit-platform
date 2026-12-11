@@ -123,7 +123,12 @@ internal class InterpretState(private val context: Context, private val user: St
     private fun audioNotice(message: String) {
         notice = message
         if (message.startsWith("Playback interrupted")) { stopStreams(); output?.cancel(); playbackQueue.clear() }
-        if (message.startsWith("Audio device changed")) { continuousListening = false; recording = false; stopStreams(); live.disconnect(); liveReady = false }
+        if (message.startsWith("Audio device changed")) {
+            // Pause, never end: the session stays; the live socket is closed (its capture path changed) and reopened on resume. Never auto-resume.
+            if (liveInput && recording) runCatching { live.cancelInput() }
+            continuousListening = false; recording = false; stopStreams(); live.disconnect(); liveReady = false; pausedByDevice = true
+            notice = "Headset disconnected. Tap Talk to resume."
+        }
     }
     val live: InterpretLive = InterpretLive(api, audio, scope, ::onEvent, { notice = it; liveReady = live.connected; if (!liveReady) { recording = false; continuousListening = false } }, { seq -> prefs.edit().putLong("seq", seq).apply() }, { id -> prefs.edit().putString("liveUtterance", id).apply() })
     private fun onEvent(event: JSONObject) {
@@ -170,7 +175,13 @@ internal class InterpretState(private val context: Context, private val user: St
         if (livePending >= 2) { notice = "Two turns are processing. Listening will resume when a slot is free."; return }
         try { live.start(); recording = true } catch (e: Exception) { continuousListening = false; notice = e.message }
     }
+    /** True after a headset/device change paused capture; cleared when the person resumes. */
+    var pausedByDevice = false
     fun startTalking() {
+        if (pausedByDevice) {
+            pausedByDevice = false
+            if (!recordedFallback && ready("stt") && !liveReady) { run { connectLive(startListening = true) }; return }
+        }
         if (!recordedFallback && ready("stt")) {
             live.start(); liveInput = true; continuousListening = true; recording = true
         } else { audio.start(scope); liveInput = false; recording = true }

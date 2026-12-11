@@ -32,8 +32,12 @@ internal class InterpretAudio(private val context: Context, private val changed:
         focus = request
         require(manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "Audio focus unavailable. Try Listen again." }
     }
+    private val HEADSET_TYPES = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_HEADSET, 26)
     private val devices = object : AudioDeviceCallback() {
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { routeChanged() }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            if (!closed && capturing && removedDevices.any { it.isSource && it.type in HEADSET_TYPES }) InterpretForegroundService.headsetRemoved()
+            routeChanged()
+        }
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { routeChanged() }
     }
     init { manager.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper())) }

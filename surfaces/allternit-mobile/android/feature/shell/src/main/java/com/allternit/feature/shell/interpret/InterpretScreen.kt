@@ -110,6 +110,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && state.isCurrent(microphonePin)) {
             try {
+                InterpretForegroundService.start(context) // from the person's Talk tap, after mic permission
                 if (!state.recordedFallback && !state.liveReady) state.run { state.connectLive(startListening = true) }
                 else state.startTalking()
             } catch (e: Exception) { state.notice = e.message }
@@ -118,12 +119,20 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
     DisposableEffect(lifecycle, state) {
         state.enter()
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) state.background()
+            // A running Interpret foreground service keeps the session alive with the screen off.
+            if (event == Lifecycle.Event.ON_STOP && !InterpretForegroundService.running) state.background()
             if (event == Lifecycle.Event.ON_RESUME) state.run { state.refresh() }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); state.leave() }
+        InterpretForegroundService.onToggleTalk = { try { if (state.recording) state.cancelInput() else state.startTalking() } catch (e: Exception) { state.notice = e.message } }
+        InterpretForegroundService.onStopSession = { state.cancelInput(); state.background() }
+        onDispose {
+            InterpretForegroundService.onToggleTalk = null; InterpretForegroundService.onStopSession = null
+            InterpretForegroundService.stop(context)
+            lifecycle.removeObserver(observer); state.leave()
+        }
     }
+    LaunchedEffect(state.recording) { InterpretForegroundService.setTalking(state.recording) }
     LaunchedEffect(Unit) { show = true; state.run { state.refresh() } }
     LaunchedEffect(state.recording, state.liveInput) { if (state.recording && !state.liveInput) { delay(30000); if (state.recording) state.finishRecording() } }
     LaunchedEffect(InterpretInbox.request) {

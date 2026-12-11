@@ -7,6 +7,10 @@
 
     <!-- Wave H2: dictation and voice mode (Android SpeechRecognizer), asked after the priming sheet. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Interpret keeps a session alive with the screen off (InterpretForegroundService). POST_NOTIFICATIONS comes from src/main. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Gap run GS-B: Settings > Voice > Scan from my computer reads the voice key QR (CameraX + ML Kit, on-device). Asked
          only when the scan sheet opens. Not required: a phone without a camera pastes the key instead. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -35,6 +39,11 @@
             android:authorities="${applicationId}.interpret.files" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/interpret_file_paths" />
         </provider>
+        <!-- Started only from the person's Talk tap in Interpret; never restarted (START_NOT_STICKY). -->
+        <service
+            android:name="com.allternit.feature.shell.interpret.InterpretForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
         <activity android:name="com.allternit.feature.shell.interpret.InterpretShareActivity"
             android:exported="true" android:excludeFromRecents="true" android:label="Interpret with Allternit"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -203,6 +212,9 @@
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <service android:name="com.allternit.feature.system.PauseBotsTile" android:exported="true" android:icon="@drawable/ph_bell" android:label="Pause all bots" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name="com.allternit.feature.system.InterpretTile" android:exported="true" android:icon="@drawable/ic_shortcut_call" android:label="Interpret" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
     </application>
