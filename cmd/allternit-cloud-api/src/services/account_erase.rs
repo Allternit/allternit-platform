@@ -350,6 +350,7 @@ const SCRUB: &[&str] = &[
     "UPDATE dl_attempts SET decided_by = 'deleted' WHERE decided_by = $1 OR decided_by = 'user:' || $1",
     "UPDATE dl_requests SET handled_by = 'deleted' WHERE handled_by = $1 OR handled_by = 'user:' || $1",
     "UPDATE dl_payment_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_app_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
     "UPDATE dl_routes SET driver_ids = array_remove(driver_ids, $1) WHERE $1 = ANY(driver_ids)",
     // A share on someone else's computer keeps working; only who made it goes.
     "UPDATE files_shares SET created_by = 'deleted' WHERE created_by = $1",
