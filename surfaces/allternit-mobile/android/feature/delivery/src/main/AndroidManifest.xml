@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Delivery crew location (contract section 16). While-in-use only: a foreground service of type location, started
+         by a tap inside the app when a stop goes en_route. No ACCESS_BACKGROUND_LOCATION: the service is a foreground
+         service with an ongoing notification, which Play treats as while-in-use access. Play listing needs the location
+         disclosure (data safety form + the "Location in the foreground" declaration). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Not required: a phone without GPS still works for share intake. -->
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <application>
+        <service
+            android:name="com.allternit.feature.delivery.DeliveryLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- "Add delivery order": an image shared from Photos, Messages or Mail. The screen checks the signed-in user belongs
+             to a delivery workspace (GET /api/v2/delivery/workspaces) and says so plainly when not. -->
+        <activity
+            android:name="com.allternit.feature.delivery.DeliveryShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Add delivery order"
+            android:taskAffinity="${applicationId}.deliveryshare"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
