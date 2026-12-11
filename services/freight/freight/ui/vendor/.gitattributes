@@ -1,0 +1,2 @@
+# Preserve upstream MIT artifact bytes; its whitespace is not authored here.
+three.cjs -whitespace

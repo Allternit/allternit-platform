@@ -1,0 +1,75 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "node_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "title": "Node Ids",
+      "type": "array"
+    },
+    "distance_m": {
+      "items": {
+        "items": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "title": "Distance M",
+      "type": "array"
+    },
+    "duration_seconds": {
+      "items": {
+        "items": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "title": "Duration Seconds",
+      "type": "array"
+    },
+    "toll_cents": {
+      "items": {
+        "items": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "title": "Toll Cents",
+      "type": "array"
+    },
+    "kind": {
+      "enum": [
+        "synthetic",
+        "valhalla"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "map_version": {
+      "title": "Map Version",
+      "type": "string"
+    },
+    "restrictions_verified": {
+      "default": false,
+      "title": "Restrictions Verified",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "node_ids",
+    "distance_m",
+    "duration_seconds",
+    "toll_cents",
+    "kind",
+    "map_version"
+  ],
+  "title": "Matrix",
+  "type": "object"
+}

@@ -1,0 +1,36 @@
+{
+  "recorded_at": "2026-12-11T17:29:15.532461+00:00",
+  "native": {
+    "result": "BUILD SUCCEEDED",
+    "source_commit": "d4a919373a41c7f464c747ac11b300eba0041eab",
+    "architecture": "arm64",
+    "configuration": "Debug",
+    "sdk": "iphonesimulator",
+    "signing": false,
+    "device_run": false,
+    "testflight": false,
+    "source_sha256": {
+      "surfaces/allternit-mobile/ios/Features/Phones/ACIBrowserBridge.swift": "f987259fe50ec2d24722220443b1e40e8bb2825b2e240c3f6e9d350c09204d11",
+      "surfaces/allternit-mobile/ios/Features/Chat/Views/AnswerCards/McpAppBridge.swift": "a13485962df5bcfbf26a0527847715804f49c30cf80a3ebf8145c13c6491fdbe"
+    },
+    "log_sha256": "94b038ec4a6e290f1f47ece86a36c2df80ffb96e05fd697f30391b82d2ad3e5f",
+    "prerequisites": "APFS-cloned existing train framework cache; fetch scripts and Mesh sources match; public Clerk template; not release artifact provenance"
+  },
+  "backend": {
+    "tests_passed": 54,
+    "contract_outputs_checked": 29,
+    "browser_resource_flow": "passed",
+    "synthetic_data_only": true
+  },
+  "docs": {
+    "nav_entries": 894,
+    "pages": 882,
+    "link_problems": 0
+  },
+  "deployment": {
+    "provisioned": false,
+    "live_dat_account_verified": false,
+    "private_runtime_needed": true,
+    "owner_account_pending": true
+  }
+}

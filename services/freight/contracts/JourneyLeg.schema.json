@@ -1,0 +1,85 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "from_stop": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "From Stop",
+      "type": "string"
+    },
+    "to_stop": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "To Stop",
+      "type": "string"
+    },
+    "distance_m": {
+      "minimum": 0,
+      "title": "Distance M",
+      "type": "integer"
+    },
+    "duration_seconds": {
+      "minimum": 0,
+      "title": "Duration Seconds",
+      "type": "integer"
+    },
+    "onboard": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "title": "Onboard",
+      "type": "array"
+    },
+    "front_axle_g": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Front Axle G"
+    },
+    "rear_axle_g": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rear Axle G"
+    },
+    "gross_g": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gross G"
+    }
+  },
+  "required": [
+    "from_stop",
+    "to_stop",
+    "distance_m",
+    "duration_seconds",
+    "onboard"
+  ],
+  "title": "JourneyLeg",
+  "type": "object"
+}

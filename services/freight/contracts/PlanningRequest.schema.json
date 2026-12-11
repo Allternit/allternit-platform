@@ -1,0 +1,348 @@
+{
+  "$defs": {
+    "CargoPlacement": {
+      "additionalProperties": false,
+      "properties": {
+        "piece_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/-]+$",
+          "title": "Piece Id",
+          "type": "string"
+        },
+        "shipment_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/-]+$",
+          "title": "Shipment Id",
+          "type": "string"
+        },
+        "stop_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/-]+$",
+          "title": "Stop Id",
+          "type": "string"
+        },
+        "x_mm": {
+          "minimum": 0,
+          "title": "X Mm",
+          "type": "integer"
+        },
+        "y_mm": {
+          "minimum": 0,
+          "title": "Y Mm",
+          "type": "integer"
+        },
+        "z_mm": {
+          "minimum": 0,
+          "title": "Z Mm",
+          "type": "integer"
+        },
+        "orientation": {
+          "enum": [
+            "LWH",
+            "WLH",
+            "LHW",
+            "HLW",
+            "WHL",
+            "HWL"
+          ],
+          "title": "Orientation",
+          "type": "string"
+        },
+        "support": {
+          "title": "Support",
+          "type": "string"
+        },
+        "unload_sequence": {
+          "minimum": 0,
+          "title": "Unload Sequence",
+          "type": "integer"
+        },
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        },
+        "verified": {
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "piece_id",
+        "shipment_id",
+        "stop_id",
+        "x_mm",
+        "y_mm",
+        "z_mm",
+        "orientation",
+        "support",
+        "unload_sequence",
+        "instructions"
+      ],
+      "title": "CargoPlacement",
+      "type": "object"
+    },
+    "Costs": {
+      "additionalProperties": false,
+      "properties": {
+        "handling_per_shipment_cents": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Handling Per Shipment Cents",
+          "type": "integer"
+        },
+        "factoring_basis_points": {
+          "default": 0,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Factoring Basis Points",
+          "type": "integer"
+        },
+        "quoted_risk_cents": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Quoted Risk Cents",
+          "type": "integer"
+        },
+        "fixed_journey_cents": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Fixed Journey Cents",
+          "type": "integer"
+        },
+        "minimum_profit_cents": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Minimum Profit Cents",
+          "type": "integer"
+        }
+      },
+      "title": "Costs",
+      "type": "object"
+    },
+    "Stop": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latitude"
+        },
+        "longitude": {
+          "anyOf": [
+            {
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Longitude"
+        },
+        "window_start": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Start"
+        },
+        "window_end": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window End"
+        },
+        "original_zone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Zone"
+        },
+        "service_seconds": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service Seconds"
+        }
+      },
+      "title": "Stop",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "vehicle_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Vehicle Id",
+      "type": "string"
+    },
+    "start_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Start At"
+    },
+    "candidate_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Candidate Ids",
+      "type": "array"
+    },
+    "confirmed_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Confirmed Ids",
+      "type": "array"
+    },
+    "onboard_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Onboard Ids",
+      "type": "array"
+    },
+    "fixed_placements": {
+      "items": {
+        "$ref": "#/$defs/CargoPlacement"
+      },
+      "title": "Fixed Placements",
+      "type": "array"
+    },
+    "frozen_stop_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "maxItems": 60,
+      "title": "Frozen Stop Ids",
+      "type": "array"
+    },
+    "horizon_seconds": {
+      "default": 259200,
+      "exclusiveMinimum": 0,
+      "maximum": 259200,
+      "title": "Horizon Seconds",
+      "type": "integer"
+    },
+    "end_location": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Stop"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "matrix_kind": {
+      "default": "synthetic",
+      "enum": [
+        "synthetic",
+        "valhalla"
+      ],
+      "title": "Matrix Kind",
+      "type": "string"
+    },
+    "time_limit_seconds": {
+      "default": 1,
+      "exclusiveMinimum": 0,
+      "maximum": 10,
+      "title": "Time Limit Seconds",
+      "type": "integer"
+    },
+    "maximum_alternatives": {
+      "default": 3,
+      "exclusiveMinimum": 0,
+      "maximum": 3,
+      "title": "Maximum Alternatives",
+      "type": "integer"
+    },
+    "costs": {
+      "$ref": "#/$defs/Costs"
+    }
+  },
+  "required": [
+    "vehicle_id"
+  ],
+  "title": "PlanningRequest",
+  "type": "object"
+}
