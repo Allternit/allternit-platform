@@ -1,5 +1,6 @@
 //! Managed Interpret v1. Public types follow docs/INTERPRET_CONTRACT_V1.ts.
 mod agency;
+mod guest;
 mod media;
 mod policy;
 mod providers;

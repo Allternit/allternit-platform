@@ -110,6 +110,15 @@ pub fn routes(state: Arc<ApiState>) -> Router<Arc<ApiState>> {
         .route("/api/v1/interpret/sessions/:sid/invites", post(invite))
         .route("/api/v1/interpret/join", post(join))
         .route(
+            "/api/v1/interpret/sessions/:sid/guest-invites",
+            post(super::guest::create_invite),
+        )
+        .route("/api/v1/interpret/guest/join", post(super::guest::join))
+        .route(
+            "/api/v1/interpret/sessions/:sid/guests/:gid",
+            axum::routing::delete(super::guest::revoke),
+        )
+        .route(
             "/api/v1/interpret/sessions/:sid/participants/:pid",
             axum::routing::delete(remove_participant),
         )
