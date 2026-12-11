@@ -7,7 +7,7 @@ import { encodePathSegment } from "../../core/request.ts";
 import { providerUserAgent, ProviderRequestError } from "../provider-runtime.ts";
 
 import { squareOrigin } from "./definition.ts";
-export const squareApiBaseUrl = squareOrigin;
+export const squareApiBaseUrl: string = squareOrigin;
 export const squareApiVersion = "2026-05-20";
 
 type SquareRequestPhase = "validate" | "execute";

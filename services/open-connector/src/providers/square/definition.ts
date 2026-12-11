@@ -4,7 +4,7 @@ import { squareActions } from "./actions.ts";
 
 const service = "square";
 // One environment per connector deployment; never selected by action input.
-export const squareOrigin = process.env.SQUARE_ENVIRONMENT === "sandbox"
+export const squareOrigin: string = process.env.SQUARE_ENVIRONMENT === "sandbox"
   ? "https://connect.squareupsandbox.com" : "https://connect.squareup.com";
 
 export const provider: ProviderDefinition = {
