@@ -10,10 +10,10 @@ release are not authorized by that source-publication approval.
 | Desktop | BUILD: common MCP resource, local DOM adapter, OAuth connector | REST/streamable MCP/resource checks pass; installed-host connection unverified |
 | ai.allternit.com + phone | BUILD: responsive resource through authenticated MCP | Wide/phone Chrome resource checks pass; actual production host unverified |
 | PWA | BUILD: responsive resource and offline manifest | Cold offline HTML checked; actual PWA host unverified |
-| iOS | BUILD: native operator-consented in-app DAT login/capture | Native source added and Swift syntax parsed; Simulator/device build and account test outstanding |
+| iOS | BUILD: native operator-consented in-app DAT login/capture | arm64 Simulator build passed; device/account execution and release remain outstanding |
 | Android | BUILD: common resource through existing MCP host | Resource/protocol/size accommodated; native DAT browser capability and actual native run not implemented/verified |
 | Gizzi | BUILD: typed STDIO MCP tools | Actual subprocess/transport acceptance passes; installed session connector unverified |
-| Backend | BUILD: OAuth PKCE, source-restricted DOM intake and planning | 53 acceptance tests pass; carrier HTTPS host, live DAT schema and roads unverified |
+| Backend | BUILD: OAuth PKCE, source-restricted DOM intake and planning | 54 acceptance tests pass; carrier HTTPS host, live DAT schema and roads unverified |
 | Docs | BUILD: installation, contracts, central guide/nav and dependency map | 29 contract outputs checked; central docs links 0 problems; map validates with current sibling UI checkout |
 
 ## Implemented changes
@@ -49,11 +49,10 @@ semantic-grid-v1 adapter is conservative, not certified against a live page.
 DAT's published browser requirements list Safari on iOS tablets; they do not
 establish support for this exact embedded iPhone flow.
 
-The source-only checkout lacks Mesh/libgit2/Sherpa/llama iOS frameworks and a
-local Secrets.xcconfig. No full native build or TestFlight upload is claimed.
-The native build owner must supply the normal build prerequisites and compile
-this exact PR. A carrier-controlled HTTPS endpoint and owner-scoped connector
+The initial source-only build failed before compilation on missing Mesh/libgit2/Sherpa/llama frameworks. For Simulator verification only, matching cached frameworks were APFS-cloned from the existing train checkout and the public Clerk config template was copied locally. The arm64 Simulator build then passed, including both edited Swift files. No device run or TestFlight upload is claimed. Release builds still need the normal pinned framework provenance and signing pipeline. A carrier-controlled HTTPS endpoint and owner-scoped connector
 must be provisioned and exercised. No endpoint has been chosen or deployed.
 Actual vehicle/cargo measurements, a real road matrix, complete operating-rule
 coverage, live commitment reconciliation and pilot evidence remain necessary
 for operations. All plans remain non-executable; bookings remain simulated.
+
+The operator-only MCP demo/import regression was reproduced as an unknown `freight_demo` tool, then corrected. Both controls now call app-only tools; operator imports work for sources that deny model processing, while the model-visible import still denies them. Synthetic fixtures require an explicit synthetic source policy and never stand in for DAT. Edward needs a new private runtime; `deploy/` is a review-only Linux service/HTTPS proxy configuration. No hosting or spend has been approved.

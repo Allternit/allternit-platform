@@ -2298,7 +2298,8 @@
       "evidence": [
         "allternit/services/freight/freight/mcp_server.py",
         "allternit/services/freight/freight/oauth.py",
-        "allternit/surfaces/docs/guides/freight-dat.mdx"
+        "allternit/surfaces/docs/guides/freight-dat.mdx",
+        "allternit/services/freight/deploy/README.md"
       ]
     }
   ]

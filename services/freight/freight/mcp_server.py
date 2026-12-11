@@ -65,6 +65,17 @@ def create_mcp(cache, service=None, oauth=None):
         """Import typed observations under source permissions. No provider queries."""
         return cache.ingest(batch, for_model=True)
 
+    @server.tool(annotations=WRITE, meta=APP_ONLY)
+    def freight_import_operator(batch: ImportBatch) -> dict:
+        """Operator import under source permissions; contents must not enter model context."""
+        return cache.ingest(batch)
+
+    @server.tool(annotations=WRITE, meta=APP_ONLY)
+    def freight_demo() -> dict:
+        """Explicitly load labelled synthetic data, only when the synthetic source policy allows fixtures."""
+        from .demo import seed_demo
+        return seed_demo(service)
+
     @server.tool(annotations=READ)
     def freight_status() -> dict:
         """Report implemented capabilities. Bookings are simulated; plans are not executable."""

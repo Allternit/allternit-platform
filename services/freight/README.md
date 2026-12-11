@@ -76,3 +76,5 @@ See the central guide at `surfaces/docs/guides/freight-dat.mdx`. Actual phone
 execution, carrier runtime provisioning, connector installation, authorized DAT
 layout validation, measured vehicle/cargo facts and real road-matrix coverage
 remain release gates. Do not send this source package as a finished iPhone app.
+
+Edward needs a new private runtime. `deploy/` contains a Linux unit and HTTPS proxy preview for review; owner/provider/hostname/cost approval and provisioning are still outstanding.
