@@ -645,6 +645,10 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Spaces beta (migration 181): Clerk session or a paired runtime's
         // signed request; membership checked on every route.
         .merge(routes::spaces::routes())
+        // Delivery crew (migration 184): Clerk session only, workspace role per
+        // request (owner / dispatcher / driver); public tracking and the Square
+        // webhook authenticate themselves.
+        .merge(routes::delivery::routes())
         // Routed approvals for the runtime device token / Clerk session
         // (lane 14b); `/api/v1/approvals` itself stays API-token only.
         .merge(routes::approvals::routed_routes())
@@ -889,6 +893,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 // Agency API: idempotent creates and SSE resume.
                 header::HeaderName::from_static("idempotency-key"),
                 header::HeaderName::from_static("last-event-id"),
+                // Delivery crew: the workspace picker and order revision checks.
+                header::HeaderName::from_static("x-delivery-workspace"),
+                header::IF_MATCH,
             ])
             .allow_credentials(true)
             .max_age(std::time::Duration::from_secs(3600))
