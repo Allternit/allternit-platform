@@ -2275,6 +2275,15 @@
         "allternit/surfaces/allternit-desktop/src/preload/index.ts",
         "allternit/surfaces/docs/api/aci.mdx"
       ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-api/src/mcp_*",
+      "kind": "Operator-consented Freight DAT capture: bounded native DAT grid snapshot via app-only freight_dat_ingest_snapshot on the carrier connector; service installed separately, no shipped runtime assumed",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/AnswerCards/McpAppBridge.swift",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
+      ]
     }
   ]
 }

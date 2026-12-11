@@ -7407,6 +7407,29 @@
         "allternit/surfaces/docs/guides/iphone-native-bridge.mdx",
         "allternit/surfaces/docs/api/phone-messages.mdx"
       ]
+    },
+    {
+      "id": "feature:freight-dat",
+      "label": "Freight: iPhone DAT visible-load intake",
+      "product": "product:mcp-apps",
+      "status": "building",
+      "description": "Owner-consented DAT sign-in in the native iPhone browser and bounded DOM capture sent to a separately installed carrier Freight MCP runtime. Not released or tested with an authorized DAT account.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/cmd/allternit-api/src/mcp_*",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-11",
+          "note": "Eoj selected entirely-on-iPhone UI. Credentials remain in the native browser; source-restricted data goes directly to the owner-connected Freight backend, never model context."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Phones/ACIBrowserBridge.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/AnswerCards/McpAppBridge.swift",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
+      ]
     }
   ],
   "journeys": [
