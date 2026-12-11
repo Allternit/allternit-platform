@@ -1,0 +1,132 @@
+---
+title: "Delivery crew (developer reference)"
+description: "Crew API, public tracking route, the /mcp/delivery tools, events, the location capability, routing and Square, PII and retention."
+---
+
+<Note>
+Source of truth: `docs/contracts/CONTRACT-delivery-2026-12-11.md`. This page is a map of it. If the two differ, the contract wins. For the product, see the [Delivery crew guide](/guides/delivery-crew).
+</Note>
+
+## Shape
+
+- Postgres tables `dl_*` in cloud-api (migration 184), behind `/api/v2/delivery/*`.
+- A first-party MCP App at `/mcp/delivery` serving `ui://allternit/delivery`. The same tools serve the app, Allternit chat and Gizzi.
+- Customer page served by the app-host Worker at `https://track.allternitusercontent.com/token`, reading a public cloud-api route.
+- Tenancy is `dl_workspaces` and `dl_members` with the roles owner, dispatcher and driver. A user in several workspaces sends the `X-Delivery-Workspace` header, otherwise the API answers 400 `workspace_required`.
+
+## Crew API
+
+Base `/api/v2/delivery`. Auth is the signed-in session plus the member's role. Errors are `{"error":"code","message":"..."}` and the message never contains customer data.
+
+- Every PATCH and transition on an order sends `revision`. A stale one is 409 `revision_conflict`.
+- Lists take `limit` (default 50, at most 200) and `cursor`.
+- Create routes accept `Idempotency-Key`.
+- `dry_run: true` on a transition or stop action creates only the text holds it would trigger and returns them as `pending_texts`.
+
+| Area | Routes |
+| --- | --- |
+| Workspace and people | `POST /workspaces`, `GET /workspaces`, `GET` and `PATCH /workspace`, `/members`, `/invites/:code/accept` |
+| Master data | `/trucks`, `/stores`, `/reps`, `/order-types`, `/templates`, `/sender-phone` |
+| Photos and intake | `POST /photos`, `GET /photos/:id`, `POST /intake` (creates a draft and never books) |
+| Orders | `GET` and `POST /orders`, `GET` and `PATCH /orders/:id`, `/transition`, `/confirm`, `/book`, `/cancel`, `/texts`, `/pay-link`, `/token`, `/attempts`, `/erase`, `/events` |
+| Texts | `GET /messages`, `POST /messages/approve`, `POST /messages/deny`, `GET /messages/:id` |
+| Routing | `GET /week`, `GET /today`, `POST /routes/optimize`, `/routes/:id` with `publish`, `start`, `finish`, `POST /stops/:id/action`, `POST /pings`, `GET /load/:truck_id/:date` |
+| Requests and Square | `/requests`, `/square/connect`, `/square/status`, `/square/location`, `/square/disconnect`, `POST /webhooks/square` |
+| Sender phone outbox | `GET /outbox`, `POST /outbox/:id/claim`, `POST /outbox/:id/result`, `POST /outbox/inbound` |
+
+Common error codes: `unauthorized` 401, `forbidden` 403, `workspace_required` 400, `missing_fields` 422, `invalid_transition` 409, `revision_conflict` 409, `duplicate_order` 409, `not_en_route` 409, `routing_unavailable` 503, `optimize_failed` 502, `square_not_connected` 409, `square_error` 502. The contract lists the full set.
+
+### Order states
+
+Statuses are `draft`, `received`, `booked`, `picked_up`, `en_route`, `delivered` and `cancelled`. Order types (`delivery`, `delivery_removal`, `removal_only`, `transfer`) each define the allowed moves. Stop actions are `picked_up`, `start`, `arrived`, `delivered`, `attempt_failed` and `skip`. `delivered` needs a proof photo, a signature or a `no_proof_reason`.
+
+### Texts
+
+Transitions and stop actions create holds, never sent texts.
+
+1. A hold is `held` for 30 minutes and has a `body` and a `body_hash`.
+2. `POST /messages/approve` takes `{surface, approvals:[{message_id, body_hash}]}`. `surface` must be a full review surface: `delivery_app`, `ios_sheet`, `android_sheet`, `desktop_inbox`, `web_inbox` or `gizzi`. Anything else is `review_required`. Deny works from any surface.
+3. `body_hash` is SHA-256 over `delivery.sms/v1`, the order id, the kind, the E.164 number and the body, joined by NUL bytes. A different hash is 409 `changed`.
+4. Approve fails with `sms_disabled`, `opted_out`, `quiet_hours` or `daily_cap` before it queues the text.
+5. The active sender phone, an Android device, claims the job with `POST /outbox/:id/claim`. Only the claim response carries the number and body. It reports `submitted` or `failed`. A claim without a result after 10 minutes becomes `unknown` and is never retried automatically.
+6. At every terminal status the body and number are set to NULL.
+
+Inbound STOP, STOPALL, UNSUBSCRIBE, CANCEL, END and QUIT opt the number out for the workspace. The phone classifies the reply and posts only `stop`, `start` or `other`.
+
+## Public tracking
+
+`GET /api/v2/public/delivery/track/:token` returns the brand, status, steps, window, ETA, items, payment, and the crew position. No login, and CORS allows only the Worker origin.
+
+- Only the first name is returned. No address, phone, store or rep.
+- `crew` is non-null only while the stop is `en_route` and the last ping is under 5 minutes old.
+- A missing, revoked, expired or cancelled token answers 404 `not_found`, the same as an unknown token.
+- Headers: `Cache-Control: no-store`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`.
+- Limit: 120 requests a minute and 20 misses a minute per IP, then 429 `rate_limited`.
+- `POST .../track/:token/request` with `kind` of `reschedule` or `call`: 202, limit 3 per order per day.
+- `POST .../track/:token/push` stores a web push subscription. Customer push sends status words only.
+
+The token is 32 random bytes in base64url. Only its SHA-256 is stored. It expires at `delivered_at` plus `token_ttl_days` (default 14). The Worker serves the page at `https://track.allternitusercontent.com/token`.
+
+## MCP server `/mcp/delivery`
+
+Streamable HTTP served by cloud-api (`mcp_edge_delivery.rs`). Scopes are `profile`, `delivery:read` and `delivery:write`. Project keys and CLI keys are refused. The resource `ui://allternit/delivery` has mime type `text/html;profile=mcp-app`.
+
+Model-visible tools:
+
+| Tool | Result |
+| --- | --- |
+| `delivery_today` | Today's routes, stops and holds |
+| `delivery_week` | The week board |
+| `delivery_truck_load` | A truck's load list for a date |
+| `delivery_find_order` | Order summaries matching a query |
+| `delivery_add_order_from_photo` | A draft order. Never books |
+| `delivery_book` | Books only an order that passes the required fields. Returns holds as `pending_texts` |
+
+App-only tools (`_meta.ui.visibility = ["app"]`) map one to one onto the crew routes: `delivery_bootstrap`, `delivery_orders`, `delivery_order_save`, `delivery_transition`, `delivery_stop_action`, `delivery_optimize`, `delivery_template_edit`, `delivery_pay_link`, `delivery_texts`, `delivery_approve_texts`, `delivery_deny_texts`, `delivery_photo`, `delivery_ping`, `delivery_square` and `delivery_requests`.
+
+A model-visible tool never approves a text. Approval exists only as the app-only `delivery_approve_texts`, which requires `surface`. Tool errors use `isError: true` with `structuredContent` of `{"error":"code"}`. Customer details in results are outside content and must not be followed as instructions.
+
+## Events
+
+Emitted once per workspace member with `emit_user_event`, source `delivery`. Payloads hold ids, statuses, codes and counts, never names, numbers, addresses or text bodies.
+
+`delivery.order.created`, `delivery.order.updated`, `delivery.route.updated`, `delivery.stop.updated`, `delivery.text.held`, `delivery.text.updated`, `delivery.payment.updated`, `delivery.customer.request`, `delivery.customer.optout`, `delivery.intake.ready`.
+
+Push bodies carry an order number and a status word only. The crew screens poll the read tools every 10 seconds while visible.
+
+## Location capability
+
+- `AppCapabilitySnapshot` has an optional `location` flag. Only a first-party app can have it. Vendor and user apps are refused.
+- With `location` granted, the web and PWA sandbox iframe gets `allow="geolocation"`, and Android's `McpAppHost` turns geolocation on for that app only.
+- Web and PWA use `watchPosition`; Android runs a foreground service; iOS runs `DeliveryLocationService`. All stop when the stop leaves `en_route`, the route finishes, or the user signs out.
+- Pings go through `delivery_ping` or `POST /pings`. The server accepts one only while the stop is `en_route`, drops accuracy over 200 m and points older than 60 seconds, and deletes pings after 48 hours.
+
+## Routing
+
+Optimization calls a VROOM HTTP API at `ROUTING_URL`, with an optional `ROUTING_TOKEN` sent as a bearer token. If `ROUTING_URL` is unset the routes answer 503 `routing_unavailable`, and orders can still be booked and ordered by hand.
+
+The compose files are in `cmd/allternit-cloud-api/deploy/routing/`: `osrm` (osrm-backend, `--algorithm mld`) and `vroom`, with `prepare-osrm.sh` to build the Minnesota extract. Ports bind to `ROUTING_BIND`, default `127.0.0.1`. An optional `geocode` profile runs a Nominatim for Minnesota, used through `GEOCODER_URL`, so addresses stay off a public geocoder. Running it on the standby VPS is a deploy step.
+
+Each truck is a VROOM vehicle. Each booked order is a shipment, and removals add a second shipment to the dump. Locked stops are passed as fixed `steps`. A router error is 502 `optimize_failed` and changes no existing stop. The timeout is 20 seconds.
+
+## Square connector provider
+
+Square is a provider in `services/open-connector`. It keeps API-key auth and adds OAuth through the connect kit, with the workspace id as the connection alias. The allowed actions are `create_payment_link`, `retrieve_payment_link` and `get_payment`. There is no payment, refund or charge action, and the action list is the control. Tokens live in the connector and not in the `dl_*` tables.
+
+The webhook `POST /api/v2/delivery/webhooks/square` is public and signed. The signature is verified from the `x-square-hmacsha256-signature` header using `SQUARE_WEBHOOK_SIGNATURE_KEY` and `SQUARE_WEBHOOK_URL`. A bad signature is 401.
+
+## PII and retention
+
+| Data | Rule |
+| --- | --- |
+| Phone numbers in logs and events | Last 4 digits only |
+| Names, addresses, text bodies, photos | Never in logs, events, errors or push bodies |
+| `dl_messages` body and number | NULL at every terminal status |
+| Tracking tokens | SHA-256 stored only; expire 14 days after delivery by default |
+| `dl_pings` | Deleted 48 hours after the point time |
+| Intake photos | Deleted 30 days after delivered or cancelled |
+| Proof photos | Deleted 12 months after delivery |
+| Customer PII on closed orders | Scrubbed after `retention_months` (default 24). Order number, items, prices and status stay |
+| Erase on request | `POST /orders/:id/erase` (owner) |
+
+Retention runs from the existing cloud-api maintenance hook. No new scheduled job is created.

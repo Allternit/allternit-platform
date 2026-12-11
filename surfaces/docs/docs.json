@@ -478,7 +478,8 @@
               "dev/shared-art",
               "dev/refresh-catalog",
               "dev/catalog-contract",
-              "dev/drawer-editor"
+              "dev/drawer-editor",
+              "dev/delivery-crew"
             ],
             "icon": "/icons/book.svg"
           },
@@ -811,6 +812,7 @@
               "reference/answer-template-contract",
               "guides/write-in-my-style",
               "guides/share-location",
+              "guides/delivery-crew",
               "guides/agent-steps",
               "guides/progress-pane",
               "guides/response-parts",
