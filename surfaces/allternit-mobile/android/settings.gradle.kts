@@ -81,3 +81,6 @@ include(":feature:push")
 include(":feature:system")
 // Island bar (lanes 36/37): the translucent bar Activity the BarWidget opens; bar jobs follow in LiveRunNotification.
 include(":feature:bar")
+// Delivery crew (S14): crew location foreground service, "Add delivery order" share target, outbox poll hook. :feature:chat
+// depends on it (nativeapp flavor only), so its manifest merges into the nativeapp build alone.
+include(":feature:delivery")

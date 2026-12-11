@@ -56,6 +56,8 @@ dependencies {
     implementation(libs.androidx.browser)
     // Wave H1: Cloud credits and the store sheet (Google Play Billing) for the credits and compute gates.
     implementation(project(":feature:billing"))
+    // Delivery crew (S14): McpAppHost starts and stops the crew location service from the first-party delivery app's stop actions.
+    implementation(project(":feature:delivery"))
     // Gap run GS-D: chat turns on the phone (ondevice/<id>#<quant> brains).
     implementation(project(":ondevice"))
     // Gap run GS-D: the own-key voice engine reads the Keystore-sealed voice keys (SealedSecret).

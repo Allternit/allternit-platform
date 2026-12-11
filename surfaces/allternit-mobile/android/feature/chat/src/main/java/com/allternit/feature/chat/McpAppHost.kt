@@ -13,13 +13,17 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -151,6 +155,14 @@ private val EXPAND_SPRING = spring<Float>(dampingRatio = 0.927f, stiffness = 420
 /** At most this many live app views; the least recently placed off-screen one is destroyed first. */
 /** The built-in connector that draws runtime cards (contract D-c): first party, no third-party chrome. */
 internal const val RUNTIMES_CONNECTOR = "allternit-runtimes"
+/**
+ * The delivery crew app (contract 9, 16): Allternit's own, and the only MCP app that gets WebView geolocation. Every other
+ * app keeps `setGeolocationEnabled(false)`. Matched on the connector id AND the resource, so a vendor server that serves
+ * the same `ui://` uri never qualifies.
+ */
+internal const val DELIVERY_CONNECTOR = "allternit-delivery"
+/** A secure (https) origin for the delivery document, so the WebView treats it as a secure context for geolocation. */
+private const val DELIVERY_ORIGIN = "https://delivery.allternit.invalid/"
 internal const val RUNTIME_CARD_URI = "ui://allternit/runtime-card.v1.html"
 
 private const val MAX_LIVE_APPS = 4
@@ -199,6 +211,19 @@ fun McpAppHostLayer(
     host.scope = scope
     host.context = context
     host.view = view
+    // Delivery crew location: the Android runtime permission, asked the first time the delivery app wants a position.
+    var locationReply by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        locationReply?.invoke(granted[android.Manifest.permission.ACCESS_FINE_LOCATION] == true)
+        locationReply = null
+    }
+    host.requestLocation = { reply ->
+        if (com.allternit.feature.delivery.DeliveryTracking.hasLocationPermission(context)) reply(true)
+        else {
+            locationReply = reply
+            locationLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+    }
     host.onReply = onReply
     host.onInbox = onInbox
     host.onOpenTerminal = onOpenTerminal
@@ -242,6 +267,8 @@ class McpAppHost internal constructor(internal val backend: ChatBackend) {
     internal var scope: CoroutineScope = MainScope()
     internal var context: Context? = null
     internal var view: View? = null
+    /** Asks for while-in-use location (the delivery app only); the reply is true when granted. */
+    internal var requestLocation: (((Boolean) -> Unit) -> Unit)? = null
     internal var onReply: ((String) -> Unit)? = null
     internal var onInbox: ((AnswerAction) -> Unit)? = null
     /** `allternit://code/terminal/<id>` from a first-party card: attach the Code terminal to that session and switch to Code. */
@@ -1083,9 +1110,13 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         }
     }
 
+    /** The first-party delivery crew app, by connector and resource (see [DELIVERY_CONNECTOR]). */
+    private val isDelivery: Boolean
+        get() = app.serverId == DELIVERY_CONNECTOR && app.resourceUri == com.allternit.feature.delivery.DeliveryTracking.APP_RESOURCE_URI
+
     private fun loadDoc(w: WebView) {
         val d = doc ?: return
-        w.loadDataWithBaseURL(null, d, "text/html", "utf-8", null)
+        w.loadDataWithBaseURL(if (isDelivery) DELIVERY_ORIGIN else null, d, "text/html", "utf-8", null)
     }
 
     /** The one WebView of this card, made on first use and handed back (detached) on every later call. */
@@ -1104,7 +1135,8 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
             mediaPlaybackRequiresUserGesture = true
-            setGeolocationEnabled(false)
+            // Contract 16: geolocation for the first-party delivery app only, after the Android permission (chrome client below).
+            setGeolocationEnabled(isDelivery)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             builtInZoomControls = false
             displayZoomControls = false
@@ -1118,6 +1150,16 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 rendererGone(view)
                 return true
+            }
+        }
+        if (isDelivery) {
+            w.webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                    // Only the delivery document's own origin, and only with the runtime permission; never remembered here.
+                    if (origin.trimEnd('/') != DELIVERY_ORIGIN.trimEnd('/')) return callback.invoke(origin, false, false)
+                    val ask = host.requestLocation ?: return callback.invoke(origin, false, false)
+                    ask { granted -> callback.invoke(origin, granted, false) }
+                }
             }
         }
         w.addJavascriptInterface(McpAppJsBridge(this), JS_INTERFACE)
@@ -1332,10 +1374,15 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             val approved = foot.confirm("$who wants to run “${tool?.str("title") ?: name}”", "$name ${argsPreview(args)}")
             if (!approved) throw BridgeError(BridgeError.DENIED, "The user declined this tool call")
         }
-        return McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
+        val out = McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
             put("name", name)
             put("arguments", args)
         })
+        // Delivery crew: a stop going en_route starts the location service, done/skipped/route finish stops it.
+        if (isDelivery && McpAppCalls.toolError(out, app.title) == null) {
+            host.context?.let { com.allternit.feature.delivery.DeliveryTracking.onToolResult(it, name, args, out) }
+        }
+        return out
     }
 
     /** Reads the approval from the server, shows the host confirm, and only then sends the answer. */
