@@ -285,8 +285,7 @@ final class DeliveryClient: @unchecked Sendable {
             throw DeliveryError(status: 0, code: "internal", message: "Something went wrong. Try again.")
         }
         guard (200...299).contains(http.statusCode) else {
-            struct Body: Decodable { let error: String?; let message: String?; let order_id: String? }
-            let parsed = try? JSONDecoder().decode(Body.self, from: data)
+            let parsed = try? JSONDecoder().decode(DeliveryErrorBody.self, from: data)
             var error = DeliveryError(status: http.statusCode, code: parsed?.error ?? "internal",
                                       message: parsed?.message ?? Self.fallback(http.statusCode))
             error.extraOrderId = parsed?.order_id
@@ -309,3 +308,6 @@ final class DeliveryClient: @unchecked Sendable {
         }
     }
 }
+
+/// Error body of a failed Delivery request (file scope: Swift forbids types nested in generic functions).
+private struct DeliveryErrorBody: Decodable { let error: String?; let message: String?; let order_id: String? }
