@@ -25,6 +25,7 @@ import { ALLTERNIT_GATEWAY_BASE } from "@/shared/constants/allternitGateway"
 import { existsSync } from "fs"
 import { createRequire } from "module"
 import path from "path"
+import { DELIVERY_SERVER_KEY, deliveryMcpServer } from "@/cli/work/delivery"
 
 const require = createRequire(import.meta.url)
 
@@ -149,6 +150,10 @@ export function bundledMcpServers(options: { cwd?: string } = {}): Record<string
 
   const tools = allternitToolsServer()
   if (tools) result["allternit-tools"] = tools
+
+  // Delivery crew tools (cloud MCP edge /mcp/delivery): only for signed-in members of a delivery workspace.
+  const delivery = deliveryMcpServer()
+  if (delivery) result[DELIVERY_SERVER_KEY] = delivery
 
   // Network-backed npx startup used to run unconditionally, causing two
   // independent startup timeouts and making a local CLI launch depend on npm.
