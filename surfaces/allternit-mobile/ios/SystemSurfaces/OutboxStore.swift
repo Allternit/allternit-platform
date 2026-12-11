@@ -37,11 +37,17 @@ enum OutboxStore {
         var note: String?
         var files: [FileRef] = []
         var attempts: Int = 0
+        /// True for "Add delivery order": the app uploads each image to the delivery
+        /// workspace as an intake draft (never to a bot). Absent on older items.
+        var delivery: Bool? = nil
     }
 
     private enum Key {
         static let consentPrefix = "surfaces.share.consent."
         static let providers = "surfaces.share.botProviders"
+        static let deliveryAccess = "surfaces.share.deliveryIntake"
+        static let deliveryWorkspace = "surfaces.share.deliveryWorkspace"
+        static let deliveryDraft = "surfaces.share.deliveryDraft"
     }
 
     // MARK: Folders
@@ -103,6 +109,7 @@ enum OutboxStore {
         guard let root else { return }
         try? FileManager.default.removeItem(at: root)
         AppGroup.defaults?.removeObject(forKey: Key.providers)
+        for key in [Key.deliveryAccess, Key.deliveryWorkspace, Key.deliveryDraft] { AppGroup.defaults?.removeObject(forKey: key) }
         guard let defaults = AppGroup.defaults else { return }
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Key.consentPrefix) {
             defaults.removeObject(forKey: key)
@@ -126,5 +133,29 @@ enum OutboxStore {
     static var botProviders: [String: String] {
         get { (AppGroup.defaults?.dictionary(forKey: Key.providers) as? [String: String]) ?? [:] }
         set { AppGroup.defaults?.set(newValue, forKey: Key.providers) }
+    }
+
+    // MARK: Delivery intake ("Add delivery order")
+
+    /// True when the signed-in person is an owner or dispatcher of a delivery
+    /// workspace. The app writes it (`DeliveryIntakeDrain.refreshAccess`); the
+    /// share sheet only reads it, because the extension holds a read-only token.
+    /// Absent or false hides the choice.
+    static var deliveryAccess: Bool {
+        get { AppGroup.defaults?.bool(forKey: Key.deliveryAccess) ?? false }
+        set { AppGroup.defaults?.set(newValue, forKey: Key.deliveryAccess) }
+    }
+
+    /// The workspace to send `X-Delivery-Workspace` for (nil when there is one).
+    static var deliveryWorkspaceId: String? {
+        get { AppGroup.defaults?.string(forKey: Key.deliveryWorkspace) }
+        set { AppGroup.defaults?.set(newValue, forKey: Key.deliveryWorkspace) }
+    }
+
+    /// The newest draft the app created from a shared photo, until the person opens or dismisses it.
+    /// `<order_id>|<message>`; the app shows it on the Apps screen.
+    static var deliveryDraftNotice: String? {
+        get { AppGroup.defaults?.string(forKey: Key.deliveryDraft) }
+        set { AppGroup.defaults?.set(newValue, forKey: Key.deliveryDraft) }
     }
 }
