@@ -1,6 +1,6 @@
 use super::{
     media,
-    policy::{Grant, Policy},
+    policy::{speech_route, Grant, Policy, SpeechOp, SpeechProvider},
     providers, store,
     types::*,
 };
@@ -64,9 +64,34 @@ pub async fn prepare(
         }
     }
     let id = Uuid::new_v4();
+    let provider = if kind == "text" {
+        None
+    } else {
+        Some(
+            speech_route(
+                language,
+                SpeechOp::parse(kind).ok_or_else(|| {
+                    Error::new(
+                        422,
+                        "language-unsupported",
+                        "Unsupported provider operation.",
+                    )
+                })?,
+            )
+            .ok_or_else(|| {
+                Error::new(
+                    422,
+                    "language-unsupported",
+                    "No speech route for the selected language.",
+                )
+            })?
+            .provider,
+        )
+    };
+    let provider_name = provider.map(SpeechProvider::as_str).unwrap_or("openrouter");
     let cap = p.ceiling(kind, language)?;
     let output = if kind == "tts" {
-        if language == "om" {
+        if provider == Some(SpeechProvider::Addis) {
             60000
         } else {
             240000
@@ -85,14 +110,7 @@ pub async fn prepare(
         cap,
     )
     .await?;
-    let provider = if kind == "text" {
-        "openrouter"
-    } else if language == "om" {
-        "addis"
-    } else {
-        "azure"
-    };
-    sqlx::query("INSERT INTO interpret_provider_jobs(id,session_id,turn_id,owner_user_id,track,epoch,kind,provider,request,reservation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)").bind(id).bind(sid).bind(turn).bind(owner).bind(track).bind(epoch).bind(kind).bind(provider).bind(json!({"step":step,"language":language,"input":input,"policy":p})).bind(rid).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO interpret_provider_jobs(id,session_id,turn_id,owner_user_id,track,epoch,kind,provider,request,reservation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)").bind(id).bind(sid).bind(turn).bind(owner).bind(track).bind(epoch).bind(kind).bind(provider_name).bind(json!({"step":step,"language":language,"input":input,"policy":p})).bind(rid).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(id)
 }

@@ -263,6 +263,62 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
 }
 
 extension InterpretClient {
+  func createGuestInvite(session: String, key: String = UUID().uuidString) async throws
+    -> InterpretGuestInvite
+  {
+    guard InterpretWire.uuid(session) else { throw URLError(.badURL) }
+    return try await call(
+      "interpret/sessions/\(session)/guest-invites", method: "POST", body: Data("{}".utf8),
+      key: key)
+  }
+  /// Public, no Authorization header and no signed-in owner: a guest has no account.
+  /// Static so it cannot reach owner-bound state; uses its own ephemeral session.
+  static func joinAsGuest(_ join: InterpretGuestJoin) async throws -> InterpretGuestJoined {
+    let client = InterpretClient(owner: "")
+    defer { client.cancel() }
+    let url = try client.base.appendingPathComponent("interpret/guest/join")
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.httpBody = try JSONEncoder().encode(join)
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+    let (data, response) = try await client.bounded(req, limit: 65536)
+    try client.validate(response, data: data)
+    return try JSONDecoder().decode(InterpretGuestJoined.self, from: data)
+  }
+  func revokeGuest(session: String, guest: String) async throws {
+    guard InterpretWire.uuid(session), InterpretWire.uuid(guest) else { throw URLError(.badURL) }
+    try await delete("interpret/sessions/\(session)/guests/\(guest)")
+  }
+  func getProfile() async throws -> InterpretProfile { try await call("interpret/profile") }
+  func putProfile(_ profile: InterpretProfile, key: String = UUID().uuidString) async throws
+    -> InterpretProfile
+  {
+    try await call(
+      "interpret/profile", method: "PUT", body: JSONEncoder().encode(profile), key: key)
+  }
+  func getSetupStatus(org: String) async throws -> InterpretSetupStatus {
+    try await call("orgs/\(Self.pathSegment(org))/interpret/setup-status")
+  }
+  func inviteStaff(org: String, _ invite: InterpretStaffInviteRequest, key: String = UUID().uuidString)
+    async throws
+  {
+    let req = try await request(
+      "orgs/\(Self.pathSegment(org))/interpret/staff-invites", method: "POST",
+      body: JSONEncoder().encode(invite), key: key, revision: nil)
+    let (data, response) = try await bounded(req, limit: 65536)
+    try await checkOwner()
+    try validate(response, data: data)  // body, if any, is ignored
+  }
+  private static func pathSegment(_ value: String) -> String {
+    value.addingPercentEncoding(
+      withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"))
+      ?? ""
+  }
+}
+
+extension InterpretClient {
   func socket(_ connection: InterpretConnection, session: String) throws -> URLSessionWebSocketTask
   {
     guard let url = URL(string: connection.wsUrl), url.scheme == "wss",
