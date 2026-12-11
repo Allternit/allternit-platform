@@ -7,6 +7,8 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import com.allternit.feature.shell.interpret.setup.DeviceCheckResult
+import com.allternit.feature.shell.interpret.setup.FirstRunResult
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -18,7 +20,7 @@ internal class InterpretState(private val context: Context, private val user: St
     var generation = 0; private set
     var navigationGeneration = 0; private set
     private var visible = false
-    fun enter() { visible = true; InterpretInbox.claim(user) }
+    fun enter() { visible = true; InterpretInbox.claim(user); bindServiceCallbacks() }
     fun isCurrent(pin: Int) = visible && pin == generation
     fun isNavigationCurrent(pin: Int) = visible && pin == navigationGeneration
     fun leave() { visible = false; navigationGeneration++; background() }
@@ -393,9 +395,74 @@ internal class InterpretState(private val context: Context, private val user: St
     }
     fun background(cancelWork: Boolean = true) { generation++; stopStreams(); previewBytes = null; previewSource = null; previewVideo = null; previewFile?.delete(); previewFile = null; startWhenConnected = false; continuousListening = false; liveJobs.forEach { it.cancel() }; liveJobs.clear(); liveUtterances.clear(); liveUtterances.addAll(prefs.getStringSet("consumedUtterances", emptySet())!!); playbackQueue.clear(); live.disconnect(); liveReady = false; audio.cancelCapture(); recording = false; output?.cancel(); audio.stopPlayback(); if (cancelWork) { work?.cancel(); busy = false }; notice = "Paused. Refresh to recover your conversation." }
     fun close() {
-        leave(); InterpretInbox.clear(user); temporaryFiles.forEach { it.delete() }; temporaryFiles.clear(); audio.close(); draft = ""; partial = ""; turns = emptyList(); contexts = emptyList(); previewBytes = null
+        unbindServiceCallbacks(); leave(); InterpretInbox.clear(user); temporaryFiles.forEach { it.delete() }; temporaryFiles.clear(); audio.close(); draft = ""; partial = ""; turns = emptyList(); contexts = emptyList(); previewBytes = null
         grantedUris.forEach { uri -> runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }; grantedUris.clear()
     }
+    // ---- Service callbacks live here, not in the composable, so the notification Talk/Stop work with no screen composed. ----
+    private val toggleTalkCallback: () -> Unit = { toggleTalk() }
+    private val stopSessionCallback: () -> Unit = { cancelInput(); background() }
+    fun bindServiceCallbacks() { InterpretForegroundService.onToggleTalk = toggleTalkCallback; InterpretForegroundService.onStopSession = stopSessionCallback }
+    private fun unbindServiceCallbacks() {
+        // A newer state (account switch) may already own the callbacks; only clear our own.
+        if (InterpretForegroundService.onToggleTalk === toggleTalkCallback) InterpretForegroundService.onToggleTalk = null
+        if (InterpretForegroundService.onStopSession === stopSessionCallback) InterpretForegroundService.onStopSession = null
+    }
+    /** Notification Talk/Pause. After the screen left, live capture is disconnected, so resume reconnects first. */
+    fun toggleTalk() {
+        try {
+            if (recording) { cancelInput(); return }
+            if (!recordedFallback && !liveReady) run { if (capabilities == null) refresh(); if (!recordedFallback && ready("stt")) connectLive(startListening = true) else startTalking() }
+            else startTalking()
+        } catch (e: Exception) { notice = e.message }
+    }
+    init { bindServiceCallbacks() }
+
+    // ---- First run + device check. Profile is account-scoped on the server; the local copy is the signed-out / offline fallback. ----
+    var setup by mutableStateOf<InterpretSetupMode?>(null)
+    private var profileChecked = false
+    private val signedIn get() = user != "signed-out"
+    private fun localProfile(): InterpretProfile? = prefs.getString("profile", null)?.let { runCatching { InterpretProfile.from(JSONObject(it)) }.getOrNull() }
+    private suspend fun fetchRemoteProfile(): InterpretProfile? {
+        if (!signedIn) return null
+        return try { api.getProfile() }
+        catch (e: CancellationException) { throw e }
+        catch (e: InterpretFailure) { if (e.status == 404) InterpretProfile(emptyList(), null, null, null, null) else null }
+        catch (_: Exception) { null }
+    }
+    /** Shows first-run when no profile is onboarded. An unreachable server never blocks Interpret on a signed-in account. */
+    suspend fun loadProfile() {
+        if (profileChecked) return
+        val remote = fetchRemoteProfile()
+        profileChecked = true
+        val local = localProfile()
+        val needsFirstRun = when {
+            local?.onboardedAt != null -> false
+            remote != null -> remote.onboardedAt == null
+            else -> !signedIn
+        }
+        if (needsFirstRun && setup == null && !recording) setup = InterpretSetupMode.FirstRun
+    }
+    fun openDeviceCheck() { cancelInput(); setup = InterpretSetupMode.DeviceCheck }
+    fun finishFirstRun(r: FirstRunResult) { scope.launch { completeFirstRun(r) } }
+    fun finishDeviceCheck(r: DeviceCheckResult) { scope.launch { completeDeviceCheck(r) } }
+    private suspend fun completeFirstRun(r: FirstRunResult) {
+        val profile = InterpretProfile(r.languages, r.consentVersion, r.consentAt, java.time.Instant.now().toString(), r.deviceProfile)
+        r.languages.firstOrNull()?.takeIf { session == null && it in interpretLanguages }?.let { chooseLanguage(it) }
+        r.duplex?.let { prefs.edit().putString("duplex", it.wire).apply() }
+        var saved = false
+        if (signedIn) try { api.putProfile(profile); saved = true } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        if (!saved) prefs.edit().putString("profile", profile.toJson().toString()).apply()
+        setup = null
+    }
+    private suspend fun completeDeviceCheck(r: DeviceCheckResult) {
+        prefs.edit().putString("duplex", r.duplex.wire).putString("device", r.deviceProfile.toJson().toString()).apply()
+        if (signedIn) try {
+            val current = api.getProfile()
+            if (current.onboardedAt != null) api.putProfile(current.copy(deviceProfile = r.deviceProfile))
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { /* the local copy is kept */ }
+        setup = null
+    }
+
     val temporaryFiles = mutableSetOf<java.io.File>()
     private val grantedUris = mutableSetOf<Uri>()
     fun retainGrant(uri: Uri) { grantedUris.add(uri) }
@@ -427,3 +494,4 @@ internal class InterpretState(private val context: Context, private val user: St
 }
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
+internal enum class InterpretSetupMode { FirstRun, DeviceCheck }

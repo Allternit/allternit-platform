@@ -124,14 +124,12 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
             if (event == Lifecycle.Event.ON_RESUME) state.run { state.refresh() }
         }
         lifecycle.addObserver(observer)
-        InterpretForegroundService.onToggleTalk = { try { if (state.recording) state.cancelInput() else state.startTalking() } catch (e: Exception) { state.notice = e.message } }
-        InterpretForegroundService.onStopSession = { state.cancelInput(); state.background() }
         onDispose {
-            InterpretForegroundService.onToggleTalk = null; InterpretForegroundService.onStopSession = null
             InterpretForegroundService.stop(context)
             lifecycle.removeObserver(observer); state.leave()
         }
     }
+    LaunchedEffect(state) { state.loadProfile() }
     LaunchedEffect(state.recording) { InterpretForegroundService.setTalking(state.recording) }
     LaunchedEffect(Unit) { show = true; state.run { state.refresh() } }
     LaunchedEffect(state.recording, state.liveInput) { if (state.recording && !state.liveInput) { delay(30000); if (state.recording) state.finishRecording() } }
@@ -145,7 +143,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
         }
     }
     BackHandler { state.background(); onClose() }
-    CompositionLocalProvider(LocalLayoutDirection provides if (state.language == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
+    if (state.setup != null) InterpretSetupHost(state) else CompositionLocalProvider(LocalLayoutDirection provides if (state.language == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
         AnimatedVisibility(show, enter = if (reduced) fadeIn(tween(100)) else fadeIn(tween(200)) + scaleIn(initialScale = .98f, animationSpec = spring(dampingRatio = .9f, stiffness = 380f)), exit = fadeOut(tween(100))) {
             Column(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -157,6 +155,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
                 Text(label("Speak a question, show something, or share it here."), style = MaterialTheme.typography.bodyLarge)
                 TextButton(onClick = { state.openHumanHelp() }) { Text(if (state.language == "so") "Turjubaan" else "Human interpreter · browser") }
                 TextButton(onClick = { showText = true }, enabled = state.canAttach && !state.busy) { Text(if (state.language == "so") "Ku dar qoraal" else "Paste text") }
+                TextButton(onClick = { state.openDeviceCheck() }, enabled = !state.busy) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_speaker_high), null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label("Device check")) }
                 TextButton(onClick = { details = !details }) { Text(label("Details")) }
                 if (details) {
                     Text("Talk: ${state.reason("stt")}\nProvisional captions: ${state.reason("liveStt")}\nText: ${state.reason("text")}\nVoice output: ${state.reason("tts")}", style = MaterialTheme.typography.bodySmall)
@@ -303,3 +302,18 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
     }, confirmButton = {})
 }
 @Composable private fun SelectionText(text: String) { androidx.compose.foundation.text.selection.SelectionContainer { Text(text) } }
+
+/** First-run and Device check cover the whole screen; back or the screen's own controls leave them. */
+@Composable
+private fun InterpretSetupHost(state: InterpretState) {
+    when (state.setup) {
+        InterpretSetupMode.FirstRun -> com.allternit.feature.shell.interpret.setup.FirstRun(state.language, onDone = state::finishFirstRun, onCancel = { state.setup = null })
+        InterpretSetupMode.DeviceCheck -> {
+            BackHandler { state.setup = null }
+            Column(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                com.allternit.feature.shell.interpret.setup.DeviceCheck(state.language, onDone = state::finishDeviceCheck, onClose = { state.setup = null })
+            }
+        }
+        null -> Unit
+    }
+}
