@@ -27,13 +27,16 @@ export interface Capability {
   validationId?: string; // operator-recorded evidence; never inferred from key presence
   /** Additive 2026-12-10, speech ops (stt/tts/liveStt) only. See "Speech routes and evidence". */
   sttMode?: 'live' | 'segmented'; tts?: 'ready' | 'unsupported';
+  ttsReason?: 'provider-unconfigured' | 'no-licensed-voice';
   evidence?: 'validated' | 'demo-unreviewed'; evidenceId?: string;
 }
 /** Strict shape of a speech capability entry; `provider` here is never 'openrouter'. */
 export interface SpeechCapability {
   state: Capability['state']; provider: 'addis' | 'azure' | 'openai_compat';
   sttMode: 'live' | 'segmented'; tts: 'ready' | 'unsupported'; reason?: Code;
-  evidence: 'validated' | 'demo-unreviewed'; evidenceId?: string;
+  ttsReason?: 'provider-unconfigured' | 'no-licensed-voice';
+  /** Absent when no evidence id is recorded (then state is never 'ready'). */
+  evidence?: 'validated' | 'demo-unreviewed'; evidenceId?: string;
 }
 /** Grant label that marks demo evidence. Account-scoped only, never a plan; clients show an "Unreviewed demo" badge. */
 export const DEMO_GRANT_LABEL = 'internal-demo-unreviewed-2026-12';

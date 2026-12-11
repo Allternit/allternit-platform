@@ -29,7 +29,7 @@ internal class InterpretService(private val owner: String) {
     }
     private fun validatePath(path: String) {
         val parts = path.substringBefore('?').split('/')
-        for (i in parts.indices) if (parts[i] in setOf("sessions", "contexts", "turns", "participants", "files") && i + 1 < parts.size && parts[i + 1] != "uploads") InterpretWire.id(parts[i + 1])
+        for (i in parts.indices) if (parts[i] in setOf("sessions", "contexts", "turns", "participants", "files", "guests") && i + 1 < parts.size && parts[i + 1] != "uploads") InterpretWire.id(parts[i + 1])
     }
     suspend fun delete(path: String) {
         validatePath(path)
@@ -85,6 +85,41 @@ internal class InterpretService(private val owner: String) {
         val bytes = execute(req.build(), 1024 * 1024)
         return if (bytes.isEmpty()) JSONObject() else InterpretWire.response(JSONObject(bytes.toString(Charsets.UTF_8)))
     }
+    /** Generic call for routes whose bodies are not run through InterpretWire.response (profile, guest, org). */
+    private suspend fun send(method: String, path: String, body: JSONObject?, authenticated: Boolean = true, key: String = UUID.randomUUID().toString(), revision: Int? = null): JSONObject {
+        validatePath(path)
+        val req = Request.Builder().url(base + path)
+        if (authenticated) req.header("Authorization", "Bearer ${token()}")
+        if (body != null) require(body.toString().toByteArray().size <= 65536) { "invalid-request: Request exceeds 64 KiB." }
+        val payload = body?.toString()?.toRequestBody("application/json".toMediaType())
+        when (method) {
+            "GET" -> req.get()
+            "POST" -> req.header("Idempotency-Key", key).post(payload ?: "{}".toRequestBody("application/json".toMediaType()))
+            "PUT" -> req.header("Idempotency-Key", key).put(payload ?: "{}".toRequestBody("application/json".toMediaType()))
+            else -> error("unsupported method")
+        }
+        revision?.let { req.header("If-Match", it.toString()) }
+        val bytes = execute(req.build(), 1024 * 1024)
+        return if (bytes.isEmpty()) JSONObject() else JSONObject(bytes.toString(Charsets.UTF_8))
+    }
+    private fun org(value: String): String { require(Regex("[A-Za-z0-9_-]{1,64}").matches(value)) { "invalid-request: Invalid organization." }; return value }
+    /** Controller only. The secret lives in the url fragment; never log or persist it. */
+    suspend fun createGuestInvite(session: String): InterpretGuestInvite {
+        InterpretWire.id(session)
+        return InterpretGuestInvite.from(send("POST", "interpret/sessions/$session/guest-invites", JSONObject()))
+    }
+    /** Public route: no Authorization header. Failures surface as InterpretFailure with a guest error code. */
+    suspend fun joinAsGuest(join: InterpretGuestJoin): InterpretGuestJoined =
+        InterpretGuestJoined.from(send("POST", "interpret/guest/join", join.toJson(), authenticated = false))
+    suspend fun revokeGuest(session: String, guest: String) {
+        InterpretWire.id(session); InterpretWire.id(guest)
+        delete("interpret/sessions/$session/guests/$guest")
+    }
+    suspend fun getProfile(): InterpretProfile = InterpretProfile.from(send("GET", "interpret/profile", null))
+    suspend fun putProfile(profile: InterpretProfile): InterpretProfile = InterpretProfile.from(send("PUT", "interpret/profile", profile.toJson()))
+    suspend fun getSetupStatus(org: String): InterpretSetupStatus = InterpretSetupStatus.from(send("GET", "orgs/${org(org)}/interpret/setup-status", null))
+    suspend fun inviteStaff(org: String, request: InterpretStaffInviteRequest): JSONObject =
+        send("POST", "orgs/${org(org)}/interpret/staff-invites", request.toJson())
     suspend fun content(session: String, context: String, atMs: Long?, pageNumber: Int? = null): ByteArray {
         val token = token()
         InterpretWire.id(session); InterpretWire.id(context)
