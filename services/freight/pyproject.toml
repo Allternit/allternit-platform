@@ -1,0 +1,24 @@
+[project]
+name = "allternit-freight"
+version = "0.2.0"
+description = "Single-carrier local freight cache and contracts"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.12,<3", "fastapi>=0.120,<1", "mcp>=1.20,<2", "cryptography>=46,<52"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.58,<2"]
+solvers = ["ortools==9.15.6755", "packingsolver==0.1.1422"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28,<1",
+    "playwright>=1.58,<2",
+]
+
+[project.scripts]
+freight = "freight.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
