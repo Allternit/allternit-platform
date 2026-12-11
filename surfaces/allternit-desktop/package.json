@@ -729,7 +729,7 @@
         "releaseType": "release"
       }
     ],
-    "afterPack": "scripts/embed-file-provider.cjs",
+    "afterPack": "scripts/after-pack.cjs",
     "afterSign": "scripts/notarize.cjs",
     "artifactName": "Allternit-Desktop-${version}${env.ALLTERNIT_BUILD_SUFFIX}-${arch}.${ext}"
   }
