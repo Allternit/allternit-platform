@@ -127,6 +127,52 @@ final class ACIBrowserBridge: ObservableObject {
         }
     }
 
+    // Operator-only capability, deliberately absent from the web.* bot RPC list.
+    func openFreightLogin() async throws {
+        guard !isBotActive, activeRunId == nil else {
+            throw AppPhoneRPCError(code: "browser_busy", message: "A browser task is running. Finish it before opening DAT.")
+        }
+        _ = try await handle(method: "web.open", params: ["url": "https://one.dat.com/"])
+    }
+
+    func freightSnapshot() async throws -> JSONValue {
+        guard !ACIBrowserImageJob.shared.isBusy, !isStoppedByUser, activeRunId == nil else {
+            throw AppPhoneRPCError(code: "browser_busy", message: "The browser is busy or stopped. Open it yourself before capturing DAT results.")
+        }
+        let webView = try requireWebView()
+        guard let url = webView.url, url.scheme == "https", url.host == "one.dat.com", url.port == nil || url.port == 443 else {
+            throw AppPhoneRPCError(code: "dat_sign_in", message: "Sign in to DAT One inside Allternit's Browser and open your load search first.")
+        }
+        guard let result = try await webView.callAsyncJavaScript(Self.freightGridScript, arguments: [:], in: nil, contentWorld: Self.world) else {
+            throw AppPhoneRPCError(code: "dat_layout", message: "DAT did not return a readable visible grid.")
+        }
+        let data = try JSONSerialization.data(withJSONObject: result)
+        guard data.count <= 2 * 1024 * 1024 else {
+            throw AppPhoneRPCError(code: "dat_layout", message: "DAT's visible grid exceeded the intake limit.")
+        }
+        return try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    // semantic-grid-v1. No inputs, cookies, storage, page HTML or screenshots.
+    private static let freightGridScript = #"""
+    return (() => {
+     const visible = e => !!(e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+     const challenge = [...document.querySelectorAll('iframe[title], [role=alert]')].some(e => visible(e) && /captcha|verify you are human|security challenge/i.test(e.title || e.textContent || ''));
+     const password = [...document.querySelectorAll('input[type=password]')].some(visible);
+     const accepted = new Set(["load id", "load number", "reference id", "origin", "pickup", "destination", "delivery", "rate", "total rate", "equipment", "company", "broker"]);
+     const grids = [...document.querySelectorAll('[role=grid],table')].filter(visible).slice(0, 4);
+     return {origin:location.origin, challenge, password, grids: grids.map(grid => {
+       const heads = [...grid.querySelectorAll('[role=columnheader],thead th')].filter(visible).slice(0,30);
+       const headers = heads.map((h,index) => ({index, key:h.getAttribute('col-id') || h.getAttribute('aria-colindex') || '', text:(h.innerText || '').trim().slice(0,80)})).filter(h=>accepted.has(h.text.toLowerCase().replace(/\s+/g,' ')));
+       const rows = [...grid.querySelectorAll('[role=row],tbody tr')].filter(visible).filter(r=>r.querySelector('[role=gridcell],td'));
+       return {headers:headers.map(({key,text})=>({key,text})), truncated:rows.length > 200, rows:rows.slice(0,200).map(row => {
+         const cells=[...row.querySelectorAll('[role=gridcell],td')].filter(visible).slice(0,30);
+         return headers.map(h=>{const c=h.key?cells.find(c=>(c.getAttribute('col-id') || c.getAttribute('aria-colindex') || '')===h.key):cells[h.index];return {key:c?h.key:'',text:c?(c.innerText || '').trim().slice(0,512):''};});
+       })};
+     })};
+    })();
+    """#
+
     // MARK: - Helpers
 
     private var notOpen: AppPhoneRPCError {
