@@ -195,3 +195,5 @@ pub mod wizard;
 pub mod open_lane;
 
 pub mod drive_google;
+/// Delivery crew (migration 184, docs/contracts/CONTRACT-delivery-2026-12-11.md): /api/v2/delivery/*.
+pub mod delivery;
