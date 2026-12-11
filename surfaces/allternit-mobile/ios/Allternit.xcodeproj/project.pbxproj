@@ -1236,6 +1236,14 @@
 		FEB8E6984D1F9B73C03B7BBD /* WidgetFace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97212F4BDDE5652FF47596FD /* WidgetFace.swift */; };
 		FF0D640B1FC2ED46EF885F3B /* NodesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB6BCD8D1CBF7A72E2286396 /* NodesModels.swift */; };
 		FFEBE0249A2059122766EEAB /* AppLockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF6F3A42020EF5A1EC87EF83 /* AppLockStore.swift */; };
+		EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13E9D67612A1A692125B910 /* HostMain.swift */; };
+		9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */; };
+		5BBDA2FCD09DD62409A98D3A /* SpikeCalendarProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */; };
+		A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E006857400D0079ED8F1BA /* SpikeIntent.swift */; };
+		C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785091E0A380EFB0EE345CA1 /* MacStubs.swift */; };
+		94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E36F714838E7596086486532 /* NativeCapabilityProvider.swift */; };
+		BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */; };
+		9518FA1D4369497BD588E45C /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5222EE1EE170C34F038CA47 /* AppGroup.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2456,6 +2464,14 @@
 		FFAF8DAD050F9ACFB1BFB4C4 /* DictationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationPanel.swift; sourceTree = "<group>"; };
 		FFD3099ACF04769B3FDE215B /* SubagentFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentFaceView.swift; sourceTree = "<group>"; };
 		FFF283EBCA1007FFA2E30C0F /* FwIdentityFace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FwIdentityFace.swift; sourceTree = "<group>"; };
+		F13E9D67612A1A692125B910 /* HostMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostMain.swift; sourceTree = "<group>"; };
+		F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketServer.swift; sourceTree = "<group>"; };
+		6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeCalendarProvider.swift; sourceTree = "<group>"; };
+		F3E006857400D0079ED8F1BA /* SpikeIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeIntent.swift; sourceTree = "<group>"; };
+		785091E0A380EFB0EE345CA1 /* MacStubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStubs.swift; sourceTree = "<group>"; };
+		963F9242ABCAA8C37D9B0A49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AllternitMac.entitlements; sourceTree = "<group>"; };
+		697CB5CFE04816290876567D /* Allternit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Allternit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2559,6 +2575,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				28D7F72383ED7342D6FDEFC1 /* Messages.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		289FAFBEFD9E8396A71B0AC1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3458,6 +3481,7 @@
 				ABBB4775FDD12CEECFBA773E /* Assets.xcassets */,
 				511879BCE967F3D77A0D7681 /* AllternitFileProvider */,
 				D8EB91A00C9F50F2AB5DDB95 /* AllternitFileProviderUI */,
+				EDEC0234E21C2A65304AE857 /* AllternitMac */,
 				69FF5572B1B470F3B06E6FE2 /* AllternitMessages */,
 				404CF55BEE5F69D94FF0018B /* AllternitNotifications */,
 				45E313CE27369881AD5DF4FC /* AllternitScreen */,
@@ -4482,6 +4506,7 @@
 				7C3D796D48E71F1D3AD44224 /* Allternit.app */,
 				6EC14184651C88DA2CFE1D7D /* AllternitFileProvider.appex */,
 				5779CCA0F91ED0119455B99D /* AllternitFileProviderUI.appex */,
+				697CB5CFE04816290876567D /* Allternit.app */,
 				06B360969E6E7F337595712A /* AllternitMessages.appex */,
 				9A7E49E72A3891CF21E908A8 /* AllternitNotifications.appex */,
 				51C046B0ECE7F5E01CB26059 /* AllternitScreen.appex */,
@@ -4819,6 +4844,20 @@
 			path = GapCards;
 			sourceTree = "<group>";
 		};
+		EDEC0234E21C2A65304AE857 /* AllternitMac */ = {
+			isa = PBXGroup;
+			children = (
+				F13E9D67612A1A692125B910 /* HostMain.swift */,
+				F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */,
+				6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */,
+				F3E006857400D0079ED8F1BA /* SpikeIntent.swift */,
+				785091E0A380EFB0EE345CA1 /* MacStubs.swift */,
+				963F9242ABCAA8C37D9B0A49 /* Info.plist */,
+				532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */,
+			);
+			path = AllternitMac;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -5044,6 +5083,23 @@
 			productReference = 9A7E49E72A3891CF21E908A8 /* AllternitNotifications.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B770755F85B39E5F5B7713DC /* AllternitMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4AAC2BFE936FC8D6D64C294C /* Build configuration list for PBXNativeTarget "AllternitMac" */;
+			buildPhases = (
+				419E8C770F2D07B02965CE81 /* Sources */,
+				289FAFBEFD9E8396A71B0AC1 /* Frameworks */,
+				FAAA4C1B7E7BAC32CE5F9F16 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AllternitMac;
+			productName = Allternit;
+			productReference = 697CB5CFE04816290876567D /* Allternit.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -5053,6 +5109,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					B770755F85B39E5F5B7713DC = {
+						DevelopmentTeam = MQ85968PQP;
+						ProvisioningStyle = Manual;
+					};
 					01F9C33795FB9B684984744A = {
 						DevelopmentTeam = MQ85968PQP;
 						ProvisioningStyle = Automatic;
@@ -5133,6 +5193,7 @@
 				01F9C33795FB9B684984744A /* AllternitFileProviderUI */,
 				0281E2730CDF3E368A3170F0 /* AllternitTests */,
 				A8AC6E98CBFC624D40AB8A02 /* OnDeviceLab */,
+				B770755F85B39E5F5B7713DC /* AllternitMac */,
 			);
 		};
 /* End PBXProject section */
@@ -5254,6 +5315,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				252B971356811BA349A0B20E /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FAAA4C1B7E7BAC32CE5F9F16 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6447,6 +6515,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		419E8C770F2D07B02965CE81 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */,
+				9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */,
+				5BBDA2FCD09DD62409A98D3A /* SpikeCalendarProvider.swift in Sources */,
+				A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */,
+				C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */,
+				94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */,
+				BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */,
+				9518FA1D4369497BD588E45C /* AppGroup.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -7147,6 +7230,63 @@
 			};
 			name = Release;
 		};
+		12D085B1FE1C002BFF07B220 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AllternitMac/AllternitMac.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = MQ85968PQP;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AllternitMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.allternit.desktop.native;
+				PRODUCT_NAME = Allternit;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		18D0FED1A850C03B6945DC02 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AllternitMac/AllternitMac.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = MQ85968PQP;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AllternitMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.allternit.desktop.native;
+				PRODUCT_NAME = Allternit;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -7248,6 +7388,15 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
+		};
+		4AAC2BFE936FC8D6D64C294C /* Build configuration list for PBXNativeTarget "AllternitMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				12D085B1FE1C002BFF07B220 /* Debug */,
+				18D0FED1A850C03B6945DC02 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 
