@@ -41,7 +41,7 @@ internal sealed interface IntakeOutcome {
     data class Failed(val message: String) : IntakeOutcome
 }
 
-/** `/api/v2/delivery/*` on cloud-api, with the same bearer client the rest of the app uses. */
+/** The `/api/v2/delivery` routes on cloud-api, with the same bearer client the rest of the app uses. */
 internal object DeliveryApi {
     private val http by lazy { ApiClients.okHttp(AllternitAuth.tokenProvider) }
 
