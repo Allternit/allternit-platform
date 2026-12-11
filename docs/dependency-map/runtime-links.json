@@ -771,6 +771,12 @@
       "label": "Project session membership",
       "kind": "module",
       "path": "allternit/cmd/allternit-api/src/project_session_routes.rs"
+    },
+    {
+      "id": "allternit/services/freight",
+      "label": "Freight carrier-owned Python runtime",
+      "kind": "package",
+      "path": "allternit/services/freight"
     }
   ],
   "edges": [
@@ -2274,6 +2280,25 @@
         "allternit-ai/src/shell",
         "allternit/surfaces/allternit-desktop/src/preload/index.ts",
         "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-api/src/mcp_*",
+      "kind": "Operator-consented Freight DAT capture: bounded native DAT grid snapshot via app-only freight_dat_ingest_snapshot on the carrier connector; service installed separately, no shipped runtime assumed",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/AnswerCards/McpAppBridge.swift",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/mcp_*",
+      "target": "allternit/services/freight",
+      "kind": "OAuth streamable MCP: app-only DAT snapshot intake, dispatcher/driver resources and source-restricted planning. Explicit carrier HTTPS deployment required; no default public listener.",
+      "evidence": [
+        "allternit/services/freight/freight/mcp_server.py",
+        "allternit/services/freight/freight/oauth.py",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
       ]
     }
   ]
