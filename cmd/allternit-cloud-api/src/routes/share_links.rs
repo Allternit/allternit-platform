@@ -222,10 +222,10 @@ const VENDOR_BRANDS: [&str; 22] = [
 /// Short or common vendor words: refused only as a whole word.
 const VENDOR_WORDS: [&str; 3] = ["meta", "xai", "twitter"];
 /// Infrastructure and support names: refused as the whole name.
-const RESERVED_EXACT: [&str; 24] = [
+const RESERVED_EXACT: [&str; 25] = [
     "admin", "api", "www", "mail", "live", "app", "apps", "auth", "login", "signin", "signup",
     "account", "billing", "support", "help", "status", "docs", "security", "root", "smtp",
-    "cdn", "static", "assets", "dashboard",
+    "cdn", "static", "assets", "dashboard", "track",
 ];
 
 /// D23: true when a (lower-cased) link name is ours, a vendor's or infrastructure's.
