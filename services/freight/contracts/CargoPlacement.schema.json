@@ -1,0 +1,85 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "piece_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Piece Id",
+      "type": "string"
+    },
+    "shipment_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Shipment Id",
+      "type": "string"
+    },
+    "stop_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Stop Id",
+      "type": "string"
+    },
+    "x_mm": {
+      "minimum": 0,
+      "title": "X Mm",
+      "type": "integer"
+    },
+    "y_mm": {
+      "minimum": 0,
+      "title": "Y Mm",
+      "type": "integer"
+    },
+    "z_mm": {
+      "minimum": 0,
+      "title": "Z Mm",
+      "type": "integer"
+    },
+    "orientation": {
+      "enum": [
+        "LWH",
+        "WLH",
+        "LHW",
+        "HLW",
+        "WHL",
+        "HWL"
+      ],
+      "title": "Orientation",
+      "type": "string"
+    },
+    "support": {
+      "title": "Support",
+      "type": "string"
+    },
+    "unload_sequence": {
+      "minimum": 0,
+      "title": "Unload Sequence",
+      "type": "integer"
+    },
+    "instructions": {
+      "title": "Instructions",
+      "type": "string"
+    },
+    "verified": {
+      "default": false,
+      "title": "Verified",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "piece_id",
+    "shipment_id",
+    "stop_id",
+    "x_mm",
+    "y_mm",
+    "z_mm",
+    "orientation",
+    "support",
+    "unload_sequence",
+    "instructions"
+  ],
+  "title": "CargoPlacement",
+  "type": "object"
+}

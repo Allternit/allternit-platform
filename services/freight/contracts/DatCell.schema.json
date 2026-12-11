@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Key",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 512,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "title": "DatCell",
+  "type": "object"
+}
