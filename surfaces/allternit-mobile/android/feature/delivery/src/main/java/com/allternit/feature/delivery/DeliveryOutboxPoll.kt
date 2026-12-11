@@ -8,10 +8,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * The foreground poll that stands in for push on Android (contract 19: no FCM, `GET /outbox` every 30 s). Owns only the
+ * The business-sender foreground-service poll that stands in for push on Android (contract 19: no FCM, `GET /outbox` every 30 s). Owns only the
  * schedule. The executor that claims a job and sends the approved text (`POST /outbox/:id/claim`, SmsManager, `/result`)
- * is step S15's: it sets [onJobs] and calls [start] while the app is in the foreground and this phone is the workspace's
- * sender phone. Jobs carry no body and no number, so nothing here touches customer data.
+ * is S15's: its explicitly enabled remoteMessaging service sets [onJobs] and calls [start], including while locked.
+ * It stops independently of UI visibility. Jobs carry no body and no number, so nothing here touches customer data.
  */
 object DeliveryOutboxPoll {
     const val INTERVAL_MS = 30_000L
@@ -32,7 +32,7 @@ object DeliveryOutboxPoll {
                     when (val r = DeliveryApi.outbox()) {
                         is ApiResult.Ok -> if (r.value.isNotEmpty()) handler(r.value)
                         // 403/404 means this user is not a sender phone: stop polling until the app asks again.
-                        is ApiResult.HttpError -> if (r.status == 403 || r.status == 404) return@launch
+                        is ApiResult.HttpError -> if (r.status == 401 || r.status == 403 || r.status == 404) return@launch
                         else -> Unit
                     }
                 }

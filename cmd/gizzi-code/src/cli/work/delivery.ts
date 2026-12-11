@@ -5,138 +5,75 @@
  * `/delivery` command here calls the same tools. Texts are never sent from
  * here: a tool returns holds in `pending_texts`, and a person approves each
  * one on a full review surface. Contract §11.4 lists `gizzi` as one, so the
- * TUI shows the exact text and the recipient's last 4 digits and approves
- * with the app-only tool `delivery_approve_texts` (surface "gizzi", bound to
- * the body hash that was shown).
+ * TUI can show the exact text, recipient and hash. Standalone OAuth lacks
+ * human Clerk session proof, so the review action opens the first-party
+ * Delivery screen and leaves the hold unapproved.
  *
- * PII: full phone numbers are never printed or logged; only the last 4.
+ * Exact review may show the recipient only in the human TUI; no credential/proof is placed in model arguments.
  */
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs"
-import path from "node:path"
-import { CLOUD_URLS } from "@/shared/constants/cloudUrls"
-import { Global } from "@/runtime/context/global/index"
-import { platformFetch, platformTokens } from "@/runtime/bots/platform-api"
+import { McpAuth } from "@/runtime/tools/mcp/auth"
+import open from "open"
 
 export const DELIVERY_SERVER_KEY = "allternit-delivery"
 export const GIZZI_SURFACE = "gizzi"
-
 export class DeliveryError extends Error {}
-
-function cloudBase(): string {
-  return (process.env.ALLTERNIT_CLOUD_API_URL?.trim() || process.env.GIZZI_PLATFORM_API_URL?.trim() || CLOUD_URLS.api).replace(/\/+$/, "")
-}
-
-/** `https://mcp.allternit.com/mcp/delivery` by default; MCP_PUBLIC_URL (the edge's own base, ending in /mcp) wins. */
 export function deliveryMcpUrl(): string {
-  const edge = process.env.ALLTERNIT_MCP_URL?.trim()
-  return `${(edge || "https://mcp.allternit.com/mcp").replace(/\/+$/, "")}/delivery`
+  return `${(process.env.ALLTERNIT_MCP_URL?.trim() || "https://mcp.allternit.com/mcp").replace(/\/+$/, "")}/delivery`
 }
-
-// ── membership cache (sync, so bundled MCP registration can read it) ───────
-
-const TTL_MS = 60 * 60 * 1000
-const cacheFile = () => path.join(Global.Path.data, "delivery-member.json")
-
-export function cachedMembership(): { member: boolean; at: number } | undefined {
-  try {
-    const v = JSON.parse(readFileSync(cacheFile(), "utf8"))
-    return typeof v?.member === "boolean" && typeof v?.at === "number" ? v : undefined
-  } catch {
-    return undefined
-  }
+/** OAuth is available before membership discovery; the cloud enforces membership for every operation. */
+export function deliveryMcpServer() {
+  return { type: "remote" as const, url: deliveryMcpUrl(), oauth: {
+    scope: "openid profile",
+    ...(process.env.ALLTERNIT_DELIVERY_OAUTH_CLIENT_ID?.trim() ? { clientId: process.env.ALLTERNIT_DELIVERY_OAUTH_CLIENT_ID.trim() } : {}),
+  } }
 }
-
-function writeMembership(member: boolean) {
-  try {
-    mkdirSync(Global.Path.data, { recursive: true })
-    writeFileSync(cacheFile(), JSON.stringify({ member, at: Date.now() }))
-  } catch {
-    // cache only; a failed write just means a re-check next time
-  }
+const MODEL_TOOLS = new Set(["delivery_today", "delivery_week", "delivery_truck_load", "delivery_find_order", "delivery_add_order_from_photo", "delivery_book"])
+let workspace: string | undefined
+export function selectDeliveryWorkspace(id: string): void {
+  if (!/^dlw_[A-Za-z0-9_-]+$/.test(id)) throw new DeliveryError("Use the workspace id from Delivery settings (dlw_…).")
+  workspace = id
 }
-
-/** True when the signed-in user belongs to at least one delivery workspace. Signed out or offline: false. */
+export function supportedDeliveryCredential(token: string): boolean {
+  // Locally reject known unrelated key families too; server still verifies issuer, audience, scopes and consent.
+  return !!token && !/^(allternit_|alt_live_|alt_test_|alt_oat_|dlsend_|gizzi_)/.test(token)
+}
+export async function loginDelivery(): Promise<string> {
+  const { MCP } = await import("@/runtime/tools/mcp")
+  const result = await MCP.authenticate(DELIVERY_SERVER_KEY)
+  return result.status === "connected" ? "Delivery OAuth connected. Approve the named client for Delivery when prompted by the app." : "Delivery sign-in incomplete. Configure a Clerk OAuth client for the loopback redirect and target delivery consent, then retry /delivery login."
+}
 export async function refreshMembership(): Promise<boolean> {
-  try {
-    const res = await platformFetch("GET", "/api/v2/delivery/workspaces", undefined, { timeoutMs: 8000 }).catch(() => undefined)
-    if (!res) return false
-    if (res.status === 401 || res.status === 403 || res.status === 404) {
-      writeMembership(false)
-      return false
-    }
-    if (!res.ok) return false
-    const body = (await res.json().catch(() => undefined)) as { workspaces?: unknown[] } | undefined
-    const member = (body?.workspaces?.length ?? 0) > 0
-    writeMembership(member)
-    return member
-  } catch {
-    return false
-  }
+  try { await callDeliveryTool("delivery_today"); return true } catch { return false }
 }
-
-/** Sync token for the MCP header: env first, then the `gizzi login` device token file. */
-export function syncToken(): string | undefined {
-  const env = process.env.ALLTERNIT_API_TOKEN?.trim()
-  if (env) return env
-  try {
-    const v = JSON.parse(readFileSync(path.join(Global.Path.data, "runtime-device.json"), "utf8"))
-    if (v?.deviceToken && Date.parse(v.tokenExpiresAt) > Date.now()) return v.deviceToken as string
-  } catch {}
-  return undefined
-}
-
-/**
- * The remote MCP entry for members, or undefined. Reads the cached membership
- * and, when it is missing or old, refreshes it in the background (the entry
- * then appears on the next start).
- */
-export function deliveryMcpServer(): { type: "remote"; url: string; headers: Record<string, string>; oauth: false } | undefined {
-  const token = syncToken()
-  if (!token) return undefined
-  const cached = cachedMembership()
-  if (!cached || Date.now() - cached.at > TTL_MS) void refreshMembership()
-  if (!cached?.member) return undefined
-  return { type: "remote", url: deliveryMcpUrl(), headers: { Authorization: `Bearer ${token}` }, oauth: false }
-}
-
-// ── tool calls ─────────────────────────────────────────────────────────────
-
-let rpcId = 0
-
-async function rpc(method: string, params: unknown): Promise<any> {
-  const tokens = await platformTokens()
-  if (tokens.length === 0) throw new DeliveryError("You're signed out. Run `gizzi login` first.")
-  const res = await fetch(deliveryMcpUrl(), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      Authorization: `Bearer ${tokens[0]}`,
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-    signal: AbortSignal.timeout(60_000),
-  }).catch(() => {
-    throw new DeliveryError("Delivery isn't reachable. Check your connection and try again.")
-  })
-  if (res.status === 401 || res.status === 403) throw new DeliveryError("Delivery needs a member sign-in. Run `gizzi login`, then ask the workspace owner to add you.")
-  if (!res.ok) throw new DeliveryError(`Delivery returned HTTP ${res.status}.`)
-  const text = await res.text()
-  const json = (res.headers.get("content-type") ?? "").includes("event-stream")
-    ? text.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).map(l => { try { return JSON.parse(l) } catch { return undefined } }).find(m => m?.id === rpcId)
-    : JSON.parse(text)
-  if (!json) throw new DeliveryError("Delivery sent an unreadable reply.")
-  if (json.error) throw new DeliveryError(String(json.error.message ?? "Delivery call failed."))
-  return json.result
-}
-
 export async function callDeliveryTool<T = any>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  const result = await rpc("tools/call", { name, arguments: args })
-  const out = result?.structuredContent
+  if (!MODEL_TOOLS.has(name) || "approve" in args || "surface" in args) throw new DeliveryError("Open Delivery for this action. Model tools cannot approve texts.")
+  const credentials = await McpAuth.getForUrl(DELIVERY_SERVER_KEY, deliveryMcpUrl())
+  if (!credentials?.tokens || !supportedDeliveryCredential(credentials.tokens.accessToken)) throw new DeliveryError("Delivery needs interactive OAuth. Run /delivery login. Device/API keys cannot sign in to Delivery.")
+  const { MCP } = await import("@/runtime/tools/mcp")
+  const client = (await MCP.clients())[DELIVERY_SERVER_KEY]
+  if (!client) throw new DeliveryError("Delivery isn't connected. Run /delivery login and approve target delivery for the named client.")
+  const result = await client.callTool({ name, arguments: { ...args, ...(workspace ? { workspace_id: workspace } : {}) } })
+  const out = result?.structuredContent as any
   if (result?.isError) throw new DeliveryError(errorText(out?.error))
   return out as T
 }
+export async function openCrewLink(link: string): Promise<string> {
+  if (!/^https:\/\/crew-[a-f0-9]{32}\.allternitusercontent\.com\/?$/.test(link)) {
+    throw new DeliveryError("Use the crew link copied from Delivery settings.")
+  }
+  await open(link)
+  return "Opened the crew link in your browser. Review any invitation there."
+}
+
+export async function openDeliveryReview(): Promise<string> {
+  const url = new URL("https://ai.allternit.com/app/vendor/delivery")
+  if (workspace) url.searchParams.set("workspace", workspace)
+  await open(url.toString())
+  return "Opened Delivery for exact recipient/text review. No text was approved by Gizzi."
+}
 
 const ERRORS: Record<string, string> = {
+  workspace_required: "Choose a workspace in Delivery, then /delivery workspace <dlw_id> and retry.",
   review_required: "That text can only be approved on a review screen.",
   changed: "The text changed since you saw it. Reopen it to review the new text.",
   already_decided: "That text was already decided.",
@@ -171,6 +108,11 @@ export interface Hold {
   body: string
   body_hash: string
   to_last4?: string
+  recipient_e164?: string
+  recipient_label?: string
+  expires_at?: string
+  blocked?: string
+  status?: string
   to_e164?: string
 }
 
@@ -199,9 +141,12 @@ export function formatToday(r: any): string {
 }
 
 export function formatLoad(r: any): string {
-  const head = `${r?.truck?.name ?? "Truck"}: ${r?.used_units ?? 0}/${r?.truck?.capacity_units ?? "?"} units${r?.over_capacity ? "  OVER CAPACITY" : ""}`
+  const current = r?.used_units == null ? "unknown" : `${r?.load_incomplete && r?.available_units == null ? "at least " : ""}${r.used_units}`
+  const peak = r?.peak_units == null ? "unknown" : `${r?.load_incomplete ? "at least " : ""}${r.peak_units}`
+  const available = r?.available_units == null ? "unknown" : String(r.available_units)
+  const head = `${r?.truck?.name ?? "Truck"}: current ${current}/${r?.truck?.capacity_units ?? "?"} units; planned peak ${peak}; available ${available}${r?.load_incomplete ? " · sizes/cargo incomplete" : ""}${r?.over_capacity ? "  OVER CAPACITY" : ""}`
   const rows: string[][] = []
-  for (const s of r?.stops ?? []) for (const it of s.items ?? []) rows.push([String(s.seq ?? ""), String(s.order_no ?? ""), String(it.description ?? it.sku ?? ""), String(it.qty ?? ""), it.is_removal ? "remove" : "load"])
+  for (const s of r?.stops ?? []) for (const it of s.items ?? []) rows.push([String(s.seq ?? ""), String(s.order_no ?? ""), String(it.description ?? it.sku ?? ""), String(it.qty ?? ""), `${s.kind ?? "unknown"} · ${s.status ?? "unknown"}${it.is_removal ? " · removal" : ""}`])
   return `${head}\n${table(["Stop", "Order", "Item", "Qty", ""], rows) || "No items."}`
 }
 
@@ -218,7 +163,7 @@ export function formatWeek(r: any): string {
 }
 
 export function formatDraft(r: any): string {
-  const lines = [`Draft order ${r?.order_id ?? ""} created. It is not booked.`]
+  const lines = [`Draft order ${r?.order?.id ?? r?.order_id ?? ""} created. It is not booked.`]
   if (r?.missing?.length) lines.push(`Missing: ${r.missing.join(", ")}`)
   if (r?.low_confidence?.length) lines.push(`Check: ${r.low_confidence.join(", ")}`)
   return lines.join("\n")
@@ -226,22 +171,6 @@ export function formatDraft(r: any): string {
 
 // ── approvals ──────────────────────────────────────────────────────────────
 
-export async function listHolds(): Promise<Hold[]> {
-  const r = await callDeliveryTool<{ messages?: Hold[] }>("delivery_texts", { status: "held" })
-  return r?.messages ?? []
-}
-
-/** Approve exactly the text that was shown: the id plus the hash that was on screen. */
-export async function approveHold(h: Hold): Promise<string> {
-  const r = await callDeliveryTool<{ results?: { status: string; code?: string }[] }>("delivery_approve_texts", {
-    surface: GIZZI_SURFACE,
-    approvals: [{ message_id: holdId(h), body_hash: h.body_hash }],
-  })
-  const one = r?.results?.[0]
-  return one?.code ? errorText(one.code) : "Approved. The text goes out from the crew phone."
-}
-
-export async function denyHold(h: Hold): Promise<string> {
-  await callDeliveryTool("delivery_deny_texts", { message_ids: [holdId(h)] })
-  return "Denied."
-}
+/** No human Clerk session is present in the standalone CLI OAuth flow. App-only review stays in the trusted host. */
+export async function approveHold(_h: Hold): Promise<string> { return openDeliveryReview() }
+export async function denyHold(_h: Hold): Promise<string> { return openDeliveryReview() }

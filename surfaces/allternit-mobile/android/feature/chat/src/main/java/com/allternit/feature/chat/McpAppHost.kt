@@ -39,6 +39,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -662,7 +665,7 @@ internal fun AppAllowAsk(ask: AllowAsk, foot: CardFootState) {
     ) {
         Text(ask.title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         ask.detail?.let {
-            if (ask.isApproval) Text(it, color = c.textSecondary, fontSize = 13.sp)
+            if (ask.isApproval) Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()))
             else Text(it, color = c.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -821,6 +824,7 @@ internal object McpAppCalls {
     const val BRIDGE_PATH = "/api/mcp/apps"
 
     suspend fun bridge(backend: ChatBackend, connectorId: String, action: String, params: JsonObject?): JsonElement {
+        if (connectorId == DELIVERY_CONNECTOR) return com.allternit.feature.delivery.DeliverySession.call(action, params)
         val body = buildJsonObject {
             put("action", action)
             put("connectorId", connectorId)
@@ -920,8 +924,8 @@ internal object McpAppDocument {
             host.any { it.code < 128 && it.isLetterOrDigit() }
     }
 
-    fun build(html: String, declared: JsonObject?): String =
-        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"${csp(declared).replace("&", "&amp;").replace("\"", "&quot;")}\">" +
+    fun build(html: String, declared: JsonObject?, trustedDelivery: Boolean = false): String =
+        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"${(csp(declared) + if (trustedDelivery) "; worker-src blob:" else "").replace("&", "&amp;").replace("\"", "&quot;")}\">" +
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
             "<script>$SHIM</script>$html"
 }
@@ -1053,6 +1057,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
     private var doc: String? = null
     private var started = false
     private var initialized = false
+    private var deliveryLocationGeneration = 0L
     private var tools: List<JsonObject>? = null
     private var loadJob: Job? = null
     private var initTimeout: Job? = null
@@ -1096,7 +1101,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
                 status = AppStatus.Failed("This app has no view to show.")
                 return
             }
-            doc = McpAppDocument.build(html, csp)
+            doc = McpAppDocument.build(html, csp, trustedDelivery = isDelivery)
             web?.let(::loadDoc)
             initTimeout = host.scope.launch {
                 delay(VIEW_INIT_TIMEOUT_MS)
@@ -1184,6 +1189,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        if (isDelivery) host.context?.let { com.allternit.feature.delivery.DeliveryTracking.stop(it) }
         AppModelContextStore.clear(contextKey)
         foot.cancel()
         loadJob?.cancel()
@@ -1335,6 +1341,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             put("visible", slot != null || expanded)
             put("platform", "mobile")
             put("userAgent", "allternit-android")
+            if (isDelivery) { put("nativeDeliveryLocation", true); put("deliveryLaunch", app.toolInput ?: JsonObject(emptyMap())) }
             put("locale", Locale.getDefault().toLanguageTag())
             put("timeZone", TimeZone.getDefault().id)
             put("deviceCapabilities", buildJsonObject {
@@ -1354,6 +1361,27 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
     private suspend fun callTool(params: JsonObject): JsonElement {
         val name = params.str("name")?.takeIf { it.isNotEmpty() } ?: throw BridgeError(BridgeError.INVALID_PARAMS, "tools/call needs a name")
         val args = params.obj("arguments") ?: JsonObject(emptyMap())
+        // A local, first-party control. It is never forwarded to MCP or available to models/vendors.
+        if (isDelivery && name == "delivery_location_sharing") {
+            val context = host.context ?: throw BridgeError(BridgeError.DENIED, "App is closed")
+            val generation = ++deliveryLocationGeneration
+            val enabled = args.bool("enabled") == true
+            if (!enabled) com.allternit.feature.delivery.DeliveryTracking.stop(context)
+            else {
+                val ws = args.str("workspace_id") ?: throw BridgeError(BridgeError.INVALID_PARAMS, "Choose a workspace")
+                val route = args.str("route_id") ?: throw BridgeError(BridgeError.INVALID_PARAMS, "Choose a route")
+                val stop = args.str("stop_id") ?: throw BridgeError(BridgeError.INVALID_PARAMS, "Choose an en-route stop")
+                if (!foot.confirm("Share this stop's live location?", "The customer can see your position until this stop ends or you turn sharing off. Tracking may continue with the screen locked.", "Share location"))
+                    throw BridgeError(BridgeError.DENIED, "Location sharing remains off")
+                val ask = host.requestLocation ?: throw BridgeError(BridgeError.DENIED, "Location is unavailable")
+                val granted = kotlin.coroutines.suspendCoroutine<Boolean> { continuation -> ask { continuation.resumeWith(Result.success(it)) } }
+                if (!granted) throw BridgeError(BridgeError.DENIED, "Location permission is required")
+                com.allternit.feature.delivery.DeliverySession.requireLocationStop(ws, route, stop)
+                if (destroyed || generation != deliveryLocationGeneration) throw BridgeError(BridgeError.DENIED, "Location request was cancelled")
+                com.allternit.feature.delivery.DeliveryTracking.start(context, ws, route, stop)
+            }
+            return buildJsonObject { put("content", JsonArray(emptyList())); put("structuredContent", buildJsonObject { put("enabled", enabled) }) }
+        }
         // Annotations come from the connector's own list, never from the request. Unknown = a write.
         val tool = runCatching { toolList() }.getOrNull()?.firstOrNull { it.str("name") == name }
         val readOnly = tool?.obj("annotations")?.bool("readOnlyHint") == true
@@ -1374,13 +1402,24 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             val approved = foot.confirm("$who wants to run “${tool?.str("title") ?: name}”", "$name ${argsPreview(args)}")
             if (!approved) throw BridgeError(BridgeError.DENIED, "The user declined this tool call")
         }
-        val out = McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
+        val out = if (isDelivery) {
+            // Native sender enrollment is private, never forwarded into the iframe or model.
+            if (name == "delivery_bootstrap" && args.str("op") in setOf("sender_phone_save", "sender_phone_remove"))
+                throw BridgeError(BridgeError.DENIED, "Open Delivery business phone setup in Allternit.")
+            val approval = name == "delivery_approve_texts"
+            val trustedArgs = if (approval) JsonObject(args + ("surface" to JsonPrimitive("android_sheet"))) else args
+            if (approval) {
+                val exact = com.allternit.feature.delivery.DeliverySession.review(args["approvals"] as? JsonArray ?: throw BridgeError(BridgeError.INVALID_PARAMS, "Missing approvals"))
+                if (!foot.confirm("Send these exact delivery texts?", exact, "Send", true)) throw BridgeError(BridgeError.DENIED, "Not approved")
+            }
+            com.allternit.feature.delivery.DeliverySession.call("tools/call", buildJsonObject { put("name", name); put("arguments", trustedArgs) }, humanReview = approval)
+        } else McpAppCalls.bridge(host.backend, app.serverId, "tools/call", buildJsonObject {
             put("name", name)
             put("arguments", args)
         })
         // Delivery crew: a stop going en_route starts the location service, done/skipped/route finish stops it.
         if (isDelivery && McpAppCalls.toolError(out, app.title) == null) {
-            host.context?.let { com.allternit.feature.delivery.DeliveryTracking.onToolResult(it, name, args, out) }
+            host.context?.let { com.allternit.feature.delivery.DeliveryTracking.onToolResult(it, name, args, out, com.allternit.feature.delivery.DeliverySession.workspace) }
         }
         return out
     }

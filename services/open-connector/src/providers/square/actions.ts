@@ -181,6 +181,9 @@ const customerOutputSchema = s.object("Square customer response.", {
 });
 
 export type SquareActionName =
+  | "create_payment_link"
+  | "retrieve_payment_link"
+  | "get_payment"
   | "list_locations"
   | "list_customers"
   | "get_customer"
@@ -189,6 +192,33 @@ export type SquareActionName =
   | "search_customers";
 
 export const squareActions: ActionDefinition[] = [
+  defineProviderAction(service, {
+    name: "create_payment_link",
+    description: "Create a hosted checkout link. Does not create or complete a payment.",
+    requiredScopes: ["ORDERS_READ", "ORDERS_WRITE", "PAYMENTS_WRITE"],
+    inputSchema: s.object("Fixed-price USD checkout link.", {
+      idempotency_key: s.string("Stable request key.", { minLength: 1, maxLength: 192 }),
+      location_id: nonEmptyString("Seller location ID."),
+      name: s.string("Checkout title.", { minLength: 1, maxLength: 255 }),
+      amount_cents: s.integer("Positive amount in cents.", { minimum: 1, maximum: 2147483647 }),
+      currency: s.stringEnum("Currency.", ["USD"]),
+      note: s.string("Optional payment note.", { maxLength: 500 }),
+      redirect_url: s.string("HTTPS return URL."),
+    }, { optional: ["note", "redirect_url"] }),
+    outputSchema: s.object("Hosted payment link.", {
+      id: nonEmptyString("Link ID."), url: nonEmptyString("Checkout URL."), order_id: nonEmptyString("Square order ID."),
+    }),
+  }),
+  defineProviderAction(service, {
+    name: "retrieve_payment_link", description: "Read a hosted payment link.", requiredScopes: ["ORDERS_READ"],
+    inputSchema: s.object("Link to retrieve.", { id: nonEmptyString("Link ID.") }),
+    outputSchema: s.looseObject("Hosted payment link."),
+  }),
+  defineProviderAction(service, {
+    name: "get_payment", description: "Read a payment; never charges or refunds.", requiredScopes: ["PAYMENTS_READ"],
+    inputSchema: s.object("Payment to retrieve.", { payment_id: nonEmptyString("Payment ID.") }),
+    outputSchema: s.object("Payment response.", { payment: s.looseObject("Square payment.") }),
+  }),
   defineProviderAction(service, {
     name: "list_locations",
     description: "List Square seller locations for the connected access token.",

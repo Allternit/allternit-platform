@@ -51,6 +51,7 @@ enum McpAppRuntime {
     }
 
     static func call(action: String, connectorId: String, params: JSONValue? = nil) async throws -> JSONValue {
+        if connectorId == AnswerAppRegion.deliveryConnectorId { return try await DeliveryMCP.call(method: action, params: params) }
         struct Body: Encodable {
             let action: String
             let connectorId: String
@@ -358,7 +359,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             do {
                 let resource = try await McpAppRuntime.readResource(connectorId: app.serverId, uri: app.resourceUri)
                 guard !Task.isCancelled, let self else { return }
-                let document = McpAppCSP.document(html: resource.html, csp: McpAppCSP.build(resource.csp))
+                let document = McpAppCSP.document(html: resource.html, csp: McpAppCSP.build(resource.csp) + (app.isDeliveryApp ? "; worker-src blob:" : ""))
                 // Geolocation needs a secure origin. Only the first-party Delivery app gets one; others stay opaque.
                 let base = app.allowsGeolocation ? URL(string: "https://delivery.allternitusercontent.com") : nil
                 self.webView.loadHTMLString(document, baseURL: base)
@@ -374,9 +375,12 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Asks the View to tear down, then cuts the message channel. Call once,
     /// when the card goes away for good.
+    private var deliveryLocationGeneration = 0
     private var contextKey: String { "\(app.serverId)|\(app.resourceUri)|\(ObjectIdentifier(self).hashValue)" }
 
     func teardown() {
+        deliveryLocationGeneration += 1
+        if app.isDeliveryApp { DeliveryLocationService.shared.stop() }
         let key = contextKey
         Task { @MainActor in AppModelContextStore.shared.clear(key: key) }
         loadTask?.cancel()
@@ -492,6 +496,23 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         case "tools/call":
             guard let name = params?.at("name")?.jString, !name.isEmpty else { throw RPCError.invalid("tools/call needs a name.") }
+            if app.isDeliveryApp, name == "delivery_location_sharing" {
+                let arguments = params?.at("arguments")
+                deliveryLocationGeneration += 1
+                let generation = deliveryLocationGeneration
+                let enabled = arguments?.at("enabled") == .bool(true)
+                if !enabled { DeliveryLocationService.shared.stop() }
+                else {
+                    guard let ws = arguments?.at("workspace_id")?.jString,
+                          let route = arguments?.at("route_id")?.jString,
+                          let stop = arguments?.at("stop_id")?.jString else { throw RPCError.invalid("Choose an en-route stop.") }
+                    let allowed = await host?.bridgeConfirm(McpAppAsk(question: "Share this stop's live location?", detail: "The customer can see your position until this stop ends or you turn sharing off. Tracking may continue with the screen locked.", allowLabel: "Share location")) ?? false
+                    guard allowed else { throw RPCError.declined }
+                    guard generation == deliveryLocationGeneration else { throw RPCError.declined }
+                    try await DeliveryLocationService.shared.enable(workspaceId: ws, routeId: route, stopId: stop)
+                }
+                return .object(["content": .array([]), "structuredContent": .object(["enabled": .bool(enabled)])])
+            }
             // A vendor bot's approval: the host's own confirm, drawn from the server's item; no first-party skip.
             if app.serverId == AnswerAppRegion.runtimesConnectorId, name == McpRespondConfirm.tool {
                 return try await respondWithConfirm(params?.at("arguments")?.jObject)
@@ -507,7 +528,23 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
                 let allowed = await host?.bridgeConfirm(McpAppAsk(question: "Allow \(app.title) to run \(Self.toolLabel(name))?")) ?? false
                 guard allowed else { throw RPCError.declined }
             }
-            let result = try await McpAppRuntime.callTool(connectorId: app.serverId, name: name, arguments: params?.at("arguments")?.jObject)
+            let result: JSONValue
+            if app.isDeliveryApp {
+                var arguments = params?.at("arguments")?.jObject ?? [:]
+                if name == "delivery_bootstrap", ["sender_phone_save", "sender_phone_remove"].contains(arguments["op"]?.jString ?? "") {
+                    throw RPCError.invalid("Connect or remove the business phone in Android Delivery setup.")
+                }
+                let approval = name == "delivery_approve_texts"
+                if approval {
+                    let exact = try await DeliveryMCP.exactReview(arguments["approvals"]?.jArray ?? [])
+                    let allowed = await host?.bridgeConfirm(McpAppAsk(question: "Send these exact delivery texts?", detail: exact, allowLabel: "Send", isApproval: true)) ?? false
+                    guard allowed else { throw RPCError.declined }
+                    arguments["surface"] = .string("ios_sheet")
+                }
+                result = try await DeliveryMCP.call(method: "tools/call", params: .object(["name": .string(name), "arguments": .object(arguments)]), humanReview: approval)
+            } else {
+                result = try await McpAppRuntime.callTool(connectorId: app.serverId, name: name, arguments: params?.at("arguments")?.jObject)
+            }
             // A stop action may have set a stop en_route (or finished one): start or stop location to match.
             if app.isDeliveryApp { Task { await DeliveryLocationService.shared.refresh() } }
             return result
@@ -655,6 +692,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             "userAgent": .string("allternit-ios"),
             "deviceCapabilities": .object(["touch": .bool(true), "hover": .bool(false)]),
         ]
+        if app.isDeliveryApp { context["nativeDeliveryLocation"] = .bool(true); context["deliveryLaunch"] = .object(app.toolInput ?? [:]) }
         if let toolName = app.toolName {
             context["toolInfo"] = .object(["tool": .object([
                 "name": .string(toolName),

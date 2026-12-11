@@ -8,7 +8,7 @@ import UIKit
 ///
 /// This is separate from `DeviceAccessService`'s one-shot `device.location.get`, which is
 /// unchanged. Rules:
-/// - Starts only when `GET /today` shows a stop in `en_route` on a route that lists this
+/// - Starts only after native human confirmation and permission, when `GET /today` shows a stop in `en_route` on a route that lists this
 ///   person as a driver. Owners and dispatchers who are not drivers never start it.
 /// - `allowsBackgroundLocationUpdates` is true only while tracking; the blue status-bar
 ///   indicator shows (`showsBackgroundLocationIndicator`).
@@ -34,6 +34,9 @@ final class DeliveryLocationService: NSObject, CLLocationManagerDelegate {
     private var lastKept: Date = .distantPast
     private var flushTask: Task<Void, Never>?
     private var refreshing = false
+    private var permissionReply: CheckedContinuation<Bool, Never>?
+    private var consentGeneration = 0
+    private var consent: (workspace: String, route: String, stop: String)?
     private var authCancellable: AnyCancellable?
     private let formatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -62,16 +65,48 @@ final class DeliveryLocationService: NSObject, CLLocationManagerDelegate {
 
     // MARK: Start / stop
 
-    /// Asks `/today` whether a stop is en_route and starts or stops to match.
+    /// Called only after the native host shows a human location-sharing confirmation.
+    func enable(workspaceId: String, routeId: String, stopId: String) async throws {
+        consentGeneration += 1
+        let generation = consentGeneration
+        guard AuthManager.shared.isSignedIn, let userId = AuthManager.shared.currentUserId,
+              OutboxStore.deliveryWorkspaceId == workspaceId,
+              let workspace = try await client.workspaces().first(where: { $0.id == workspaceId }) else {
+            throw DeliveryError(status: 403, code: "forbidden", message: "Choose this workspace before sharing location.")
+        }
+        let stops = try await client.todayStops(workspace: workspace, userId: userId)
+        guard stops.contains(where: { $0.routeId == routeId && $0.stopId == stopId && $0.status == "en_route" }) else {
+            throw DeliveryError(status: 409, code: "not_en_route", message: "You are not driving this en-route stop.")
+        }
+        if manager.authorizationStatus == .notDetermined {
+            let allowed = await withCheckedContinuation { (reply: CheckedContinuation<Bool, Never>) in
+                guard permissionReply == nil else { reply.resume(returning: false); return }
+                permissionReply = reply
+                manager.requestWhenInUseAuthorization()
+            }
+            guard allowed else { throw DeliveryError(status: 403, code: "permission_denied", message: "Location sharing remains off without permission.") }
+        }
+        guard manager.authorizationStatus != .denied, manager.authorizationStatus != .restricted else {
+            throw DeliveryError(status: 403, code: "permission_denied", message: "Enable location permission in Settings before sharing.")
+        }
+        guard generation == consentGeneration else { throw DeliveryError(status: 409, code: "cancelled", message: "Location request was cancelled.") }
+        stop()
+        consent = (workspaceId, routeId, stopId)
+        begin(workspace: workspace, routeId: routeId, stopId: stopId)
+    }
+
+
+    /// Maintains an existing stop-scoped consent; never acquires a new grant from status refresh.
     /// Called on foreground and after a tool call from the Delivery app.
     func refresh() async {
-        guard AuthManager.shared.isSignedIn, !refreshing, let userId = AuthManager.shared.currentUserId else { stop(); return }
+        guard !refreshing else { return }
+        guard let consent, AuthManager.shared.isSignedIn, let userId = AuthManager.shared.currentUserId, OutboxStore.deliveryWorkspaceId == consent.workspace else { stop(); return }
         refreshing = true
         defer { refreshing = false }
         do {
             guard let workspace = try await client.workspace(roles: ["owner", "dispatcher", "driver"]) else { stop(); return }
             let stops = try await client.todayStops(workspace: workspace, userId: userId)
-            if let active = stops.first(where: { $0.status == "en_route" }) {
+            if let active = stops.first(where: { $0.status == "en_route" && $0.routeId == consent.route && $0.stopId == consent.stop }) {
                 begin(workspace: workspace, routeId: active.routeId, stopId: active.stopId)
             } else {
                 stop()
@@ -112,6 +147,11 @@ final class DeliveryLocationService: NSObject, CLLocationManagerDelegate {
 
     /// Ends tracking and drops anything not yet sent.
     func stop() {
+        consentGeneration += 1
+        let reply = permissionReply
+        permissionReply = nil
+        reply?.resume(returning: false)
+        consent = nil
         flushTask?.cancel()
         flushTask = nil
         manager.stopUpdatingLocation()
@@ -168,9 +208,15 @@ final class DeliveryLocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            switch manager.authorizationStatus {
+            let status = manager.authorizationStatus
+            if status != .notDetermined {
+                let reply = self.permissionReply
+                self.permissionReply = nil
+                reply?.resume(returning: status == .authorizedWhenInUse || status == .authorizedAlways)
+            }
+            switch status {
             case .authorizedWhenInUse, .authorizedAlways:
-                await self.refresh()
+                if self.consent != nil { await self.refresh() }
             case .denied, .restricted:
                 self.stop()
             default: break

@@ -20,7 +20,7 @@ final class ShareViewController: UIViewController {
             cancel: { [weak self] in
                 self?.extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             },
-            openApp: { [weak self] in self?.openAllternit() }
+            openApp: { [weak self] delivery in self?.openAllternit(delivery: delivery) }
         )
         let files = FilesShareModel(providers: providers)
         let host = UIHostingController(rootView: ShareView(model: model, files: files, finish: { [weak self] in
@@ -35,8 +35,8 @@ final class ShareViewController: UIViewController {
 
     /// Share extensions have no public way to open the host app; walk the
     /// responder chain to `UIApplication` and call `open(_:options:completionHandler:)`.
-    private func openAllternit() {
-        guard let url = URL(string: "allternit://") else { return }
+    private func openAllternit(delivery: Bool) {
+        guard let url = URL(string: delivery ? "allternit://delivery" : "allternit://") else { return }
         var responder: UIResponder? = self
         while let r = responder {
             if r is UIApplication {
@@ -75,12 +75,12 @@ final class ShareModel: ObservableObject {
     private let providers: [NSItemProvider]
     private let finish: () -> Void
     private let cancelAction: () -> Void
-    private let openAppAction: () -> Void
+    private let openAppAction: (Bool) -> Void
 
     init(providers: [NSItemProvider],
          finish: @escaping () -> Void,
          cancel: @escaping () -> Void,
-         openApp: @escaping () -> Void) {
+         openApp: @escaping (Bool) -> Void) {
         self.providers = providers
         self.finish = finish
         self.cancelAction = cancel
@@ -110,7 +110,7 @@ final class ShareModel: ObservableObject {
     }
 
     func cancel() { cancelAction() }
-    func openApp() { openAppAction() }
+    func openApp() { openAppAction(phase == .deliverySaved) }
 
     // MARK: Add delivery order
 

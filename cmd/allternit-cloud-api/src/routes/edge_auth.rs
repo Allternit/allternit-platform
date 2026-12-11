@@ -61,7 +61,7 @@ const LEEWAY_SECS: i64 = 60;
 const JWKS_TTL: Duration = Duration::from_secs(3600);
 /// An unknown `kid` refetches at most this often per JWKS URL.
 const JWKS_REFETCH_GAP: Duration = Duration::from_secs(60);
-pub const TARGETS: [&str; 2] = ["connectors", "agents"];
+pub const TARGETS: [&str; 3] = ["connectors", "agents", "delivery"];
 const KINDS: [&str; 3] = ["claude", "okta", "other"];
 /// The client id an issuer's members act under on the edge.
 pub const ISSUER_CLIENT_PREFIX: &str = "issuer:";
@@ -93,9 +93,9 @@ pub fn as_metadata() -> Value {
         "jwks_uri": format!("{issuer}/jwks.json"),
         "grant_types_supported": [JWT_BEARER],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["connectors:use", "agents:read"],
+        "scopes_supported": ["connectors:use", "agents:read", "delivery:read", "delivery:write"],
         "response_types_supported": [],
-        "service_documentation": "https://docs.allternit.com/dev/trusted-issuers"
+        "service_documentation": "https://docs.allternit.com/security/trusting-outside-issuers"
     })
 }
 
@@ -124,11 +124,20 @@ pub fn edge_target(resource: &str) -> Option<(&'static str, &'static str)> {
     let r = resource.trim().trim_end_matches('/');
     if r == format!("{base}/connectors") {
         Some(("connectors", "connectors:use"))
+    } else if r == format!("{base}/delivery") {
+        Some(("delivery", "delivery:read"))
     } else if r == base {
         Some(("agents", "agents:read"))
     } else {
         None
     }
+}
+
+/// Delivery grants default to read-only; a consented issuer must explicitly request writes.
+fn delivery_scope(requested: Option<&str>) -> Option<String> {
+    let wanted: Vec<_> = requested.unwrap_or("delivery:read").split_whitespace().collect();
+    if wanted.is_empty() || wanted.iter().any(|s| !["delivery:read", "delivery:write"].contains(s)) { return None; }
+    Some(["delivery:read", "delivery:write"].into_iter().filter(|s| wanted.contains(s)).collect::<Vec<_>>().join(" "))
 }
 
 // ─── verifying an edge access token (mcp_edge) ────────────────────────────────
@@ -408,6 +417,12 @@ async fn edge_token(State(state): State<Arc<ApiState>>, headers: HeaderMap, body
         Err(m) => return grant_error(m),
     };
     let Some((target, scope)) = edge_target(&resource) else { return grant_error("The resource is not an Allternit edge server this issuer can open") };
+    let scope = if target == "delivery" {
+        match delivery_scope(field("scope")) {
+            Some(s) => s,
+            None => return grant_error("Only delivery:read and delivery:write are allowed for this resource"),
+        }
+    } else { scope.to_string() };
     vouching.retain(|r| r.targets.iter().any(|t| t == target));
     if vouching.is_empty() {
         return grant_error("No organization allowed this issuer for that server");
@@ -444,7 +459,7 @@ async fn edge_token(State(state): State<Arc<ApiState>>, headers: HeaderMap, body
         }
     };
     let token_jti = uuid::Uuid::new_v4().to_string();
-    let token = key.sign(EDGE_TOKEN_TYP, &access_token_claims(user_id, org_id, &iss, &resource, scope, &token_jti, now));
+    let token = key.sign(EDGE_TOKEN_TYP, &access_token_claims(user_id, org_id, &iss, &resource, &scope, &token_jti, now));
     tracing::info!(iss = %iss, assertion_jti = %jti, user = %user_id, org = %org_id, target = %target, "edge auth: assertion accepted, edge token issued");
     let mut resp = Json(json!({ "access_token": token, "token_type": "Bearer", "expires_in": EDGE_TOKEN_TTL_SECS, "scope": scope })).into_response();
     resp.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
@@ -503,7 +518,7 @@ fn validate_add(b: &AddBody) -> Result<Vec<String>, &'static str> {
     targets.sort();
     targets.dedup();
     if targets.is_empty() || targets.iter().any(|t| !TARGETS.contains(&t.as_str())) {
-        return Err("targets must be connectors and/or agents.");
+        return Err("targets must be connectors, agents and/or delivery.");
     }
     Ok(targets)
 }
@@ -572,6 +587,14 @@ mod tests {
 
     fn header() -> Value {
         json!({ "typ": "oauth-id-jag+jwt", "alg": "ES256" })
+    }
+
+    #[test]
+    fn delivery_grants_default_to_read_and_cannot_acquire_other_servers_scopes() {
+        assert_eq!(delivery_scope(None).as_deref(),Some("delivery:read"));
+        assert_eq!(delivery_scope(Some("delivery:write delivery:read delivery:write")).as_deref(),Some("delivery:read delivery:write"));
+        assert_eq!(delivery_scope(Some("delivery:write")).as_deref(),Some("delivery:write"));
+        for invalid in ["", "profile", "delivery:read connectors:use", "*"] { assert!(delivery_scope(Some(invalid)).is_none()); }
     }
 
     fn assertion(now: i64) -> Value {

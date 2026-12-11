@@ -69,7 +69,7 @@ internal object DeliveryApi {
             DeliveryWorkspace(id, o.str("name").orEmpty(), o.str("brand_name").orEmpty(), o.str("role").orEmpty())
         }
 
-    suspend fun pings(routeId: String, stopId: String, batch: List<Ping>): PingOutcome {
+    suspend fun pings(workspaceId: String, routeId: String, stopId: String, batch: List<Ping>): PingOutcome {
         val body = buildJsonObject {
             put("route_id", routeId)
             put("stop_id", stopId)
@@ -84,7 +84,7 @@ internal object DeliveryApi {
                 }
             })
         }
-        return when (val r = ApiCall.executeJson(http, request("POST", "pings", body, null))) {
+        return when (val r = ApiCall.executeJson(http, request("POST", "pings", body, workspaceId))) {
             is ApiResult.Ok -> PingOutcome.Accepted
             is ApiResult.HttpError -> if (r.status in listOf(401, 403, 404, 409)) PingOutcome.Stop else PingOutcome.Retry
             is ApiResult.Network -> PingOutcome.Retry
@@ -126,7 +126,7 @@ internal object DeliveryApi {
 
     /** `GET /outbox` (contract 7.6): queued jobs, no body, no number. */
     suspend fun outbox(): ApiResult<List<OutboxJobRef>> =
-        when (val r = ApiCall.executeJson(http, request("GET", "outbox", null, null))) {
+        when (val r = DeliverySender.api("GET", "outbox", sender = true)) {
             is ApiResult.Ok -> ApiResult.Ok(((r.value as? JsonObject)?.get("jobs") as? JsonArray).orEmpty().mapNotNull { e ->
                 val o = e as? JsonObject ?: return@mapNotNull null
                 OutboxJobRef(o.str("id") ?: return@mapNotNull null, o.str("order_no_suffix").orEmpty(), o.str("expires_at").orEmpty())

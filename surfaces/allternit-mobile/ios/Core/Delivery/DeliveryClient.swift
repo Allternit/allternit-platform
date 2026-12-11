@@ -38,6 +38,8 @@ struct DeliveryHold: Decodable, Sendable, Equatable, Identifiable {
     let id: String
     let kind: String
     let recipientLabel: String
+    let recipientE164: String?
+    let status: String
     let toLast4: String
     let body: String
     let bodyHash: String
@@ -46,7 +48,8 @@ struct DeliveryHold: Decodable, Sendable, Equatable, Identifiable {
     let orderNo: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, body, blocked
+        case id, kind, body, blocked, status
+        case recipientE164 = "recipient_e164"
         case recipientLabel = "recipient_label", toLast4 = "to_last4", bodyHash = "body_hash"
         case expiresAt = "expires_at", orderNo = "order_no"
     }
@@ -54,6 +57,8 @@ struct DeliveryHold: Decodable, Sendable, Equatable, Identifiable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        recipientE164 = try c.decodeIfPresent(String.self, forKey: .recipientE164)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "text"
         recipientLabel = try c.decodeIfPresent(String.self, forKey: .recipientLabel) ?? "Customer"
         toLast4 = try c.decodeIfPresent(String.self, forKey: .toLast4) ?? ""
@@ -65,7 +70,7 @@ struct DeliveryHold: Decodable, Sendable, Equatable, Identifiable {
     }
 
     /// The person can approve only a text that has a body to show and is not blocked.
-    var isApprovable: Bool { blocked == nil && !body.isEmpty && !bodyHash.isEmpty }
+    var isApprovable: Bool { status == "held" && blocked == nil && !body.isEmpty && !bodyHash.isEmpty && recipientE164?.range(of: #"^\+[1-9][0-9]{7,14}$"#, options: .regularExpression) != nil && (expiryDate.map { $0 > Date() } ?? false) }
 
     var expiryDate: Date? {
         guard let expiresAt else { return nil }
@@ -134,6 +139,7 @@ final class DeliveryClient: @unchecked Sendable {
     func workspace(roles: Set<String>) async throws -> DeliveryWorkspace? {
         let all = try await workspaces().filter { roles.contains($0.role) }
         if let saved = OutboxStore.deliveryWorkspaceId, let match = all.first(where: { $0.id == saved }) { return match }
+        if all.count > 1 { throw DeliveryError(status: 400, code: "workspace_required", message: "Choose a delivery workspace in Apps.") }
         return all.first
     }
 

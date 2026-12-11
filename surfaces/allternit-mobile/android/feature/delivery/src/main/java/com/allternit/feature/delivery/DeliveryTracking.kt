@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Starts and stops the crew's location sharing (contract 16). Sharing runs only while one stop is `en_route`:
- * [DeliveryLocationService] starts when a stop goes `en_route`, and stops on `done`, `arrived`, `skipped`, `pending`,
+ * [DeliveryLocationService] starts only after explicit native consent for an assigned en-route stop, and stops on `done`, `arrived`, `skipped`, `pending`,
  * a finished route, a 409/403 from the server, or sign-out. The server is the gate (a ping outside `en_route` is
  * refused), so a bug here cannot leak location.
  */
@@ -46,9 +46,9 @@ object DeliveryTracking {
     }
 
     /** Called by McpAppHost after a first-party delivery tool call succeeds. */
-    fun onToolResult(context: Context, tool: String, args: JsonObject?, result: JsonElement) {
+    fun onToolResult(context: Context, tool: String, args: JsonObject?, result: JsonElement, workspaceId: String?) {
         when (val d = decide(tool, args, result)) {
-            is Decision.Start -> start(context, d.routeId, d.stopId)
+            is Decision.Start -> Unit // Only the explicit native consent control may start tracking.
             is Decision.Stop -> if (d.stopId == null || d.stopId == currentStop(context)) stop(context)
             Decision.None -> Unit
         }
@@ -58,7 +58,7 @@ object DeliveryTracking {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** Needs the while-in-use location permission; without it nothing starts (the app asks first, in McpAppHost). */
-    fun start(context: Context, routeId: String, stopId: String) {
+    fun start(context: Context, workspaceId: String, routeId: String, stopId: String) {
         if (!hasLocationPermission(context)) return
         val app = context.applicationContext
         prefs(app).edit().putString(KEY_STOP, stopId).apply()
@@ -66,6 +66,7 @@ object DeliveryTracking {
             app,
             Intent(app, DeliveryLocationService::class.java)
                 .setAction(DeliveryLocationService.ACTION_START)
+                .putExtra(DeliveryLocationService.EXTRA_WORKSPACE, workspaceId)
                 .putExtra(DeliveryLocationService.EXTRA_ROUTE, routeId)
                 .putExtra(DeliveryLocationService.EXTRA_STOP, stopId),
         )

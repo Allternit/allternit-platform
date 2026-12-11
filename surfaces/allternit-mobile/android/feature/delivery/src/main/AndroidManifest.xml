@@ -12,7 +12,15 @@
     <!-- Not required: a phone without GPS still works for share intake. -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application>
+        <service android:name="com.allternit.feature.delivery.DeliveryBusinessSenderService"
+            android:exported="false" android:foregroundServiceType="remoteMessaging" />
         <service
             android:name="com.allternit.feature.delivery.DeliveryLocationService"
             android:exported="false"

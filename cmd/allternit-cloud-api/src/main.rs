@@ -367,6 +367,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     allternit_cloud_api::routes::spaces::start_space_purge_task(state.db.clone());
     // Delivery crew: hourly retention (pings 48 h, photos, PII after retention_months).
     allternit_cloud_api::routes::delivery::start_retention_task(state.db.clone());
+    allternit_cloud_api::routes::delivery::square_webhook::start_reconciliation_task(state.db.clone());
     allternit_cloud_api::services::drive_google::start_worker(state.clone());
 
     // Start executor service (background task): claims queued runs and

@@ -73,7 +73,7 @@ class DeliveryShareActivity : ComponentActivity() {
 
     companion object {
         /** The deep link to a delivery order's draft in the delivery app. */
-        fun orderLink(orderId: String) = "allternit://delivery/order/${Uri.encode(orderId)}"
+        fun orderLink(orderId: String) = deliveryDraftLink(orderId)
     }
 }
 
@@ -104,7 +104,7 @@ private fun AddDeliveryOrderScreen(uri: Uri?, onFinish: () -> Unit, onOpen: (Str
                 when {
                     all.isEmpty() -> Phase.NotMember
                     can.isEmpty() -> Phase.NotAllowed
-                    else -> { chosen = can.first(); Phase.Ready(can) }
+                    else -> { chosen = can.singleOrNull(); Phase.Ready(can) }
                 }
             }
             else -> Phase.Failed("Couldn't check your delivery workspace. Check the connection and try again.")
@@ -151,7 +151,7 @@ private fun AddDeliveryOrderScreen(uri: Uri?, onFinish: () -> Unit, onOpen: (Str
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = onFinish) { Text("Cancel") }
-                            Button(onClick = { send() }, modifier = Modifier.testTag("delivery-share-send")) { Text("Add delivery order") }
+                            Button(enabled = chosen != null, onClick = { send() }, modifier = Modifier.testTag("delivery-share-send")) { Text("Add delivery order") }
                         }
                     }
                     is Phase.Done -> {
@@ -164,7 +164,7 @@ private fun AddDeliveryOrderScreen(uri: Uri?, onFinish: () -> Unit, onOpen: (Str
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = onFinish) { Text("Done") }
-                            if (p.orderId != null) Button(onClick = { onOpen(DeliveryShareActivity.orderLink(p.orderId)) }) { Text("Open draft") }
+                            if (p.orderId != null) Button(onClick = { onOpen(DeliveryShareActivity.orderLink(p.orderId) + "&workspace=" + android.net.Uri.encode(chosen?.id.orEmpty())) }) { Text("Open draft") }
                         }
                     }
                     is Phase.Failed -> {

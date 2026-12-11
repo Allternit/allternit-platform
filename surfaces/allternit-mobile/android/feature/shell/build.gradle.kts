@@ -37,6 +37,7 @@ dependencies {
     implementation(project(":feature:onboarding"))
     // Wave A: the chat screen that replaces the shell's chat placeholder.
     implementation(project(":feature:chat"))
+    implementation(project(":feature:delivery"))
     // Wave D: Projects and Artifacts replace the drawer rows' placeholders.
     implementation(project(":feature:projects"))
     implementation(project(":feature:artifacts"))

@@ -191,6 +191,8 @@
               "guides/iphone-native-bridge",
               "guides/android-live-view",
               "guides/cloud-phones",
+              "guides/delivery-crew",
+              "guides/delivery-business-phone",
               "guides/bot-voice-on-linked-phone",
               "guides/catalog",
               "guides/connectors",
@@ -471,6 +473,7 @@
               "reference/status-enums",
               "reference/glossary",
               "reference/changelog",
+              "dev/delivery-crew",
               "dev/computers-console-contract",
               "dev/agents-wall-contract",
               "dev/computer-pairing",
@@ -478,8 +481,7 @@
               "dev/shared-art",
               "dev/refresh-catalog",
               "dev/catalog-contract",
-              "dev/drawer-editor",
-              "dev/delivery-crew"
+              "dev/drawer-editor"
             ],
             "icon": "/icons/book.svg"
           },
@@ -812,7 +814,6 @@
               "reference/answer-template-contract",
               "guides/write-in-my-style",
               "guides/share-location",
-              "guides/delivery-crew",
               "guides/agent-steps",
               "guides/progress-pane",
               "guides/response-parts",
@@ -1197,6 +1198,7 @@
               "api/platform/hosted-computers",
               "api/platform/computers",
               "api/platform/phones",
+              "api/delivery-native",
               "api/phone-holds",
               "api/phone-messages",
               "api/platform/webhooks",

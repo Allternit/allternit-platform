@@ -4,15 +4,15 @@ import path from 'node:path'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
 import {
-  approveHold, callDeliveryTool, denyHold, formatDraft, formatLoad, formatToday, formatWeek, holdId, last4, listHolds, refreshMembership,
+  approveHold, callDeliveryTool, denyHold, formatDraft, formatLoad, formatToday, formatWeek, holdId, loginDelivery, selectDeliveryWorkspace, openDeliveryReview, openCrewLink,
   DeliveryError, type Hold,
 } from '@/cli/work/delivery'
 
-const USAGE = 'Usage: /delivery today | load [truck] | week | add <photo path> | texts'
+const USAGE = 'Usage: /delivery today | load [truck] | week | add <photo path> | texts | open <crew-link> | login | workspace <dlw_id>'
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' }
 const MAX_PHOTO = 8 * 1024 * 1024
 
-/** One held text at a time: the exact words and the number's last 4. y approves, n denies, s skips, Esc closes. */
+/** Exact human review. Without host Clerk proof, y/n open the trusted Delivery screen; no approval is fabricated. */
 export function HoldCard({ holds, onDone }: { holds: Hold[]; onDone: (summary: string) => void }) {
   const [i, setI] = React.useState(0)
   const [log, setLog] = React.useState<string[]>([])
@@ -31,6 +31,7 @@ export function HoldCard({ holds, onDone }: { holds: Hold[]; onDone: (summary: s
     if (!h) return
     const who = `${h.order_no ?? h.order_id ?? holdId(h)}`
     if (input === 'y') {
+      if (!h.recipient_e164 || !h.body_hash || !h.expires_at || Date.parse(h.expires_at) <= Date.now() || h.blocked) return step(`${who}: exact review unavailable or expired; reopen Delivery.`)
       setBusy(true)
       approveHold(h).then(m => step(`${who}: ${m}`), e => step(`${who}: ${e instanceof Error ? e.message : String(e)}`))
     } else if (input === 'n') {
@@ -42,9 +43,10 @@ export function HoldCard({ holds, onDone }: { holds: Hold[]; onDone: (summary: s
   return (
     <Box flexDirection="column" borderStyle="round" paddingX={1}>
       <Text bold>Text {i + 1} of {holds.length}{h.kind ? ` · ${h.kind}` : ''}{h.order_no ? ` · order ${h.order_no}` : ''}</Text>
-      <Text dimColor>To: number ending {last4(h)}</Text>
+      <Text>To: {h.recipient_label ?? "Recipient"} · {h.recipient_e164 ?? "Exact recipient unavailable"}</Text>
+      <Text dimColor>Hash: {h.body_hash} · Expires: {h.expires_at ?? "unknown"}</Text>
       <Box marginY={1}><Text>{h.body}</Text></Box>
-      <Text dimColor>{busy ? 'Working…' : 'y approve and send · n deny · s skip · Esc close'}</Text>
+      <Text dimColor>{busy ? 'Working…' : 'y open Delivery to approve · n open Delivery to deny · s skip · Esc close'}</Text>
     </Box>
   )
 }
@@ -68,6 +70,15 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
     let holds: Hold[] = []
     let text: string
     switch (sub) {
+      case 'open':
+        if (!interactive) return say('Open crew invitations in an interactive terminal.')
+        return say(await openCrewLink(tail))
+      case 'login':
+        if (!interactive) return say('Run /delivery login in an interactive terminal.')
+        return say(await loginDelivery())
+      case 'workspace':
+        selectDeliveryWorkspace(tail)
+        return say('Workspace selected for this terminal session. Membership is checked by the server.')
       case 'today': {
         const r = await callDeliveryTool('delivery_today')
         text = formatToday(r)
@@ -78,21 +89,24 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
         text = formatWeek(await callDeliveryTool('delivery_week'))
         break
       case 'load': {
-        const date = new Date().toISOString().slice(0, 10)
-        text = formatLoad(await callDeliveryTool('delivery_truck_load', tail ? { truck_name: tail, date } : { date }))
+        const today = await callDeliveryTool('delivery_today')
+        const date = today?.date
+        if (typeof date !== 'string') throw new DeliveryError('Delivery did not return the workspace date. Reopen Delivery.')
+        const trucks = (today?.routes ?? []).map((r: any) => r.truck).filter(Boolean)
+        const truck = tail ? { truck_name: tail } : trucks.length === 1 ? { truck_id: trucks[0].id } : undefined
+        if (!truck) return say('Choose a truck: /delivery load <truck name>')
+        text = formatLoad(await callDeliveryTool('delivery_truck_load', { ...truck, date }))
         break
       }
       case 'add':
         text = formatDraft(await callDeliveryTool('delivery_add_order_from_photo', { photo: await photoArg(tail) }))
         break
       case 'texts':
-        holds = await listHolds()
-        text = holds.length ? `${holds.length} text${holds.length === 1 ? '' : 's'} waiting.` : 'No texts waiting.'
-        break
+        if (!interactive) return say('Open Delivery to review texts. No approval is available to model tools.')
+        return say(await openDeliveryReview())
       default:
         return say(USAGE)
     }
-    void refreshMembership()
     if (holds.length === 0) return say(text)
     if (!interactive) return say(`${text}\nApprove this text in the Delivery app.`)
     return <HoldCard holds={holds} onDone={s => onDone(`${text}\n${s}`, { display: 'system' })} />

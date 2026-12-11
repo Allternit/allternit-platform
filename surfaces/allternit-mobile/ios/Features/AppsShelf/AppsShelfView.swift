@@ -171,8 +171,8 @@ struct AppsShelfView: View {
         return HStack(spacing: 12) {
             Text(message).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if !orderId.isEmpty, let row = (model.yours + model.servers).first(where: { $0.slug == "delivery" }) {
-                Button("Open draft") { openDraft(row, orderId: orderId) }
+            if !orderId.isEmpty {
+                Button("Open draft") { DeepLinkRouter.shared.enqueue(.delivery(intake: orderId, workspace: OutboxStore.deliveryWorkspaceId)) }
                     .font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary")).frame(minHeight: 44)
             }
             Button("Dismiss") { OutboxStore.deliveryDraftNotice = nil; draftNotice = nil }
@@ -183,21 +183,11 @@ struct AppsShelfView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    /// Opens the Delivery app on the draft: its hosted link plus `?intake=<order_id>` (same as web).
-    private func openDraft(_ row: AppsShelfRow, orderId: String) {
-        Task {
-            let link = await model.openLink(for: row)
-            guard let base = AppsShelfLinks.openURL(for: link),
-                  var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
-            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "intake", value: orderId)]
-            guard let url = parts.url else { return }
-            OutboxStore.deliveryDraftNotice = nil
-            draftNotice = nil
-            opened = OpenedApp(url: url, name: row.name)
-        }
-    }
-
     private func open(_ row: AppsShelfRow) {
+        if row.slug == "delivery" {
+            DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: OutboxStore.deliveryWorkspaceId))
+            return
+        }
         Task {
             let link = await model.openLink(for: row)
             guard let url = AppsShelfLinks.openURL(for: link) else {

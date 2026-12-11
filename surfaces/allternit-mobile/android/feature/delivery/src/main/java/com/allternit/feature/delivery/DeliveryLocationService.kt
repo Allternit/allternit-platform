@@ -36,6 +36,7 @@ class DeliveryLocationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var flushJob: Job? = null
     private var manager: LocationManager? = null
+    private var workspaceId: String? = null
     private var routeId: String? = null
     private var stopId: String? = null
     private val buffer = ArrayList<Ping>()
@@ -50,14 +51,16 @@ class DeliveryLocationService : Service() {
             DeliveryTracking.stop(this)
             return START_NOT_STICKY
         }
+        val workspace = intent?.getStringExtra(EXTRA_WORKSPACE)
         val route = intent?.getStringExtra(EXTRA_ROUTE)
         val stop = intent?.getStringExtra(EXTRA_STOP)
-        if (route == null || stop == null || !DeliveryTracking.hasLocationPermission(this)) {
+        if (workspace == null || route == null || stop == null || !DeliveryTracking.hasLocationPermission(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
         startInForeground()
         if (stop != stopId) buffer.clear() // a new stop: points from the last one are not sent to this one
+        workspaceId = workspace
         routeId = route
         stopId = stop
         beginUpdates()
@@ -106,7 +109,7 @@ class DeliveryLocationService : Service() {
             buffer.removeAll { it.atMillis < cutoff }
             if (buffer.isEmpty()) continue
             val batch = buffer.toList()
-            when (DeliveryApi.pings(route, stop, batch)) {
+            when (DeliveryApi.pings(workspaceId ?: return, route, stop, batch)) {
                 PingOutcome.Accepted -> { buffer.removeAll(batch.toSet()); failures = 0 }
                 PingOutcome.Stop -> { DeliveryTracking.stop(this); return }
                 PingOutcome.Retry -> if (++failures >= MAX_FAILURES) { DeliveryTracking.stop(this); return }
@@ -147,6 +150,7 @@ class DeliveryLocationService : Service() {
     companion object {
         const val ACTION_START = "com.allternit.feature.delivery.START"
         internal const val ACTION_STOP_SHARING = "com.allternit.feature.delivery.STOP_SHARING"
+        const val EXTRA_WORKSPACE = "workspace_id"
         const val EXTRA_ROUTE = "route_id"
         const val EXTRA_STOP = "stop_id"
         private const val CHANNEL = "delivery_location"

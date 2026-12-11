@@ -22,7 +22,7 @@ enum DeliveryIntakeDrain {
             if let saved = OutboxStore.deliveryWorkspaceId, !all.contains(where: { $0.id == saved }) {
                 OutboxStore.deliveryWorkspaceId = nil
             }
-            if OutboxStore.deliveryWorkspaceId == nil { OutboxStore.deliveryWorkspaceId = all.first?.id }
+            if OutboxStore.deliveryWorkspaceId == nil { OutboxStore.deliveryWorkspaceId = all.count == 1 ? all.first?.id : nil }
         } catch let error as DeliveryError where error.status == 404 || error.status == 403 {
             OutboxStore.deliveryAccess = false
         } catch {
@@ -56,6 +56,7 @@ enum DeliveryIntakeDrain {
                 last = try await DeliveryClient.shared.addOrder(fromImageAt: url, workspace: workspace)
             }
             if let last {
+                DeepLinkRouter.shared.enqueue(.delivery(intake: last.orderId, workspace: workspace.id))
                 OutboxStore.deliveryDraftNotice = "\(last.orderId)|" + (last.duplicate
                     ? "That order was already added. Open it to check."
                     : "Draft order made from your photo. Check it, then book it.")
@@ -63,6 +64,11 @@ enum DeliveryIntakeDrain {
             return true
         } catch let error as DeliveryError {
             switch error.status {
+            case 400 where error.code == "workspace_required":
+                OutboxStore.deliveryDraftNotice = "|Choose a workspace in Delivery to import your shared photo."
+                DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: nil))
+                item.attempts = -1 // waiting for an explicit workspace choice, not a retry failure
+                return false
             case 401, 0, 429, 500...599: return false
             case 403, 404: OutboxStore.deliveryAccess = false; return true
             default:

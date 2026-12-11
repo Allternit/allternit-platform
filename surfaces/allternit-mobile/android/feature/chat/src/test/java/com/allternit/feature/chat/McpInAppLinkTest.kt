@@ -30,11 +30,14 @@ class McpInAppLinkTest {
         assertNull(McpInAppLink.parse("https://connect/openai", known))
     }
 
-    @Test fun onlyRuntimeCardAndBoardAreFirstParty() {
+    @Test fun onlyKnownFirstPartyConnectorAndDeliveryResourceAreTrusted() {
         fun app(id: String) = AnswerAppRegion(serverId = id, resourceUri = "ui://x/y", title = "T")
         assertTrue(app("allternit-runtimes").isFirstPartyApp())
         assertTrue(app("allternit-board").isFirstPartyApp())
         assertFalse(app("linear").isFirstPartyApp())
+        assertFalse(app("allternit-delivery").isFirstPartyApp())
+        assertTrue(AnswerAppRegion("allternit-delivery", "ui://allternit/delivery", "Delivery").isFirstPartyApp())
+        assertFalse(AnswerAppRegion("vendor", "ui://allternit/delivery", "Delivery").isFirstPartyApp())
     }
 
     @Test fun respondConfirmComesFromServerItem() {
