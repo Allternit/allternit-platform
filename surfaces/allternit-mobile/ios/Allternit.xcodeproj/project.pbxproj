@@ -1245,8 +1245,8 @@
 		5BBDA2FCD09DD62409A98D3A /* SpikeCalendarProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */; };
 		A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E006857400D0079ED8F1BA /* SpikeIntent.swift */; };
 		C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785091E0A380EFB0EE345CA1 /* MacStubs.swift */; };
-		94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E36F714838E7596086486532 /* NativeCapabilityProvider.swift */; };
-		BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687A2F05BA70BA36B1EFFD13 /* NativeCapabilityRegistry.swift */; };
+		94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B5EEB6276BDDC1A8CA17AF /* NativeCapabilityProvider.swift */; };
+		BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E03270539E7E033AB35F39C /* NativeCapabilityRegistry.swift */; };
 		9518FA1D4369497BD588E45C /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5222EE1EE170C34F038CA47 /* AppGroup.swift */; };
 /* End PBXBuildFile section */
 
