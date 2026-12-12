@@ -88,10 +88,14 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
         let phone: PhoneHoldDetail?
         /// A text an agent wants to send from the owner's iPhone (`subkind: "text_send"`).
         let textSend: TextSendDetail?
-        /// An outside app asking to read Messages (`messages_access`).
+        /// A Mac write hold (device contract section 8): approved only on the full device write sheet.
+    var isDeviceWrite: Bool { subkind == "device_write" }
+    /// An outside app asking to read Messages (`messages_access`).
         let messagesAccess: MessagesAccessDetail?
+        /// A write an agent wants to make on the owner's Mac (`subkind: "device_write"`).
+        let deviceWrite: DeviceWriteDetail?
 
-        private enum CodingKeys: String, CodingKey { case phone, textSend, messagesAccess }
+        private enum CodingKeys: String, CodingKey { case phone, textSend, messagesAccess, deviceWrite }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -99,9 +103,11 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
             phone = try? c.decodeIfPresent(PhoneHoldDetail.self, forKey: .phone)
             textSend = try? c.decodeIfPresent(TextSendDetail.self, forKey: .textSend)
             messagesAccess = try? c.decodeIfPresent(MessagesAccessDetail.self, forKey: .messagesAccess)
+            deviceWrite = try? c.decodeIfPresent(DeviceWriteDetail.self, forKey: .deviceWrite)
         }
 
-        init(phone: PhoneHoldDetail?, textSend: TextSendDetail? = nil, messagesAccess: MessagesAccessDetail? = nil) {
+        init(phone: PhoneHoldDetail?, textSend: TextSendDetail? = nil, messagesAccess: MessagesAccessDetail? = nil, deviceWrite: DeviceWriteDetail? = nil) {
+            self.deviceWrite = deviceWrite
             self.phone = phone
             self.textSend = textSend
             self.messagesAccess = messagesAccess
@@ -118,7 +124,7 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     /// An outside app asking for Messages access: answered on this iPhone's own screen.
     var isMessagesAccess: Bool { subkind == "messages_access" || kind == "messages_access" }
     /// Never approved from a row, a notification, a widget or Siri.
-    var needsReviewScreen: Bool { isPhoneAction || isTextSend || isMessagesAccess }
+    var needsReviewScreen: Bool { isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
 }
@@ -156,6 +162,16 @@ struct TextSendDetail: Decodable, Equatable, Sendable {
     let groupLabel: String?
     let channel: String?
     let text: String?
+    let payloadHash: String?
+    let expiresAt: String?
+}
+
+/// `detail.deviceWrite` of a Mac write hold (device contract section 8).
+struct DeviceWriteDetail: Decodable, Equatable, Sendable {
+    let method: String?
+    let params: [String: JSONValue]?
+    let deviceName: String?
+    let summary: String?
     let payloadHash: String?
     let expiresAt: String?
 }

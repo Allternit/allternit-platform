@@ -498,6 +498,7 @@
 		667820F3C49940CDD0C7A8FC /* TaskLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4CD3126556F31E933BBDB2 /* TaskLiveActivity.swift */; };
 		6699268D06F221FAD7D95AAD /* IslandBarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF93ED4AD74CCC7A1927C10B /* IslandBarModel.swift */; };
 		66996508380DC4BAEF9FC589 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E03270539E7E033AB35F39C /* NativeCapabilityRegistry.swift */; };
+		A1B2C3D4E5F60718293A4B5D /* MacDeviceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* MacDeviceStore.swift */; };
 		66E388E1A9838B095B27A430 /* DeviceAccessSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F981CA21BD22F38003C8B8E0 /* DeviceAccessSettingsView.swift */; };
 		6750CF24FB80B44D7744F123 /* PhoneActionsSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3231708C0334B13ACA2FC5 /* PhoneActionsSettingsSection.swift */; };
 		676004C1CB16BC6B8A47531C /* FilesInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0BF177593C244D2D2C6459A /* FilesInbox.swift */; };
@@ -904,6 +905,7 @@
 		B8C9AE7DDEE22244B5DA6D25 /* DoIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2E12B37432E8F967543E2B /* DoIntents.swift */; };
 		B8EBFB6062961EAAB9C8EABD /* ScheduledTaskSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B66D8B75F9E05EC31D8C93D5 /* ScheduledTaskSheet.swift */; };
 		B8F7895F087B97F152AB1E27 /* SelfHostedClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38088029D8E26A5E11A29881 /* SelfHostedClientTests.swift */; };
+		A1B2C3D4E5F60718293A4B5F /* DeviceWriteReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5E /* DeviceWriteReviewView.swift */; };
 		B96AE9BE0A4FB63A248C2534 /* TextSendReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18447F1378A7C0FDC51C757D /* TextSendReviewView.swift */; };
 		B99F55F075E829142009CCE7 /* SystemStatusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125C141DE758E382A2E0916A /* SystemStatusClient.swift */; };
 		B9BD385819ABDA7B64776A66 /* aci_preview_catalog_light.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 10026F8B1DF6E2F8A0BBA37A /* aci_preview_catalog_light.mp4 */; };
@@ -1472,6 +1474,7 @@
 		17C9903B793A7B2B004B70D4 /* BotLookEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLookEditor.swift; sourceTree = "<group>"; };
 		1808CC15112D76EE1D423E3F /* ModelManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManagementView.swift; sourceTree = "<group>"; };
 		183DA525B90C017EFF049738 /* ShortcutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutBridge.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5E /* DeviceWriteReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceWriteReviewView.swift; sourceTree = "<group>"; };
 		18447F1378A7C0FDC51C757D /* TextSendReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSendReviewView.swift; sourceTree = "<group>"; };
 		186E3AEBE880BCF437CDB3CE /* BrainPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainPage.swift; sourceTree = "<group>"; };
 		18789248497BB4F707A0D89F /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
@@ -1484,6 +1487,7 @@
 		19C6A9C36FD863EF740362DE /* ComputeStatusStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputeStatusStore.swift; sourceTree = "<group>"; };
 		1A1D492DEAC057BC4E97EC51 /* CreateRoutineSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateRoutineSheet.swift; sourceTree = "<group>"; };
 		1A29B39337FA042BC6085199 /* ComposerDeckJoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerDeckJoinTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5C /* MacDeviceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDeviceStore.swift; sourceTree = "<group>"; };
 		1A3C149C6914DC85D725878E /* HomeAccessService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAccessService.swift; sourceTree = "<group>"; };
 		1A9A396B828AC330B7C3C2E6 /* RFBAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RFBAuth.swift; sourceTree = "<group>"; };
 		1AD4BD341DEF30664A628CA3 /* AsciiEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsciiEngine.swift; sourceTree = "<group>"; };
@@ -2881,6 +2885,7 @@
 				DFA461B44C73898C82AC10FE /* PhoneHoldReviewView.swift */,
 				90B52786D2D31908896DE4F1 /* PlanSheetView.swift */,
 				4F4E6B5D0968F3BE9B8526CB /* QuestionCardView.swift */,
+				A1B2C3D4E5F60718293A4B5E /* DeviceWriteReviewView.swift */,
 				18447F1378A7C0FDC51C757D /* TextSendReviewView.swift */,
 			);
 			path = Views;
@@ -4466,6 +4471,7 @@
 			children = (
 				FD3EBAB7E09EA08E39155969 /* DeviceAccessService.swift */,
 				C68F042FE0F94AA953526DE0 /* DeviceAccessStore.swift */,
+				A1B2C3D4E5F60718293A4B5C /* MacDeviceStore.swift */,
 				1A3C149C6914DC85D725878E /* HomeAccessService.swift */,
 				4D6C3C30CABEDA1115D6754B /* phone-actions-catalog.json */,
 				FD3DA4B5D6C041E57C99EFA3 /* PhoneActionsCatalog.swift */,
@@ -5933,6 +5939,7 @@
 				0422985F1E276AF7A2E33E2B /* DevServerPortsView.swift in Sources */,
 				BD76E740042665FC72208C76 /* DevServerPreviewView.swift in Sources */,
 				A2C26E3E3E49D6276CFBCA36 /* DeviceAccessService.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5D /* MacDeviceStore.swift in Sources */,
 				66E388E1A9838B095B27A430 /* DeviceAccessSettingsView.swift in Sources */,
 				A5E478A5820FDBDA922AF091 /* DeviceAccessStore.swift in Sources */,
 				558B0BF10D531EBF53070B1C /* DevicePairingView.swift in Sources */,
@@ -6416,6 +6423,7 @@
 				E0DC0E1E8A05B5F96AD473F6 /* TerminalServiceClient.swift in Sources */,
 				FA39A9D1C72C62138B55E2D5 /* TerminalSessionView.swift in Sources */,
 				25DB2E4A5EDA4A707B98B5A9 /* TestCasesView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5F /* DeviceWriteReviewView.swift in Sources */,
 				B96AE9BE0A4FB63A248C2534 /* TextSendReviewView.swift in Sources */,
 				683F2944F5F17551266D58E1 /* ThinkingOrb.swift in Sources */,
 				CD1454C6B44C44395DC2F23E /* ThinkingSliderView.swift in Sources */,

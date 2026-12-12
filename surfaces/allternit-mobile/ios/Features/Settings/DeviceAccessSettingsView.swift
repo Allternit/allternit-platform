@@ -10,6 +10,7 @@ import SwiftUI
 struct DeviceAccessSettingsView: View {
     @ObservedObject private var access = DeviceAccessStore.shared
     @ObservedObject private var messages = MessagesSettingsModel.shared
+    @ObservedObject private var macs = MacDeviceStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -33,13 +34,51 @@ struct DeviceAccessSettingsView: View {
 
             PhoneActionsSettingsSection()
 
+            yourMacSection
+
             if KeyboardModeService.isBuiltIn {
                 KeyboardModeSettingsSection()
             }
         }
+        .task { await macs.refresh() }
         .onAppear { access.refresh(); messages.reload() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { access.refresh(); messages.reload() }
+        }
+    }
+
+    /// "Your Mac": each Mac from the cloud list. A switch that is on can only be
+    /// turned off here. Turning one on happens in Allternit Desktop on the Mac.
+    @ViewBuilder
+    private var yourMacSection: some View {
+        if !macs.devices.isEmpty {
+            SettingsDescription(text: "Your Mac")
+            ForEach(macs.devices) { mac in
+                SettingsCardBox {
+                    SettingsLabeledRow(title: mac.displayName, detail: mac.online == true ? "Online" : "Offline") { EmptyView() }
+                    ForEach(mac.capabilityRows, id: \.name) { row in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(MacDeviceWords.capabilityTitle(row.name))
+                                    .font(.system(size: 15))
+                                    .foregroundColor(Color("TextPrimary"))
+                                Text(row.enabled ? "On" : "Off. Turn on in Allternit Desktop on your Mac.")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Color("TextSecondary"))
+                            }
+                            Spacer()
+                            if row.enabled {
+                                Button("Turn off") { Task { await macs.turnOff(mac, capability: row.name) } }
+                                    .buttonStyle(SettingsQuietButtonStyle())
+                                    .disabled(macs.busy.contains(mac.serial + "/" + row.name))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let note = macs.message {
+            Text(note).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
         }
     }
 
