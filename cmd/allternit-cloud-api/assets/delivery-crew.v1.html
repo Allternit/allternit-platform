@@ -247,8 +247,8 @@ button.address-result{justify-content:flex-start;text-align:left;white-space:nor
     function orderSource(o){const store=arr(S.boot.stores).find(x=>x.id===o.store_id),rep=arr(S.boot.reps).find(x=>x.id===o.rep_id);return [store?.name,rep?.name?'Rep '+rep.name:null].filter(Boolean).join(' · ')||o.customer_name||'New order';}
     function capacityBar(used,capacity,incomplete=false){const bar=el('div','capacity-track'),fill=el('div','capacity-fill '+(used>capacity?'danger':used>capacity*.85?'amber':''));fill.style.width=Math.min(100,capacity>0?used/capacity*100:0)+'%';bar.setAttribute('role','meter');bar.setAttribute('aria-label',`${incomplete?'At least ':''}${used} of ${capacity} units`);bar.setAttribute('aria-valuenow',String(used));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(capacity));bar.append(fill);return bar;}
     function emptyState(parent,headline,copy,name='inbox'){const n=el('div','empty');append(n,icon(name),el('h3','',headline),el('p','',copy));parent.append(n);}
-    function launch() { if(guestMode)return {}; const q = new URLSearchParams(location.search), m = document.querySelector('meta[name=delivery-launch]'); let v = {...S.launchContext}; try {
-        if (m)
+    function launch(input) { if(guestMode)return {}; const q = new URLSearchParams(input ? "" : location.search), m = document.querySelector('meta[name=delivery-launch]'); let v = {...(input || S.launchContext)}; try {
+        if (!input && m)
             v = JSON.parse(m.content);
     }
     catch { } for (const key of ['workspace', 'order', 'intake', 'crew']) {
@@ -308,11 +308,11 @@ button.address-result{justify-content:flex-start;text-align:left;white-space:nor
     function orderName(o) { return [o.order_no || 'New draft', o.customer_name].filter(Boolean).join(' · '); }
     function reset() { S.renderFingerprint=null; S.intakeBusy=false; stopGPS(); disposeMaps(); S.epoch++; S.sequence++; S.selected = null; S.draft = null; S.dirty = false; S.formDirty = false; S.opted = false; S.review = null; S.members=null;S.workspace=null;S.role=null;S.boot={};S.truck='';$('workspace').textContent='';$('role').textContent='';$('zone').textContent='';mapCameras.clear(); S.orders = []; S.today = {}; S.week = {}; if (S.photoUrl)
         URL.revokeObjectURL(S.photoUrl); S.photoUrl = null; sheet.close(); }
-    async function bootstrap(ws = null) { reset(); S.ws = ws; const epoch = S.epoch; const b = await tool('delivery_bootstrap', {}, ws); if (epoch !== S.epoch)
+    async function bootstrap(ws = null, context = launch()) { reset(); S.ws = ws; const epoch = S.epoch; const b = await tool('delivery_bootstrap', {}, ws); if (epoch !== S.epoch)
         return; S.boot = b; S.workspace = b.workspace || null; S.role = b.role || null; if (!S.workspace) {
         chooseWorkspace(b.workspaces);
         return;
-    } S.ws = S.workspace.id; S.date = localDate(); $('workspace').textContent = S.workspace.name; $('zone').textContent = zone(); $('role').textContent = guestMode ? 'Guest dispatcher' : S.role || ''; await refresh(); const context = launch(), order = context.order || context.intake, key = order && `${S.ws}:${order}`; if (order && staff() && S.launchOpened !== key) {
+    } S.ws = S.workspace.id; S.date = localDate(); $('workspace').textContent = S.workspace.name; $('zone').textContent = zone(); $('role').textContent = guestMode ? 'Guest dispatcher' : S.role || ''; await refresh(); const order = context.order || context.intake, key = order && `${S.ws}:${order}`; if (order && staff() && S.launchOpened !== key) {
         S.launchOpened = key; await selectOrder(order); } }
     function chooseWorkspace(list = S.boot.workspaces) { main.replaceChildren(el('h2', '', 'Choose your crew workspace')); for (const w of arr(list))
         main.append(button(w.name || w.id, () => bootstrap(w.id))); main.append(form('Create workspace', p => { const name = field(p, 'Workspace name', 'name'), brand = field(p, 'Customer-facing brand', 'brand_name'), tz = field(p, 'Timezone', 'tz', 'America/Chicago'); name.required = true; return () => ({ name: name.value, brand_name: brand.value, tz: tz.value }); }, async (data) => { const v = await tool('delivery_bootstrap', { op: 'create_workspace', data }, null); await bootstrap(v.workspace.id); }), form('Accept invitation', p => { const code = field(p, 'Invitation code', 'code'); code.required = true; return () => code.value; }, async (code) => { const v = await tool('delivery_bootstrap', { op: 'accept_invite', code }, null); await bootstrap(v.workspace_id); })); }
@@ -941,8 +941,9 @@ button.address-result{justify-content:flex-start;text-align:left;white-space:nor
         }
     }
     else if (msg.method === 'ui/notifications/tool-input') {
-        const args=msg.params?.arguments||{},o=args.open&&typeof args.open==='object'?args.open:args;S.launchContext={workspace:args.workspace_id||args.workspace,order:o.order_id||o.order,intake:args.intake};
-        if(S.workspace&&!S.dirty&&!S.formDirty)run(async()=>{const ctx=launch();if(ctx.workspace&&ctx.workspace!==S.ws)await bootstrap(ctx.workspace);const alias={Orders:'Inbox',Route:'Today',Load:'Truck load'},view=alias[o.view||o.screen]||o.view||o.screen;if(typeof o.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(o.date))S.date=o.date;const truck=o.truck_id||o.truck;if(typeof truck==='string'&&arr(S.boot.trucks).some(t=>t.id===truck))S.truck=truck;if(typeof o.section==='string')S.settingsSection=o.section;if((ctx.order||ctx.intake)&&staff())await selectOrder(ctx.order||ctx.intake);else{if(typeof view==='string'&&['Inbox','Week','Today','Truck load','Texts','Settings'].includes(view))S.view=view;await refresh();}});
+        const args=msg.params?.arguments||{},o=args.open&&typeof args.open==='object'?args.open:args;
+        const ctx=launch({workspace:args.workspace_id||args.workspace,order:o.order_id||o.order,intake:args.intake});
+        if(S.workspace&&!S.dirty&&!S.formDirty)run(async()=>{if(ctx.workspace&&ctx.workspace!==S.ws){await bootstrap(ctx.workspace, {});if(S.workspace?.id!==ctx.workspace)return;}const alias={Orders:'Inbox',Route:'Today',Load:'Truck load'},view=alias[o.view||o.screen]||o.view||o.screen;if(typeof o.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(o.date))S.date=o.date;const truck=o.truck_id||o.truck;if(typeof truck==='string'&&arr(S.boot.trucks).some(t=>t.id===truck))S.truck=truck;if(typeof o.section==='string')S.settingsSection=o.section;if((ctx.order||ctx.intake)&&staff())await selectOrder(ctx.order||ctx.intake);else{if(typeof view==='string'&&['Inbox','Week','Today','Truck load','Texts','Settings'].includes(view))S.view=view;await refresh();}});
     }
     else if (msg.method === 'ui/notifications/host-context-changed') {
         const ctx = msg.params;
