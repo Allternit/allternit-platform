@@ -153,6 +153,17 @@ The trusted Delivery AppShell uses `McpAppFrame` page presentation: the crew res
 
 The app host's Delivery assistant reuses ChatComposer, its model/voice/dropzone providers, the chat session store and `pane_artifact` executor. `delivery-agent.ts` filters the advertised tools, binds calls to the currently open workspace, rejects workspace overrides, and confirms non-intake writes in the trusted host. It never advertises approval, payment or location tools or supplies human proof. Resource `ui/update-model-context` identifies the current workspace/screen/order; this is data, not authority. Server tenancy/roles remain authoritative. Successful writes refresh the open resource through standard tool-input notification. Native hosts can use the existing editor-agent bridge while this pane is mounted; native/device acceptance is still required.
 
+## Crew app and host contract
+
+The crew resource (`assets/delivery-crew.v1.html`) talks to its host only through standard MCP Apps messages:
+
+- **Ask buttons** send `ui/update-model-context` with `structuredContent.focus` (`kind` is `order`, `day`, `route` or `settings`, plus `id` and `label`), then `ui/message` with the question. On the page variant the frame has no chat session, so `McpAppFrame` hands the text to its `sendPrompt` prop; AppShell opens the Delivery chat and sends it once the session is ready.
+- **Open a screen** arrives as `ui/notifications/tool-input` with `view` (`Inbox`, `Week`, `Today`, `Truck load`, `Texts` or `Settings`), `order`, `date` (YYYY-MM-DD), `truck` and `section` (a Settings section key such as `brand`, `locations` or `hours`). An `open` object with the same keys is also accepted. The host's `delivery_open` skill action sends it through `McpAppFrameHandle.refresh`.
+- **Model context** always carries `workspace_id`, `screen`, `order_id`, `date`, `truck_id` and `settings_section`. It is data, not authority.
+- **Maps** links open through `ui/open-link`: route segments from `delivery_route_export`, and a per-stop Google (`/maps/dir/?api=1&destination=`) or Apple (`maps.apple.com/directions?destination=`) link built from the stop's saved pin or address.
+- A launch order (`deliveryLaunch.order` or `intake`) opens once per workspace, so a later bootstrap after a Settings save keeps the current screen.
+- `ui_meta()` lists the API's public origin (`ALLTERNIT_PUBLIC_API_URL`) in `resourceDomains`, so the uploaded workspace logo loads inside the sandboxed View.
+
 ## Shared session UI
 
 DeliveryAgentPanel mounts the existing exported ArtifactSessionChat and SessionHeader; it does not maintain a separate transcript renderer, composer geometry or work-step UI. The normal chat providers are scoped to the mounted session. SessionHeader accepts an optional explicit session id, preserving active-session behavior for existing callers. An optional user-text display projection removes the old appended app-context suffix visually without rewriting saved history; normal chat rendering is unchanged. Delivery pane registration and workspace-bound tool execution remain in the app host. The crew page and drawer retain independent scrolling.

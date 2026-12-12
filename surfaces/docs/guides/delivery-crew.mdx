@@ -86,9 +86,9 @@ The **Week board** shows each truck's windows and booked delivery units. Select 
 
 Open **Today** to see each truck's stops in order.
 
-- **Optimize** asks the routing service for a good order of stops that respects each customer's window and the truck's capacity. Orders that cannot fit are listed with a reason: window, capacity or skill.
-- If the routing service is not available, you can still book orders and put the stops in order by hand.
-- **Locked stops** keep their place when you optimize again. Moving a stop by hand locks it. A stop that is already on the way, arrived or done is locked.
+- **Plan best order** asks the routing service for a good order of stops that respects each customer's window and the truck's capacity. Orders that cannot fit are listed with a reason: window, capacity or skill.
+- If the routing service is not connected, the app says so and keeps your saved order. You can still book orders and move stops by hand.
+- **Locked stops** keep their place when you plan again. Moving a stop by hand locks it. A stop that is already on the way, arrived or done is locked.
 - Open **Manage route & drivers** to assign drivers or publish the route. Use each stop's **More** menu for secondary actions, locks and manual reordering.
 - **Start route** prepares the day's "on the way" texts for every stop for you to approve in one tap.
 
@@ -162,7 +162,7 @@ Pickup and arrival forms ask for an optional crew note. Completion asks for a pr
 
 ## Xpress Men branding and custom wording
 
-The crew app uses the workspace brand name and saved primary color for its identity, current tab and main actions. Settings → Brand includes an **Apply Xpress Men brand** draft (red `#cf2428`, black `#171717`, white surfaces); press Save to apply it to that workspace. The Allternit host retains its own identity. A logo URL is optional.
+The crew app uses the workspace brand name, logo and main color for its header, current tab and main actions. Set them in **Settings → Brand**: upload a PNG or JPEG logo (up to 1 MB), then pick a main color and an accent color from the swatches or choose **Custom**. The logo also shows on the customer tracking page. The Allternit host keeps its own identity.
 
 Open **Texts → Custom text wording** (also available in Settings). Each stage has editable wording, variable insertion buttons and an example preview as you type. Examples use fictional values and cannot be sent. **Use Xpress Men draft** fills the editor without saving. **Save wording** saves a new version after confirmation. **Preview saved wording** uses the selected real order and the saved version, not unsaved edits. Rendered texts, substituted values and the required opt-out footer must fit the server's length limit. Saving a template does not approve existing held messages or send anything.
 
@@ -187,11 +187,29 @@ Ask Allternit opens the shared Allternit chat-session UI in a docked, resizable 
 
 ## Open a route in Maps
 
-Choose **Today → Open in Maps**, then Google Maps or Apple Maps. You can export remaining stops or the entire saved route. Stops keep their saved order. Longer routes appear as numbered parts; open each part in order. A stop without a saved pin or address must be corrected before export. Opening a link shares the locations with that map provider; roads and arrival times may change.
+Every route on **Today** has **Start in Google Maps** and **Start in Apple Maps**. Both open the remaining stops in their saved order. A short route opens straight away. A longer route is split into numbered parts, because map apps limit how many stops one link can hold; open each part in order. Each open stop also has **Navigate**, which opens directions to that one stop in the maps app you used last. A stop without a saved pin or address must be corrected before export. Opening a link shares the locations with that map provider; roads and arrival times may change.
+
+## Settings
+
+**Settings** lists its sections on the left, with a **Setup N of M** checklist above them. The checklist shows what is still missing: brand name, logo, warehouse address and map pin, dump site, time zone and hours, a truck, a store, the reply phone and, for owners, the text sender phone. Choose an item to open its section. Each section has its own Save button and saves only its own fields. On a phone, the list comes first and a section opens full screen, with **All settings** to go back.
+
+- **Warehouse & dump** (owner): type an address and choose **Find** to pick the right match; the map pin is set from it. If address search is not set up yet, save the address and add the pin under **Enter the map pin by hand**. Changing an address without picking a match clears the old pin. Stores use the same address search.
+- **Delivery hours**: the time zone is a list (owner), plus the working day and the booking window length.
+- **Customer texts**: reply phone, quiet hours and, for owners, the text switch and daily limit.
+- **Text sender phone** (owner): shows whether the business Android phone is connected, with the 3 setup steps.
+- **Team & sharing**, **Square payments**, **Order types** and **Data retention** are owner sections.
+
+## Week board windows
+
+Each truck on each day shows its booked orders and an **open** button with the number of free windows. Choose it to pick a time, then the order to book. Or pick an order under **Not yet scheduled** first, then a window.
+
+## Ask buttons and change cards
+
+**Ask** buttons sit next to each order, each day on the week board, each route and each Settings section. Ask opens Allternit chat beside the app and asks about that item. The chat can also open a screen or an order for you, change settings, trucks, stores and reps, plan or reorder a route and assign drivers, draft a customer text, fix order fields from the ticket photo, and move an order's status. Every change shows a card with what will change; nothing is saved until you choose **Apply change**. A drafted text waits under **Texts** for a crew member to approve it. The chat never approves a text, never takes a payment and never shares location.
 
 ## Pickup bed and trailer
 
-Under **Settings → Pickup trucks & trailers**, save the usable inside dimensions for each cargo area separately. Xpress Men’s starting setup is a pickup with a bed believed to be **6 ft 7 in** and a **12 ft trailer**. The bed measurement is unconfirmed; widths and payload ratings stay blank until measured or checked.
+Under **Settings → Trucks**, save the usable inside dimensions for each cargo area separately. Xpress Men’s starting setup is a pickup with a bed believed to be **6 ft 7 in** and a **12 ft trailer**. The bed measurement is unconfirmed; widths and payload ratings stay blank until measured or checked.
 
 Enter packaged item length, width, height, weight and an optional cargo area under the item’s additional details. **Truck load** shows the pickup bed and trailer separately, suggested floor positions, and items still needing measurements or placement review. Suggestions require inside length and width, do not stack furniture, and load later stops deeper. Removals need reserved room. Dispatch capacity units remain a separate planning measure and never establish physical fit. Check clearances, securement, payload and towing ratings before travel.
 

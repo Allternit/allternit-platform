@@ -565,7 +565,10 @@ async fn human_proof(caller: &Identity, headers: &HeaderMap) -> DlResult<()> {
     Ok(())
 }
 fn ui_meta() -> Value {
-    json!({"ui":{"prefersBorder":true,"permissions":{"geolocation":{}},"csp":{"connectDomains":["https://cdn.jsdelivr.net","https://tiles.openfreemap.org"],"resourceDomains":["https://cdn.jsdelivr.net","https://tiles.openfreemap.org"],"frameDomains":[]}},"allternit.com/firstParty":true,"allternit.com/connectorId":"allternit-delivery","allternit.com/appRef":"delivery","allternit.com/capabilities":{"location":true}})
+    // The workspace logo is served by this API (public brand route), so the
+    // View may load images from the API's public origin.
+    let api = crate::routes::phone_live::public_base();
+    json!({"ui":{"prefersBorder":true,"permissions":{"geolocation":{}},"csp":{"connectDomains":["https://cdn.jsdelivr.net","https://tiles.openfreemap.org"],"resourceDomains":["https://cdn.jsdelivr.net","https://tiles.openfreemap.org",api],"frameDomains":[]}},"allternit.com/firstParty":true,"allternit.com/connectorId":"allternit-delivery","allternit.com/appRef":"delivery","allternit.com/capabilities":{"location":true}})
 }
 fn valid(schema: &Value, args: &Value) -> bool {
     jsonschema::validator_for(schema).is_ok_and(|v| v.is_valid(args))
