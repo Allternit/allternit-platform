@@ -1242,12 +1242,16 @@
 		FFEBE0249A2059122766EEAB /* AppLockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF6F3A42020EF5A1EC87EF83 /* AppLockStore.swift */; };
 		EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13E9D67612A1A692125B910 /* HostMain.swift */; };
 		9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */; };
-		5BBDA2FCD09DD62409A98D3A /* SpikeCalendarProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */; };
 		A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E006857400D0079ED8F1BA /* SpikeIntent.swift */; };
 		C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785091E0A380EFB0EE345CA1 /* MacStubs.swift */; };
 		94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B5EEB6276BDDC1A8CA17AF /* NativeCapabilityProvider.swift */; };
 		BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E03270539E7E033AB35F39C /* NativeCapabilityRegistry.swift */; };
 		9518FA1D4369497BD588E45C /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5222EE1EE170C34F038CA47 /* AppGroup.swift */; };
+		4185EB9FEB6498B0EA251F5F /* CalendarProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1286AE6716059D573100792 /* CalendarProvider.swift */; };
+		4E7777E6D582ED1A1E6B63ED /* ContactsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF3CB73BBFF65B0F060756B /* ContactsProvider.swift */; };
+		C26D4CF9466C7406F9F61E14 /* LocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */; };
+		D7E9213568E3B5C158D6539D /* RemindersProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */; };
+		8700C7B6F4F9B738B291A348 /* MacSwitchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2474,9 +2478,9 @@
 		FFF283EBCA1007FFA2E30C0F /* FwIdentityFace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FwIdentityFace.swift; sourceTree = "<group>"; };
 		F13E9D67612A1A692125B910 /* HostMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostMain.swift; sourceTree = "<group>"; };
 		F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketServer.swift; sourceTree = "<group>"; };
-		6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeCalendarProvider.swift; sourceTree = "<group>"; };
 		F3E006857400D0079ED8F1BA /* SpikeIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeIntent.swift; sourceTree = "<group>"; };
 		785091E0A380EFB0EE345CA1 /* MacStubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStubs.swift; sourceTree = "<group>"; };
+		CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSwitchStore.swift; sourceTree = "<group>"; };
 		963F9242ABCAA8C37D9B0A49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AllternitMac.entitlements; sourceTree = "<group>"; };
 		697CB5CFE04816290876567D /* Allternit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Allternit.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -4869,9 +4873,9 @@
 			children = (
 				F13E9D67612A1A692125B910 /* HostMain.swift */,
 				F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */,
-				6624458E6629BEDA070A9EC9 /* SpikeCalendarProvider.swift */,
 				F3E006857400D0079ED8F1BA /* SpikeIntent.swift */,
 				785091E0A380EFB0EE345CA1 /* MacStubs.swift */,
+				CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */,
 				963F9242ABCAA8C37D9B0A49 /* Info.plist */,
 				532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */,
 			);
@@ -6545,12 +6549,16 @@
 			files = (
 				EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */,
 				9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */,
-				5BBDA2FCD09DD62409A98D3A /* SpikeCalendarProvider.swift in Sources */,
 				A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */,
 				C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */,
 				94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */,
 				BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */,
 				9518FA1D4369497BD588E45C /* AppGroup.swift in Sources */,
+				4185EB9FEB6498B0EA251F5F /* CalendarProvider.swift in Sources */,
+				4E7777E6D582ED1A1E6B63ED /* ContactsProvider.swift in Sources */,
+				C26D4CF9466C7406F9F61E14 /* LocationProvider.swift in Sources */,
+				D7E9213568E3B5C158D6539D /* RemindersProvider.swift in Sources */,
+				8700C7B6F4F9B738B291A348 /* MacSwitchStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -27,8 +27,9 @@ final class LocationProvider: NativeCapabilityProvider {
         default: return .permissionDenied
         }
         #else
+        // macOS has no when-in-use status: a when-in-use grant reads as always.
         switch DeviceLocator.shared.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse: return .available
+        case .authorizedAlways: return .available
         case .notDetermined: return setup
         default: return .permissionDenied
         }
@@ -112,7 +113,11 @@ final class DeviceLocator: NSObject {
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
 
     private var hasWhenInUse: Bool {
+        #if os(iOS)
         manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+        #else
+        manager.authorizationStatus == .authorizedAlways
+        #endif
     }
 
     /// Asks the OS for when-in-use access the first time; true when granted.

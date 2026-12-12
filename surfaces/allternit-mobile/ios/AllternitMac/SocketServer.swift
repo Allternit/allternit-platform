@@ -19,18 +19,30 @@ final class SocketServer: @unchecked Sendable {
         self.team = Self.ownTeamID()
     }
 
-    /// The App Group container when the host has the application-groups
-    /// entitlement, else `~/Library/Application Support/Allternit/`.
+    /// `~/Library/Group Containers/MQ85968PQP.com.allternit.desktop/native-host.sock`
+    /// (decided in native-mac step 6). Only processes of our team may use that
+    /// container, so release builds always bind there.
+    ///
+    /// Length: `sun_path` holds 104 bytes with the NUL, so the path is at most
+    /// 103. The fixed part after the home folder is 75 bytes
+    /// (`/Library/Group Containers/` 26 + group id 32 + `/native-host.sock` 17),
+    /// so the home folder may be at most 28 bytes: `/Users/` plus a 21-byte
+    /// short name (`/Users/joe` gives 85). Longer homes fail in `start()` with
+    /// `ENAMETOOLONG`.
     static func defaultPath() -> String {
-        if let group = Self.ownAppGroup(),
-           let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
-            return url.appendingPathComponent("native-host.sock").path
+        #if DEBUG
+        // A Debug build that is not signed by our team (ad-hoc) and has no App
+        // Group entitlement keeps the spike path. Any process can write there,
+        // so release builds never use it.
+        if Self.ownAppGroup() != MacAppGroup.identifier || Self.ownTeamID() != MacAppGroup.teamID {
+            let dir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Allternit", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            return dir.appendingPathComponent("native-host.sock").path
         }
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Allternit", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
-        return dir.appendingPathComponent("native-host.sock").path
+        #endif
+        return MacAppGroup.containerURL().appendingPathComponent("native-host.sock").path
     }
 
     func start() throws {

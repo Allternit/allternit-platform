@@ -34,5 +34,7 @@
 	<string>Allternit searches your contacts by name when you ask a bot to.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Allternit shares roughly where you are with your bots when you ask.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Allternit shares roughly where you are with your bots when you ask.</string>
 </dict>
 </plist>
