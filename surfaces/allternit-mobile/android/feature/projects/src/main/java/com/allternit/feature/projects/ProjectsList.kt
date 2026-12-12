@@ -176,10 +176,11 @@ fun ProjectsListScreen(
     val scope = rememberCoroutineScope()
     val store = remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { ProjectsLibraryStore(context) }
     val spacesOn = com.allternit.core.api.FeatureFlags.isOn(context, com.allternit.core.api.FeatureFlags.SPACES)
-    val spaces = remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { ProjectSpacesState(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) }
+    val spaces = remember(com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) { WorkspaceSpaces.state(context, com.allternit.feature.artifacts.WorkspaceRuntime.accountKey) }
     val deleteRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
     LaunchedEffect(store, deleteRevision, signedIn, com.allternit.feature.artifacts.WorkspaceRuntime.selection) { if (signedIn) store.load() }
-    ProjectSpacesFreshness(spaces, enabled = spacesOn && signedIn)
+    // The app-wide drawer owns foreground/reconnect polling for the shared state.
+    LaunchedEffect(spaces, spacesOn, signedIn) { if (spacesOn && signedIn && !spaces.ready && !spaces.busy) spaces.load() }
     LaunchedEffect(spaces, deleteRevision) { if (spacesOn && signedIn && deleteRevision > 0) spaces.load() }
     val looks = remember { mutableStateMapOf<String, Appearance?>() }
     var layout by remember { mutableStateOf(LibraryLayout.load(context, LAYOUT_KEY)) }

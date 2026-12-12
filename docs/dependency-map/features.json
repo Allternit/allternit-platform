@@ -7440,6 +7440,42 @@
         "allternit/surfaces/docs/guides/delivery-crew.mdx",
         "allternit/surfaces/docs/dev/delivery-crew.mdx"
       ]
+    },
+    {
+      "id": "feature:spaces-workspaces",
+      "label": "Spaces workspace identity and app-wide switching",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Opt-in beta workspace name/color/raster logo editing with a live preview; shell and native drawer switchers share a per-account device selection with Projects. Team sharing stays summaries and placed artifacts; personal tools and sessions remain account-wide. Local source only; not built or released.",
+      "touches": [
+        "allternit-ai/src/components/spaces",
+        "allternit-ai/src/lib/spaces",
+        "allternit-ai/src/shell/ShellRail.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneDrawer.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs",
+        "allternit/cmd/allternit-api/src/project_space.rs",
+        "allternit/cmd/gizzi-code/src/cli/spaces",
+        "allternit/cmd/gizzi-code/src/cli/commands/spaces.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/spaces.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Projects/Views/NativeSpacesView.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/projects/src/main/java/com/allternit/feature/projects/WorkspaceSwitcher.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/ShellDrawer.kt"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-10",
+          "note": "Eoj approved extending beta Spaces toward the workspace name/logo setup reference and switching between workspaces. Remains beta/off by default. Switching opens Projects without stopping runs or widening private thread/file access. Source prepared only; publication and build train still required."
+        },
+        {
+          "on": "2026-12-10",
+          "note": "Eoj chose Claude Option A (Studio): full-window desktop split editor with full-size rail/drawer previews and a quiet Space row under the wordmark; phone and native editors use a cropped drawer preview, swatches and top-bar Cancel/Save. Adapted in local source; builds and surface visual verification remain pending. Backend and terminal identity contracts unchanged."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/spaces-workspaces.mdx",
+        "allternit/surfaces/docs/api/spaces.mdx"
+      ]
     }
   ],
   "journeys": [

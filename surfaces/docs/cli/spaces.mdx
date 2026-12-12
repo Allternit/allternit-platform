@@ -1,0 +1,25 @@
+---
+title: Terminal Spaces
+description: List, select and edit the beta workspaces on your paired account.
+---
+
+<Note>
+These commands and the runtime management bridge are prepared in source, not released. Update the paired runtime and cloud service before use.
+</Note>
+
+Use `/spaces` in the TUI to list workspaces. Arrow keys choose a row; Enter saves its selection. The selected Space lists its placed projects, folders and artifacts. Escape closes the pane. The current session continues unchanged. Raster previews are available in the graphical apps.
+
+```bash
+gizzi spaces list
+gizzi spaces use private
+gizzi spaces show
+gizzi spaces create "Client studio" --color '#3b82f6' --logo ./studio.png
+gizzi spaces edit SPACE_ID --name "Design studio"
+gizzi spaces edit SPACE_ID --remove-logo
+```
+
+`--logo` accepts a PNG or JPEG file under 48 KiB, with dimensions up to 1024 pixels. The server validates the image. CLI commands print JSON and accept `--json` for structured errors.
+
+Commands reach the account through the authenticated paired runtime. They do not accept a user ID to impersonate another account. Selection is saved separately for each account in the terminal's local state. A successful refresh resets inaccessible selections to Private.
+
+Selecting a Space is a content-navigation preference. It does not attach the running session to a project, change tools or grant access to other members' private files or conversations. Manage membership and browse placed projects/artifacts in the graphical [workspace](/guides/spaces-workspaces).
