@@ -20,6 +20,7 @@ import { FilesCommand } from "@/cli/commands/files"
 import { MeetingsCommand } from "@/cli/commands/meetings"
 import { SleepCommand } from "@/cli/commands/sleep"
 import { PhoneCommand } from "@/cli/commands/phone"
+import { DeviceCommand } from "@/cli/commands/device"
 import { TeleportCommand } from "@/cli/commands/teleport"
 import { DebugCommand } from "@/cli/commands/debug"
 import { StatsCommand } from "@/cli/commands/stats"
@@ -149,6 +150,7 @@ export const COMMANDS: RegisteredCommand[] = [
   MeetingsCommand,
   SleepCommand,
   PhoneCommand,
+  DeviceCommand,
   TeleportCommand,
   LoginCommand,
   WebCommand,
