@@ -159,6 +159,7 @@ pub mod computer_machines;
 pub mod computer_file_roots;
 pub mod computers_cloud;
 pub mod phone_live;
+pub mod device_capabilities;
 pub mod registered_phones;
 pub mod app_phones;
 pub mod mirror;
