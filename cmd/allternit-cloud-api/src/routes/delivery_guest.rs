@@ -26,6 +26,7 @@ fn allowed(name: &str, args: &Value) -> bool {
             args.get("op").and_then(Value::as_str),
             None | Some(
                 "members"
+                    | "geocode_search"
                     | "trucks_create"
                     | "trucks_save"
                     | "trucks_remove"
@@ -155,6 +156,7 @@ mod tests {
             json!({"op":"invite"}),
             json!({"op":"workspaces"}),
             json!({"op":"share_details"}),
+            json!({"op":"logo_upload","mime":"image/png","data_base64":"iVBORw0KGgo="}),
         ] {
             assert!(execute(
                 &state,

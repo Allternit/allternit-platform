@@ -7419,6 +7419,8 @@
         "allternit/cmd/allternit-cloud-api/src/routes/mcp_edge_delivery.rs",
         "allternit/cmd/allternit-cloud-api/assets/delivery-crew.v1.html",
         "allternit/cmd/allternit-cloud-api/migrations_pg/184_delivery.sql",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/189_delivery_brand_logo.sql",
+        "allternit/cmd/allternit-cloud-api/src/routes/delivery_guest.rs",
         "allternit/services/open-connector/src/providers/square",
         "allternit-ai/app-host-worker/src/track.ts",
         "allternit-ai/src/app-host",

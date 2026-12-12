@@ -748,10 +748,12 @@ pub async fn run_retention(db: &PgPool) -> Result<u64, sqlx::Error> {
         // Proof and signature photos: 12 months after delivery.
         "UPDATE dl_photos p SET expires_at = o.delivered_at + interval '12 months' \
          FROM dl_stops st JOIN dl_orders o ON o.id = st.order_id \
-         WHERE (p.id = ANY(st.photo_ids) OR p.id = st.signature_photo_id) AND p.kind <> 'intake' \
+         WHERE (p.id = ANY(st.photo_ids) OR p.id = st.signature_photo_id) AND p.kind IN ('proof', 'signature') \
          AND p.expires_at IS NULL AND o.delivered_at IS NOT NULL",
-        // Photos never attached to anything: 30 days.
+        // Photos never attached to anything: 30 days. Workspace logos are never
+        // attached to an order; they live until replaced or cleared (crew.rs).
         "UPDATE dl_photos p SET expires_at = p.created_at + interval '30 days' WHERE p.expires_at IS NULL \
+         AND p.kind <> 'logo' \
          AND p.created_at < now() - interval '30 days' \
          AND NOT EXISTS (SELECT 1 FROM dl_orders o WHERE o.photo_id = p.id) \
          AND NOT EXISTS (SELECT 1 FROM dl_stops st WHERE p.id = ANY(st.photo_ids) OR p.id = st.signature_photo_id) \
