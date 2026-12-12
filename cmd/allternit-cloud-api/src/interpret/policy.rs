@@ -180,7 +180,7 @@ impl Policy {
             }
             v
         };
-        if op == "liveStt" && route.provider != SpeechProvider::Addis {
+        if op == "liveStt" && !route.provider.supports(SpeechOp::LiveStt) {
             return out(
                 "unsupported",
                 Some("language-unsupported"),
@@ -325,52 +325,7 @@ pub fn locale(language: &str) -> Result<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpeechOp {
-    Stt,
-    Tts,
-    LiveStt,
-}
-impl SpeechOp {
-    pub(crate) fn parse(op: &str) -> Option<Self> {
-        match op {
-            "stt" => Some(Self::Stt),
-            "tts" => Some(Self::Tts),
-            "liveStt" => Some(Self::LiveStt),
-            _ => None,
-        }
-    }
-    fn key(self) -> &'static str {
-        match self {
-            Self::Stt => "stt",
-            Self::Tts => "tts",
-            Self::LiveStt => "liveStt",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpeechProvider {
-    Addis,
-    Azure,
-    OpenaiCompat,
-}
-impl SpeechProvider {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Addis => "addis",
-            Self::Azure => "azure",
-            Self::OpenaiCompat => "openai_compat",
-        }
-    }
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "addis" => Some(Self::Addis),
-            "azure" => Some(Self::Azure),
-            "openai_compat" => Some(Self::OpenaiCompat),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::speech::{ManagedProvider as SpeechProvider, SpeechOp};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SttMode {
     Live,
@@ -391,25 +346,20 @@ pub(crate) struct SpeechRoute {
 impl SpeechRoute {
     pub(crate) fn stt_mode(self) -> SttMode {
         match self.provider {
-            SpeechProvider::OpenaiCompat => SttMode::Segmented,
-            _ => SttMode::Live,
+            p if p.supports(SpeechOp::LiveStt) => SttMode::Live,
+            _ => SttMode::Segmented,
         }
     }
 }
-const SPEECH_LANGS: [&str; 6] = ["om", "so", "am", "en", "es", "ar"];
+
 /// Parse `lang=provider` / `lang.op=provider` entries over the built-in defaults.
 /// Unknown languages, ops or providers are ignored with a warning.
 fn parse_routes(raw: &str) -> BTreeMap<String, SpeechProvider> {
     let mut m: BTreeMap<String, SpeechProvider> = BTreeMap::new();
-    for l in SPEECH_LANGS {
-        m.insert(
-            l.into(),
-            if l == "om" {
-                SpeechProvider::Addis
-            } else {
-                SpeechProvider::Azure
-            },
-        );
+    for language in &crate::speech::catalog().managed_languages {
+        if let Some(provider) = crate::speech::default_managed_provider(language) {
+            m.insert(language.clone(), provider);
+        }
     }
     for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Some((k, v)) = item.split_once('=') else {
@@ -421,7 +371,7 @@ fn parse_routes(raw: &str) -> BTreeMap<String, SpeechProvider> {
             Some((l, op)) => (l, Some(op)),
             None => (k, None),
         };
-        if !SPEECH_LANGS.contains(&l) || op.map(|o| SpeechOp::parse(o).is_none()).unwrap_or(false) {
+        if !crate::speech::catalog().managed_languages.iter().any(|language| language == l) || op.map(|o| SpeechOp::parse(o).is_none()).unwrap_or(false) {
             tracing::warn!(route = k, "Interpret speech route key ignored");
             continue;
         }
@@ -518,7 +468,7 @@ mod speech_route_tests {
         );
         assert_eq!(
             lookup_route(&t, "so", SpeechOp::Tts).unwrap().stt_mode(),
-            SttMode::Live
+            SttMode::Segmented
         );
     }
     #[test]

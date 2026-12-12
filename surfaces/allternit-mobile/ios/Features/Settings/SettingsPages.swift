@@ -547,7 +547,7 @@ struct VoiceSettingsPage: View {
     }
 
     var body: some View {
-        PhoneSettingsPage(title: "Voice") {
+        PhoneSettingsPage(title: SpeechCatalog.name) {
             SettingsSectionHeading(text: "Where voice runs")
             SettingsDescription(text: "Talk to your bots in any session. Voice turns speech into messages and reads replies aloud; the bot, tools and approvals work the same as typing.")
             VStack(spacing: 8) {

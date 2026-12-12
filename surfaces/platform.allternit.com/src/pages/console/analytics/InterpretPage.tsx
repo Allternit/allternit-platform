@@ -1,3 +1,4 @@
+import { SPEECH } from '@/lib/speech/catalog';
 import { InterpretAgencyPanel } from './InterpretAgencyPanel';
 import React, { useEffect, useState } from 'react';
 import { ListPage, StatCard, QUIET_BUTTON_CLASS, SETTINGS_SELECT_CLASS } from '@/components/console-ui';
@@ -127,12 +128,12 @@ function InterpretAccountPanel({orgId}:{orgId?:string|null}) {
   const forwardStatus = sourceCaps && targetCaps ? directionStatus([sourceCaps.stt, targetCaps.text, targetCaps.tts]) : 'Checking';
   const reverseStatus = sourceCaps && targetCaps ? directionStatus([targetCaps.stt, sourceCaps.text, sourceCaps.tts]) : 'Checking';
 
-  return <ListPage title="Interpret" subtitle="Language availability, account allowance and connection readiness."
+  return <ListPage title={SPEECH.name} subtitle="Language availability, account allowance and connection readiness."
     filters={<button type="button" onClick={() => setRefresh(value => value + 1)} className={`${QUIET_BUTTON_CLASS} ${FOCUS}`}>{loading ? 'Restart status check' : 'Refresh status'}</button>}>
     <div className="space-y-4 text-[var(--text-primary)]" aria-busy={loading}>
       <section className={PANEL}>
         <h2 className="m-0 text-[16px] font-semibold">Your account</h2>
-        <p className={MUTED}>This shows your own Interpret access and allowance. Selecting an organization does not show other members’ usage or change whose allowance you see.</p>
+        <p className={MUTED}>This shows your own translation access and allowance. Selecting an organization does not show other members’ usage or change whose allowance you see.</p>
         <p className={MUTED}>Settings are centrally managed. You do not need to supply keys or choose a model.</p>
       </section>
       <div role="status" aria-live="polite" className={MUTED}>{loading ? 'Checking your account and service connection…' : 'Status check complete.'}</div>

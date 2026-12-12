@@ -201,7 +201,7 @@ async fn capabilities(State(s): State<Arc<ApiState>>, h: HeaderMap) -> Result<Re
         .unwrap_or_else(|| json!({"state":"unverified","reason":"device-capability-required"}));
     Ok(reply(
         200,
-        json!({"version":1,"revision":p.as_ref().map(|p|p.version.as_str()).unwrap_or("unconfigured"),"languages":languages,"twoPerson":two_person,"humanHandoff":{"state":if super::agency::human_configured() {"unverified"} else {"unconfigured"},"reason":"provider-unconfigured"},"usage":store::usage(&s.db,&user,p.as_ref()).await?,"limits":limits()}),
+        json!({"version":1,"speech":{"name":crate::speech::catalog().name,"catalogVersion":crate::speech::catalog().version,"mode":"translation"},"revision":p.as_ref().map(|p|p.version.as_str()).unwrap_or("unconfigured"),"languages":languages,"twoPerson":two_person,"humanHandoff":{"state":if super::agency::human_configured() {"unverified"} else {"unconfigured"},"reason":"provider-unconfigured"},"usage":store::usage(&s.db,&user,p.as_ref()).await?,"limits":limits()}),
     ))
 }
 async fn usage(State(s): State<Arc<ApiState>>, h: HeaderMap) -> Result<Response> {

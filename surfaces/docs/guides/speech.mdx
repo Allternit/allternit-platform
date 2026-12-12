@@ -1,0 +1,47 @@
+---
+title: Speech
+description: Dictation, conversation, translation and read-aloud in one Speech system.
+---
+
+Speech brings spoken input, conversations, translation and spoken output together.
+Open the waveform in a Chat or bot thread to choose **Conversation** or
+**Translation**. Where the composer offers **Dictation**, it writes into your draft
+instead of sending a message. Read-aloud and voice previews use the output engine.
+
+## Modes
+
+| Mode | What happens |
+| --- | --- |
+| Dictation | Your speech becomes draft text. You choose when to send it. |
+| Conversation | Speak to your existing bot; its replies are read aloud. The bot's tools and approvals remain the same. |
+| Translation | Choose source and target languages, speak with another person, or show source material. Translation can use managed speech and language services. |
+| Read aloud | Hear text or preview a voice. This does not need microphone permission. |
+
+The existing microphone and message controls remain available. Translation keeps
+source material, language directions, human assistance and account allowances
+under the same rules described in the [translation guide](/guides/interpret).
+
+## Where processing happens
+
+Ordinary on-device conversation and dictation use the local speech engine. Browser
+dictation through the local worker loads recognition without downloading the reply
+voice. A platform recognizer is used only when it can guarantee local processing;
+otherwise the local model handles listening.
+
+If you explicitly choose your own OpenAI or ElevenLabs account, that provider's
+processing and charges apply. Translation follows its managed service, language,
+consent and allowance rules. Choosing Speech does not make every language available
+offline or remove phone-carrier costs.
+
+An unavailable model, unsupported language or exhausted allowance is reported.
+Speech does not silently substitute English or start a paid provider.
+
+## Existing links and settings
+
+Existing voice settings and translation links continue to work. Their stored keys,
+API routes and command names are kept for compatibility. Speech is the shared
+system name; a voice still means the sound used for spoken output, and an
+interpreter still means a person who can help with translation.
+
+See [conversation controls](/guides/voice), [translation](/guides/interpret), and
+[the developer contract](/surfaces/speech).

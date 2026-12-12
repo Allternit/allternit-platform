@@ -117,7 +117,7 @@ internal val ALL_PAGES: List<SPageInfo> = listOf(
     SPageInfo("setup", "Setup", DesignR.drawable.ph_list_checks, "account", 8),
     SPageInfo("notifications", "Notifications", DesignR.drawable.ph_bell, "account", 4),
     SPageInfo("status", "Status", DesignR.drawable.ph_heartbeat, "developer", 3),
-    SPageInfo("voice", "Voice", DesignR.drawable.ph_microphone, "assistant", 2),
+    SPageInfo("voice", "Speech", DesignR.drawable.ph_microphone, "assistant", 2),
     SPageInfo("memory", "Memory", DesignR.drawable.ph_brain, "assistant", 1),
     SPageInfo("response-style", "Response style", DesignR.drawable.ph_chat_text, "assistant", 4),
     SPageInfo("open-models", "Open models", DesignR.drawable.ph_lock_open, "assistant", 5),
@@ -172,7 +172,7 @@ private sealed interface RootRow {
 
 private val ROOT_GROUPS: List<Pair<String, List<RootRow>>> = listOf(
     "Account" to listOf(RootRow.Page("profile"), RootRow.Page("billing"), RootRow.Page("usage"), RootRow.Page("notifications"), RootRow.Page("privacy"), RootRow.Page("recently-deleted"), RootRow.Feedback, RootRow.Changelog),
-    "Assistant" to listOf(RootRow.Customize, RootRow.Page("memory"), RootRow.Page("voice", "Voice and dictation")),
+    "Assistant" to listOf(RootRow.Customize, RootRow.Page("memory"), RootRow.Page("voice", "Speech")),
     "Bots and computers" to listOf(RootRow.Page("subscriptions"), RootRow.Page("computers", "Computers and devices"), RootRow.Page("agent-rules"), RootRow.Page("test-cases")),
     "App" to listOf(RootRow.Page("labs"), RootRow.OpenLinks, RootRow.Haptics, RootRow.ReduceMotion),
 )

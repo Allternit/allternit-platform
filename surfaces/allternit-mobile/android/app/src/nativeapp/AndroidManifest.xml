@@ -45,7 +45,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
         <activity android:name="com.allternit.feature.shell.interpret.InterpretShareActivity"
-            android:exported="true" android:excludeFromRecents="true" android:label="Interpret with Allternit"
+            android:exported="true" android:excludeFromRecents="true" android:label="Translate with Allternit Speech"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -221,7 +221,7 @@
         <service android:name="com.allternit.feature.system.PauseBotsTile" android:exported="true" android:icon="@drawable/ph_bell" android:label="Pause all bots" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
-        <service android:name="com.allternit.feature.system.InterpretTile" android:exported="true" android:icon="@drawable/ic_shortcut_call" android:label="Interpret" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+        <service android:name="com.allternit.feature.system.InterpretTile" android:exported="true" android:icon="@drawable/ic_shortcut_call" android:label="Translate" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
     </application>

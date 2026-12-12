@@ -1,0 +1,87 @@
+---
+title: Speech engine contract
+description: Shared catalog, compiled role adapters, native composition and compatibility boundaries.
+---
+
+`contracts/speech/catalog.json` is the canonical Speech catalog. It defines mode
+labels, local recognition profiles, provider roles, default managed language routes,
+and the native fallback order. Metadata does not establish installed models,
+credentials, language readiness, consent or budget.
+
+## Runtime consumers
+
+- The native service and cloud API include `contracts/speech/mod.rs` as source.
+  No extra model SDK or native engine is linked into cloud-api by the contract.
+- Native Voice Session uses `session::speech::Speech`, composing independently
+  replaceable recognition, synthesis, activity and turn factories. Existing
+  `EngineFactory` implementors remain compatible. Voice consent and phrase caching
+  are delegated to the selected synthesizer.
+- Translation policy obtains its default provider routes from the same catalog.
+  Existing per-language/per-operation overrides, configured capability checks,
+  provider jobs, reservations and settlements remain authoritative.
+- Browser local sessions create a compiled backend through `SpeechAdapters`.
+  Missing registrations fail instead of loading arbitrary code or choosing a
+  network provider. Translation uses its existing managed session transport.
+- Swift and Kotlin conversation routers use generated fallback tables.
+
+## Update the catalog
+
+From the platform tree, run:
+
+```bash
+python3 scripts/sync-speech.py --ai ../allternit-ai
+python3 scripts/sync-speech.py --ai ../allternit-ai --check
+```
+
+Use the actual sibling UI worktree path when developing. The generator emits the
+same data into the workspace UI, CLI, platform console, Swift router and Kotlin
+catalog. Do not edit generated blocks manually. Model artifact hashes and download
+manifests remain with the engines that own them.
+
+## Add or replace a component
+
+Implement the relevant engine contract and register its compiled factory. Declare
+only supported roles and language behavior. Then update the catalog or profile
+binding. For example, a recognizer can change without replacing synthesis or turn
+detection. A new model file alone is not an implemented adapter.
+
+Normal load, inference, cancellation, permissions and failure checks still apply.
+No comparative model evaluation project is needed to establish the contracts.
+
+## Preserve session semantics
+
+Voice Session v1 and managed translation v1 remain distinct compatibility
+transports over Speech components. Translation keeps track, epoch, sequence,
+direction, source evidence, human takeover and billing identities. Shared speech
+engines do not turn translation into a general-purpose agent chat.
+
+Browser `session.start` accepts optional `mode: "dictation"`; the local backend
+then loads listening workers only. Older native servers may ignore this additive
+field. Desktop dictation already uses the STT-only HTTP operation.
+
+`GET /v1/speech/catalog` on the local sidecar exposes static registry metadata.
+Continue to use `/v1/models` and session readiness for actual pack state.
+Managed translation capabilities add a `speech` descriptor with the catalog
+version and translation mode; account/language readiness is still separately
+reported.
+
+`gizzi speech catalog` prints the catalog. `gizzi speech dictate recording.wav`
+transcribes through the local engine. `gizzi speech read-aloud --text "Hello" --out
+hello.wav` renders through the same local synthesis endpoint without a microphone.
+`gizzi speech translation` exposes the
+existing managed translation command tree. `gizzi interpret` and `/voice` remain
+compatibility commands, not separate systems.
+
+## Notebook narration
+
+Notebook synthesis defaults to `TTS_PROVIDER=speech`, using the same `/v1/tts`
+service and Kokoro voice as local Speech. Configure `ALLTERNIT_SPEECH_URL` on the
+notebook host; its default is the local sidecar. Optional
+`ALLTERNIT_SPEECH_TOKEN` and `ALLTERNIT_SPEECH_VOICE` configure authorization and
+voice selection. This server-side address is never a browser loopback route.
+
+Legacy `piper`, `coqui`, `openai` and `elevenlabs` choices require explicit
+`TTS_PROVIDER` configuration. Missing credentials or an unknown adapter fails;
+it does not fall back to a paid provider. Narration over 64,000 characters must
+be split explicitly instead of being silently truncated. Dialogue speaker counts
+are not a guarantee of distinct synthesized voices.

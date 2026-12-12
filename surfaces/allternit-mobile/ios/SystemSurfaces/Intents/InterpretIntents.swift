@@ -55,8 +55,8 @@ enum InterpretLanguageOption: String, AppEnum {
 /// Not an App Shortcut (all 10 slots are used); it still shows in Shortcuts,
 /// as an Action Button action and in Control Center via `InterpretControl`.
 struct StartInterpretIntent: AppIntent {
-    static let title: LocalizedStringResource = "Start Interpret"
-    static let description = IntentDescription("Opens Allternit Interpret, optionally in a language.")
+    static let title: LocalizedStringResource = "Start translation"
+    static let description = IntentDescription("Opens Allternit Speech, optionally in a language.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Language")

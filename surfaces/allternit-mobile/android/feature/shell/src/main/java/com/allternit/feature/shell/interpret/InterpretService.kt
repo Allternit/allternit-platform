@@ -15,7 +15,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Dedicated hosted transport. Never uses a computer URL, provider key, or raw file link. */
-internal class InterpretFailure(val status: Int, val failure: JSONObject) : IOException("${failure.optString("code", "http-$status")}: ${failure.optString("message", "Interpret unavailable")}")
+internal class InterpretFailure(val status: Int, val failure: JSONObject) : IOException("${failure.optString("code", "http-$status")}: ${failure.optString("message", "Translation unavailable")}")
 internal enum class InterpretUploadRole(val wire: String) { Capture("capture"), Derivative("derivative") }
 internal data class InterpretUploadTracking(val sessionId: String, val role: InterpretUploadRole) {
     init { InterpretWire.id(sessionId) }
@@ -23,7 +23,7 @@ internal data class InterpretUploadTracking(val sessionId: String, val role: Int
 internal class InterpretService(private val owner: String) {
     private suspend fun token(): String {
         fun current() = (AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account?.userId == owner
-        check(current()) { "unauthorized: Sign in to Allternit to use Interpret." }
+        check(current()) { "unauthorized: Sign in to Allternit to use translation." }
         val token = withContext(Dispatchers.IO) { AllternitAuth.tokenProvider.bearerToken() } ?: error("unauthorized")
         check(current()) { "unauthorized: Account changed." }; return token
     }
@@ -159,7 +159,7 @@ internal class InterpretService(private val owner: String) {
                         val result = out.toByteArray()
                         if (!r.isSuccessful) {
                             val failure = runCatching { JSONObject(result.toString(Charsets.UTF_8)) }.getOrNull()
-                            throw InterpretFailure(r.code, failure ?: JSONObject().put("code", "http-${r.code}").put("message", "Interpret unavailable"))
+                            throw InterpretFailure(r.code, failure ?: JSONObject().put("code", "http-${r.code}").put("message", "Translation unavailable"))
                         }
                         result
                     }

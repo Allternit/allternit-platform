@@ -18,7 +18,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * Keeps one Interpret session alive with the screen off (foreground service types
+ * Keeps one translation session alive with the screen off (foreground service types
  * microphone | mediaPlayback). Started only from the person's own tap in InterpretScreen
  * (Android 14 while-in-use microphone rule), never restarted by the system
  * (START_NOT_STICKY). Stops on the notification's Stop, a headset Stop key, when the
@@ -98,7 +98,7 @@ class InterpretForegroundService : Service() {
         if (current != null) { refresh(); return }
         val channels = getSystemService(NotificationManager::class.java)
         channels.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Interpret session", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+            NotificationChannel(CHANNEL, "translation session", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         val n = build()
         try {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -134,7 +134,7 @@ class InterpretForegroundService : Service() {
         val openPending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val toggle = PendingIntent.getService(this, 1, Intent(this, InterpretForegroundService::class.java).setAction(ACTION_TOGGLE), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 2, Intent(this, InterpretForegroundService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val title = if (headsetLost) "Interpret is paused" else if (talking) "Interpret is listening" else "Interpret is paused"
+        val title = if (headsetLost) "Speech is paused" else if (talking) "Speech is listening" else "Speech is paused"
         val text = when {
             headsetLost -> "Headset disconnected — tap to resume"
             talking -> "Tap to open. Pause or stop below."

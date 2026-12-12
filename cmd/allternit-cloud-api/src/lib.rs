@@ -1135,3 +1135,7 @@ mod migration_tests {
             .expect("embedded migrations_pg must apply cleanly and idempotently");
     }
 }
+
+/// Shared Speech role catalog; no model or provider SDK is linked by this module.
+#[path = "../../../contracts/speech/mod.rs"]
+pub mod speech;

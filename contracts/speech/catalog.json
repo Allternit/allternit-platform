@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "name": "Speech",
+  "modes": [
+    {
+      "id": "dictation",
+      "label": "Dictation"
+    },
+    {
+      "id": "conversation",
+      "label": "Conversation"
+    },
+    {
+      "id": "translation",
+      "label": "Translation"
+    },
+    {
+      "id": "read-aloud",
+      "label": "Read aloud"
+    }
+  ],
+  "localSttSelections": {
+    "light": "moonshine-tiny-en",
+    "accurate": "parakeet-tdt-0.6b-v3-int8"
+  },
+  "managedLanguages": [
+    "en",
+    "so",
+    "am",
+    "om",
+    "ar",
+    "es"
+  ],
+  "defaultManagedRoutes": {
+    "en": "azure",
+    "so": "azure",
+    "am": "azure",
+    "om": "addis",
+    "ar": "azure",
+    "es": "azure"
+  },
+  "providers": [
+    {
+      "id": "moonshine",
+      "roles": [
+        "stt"
+      ],
+      "processing": "device",
+      "sttMode": "segmented"
+    },
+    {
+      "id": "parakeet",
+      "roles": [
+        "stt"
+      ],
+      "processing": "device",
+      "sttMode": "segmented"
+    },
+    {
+      "id": "kokoro",
+      "roles": [
+        "tts"
+      ],
+      "processing": "device"
+    },
+    {
+      "id": "silero",
+      "roles": [
+        "vad"
+      ],
+      "processing": "device"
+    },
+    {
+      "id": "smart-turn",
+      "roles": [
+        "turn"
+      ],
+      "processing": "device"
+    },
+    {
+      "id": "identity",
+      "roles": [
+        "text-processing"
+      ],
+      "processing": "device"
+    },
+    {
+      "id": "pocket",
+      "roles": [
+        "tts"
+      ],
+      "processing": "managed"
+    },
+    {
+      "id": "azure",
+      "roles": [
+        "stt",
+        "tts"
+      ],
+      "processing": "managed",
+      "sttMode": "segmented"
+    },
+    {
+      "id": "addis",
+      "roles": [
+        "stt",
+        "liveStt",
+        "tts"
+      ],
+      "processing": "managed",
+      "sttMode": "live"
+    },
+    {
+      "id": "openai_compat",
+      "roles": [
+        "stt",
+        "tts"
+      ],
+      "processing": "managed",
+      "sttMode": "segmented"
+    },
+    {
+      "id": "openrouter",
+      "roles": [
+        "translation",
+        "source-context"
+      ],
+      "processing": "managed"
+    },
+    {
+      "id": "openai",
+      "roles": [
+        "stt",
+        "tts"
+      ],
+      "processing": "user-provider",
+      "sttMode": "live"
+    },
+    {
+      "id": "elevenlabs",
+      "roles": [
+        "tts"
+      ],
+      "processing": "user-provider"
+    },
+    {
+      "id": "system",
+      "roles": [
+        "stt",
+        "tts"
+      ],
+      "processing": "platform"
+    }
+  ],
+  "conversationRoutes": {
+    "auto": [
+      "device",
+      "system"
+    ],
+    "device": [
+      "device",
+      "system"
+    ],
+    "openai": [
+      "openai",
+      "device",
+      "system"
+    ],
+    "elevenlabs": [
+      "elevenlabs",
+      "device",
+      "system"
+    ]
+  },
+  "localRuntimes": {
+    "browser": "sherpa-wasm",
+    "native": "sherpa-onnx",
+    "ios": "sherpa-onnx",
+    "android": "sherpa-onnx"
+  }
+}

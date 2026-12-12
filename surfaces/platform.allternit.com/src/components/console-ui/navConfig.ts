@@ -134,7 +134,7 @@ const baseConsoleNav: ConsoleNavConfig = {
       icon: PieChartIcon,
       items: [
         { to: "/analytics/usage", label: "Usage", icon: Analytics01Icon },
-        { to: "/analytics/interpret", label: "Interpret", icon: BubbleChatIcon },
+        { to: "/analytics/interpret", label: "Speech", icon: BubbleChatIcon },
         { to: "/analytics/logs", label: "Logs", icon: DocumentValidationIcon },
         { to: "/analytics/cost", label: "Cost", icon: Dollar01Icon },
         { to: "/analytics/rate-limits", label: "Rate limits", icon: Timer01Icon },

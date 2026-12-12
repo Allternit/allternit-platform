@@ -429,7 +429,7 @@ internal fun GuestInvitePanel(service: InterpretService, sessionId: String, gues
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     SetupIconButton(com.allternit.core.design.R.drawable.ph_copy, "Copy link") {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Interpret guest link", l.url).apply { description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } })
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Translation guest link", l.url).apply { description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } })
                         message = "Copied."
                     }
                     SetupIconButton(com.allternit.core.design.R.drawable.ph_export, "Share link") {

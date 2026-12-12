@@ -165,12 +165,16 @@ final class DictationController: ObservableObject {
         recognitionTask?.cancel()
         recognitionTask = nil
 
+        guard speechRecognizer.supportsOnDeviceRecognition else {
+            throw NSError(domain: "Speech", code: 1, userInfo: [NSLocalizedDescriptionKey: "On-device dictation is not available for this language. Choose a supported language in Settings › Speech."])
+        }
         let audioSession = AVAudioSession.sharedInstance()
         try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = true
         recognitionRequest = request
 
         let engine = AVAudioEngine()

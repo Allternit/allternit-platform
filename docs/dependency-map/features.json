@@ -683,7 +683,7 @@
     },
     {
       "id": "feature:voice",
-      "label": "Voice in and out",
+      "label": "Speech: conversation and dictation",
       "product": "product:voice",
       "status": "building",
       "description": "Talk to agents by voice on any device, with a full-screen orb mode and an in-session call bar.",
@@ -693,7 +693,11 @@
         "allternit/cmd/allternit-api/src/voice_*",
         "allternit/cmd/allternit-cloud-api/src/routes/voice_*",
         "allternit/services/voice",
-        "allternit/services/voice-tts"
+        "allternit/services/voice-tts",
+        "allternit/contracts/speech",
+        "allternit/services/voice/src/session/speech.rs",
+        "allternit-ai/src/lib/speech",
+        "allternit/surfaces/docs/guides/speech.mdx"
       ],
       "decisions": [
         {
@@ -727,6 +731,10 @@
         {
           "on": "2026-11-13",
           "note": "Voice-key handoff is one scan: after Codes match the computer PUTs the end-to-end encrypted key to /api/v1/voice/handoff/:sid/sealed (migration 135) and the iPhone takes it once (one-statement take, then delivered); QR2 stays as the fallback. The relay never sees the sender's public key (QR1 only), so it can't read the key or forge the 6-digit code. Eoj picked One scan."
+        },
+        {
+          "on": "2026-12-11",
+          "note": "Speech is one system with dictation, conversation, translation and read-aloud modes. Shared catalog and compiled adapters preserve existing voice/interpret routes, language readiness, consent and billing. Source integration; runtime checks pending."
         }
       ],
       "evidence": [
@@ -7401,7 +7409,7 @@
     },
     {
       "id": "feature:interpret",
-      "label": "Interpret: read, translate and explain shared material",
+      "label": "Speech: translation and source material",
       "product": "product:ai-allternit",
       "status": "building",
       "description": "Optional Interpret entry inside voice controls; retained photo/video/PDF/text, separate Read/Explain, tenant-bound agency policy/review/corrections and experimental human audio in source. Shared web acquisition and staff desk routes added. Runtime, language and physical headset verification remain open.",
@@ -7427,7 +7435,11 @@
         "allternit-ai/src/pages/InterpretLandingPage.tsx",
         "allternit-ai/src/pages/InterpretStartPage.tsx",
         "allternit-ai/src/pages/InterpretDeskPage.tsx",
-        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx"
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx",
+        "allternit/contracts/speech",
+        "allternit/services/voice/src/session/speech.rs",
+        "allternit-ai/src/lib/speech",
+        "allternit/surfaces/docs/guides/speech.mdx"
       ],
       "decisions": [
         {
@@ -7437,6 +7449,10 @@
         {
           "on": "2026-12-09",
           "note": "Eoj selected optional entry inside voice controls and requested agency pilot steps1–5. Additive agency/PDF/text/human source and pilot evaluation materials do not establish deployment, staffed partnership or measured performance. Human audio admission stays operator-gated; guests and external Interpret MCP/plugin remain unimplemented."
+        },
+        {
+          "on": "2026-12-11",
+          "note": "Speech is one system with dictation, conversation, translation and read-aloud modes. Shared catalog and compiled adapters preserve existing voice/interpret routes, language readiness, consent and billing. Source integration; runtime checks pending."
         }
       ],
       "evidence": [

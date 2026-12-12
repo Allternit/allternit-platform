@@ -1,6 +1,6 @@
 import Foundation
 
-// Voice with the user's own provider account (Settings › Voice), behind the
+// Voice with the user's own provider account (Settings › Speech), behind the
 // same Voice Session protocol as the on-device engine. Mirrors the web's
 // `src/lib/voice/byok/` (allternit-ai #976):
 //
@@ -185,9 +185,9 @@ struct VoiceVendorError: Error, LocalizedError, Sendable {
     static func status(_ vendor: String, _ status: Int) -> VoiceVendorError {
         switch status {
         case 401, 403:
-            return .init(message: "\(vendor) did not accept your API key. Check it in Settings › Voice.", fatal: true)
+            return .init(message: "\(vendor) did not accept your API key. Check it in Settings › Speech.", fatal: true)
         case 402, 429:
-            return .init(message: "Your \(vendor) account is out of credit or over its rate limit. Check your \(vendor) account, or choose another option in Settings › Voice.", fatal: true)
+            return .init(message: "Your \(vendor) account is out of credit or over its rate limit. Check your \(vendor) account, or choose another option in Settings › Speech.", fatal: true)
         default:
             return .init(message: "\(vendor) could not read this reply (error \(status)).", fatal: false)
         }
@@ -338,12 +338,12 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
     private var interruptedIds: Set<String> = []
     private var partial: [String: String] = [:]
 
-    /// Throws "Add your … API key in Settings › Voice." when none is saved.
+    /// Throws "Add your … API key in Settings › Speech." when none is saved.
     @discardableResult
     static func requireKey(_ field: VoiceProviderKeys.Field) throws -> String {
         if let key = VoiceProviderKeys.value(field) { return key }
         let vendor = field == .openai ? "OpenAI" : "ElevenLabs"
-        throw VoiceClientError.server(code: "byok_key", message: "Add your \(vendor) API key in Settings › Voice.")
+        throw VoiceClientError.server(code: "byok_key", message: "Add your \(vendor) API key in Settings › Speech.")
     }
 
     /// Your own OpenAI. Throws when no key is saved.
@@ -586,7 +586,7 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
             let code = error?["code"] as? String ?? ""
             let fatal = code.range(of: "api_key|auth|quota|billing", options: [.regularExpression, .caseInsensitive]) != nil
             let message = fatal
-                ? "OpenAI stopped this voice session. Check your API key and credit in Settings › Voice."
+                ? "OpenAI stopped this voice session. Check your API key and credit in Settings › Speech."
                 : (error?["message"] as? String ?? "OpenAI reported a problem.")
             emit(.event(.error(code: "byok-openai", message: message, fatal: fatal)))
         default:

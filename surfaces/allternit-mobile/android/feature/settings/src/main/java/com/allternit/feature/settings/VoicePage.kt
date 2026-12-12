@@ -332,7 +332,7 @@ internal fun VoicePage(back: () -> Unit) {
     // iOS: pull once and merge on Voice page open (the newer copy of each vendor wins).
     LaunchedEffect(Unit) { if (signedIn && VoiceKeySync.sync(context)) revision++ }
 
-    SPage("Voice and dictation", tag = "settingsVoice", onBack = back) {
+    SPage("Speech", tag = "settingsVoice", onBack = back) {
         SLabel("Your own provider")
         SNote(
             if (sync.enabled) "Optional. For a different voice, connect your own account. Your key is kept on this phone, sealed by Android's keystore, and in your Allternit account, encrypted. Voice calls go straight to that company. You pay them directly."

@@ -81,7 +81,7 @@ final class InterpretAudio: NSObject, ObservableObject, AVAudioRecorderDelegate,
       }
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-      MPMediaItemPropertyTitle: "Interpret",
+      MPMediaItemPropertyTitle: "Translation",
       MPMediaItemPropertyArtist: pair,
       MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : 1.0,
     ]

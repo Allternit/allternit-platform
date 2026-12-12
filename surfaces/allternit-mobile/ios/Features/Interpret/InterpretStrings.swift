@@ -14,7 +14,7 @@ enum InterpretText: Int, CaseIterable {
     switch language {
     case .en:
       row = [
-        "Interpret", "What would you like to understand?", "Talk", "Finish", "Show", "Share",
+        "Translation", "What would you like to understand?", "Talk", "Finish", "Show", "Share",
         "Close", "Read", "Explain", "Source contents", "Answer", "Ask about this source",
         "Working…", "Listening", "Paused", "Stop", "Cancel", "Try again", "Details", "Sign in",
         "Not available right now. Please try again.",

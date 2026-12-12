@@ -390,15 +390,18 @@
     },
     {
       "id": "product:voice",
-      "label": "Allternit Voice",
+      "label": "Speech",
       "line": "line:agents",
       "type": "service",
-      "description": "Talk to agents by voice: speech in and out on any device, plus voice calls in the workspace and gizzi.",
+      "description": "One speech system: dictation, conversation, translation and read-aloud, with replaceable local and managed engine adapters.",
       "surfaces": [
         "surface:desktop",
         "surface:ai",
         "surface:pwa",
-        "surface:gizzi-cli"
+        "surface:gizzi-cli",
+        "surface:ios",
+        "surface:android",
+        "surface:platform"
       ],
       "components": [
         "allternit/services/voice",
@@ -408,7 +411,14 @@
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/voice",
         "allternit/cmd/allternit-api/src/voice_*",
         "allternit/cmd/allternit-cloud-api/src/routes/livekit_*",
-        "allternit/cmd/allternit-cloud-api/src/routes/voice_*"
+        "allternit/cmd/allternit-cloud-api/src/routes/voice_*",
+        "allternit/contracts/speech",
+        "allternit-ai/src/lib/speech",
+        "allternit/cmd/allternit-cloud-api/src/interpret",
+        "allternit-ai/src/lib/interpret",
+        "allternit-ai/src/views/interpret",
+        "allternit/cmd/gizzi-code/src/runtime/speech",
+        "allternit/services/open-notebook"
       ],
       "uses": [
         "product:allternit-api",
@@ -417,7 +427,8 @@
       "evidence": [
         "allternit/services/voice/README.md",
         "allternit/cmd/allternit-api/src/voice_calls.rs",
-        "allternit/surfaces/docs/surfaces/voice.mdx"
+        "allternit/surfaces/docs/surfaces/voice.mdx",
+        "allternit/surfaces/docs/surfaces/speech.mdx"
       ]
     },
     {
