@@ -27,15 +27,15 @@
 
 pub mod crew;
 pub mod equipment;
-pub mod navigation;
-pub mod sharing;
 pub mod intake;
+pub mod navigation;
 pub mod notify;
 pub mod orders;
 pub mod outbox;
 pub mod pings;
 pub mod public_track;
 pub mod routing;
+pub mod sharing;
 pub mod square;
 pub mod square_webhook;
 pub mod texts;
@@ -462,14 +462,24 @@ pub async fn ctx(state: &ApiState, headers: &HeaderMap) -> DlResult<Ctx> {
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|v| !v.is_empty());
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
+    let rows: Vec<(String, String, String)> = if let Some(board) =
+        super::mcp_edge_delivery::guest_board()
+    {
+        if wanted != Some(board.as_str()) || user_id != format!("guest:{board}") {
+            return Err(DlError::forbidden());
+        }
+        sqlx::query_as("SELECT id, 'dispatcher'::text, tz FROM dl_workspaces WHERE id = $1 AND deleted_at IS NULL")
+            .bind(board).fetch_all(&state.db).await?
+    } else {
+        sqlx::query_as(
         "SELECT m.workspace_id, m.role, w.tz FROM dl_members m JOIN dl_workspaces w ON w.id = m.workspace_id \
          WHERE m.user_id = $1 AND w.deleted_at IS NULL AND ($2::text IS NULL OR m.workspace_id = $2) LIMIT 2",
     )
     .bind(&user_id)
     .bind(wanted)
     .fetch_all(&state.db)
-    .await?;
+    .await?
+    };
     let (workspace_id, role, tz) = match rows.len() {
         0 => return Err(DlError::forbidden()),
         1 => rows.into_iter().next().unwrap_or_default(),

@@ -14,6 +14,12 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+#[path = "delivery_guest.rs"]
+mod guest;
+pub(super) fn guest_board() -> Option<String> {
+    guest::board()
+}
+
 const URI: &str = "ui://allternit/delivery";
 const MIME: &str = "text/html;profile=mcp-app";
 const LIMIT: usize = 12 * 1024 * 1024;
@@ -47,6 +53,10 @@ pub(super) fn internal_user() -> Option<String> {
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
         .route("/mcp/delivery", get(endpoint).post(endpoint))
+        .route(
+            "/mcp/delivery/guest",
+            get(guest::page).post(guest::endpoint),
+        )
         .route("/mcp/delivery/sandbox", get(sandbox))
         .route(
             "/.well-known/oauth-protected-resource/mcp/delivery",
@@ -1371,7 +1381,11 @@ async fn setup(
             .await
         }
         "bootstrap" => {
-            let workspaces = send("GET", "/workspaces".into(), json!({})).await?;
+            let workspaces = if guest::board().is_some() {
+                json!({"workspaces":[]})
+            } else {
+                send("GET", "/workspaces".into(), json!({})).await?
+            };
             let count = workspaces["workspaces"].as_array().map_or(0, Vec::len);
             if args.get("workspace_id").is_none()
                 && !headers.contains_key("x-delivery-workspace")
@@ -1449,7 +1463,7 @@ mod tests {
     fn schema(name: &str) -> Value {
         tools().into_iter().find(|t| t["name"] == name).unwrap()["inputSchema"].clone()
     }
-    async fn fixture() -> Arc<ApiState> {
+    pub(super) async fn fixture() -> Arc<ApiState> {
         let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
         sqlx::query("SELECT set_config('search_path',current_schema() || ',public',false)")
             .execute(&state.db)
