@@ -132,8 +132,9 @@ enum NativeDevice {
 
     /// The OS-access gate every provider runs first. On the iPhone anything
     /// short of granted is `permission_denied`, as before the move. On the
-    /// Mac a first call asks macOS (without holding the socket on the
-    /// prompt) and answers `needs_setup`.
+    /// Mac the background host never asks macOS (tccd refuses a prompt from a
+    /// login item, contract section 5): it answers `needs_setup`, and the
+    /// foreground Desktop asks through the host's `--request` mode.
     @MainActor
     static func requireAccess(_ availability: NativeCapabilityAvailability, title: String,
                               askOS: () -> Void) throws {
@@ -142,7 +143,6 @@ enum NativeDevice {
         throw AppPhoneRPCError(code: "permission_denied", message: "iOS access to \(title) is not allowed for Allternit.")
         #else
         if case .needsSetup(let steps) = availability {
-            askOS()
             throw AppPhoneRPCError(code: "needs_setup", message: steps.joined(separator: " "))
         }
         throw AppPhoneRPCError(code: "permission_denied", message: "Allternit does not have access to \(title) on this Mac.")
