@@ -871,7 +871,13 @@ struct ComposerView: View {
         Group {
             // One end slot, as on Desktop: the dark round call button while
             // the box is empty; the send arrow takes its place once there's text.
-            Button(action: voiceModeTapped) {
+            // Voice is the entry point; choosing Interpret never starts the
+            // normal chat microphone or changes the chat/model underneath.
+            Menu {
+                Button(SpeechCatalog.modes["conversation"] ?? "Conversation", systemImage: "waveform", action: voiceModeTapped)
+                    .disabled(!isVoiceModeEnabled)
+                Button(SpeechCatalog.modes["translation"] ?? "Translation", systemImage: "globe") { InterpretStore.shared.open() }
+            } label: {
                 Image(systemName: "waveform")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(Color("BgPrimary"))
@@ -881,8 +887,7 @@ struct ComposerView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(!isVoiceModeEnabled)
-            .accessibilityLabel("Start voice mode")
+            .accessibilityLabel(SpeechCatalog.name)
         }
     }
 

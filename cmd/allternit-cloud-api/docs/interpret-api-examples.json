@@ -1,0 +1,834 @@
+{
+  "note": "Illustrative wire examples only, not live outputs. All REST requests require Authorization: Bearer <Allternit session or inference-scoped token>. Every POST also requires a fresh UUID Idempotency-Key; retries reuse it. Binary descriptors describe response bytes, not JSON envelopes. IDs must come from actual responses. Invite examples require a two_person session; part=audio/frame require video.",
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/capabilities",
+      "request": null,
+      "status": 200,
+      "response": {
+        "version": 1,
+        "revision": "unconfigured",
+        "languages": {
+          "so": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          },
+          "en": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          },
+          "am": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          },
+          "om": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          },
+          "ar": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          },
+          "es": {
+            "text": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "vision": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "stt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "tts": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            },
+            "liveStt": {
+              "state": "unconfigured",
+              "reason": "provider-unconfigured"
+            }
+          }
+        },
+        "twoPerson": {
+          "state": "unverified",
+          "reason": "device-capability-required"
+        },
+        "humanHandoff": {
+          "state": "unsupported",
+          "reason": "language-unsupported"
+        },
+        "usage": {
+          "allowed": false,
+          "reason": "policy-unconfigured",
+          "policyVersion": "unconfigured",
+          "periodEndsAt": "2027-01-01T00:00:00Z",
+          "remainingInputMs": 0,
+          "remainingOutputMs": 0,
+          "remainingTurns": 0,
+          "remainingSpendMicrousd": 0
+        },
+        "limits": {
+          "jsonBytes": 65536,
+          "textChars": 8000,
+          "resultChars": 16000,
+          "contextsPerSession": 20,
+          "contextsPerTurn": 4,
+          "framesPerVideo": 6,
+          "imageBytes": 10485760,
+          "imageLongEdgePx": 2048,
+          "videoBytes": 104857600,
+          "videoDurationMs": 120000,
+          "audioBytes": 4194304,
+          "utteranceMs": 30000,
+          "pcmRateHz": 16000,
+          "pcmChannels": 1,
+          "pcmBits": 16,
+          "audioChunkMs": 100,
+          "maxAudioChunkMs": 200,
+          "pendingTurnsPerTrack": 2,
+          "activeSessionsPerOwner": 2,
+          "ticketTtlSeconds": 60,
+          "inviteTtlSeconds": 300,
+          "sessionRetentionDays": 30,
+          "rawAudioRetentionHours": 24,
+          "pageSize": 50,
+          "maxEventsPage": 200,
+          "maxSpeechChunkBytes": 65536
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/usage",
+      "request": null,
+      "status": 200,
+      "response": {
+        "allowed": false,
+        "reason": "policy-unconfigured",
+        "policyVersion": "unconfigured",
+        "periodEndsAt": "2027-01-01T00:00:00Z",
+        "remainingInputMs": 0,
+        "remainingOutputMs": 0,
+        "remainingTurns": 0,
+        "remainingSpendMicrousd": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions",
+      "request": {
+        "mode": "single",
+        "preferredLanguage": "en",
+        "tracks": [
+          {
+            "track": "a",
+            "sourceLanguage": "om",
+            "targetLanguage": "en"
+          }
+        ]
+      },
+      "status": 201,
+      "response": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "mode": "single",
+        "preferredLanguage": "en",
+        "state": "open",
+        "tracks": [
+          {
+            "track": "a",
+            "sourceLanguage": "om",
+            "targetLanguage": "en",
+            "participantId": "20000000-0000-4000-8000-000000000001",
+            "epoch": 1
+          }
+        ],
+        "contextIds": [],
+        "createdAt": "2026-12-08T12:00:00Z",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "lastSeq": 0
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions?limit=50",
+      "request": null,
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "id": "10000000-0000-4000-8000-000000000001",
+            "revision": 1,
+            "mode": "single",
+            "preferredLanguage": "en",
+            "state": "open",
+            "tracks": [
+              {
+                "track": "a",
+                "sourceLanguage": "om",
+                "targetLanguage": "en",
+                "participantId": "20000000-0000-4000-8000-000000000001",
+                "epoch": 1
+              }
+            ],
+            "contextIds": [],
+            "createdAt": "2026-12-08T12:00:00Z",
+            "expiresAt": "2027-01-07T12:00:00Z",
+            "lastSeq": 0
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001",
+      "request": null,
+      "status": 200,
+      "response": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "mode": "single",
+        "preferredLanguage": "en",
+        "state": "open",
+        "tracks": [
+          {
+            "track": "a",
+            "sourceLanguage": "om",
+            "targetLanguage": "en",
+            "participantId": "20000000-0000-4000-8000-000000000001",
+            "epoch": 1
+          }
+        ],
+        "contextIds": [],
+        "createdAt": "2026-12-08T12:00:00Z",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "lastSeq": 0
+      },
+      "headers": {
+        "response.ETag": "1"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001",
+      "request": null,
+      "status": 204,
+      "response": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts",
+      "request": {
+        "kind": "image",
+        "fileId": "40000000-0000-4000-8000-000000000001"
+      },
+      "status": 201,
+      "response": {
+        "id": "30000000-0000-4000-8000-000000000001",
+        "source": {
+          "kind": "image",
+          "fileId": "40000000-0000-4000-8000-000000000001"
+        },
+        "state": "ready",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "coverage": "image"
+      },
+      "headers": {
+        "If-Match": "1"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts/30000000-0000-4000-8000-000000000001",
+      "request": null,
+      "status": 200,
+      "response": {
+        "id": "30000000-0000-4000-8000-000000000001",
+        "source": {
+          "kind": "image",
+          "fileId": "40000000-0000-4000-8000-000000000001"
+        },
+        "state": "ready",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "coverage": "image"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts/30000000-0000-4000-8000-000000000001/content?part=source",
+      "request": null,
+      "status": 200,
+      "response": {
+        "binary": true,
+        "contentType": "image/jpeg",
+        "note": "Frame/audio require a video context with those parts; source preserves actual source MIME."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts/30000000-0000-4000-8000-000000000001/content?part=audio",
+      "request": null,
+      "status": 200,
+      "response": {
+        "binary": true,
+        "contentType": "audio/wav",
+        "note": "Frame/audio require a video context with those parts; source preserves actual source MIME."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts/30000000-0000-4000-8000-000000000001/content?part=frame&atMs=1000",
+      "request": null,
+      "status": 200,
+      "response": {
+        "binary": true,
+        "contentType": "image/jpeg",
+        "note": "Frame/audio require a video context with those parts; source preserves actual source MIME."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/turns",
+      "request": {
+        "operation": "assist",
+        "track": "a",
+        "targetLanguage": "en",
+        "contextIds": [
+          "30000000-0000-4000-8000-000000000001"
+        ],
+        "input": {
+          "kind": "text",
+          "text": "Please explain this appointment."
+        },
+        "speech": "required"
+      },
+      "status": 202,
+      "response": {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "sessionId": "10000000-0000-4000-8000-000000000001",
+        "track": "a",
+        "epoch": 1,
+        "status": "queued",
+        "settlement": "reserved"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/turns/50000000-0000-4000-8000-000000000001",
+      "request": null,
+      "status": 200,
+      "response": {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "sessionId": "10000000-0000-4000-8000-000000000001",
+        "track": "a",
+        "epoch": 1,
+        "status": "running",
+        "settlement": "settled",
+        "result": {
+          "sourceText": "Illustrative source text.",
+          "text": "Illustrative explanation.",
+          "language": "en",
+          "evidence": [
+            {
+              "contextId": "30000000-0000-4000-8000-000000000001",
+              "quote": "Illustrative source text.",
+              "uncertain": false
+            }
+          ],
+          "uncertainty": "none_reported",
+          "resolvedOperation": "explain",
+          "speech": {
+            "state": "pending"
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/turns?limit=50",
+      "request": null,
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "id": "50000000-0000-4000-8000-000000000001",
+            "sessionId": "10000000-0000-4000-8000-000000000001",
+            "track": "a",
+            "epoch": 1,
+            "status": "running",
+            "settlement": "settled",
+            "result": {
+              "sourceText": "Illustrative source text.",
+              "text": "Illustrative explanation.",
+              "language": "en",
+              "evidence": [
+                {
+                  "contextId": "30000000-0000-4000-8000-000000000001",
+                  "quote": "Illustrative source text.",
+                  "uncertain": false
+                }
+              ],
+              "uncertainty": "none_reported",
+              "resolvedOperation": "explain",
+              "speech": {
+                "state": "pending"
+              }
+            }
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/turns/50000000-0000-4000-8000-000000000001/audio",
+      "request": null,
+      "status": 200,
+      "response": {
+        "binary": true,
+        "contentType": "audio/mpeg",
+        "note": "Available after speech.ready; not while pending."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/turns/50000000-0000-4000-8000-000000000001/interrupt",
+      "request": {
+        "epoch": 1
+      },
+      "status": 200,
+      "response": {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "sessionId": "10000000-0000-4000-8000-000000000001",
+        "track": "a",
+        "epoch": 1,
+        "status": "interrupted",
+        "settlement": "reserved"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/events?afterSeq=0&limit=200",
+      "request": null,
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "version": 1,
+            "sessionId": "10000000-0000-4000-8000-000000000001",
+            "seq": 1,
+            "at": "2026-12-08T12:00:00Z",
+            "track": "a",
+            "epoch": 1,
+            "durable": true,
+            "body": {
+              "type": "turn.updated",
+              "turn": {
+                "id": "50000000-0000-4000-8000-000000000001",
+                "sessionId": "10000000-0000-4000-8000-000000000001",
+                "track": "a",
+                "epoch": 1,
+                "status": "running",
+                "settlement": "settled",
+                "result": {
+                  "sourceText": "Illustrative source text.",
+                  "text": "Illustrative explanation.",
+                  "language": "en",
+                  "evidence": [
+                    {
+                      "contextId": "30000000-0000-4000-8000-000000000001",
+                      "quote": "Illustrative source text.",
+                      "uncertain": false
+                    }
+                  ],
+                  "uncertainty": "none_reported",
+                  "resolvedOperation": "explain",
+                  "speech": {
+                    "state": "pending"
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/connections",
+      "request": {
+        "track": "a",
+        "afterSeq": 0,
+        "takeOver": false
+      },
+      "status": 201,
+      "response": {
+        "connectionId": "70000000-0000-4000-8000-000000000001",
+        "wsUrl": "wss://api.allternit.com/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/stream",
+        "ticket": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expiresAt": "2026-12-08T12:01:00Z",
+        "epoch": 1
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/stream",
+      "request": {
+        "upgrade": "websocket",
+        "firstMessage": {
+          "type": "authenticate",
+          "ticket": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "status": 101,
+      "response": {
+        "messages": [
+          {
+            "version": 1,
+            "sessionId": "10000000-0000-4000-8000-000000000001",
+            "seq": 0,
+            "at": "2026-12-08T12:00:00Z",
+            "track": "a",
+            "epoch": 1,
+            "durable": false,
+            "body": {
+              "type": "session.updated",
+              "session": {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "revision": 1,
+                "mode": "single",
+                "preferredLanguage": "en",
+                "state": "open",
+                "tracks": [
+                  {
+                    "track": "a",
+                    "sourceLanguage": "om",
+                    "targetLanguage": "en",
+                    "participantId": "20000000-0000-4000-8000-000000000001",
+                    "epoch": 1
+                  }
+                ],
+                "contextIds": [],
+                "createdAt": "2026-12-08T12:00:00Z",
+                "expiresAt": "2027-01-07T12:00:00Z",
+                "lastSeq": 0
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/invites",
+      "request": {
+        "track": "b"
+      },
+      "status": 201,
+      "response": {
+        "inviteId": "60000000-0000-4000-8000-000000000001",
+        "secret": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expiresAt": "2026-12-08T12:05:00Z",
+        "track": "b"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/join",
+      "request": {
+        "inviteId": "60000000-0000-4000-8000-000000000001",
+        "secret": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "status": 200,
+      "response": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "revision": 2,
+        "mode": "two_person",
+        "preferredLanguage": "en",
+        "state": "open",
+        "tracks": [
+          {
+            "track": "a",
+            "sourceLanguage": "om",
+            "targetLanguage": "en",
+            "participantId": "20000000-0000-4000-8000-000000000001",
+            "epoch": 1
+          },
+          {
+            "track": "b",
+            "sourceLanguage": "en",
+            "targetLanguage": "om",
+            "participantId": "20000000-0000-4000-8000-000000000001",
+            "epoch": 1
+          }
+        ],
+        "contextIds": [],
+        "createdAt": "2026-12-08T12:00:00Z",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "lastSeq": 0
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/participants/20000000-0000-4000-8000-000000000001",
+      "request": null,
+      "status": 204,
+      "response": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/files/uploads",
+      "request": {
+        "name": "source.jpg",
+        "contentType": "image/jpeg",
+        "bytes": 12345
+      },
+      "status": 200,
+      "response": {
+        "fileId": "40000000-0000-4000-8000-000000000001",
+        "key": "private-key",
+        "putUrl": "https://storage.example.invalid/signed-put",
+        "expiresInSeconds": 900
+      },
+      "headers": {
+        "X-Allternit-Interpret-Session": "10000000-0000-4000-8000-000000000001",
+        "X-Allternit-Interpret-Role": "capture"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "<putUrl>",
+      "request": {
+        "binary": true
+      },
+      "status": 200,
+      "response": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/files/40000000-0000-4000-8000-000000000001/complete",
+      "request": {
+        "name": "source.jpg",
+        "contentType": "image/jpeg",
+        "bytes": 12345
+      },
+      "status": 201,
+      "response": {
+        "fileId": "40000000-0000-4000-8000-000000000001",
+        "name": "source.jpg",
+        "contentType": "image/jpeg",
+        "bytes": 12345,
+        "createdAt": "2026-12-08T12:00:00Z",
+        "linkUrl": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/interpret/sessions/10000000-0000-4000-8000-000000000001/contexts",
+      "headers": {
+        "If-Match": "1"
+      },
+      "request": {
+        "kind": "video",
+        "fileId": "40000000-0000-4000-8000-000000000002",
+        "durationMs": 10000,
+        "frames": [
+          {
+            "fileId": "40000000-0000-4000-8000-000000000003",
+            "atMs": 0
+          },
+          {
+            "fileId": "40000000-0000-4000-8000-000000000004",
+            "atMs": 9000
+          }
+        ],
+        "audio": {
+          "state": "present",
+          "fileId": "40000000-0000-4000-8000-000000000005",
+          "startMs": 1000,
+          "durationMs": 8000,
+          "language": "om"
+        }
+      },
+      "status": 201,
+      "response": {
+        "id": "30000000-0000-4000-8000-000000000002",
+        "source": {
+          "kind": "video",
+          "fileId": "40000000-0000-4000-8000-000000000002",
+          "durationMs": 10000,
+          "frames": [
+            {
+              "fileId": "40000000-0000-4000-8000-000000000003",
+              "atMs": 0
+            },
+            {
+              "fileId": "40000000-0000-4000-8000-000000000004",
+              "atMs": 9000
+            }
+          ],
+          "audio": {
+            "state": "present",
+            "fileId": "40000000-0000-4000-8000-000000000005",
+            "startMs": 1000,
+            "durationMs": 8000,
+            "language": "om"
+          }
+        },
+        "state": "processing",
+        "expiresAt": "2027-01-07T12:00:00Z",
+        "coverage": "frames_and_audio"
+      }
+    }
+  ],
+  "clientVoiceFlow": {
+    "normalOperation": "assist",
+    "transport": "Use PCM socket whenever stt is ready; liveStt controls provisional captions only. Client VAD finishes bounded utterances, then may start the next while jobs/playback continue. Explicit Stop ends capture. No physical duplex or latency claim.",
+    "messages": [
+      {
+        "type": "audio.start",
+        "utteranceId": "80000000-0000-4000-8000-000000000001",
+        "epoch": 1
+      },
+      {
+        "type": "audio.append",
+        "utteranceId": "80000000-0000-4000-8000-000000000001",
+        "epoch": 1,
+        "chunkSeq": 0,
+        "captureAtMs": 0,
+        "pcm16": "AAAAAA=="
+      },
+      {
+        "type": "audio.finish",
+        "utteranceId": "80000000-0000-4000-8000-000000000001",
+        "epoch": 1,
+        "lastChunkSeq": 0
+      },
+      {
+        "type": "ping"
+      },
+      {
+        "type": "interrupt",
+        "turnId": "50000000-0000-4000-8000-000000000001",
+        "epoch": 1
+      }
+    ],
+    "submitFinalUtterance": {
+      "operation": "assist",
+      "track": "a",
+      "targetLanguage": "en",
+      "contextIds": [
+        "30000000-0000-4000-8000-000000000001"
+      ],
+      "input": {
+        "kind": "live",
+        "utteranceId": "80000000-0000-4000-8000-000000000001"
+      },
+      "speech": "required"
+    },
+    "twoPersonPlayback": "A captures A.source -> A.target, but plays peer B output. B captures B.source -> B.target, but plays peer A output. UI language is own source, independent of outgoing target. Use a recipient queue and suppress muted/stale epochs.",
+    "reconnect": "First authenticated session.updated confirms current session/epoch but never advances replay cursor from session.lastSeq. Its envelope seq repeats afterSeq. Durable replay then advances in ascending order; do not replay old ephemeral speech."
+  },
+  "codedFailure": {
+    "code": "provider-unconfigured",
+    "message": "Managed Interpret provider is not configured.",
+    "requestId": "50000000-0000-4000-8000-000000000001",
+    "retryable": false
+  }
+}

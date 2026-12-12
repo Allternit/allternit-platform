@@ -178,6 +178,28 @@ impl LiveKitHttpAdmin {
         Self { config, client: crate::net_client::client() }
     }
 
+    /// Interpretation owns only rooms with two UUIDs, never a general meeting.
+    pub async fn close_interpret_room(&self, room: &str) -> Result<(), LiveKitError> {
+        let ids:Vec<&str>=room.strip_prefix("interpret-").unwrap_or("").split('-').collect();
+        if !room.is_ascii() || ids.len()!=10 || room.len()!=83 {
+            return Err(LiveKitError::Blocked("not an interpretation room".into()));
+        }
+        let suffix=&room[10..];
+        if uuid::Uuid::parse_str(&suffix[..36]).is_err() || suffix.as_bytes()[36]!=b'-' || uuid::Uuid::parse_str(&suffix[37..]).is_err() {
+            return Err(LiveKitError::Blocked("invalid interpretation room".into()));
+        }
+        match self.post_with_token("RoomService", "DeleteRoom", serde_json::json!({"room":room}), self.interpret_room_admin_jwt(room)?).await {
+            Ok(_) | Err(LiveKitError::Server(404,_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn interpret_room_admin_jwt(&self, room: &str) -> Result<String, LiveKitError> {
+        let now=chrono::Utc::now().timestamp();
+        let claims=serde_json::json!({"iss":self.config.api_key,"sub":"allternit-interpret-cleanup","iat":now,"nbf":now-10,"exp":now+60,"video":{"roomAdmin":true,"roomCreate":true,"room":room}});
+        jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),&claims,&jsonwebtoken::EncodingKey::from_secret(self.config.api_secret.as_bytes())).map_err(|e|LiveKitError::Http(format!("minting interpretation cleanup JWT: {e}")))
+    }
+
     /// Egress guard, same rule as the channel transports: only http(s), no
     /// loopback/private/link-local literals. The URL is operator-configured,
     /// but a bad value must fail closed, not dial the cluster's own metadata
@@ -255,6 +277,8 @@ impl LiveKitHttpAdmin {
             can_subscribe: bool,
             can_publish: bool,
             can_publish_data: bool,
+            #[serde(skip_serializing_if="Option::is_none")]
+            can_publish_sources: Option<Vec<&'static str>>,
         }
         let now = chrono::Utc::now().timestamp();
         let claims = Claims {
@@ -268,7 +292,8 @@ impl LiveKitHttpAdmin {
                 room,
                 can_subscribe: true,
                 can_publish,
-                can_publish_data: can_publish,
+                can_publish_data: can_publish && !room.starts_with("interpret-"),
+                can_publish_sources: if room.starts_with("interpret-") {Some(vec!["microphone"])} else {None},
             },
         };
         let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
@@ -277,8 +302,10 @@ impl LiveKitHttpAdmin {
     }
 
     async fn post(&self, service: &str, method: &str, body: Value) -> Result<Value, LiveKitError> {
+        self.post_with_token(service,method,body,self.jwt()?).await
+    }
+    async fn post_with_token(&self, service:&str,method:&str,body:Value,token:String)->Result<Value,LiveKitError> {
         let url = self.guarded_url(service, method)?;
-        let token = self.jwt()?;
         let response = self
             .client
             .post(&url)

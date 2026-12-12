@@ -610,6 +610,7 @@ enum AccountSwitchCleanup {
     /// and once more after a person switch's sign-out, so a store that
     /// refilled while sign-out was in flight is empty again.
     static func resetLocalState(reason: AccountSwitchReason) {
+        InterpretStore.shared.resetAccount()
         ACIBrowserImageJob.shared.signOut()
         if SampleWorkspace.isEnabled { return }
         DecisionsStore.shared.reset()

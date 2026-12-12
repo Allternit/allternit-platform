@@ -241,7 +241,8 @@ export class AllternitApiClient {
     method: string,
     path: string,
     body?: unknown,
-    options: RequestInit = {}
+    options: RequestInit = {},
+    baseUrl: string = this.gatewayBase()
   ): Promise<T> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
@@ -249,30 +250,46 @@ export class AllternitApiClient {
     const timeoutMs = Number(import.meta.env.VITE_ALLTERNIT_API_TIMEOUT_MS || 15000);
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    const response = await this.authedFetch(
-      `${this.gatewayBase()}${normalizedPath}`,
-      {
-        ...options,
-        method,
-        signal: controller.signal,
-        ...(body && method !== 'GET' ? { body: JSON.stringify(body) } : {}),
-      },
-      { 'Content-Type': 'application/json', Accept: 'application/json' }
-    ).finally(() => clearTimeout(timeoutId));
+    // Link caller cancellation to the timeout controller without requiring AbortSignal.any.
+    const abortFromCaller = () => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted) abortFromCaller();
+    else options.signal?.addEventListener('abort', abortFromCaller, { once: true });
 
-    if (!response.ok) {
-      throw await toApiError(response);
+    try {
+      controller.signal.throwIfAborted();
+      const response = await this.authedFetch(
+        `${baseUrl}${normalizedPath}`,
+        {
+          ...options,
+          method,
+          signal: controller.signal,
+          ...(body && method !== 'GET' ? { body: JSON.stringify(body) } : {}),
+        },
+        { 'Content-Type': 'application/json', Accept: 'application/json' }
+      );
+      if (!response.ok) throw await toApiError(response);
+      if (response.status === 204) return undefined as T;
+      // Keep cancellation and timeout attached through response body consumption.
+      return await response.json();
+    } finally {
+      clearTimeout(timeoutId);
+      options.signal?.removeEventListener('abort', abortFromCaller);
     }
-
-    if (response.status === 204) {
-      return undefined as T;
-    }
-
-    return response.json();
   }
 
   get<T>(path: string, options?: RequestInit): Promise<T> {
     return this.request<T>('GET', path, undefined, options);
+  }
+
+  /** Managed account routes bypass a configured local/runtime gateway. */
+  getHosted<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('GET', path, undefined, { cache: 'no-store', signal }, 'https://api.allternit.com');
+  }
+
+  /** Tenant control-plane writes must not follow a configured local runtime. */
+  mutateHosted<T>(method: 'PUT' | 'POST', path: string, body: unknown, key: string, revision?: number, signal?: AbortSignal): Promise<T> {
+    if (!/^\/api\/v1\/orgs\/[^/]+\/interpret(?:\/|$)/.test(path)) return Promise.reject(new Error('Unsupported managed route.'));
+    return this.request<T>(method, path, body, {signal, cache:'no-store', headers: {'Idempotency-Key':key, ...(revision===undefined?{}:{'If-Match':String(revision)})}}, 'https://api.allternit.com');
   }
 
   post<T>(path: string, body?: unknown, options?: RequestInit): Promise<T> {

@@ -3,6 +3,11 @@ title: "Talk to your bots"
 description: "Voice in any session on Allternit Desktop, ai.allternit.com and the Allternit phone app: quick voice, full-screen voice, where voice runs, your own OpenAI or ElevenLabs key, and listening in on phone calls."
 ---
 
+Conversation is a mode of [Speech](/guides/speech). Existing Settings › Voice identifiers remain compatible; the settings entry is now named Speech.
+
+
+This guide covers device audio and bring-your-own-key options in [Speech](/guides/speech). [Managed translation](/guides/interpret) has separate access, processing, retention and billing rules. The local audio and pricing details below apply only to device and BYOK options.
+
 You can talk to a bot instead of typing, in any session. What you say becomes a normal message in the thread, so the bot's tools, approvals and memory work exactly as they do when you type. The bot's reply is read aloud while it appears on screen.
 
 Voice works the same on Allternit Desktop, on ai.allternit.com, and in the Allternit phone app (m.allternit.com).
@@ -169,7 +174,7 @@ When you say "this", "that" or "what I'm looking at", the bot looks at your scre
 ## Privacy
 
 - **On this device**, audio is turned into text on your computer. Only the text of your message is sent, the same as if you'd typed it.
-- **In Safari with Speech to text on Automatic**, Safari's own recognizer does the listening and Apple may process the audio. Choose **Allternit on-device** to keep it in the tab.
+- **In Safari with Speech to text on Automatic**, native recognition is used only when it can guarantee local processing; otherwise the local model handles listening. Choose **Allternit on-device** to keep it in the tab.
 - **With your own OpenAI**, your audio and the bot's replies go from your device to OpenAI over an encrypted connection.
 - **With your own ElevenLabs**, listening stays on your device; the bot's replies go to ElevenLabs to be read aloud.
 - Allternit never receives your audio. Without **Save to my Allternit account**, Allternit never receives your provider key either. With it on, the key is stored encrypted in your account.

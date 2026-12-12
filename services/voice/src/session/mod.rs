@@ -21,3 +21,6 @@ pub mod ws;
 pub use self::core::{CoreConfig, SessionHandle, SessionInput, SessionOutput, VoiceSession};
 pub use self::engine::EngineFactory;
 pub use self::protocol::{ClientMessage, ServerEvent};
+
+/// Independently replaceable Speech roles behind Voice Session v1.
+pub mod speech;

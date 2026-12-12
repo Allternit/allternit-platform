@@ -771,6 +771,132 @@
       "label": "Project session membership",
       "kind": "module",
       "path": "allternit/cmd/allternit-api/src/project_session_routes.rs"
+    },
+    {
+      "id": "allternit/surfaces/docs/guides/interpret.mdx",
+      "label": "Interpret user guide",
+      "kind": "module",
+      "path": "allternit/surfaces/docs/guides/interpret.mdx"
+    },
+    {
+      "id": "allternit/surfaces/docs/api/interpret.mdx",
+      "label": "Interpret API contract documentation",
+      "kind": "module",
+      "path": "allternit/surfaces/docs/api/interpret.mdx"
+    },
+    {
+      "id": "allternit/surfaces/docs/operations/interpret.mdx",
+      "label": "Interpret operator guide",
+      "kind": "module",
+      "path": "allternit/surfaces/docs/operations/interpret.mdx"
+    },
+    {
+      "id": "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+      "label": "Interpret approved v1 wire contract",
+      "kind": "module",
+      "path": "allternit/docs/INTERPRET_CONTRACT_V1.ts"
+    },
+    {
+      "id": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "label": "Interpret Cloud API (building)",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/src/interpret"
+    },
+    {
+      "id": "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+      "label": "Interpret iOS (building)",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-mobile/ios/Features/Interpret"
+    },
+    {
+      "id": "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+      "label": "Interpret Android (building)",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret"
+    },
+    {
+      "id": "allternit-ai/src/lib/interpret",
+      "label": "Interpret web transport (building)",
+      "kind": "module",
+      "path": "allternit-ai/src/lib/interpret"
+    },
+    {
+      "id": "allternit-ai/src/views/interpret",
+      "label": "Interpret Desktop/web/phone/PWA stage (building)",
+      "kind": "module",
+      "path": "allternit-ai/src/views/interpret"
+    },
+    {
+      "id": "allternit/cmd/gizzi-code/src/runtime/interpret",
+      "label": "Interpret Gizzi transport (building)",
+      "kind": "module",
+      "path": "allternit/cmd/gizzi-code/src/runtime/interpret"
+    },
+    {
+      "id": "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+      "label": "Interpret CLI (building)",
+      "kind": "module",
+      "path": "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts"
+    },
+    {
+      "id": "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+      "label": "Interpret TUI media tool (building)",
+      "kind": "module",
+      "path": "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts"
+    },
+    {
+      "id": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+      "label": "Interpret console status (building)",
+      "kind": "module",
+      "path": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx"
+    },
+    {
+      "id": "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+      "label": "Interpret console transport (building)",
+      "kind": "module",
+      "path": "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts"
+    },
+    {
+      "id": "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py",
+      "label": "Interpret Linux media sandbox runner (building)",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py"
+    },
+    {
+      "id": "allternit-ai/src/pages/InterpretLandingPage.tsx",
+      "label": "Interpret public entry",
+      "kind": "module",
+      "path": "allternit-ai/src/pages/InterpretLandingPage.tsx"
+    },
+    {
+      "id": "allternit-ai/src/pages/InterpretStartPage.tsx",
+      "label": "Interpret focused workspace route",
+      "kind": "module",
+      "path": "allternit-ai/src/pages/InterpretStartPage.tsx"
+    },
+    {
+      "id": "allternit-ai/src/pages/InterpretDeskPage.tsx",
+      "label": "Interpret agency review desk",
+      "kind": "module",
+      "path": "allternit-ai/src/pages/InterpretDeskPage.tsx"
+    },
+    {
+      "id": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx",
+      "label": "Interpret organization controls",
+      "kind": "module",
+      "path": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx"
+    },
+    {
+      "id": "allternit/contracts/speech",
+      "label": "Speech catalog and role contract",
+      "kind": "module",
+      "path": "allternit/contracts/speech"
+    },
+    {
+      "id": "allternit/services/open-notebook",
+      "label": "Notebook narration service",
+      "kind": "service",
+      "path": "allternit/services/open-notebook"
     }
   ],
   "edges": [
@@ -2274,6 +2400,177 @@
         "allternit-ai/src/shell",
         "allternit/surfaces/allternit-desktop/src/preload/index.ts",
         "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/docs/guides/interpret.mdx",
+      "target": "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+      "kind": "documents approved Interpret v1 contract (building; no runtime availability claim)",
+      "evidence": [
+        "allternit/surfaces/docs/guides/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/docs/api/interpret.mdx",
+      "target": "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+      "kind": "documents approved Interpret v1 contract (building; no runtime availability claim)",
+      "evidence": [
+        "allternit/surfaces/docs/api/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/docs/operations/interpret.mdx",
+      "target": "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+      "kind": "documents approved Interpret v1 contract (building; no runtime availability claim)",
+      "evidence": [
+        "allternit/surfaces/docs/operations/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "HTTPS /api/v1/interpret managed sessions/capabilities (building; live behavior unverified)",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+        "allternit/cmd/allternit-cloud-api/src/interpret"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "HTTPS /api/v1/interpret managed sessions/capabilities (building; live behavior unverified)",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+        "allternit/cmd/allternit-cloud-api/src/interpret"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/interpret",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "HTTPS /api/v1/interpret managed sessions/capabilities (building; live behavior unverified)",
+      "evidence": [
+        "allternit-ai/src/lib/interpret",
+        "allternit/cmd/allternit-cloud-api/src/interpret"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/runtime/interpret",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "HTTPS /api/v1/interpret managed sessions/capabilities (building; live behavior unverified)",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/runtime/interpret",
+        "allternit/cmd/allternit-cloud-api/src/interpret"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "HTTPS /api/v1/interpret managed sessions/capabilities (building; live behavior unverified)",
+      "evidence": [
+        "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+        "allternit/cmd/allternit-cloud-api/src/interpret"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/views/interpret",
+      "target": "allternit-ai/src/lib/interpret",
+      "kind": "Interpret client transport integration (building)",
+      "evidence": [
+        "allternit-ai/src/views/interpret",
+        "allternit-ai/src/lib/interpret"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+      "target": "allternit/cmd/gizzi-code/src/runtime/interpret",
+      "kind": "Interpret client transport integration (building)",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+        "allternit/cmd/gizzi-code/src/runtime/interpret"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+      "target": "allternit/cmd/gizzi-code/src/runtime/interpret",
+      "kind": "Interpret client transport integration (building)",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+        "allternit/cmd/gizzi-code/src/runtime/interpret"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+      "target": "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+      "kind": "Interpret client transport integration (building)",
+      "evidence": [
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+        "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "target": "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py",
+      "kind": "spawn configured ALLTERNIT_INTERPRET_MEDIA_RUNNER: bounded Linux bubblewrap decoder (building)",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/interpret/media.rs",
+        "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/pages/InterpretStartPage.tsx",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "Managed interpretation/agency HTTPS; source candidate, not runtime verified",
+      "evidence": [
+        "allternit-ai/src/pages/InterpretStartPage.tsx",
+        "allternit/cmd/allternit-cloud-api/src/interpret/agency.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/pages/InterpretDeskPage.tsx",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "Managed interpretation/agency HTTPS; source candidate, not runtime verified",
+      "evidence": [
+        "allternit-ai/src/pages/InterpretDeskPage.tsx",
+        "allternit/cmd/allternit-cloud-api/src/interpret/agency.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx",
+      "target": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "kind": "Managed interpretation/agency HTTPS; source candidate, not runtime verified",
+      "evidence": [
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx",
+        "allternit/cmd/allternit-cloud-api/src/interpret/agency.rs"
+      ]
+    },
+    {
+      "source": "allternit/services/voice",
+      "target": "allternit/contracts/speech",
+      "kind": "includes shared Speech catalog",
+      "evidence": [
+        "allternit/services/voice/src/lib.rs",
+        "allternit/contracts/speech/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "target": "allternit/contracts/speech",
+      "kind": "selects managed Speech language routes",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/interpret/policy.rs",
+        "allternit/contracts/speech/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/services/open-notebook",
+      "target": "allternit/services/voice",
+      "kind": "Speech narration HTTP /v1/tts, operator-configured host",
+      "evidence": [
+        "allternit/services/open-notebook/src/services/tts.py",
+        "allternit/services/voice/src/server.rs"
       ]
     }
   ]

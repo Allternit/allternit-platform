@@ -18,3 +18,7 @@ pub mod stt;
 pub mod tts;
 
 pub use server::{create_router, VoiceServiceState};
+
+/// Shared Speech role catalog; no model or provider SDK is linked by this module.
+#[path = "../../../contracts/speech/mod.rs"]
+pub mod speech;

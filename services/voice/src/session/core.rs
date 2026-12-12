@@ -629,7 +629,7 @@ fn resolve(
             .unwrap_or_else(|| default_voice.to_string()),
     };
     let model = match o.stt_model.as_deref() {
-        Some(m @ ("light" | "accurate")) => m.to_string(),
+        Some(m) if crate::speech::local_stt_model(m).is_some() => m.to_string(),
         Some(other) => {
             return Err(format!(
                 "unknown sttModel '{other}' (expected light or accurate)"

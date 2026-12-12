@@ -7,6 +7,10 @@
 
     <!-- Wave H2: dictation and voice mode (Android SpeechRecognizer), asked after the priming sheet. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Interpret keeps a session alive with the screen off (InterpretForegroundService). POST_NOTIFICATIONS comes from src/main. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Gap run GS-B: Settings > Voice > Scan from my computer reads the voice key QR (CameraX + ML Kit, on-device). Asked
          only when the scan sheet opens. Not required: a phone without a camera pastes the key instead. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -31,6 +35,28 @@
     </queries>
 
     <application>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.interpret.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/interpret_file_paths" />
+        </provider>
+        <!-- Started only from the person's Talk tap in Interpret; never restarted (START_NOT_STICKY). -->
+        <service
+            android:name="com.allternit.feature.shell.interpret.InterpretForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
+        <activity android:name="com.allternit.feature.shell.interpret.InterpretShareActivity"
+            android:exported="true" android:excludeFromRecents="true" android:label="Translate with Allternit Speech"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/mp4" />
+                <data android:mimeType="video/webm" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="com.allternit.feature.shell.MainActivity"
             android:exported="true"
@@ -65,6 +91,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ai.allternit.com" android:path="/interpret/guest" />
+                <data android:scheme="https" android:host="m.allternit.com" android:path="/interpret/guest" />
             </intent-filter>
             <!-- Gift-email app links (product-activity CONTRACT section 5): https://ai.allternit.com/?allternit_template=<ids>
                  and ?allternit_connect=<id>. A filter cannot match a query, so the root path is claimed and MainActivity
@@ -186,6 +219,9 @@
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <service android:name="com.allternit.feature.system.PauseBotsTile" android:exported="true" android:icon="@drawable/ph_bell" android:label="Pause all bots" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name="com.allternit.feature.system.InterpretTile" android:exported="true" android:icon="@drawable/ic_shortcut_call" android:label="Translate" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
     </application>

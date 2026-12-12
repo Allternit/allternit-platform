@@ -39,7 +39,7 @@ enum KokoroPackSpec {
 /// Kokoro's stock English voices (same ids as the web and the bot API).
 enum KokoroVoices {
     static let defaultId = "af_heart"
-    /// UserDefaults key for Settings › Voice › Reply voice (this phone).
+    /// UserDefaults key for Settings › Speech › Reply voice (this phone).
     static let settingKey = "allternit-settings-voice-kokoro"
     static let all = [
         "af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova",

@@ -45,6 +45,32 @@ class AskBotTile : LinkTile(SystemLinks.ASK_MAIN, "Ask a bot")
 class HandOffTaskTile : LinkTile(SystemLinks.HAND_OFF, "Hand off a task")
 class RunRoutineTile : LinkTile(SystemLinks.ROUTINES, "Run a routine")
 
+/** Set by feature:shell's InterpretForegroundService (shell depends on system, not the reverse). */
+object InterpretTileState {
+    val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
+/** Interpret: opens the Interpret screen (allternit://interpret); ACTIVE while the Interpret foreground service runs. */
+class InterpretTile : TileService() {
+    override fun onStartListening() {
+        qsTile?.apply {
+            label = "Translate"
+            state = if (InterpretTileState.running.value) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        val intent = SystemLinks.intent(this, SystemLinks.INTERPRET)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startActivityAndCollapse(PendingIntent.getActivity(this, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
+    }
+}
+
 /** Show what needs me: shows the count when something waits (iOS shows the label only). */
 class NeedsMeTile : TileService() {
     override fun onStartListening() {
