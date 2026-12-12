@@ -49,5 +49,10 @@
   <true/>
   <key>com.apple.security.files.downloads.read-write</key>
   <true/>
+  <!-- Reach the native Mac host's socket in our team App Group (native-mac contract section 2). -->
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>MQ85968PQP.com.allternit.desktop</string>
+  </array>
 </dict>
 </plist>

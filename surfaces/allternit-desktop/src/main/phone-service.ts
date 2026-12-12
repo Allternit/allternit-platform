@@ -45,6 +45,7 @@ import { PhoneUserComms, type CallStateName, type CommsResult, type PhoneAppInfo
 import { PhoneLinkPhoneSocket, phoneLinkApiUrl } from './phone-link-cloud.js';
 import { authManager } from './auth-manager.js';
 import { backendManager } from './backend-manager.js';
+import { httpMacHoldApi } from './device-tools.js';
 import { URLS } from './config.js';
 import { UsbAgentManager, type Sealer, type StoredUsbAgent, type UsbAgentConfig, type UsbAgentStore } from './phone-usb-agent.js';
 import { candidatePorts, lanAddresses, serialPort } from './phone-usb-agent-provision.js';
@@ -770,6 +771,15 @@ class PhoneService {
         activity: (serial, delta) => this.manager?.noteAgentActivity(serial, delta),
         links: () => this.ensureLinkedBackend(),
         apps: () => this.ensureAppBackend(),
+        // "This Mac" writes become holds in the local API (native-mac contract section 8).
+        macHolds: () =>
+          httpMacHoldApi({
+            base: () => URLS.API,
+            headers: () => {
+              const userId = this.signedInUser();
+              return userId ? backendManager.getLocalAuthHeaders(userId) : null;
+            },
+          }),
         onDialPlaced: (serial, number) => this.callBridge?.noteOutboundDial(serial, number) ?? false,
         // Run history (with frames) + phone.task on the bot's brain + phone skills, all in the local API.
         recorder: new PhoneRunRecorder({
