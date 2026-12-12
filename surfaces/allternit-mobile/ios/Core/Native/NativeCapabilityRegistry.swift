@@ -9,12 +9,26 @@ import Foundation
 /// `device_access_off`), then the provider re-checks its own grants.
 @MainActor
 final class NativeCapabilityRegistry {
+    #if os(iOS)
+    /// Messages plus the four device providers that moved out of
+    /// `DeviceAccessService` (native-mac PLAN D3). The switch check reads the
+    /// switch alone: OS access is the provider's own check, so a denied OS
+    /// permission still answers `permission_denied`, as before the move.
+    static let shared = NativeCapabilityRegistry(
+        providers: [MessagesProvider.shared, CalendarProvider(), RemindersProvider(),
+                    ContactsProvider(), LocationProvider()],
+        isSwitchOn: { id in
+            guard let kind = DeviceAccessKind(rawValue: id) else { return false }
+            return DeviceAccessStore.shared.enabled[kind] == true
+        })
+    #else
     static let shared = NativeCapabilityRegistry(
         providers: [MessagesProvider.shared],
         isSwitchOn: { id in
             guard let kind = DeviceAccessKind(rawValue: id) else { return false }
             return DeviceAccessStore.shared.isAllowed(kind)
         })
+    #endif
 
     private let providers: [String: NativeCapabilityProvider]
     private let isSwitchOn: @MainActor (String) -> Bool

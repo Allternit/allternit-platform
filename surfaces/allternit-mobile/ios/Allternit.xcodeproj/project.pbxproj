@@ -144,6 +144,10 @@
 		18E5D18CC6278F309A431090 /* McpDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50BA8075C4FBCA27CA52761 /* McpDirectory.swift */; };
 		18FE2A9753D9AA213D2F70CB /* StudioJobsClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A7F365B18052381753C55D1 /* StudioJobsClientTests.swift */; };
 		1915DC6E5E5C4D9C6742A05B /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B5EEB6276BDDC1A8CA17AF /* NativeCapabilityProvider.swift */; };
+		95CB7D0EBEFF9BE7D05F7CC0 /* CalendarProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1286AE6716059D573100792 /* CalendarProvider.swift */; };
+		158F5DF5FCD67F28AC26F51E /* ContactsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF3CB73BBFF65B0F060756B /* ContactsProvider.swift */; };
+		6364FFFAAA7FD3C21AD9D18A /* LocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */; };
+		1CB563F706FBCB26C5737AAF /* RemindersProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */; };
 		191AC8C7EFABC895B86FA079 /* NodeDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFFE812B71668541B86320E1 /* NodeDirectory.swift */; };
 		1929AABD7154FB33414F358F /* TeamWhoCanUseSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F084126CF9AD2878D29D45B3 /* TeamWhoCanUseSheet.swift */; };
 		19507A4575DF5B4762F128C0 /* aci_preview_freeweights_light.png in Resources */ = {isa = PBXBuildFile; fileRef = 317A757E6496C8591F977E36 /* aci_preview_freeweights_light.png */; };
@@ -1588,6 +1592,10 @@
 		3353E5E8F5B2720B71723A38 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		33BE9B2F87B3C05A37CF52AF /* BrainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainStore.swift; sourceTree = "<group>"; };
 		33CF0F846935F1678C182114 /* MessagesProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesProvider.swift; sourceTree = "<group>"; };
+		C1286AE6716059D573100792 /* CalendarProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarProvider.swift; sourceTree = "<group>"; };
+		DAF3CB73BBFF65B0F060756B /* ContactsProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsProvider.swift; sourceTree = "<group>"; };
+		62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationProvider.swift; sourceTree = "<group>"; };
+		5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemindersProvider.swift; sourceTree = "<group>"; };
 		33E0C5EA6F4839A5B350ADFE /* CodeRuntimePairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeRuntimePairingView.swift; sourceTree = "<group>"; };
 		33E9C275BD5FCBE464E63324 /* ReviewPromptStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPromptStore.swift; sourceTree = "<group>"; };
 		340EF0D1CA468873423D896A /* ChatErrorInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatErrorInfo.swift; sourceTree = "<group>"; };
@@ -4178,9 +4186,21 @@
 			children = (
 				A6B5EEB6276BDDC1A8CA17AF /* NativeCapabilityProvider.swift */,
 				4E03270539E7E033AB35F39C /* NativeCapabilityRegistry.swift */,
+				45E6B552FA39039F4BEC867D /* Device */,
 				09FD6A9F2F1588EDB4248079 /* Messages */,
 			);
 			path = Native;
+			sourceTree = "<group>";
+		};
+		45E6B552FA39039F4BEC867D /* Device */ = {
+			isa = PBXGroup;
+			children = (
+				C1286AE6716059D573100792 /* CalendarProvider.swift */,
+				DAF3CB73BBFF65B0F060756B /* ContactsProvider.swift */,
+				62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */,
+				5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */,
+			);
+			path = Device;
 			sourceTree = "<group>";
 		};
 		AA8CFA55F83A233BC1B06666 /* RunTree */ = {
@@ -6120,6 +6140,10 @@
 				7EAD722924FA765D04592811 /* NBProbeView.swift in Sources */,
 				EA9301995475DDBFA1E030FD /* NSItemProvider+Sendable.swift in Sources */,
 				1915DC6E5E5C4D9C6742A05B /* NativeCapabilityProvider.swift in Sources */,
+				95CB7D0EBEFF9BE7D05F7CC0 /* CalendarProvider.swift in Sources */,
+				158F5DF5FCD67F28AC26F51E /* ContactsProvider.swift in Sources */,
+				6364FFFAAA7FD3C21AD9D18A /* LocationProvider.swift in Sources */,
+				1CB563F706FBCB26C5737AAF /* RemindersProvider.swift in Sources */,
 				66996508380DC4BAEF9FC589 /* NativeCapabilityRegistry.swift in Sources */,
 				C10E075F78BAD26AB08C7D66 /* NativeDeleteFlow.swift in Sources */,
 				5AF57088FFCC06612193283A /* NativeDriveView.swift in Sources */,
