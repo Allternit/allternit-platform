@@ -35,6 +35,8 @@ use super::{
 use crate::ApiState;
 
 const PHOTO_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Workspace brand logo (kind `logo` in `dl_photos`), PNG or JPEG only.
+const LOGO_MAX_BYTES: usize = 1024 * 1024;
 const PHOTO_BODY_LIMIT: usize = 12 * 1024 * 1024;
 const MAX_OWNED_WORKSPACES: i64 = 10;
 const TEMPLATE_MAX_CHARS: usize = 480;
@@ -86,6 +88,11 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route(
             "/api/v2/delivery/workspace",
             get(get_workspace).patch(patch_workspace),
+        )
+        .route("/api/v2/delivery/workspace/geocode", get(geocode_search))
+        .route(
+            "/api/v2/public/delivery/brand/:workspace_id/logo/:photo_id",
+            get(brand_logo),
         )
         .route(
             "/api/v2/delivery/members",
@@ -403,6 +410,17 @@ async fn patch_workspace(
     let mut tx = state.db.begin().await?;
     // dl_workspaces has no workspace_id column, so not update_row.
     let w = update_workspace(&mut tx, &ctx.workspace_id, &set).await?;
+    if set.contains_key("logo_url") {
+        // A replaced or cleared logo is not kept: one stored logo per workspace.
+        sqlx::query(
+            "DELETE FROM dl_photos WHERE workspace_id = $1 AND kind = 'logo' \
+             AND right(COALESCE($2, ''), length(id) + 6) IS DISTINCT FROM '/logo/' || id",
+        )
+        .bind(&ctx.workspace_id)
+        .bind(w["logo_url"].as_str())
+        .execute(&mut *tx)
+        .await?;
+    }
     let fields: Vec<&String> = set.keys().collect();
     log_event(
         &mut tx,
@@ -1983,11 +2001,18 @@ fn decode_photo(headers: &HeaderMap, body: &[u8]) -> DlResult<(String, String, V
     } else {
         return Err(DlError::bad("Use application/json or multipart/form-data."));
     };
-    if !matches!(kind.as_str(), "intake" | "proof" | "signature") {
-        return Err(DlError::bad("kind is intake, proof or signature."));
+    if !matches!(kind.as_str(), "intake" | "proof" | "signature" | "logo") {
+        return Err(DlError::bad("kind is intake, proof, signature or logo."));
     }
     if !matches!(mime.as_str(), "image/jpeg" | "image/png") {
         return Err(DlError::bad("mime is image/jpeg or image/png."));
+    }
+    if kind == "logo" && bytes.len() > LOGO_MAX_BYTES {
+        return Err(DlError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "The logo is over 1 MB.",
+        ));
     }
     if bytes.len() > PHOTO_MAX_BYTES {
         return Err(DlError::payload_too_large());
@@ -2195,6 +2220,9 @@ async fn upload_photo(
     if kind == "intake" {
         ctx.need(Cap::OrdersWrite)?;
     }
+    if kind == "logo" {
+        return upload_logo(&state, &ctx, &mime, &bytes).await;
+    }
     let id = new_id("dlp_");
     sqlx::query(
         "INSERT INTO dl_photos (id, workspace_id, kind, mime, bytes, sha256, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -2234,6 +2262,127 @@ async fn get_photo(
         .into_response())
 }
 
+/// Public address of a stored logo. Uses the API's public base, so the
+/// customer tracking page (another origin) can show it in an `<img>`.
+fn logo_url(workspace_id: &str, photo_id: &str) -> String {
+    format!(
+        "{}/api/v2/public/delivery/brand/{workspace_id}/logo/{photo_id}",
+        crate::routes::phone_live::public_base()
+    )
+}
+
+/// Store the workspace logo and point `logo_url` at it. Owner or dispatcher
+/// (`logo_url` is a brand field). The old logo row is deleted.
+async fn upload_logo(
+    state: &ApiState,
+    ctx: &Ctx,
+    mime: &str,
+    bytes: &[u8],
+) -> DlResult<Response> {
+    ctx.need(Cap::WorkspaceBrandHours)?;
+    let id = new_id("dlp_");
+    let mut set = Map::new();
+    set.insert("logo_url".into(), json!(logo_url(&ctx.workspace_id, &id)));
+    check_workspace_fields(&set)?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT id FROM dl_workspaces WHERE id = $1 FOR UPDATE")
+        .bind(&ctx.workspace_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO dl_photos (id, workspace_id, kind, mime, bytes, sha256, created_by) VALUES ($1, $2, 'logo', $3, $4, $5, $6)",
+    )
+    .bind(&id)
+    .bind(&ctx.workspace_id)
+    .bind(mime)
+    .bind(bytes)
+    .bind(hex::encode(Sha256::digest(bytes)))
+    .bind(ctx.actor())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM dl_photos WHERE workspace_id = $1 AND kind = 'logo' AND id <> $2")
+        .bind(&ctx.workspace_id)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    let w = update_workspace(&mut tx, &ctx.workspace_id, &set).await?;
+    log_event(
+        &mut tx,
+        &ctx.workspace_id,
+        None,
+        None,
+        &ctx.actor(),
+        "workspace.edited",
+        json!({ "fields": ["logo_url"], "logo": { "mime": mime, "size": bytes.len() } }),
+        false,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "photo_id": id, "logo_url": w["logo_url"], "workspace": workspace_view(w, ctx.role) })),
+    )
+        .into_response())
+}
+
+/// No session: the customer tracking page shows it. Only the logo the
+/// workspace currently points at is served; anything else is 404.
+async fn brand_logo(
+    State(state): State<Arc<ApiState>>,
+    Path((workspace_id, photo_id)): Path<(String, String)>,
+) -> DlResult<Response> {
+    let row: Option<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT p.mime, p.bytes FROM dl_photos p JOIN dl_workspaces w ON w.id = p.workspace_id \
+         WHERE p.id = $1 AND p.workspace_id = $2 AND p.kind = 'logo' AND w.deleted_at IS NULL \
+         AND w.logo_url = $3",
+    )
+    .bind(&photo_id)
+    .bind(&workspace_id)
+    .bind(logo_url(&workspace_id, &photo_id))
+    .fetch_optional(&state.db)
+    .await?;
+    let (mime, bytes) = row.ok_or_else(DlError::not_found)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'".to_string()),
+            (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct GeocodeQuery {
+    q: Option<String>,
+}
+
+/// Settings address search through the private geocoder (never a public one).
+async fn geocode_search(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Query(q): Query<GeocodeQuery>,
+) -> DlResult<Response> {
+    let ctx = ctx(&state, &headers).await?;
+    if !ctx.is_staff() {
+        return Err(DlError::forbidden());
+    }
+    let query = q.q.as_deref().map(str::trim).unwrap_or("");
+    if !(3..=200).contains(&query.chars().count()) {
+        return Err(DlError::bad("q is 3 to 200 characters."));
+    }
+    let results = super::intake::geocode_search(query).await.ok_or_else(|| {
+        DlError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "geocoder_unavailable",
+            "Address search is not set up yet. Enter the address; the map pin is added when search is available.",
+        )
+    })?;
+    Ok(Json(json!({ "results": results })).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2259,6 +2408,35 @@ mod tests {
         let unknown = load_progress(&dumped, 10.0);
         assert_eq!(unknown["load_incomplete"], true);
         assert!(unknown["available_units"].is_null());
+    }
+
+    #[test]
+    fn logo_upload_takes_small_png_or_jpeg_only() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        fn b64(b: &[u8]) -> String {
+            base64::engine::general_purpose::STANDARD.encode(b)
+        }
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let body = |mime: &str, data: String| {
+            json!({"kind":"logo","mime":mime,"data_base64":data}).to_string().into_bytes()
+        };
+        assert_eq!(
+            decode_photo(&headers, &body("image/png", b64(png))).unwrap(),
+            ("logo".into(), "image/png".into(), png.to_vec())
+        );
+        // Magic bytes must match the declared type.
+        assert!(decode_photo(&headers, &body("image/jpeg", b64(png))).is_err());
+        assert!(decode_photo(&headers, &body("image/svg+xml", b64(b"<svg/>"))).is_err());
+        assert!(decode_photo(&headers, &body("image/webp", b64(b"RIFF\0\0\0\0WEBP"))).is_err());
+        assert!(decode_photo(&headers, &body("image/png", "not base64!".into())).is_err());
+        // 1 MiB for logos; the same bytes are a valid proof photo.
+        let mut big = vec![0xFF, 0xD8, 0xFF];
+        big.resize(LOGO_MAX_BYTES + 1, 0);
+        let err = decode_photo(&headers, &body("image/jpeg", b64(&big))).unwrap_err();
+        assert_eq!(err.status, StatusCode::PAYLOAD_TOO_LARGE);
+        let proof = json!({"kind":"proof","mime":"image/jpeg","data_base64":b64(&big)});
+        assert!(decode_photo(&headers, proof.to_string().as_bytes()).is_ok());
     }
 
     #[test]
