@@ -16,7 +16,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Account shelves are cloud-owned; placement alone crosses the selected-runtime proxy. */
-internal class ProjectSpacesState(val accountKey: String?, initialSelection: String = "private", private val persist: (String) -> Unit = {}) {
+internal class ProjectSpacesState(
+    val accountKey: String?,
+    initialSelection: String = "private",
+    private val request: suspend (String, String, JsonElement?, Boolean) -> ApiResult<JsonElement> = { method, path, body, runtime ->
+        if (runtime) WorkspaceRuntime.send(method, path, body) else LibraryNet.cloud(method, path, body)
+    },
+    private val currentAccount: () -> String? = { WorkspaceRuntime.accountKey },
+    private val persist: (String) -> Unit = {},
+) {
     private val boundary = SpaceLoadBoundary(accountKey)
     var revision by mutableLongStateOf(0L); private set
     private val gate = Mutex()
@@ -38,17 +46,17 @@ internal class ProjectSpacesState(val accountKey: String?, initialSelection: Str
         boundary.invalidate(); revision++
         spaces = emptyList(); items = emptyMap(); ready = false; error = message
     }
-    fun summary(id: String?): JsonObject? = if (id == null || busy || !ready || error != null || accountKey == null || accountKey != WorkspaceRuntime.accountKey) null
+    fun summary(id: String?): JsonObject? = if (id == null || busy || !ready || error != null || accountKey == null || accountKey != currentAccount()) null
         else items[selected].orEmpty().firstOrNull { it.str("id") == id }
     suspend fun load() = gate.withLock { loadUnlocked() }
     private suspend fun loadUnlocked() {
         invalidate()
         val ticket = boundary.ticket()
-        if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return
+        if (!boundary.accepts(ticket, currentAccount())) return
         busy = true; error = null; ready = false
         try {
-            val response = LibraryNet.cloud("GET", "spaces")
-            if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return
+            val response = request("GET", "spaces", null, false)
+            if (!boundary.accepts(ticket, currentAccount())) return
             if (response !is ApiResult.Ok) { error = response.friendly("load Spaces"); return }
             val array = response.value.obj?.get("spaces") as? JsonArray
             if (array == null) { error = "Update the cloud service to use Spaces."; return }
@@ -56,8 +64,8 @@ internal class ProjectSpacesState(val accountKey: String?, initialSelection: Str
             val map = mutableMapOf<String, List<JsonObject>>()
             for (space in fetched) {
                 val id = space.str("id") ?: continue
-                val r = LibraryNet.cloud("GET", "spaces/${LibraryNet.escape(id)}/items")
-                if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return
+                val r = request("GET", "spaces/${LibraryNet.escape(id)}/items", null, false)
+                if (!boundary.accepts(ticket, currentAccount())) return
                 if (r !is ApiResult.Ok || r.value.obj?.get("items") !is JsonArray) {
                     error = if (r is ApiResult.Ok) "Couldn't read this shelf. Retry." else r.friendly("load a space shelf")
                     // Do not classify a failed team shelf as private. Keep the existing local flat list visible.
@@ -70,20 +78,22 @@ internal class ProjectSpacesState(val accountKey: String?, initialSelection: Str
         } finally { busy = false }
     }
     suspend fun change(method: String, path: String, body: JsonElement? = null, runtime: Boolean = false): Boolean {
-        if (busy || accountKey == null || accountKey != WorkspaceRuntime.accountKey) return false
+        if (busy || accountKey == null || accountKey != currentAccount()) return false
         return gate.withLock {
-            if (accountKey != WorkspaceRuntime.accountKey) return@withLock false
+            if (accountKey != currentAccount()) return@withLock false
             invalidate()
             val ticket = boundary.ticket()
             busy = true; error = null
             try {
-                val r = if (runtime) WorkspaceRuntime.send(method, path, body) else LibraryNet.cloud(method, path, body)
-                if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return@withLock false
+                val r = request(method, path, body, runtime)
+                if (!boundary.accepts(ticket, currentAccount())) return@withLock false
                 if (r is ApiResult.Ok) {
                     val savedId = r.value.obj?.str("id")
+                    if (method == "POST" && path == "spaces" && savedId != null) selected = savedId
                     loadUnlocked()
-                    if (method == "POST" && path == "spaces" && savedId != null && ready) selected = savedId
-                    ready
+                    // The mutation succeeded even when refreshing its shelf fails.
+                    // Close the editor; Retry refresh must never POST another Space.
+                    accountKey == currentAccount()
                 } else { invalidate(r.friendly("update this space")); false }
             } finally { busy = false }
         }
@@ -104,7 +114,7 @@ internal fun ProjectSpaceShelves(state: ProjectSpacesState, projects: List<Libra
             TextButton(enabled = state.ready && !state.busy, onClick = { createIdentity = true; identityEditor = true }) { Text("Create workspace") }
             if (state.spaces.firstOrNull { it.str("id") == state.selected }.str("role") == "owner") TextButton(enabled = state.ready && !state.busy, onClick = { createIdentity = false; identityEditor = true }) { Text("Edit workspace") }
         }
-        if (!state.ready && state.error != null) Text("Spaces unavailable · showing your local Projects.")
+        if (!state.ready && state.error != null) Text(if (state.selected == "private") "Spaces unavailable · showing your local Projects." else "This workspace is unavailable. Retry or choose Private from the workspace menu.")
         if (state.busy) LibrarySpinner("Loading Spaces")
         state.error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }); TextButton(enabled = !state.busy, onClick = onReload) { Text("Retry Spaces") } }
         // Wrap on narrow phones instead of adding a rail tab.
