@@ -1723,6 +1723,10 @@ mod tests {
         let h=HeaderMap::new();
         let found=setup(&state,&driver,&h,&json!({"op":"share_resolve","id":slug})).await.unwrap();
         assert_eq!(found,json!({"workspace_id":"w_a"}));
+        let create = json!({"op":"share_create","workspace_id":"w_a"});
+        assert!(setup(&state, &driver, &h, &create).await.is_err());
+        let link = setup(&state, &owner, &h, &create).await.unwrap();
+        assert_eq!(link["url"], format!("https://{slug}.allternitusercontent.com"));
         let disable=json!({"op":"share_disable","workspace_id":"w_a"});
         assert!(setup(&state,&driver,&h,&disable).await.is_err());
         assert!(setup(&state,&owner,&h,&json!({"op":"share_disable","workspace_id":"w_b"})).await.is_err());

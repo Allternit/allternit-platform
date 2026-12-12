@@ -36,12 +36,12 @@ pub(super) async fn verified_email(user: &str) -> DlResult<String> {
     }
 }
 fn url(slug: &str) -> DlResult<String> {
-    if crate::routes::share_links::app_domain().as_deref() != Some("allternitusercontent.com") {
-        return Err(DlError::bad(
-            "Hosted sharing is not configured on this server.",
-        ));
+    // Crew links have a dedicated Worker route, independent of generic artifact hosting.
+    let id = slug.strip_prefix("crew-").ok_or_else(DlError::internal)?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(DlError::internal());
     }
-    crate::routes::share_links::link_url("hosted", slug).ok_or_else(DlError::internal)
+    Ok(format!("https://{slug}.allternitusercontent.com"))
 }
 async fn register(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> DlResult<Json<Value>> {
     let c = ctx(&state, &headers).await?;
