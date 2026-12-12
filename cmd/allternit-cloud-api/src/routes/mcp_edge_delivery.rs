@@ -1385,7 +1385,8 @@ async fn setup(
             result["workspaces"] = workspaces["workspaces"].clone();
             result["user_id"] = json!(caller.user);
             if result["role"] == "owner" {
-                result["hosted_sharing"] = json!(super::share_links::app_domain().as_deref()==Some("allternitusercontent.com"));
+                // Crew links use the fixed crew-<hex>.allternitusercontent.com Worker route, not the global APP_DOMAIN (#3861).
+                result["hosted_sharing"] = json!(true);
                 let ws = result["workspace"]["id"]
                     .as_str()
                     .ok_or_else(DlError::internal)?;
