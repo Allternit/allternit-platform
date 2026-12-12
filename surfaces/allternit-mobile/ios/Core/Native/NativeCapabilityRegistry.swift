@@ -59,8 +59,13 @@ final class NativeCapabilityRegistry {
             throw AppPhoneRPCError(code: "permission_denied", message: "This request did not say which agent is asking.")
         }
         if !descriptor.methodsWithoutSwitch.contains(method), !isSwitchOn(descriptor.id) {
+            #if os(iOS)
+            let whereToTurnOn = "in Settings > Device Access on the iPhone"
+            #else
+            let whereToTurnOn = "for this Mac in Allternit Desktop > Settings > Device Access"
+            #endif
             throw AppPhoneRPCError(code: "device_access_off",
-                                   message: "\(descriptor.title) is switched off in Settings > Device Access on the iPhone.")
+                                   message: "\(descriptor.title) is switched off \(whereToTurnOn).")
         }
         return try await provider.invoke(method: method, params: params, caller: caller)
     }
