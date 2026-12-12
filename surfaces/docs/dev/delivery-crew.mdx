@@ -176,7 +176,7 @@ Provider contracts: [Google Maps URLs](https://developers.google.com/maps/docume
 
 ### Hosted crew links
 
-Migration 186 adds the workspace registry `dl_app_links`. Set `APP_DOMAIN=allternitusercontent.com` on cloud-api and release the matching workspace shell and app-host Worker. Owner-only `GET/POST/DELETE /api/v2/delivery/share` lists the link and pending invitations, creates a stable link or disables it. `DELETE /api/v2/delivery/invites/:code` revokes a pending invite by ID.
+Migration 186 adds the workspace registry `dl_app_links`. Release the workspace shell and app-host Worker together. Crew links use a fixed `crew-<32 lowercase hex digits>.allternitusercontent.com` host, independent of the generic `APP_DOMAIN` setting. Owner-only `GET/POST/DELETE /api/v2/delivery/share` lists the link and pending invitations, creates a stable link or disables it. `DELETE /api/v2/delivery/invites/:code` revokes a pending invite by ID.
 
 The Worker checks the public app registry for the exact registered crew label on every launch. It redirects to the fixed trusted workspace path `https://ai.allternit.com/app/<slug>`, dropping query parameters. The first-party MCP App runs there with the viewer’s normal account and consent checks. No Clerk tokens, app sessions, addresses or workspace data go to the user-content origin. Ordinary hosted artifacts retain the existing handoff flow.
 
