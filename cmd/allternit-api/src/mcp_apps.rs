@@ -50,8 +50,16 @@ const MAX_APP_HTML_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn mcp_apps_router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/mcp/apps", post(app_bridge))
+        .route("/mcp/apps", post(app_bridge).get(first_party_apps))
         .route("/mcp/sandbox", post(sandbox_page).get(sandbox_status))
+}
+
+/// First-party discovery is separate from a caller's stored vendor connectors.
+async fn first_party_apps() -> Json<Value> {
+    Json(json!({"apps":[{"id":"allternit-delivery","name":"Delivery crew",
+        "resourceUri":"ui://allternit/delivery","appRef":"delivery",
+        "endpoint":"https://api.allternit.com/mcp/delivery","link":"/app/vendor/delivery",
+        "firstParty":true,"capabilitySnapshot":{"location":true},"requiresCloudSession":true}]}))
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -882,7 +890,11 @@ async fn app_bridge(
     // in-process calls (an outside client's request stays that client's).
     let origin = crate::mcp_runtimes::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
     let board_origin = crate::mcp_board::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
-    let outcome = run_bridge_from(&state, &user.user_id, &origin, &board_origin, &body, allow_private_hosts()).await;
+    let outcome = if body.connector_id == "allternit-delivery" {
+        delivery_bridge(&state, &headers, &body).await
+    } else {
+        run_bridge_from(&state, &user.user_id, &origin, &board_origin, &body, allow_private_hosts()).await
+    };
 
     let (status, code) = match &outcome {
         Ok(_) => (StatusCode::OK, "ok"),
@@ -903,6 +915,41 @@ async fn app_bridge(
         Ok(result) => Json(result).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+/// First-party delivery lives in cloud-api, not this runtime's SQLite. Only an
+/// actual account bearer crosses this fixed endpoint; never a device token or
+/// the Desktop per-launch human secret. Interactive approval uses the trusted
+/// web host's exact-text sheet and its Clerk proof, directly against cloud-api.
+async fn delivery_bridge(state: &AppState, headers: &axum::http::HeaderMap, body: &BridgeBody) -> Result<Value, AppsError> {
+    if !ALLOWED_ACTIONS.contains(&body.action.as_str()) {
+        return Err(AppsError::bad_request("Unsupported delivery bridge action"));
+    }
+    let _ = parse_forward(&body.action, body.params.as_ref())?;
+    if body.action == "tools/call" && body.params.as_ref().and_then(|p| p["name"].as_str()) == Some("delivery_approve_texts") {
+        return Err(AppsError::new(StatusCode::CONFLICT, "review_required", "Open Delivery crew in Allternit and review the exact pending texts."));
+    }
+    let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+        .filter(|s| s.starts_with("Bearer ")).ok_or_else(|| AppsError::new(StatusCode::UNAUTHORIZED, "cloud_sign_in_required", "Sign in to your Allternit account to open Delivery crew."))?;
+    let base = state.config.cloud_api_url().unwrap_or_else(|| "https://api.allternit.com".into());
+    let endpoint = format!("{}/mcp/delivery", base.trim_end_matches('/'));
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none()).build().map_err(|_| AppsError::internal("Delivery bridge unavailable"))?;
+    let mut response = client.post(endpoint).header("authorization", bearer)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":body.action,"params":body.params.clone().unwrap_or_else(|| json!({}))}))
+        .send().await.map_err(|_| AppsError::new(StatusCode::BAD_GATEWAY, "delivery_unavailable", "Delivery cloud is unavailable. Retry."))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(AppsError::new(if status.as_u16() == 401 { StatusCode::UNAUTHORIZED } else { StatusCode::BAD_GATEWAY }, "delivery_cloud_error", format!("Delivery cloud returned {}. Sign in or check workspace access.", status.as_u16())));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| AppsError::internal("Invalid delivery response"))? {
+        if bytes.len() + chunk.len() > 16 * 1024 * 1024 { return Err(AppsError::internal("Delivery response is too large")); }
+        bytes.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| AppsError::internal("Invalid delivery response"))?;
+    if value.get("error").is_some() { return Err(AppsError::bad_request("Delivery rejected the request")); }
+    value.get("result").cloned().ok_or_else(|| AppsError::internal("Missing delivery result"))
 }
 
 async fn run_bridge(
@@ -930,6 +977,9 @@ async fn run_bridge_from(
             "action_not_allowed",
             format!("action '{}' is not allowed", body.action),
         ));
+    }
+    if body.connector_id == "allternit-delivery" {
+        return Err(AppsError::new(StatusCode::UNAUTHORIZED, "cloud_sign_in_required", "Delivery requires a signed-in cloud bridge at /mcp/delivery."));
     }
     let forward = parse_forward(&body.action, body.params.as_ref())?;
     if body.connector_id == crate::mcp_runtimes::CONNECTOR_ID {

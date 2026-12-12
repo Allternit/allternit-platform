@@ -177,6 +177,18 @@ pub const DEFAULTS: &[(&str, bool)] = &[
     ("phone.messages.send.requested", false),
     ("phone.messages.send.updated", false),
     ("phone.messages.access.changed", false),
+    // Delivery crew: the delivery app pushes its own crew notices (routes/delivery/notify.rs),
+    // so the backbone push is off unless a person turns it on. Order number and status only.
+    ("delivery.order.created", false),
+    ("delivery.order.updated", false),
+    ("delivery.route.updated", false),
+    ("delivery.stop.updated", false),
+    ("delivery.text.held", false),
+    ("delivery.text.updated", false),
+    ("delivery.payment.updated", false),
+    ("delivery.customer.request", false),
+    ("delivery.customer.optout", false),
+    ("delivery.intake.ready", false),
 ];
 
 /// How much a push matters during quiet hours. Ordered: a higher level gets through more.
@@ -1156,6 +1168,26 @@ pub fn message_for(event: &str, data: &Value) -> Option<PushMessage> {
             msg.title = "Messages access changed".into();
             msg.body = "Who may use your phone messages changed.".into();
             msg.tag = format!("phone-access-{}", clip(s(data, &["phone_id"]).unwrap_or("phone"), 40));
+        }
+        // Delivery crew: the order number and a status word only, never a customer's name, number or address.
+        e if e.starts_with("delivery.") => {
+            let order_no = s(data, &["order_no"]).map(|n| clip(n, 20));
+            let status = s(data, &["status", "payment_status", "kind"]).map(|v| clip(v, 30).replace('_', " "));
+            msg.title = "Delivery update".into();
+            msg.body = match (order_no, status) {
+                (Some(n), Some(st)) => format!("Order {n}: {st}"),
+                (Some(n), None) => format!("Order {n} changed"),
+                (None, Some(st)) => format!("Delivery: {st}"),
+                (None, None) => "A delivery changed.".into(),
+            };
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            if let Some(workspace) = s(data, &["workspace_id"]) { query.append_pair("workspace", workspace); }
+            if let Some(order) = s(data, &["order_id"]) { query.append_pair("order", order); }
+            let query = query.finish();
+            msg.url = if query.is_empty() { "/app/vendor/delivery".into() }
+                else { format!("/app/vendor/delivery?{query}") };
+            let id = s(data, &["order_id", "route_id", "message_id"]).unwrap_or("delivery");
+            msg.tag = format!("delivery:{}", clip(id, 40));
         }
         _ => return None,
     }

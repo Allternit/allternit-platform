@@ -125,6 +125,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/.well-known/oauth-protected-resource", get(well_known_agents))
         .route("/.well-known/oauth-protected-resource/*rest", get(well_known_at))
         .merge(super::mcp_edge_cards::routes())
+        .merge(super::mcp_edge_delivery::routes())
 }
 
 // ─── configuration and URLs ───────────────────────────────────────────────────

@@ -3,6 +3,12 @@ import XCTest
 
 /// Universal Links and push `url` paths land on the right screen.
 final class DeepLinkTests: XCTestCase {
+    func testDeliveryDraftOpensDeliveryWithWorkspace() {
+        XCTAssertEqual(DeepLink.parse(url: URL(string: "allternit://delivery?intake=dlo_42&workspace=dlw_a")!), .delivery(intake: "dlo_42", workspace: "dlw_a"))
+        XCTAssertEqual(DeepLink.parse(url: URL(string: "https://ai.allternit.com/delivery?intake=dlo_42")!), .delivery(intake: "dlo_42", workspace: nil))
+        XCTAssertEqual(DeepLink.parse(url: URL(string: "allternit://delivery/order/dlo_42")!), .delivery(intake: "dlo_42", workspace: nil))
+        XCTAssertNil(DeepLink.parse(url: URL(string: "https://evil.example/delivery?intake=dlo_42")!))
+    }
     func testUniversalLinks() {
         XCTAssertEqual(DeepLink.parse(url: URL(string: "https://m.allternit.com/b/bot_42")!), .bot("bot_42"))
         XCTAssertEqual(DeepLink.parse(url: URL(string: "https://ai.allternit.com/b/bot_42/threads")!), .bot("bot_42"))

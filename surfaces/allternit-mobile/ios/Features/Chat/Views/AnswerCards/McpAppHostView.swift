@@ -998,11 +998,16 @@ struct AnswerAllowStrip: View {
                 .foregroundColor(Color("TextPrimary"))
                 .fixedSize(horizontal: false, vertical: true)
             if let detail = ask.detail {
-                Text(detail)
-                    .font(ask.isApproval ? .footnote : .system(.footnote, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(ask.isApproval ? 10 : 3)
-                    .fixedSize(horizontal: false, vertical: true)
+                if ask.isApproval {
+                    ScrollView {
+                        Text(detail).font(.footnote).foregroundColor(Color("TextSecondary"))
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }.frame(height: 220)
+                } else {
+                    Text(detail).font(.system(.footnote, design: .monospaced))
+                        .foregroundColor(Color("TextSecondary")).lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             HStack(spacing: 6) {
                 Spacer(minLength: 0)

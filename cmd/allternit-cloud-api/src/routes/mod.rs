@@ -96,6 +96,7 @@ pub mod mcp_edge;
 pub mod mcp_edge_answer_cards;
 pub mod mcp_edge_apps;
 pub mod mcp_edge_cards;
+pub mod mcp_edge_delivery;
 pub mod mcp_edge_skills;
 pub mod mcp_edge_tasks;
 /// Allternit as an ID-JAG issuer for managed connector auth (WP1).
@@ -195,3 +196,5 @@ pub mod wizard;
 pub mod open_lane;
 
 pub mod drive_google;
+/// Delivery crew (migration 184, docs/contracts/CONTRACT-delivery-2026-12-11.md): /api/v2/delivery/*.
+pub mod delivery;

@@ -6,7 +6,8 @@ import { compactObject, optionalRecord, optionalString, requiredRecord, required
 import { encodePathSegment } from "../../core/request.ts";
 import { providerUserAgent, ProviderRequestError } from "../provider-runtime.ts";
 
-export const squareApiBaseUrl = "https://connect.squareup.com";
+import { squareOrigin } from "./definition.ts";
+export const squareApiBaseUrl: string = squareOrigin;
 export const squareApiVersion = "2026-05-20";
 
 type SquareRequestPhase = "validate" | "execute";
@@ -22,6 +23,42 @@ interface SquareRequestInput {
 }
 
 export const squareActionHandlers: Record<SquareActionName, SquareActionHandler> = {
+  async create_payment_link(input, context) {
+    const amount = input.amount_cents;
+    if (!Number.isSafeInteger(amount) || (amount as number) <= 0 || (amount as number) > 2147483647 || input.currency !== "USD") {
+      throw new ProviderRequestError(400, "A positive USD amount is required.");
+    }
+    const key = requiredInputString(input, "idempotency_key");
+    if (key.length > 192) throw new ProviderRequestError(400, "Idempotency key is too long.");
+    if (input.redirect_url !== undefined) {
+      let redirect: URL;
+      try { redirect = new URL(String(input.redirect_url)); } catch { throw new ProviderRequestError(400, "Invalid return URL."); }
+      if (redirect.protocol !== "https:" || redirect.username || redirect.password) throw new ProviderRequestError(400, "HTTPS return URL required.");
+    }
+    const payload = await requestSquareJson({
+      path: "/v2/online-checkout/payment-links", method: "POST", context, phase: "execute",
+      body: compactObject({
+        idempotency_key: key,
+        quick_pay: { name: requiredInputString(input, "name"), location_id: requiredInputString(input, "location_id"), price_money: { amount, currency: "USD" } },
+        payment_note: input.note,
+        checkout_options: input.redirect_url === undefined ? undefined : { redirect_url: input.redirect_url },
+      }),
+    });
+    return normalizePaymentLink(payload);
+  },
+  async retrieve_payment_link(input, context) {
+    return normalizePaymentLink(await requestSquareJson({
+      path: `/v2/online-checkout/payment-links/${encodePathSegment(requiredInputString(input, "id"))}`,
+      method: "GET", context, phase: "execute",
+    }));
+  },
+  async get_payment(input, context) {
+    const payload = await requestSquareJson({
+      path: `/v2/payments/${encodePathSegment(requiredInputString(input, "payment_id"))}`,
+      method: "GET", context, phase: "execute",
+    });
+    return { payment: requireResponseObject(payload, "payment", "Square payment response") };
+  },
   async list_locations(_input, context) {
     const payload = await requestSquareJson({
       path: "/v2/locations",
@@ -138,10 +175,10 @@ async function requestSquareJson(input: SquareRequestInput): Promise<unknown> {
       body: input.body === undefined ? undefined : JSON.stringify(input.body),
       signal: input.context.signal,
     });
-  } catch (error) {
+  } catch {
     throw new ProviderRequestError(
       502,
-      `Square request failed: ${error instanceof Error ? error.message : "unknown transport error"}`,
+      "Square transport unavailable",
     );
   }
 
@@ -188,8 +225,8 @@ async function readSquarePayload(response: Response): Promise<unknown> {
   }
 }
 
-function createSquareError(status: number, payload: unknown, phase: SquareRequestPhase): ProviderRequestError {
-  const message = readSquareErrorMessage(payload) ?? `Square request failed with ${status}`;
+function createSquareError(status: number, _payload: unknown, phase: SquareRequestPhase): ProviderRequestError {
+  const message = `Square request failed with ${status}`;
   if (status === 429) {
     return new ProviderRequestError(429, message);
   }
@@ -203,18 +240,6 @@ function createSquareError(status: number, payload: unknown, phase: SquareReques
     return new ProviderRequestError(status, message);
   }
   return new ProviderRequestError(status || 502, message);
-}
-
-function readSquareErrorMessage(payload: unknown): string | undefined {
-  const record = optionalRecord(payload);
-  const errors = Array.isArray(record?.errors) ? record.errors : [];
-  const firstError = optionalRecord(errors[0]);
-  return (
-    optionalString(firstError?.detail) ??
-    optionalString(firstError?.code) ??
-    optionalString(record?.message) ??
-    optionalString(record?.error)
-  );
 }
 
 function normalizeCustomerPage(payload: unknown): Record<string, unknown> {
@@ -254,4 +279,11 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
     throw new ProviderRequestError(502, `invalid ${label}`);
   }
   return record;
+}
+
+function normalizePaymentLink(payload: unknown): Record<string, unknown> {
+  const link = requireResponseObject(payload, "payment_link", "Square payment link response");
+  const id = optionalString(link.id), url = optionalString(link.url), order_id = optionalString(link.order_id);
+  if (!id || !url || !order_id || !url.startsWith("https://")) throw new ProviderRequestError(502, "Invalid Square payment link response");
+  return { id, url, order_id };
 }

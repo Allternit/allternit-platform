@@ -53,6 +53,17 @@ pub const RETAIN: &[(&str, &str)] = &[
 /// `(table, condition)`, run in this order with the user id as `$1`. A table
 /// that another table references without a cascade comes after that table.
 pub const ERASE: &[(&str, &str)] = &[
+    // Delivery: erase a sole-owner workspace; preserve a business with another owner.
+    // Events have no FK and must go explicitly before the cascading workspace delete.
+    ("dl_events", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
+    ("dl_orders", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
+    ("dl_routes", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
+    ("dl_workspaces", "id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
+    // A member's location, membership, sender and invitations in others' workspaces.
+    ("dl_pings", USER),
+    ("dl_sender_phones", USER),
+    ("dl_invites", "created_by = $1 OR created_by = 'user:' || $1 OR accepted_by = $1 OR lower(email) IN (SELECT lower(email) FROM users WHERE id = $1)"),
+    ("dl_members", USER),
     // Files drive (migrations 143, 144). Drops before their share; guests and
     // the access log cascade from files_shares.
     // Files keys (migration 146): envelopes and requests before the devices and keys they name.
@@ -326,6 +337,21 @@ pub const ERASE: &[(&str, &str)] = &[
 /// Clears the user from rows that stay: kept records, and work that belongs to
 /// someone else. Runs after [`ERASE`], in the same transaction.
 const SCRUB: &[&str] = &[
+    // Delivery audit and business records in someone else's workspace keep no account attribution.
+    "UPDATE dl_workspaces SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_photos SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_orders SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_routes SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_route_revisions SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_events SET actor = 'deleted' WHERE actor = $1 OR actor = 'user:' || $1",
+    "UPDATE dl_templates SET approved_by = 'deleted' WHERE approved_by = $1 OR approved_by = 'user:' || $1",
+    "UPDATE dl_messages SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_messages SET approved_by = 'deleted' WHERE approved_by = $1 OR approved_by = 'user:' || $1",
+    "UPDATE dl_attempts SET decided_by = 'deleted' WHERE decided_by = $1 OR decided_by = 'user:' || $1",
+    "UPDATE dl_requests SET handled_by = 'deleted' WHERE handled_by = $1 OR handled_by = 'user:' || $1",
+    "UPDATE dl_payment_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_app_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_routes SET driver_ids = array_remove(driver_ids, $1) WHERE $1 = ANY(driver_ids)",
     // A share on someone else's computer keeps working; only who made it goes.
     "UPDATE files_shares SET created_by = 'deleted' WHERE created_by = $1",
     // Approvals on another account's Files key keep working; only who approved goes.
@@ -651,6 +677,13 @@ pub(crate) async fn delete_objects(db: &PgPool, store: Option<&dyn ObjectStore>,
 /// Erases and scrubs in one transaction, so a failure leaves nothing half done.
 pub(crate) async fn erase_rows(db: &PgPool, user_id: &str) -> Result<(), ApiError> {
     let mut tx = db.begin().await?;
+    // Serialize shared-owner account erasure before deciding which businesses
+    // have no remaining owner. A partner deleting an account must not erase the
+    // other owner's workspace; simultaneous owner deletions cannot orphan it.
+    sqlx::query("SELECT w.id FROM dl_workspaces w JOIN dl_members m ON m.workspace_id=w.id WHERE m.user_id=$1 ORDER BY w.id FOR UPDATE OF w")
+        .bind(user_id).execute(&mut *tx).await?;
+    // Delivery's append-only trigger permits erasure only inside this transaction.
+    sqlx::query("SELECT set_config('delivery.retention', 'on', true)").execute(&mut *tx).await?;
     for (table, condition) in ERASE {
         sqlx::query(&format!("DELETE FROM {table} WHERE {condition}")).bind(user_id).execute(&mut *tx).await?;
     }
@@ -870,6 +903,29 @@ mod tests {
 
     async fn count(db: &PgPool, sql: &str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn delivery_erasure_preserves_a_partners_workspace_until_last_owner_leaves() {
+        let Some((db, base, name)) = migrated_db().await else {
+            eprintln!("skipped: TEST_DATABASE_URL must permit creating a database");
+            return;
+        };
+        db.execute("INSERT INTO users(id,email,name) VALUES ('crew_a','a@example.test','A'),('crew_b','b@example.test','B');
+            INSERT INTO dl_workspaces(id,name,brand_name,created_by) VALUES ('shared','Shared','Crew','crew_a'),('sole','Sole','Crew','crew_a');
+            INSERT INTO dl_members(workspace_id,user_id,role) VALUES ('shared','crew_a','owner'),('shared','crew_b','owner'),('sole','crew_a','owner');
+            INSERT INTO dl_trucks(id,workspace_id,name,capacity_units) VALUES ('truck','shared','Truck',20);")
+            .await.unwrap();
+        erase_rows(&db, "crew_a").await.unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM dl_workspaces WHERE id='sole'").await, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM dl_trucks WHERE id='truck'").await, 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM dl_members WHERE workspace_id='shared' AND user_id='crew_b' AND role='owner'").await, 1);
+        let creator: String = sqlx::query_scalar("SELECT created_by FROM dl_workspaces WHERE id='shared'").fetch_one(&db).await.unwrap();
+        assert_eq!(creator, "deleted");
+        erase_rows(&db, "crew_b").await.unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM dl_workspaces WHERE id='shared'").await, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM dl_trucks WHERE id='truck'").await, 0);
+        drop_db(db, &base, &name).await;
     }
 
     #[tokio::test]
