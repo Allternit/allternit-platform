@@ -7,7 +7,7 @@
 //!
 //! - `POST /api/v1/device-mac/holds` `{deviceSerial, deviceName?, method, params, sessionId?}` →
 //!   `{"held": true, "holdId", "inboxId": "approval:<id>", "payloadHash", "expiresAt"}`.
-//!   400 `bad_params` for a serial that is not `mac:…`, a method that is not a Mac write, or
+//!   400 `bad_params` for a serial that is not `mac:…` or `win:…`, a method that is not a Mac write, or
 //!   params that are not an object.
 //! - `GET /api/v1/device-mac/holds/:id` → `{"holdId", "state", "outcome"}`; `state` is
 //!   `pending | approved | denied | expired | claimed | reported`.
@@ -392,7 +392,7 @@ mod tests {
         let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
         let write = json!({ "deviceSerial": "mac:test-1", "deviceName": "Studio Mac", "method": "device.calendar.create", "params": { "title": "Dinner", "start": "2026-12-12T19:00:00Z", "end": "2026-12-12T20:00:00Z" } });
 
-        // Reads never hold; a non-Mac serial is refused.
+        // Reads never hold; a phone (`app:`) serial is refused.
         let (s, _) = call(&app, "POST", "/device-mac/holds", Some(json!({ "deviceSerial": "mac:test-1", "method": "device.calendar.list", "params": {} }))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&app, "POST", "/device-mac/holds", Some(json!({ "deviceSerial": "app:phone", "method": "device.calendar.create", "params": {} }))).await;
