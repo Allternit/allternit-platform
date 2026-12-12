@@ -972,8 +972,7 @@
         "allternit-ai/src/views/customize/section-directory.ts",
         "allternit-ai/src/components/webhooks",
         "allternit-ai/src/lib/webhooks",
-        "allternit-ai/src/components/connectors/ConnectionHardware.tsx",
-        "allternit-ai/src/components/connectors/connection-hardware.css"
+        "allternit-ai/src/components/connectors"
       ],
       "decisions": [
         {
@@ -1040,12 +1039,10 @@
         "allternit/cmd/gizzi-code/src/runtime/services/mcp/events-view.ts",
         "allternit/cmd/gizzi-code/src/cli/commands/mcp.ts",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/PromptInput/EventsStatusRow.tsx",
-        "allternit-ai/src/views/catalog/CatalogEvents.tsx",
+        "allternit-ai/src/views/catalog",
         "allternit-ai/src/components/mcp/ConnectorEventsSection.tsx",
-        "allternit-ai/src/lib/ai/mcp/events-overview-api.ts",
         "allternit-ai/src/lib/ai/mcp/connector-watches-api.ts",
-        "allternit-ai/src/views/tasks/AutomationEvents.tsx",
-        "allternit-ai/src/views/tasks/automation-events.ts",
+        "allternit-ai/src/views/tasks",
         "allternit/cmd/allternit-api/src/ledger_signal.rs",
         "allternit/cmd/allternit-api/src/runtime_events.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/allternit_events.rs",
@@ -3408,7 +3405,6 @@
         "allternit-ai/src/shell/rail",
         "allternit-ai/src/views/code/ThreadsView.tsx",
         "allternit-ai/src/components/session-overview/SessionHoverPreview.tsx",
-        "allternit-ai/src/components/date-browser",
         "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
         "allternit/surfaces/allternit-mobile/ios/Features/Shell",
         "allternit/surfaces/allternit-mobile/android/feature/shell"
@@ -6547,8 +6543,6 @@
         "allternit-ai/src/components/bots",
         "allternit-ai/src/shell/rail/SessionHoverPreview.tsx",
         "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
-        "allternit-ai/src/shell/rail/EditSheet.tsx",
-        "allternit-ai/src/shell/rail/RailViews.tsx",
         "allternit/surfaces/docs/dev/drawer-editor.mdx",
         "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
@@ -6584,8 +6578,7 @@
         "allternit-ai/src/shell/mode-buttons.ts",
         "allternit-ai/src/components/composer-deck",
         "allternit/surfaces/allternit-mobile/ios/Features/Shell/EditSheetModels.swift",
-        "allternit-ai/src/shell/rail/EditSheet.tsx",
-        "allternit-ai/src/shell/rail/RailViews.tsx",
+        "allternit-ai/src/shell/rail",
         "allternit/surfaces/docs/dev/drawer-editor.mdx",
         "allternit/surfaces/allternit-mobile/ios/Features/History/Views/HistorySidebarView.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/EditSheet.kt"
@@ -7203,10 +7196,8 @@
         "allternit/surfaces/allternit-mobile/ios",
         "allternit/surfaces/allternit-mobile/android",
         "allternit/cmd/gizzi-code/src/runtime/tools",
-        "allternit-ai/src/lib/trash",
-        "allternit-ai/src/lib/spaces",
-        "allternit-ai/src/components/spaces",
-        "allternit-ai/src/components/delete",
+        "allternit-ai/src/lib",
+        "allternit-ai/src/components",
         "allternit/cmd/allternit-api/src/trash.rs",
         "allternit/cmd/allternit-api/src/project_space.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
@@ -7243,7 +7234,7 @@
         "allternit/surfaces/docs/guides/guidance.mdx",
         "allternit/surfaces/docs/api/guidance.mdx",
         "allternit-ai/src/components/session-composer",
-        "allternit-ai/src/lib/guidance",
+        "allternit-ai/src/lib",
         "allternit/surfaces/allternit-mobile"
       ],
       "evidence": [
@@ -7406,6 +7397,65 @@
       "evidence": [
         "allternit/surfaces/docs/guides/iphone-native-bridge.mdx",
         "allternit/surfaces/docs/api/phone-messages.mdx"
+      ]
+    },
+    {
+      "id": "feature:interpret",
+      "label": "Interpret: read, translate and explain shared material",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Optional Interpret entry inside voice controls; retained photo/video/PDF/text, separate Read/Explain, tenant-bound agency policy/review/corrections and experimental human audio in source. Shared web acquisition and staff desk routes added. Runtime, language and physical headset verification remain open.",
+      "touches": [
+        "allternit/surfaces/docs/guides/interpret.mdx",
+        "allternit/surfaces/docs/api/interpret.mdx",
+        "allternit/surfaces/docs/operations/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+        "allternit/cmd/allternit-cloud-api/src/interpret",
+        "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+        "allternit-ai/src/lib/interpret",
+        "allternit-ai/src/views/interpret",
+        "allternit/cmd/gizzi-code/src/runtime/interpret",
+        "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+        "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+        "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py",
+        "allternit/docs/INTERPRET_AGENCY_CONTRACT.ts",
+        "allternit-ai/src/pages/InterpretGuestPage.tsx",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/188_interpret_profiles_guests.sql",
+        "allternit-ai/src/pages/InterpretLandingPage.tsx",
+        "allternit-ai/src/pages/InterpretStartPage.tsx",
+        "allternit-ai/src/pages/InterpretDeskPage.tsx",
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-08",
+          "note": "Approved managed Interpret v1, independent A/B tracks, server caps and evidence-gated language readiness. Default voice assist resolves natural intent in one bounded call without first-turn parent or mode setup; explicit read preserves source. No external tool authorization. Docs lane records actual in-progress runtime sources with sibling-worktree evidence; root normalizes merged paths after integration."
+        },
+        {
+          "on": "2026-12-09",
+          "note": "Eoj selected optional entry inside voice controls and requested agency pilot steps1–5. Additive agency/PDF/text/human source and pilot evaluation materials do not establish deployment, staffed partnership or measured performance. Human audio admission stays operator-gated; guests and external Interpret MCP/plugin remain unimplemented."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/interpret.mdx",
+        "allternit/surfaces/docs/api/interpret.mdx",
+        "allternit/surfaces/docs/operations/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+        "allternit/docs/INTERPRET_MAP.md",
+        "allternit/cmd/allternit-cloud-api/src/interpret",
+        "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+        "allternit-ai/src/lib/interpret",
+        "allternit-ai/src/views/interpret",
+        "allternit/cmd/gizzi-code/src/runtime/interpret",
+        "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+        "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
+        "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py"
       ]
     },
     {
@@ -8264,6 +8314,54 @@
       "evidence": [
         "allternit/surfaces/docs/architecture/session-start.mdx",
         "allternit/surfaces/docs/guides/start-anywhere.mdx"
+      ]
+    },
+    {
+      "id": "journey:interpret-shared-material",
+      "label": "Show material and ask about it in your language",
+      "status": "building",
+      "description": "Approved journey under construction; source pointers identify in-progress implementation, not verified production availability.",
+      "steps": [
+        {
+          "at": "allternit-ai/src/views/interpret",
+          "says": "Choose Interpret from the existing voice control; Home has no Interpret promotion. Select a saved language and Show/Share material; natural voice intent belongs inside the dedicated stage."
+        },
+        {
+          "at": "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+          "says": "The iPhone stage captures and retains sources; its native Android counterpart owns corresponding capture and recovery."
+        },
+        {
+          "at": "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+          "says": "Android uses its own native capture and hosted transport for the same managed session contract."
+        },
+        {
+          "at": "allternit/cmd/allternit-cloud-api/src/interpret",
+          "says": "Cloud API owns context, bounded provider work, replay, admission and settlement; language and physical-device evidence still gate readiness."
+        },
+        {
+          "at": "allternit/cmd/gizzi-code/src/runtime/interpret",
+          "says": "Gizzi accesses the same sessions and bounded media through signed-in hosted transport."
+        },
+        {
+          "at": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+          "says": "Console shows the signed-in owner capability and usage status without invented org-policy writes."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/interpret.mdx",
+        "allternit/surfaces/docs/api/interpret.mdx",
+        "allternit/surfaces/docs/operations/interpret.mdx",
+        "allternit/docs/INTERPRET_CONTRACT_V1.ts",
+        "allternit/cmd/allternit-cloud-api/src/interpret",
+        "allternit/surfaces/allternit-mobile/ios/Features/Interpret",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/interpret",
+        "allternit-ai/src/lib/interpret",
+        "allternit-ai/src/views/interpret",
+        "allternit/cmd/gizzi-code/src/runtime/interpret",
+        "allternit/cmd/gizzi-code/src/cli/commands/interpret.ts",
+        "allternit/cmd/gizzi-code/src/runtime/tools/builtins/interpret-media.ts",
+        "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretPage.tsx",
+        "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts"
       ]
     },
     {

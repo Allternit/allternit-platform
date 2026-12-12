@@ -135,6 +135,15 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // Tap anywhere outside a text field to hide the keyboard (iOS dismisses it the same way).
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val interpretPrefs = remember(account?.userId) { context.getSharedPreferences("interpret-${account?.userId ?: "signed-out"}", android.content.Context.MODE_PRIVATE) }
+    var interpretOpen by remember(account?.userId) { mutableStateOf(interpretPrefs.getBoolean("returnToInterpret", false)) }
+    val interpretState = remember(account?.userId) { com.allternit.feature.shell.interpret.InterpretState(context.applicationContext, account?.userId ?: "signed-out", scope) }
+    DisposableEffect(interpretState) { onDispose { interpretState.close() } }
+    LaunchedEffect(com.allternit.feature.shell.interpret.InterpretInbox.request) {
+        if (com.allternit.feature.shell.interpret.InterpretInbox.request > 0) interpretOpen = true
+    }
+    LaunchedEffect(interpretOpen) { interpretPrefs.edit().putBoolean("returnToInterpret", interpretOpen).apply() }
+
     androidx.compose.runtime.LaunchedEffect(Unit) { com.allternit.feature.chat.ChatHooks.onNotificationsGranted = { com.allternit.feature.push.AllternitPush.registerIfAuthorized(context) } }
 
     // Shell IA 12-04: the shell state is { pickedMode, botsRail } (ShellModeState, iOS AppModeStore). `mode` is the
@@ -142,6 +151,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     val shell = remember {
         ShellModeState(
             when {
+                interpretOpen && launch.tab == null -> ShellState(ShellMode.Home)
                 // What used to open Bots mode opens Home with the Bots rail (decision 2).
                 launch.botsRail || launch.mode == ShellMode.Bots -> ShellState(ShellMode.Home, botsRail = true)
                 launch.mode != null -> ShellState(launch.mode)
@@ -167,6 +177,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 else -> ShellPage.Home
             },
         )
+    }
+    var interpretReturn by remember(account?.userId) { mutableStateOf<Pair<ShellMode, ShellPage>?>(null) }
+    LaunchedEffect(com.allternit.feature.shell.interpret.InterpretInbox.request) {
+        if (com.allternit.feature.shell.interpret.InterpretInbox.request > 0) {
+            if (interpretReturn == null) interpretReturn = mode to page
+            shell.pick(ShellMode.Home)
+            page = ShellPage.Home
+        }
     }
     LaunchedEffect(page) { if (page != ShellPage.Settings) settingsStart = null }
     val store = remember {
@@ -1034,7 +1052,16 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 ) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val current = page) {
-                        ShellPage.Home -> if (mode == ShellMode.Bots) {
+                        ShellPage.Home -> if (interpretOpen && mode == ShellMode.Home) {
+                            com.allternit.feature.shell.interpret.InterpretScreen(interpretState) {
+                                interpretOpen = false
+                                interpretReturn?.let { (previousMode, previousPage) ->
+                                    shell.pick(previousMode)
+                                    page = previousPage
+                                }
+                                interpretReturn = null
+                            }
+                        } else if (mode == ShellMode.Bots) {
                             com.allternit.feature.bots.BotsModeRoot(botsHost, botsStore, botsLaunch)
                         } else if (mode == ShellMode.Aci) {
                             // Wave F3: ACI mode (iOS ACITabView); Shell IA 12-04 A5: ACI home first, then the browser, a run, Computers.
@@ -1436,7 +1463,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         }
                     }
                     // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.
-                    if (composerOrbHosts == 0 && !hubOpen && !drawerOpen) {
+                    if (composerOrbHosts == 0 && !hubOpen && !drawerOpen && !(interpretOpen && mode == ShellMode.Home && page == ShellPage.Home)) {
                         Box(
                             Modifier.align(androidx.compose.ui.Alignment.BottomStart)
                                 .navigationBarsPadding()

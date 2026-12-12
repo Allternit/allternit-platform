@@ -86,19 +86,33 @@ async fn usage(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
 
 async fn begin(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(b): Json<FileBody>) -> Result<Response, ApiError> {
     let user = auth::resolve_user_id(&state.db, &headers).await?;
+    let interpret_upload = match crate::interpret::check_upload_headers(&state.db, &headers, &user).await {
+        Ok(v) => v,
+        Err(e) => return Ok(e.into_response()),
+    };
     let plan = voice_usage::plan_for_user(&state.db, &user).await?;
     let r2 = match store() {
         Ok(r) => r,
         Err(f) => return reply(f),
     };
     match user_files::begin_upload(&state.db, &r2, &user, &plan, &b.name, &b.content_type, b.bytes).await {
-        Ok(u) => Ok(Json(json!({ "fileId": u.file_id, "key": u.key, "putUrl": u.put_url, "expiresInSeconds": user_files::PUT_TTL.as_secs() })).into_response()),
+        Ok(u) => {
+            if let Some((sid, role)) = interpret_upload {
+                if let Err(e) = crate::interpret::register_upload(&state.db, u.file_id, &user, sid, &role, &u.key).await {
+                    return Ok(e.into_response());
+                }
+            }
+            Ok(Json(json!({ "fileId": u.file_id, "key": u.key, "putUrl": u.put_url, "expiresInSeconds": user_files::PUT_TTL.as_secs() })).into_response())
+        },
         Err(f) => reply(f),
     }
 }
 
 async fn complete(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<FileBody>) -> Result<Response, ApiError> {
     let user = auth::resolve_user_id(&state.db, &headers).await?;
+    if let Err(e) = crate::interpret::verify_upload_completion(&state.db, id).await {
+        return Ok(e.into_response());
+    }
     let r2 = match store() {
         Ok(r) => r,
         Err(f) => return reply(f),
@@ -117,6 +131,9 @@ struct DownloadQuery {
 
 async fn download(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<DownloadQuery>) -> Result<Response, ApiError> {
     let user = auth::resolve_user_id(&state.db, &headers).await?;
+    if let Err(e) = crate::interpret::verify_upload_completion(&state.db, id).await {
+        return Ok(e.into_response());
+    }
     let r2 = match store() {
         Ok(r) => r,
         Err(f) => return reply(f),
@@ -139,7 +156,12 @@ async fn raw(State(state): State<Arc<ApiState>>, Path(id): Path<Uuid>, Query(q):
         Err(f) => return reply(f),
     };
     match user_files::raw_redirect_url(&state.db, &r2, id, &q.k).await {
-        Ok(url) => Ok((StatusCode::FOUND, [(header::LOCATION, url), (header::CACHE_CONTROL, "private, max-age=300".to_string())]).into_response()),
+        Ok(url) => {
+            if let Err(e) = crate::interpret::verify_upload_completion(&state.db, id).await {
+                return Ok(e.into_response());
+            }
+            Ok((StatusCode::FOUND, [(header::LOCATION, url), (header::CACHE_CONTROL, "private, max-age=300".to_string())]).into_response())
+        },
         Err(f) => reply(f),
     }
 }

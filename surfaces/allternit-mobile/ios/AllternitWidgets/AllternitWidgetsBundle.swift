@@ -21,6 +21,7 @@ struct AllternitWidgetsBundle: WidgetBundle {
         BotLiveActivityWidget()
         TaskLiveActivityWidget()
         MeetingLiveActivityWidget()
+        InterpretLiveActivityWidget()
         StatusWidget()
         if #available(iOS 18.0, *) {
             AllternitControlsBundle().body
@@ -35,6 +36,7 @@ struct AllternitWidgetsBundlePush: WidgetBundle {
         BotLiveActivityWidget()
         TaskLiveActivityWidget()
         MeetingLiveActivityWidget()
+        InterpretLiveActivityWidget()
         StatusWidgetWithPush()
         AllternitControlsBundle().body
     }
@@ -49,5 +51,6 @@ struct AllternitControlsBundle: WidgetBundle {
         RunRoutineControl()
         NeedsMeControl()
         PauseBotsControl()
+        InterpretControl()
     }
 }

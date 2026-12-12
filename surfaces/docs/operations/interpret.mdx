@@ -1,0 +1,176 @@
+---
+title: "Interpret configuration and rollout"
+description: "Server-only provider configuration, capability evidence, migrations and backout"
+---
+
+**Status: building; enablement blocked on commercial, retention, language and device evidence.** This guide follows the implemented core handoff in repository `docs/INTERPRET_CORE_NOTES.md`, authoritative for current internal configuration and accounting. It is not a report of successful live calls. No provider values were read, no paid calls were made and no deployment was performed. See the [API contract](/api/interpret) and [user guide](/guides/interpret).
+
+## Server configuration
+
+All names below belong only on Cloud API. Never copy keys, provider tickets or policy controls into clients. Presence of a key means configured, not validated. The feature defaults off.
+
+| Variable names | Contract |
+| --- | --- |
+| `ALLTERNIT_INTERPRET_ENABLED` | Admission switch, default false |
+| `ALLTERNIT_INTERPRET_TICKET_SECRET` | Server-only secret, at least 32 bytes; HMAC reconstruction of invitation/ticket replay |
+| `ALLTERNIT_INTERPRET_POLICY_PATH` | Operator-owned versioned JSON policy, no secrets |
+| `ALLTERNIT_INTERPRET_MEDIA_RUNNER` | Absolute executable path to the server media sandbox runner; no shell command |
+| `OPENROUTER_API_KEY` | Existing text/vision credential |
+| `ALLTERNIT_R2_ENDPOINT`, `ALLTERNIT_R2_ACCESS_KEY`, `ALLTERNIT_R2_SECRET` | Existing server-only private R2 configuration for allternit-user-files |
+| `OPENROUTER_BASE_URL`, `OPENROUTER_HTTP_REFERER` | Existing optional adapter configuration; current adapter sets its own request title |
+| `ALLTERNIT_INTERPRET_MODEL` | Explicit image+text model pin; required `openai/gpt-4o-2024-11-20` accounting profile; availability still needs validation; no automatic model fallback |
+| `ALLTERNIT_INTERPRET_AZURE_KEY`, `ALLTERNIT_INTERPRET_AZURE_ENDPOINT` | HTTPS Speech resource credential/origin; server locale/voice policy |
+| `ADDIS_API_KEY` | Server Addis credential |
+| `ALLTERNIT_INTERPRET_ADDIS_ENABLED` | Oromo adapter switch, default false |
+| `ALLTERNIT_INTERPRET_ADDIS_OM_VOICE` | Candidate om-bikila, requires discovery and validation |
+
+Policy records enabled account/plan grants, UTC-period input/output milliseconds, turns, spend in integer micro-USD, provider rate ceilings, operator-reviewed FX ceiling, token limits and operation/language validation evidence IDs. Missing policy gives `policy-unconfigured` and zero admission. Missing rate bounds refuses work. Existing subscription and credits mirrors are inputs; a positive wallet or legacy cloud-voice allowance alone never grants Interpret. No new price is established by this contract.
+
+Provision `ALLTERNIT_INTERPRET_TICKET_SECRET` through server secret management before enabling admissions. It must contain at least 32 bytes, remain stable across the service instances that reconstruct resources, and never enter clients, logs or documentation values. Purpose/UUID/principal-bound HMAC reconstruction permits idempotent ticket/invite replay; rows retain hashes and nonsecret replay metadata. Rotating it invalidates outstanding tickets and invitations: coordinate the rollout and have clients request fresh resources instead of replaying invalidated ones. Do not use rotation to erase provider-job or financial recovery state.
+
+The reviewed policy template is `cmd/allternit-cloud-api/docs/interpret-policy.example.json`: empty grants/evidence enable nobody, and its illustrative positive ceilings are not real prices. Supply reviewed account or active-plan grants and operation/language evidence before admission.
+
+## Provider protocols
+
+These are implemented internal adapter choices from the authoritative core notes. Public v1 shapes remain unchanged; older architecture-draft Responses/model selections do not describe the current implementation. Verify actual provider behavior before service enablement.
+
+### OpenRouter text and images
+
+The implemented adapter uses OpenRouter Chat Completions (`{OPENROUTER_BASE_URL}/chat/completions`, or the existing default OpenRouter API base), with multimodal messages, private image data URLs, `detail: high`, `max_tokens: 2000`, structured JSON output and provider fallbacks disabled. Tools are not enabled. Only `ALLTERNIT_INTERPRET_MODEL=openai/gpt-4o-2024-11-20` is admitted by the reviewed accounting profile. Other models need a separately reviewed profile; a model name or credential is not availability evidence.
+
+For each normalized input image/frame no larger than 2048 pixels on its long edge, the conservative high-detail GPT-4o bound is `85 + 170 * 16 = 2805` image tokens, plus message/content framing. UTF-8 byte counts bound all text/transcript/metadata token inputs. The server advertises `framesPerVideo: 6`; the frozen wire maximum remains 24. Clients must use the current advertised lower limit. Reject an oversized selection explicitly rather than dropping selected frames or sources. Preflight and exact assembled-message checks both reject combined prompts above 24,000 input tokens before a paid call, with a maximum 2,000 output tokens. Six frames do not automatically fit when combined with other selected contexts/history.
+
+Settlement uses returned token counts and reviewed token-rate ceilings, not an extra flat image fee. `imagePerFrame` remains a compatibility policy field and is not charged by this profile. Validate sourceText, text, language, evidence and uncertainty; server code owns speech and settlement fields. `assist` resolves natural intent in the same bounded model call, with source-preserving Read and clarification for ambiguity. Do not reissue an unknown dispatched request.
+
+### Azure speech
+
+For English, Somali, Amharic, Arabic and Spanish, use the configured HTTPS Speech resource with `Ocp-Apim-Subscription-Key`:
+
+- STT: `POST {endpoint}/stt/speech/recognition/conversation/cognitiveservices/v1?language={locale}&format=detailed`, mono 16k PCM WAV, up to 30 seconds; consume final results only. This selected REST adapter does not offer provisional partial captions (`liveStt`); app PCM is still admitted using source-language `stt` readiness. The service buffers each bounded utterance until VAD/audio.finish before invoking REST recognition.
+- Voice discovery: `GET {endpoint}/tts/cognitiveservices/voices/list`; verify the exact configured locale/voice.
+- TTS: `POST {endpoint}/tts/cognitiveservices/v1`, escaped SSML, explicit matching voice/locale, `X-Microsoft-OutputFormat: riff-16khz-16bit-mono-pcm` (the implemented bounded WAV stream). Validate actual output codec/rate.
+
+Do not infer STT availability from a TTS voice. Azure is not assumed to honor the application's idempotency key.
+
+### Addis Oromo
+
+Use fixed allowlisted `https://api.addisassistant.com`, header `x-api-key`, existing HTTP/socket dependencies and no client endpoint override. App language `om` maps to provider `om`, never default Amharic.
+
+- File ASR: `POST /api/v1/scribe/transcribe?language=om&backend=turbo&request_id={jobId}`, multipart audio. Parse data.text, language and usage. Optional stream=true produces NDJSON transcript.partial then transcript.completed. Recover via `GET /api/v1/scribe/requests/{jobId}`; 202/IN_PROGRESS/BILLING_PENDING remain pending. Require usage.settled for confirmed settlement. Changed input gets a new ID.
+- Live ASR: `POST /api/v1/scribe/sessions` with language om, backend turbo, chunk 320ms and request_id jobId. Connect returned data.websocket_url, send session.authenticate/token first, await session.created, send binary mono 16k PCM16 LE, then audio.finish. Accept completed replay before session.created. Each track/utterance has its own server socket and buffer.
+- Voice discovery: `GET /api/v1/voice/voices?language=om`, matching the configured voice.
+- TTS: `POST /api/v1/realtime/sessions` with voice_id om-bikila (candidate), language om, audio_format mp3, max_text_characters 1000, max_audio_seconds 60. Connect returned websocket_url; authenticate token, await session.created, then speech.create with text/request_id jobId. Decode ordered audio.delta by sequence/format; speech.completed confirms clip/usage. One generation/socket, separate directions. speech.cancel mutes delivery, not billing.
+- Recover identical request IDs/settings; completed replay yields the saved clip rather than new chunks. Persist clip IDs; retrieve/delete `/api/v1/voice/clips/{clipId}` with server auth. Refresh expired links and copy approved derived audio into private session storage. Validate returned socket/download hosts against an operator allowlist and reject arbitrary redirects.
+
+ETB wallet/usage stays internal and cannot become invented Allternit USD prices. ASR needs a verified upper bound or conservative prepaid reservation; unknown bounds refuse admission. Split speech into at most 1,000-character/60-second units with deterministic child job IDs and independent reservations.
+
+## Media sandbox integration
+
+The current core caller is `cmd/allternit-cloud-api/src/interpret/media.rs`. It reads `ALLTERNIT_INTERPRET_MEDIA_RUNNER` as an absolute executable path and invokes it directly, without a shell. Missing or unavailable runner returns `media-not-ready`. The caller creates temporary source/result files, suppresses stderr, bounds stdout to 64 KiB, limits the result file to 8 MiB and applies a 20-second child timeout with child termination on drop. The core bounds decoder contexts to two concurrent contexts, one child at a time per context, and a 60-second aggregate context deadline.
+
+The invoked interface is `probe INPUT OUTPUT`, `frame INPUT TIMESTAMP_MS OUTPUT`, or `audio INPUT START_MS DURATION_MS OUTPUT`. Probe returns JSON on stdout with a positive durationMs no greater than 120000. Frames are verified against the actual source, not trusted client thumbnails. Audio must decode to bounded mono 16k PCM16 WAV. The supplied Linux runner now exists at `cmd/allternit-cloud-api/tools/interpret-media-runner.py` in the core lane (current canonical runner location). It requires Python 3 with its standard library, bubblewrap (`bwrap`), ffmpeg and ffprobe on the service PATH. No Python package installation is needed. Bubblewrap must be permitted to create the namespaces required by `--unshare-all` on the deployment host. No macOS sandbox compatibility is claimed.
+
+On an approved Debian/Ubuntu host, the dependency and installation recipe is below. These are operator instructions, not commands executed by the docs lane. Install from the reviewed integrated source and keep the executable owned by the operator, not writable by the service account.
+
+```sh
+sudo apt-get install --no-install-recommends python3 bubblewrap ffmpeg
+sudo install -d -m 0755 /opt/allternit/bin
+sudo install -m 0755 cmd/allternit-cloud-api/tools/interpret-media-runner.py /opt/allternit/bin/interpret-media-runner.py
+```
+
+Set `ALLTERNIT_INTERPRET_MEDIA_RUNNER` in the Cloud API service environment to the absolute installed path `/opt/allternit/bin/interpret-media-runner.py`. The Python shebang uses `/usr/bin/env python3`; the service PATH must resolve Python, bwrap and both decoders. Do not configure a shell command, bare ffmpeg or a client-supplied executable. Load the setting only through the normal authorized service rollout.
+
+The runner uses bubblewrap with a new session, `--die-with-parent` and `--unshare-all`, read-only system tool/library mounts, a private tmpfs and the private job directory as its writable output mount. It restricts decoder protocols to file. Process limits are 15 CPU seconds, 768 MiB address space, 8 MiB file output and 64 file descriptors; subprocess timeout is 18 seconds. Decode uses one ffmpeg thread; probe output is capped at 64 KiB, video duration at 120 seconds and decoded dimensions at 24 million pixels. Frame timestamps are bounded and frames scaled to fit 2048 × 2048; extracted audio is at most 120 seconds of mono 16k PCM16 WAV.
+
+The source establishes these configured limits, not proof that namespaces, codecs or isolation work on a particular production host. Missing configuration or an unspawnable runner gives `media-not-ready`; a runner that starts but exits unsuccessfully, including absent internal dependencies, is currently mapped by the caller to `media-invalid`. Operators must diagnose dependency/namespace failures without weakening the sandbox. Train/host acceptance must check the installed runner as the real service user, supported MP4/WebM probe/frame/audio results, timeout/output caps, no network access, no host write escape and fail-closed behavior. No runner or decoder was executed in this docs task.
+
+## Capability evidence
+
+The six languages have separate evidence for text, vision, stt, tts and liveStt. `liveStt` means provisional provider captions only; it does not authorize or block the app PCM socket. Capture/connections check source-language `stt` readiness and applicable account admission. These adapter/locale choices are candidates, not verified support:
+
+| Language | STT/TTS candidate | Provisional-caption candidate (liveStt) | Validation status |
+| --- | --- | --- | --- |
+| Somali so | Azure so-SO | Unsupported by selected REST adapter | Unverified |
+| English en | Azure en-US | Unsupported by selected REST adapter | Unverified |
+| Amharic am | Azure am-ET | Unsupported by selected REST adapter | Unverified |
+| Oromo om | Addis turbo om / om-bikila | Addis Scribe WS | Unverified |
+| Arabic ar | Azure ar-SA | Unsupported by selected REST adapter | Unverified |
+| Spanish es | Azure es-ES | Unsupported by selected REST adapter | Unverified |
+
+Arabic dialect/Spanish regional choice needs a later additive locale preference. Never silently select English. Text/vision may be independently usable when speech is unavailable.
+
+| Evidence state | Capability state / reason |
+| --- | --- |
+| No configured adapter credential | unconfigured / provider-unconfigured |
+| Configured without recorded validation | unverified / capability-unverified |
+| No adapter path for this operation/language | unsupported / language-unsupported |
+| Transient outage | degraded / provider-unavailable |
+| Adapter, bounded policy and recorded language validation | ready, only for the validated operation |
+
+Voice home chooses transport automatically and continuously segments bounded utterances while live listening is enabled. Provide explicit Stop, bounded queues/backpressure and safe interruptions; do not expose HTTP/WS configuration or require a tap for every phrase. Azure buffering remains compatible with this app transport but is not a promise of partial captions, low latency or validated duplex.
+
+Two-device playback must select the other track translated into the recipient’s own source/UI language, independently of the local outgoing target. For A Somali → English and B English → Somali, A hears B in Somali and B hears A in English. Local input stays on the participant’s own track; authorized peer events can drive incoming playback. Local Stop may mute incoming audio without canceling peer capture. Record physical-device evidence for this directionality, concurrent capture/playback and stop/interrupt isolation before advertising duplex readiness.
+
+Capability/usage introspection remains available with feature disabled or missing policy, returning zero allowance and coded states. TwoPerson readiness also needs both directional pipelines and client device evidence. HumanHandoff reports unconfigured without LiveKit and unverified when room infrastructure exists. Neither state is evidence of a staffed agency.
+
+## Persistence, migration and erasure
+
+The approved entities are interpret_sessions, interpret_participants, interpret_contexts, interpret_turns, interpret_events, interpret_connections, interpret_invites, interpret_idempotency, interpret_reservations and interpret_provider_jobs. They are personal sessions, not developer project conversations. Cloud API owns them, source references in private allternit-user-files, reconciliation and access enforcement.
+
+The core handoff specifies `cmd/allternit-cloud-api/migrations_pg/183_interpret_managed_contract.sql`; recheck its integration/number against the deployment target and open work, verify schema and account-erasure integration, and follow [Cloud database migrations](/operations/database-migrations). Do not infer an applied migration from its presence in a sibling worktree. Keep additions backward compatible while the old binary serves. Back up the database and verify restore access before an authorized migration/deploy. A failed migration must stop deployment with the old binary retained.
+
+Retention still requires operator approval: session/context/transcript history 30 days, captured/generated raw audio 24 hours, source references no longer than the original file. Return expiresAt. Session deletion synchronously revokes membership/invites/streams and queues derived-object purge within 24 hours, preserving independently uploaded originals. Account erasure must cover every new entity and provider clip deletion where supported. Keep necessary financial dedupe receipts beyond content deletion without retaining deleted media/transcripts. Disclose provider retention separately; immediate provider erasure is not guaranteed. Disable generic inference request-body logging for Interpret.
+
+### Temporary-upload retention integration
+
+The current core `media.rs` and `routes/files.rs` register temporary capture/derivative uploads at authenticated `POST /api/v1/files/uploads`, using `X-Allternit-Interpret-Session` plus `X-Allternit-Interpret-Role` (`capture` for microphone/audio-input WAV, `derivative` for extracted video frames/audio). Actual core storage also uses `interpret_uploads` and `interpret_upload_tombstones`; include them in migration, retention, deletion and account-erasure verification. Recording upload requires an already-created/recovered accessible session. All context derivatives use the context session. Original photo/video uploads omit the headers and retain independent Files deletion/retention.
+
+Verify every recording and frame/audio extraction upload caller, including recovery paths, preserves session/role tracking. Separate authenticated initiation/completion request settings from the presigned PUT: account Authorization and purpose/session headers must never be forwarded to object storage. Completion remains the existing route; tracked upload expiry/deletion/tombstones must prevent resurrection with `context-expired`. Check unfinished uploads as well as completed attachments, owner/participant scope, expired sessions, reconnect and account changes. Do not weaken tracking checks or route temporary media through the original-source path to recover from an error. No customer provider setup is required.
+
+Upload tombstones retain the exact object key without an account/session foreign key. The cleanup worker repeats idempotent deletion once per minute through a one-hour re-delete window covering the signed PUT’s 15-minute TTL plus at least 45 minutes of grace. A successful early deletion does not clear the key: it may still be recreated by a valid late PUT. Clear the cleanup key only after a successful deletion after the window. Storage failure must retain that key and retry; deleting account/session rows must not remove the cleanup obligation. File-ID denial tombstones last seven days, and garbage collection removes them only when their cleanup key is clear.
+
+Access revocation and database privacy scrubbing proceed independently of slow provider recovery or unavailable object storage. Captured Files downloads, raw-capability redirects and completion enforce expiry/tombstones. Scrub private context/turn/job/idempotency content before physical cleanup attempts; retain exact object keys only for retryable deletion. An outage can delay physical deletion, so do not promise immediate storage or provider erasure.
+
+This source-level tracking is not evidence of validated production purge behavior. Proposed retention periods, commercial caps and language/device readiness remain pending their documented approvals and checks.
+
+## Enablement and backout
+
+1. Integrate and verify route registration, schema, owner/participant isolation, source access and deletion against the approved wire. Confirm the exact footprint after all lanes finish.
+2. Approve retention, commercial caps/rates and FX/rate ceilings. Supply server configuration with the feature still disabled: ticket secret of at least 32 bytes, reviewed policy, pinned GPT-4o accounting profile, private R2 and executable sandbox. Confirm introspection gives honest states and zero admission. Verify migration 183, secret consistency and the rotation/fresh-resource recovery procedure.
+3. Validate each language/operation with recorded evidence, including source fidelity for names/numbers/dates, unclear sources, assist clarification and explicit read behavior. Verify provider recovery, worst-case wallet holds/refunds and exactly-once settlement through faults. Verify 2805 image tokens plus framing, advertised six-frame cap versus wire 24, combined 24k/2k bounds before paid dispatch and explicit rejection without frame drops. Exercise late PUT recreation, storage outage, account deletion and key-preserving tombstone retries through TTL plus grace. Configuration alone does not qualify.
+4. Validate each client surface's permissions, capture/playback, captions, Arabic direction, assistive technology and lifecycle. Test physical headsets, concurrent A/B directions, echo, track takeover, interruptions, background/suspend and network recovery. Measure latency per language/device before any latency claim.
+5. Only after operator approval and the normal deployment gate, enable a bounded account grant, observe sanitized job IDs/codes and server usage, then expand deliberately. This documentation task authorizes no deployment or paid validation.
+
+For backout, disable new provider admission through the feature/policy controls. Stop new work, revoke affected streams as required and keep workers able to reconcile/settle accepted jobs. Preserve stable provider IDs and durable recovery records; never retry an unknown dispatch as fresh work. Keep additive schema and purge jobs in place. An authorized binary rollback must remain compatible with that schema; do not drop tables or erase reservations to make errors disappear. Re-enable only after the specific failure and evidence gap is resolved.
+
+## Build-train and live verification still required
+
+The docs lane runs only the offline docs link check and dependency-map validation. Builds, typechecks, test suites, live calls and physical checks are not run here. The integration/build train must verify:
+
+- API wire parity (including assist/resolvedOperation), migrations, account erasure and authenticated hosted routing on every caller. Verify temporary upload session/role headers on initiation, session-before-recording-upload ordering, no account/purpose headers on presigned PUT, unchanged completion route and tombstone/expiry recovery.
+- Transactional caps, strict wallet holds/unused-hold refunds, crash-after-dispatch recovery, HMAC ticket/invite replay and secret rotation, and concurrent device/participant isolation. No secret values in clients or logs.
+- High-detail image accounting, combined prompt preflight/exact bounds, current capability frame cap and no silently discarded selected frames.
+- Ownerless exact-key tombstones, repeated post-purge deletes across PUT TTL plus grace, failed storage retries and cleanup-key-preserving account/session erasure.
+- Media sandbox/size/timing checks; unavailable decoder behavior; malicious source text cannot invoke tools.
+- All six languages and independent speech operations with operator-authorized provider calls and evidence IDs. Verify app PCM admission uses source stt, liveStt gates only provisional captions, and Azure utterance buffering works with automatic continuous segmentation and explicit Stop.
+- Verify A hears B in A’s source/UI language and B hears A in B’s source/UI language, separate from outgoing targets; local playback Stop must not cancel peer capture.
+- Desktop, web desktop, web phone, installed PWA, iOS, Android and CLI/TUI behavior, plus signed-in-owner console status. Device/permission/accessibility and physical duplex checks remain outstanding individually.
+
+
+## Agency and PDF extension prerequisites
+
+Current source extends unapplied migration 183 with agency policy, staff, funding links, review requests, correction records, source-owner identity and assistance state. The guest and profile changes require 188_interpret_profiles_guests.sql after 183. Migration 184 belongs to Delivery on main. Verify the target ledger before any manual application. Guest admission requires an enabled agency, a funded sponsor, guest permission and an agency two-person session. Verify one-use join, cancellation, expiry, prior-caption isolation, one turn per live utterance, budget refusal, settlement refunds and sponsor denial before a demo. Resolve migration numbering against current main and open PRs before train submission. Execute tenant-isolation, source-consent, revocation, budget/reservation, erase and room-deletion regressions before enabling.
+
+PDF rendering uses `pdfinfo` and `pdftoppm` inside the existing no-network bubblewrap runner. Install and verify these on the service image through the normal train/deploy process; nothing was installed by the source task. The runner rejects more than four pages, encrypted/unreadable sources, excessive bytes and decoder/resource failures. Never silently truncate a document.
+
+Human audio reuses server-only LiveKit configuration. New admission also requires `ALLTERNIT_INTERPRET_HUMAN_ENABLED=1` and an active server-verified sponsoring account allowance. This operator flag stays off until transport cost, retention, staffing and room behavior are approved. Cleanup bypasses the admission flag so disabling service does not strand existing rooms. Participant grants for interpretation restrict publication to microphones and omit data publication. Cleanup uses a room-scoped admin credential and only accepts interpretation room names containing the session and review UUIDs. No room can be considered revoked solely because its join token expired. Verify actual DeleteRoom behavior, reconnect and outage recovery. Account erase remains pending while related room cleanup is pending. Source revocation uses the current review and staff record; already delivered content cannot be recalled from a person's memory or independently saved copies.
+
+No agency prospect is preinstalled as participating staff. Pilot materials and evaluation tools live in the local live-interpretation/pilot research folder. The evaluator reports missing observations and unknown costs; it cannot certify fluency, consent or general safety. No production validation ID was created from synthetic tests.
+
+## English and Somali demo checks
+
+Use a dedicated account with approved limits. The optional `internal-demo-unreviewed-2026-12` grant label is valid only on an individual account. Matching demo evidence is filtered for other payers. Check agency funding separately. Never copy the label onto a subscription plan.
+
+Run `gizzi interpret setup` and `gizzi interpret setup --org org_example` against the intended environment. Check speech recognition, translation and voice readiness in both directions, the two-person gate, budget and guest limit. Confirm the signed-in controller can create a sponsored session and the guest cannot see prior captions.
+
+Use `gizzi interpret guest-invite SESSION --output new-private-link.txt` with a new private path. Treat the file as a credential. Revoke with `gizzi interpret guest-revoke SESSION --guest-id INVITE_ID`. Check cancellation before join, replay rejection and immediate cutoff during speech. Confirm one recognized and translated utterance consumes a single guest turn. Have a fluent listener review both directions before describing this pair as validated.

@@ -27,6 +27,7 @@ import {
   type Streams,
   type WebContents,
 } from 'electron';
+import os from 'node:os';
 import log from 'electron-log';
 import { onWebRequest } from './web-request-hub.js';
 import { ESPRESSIF_VID, pickEspressifPort, usbId } from './phone-usb-agent-firmware.js';
@@ -236,18 +237,32 @@ export function installSessionSecurityHandlers(session: Session): void {
     displayMediaHandler({
       getSources: () => desktopCapturer.getSources({ types: ['screen'] }),
       primaryDisplayId: () => String(screen.getPrimaryDisplay().id),
+      loopbackSupported: systemLoopbackSupported,
     }),
   );
 }
 
 /**
+ * System-audio loopback (Interpret call mode, the other person's voice).
+ * Windows and Linux always; macOS needs 13+ (ScreenCaptureKit audio).
+ * Darwin kernel 22 = macOS 13.
+ */
+export function systemLoopbackSupported(): boolean {
+  if (process.platform !== 'darwin') return true;
+  return Number.parseInt(os.release().split('.')[0] ?? '0', 10) >= 22;
+}
+
+/**
  * getDisplayMedia() for app-owned pages: the primary screen, no picker
- * (macOS still requires the Screen Recording permission). Web pages in
- * Browser Mode share this session and get nothing.
+ * (macOS still requires the Screen Recording permission). When the page asks
+ * for audio too, the system output is captured by loopback; where that is
+ * unsupported the audio is left out, so the page sees a video-only stream and
+ * can say so. Web pages in Browser Mode share this session and get nothing.
  */
 export function displayMediaHandler(deps: {
   getSources: () => Promise<DesktopCapturerSource[]>;
   primaryDisplayId: () => string;
+  loopbackSupported?: () => boolean;
 }): (request: DisplayMediaRequestHandlerHandlerRequest, callback: (streams: Streams) => void) => void {
   return (request, callback) => {
     const origin = request.securityOrigin || request.frame?.url || '';
@@ -261,7 +276,12 @@ export function displayMediaHandler(deps: {
       .then((sources) => {
         const primary = deps.primaryDisplayId();
         const source = sources.find((s) => s.display_id === primary) ?? sources[0];
-        callback(source ? { video: source } : {});
+        if (!source) {
+          callback({});
+          return;
+        }
+        const wantsAudio = request.audioRequested && (deps.loopbackSupported?.() ?? false);
+        callback(wantsAudio ? { video: source, audio: 'loopback' } : { video: source });
       })
       .catch((err) => {
         log.warn('[Security] Screen capture unavailable:', err);

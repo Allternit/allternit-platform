@@ -41,6 +41,7 @@ import { ComputersPage } from "@/pages/console/computers/ComputersPage";
 import { VaultsPage, VaultDetailPage } from "@/pages/console/vaults/VaultsPage";
 import { MemoryPage, MemoryStorePage } from "@/pages/console/memory/MemoryPage";
 import { UsagePage } from "@/pages/console/analytics/UsagePage";
+import { InterpretPage } from "@/pages/console/analytics/InterpretPage";
 import { LogsPage } from "@/pages/console/analytics/LogsPage";
 import { CachingPage } from "@/pages/console/analytics/CachingPage";
 import { RateLimitsPage } from "@/pages/console/analytics/RateLimitsPage";
@@ -417,6 +418,10 @@ export default function App() {
         }
       />
       {/* Phase 4 Analytics group — real pages over the live gateway routes. */}
+      <Route
+        path="/analytics/interpret/*"
+        element={<ConsoleRoute><InterpretPage /></ConsoleRoute>}
+      />
       <Route
         path="/analytics/usage/*"
         element={
