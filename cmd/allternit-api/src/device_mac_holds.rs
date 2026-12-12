@@ -165,8 +165,9 @@ pub struct HoldBody {
 /// Insert the hold. Principal = the signed-in owner, never a field of the request.
 pub fn hold(db: &DbHandle, owner: &str, b: &HoldBody) -> Result<Value, Refusal> {
     let serial = b.device_serial.trim();
-    if !serial.starts_with("mac:") || serial.len() <= 4 {
-        return Err(refuse(StatusCode::BAD_REQUEST, "bad_params", "deviceSerial must be a Mac serial (mac:…)."));
+    // Windows writes use the same hold path (contract section 8, step 17).
+    if !(serial.starts_with("mac:") || serial.starts_with("win:")) || serial.len() <= 4 {
+        return Err(refuse(StatusCode::BAD_REQUEST, "bad_params", "deviceSerial must be a Mac or Windows serial (mac:… or win:…)."));
     }
     let Some(kind) = kind_for(&b.method) else {
         return Err(refuse(StatusCode::BAD_REQUEST, "bad_params", "method must be a Mac write: device.calendar.create/delete or device.reminders.create/update."));
