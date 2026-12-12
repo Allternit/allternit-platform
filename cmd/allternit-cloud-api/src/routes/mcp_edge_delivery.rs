@@ -1385,7 +1385,8 @@ async fn setup(
             result["workspaces"] = workspaces["workspaces"].clone();
             result["user_id"] = json!(caller.user);
             if result["role"] == "owner" {
-                result["hosted_sharing"] = json!(super::share_links::app_domain().as_deref()==Some("allternitusercontent.com"));
+                // Crew links use the fixed crew-<hex>.allternitusercontent.com Worker route, not the global APP_DOMAIN (#3861).
+                result["hosted_sharing"] = json!(true);
                 let ws = result["workspace"]["id"]
                     .as_str()
                     .ok_or_else(DlError::internal)?;
@@ -1723,6 +1724,10 @@ mod tests {
         let h=HeaderMap::new();
         let found=setup(&state,&driver,&h,&json!({"op":"share_resolve","id":slug})).await.unwrap();
         assert_eq!(found,json!({"workspace_id":"w_a"}));
+        let create = json!({"op":"share_create","workspace_id":"w_a"});
+        assert!(setup(&state, &driver, &h, &create).await.is_err());
+        let link = setup(&state, &owner, &h, &create).await.unwrap();
+        assert_eq!(link["url"], format!("https://{slug}.allternitusercontent.com"));
         let disable=json!({"op":"share_disable","workspace_id":"w_a"});
         assert!(setup(&state,&driver,&h,&disable).await.is_err());
         assert!(setup(&state,&owner,&h,&json!({"op":"share_disable","workspace_id":"w_b"})).await.is_err());
