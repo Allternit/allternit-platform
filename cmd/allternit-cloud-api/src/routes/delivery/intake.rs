@@ -622,6 +622,50 @@ pub fn spawn_geocode(db: PgPool, order_id: String) {
 }
 
 async fn geocode(address: &str) -> Option<(f64, f64)> {
+    let value = private_geocoder(address, "1").await?;
+    point(value.as_array()?.first()?)
+}
+
+/// Up to 5 address matches for the Settings search box, `[{label, lat, lng}]`.
+/// `None` when the private geocoder is not configured or the lookup failed.
+pub async fn geocode_search(query: &str) -> Option<Vec<Value>> {
+    search_rows(&private_geocoder(query, "5").await?)
+}
+
+/// Rows with valid coordinates, labelled by Nominatim's `display_name`.
+/// A non-array body means a misconfigured geocoder, not "no matches".
+fn search_rows(value: &Value) -> Option<Vec<Value>> {
+    Some(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(|row| {
+                let label = row["display_name"].as_str()?.trim();
+                let (lat, lng) = point(row)?;
+                (!label.is_empty()).then(|| json!({"label":label,"lat":lat,"lng":lng}))
+            })
+            .take(5)
+            .collect(),
+    )
+}
+
+/// Nominatim's string `lat`/`lon`, kept only when finite and in range.
+fn point(row: &Value) -> Option<(f64, f64)> {
+    let lat = row["lat"].as_str()?.parse::<f64>().ok()?;
+    let lng = row["lon"].as_str()?.parse::<f64>().ok()?;
+    if !lat.is_finite()
+        || !lng.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lng)
+    {
+        return None;
+    }
+    Some((lat, lng))
+}
+
+/// One request to the private geocoder. Shared by intake pins and the
+/// Settings address search so both keep the same privacy and rate rules.
+async fn private_geocoder(query: &str, limit: &str) -> Option<Value> {
     // Contract 12.5 wins over the older brief's public default: customer
     // addresses must not leak to a public geocoder. Alias retained for S5 ops.
     let endpoint = std::env::var("GEOCODER_URL")
@@ -635,10 +679,10 @@ async fn geocode(address: &str) -> Option<(f64, f64)> {
         return None;
     }
     url.query_pairs_mut().clear().extend_pairs([
-        ("q", address),
+        ("q", query),
         ("format", "jsonv2"),
         ("countrycodes", "us"),
-        ("limit", "1"),
+        ("limit", limit),
         ("viewbox", "-94.1,45.4,-92.7,44.6"),
         ("bounded", "0"),
     ]);
@@ -664,18 +708,7 @@ async fn geocode(address: &str) -> Option<(f64, f64)> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    let first = value.as_array()?.first()?;
-    let lat = first["lat"].as_str()?.parse::<f64>().ok()?;
-    let lng = first["lon"].as_str()?.parse::<f64>().ok()?;
-    if !lat.is_finite()
-        || !lng.is_finite()
-        || !(-90.0..=90.0).contains(&lat)
-        || !(-180.0..=180.0).contains(&lng)
-    {
-        return None;
-    }
-    Some((lat, lng))
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]
@@ -729,6 +762,33 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn geocode_search_keeps_up_to_five_valid_labelled_rows() {
+        let row = |name: &str, lat: &str, lon: &str| json!({"display_name":name,"lat":lat,"lon":lon});
+        let mut rows = vec![
+            row("100 Example Ave, Minneapolis, MN", "44.97", "-93.26"),
+            row("Bad latitude", "91.5", "-93.0"),
+            row("Not a number", "north", "-93.0"),
+            json!({"lat":"44.9","lon":"-93.2"}),
+            row("  ", "44.9", "-93.2"),
+        ];
+        for i in 0..6 {
+            rows.push(row(&format!("Match {i}"), "45.0", "-93.1"));
+        }
+        let hits = search_rows(&Value::Array(rows.clone())).unwrap();
+        assert_eq!(hits.len(), 5);
+        assert_eq!(
+            hits[0],
+            json!({"label":"100 Example Ave, Minneapolis, MN","lat":44.97,"lng":-93.26})
+        );
+        assert_eq!(hits[4]["label"], "Match 3");
+        assert_eq!(search_rows(&json!([])), Some(vec![]));
+        assert_eq!(search_rows(&json!({"error":"down"})), None);
+        // The single-pin path reads the same coordinates the same way.
+        assert_eq!(point(&rows[0]), Some((44.97, -93.26)));
+        assert_eq!(point(&rows[1]), None);
     }
 
     #[test]

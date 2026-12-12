@@ -762,6 +762,17 @@ fn setup_schema() -> Value {
         );
     }
     add("sender_phone_remove", json!({}), &[]);
+    add(
+        "geocode_search",
+        json!({"query":{"type":"string","minLength":3,"maxLength":200}}),
+        &["query"],
+    );
+    // 1 MiB decoded (crew.rs LOGO_MAX_BYTES) is at most 1398104 base64 characters.
+    add(
+        "logo_upload",
+        json!({"mime":en(&["image/png","image/jpeg"]),"data_base64":{"type":"string","minLength":1,"maxLength":1398104}}),
+        &["mime", "data_base64"],
+    );
     let required_fields = en(&[
         "order_no",
         "customer_name",
@@ -788,7 +799,7 @@ fn setup_schema() -> Value {
     // No op = bootstrap aggregate. Selection is workspace_id, verified by REST.
     variants.push(object(json!({"workspace_id":id_schema()}), &[]));
     let mut schema = object(
-        json!({"workspace_id":id_schema(),"op":string(),"id":id_schema(),"code":id_schema(),"data":{"type":"object"}}),
+        json!({"workspace_id":id_schema(),"op":string(),"id":id_schema(),"code":id_schema(),"data":{"type":"object"},"query":string(),"mime":string(),"data_base64":{"type":"string"}}),
         &[],
     );
     schema["oneOf"] = json!(variants);
@@ -838,7 +849,7 @@ fn is_write(name: &str, args: &Value) -> bool {
         | "delivery_orders" | "delivery_route_export" => false,
         "delivery_bootstrap" => !matches!(
             args["op"].as_str(),
-            None | Some("workspaces" | "share_details" | "share_resolve" | "members" | "trucks_list" | "stores_list" | "reps_list")
+            None | Some("workspaces" | "share_details" | "share_resolve" | "members" | "trucks_list" | "stores_list" | "reps_list" | "geocode_search")
         ),
         "delivery_template_edit" => args["op"] != "list" && args["op"] != "preview",
         "delivery_texts" => args.get("order_id").is_some() || args.get("message_id").is_some(),
@@ -984,6 +995,7 @@ async fn dispatch(
         "not_en_route" => "not_en_route",
         "template_invalid" => "template_invalid",
         "bad_request" => "bad_request",
+        "geocoder_unavailable" => "geocoder_unavailable",
         _ => "delivery_handler_unavailable",
     };
     Err(DlError::new(
@@ -1345,6 +1357,22 @@ async fn setup(
         "create_workspace" => send("POST", "/workspaces".into(), data).await,
         "workspace_save" => send("PATCH", "/workspace".into(), data).await,
         "sender_phone_remove" => send("DELETE", "/sender-phone".into(), json!({})).await,
+        "geocode_search" => {
+            send(
+                "GET",
+                query("/workspace/geocode", args, &[("query", "q")]),
+                json!({}),
+            )
+            .await
+        }
+        "logo_upload" => {
+            send(
+                "POST",
+                "/photos".into(),
+                json!({"kind":"logo","mime":field(args, "mime")?,"data_base64":field(args, "data_base64")?}),
+            )
+            .await
+        }
         "order_type_save" => {
             send(
                 "PATCH",
@@ -1620,6 +1648,18 @@ mod tests {
             &json!({"op":"trucks_create","data":{"name":"Truck","user_id":"other"}})
         ));
     }
+    #[test]
+    fn settings_geocode_search_is_a_read_and_logo_upload_is_a_closed_write() {
+        assert!(!is_write("delivery_bootstrap", &json!({"op":"geocode_search","query":"100 Main"})));
+        assert!(is_write("delivery_bootstrap", &json!({"op":"logo_upload"})));
+        let setup = setup_schema();
+        assert!(valid(&setup, &json!({"op":"geocode_search","query":"100 Main St"})));
+        assert!(!valid(&setup, &json!({"op":"geocode_search","query":"ab"})));
+        assert!(valid(&setup, &json!({"op":"logo_upload","mime":"image/png","data_base64":"iVBORw0KGgo="})));
+        assert!(!valid(&setup, &json!({"op":"logo_upload","mime":"image/svg+xml","data_base64":"PHN2Zy8+"})));
+        assert!(!valid(&setup, &json!({"op":"logo_upload","mime":"image/png"})));
+    }
+
     #[test]
     fn verified_claims_still_need_audience_scope_and_never_make_oauth_a_human() {
         let read =
