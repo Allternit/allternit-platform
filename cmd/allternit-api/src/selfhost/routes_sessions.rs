@@ -45,6 +45,11 @@ pub fn mount(book: RouteBook) -> RouteBook {
         .add("/v1/sessions/:id/archive", vec![on_post(archive_session)])
         .add("/v1/sessions/:id/messages", vec![on_post(send_message)])
         .add("/v1/sessions/:id/interrupt", vec![on_post(interrupt_session)])
+        .add("/v1/sessions/:id/tool-calls", vec![on_get(list_tool_calls)])
+        .add(
+            "/v1/sessions/:id/tool-calls/:call_id/cancel",
+            vec![on_post(cancel_tool_call)],
+        )
         .add("/v1/sessions/:id/events", vec![on_get(list_events)])
         .add("/v1/sessions/:id/events/stream", vec![on_get(stream_events)])
 }
@@ -103,6 +108,22 @@ pub trait TurnRunner: Send + Sync + 'static {
     ) -> Result<(), ApiError>;
 
     async fn interrupt(&self, state: &SelfHostState, session_id: &str) -> Result<(), ApiError>;
+
+    /// Forward a tool-call request to the engine for one session: `GET
+    /// /session/:id/tool-calls?status=running` (`call_id` None, `body` None)
+    /// or `POST /session/:id/tool-calls/:callID/cancel` (`body` is
+    /// `{reason?}`). Returns the engine's status and JSON body unchanged
+    /// (200, 404 `unknown_call`, 409 `not_running`). The default has no
+    /// engine and answers 501.
+    async fn tool_call(
+        &self,
+        _state: &SelfHostState,
+        _session: &SessionRecord,
+        _call_id: Option<&str>,
+        _body: Option<Value>,
+    ) -> Result<(u16, Value), ApiError> {
+        Err(ApiError::not_implemented(NO_LOOP))
+    }
 
     /// Turns this process is running now (for the graceful drain).
     fn running_turns(&self) -> usize {
@@ -470,6 +491,92 @@ async fn interrupt_session(
     // The turn finished on its own meanwhile.
     let s = st.store.get_session(&id).await?;
     Ok(Json(session_json(&s)))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListToolCallsQuery {
+    pub status: Option<String>,
+}
+
+/// `GET /v1/sessions/:id/tool-calls?status=running`.
+async fn list_tool_calls(
+    State(st): State<SelfHostState>,
+    _user: User,
+    Path(id): Path<String>,
+    ApiQuery(q): ApiQuery<ListToolCallsQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    check_tool_call_status(q.status.as_deref())?;
+    let session = st.store.get_session(&id).await.map_err(not_found_session)?;
+    let (code, body) = st.turn_runner.tool_call(&st, &session, None, None).await?;
+    Ok(tool_call_response(code, body))
+}
+
+/// `POST /v1/sessions/:id/tool-calls/:call_id/cancel`, body `{reason?}`.
+async fn cancel_tool_call(
+    State(st): State<SelfHostState>,
+    _user: User,
+    Path((id, call_id)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    let payload = parse_cancel_body(&body)?;
+    let session = st.store.get_session(&id).await.map_err(not_found_session)?;
+    let (code, out) = st
+        .turn_runner
+        .tool_call(&st, &session, Some(&call_id), Some(payload))
+        .await?;
+    Ok(tool_call_response(code, out))
+}
+
+fn check_tool_call_status(status: Option<&str>) -> Result<(), ApiError> {
+    match status {
+        None | Some("running") => Ok(()),
+        Some(_) => Err(ApiError::invalid("invalid_query", "status must be \"running\".")),
+    }
+}
+
+/// An empty body means no reason. Otherwise it is a JSON object whose
+/// optional `reason` is a string; only `reason` goes to the engine.
+fn parse_cancel_body(raw: &[u8]) -> Result<Value, ApiError> {
+    if raw.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    let v: Value = serde_json::from_slice(raw)
+        .map_err(|_| ApiError::invalid("invalid_body", "The body must be a JSON object."))?;
+    let Some(obj) = v.as_object() else {
+        return Err(ApiError::invalid("invalid_body", "The body must be a JSON object."));
+    };
+    match obj.get("reason") {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::String(r)) => Ok(json!({ "reason": r })),
+        Some(_) => Err(ApiError::invalid("invalid_body", "reason must be a string.")),
+    }
+}
+
+fn tool_call_response(code: u16, body: Value) -> axum::response::Response {
+    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY);
+    (status, Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tool_call_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_body_parses_reason_only() {
+        assert_eq!(parse_cancel_body(b"").unwrap(), json!({}));
+        assert_eq!(parse_cancel_body(b"{}").unwrap(), json!({}));
+        assert_eq!(parse_cancel_body(br#"{"reason":"stop","x":1}"#).unwrap(), json!({"reason":"stop"}));
+        assert!(parse_cancel_body(br#"{"reason":3}"#).is_err());
+        assert!(parse_cancel_body(b"[1]").is_err());
+        assert!(parse_cancel_body(b"nope").is_err());
+    }
+
+    #[test]
+    fn list_status_accepts_only_running() {
+        assert!(check_tool_call_status(None).is_ok());
+        assert!(check_tool_call_status(Some("running")).is_ok());
+        assert!(check_tool_call_status(Some("done")).is_err());
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -334,3 +334,7 @@ surface (Bot Agents use the ACI policy gateway).
 release. Vaults are organization-scoped; session `vault_ids` must refer to
 vaults the caller created.
 | `404` | Unknown session id. |
+
+## Async tool calls (in development)
+
+Use `GET /beta/sessions/{id}/tool-calls?status=running` to recover running calls for a session you own. To stop one call, send `POST /beta/sessions/{id}/tool-calls/{call_id}/cancel` with an optional JSON `reason`. A successful cancellation returns the updated part. A missing call returns 404 and a settled call returns 409. The engine also accepts `POST /v1/session/{id}/tool-calls/cancel-all`. Stopping a reply leaves detached calls alive.

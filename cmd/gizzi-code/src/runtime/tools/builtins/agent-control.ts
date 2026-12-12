@@ -68,7 +68,7 @@ export const AgentControlTool = Tool.define<typeof parameters, AgentControlResul
       always: [params.action],
       metadata: { action: params.action, target: params.target, reason: params.reason },
     })
-    const result = await AgentControl.run({ sessionID: ctx.sessionID, abort: ctx.abort, ...params })
+    const result = await AgentControl.run({ sessionID: ctx.sessionID, callID: ctx.callID, abort: ctx.abort, ...params })
     return { title: agentControlTitle(result), output: JSON.stringify(result), metadata: result }
   },
 })

@@ -395,6 +395,8 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
         let tool: String?
         let id: String?
         let state: ToolState?
+        let jobRef: String?
+        let callID: String?
         /// run_code parts only: produced files and the run summary.
         let files: [RunCodeResult.File]?
         let run: RunCodeResult.Run?
@@ -407,7 +409,8 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
         let anchorSeq: Int?
 
         private enum CodingKeys: String, CodingKey {
-            case type, text, filename, url, tool, id, state, files, run, source
+            case type, text, filename, url, tool, id, state, files, run, source, callID
+            case job = "async"
             case runtimeSessionId, anchoredAt, anchorSeq
         }
 
@@ -422,6 +425,9 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
             tool = try c.decodeIfPresent(String.self, forKey: .tool)
             id = try c.decodeIfPresent(String.self, forKey: .id)
             state = try c.decodeIfPresent(ToolState.self, forKey: .state)
+            struct Job: Decodable { let ref: String }
+            jobRef = (try? c.decode(Job.self, forKey: .job))?.ref
+            callID = try? c.decode(String.self, forKey: .callID)
             files = (try? c.decodeIfPresent(LossyArray<RunCodeResult.File>.self, forKey: .files))??.elements
             run = (try? c.decodeIfPresent(RunCodeResult.Run.self, forKey: .run)) ?? nil
             sourceUri = ((try? c.decodeIfPresent(Source.self, forKey: .source)) ?? nil)?.uri

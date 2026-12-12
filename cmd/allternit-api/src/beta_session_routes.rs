@@ -154,6 +154,18 @@ pub fn beta_session_router() -> Router<Arc<AppState>> {
         .route("/beta/sessions/:id/memory/search", get(search_session_memory))
         .route("/beta/sessions/:id/events/ws", get(stream_events_ws))
         .route("/beta/sessions/:id/interrupt", post(interrupt_session))
+        .route("/beta/sessions/:id/tool-calls", get(list_tool_calls))
+        .route(
+            "/beta/sessions/:id/tool-calls/:call_id/cancel",
+            post(cancel_tool_call),
+        )
+        // Public (`/api/v1/sessions/...`) spelling of the same two routes;
+        // `cloud_agents_router` mounts its `/sessions` facade the same way.
+        .route("/sessions/:id/tool-calls", get(list_tool_calls))
+        .route(
+            "/sessions/:id/tool-calls/:call_id/cancel",
+            post(cancel_tool_call),
+        )
         .route(
             "/beta/sessions/:id/resources",
             get(list_resources).post(attach_resource),
@@ -809,6 +821,134 @@ async fn interrupt_session(
         }
     })?;
     Ok(Json(json!({"event": event})))
+}
+
+/// Engine URL for a session's tool calls: `{gizzi}/v1/session/{sid}/tool-calls`
+/// (gizzi `ROUTE_LIST`) or `.../{call}/cancel` (`ROUTE_CANCEL`). Ids are
+/// percent-encoded so a caller-supplied call id cannot change the path.
+fn engine_tool_call_url(gizzi: &str, gizzi_session_id: &str, call_id: Option<&str>) -> String {
+    let base = format!(
+        "{}/v1/session/{}/tool-calls",
+        gizzi.trim_end_matches('/'),
+        urlencoding::encode(gizzi_session_id)
+    );
+    match call_id {
+        Some(call) => format!("{base}/{}/cancel", urlencoding::encode(call)),
+        None => base,
+    }
+}
+
+/// Only `running` is a valid list filter (gizzi `ListToolCallsQuery`).
+fn validate_tool_call_status(status: Option<&str>) -> Result<(), ApiError> {
+    match status {
+        None | Some("running") => Ok(()),
+        Some(_) => Err(ApiError::BadRequest("status must be \"running\"".into())),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ListToolCallsQuery {
+    #[serde(default)]
+    status: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct CancelToolCallBody {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Send one request to the gizzi engine for a session the caller owns and
+/// hand back the engine's status code and JSON body (200, 404, 409 pass
+/// through unchanged). The ownership check is `load_session`, the same one
+/// `interrupt_session` uses.
+async fn proxy_tool_call(
+    state: Arc<AppState>,
+    user: AuthUser,
+    id: String,
+    call_id: Option<String>,
+    body: Option<Value>,
+    query: Option<&str>,
+) -> Result<axum::response::Response, ApiError> {
+    let session = load_session(state.clone(), user.user_id.clone(), id).await?;
+    let gizzi_session_id = session
+        .metadata
+        .get("gizzi_session_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let Some(gizzi_session_id) = gizzi_session_id else {
+        // No engine session yet, so nothing can be running.
+        return Ok(match call_id {
+            Some(_) => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "unknown_call", "message": "no such tool call in this session"})),
+            )
+                .into_response(),
+            None => Json(json!([])).into_response(),
+        });
+    };
+    let gizzi = state.config.terminal_server_url();
+    let mut url = engine_tool_call_url(&gizzi, &gizzi_session_id, call_id.as_deref());
+    if let Some(q) = query {
+        url.push('?');
+        url.push_str(q);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let request = match &body {
+        Some(b) => client.post(url).json(b),
+        None => client.get(url),
+    };
+    let response = request
+        .header("x-allternit-user-id", user.user_id.as_str())
+        .send()
+        .await
+        .map_err(|e| ApiError::Internal(format!("gizzi runtime unreachable: {e}")))?;
+    let status = StatusCode::from_u16(response.status().as_u16())
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let text = response.text().await.unwrap_or_default();
+    let payload: Value = if text.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or_else(|_| json!({"message": text}))
+    };
+    if status.is_server_error() {
+        return Err(ApiError::Internal(format!("gizzi tool-call route answered {status}: {payload}")));
+    }
+    Ok((status, Json(payload)).into_response())
+}
+
+/// `POST /beta/sessions/:id/tool-calls/:call_id/cancel` — cancel one running
+/// tool call. Body `{reason?}`. 200 updated part, 404 unknown call, 409 not
+/// running (passed through from the engine).
+async fn cancel_tool_call(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path((id, call_id)): Path<(String, String)>,
+    body: Option<Json<CancelToolCallBody>>,
+) -> Result<axum::response::Response, ApiError> {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let payload = match body.reason {
+        Some(reason) => json!({"reason": reason}),
+        None => json!({}),
+    };
+    proxy_tool_call(state, user, id, Some(call_id), Some(payload), None).await
+}
+
+/// `GET /beta/sessions/:id/tool-calls?status=running` — the session's
+/// running tool calls, as the engine reports them.
+async fn list_tool_calls(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    Query(query): Query<ListToolCallsQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    validate_tool_call_status(query.status.as_deref())?;
+    let q = query.status.as_deref().map(|s| format!("status={s}"));
+    proxy_tool_call(state, user, id, None, None, q.as_deref()).await
 }
 
 /// Roles accepted in a `POST /beta/sessions/:id/run` message list.
@@ -3108,5 +3248,113 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn engine_tool_call_urls_encode_ids() {
+        assert_eq!(
+            engine_tool_call_url("http://127.0.0.1:4096/", "ses_1", None),
+            "http://127.0.0.1:4096/v1/session/ses_1/tool-calls"
+        );
+        assert_eq!(
+            engine_tool_call_url("http://h", "ses_1", Some("a/../b")),
+            "http://h/v1/session/ses_1/tool-calls/a%2F..%2Fb/cancel"
+        );
+    }
+
+    #[test]
+    fn tool_call_list_accepts_only_running() {
+        assert!(validate_tool_call_status(None).is_ok());
+        assert!(validate_tool_call_status(Some("running")).is_ok());
+        assert!(validate_tool_call_status(Some("done")).is_err());
+    }
+
+    #[tokio::test]
+    async fn tool_call_routes_check_session_ownership() {
+        let temp = temp_dir("tool-call-owner");
+        let state = test_app_state(&temp).await;
+        let app = beta_session_router().with_state(state);
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/beta/sessions")
+                    .header("content-type", "application/json")
+                    .extension(test_user("user-a"))
+                    .body(json_body(&json!({})))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(resp.into_body()).await;
+        let id = body["session"]["id"].as_str().unwrap().to_string();
+
+        // Another user: 404 on both routes, same as every other session route.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/beta/sessions/{id}/tool-calls/call_1/cancel"))
+                    .header("content-type", "application/json")
+                    .extension(test_user("user-b"))
+                    .body(json_body(&json!({"reason": "stop"})))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/beta/sessions/{id}/tool-calls?status=running"))
+                    .extension(test_user("user-b"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // Owner, no engine session yet: unknown call 404, empty list 200.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/beta/sessions/{id}/tool-calls/call_1/cancel"))
+                    .header("content-type", "application/json")
+                    .extension(test_user("user-a"))
+                    .body(json_body(&json!({})))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/beta/sessions/{id}/tool-calls?status=bogus"))
+                    .extension(test_user("user-a"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/beta/sessions/{id}/tool-calls?status=running"))
+                    .extension(test_user("user-a"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

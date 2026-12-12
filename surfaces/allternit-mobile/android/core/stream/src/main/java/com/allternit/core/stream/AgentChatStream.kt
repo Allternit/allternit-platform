@@ -73,7 +73,7 @@ sealed interface ChatStreamEvent {
      * `{"type":"tool_progress","toolCallId","toolName","metadata":{progress,progress_detail}}` (platform #2812):
      * a running tool's live report. The call stays running and keeps the newest [metadata].
      */
-    data class ToolProgress(val toolCallId: String, val toolName: String, val metadata: JsonObject) : ChatStreamEvent
+    data class ToolProgress(val toolCallId: String, val toolName: String, val metadata: JsonObject, val jobRef: String? = null, val note: String? = null) : ChatStreamEvent
 
     /** `message_stop`, a `chunk_type:"done"` chunk, or `data: [DONE]`. */
     data object Done : ChatStreamEvent
@@ -175,10 +175,12 @@ object AgentChatFrames {
                 frame.str("code")?.trim()?.takeIf { it.isNotEmpty() },
                 resetAtMillis(frame["reset_at"]),
             )
-            "tool_progress" -> {
+            "tool_running", "tool_progress" -> {
                 val id = frame.str("toolCallId")
                 val metadata = frame["metadata"] as? JsonObject
-                if (id != null && metadata != null) ChatStreamEvent.ToolProgress(id, frame.str("toolName") ?: "media_generate", metadata) else null
+                val ref = frame.str("ref")
+                if (id != null && !ref.isNullOrBlank()) ChatStreamEvent.ToolProgress(id, frame.str("toolName") ?: "Tool", metadata ?: JsonObject(emptyMap()), ref, frame.str("output") ?: frame.str("statusText"))
+                else if (id != null && metadata != null) ChatStreamEvent.ToolProgress(id, frame.str("toolName") ?: "media_generate", metadata) else null
             }
             "artifact", "artifact.created", "artifact-created" -> {
                 val kind = frame.str("kind")

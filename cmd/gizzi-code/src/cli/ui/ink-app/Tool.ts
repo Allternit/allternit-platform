@@ -219,6 +219,8 @@ export type GuidanceShellEnvironment = {
 }
 
 export type ToolUseContext = {
+  /** Number of tool calls in this response, when available. */
+  responseToolCount?: number
   /** Internal command-owned IPC, never populated from a model tool schema. */
   guidanceShellEnvironment?: GuidanceShellEnvironment
   options: {

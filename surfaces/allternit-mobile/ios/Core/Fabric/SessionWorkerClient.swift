@@ -49,6 +49,12 @@ enum SessionWorkerEvent: Decodable, Sendable {
         let callID: String?
         let name: String?
         let state: PartState?
+        struct Job: Decodable, Sendable {
+            struct Result: Decodable, Sendable { let output: String? }
+            let ref: String?
+            let results: [Result]?
+        }
+        let `async`: Job?
 
         /// gizzi `MessageV2.ToolPart.state`: `{ status, input, title?, error?,
         /// time: { start, end? } }`. Decoded tolerantly — a tool state this
@@ -112,8 +118,9 @@ enum SessionWorkerEvent: Decodable, Sendable {
         var toolDetail: AgentChatEvent.ToolDetail? {
             guard let state else { return nil }
             return AgentChatEvent.ToolDetail(
+                jobRef: self.async?.ref,
                 input: state.input,
-                title: state.title,
+                title: state.status == "running" ? (self.async?.results?.last?.output ?? state.title) : state.title,
                 error: state.error,
                 startedAt: state.startedAt,
                 finishedAt: state.finishedAt,

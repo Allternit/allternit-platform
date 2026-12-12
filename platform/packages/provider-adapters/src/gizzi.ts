@@ -31,6 +31,17 @@ export interface GizziReplyAdapterOptions {
   onEvent: (event: ReplyEvent) => void;
 }
 
+const RELAY_FRAMES = new Set([
+  "tool_running",
+  "tool_progress",
+  "tool_result",
+  "tool_error",
+  "session_status",
+]);
+
+const FAIL_REASONS = ["cancelled", "deadline", "interrupted"] as const;
+type FailReason = (typeof FAIL_REASONS)[number];
+
 export class GizziReplyAdapter {
   private readonly sessionId: string;
   private readonly onEvent: (event: ReplyEvent) => void;
@@ -58,6 +69,8 @@ export class GizziReplyAdapter {
       this.handlePartUpdated(raw);
     } else if (raw.type === "message.part.delta") {
       this.handlePartDelta(raw);
+    } else if (raw.type !== undefined && RELAY_FRAMES.has(raw.type)) {
+      this.handleRelayFrame(raw);
     }
     // message.updated (token counts) is not translated to ReplyEvents here —
     // callers that need token metadata can read it directly from the raw event.
@@ -144,6 +157,95 @@ export class GizziReplyAdapter {
         break;
       }
 
+      default:
+        break;
+    }
+  }
+
+  /** C8 relay frames from allternit-api (async tools). */
+  private handleRelayFrame(raw: GizziBusEvent): void {
+    const p = (raw.properties ?? (raw as Record<string, unknown>)) as Record<string, unknown>;
+    if (typeof p.sessionID === "string" && p.sessionID !== this.sessionId) return;
+    if (typeof p.messageID === "string") this.ensureMessageStart(p.messageID);
+    if (!this.messageId) return;
+    const replyId = this.messageId;
+    const runId = `run_${replyId}`;
+    const ts = Date.now();
+
+    if (raw.type === "session_status") {
+      if (p.phase !== "waiting") return;
+      const list = Array.isArray(p.waitingOn) ? (p.waitingOn as Array<Record<string, unknown>>) : [];
+      this.emit({
+        type: "run.waiting",
+        replyId,
+        runId,
+        waitingOn: list.map((w) => ({
+          toolCallId: String(w.toolCallId ?? w.callID ?? ""),
+          toolName: String(w.toolName ?? w.tool ?? "tool"),
+          ref: String(w.ref ?? ""),
+          since: Number(w.since ?? ts),
+        })),
+        ts,
+      });
+      return;
+    }
+
+    const callID = (p.toolCallId ?? p.callID) as string | undefined;
+    if (!callID) return;
+    const toolName = (p.toolName ?? p.tool ?? "tool") as string;
+    const ref = (p.ref as string | undefined) ?? "";
+    const base = { replyId, runId, itemId: callID, toolCallId: callID, ts };
+
+    const ensureStarted = (): void => {
+      if (this.emittedToolCallIds.has(callID)) return;
+      this.emittedToolCallIds.add(callID);
+      this.emit({ type: "reply.item.added", replyId, runId, itemId: callID, kind: "tool_call", ts });
+      this.emit({
+        type: "tool_call.started",
+        ...base,
+        toolName,
+        input: (p.input as Record<string, unknown>) ?? {},
+      });
+    };
+
+    switch (raw.type) {
+      case "tool_running":
+        ensureStarted();
+        this.emit({
+          type: "tool_call.running",
+          ...base,
+          ref,
+          statusText: (p.statusText as string | undefined) ?? "Running",
+        });
+        break;
+      case "tool_progress":
+        ensureStarted();
+        this.emit({
+          type: "tool_call.progress",
+          ...base,
+          statusText: (p.statusText as string | undefined) ?? "Running",
+          ...(p.status === "running" ? { status: "running" as const } : {}),
+          ...(p.output !== undefined ? { output: p.output } : {}),
+          ...(ref ? { ref } : {}),
+        });
+        break;
+      case "tool_result":
+        ensureStarted();
+        this.emit({ type: "tool_call.completed", ...base, output: p.output ?? null });
+        break;
+      case "tool_error": {
+        ensureStarted();
+        const reason = FAIL_REASONS.includes(p.reason as FailReason)
+          ? (p.reason as FailReason)
+          : undefined;
+        this.emit({
+          type: "tool_call.failed",
+          ...base,
+          error: (p.error as string | undefined) ?? "Tool execution failed",
+          ...(reason ? { reason } : {}),
+        });
+        break;
+      }
       default:
         break;
     }

@@ -521,3 +521,20 @@ describe("RemoteToolHost custom tool parsing", () => {
     expect(RemoteToolHost.isCustomTool("ses_a", "two")).toBe(false)
   })
 })
+
+test("a results-only wake keeps tool limits and worker definitions without claiming another user action", () => {
+  const metadata = SessionPrompt.resultToolMetadata({
+    selfhost: { custom_tools: [{ ...LOOKUP, private_field: "drop" }], private_field: "drop" },
+    tools: { toolAccess: "none", disabledConnectors: ["github"], private_field: "drop" },
+    subscription: { action_id: "human-only" },
+    provider_routing_credentials: "drop",
+  })
+  expect(metadata).toEqual({
+    tools: { toolAccess: "none", disabledConnectors: ["github"] },
+    selfhost: { custom_tools: [{
+      name: LOOKUP.name, description: LOOKUP.description, input_schema: LOOKUP.input_schema,
+    }] },
+  })
+  expect(RemoteToolHost.customToolsFrom(metadata)[0].name).toBe(LOOKUP.name)
+  expect(SessionPrompt.resultToolMetadata({ subscription: { action_id: "human-only" } })).toBeUndefined()
+})

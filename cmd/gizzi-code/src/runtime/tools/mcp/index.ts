@@ -46,6 +46,7 @@ import { getStreamContext, runWithStreamContext } from "@/runtime/session/stream
 import { McpEra } from "@/runtime/tools/mcp/era"
 import { callToolAsTask, shouldCallAsTask, taskProtocol, type McpTaskUpdate } from "@/shared/util/mcp-tasks"
 import { McpTaskStream } from "./task-stream"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 import { EventsListener, defaultEventsFile, type EventsClient } from "@/runtime/services/mcp/events-listener"
 
 export namespace MCP {
@@ -214,6 +215,16 @@ export namespace MCP {
           else parent?.addEventListener("abort", relay, { once: true })
           const info = { source: serverName, toolName: mcpTool.name, toolCallID: options?.toolCallId, startedAt: Date.now() }
           let untrack: (() => void) | undefined
+          // MCP Task calls are async by policy `always` (DD5). detach is undefined when the call isn't
+          // wrapped (script inner call, async tools off): keep the blocking behaviour then.
+          const handle = AsyncCalls.detach(getStreamContext()?.sessionID ?? "", options?.toolCallId, {
+            policy: "always",
+            kill: () => stop.abort(),
+          })
+          const onHandleAbort = () => stop.abort()
+          if (handle?.signal.aborted) stop.abort()
+          else handle?.signal.addEventListener("abort", onHandleAbort, { once: true })
+          let lastProgress = ""
           try {
             return await callToolAsTask({
               client,
@@ -227,9 +238,15 @@ export namespace MCP {
               onUpdate: (update) => {
                 untrack ??= McpTaskStream.track(update.taskId, stop)
                 McpTaskStream.publishTask(update, info)
+                const text = McpTaskStream.progressText(update)
+                if (handle && text && text !== lastProgress) {
+                  lastProgress = text
+                  handle.progress(text, "snapshot")
+                }
               },
             })
           } finally {
+            handle?.signal.removeEventListener("abort", onHandleAbort)
             untrack?.()
             parent?.removeEventListener("abort", relay)
           }

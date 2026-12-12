@@ -228,11 +228,11 @@ function internalMessagesToOpenAI(messages: Message[]): Array<{
       } else if (typeof content === 'string') {
         textParts.push(content)
       }
-      if (textParts.length > 0) {
-        out.push({ role: 'user', content: textParts.join('\n') })
-      }
       for (const tr of toolResults) {
         out.push({ role: 'tool', content: tr.content, tool_call_id: tr.tool_use_id })
+      }
+      if (textParts.length > 0) {
+        out.push({ role: 'user', content: textParts.join('\n') })
       }
       continue
     }
@@ -484,7 +484,8 @@ export async function* queryLocalModelWithStreaming({
           tools, agents: options.agents, allowedAgentTypes: options.allowedAgentTypes,
         }) })))
       : tools
-    body.tools = toolsToOpenAI(requestTools)
+    body.tools = toolsToOpenAI(await Promise.all(requestTools.map(async t =>
+      t.name === 'wait' && typeof t.description === 'function' ? { ...t, description: await t.description() } : t)))
   }
 
   if (options.maxOutputTokensOverride) {

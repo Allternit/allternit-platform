@@ -42,6 +42,20 @@ struct AgentRunTreeSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     totalsLine(tree)
+                    let jobs = tasksStore.tasks.filter { $0.kind == "tool" }
+                    if !jobs.isEmpty {
+                        Text("Jobs").font(.headline)
+                        ForEach(jobs) { job in
+                            HStack {
+                                Text(job.description).lineLimit(2)
+                                Spacer()
+                                if job.status == "running" {
+                                    Button("Stop") { Task { await tasksStore.perform(.stop, taskId: job.id) } }
+                                        .disabled(tasksStore.busyTaskIds.contains(job.id))
+                                } else { Text(job.status).font(.caption) }
+                            }
+                        }
+                    }
                     if tree.children.isEmpty {
                         emptyState
                     } else {

@@ -1108,7 +1108,7 @@ class ChatViewModel(
             }
             is ChatStreamEvent.ToolProgress -> {
                 // A running tool's live report: the call stays running and keeps the newest metadata.
-                update(id) { it.upsertToolCall(ToolCallRecord(event.toolCallId, event.toolName, ToolState.Running, metadata = event.metadata, startedAt = System.currentTimeMillis())) }
+                update(id) { it.upsertToolCall(ToolCallRecord(event.toolCallId, event.toolName, ToolState.Running, jobRef = event.jobRef, title = event.note, metadata = event.metadata, startedAt = System.currentTimeMillis())) }
                 syncProgress(id)
             }
             is ChatStreamEvent.ToolResult -> update(id) { m ->

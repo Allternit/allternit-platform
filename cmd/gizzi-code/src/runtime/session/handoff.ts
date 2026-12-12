@@ -284,7 +284,7 @@ Keep facts, numbers, names and paths exactly as they appear. No advice, no fille
           abort: limit,
           sessionID: input.session.id,
           retries: 2,
-          messages: [...MessageV2.toModelMessages(input.messages, model), { role: "user", content: ask }],
+          messages: [...MessageV2.toModelMessages(input.messages, model, { flattenAsync: true }), { role: "user", content: ask }],
         })
         return result.text
       })()

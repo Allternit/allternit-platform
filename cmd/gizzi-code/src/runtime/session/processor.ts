@@ -27,6 +27,8 @@ import { mergeSources, sourceFromStreamPart, todosFromNativePlan, type ResponseS
 import { Todo } from "./todo"
 import { PastChats } from "@/runtime/memory/past-chats"
 import { CliBridgeResults } from "@/runtime/integrations/cli-bridge/results"
+import { AsyncRepair } from "./async/repair"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 
 export namespace SessionProcessor {
   const DOOM_LOOP_THRESHOLD = 3
@@ -83,6 +85,21 @@ export namespace SessionProcessor {
         return toolcalls[toolCallID]
       },
       async process(streamInput: LLM.StreamInput) {
+        // Re-encode from the durable call history, never by replaying tools.
+        let repairedAsync = false
+        let responseStarted = false
+        const refreshHistory = async () => {
+          if (!streamInput.historyFor) return
+          await AsyncRepair.restore(streamInput.model, streamInput.plan)
+          const history = streamInput.historyFor(streamInput.model, streamInput.plan)
+          if (!history) return
+          streamInput.nativeHistory = history.native
+          streamInput.messages = mediaRecovery === "stripped"
+            ? ContextProjector.stripMedia(history.messages)
+            : mediaRecovery === "degraded"
+              ? ContextProjector.degradeOlderMedia(history.messages)
+              : history.messages
+        }
         log.info("process")
         needsCompaction = false
         // Gateway retry hints are single-shot: at most one hint-driven
@@ -125,6 +142,7 @@ export namespace SessionProcessor {
           )
           if (!rotated) return false
           streamInput.plan = rotated
+          await refreshHistory()
           attempt = 0
           log.info("rotating auth profile", {
             sessionID: input.sessionID,
@@ -163,6 +181,7 @@ export namespace SessionProcessor {
             input.model = next
             streamInput.model = next
             streamInput.plan = await Provider.prepareAuth({ providerID: next.providerID, modelID: next.id })
+            await refreshHistory()
             input.assistantMessage.providerID = next.providerID
             input.assistantMessage.modelID = next.id
             await Session.updateMessage(input.assistantMessage)
@@ -194,6 +213,10 @@ export namespace SessionProcessor {
 
             for await (const value of stream.fullStream) {
               input.abort.throwIfAborted()
+              // A validation repair may only retry a rejected request. Never
+              // replay a response that could have started work or emitted text.
+              if (value.type === "tool-input-start" || value.type === "tool-call" ||
+                  value.type === "text-delta" || value.type === "reasoning-delta") responseStarted = true
               switch (value.type) {
                 case "start":
                   SessionStatus.set(input.sessionID, { type: "busy" })
@@ -365,6 +388,20 @@ export namespace SessionProcessor {
                 }
                 case "tool-result": {
                   const match = toolcalls[value.toolCallId]
+                  // A call that went async answered with its running first
+                  // result. The part stays `running` until the final result,
+                  // which AsyncCalls writes (DD1); this copy is stale.
+                  if (match && AsyncCalls.owns(input.sessionID, value.toolCallId)) {
+                    onTrip(
+                      input.guard?.recordObservation({
+                        tool: match.tool,
+                        input: match.state.status === "pending" ? value.input : match.state.input,
+                        output: value.output?.output,
+                      }),
+                    )
+                    delete toolcalls[value.toolCallId]
+                    break
+                  }
                   if (match && match.state.status === "running") {
                     const part = (await Session.updatePart({
                       ...match,
@@ -434,6 +471,11 @@ export namespace SessionProcessor {
 
                 case "tool-error": {
                   const match = toolcalls[value.toolCallId]
+                  // An async call's outcome is AsyncCalls' to write, never this stream's.
+                  if (match && AsyncCalls.owns(input.sessionID, value.toolCallId)) {
+                    delete toolcalls[value.toolCallId]
+                    break
+                  }
                   if (match && match.state.status === "running") {
                     // Tool.define (tools/builtins/tool.ts) tags zod validation errors with these fields.
                     const validationError = value.error as any
@@ -985,6 +1027,7 @@ export namespace SessionProcessor {
                     id: `${retryHint.next_fallback.provider_id}/${retryHint.next_fallback.model_id}`,
                   },
                 }
+                await refreshHistory()
               }
               log.info("gateway retry hint: re-driving request", {
                 sessionID: input.sessionID,
@@ -1033,6 +1076,16 @@ export namespace SessionProcessor {
             const error = MessageV2.fromError(e, {
               providerID: input.model.providerID,
             }) as { name: string; message: string; data?: any }
+            const repair = AsyncRepair.classify(error.data?.statusCode ?? e?.statusCode, error.data?.message ?? rawError)
+            if (repair && !repairedAsync && !responseStarted && streamInput.nativeHistory &&
+                streamInput.historyFor && !input.abort.aborted) {
+              repairedAsync = true
+              await AsyncRepair.reject(input.sessionID, streamInput.model, streamInput.plan, repair)
+              await refreshHistory()
+              SessionTrace.append({ sessionID: input.sessionID, kind: "request.failed",
+                messageID: input.assistantMessage.id, data: { recovery: "emulated_async_tools", reason: repair } })
+              continue
+            }
             if (MessageV2.ContextOverflowError.isInstance(error)) {
               log.warn("context overflow detected, triggering compaction", {
                 sessionID: input.sessionID,
@@ -1127,6 +1180,9 @@ export namespace SessionProcessor {
           const p = await MessageV2.parts(input.assistantMessage.id)
           for (const part of p) {
             if (part.type === "tool" && part.state.status !== "completed" && part.state.status !== "error") {
+              // Async calls keep running after the turn ends or is stopped (E-1);
+              // their own result, cancel or deadline ends them.
+              if (part.async?.phase === "running" || AsyncCalls.owns(input.sessionID, part.callID)) continue
               await Session.updatePart({
                 ...part,
                 state: {
