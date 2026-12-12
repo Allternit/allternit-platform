@@ -89,7 +89,10 @@ export async function turnOn(capability: MacCapability): Promise<TurnOnResult> {
 export async function turnOff(capability: MacCapability): Promise<{ capability: MacCapability; enabled: false }> {
   await setAccess(capability, false);
   enabledSet.delete(capability);
-  if (enabledSet.size === 0) setLoginItem(false);
+  // Unregister only when the host itself confirms every switch is off: the in-memory
+  // set is empty after a launch where the host was down, and must not decide alone.
+  const now = await status();
+  if (now.running && MAC_CAPABILITIES.every((c) => !now.access[c])) setLoginItem(false);
   return { capability, enabled: false };
 }
 

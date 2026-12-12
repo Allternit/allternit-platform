@@ -16,6 +16,8 @@ import path from 'node:path';
 
 export const MAC_HOST_SOCKET = path.join(os.homedir(), 'Library', 'Application Support', 'Allternit', 'native-host.sock');
 const SOCKET_NAME = 'native-host.sock';
+/** Apple Developer Team ID that signs Allternit Desktop and the host. */
+const ALLTERNIT_TEAM_ID = 'MQ85968PQP';
 const CONNECT_TIMEOUT_MS = 5000;
 const READ_TIMEOUT_MS = 5000;
 const WRITE_TIMEOUT_MS = 20000;
@@ -29,6 +31,9 @@ export function macHostSocketCandidates(): string[] {
   const groups = path.join(os.homedir(), 'Library', 'Group Containers');
   try {
     for (const name of fs.readdirSync(groups)) {
+      // Only our own team-prefixed group: macOS keeps other developers' apps out of it,
+      // so no other app can plant a socket there and pose as the host.
+      if (!name.startsWith(`${ALLTERNIT_TEAM_ID}.`)) continue;
       const p = path.join(groups, name, SOCKET_NAME);
       if (fs.existsSync(p)) out.push(p);
     }
