@@ -235,7 +235,7 @@ mod tests {
 
     async fn pool() -> PgPool {
         let db = test_pool().await;
-        sqlx::raw_sql(&include_str!("../../migrations_pg/187_runtime_device_capabilities.sql").replace("public.", ""))
+        sqlx::raw_sql(&include_str!("../../migrations_pg/190_runtime_device_capabilities.sql").replace("public.", ""))
             .execute(&db)
             .await
             .unwrap();
@@ -300,7 +300,7 @@ mod tests {
         use tower::ServiceExt;
 
         let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
-        sqlx::raw_sql(include_str!("../../migrations_pg/187_runtime_device_capabilities.sql").replace("public.", "").as_str())
+        sqlx::raw_sql(include_str!("../../migrations_pg/190_runtime_device_capabilities.sql").replace("public.", "").as_str())
             .execute(&state.db)
             .await
             .unwrap();

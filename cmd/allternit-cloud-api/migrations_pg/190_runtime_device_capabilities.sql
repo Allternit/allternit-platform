@@ -1,4 +1,4 @@
--- 187_runtime_device_capabilities.sql
+-- 190_runtime_device_capabilities.sql
 -- Native Mac host (CONTRACT-device-mac-2026-12-11, step 10): the capability
 -- states Desktop reports for a Mac (`mac:<uuid>`) or Windows (`win:<uuid>`)
 -- device, plus a "turn off" requested from another surface that Desktop
