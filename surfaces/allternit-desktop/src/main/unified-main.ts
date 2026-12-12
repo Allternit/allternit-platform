@@ -143,6 +143,7 @@ import { acuGatewayManager } from './acu-gateway-manager.js';
 import { phoneRemoteManager } from './phone-remote-manager.js';
 import { phoneService } from './phone-service.js';
 import { registerPhoneIpc } from './phone-ipc.js';
+import { registerMacHostIpc } from './mac-host-service.js';
 import { registerPhoneLinkIpc } from './phone-link-ipc.js';
 import { registerVoiceKeysIpc } from './voice-keys-ipc.js';
 import { registerSelfHostCredentialsIpc } from './selfhost-credentials-ipc.js';
@@ -4072,6 +4073,8 @@ ipcMain.handle('decision-runtime:get-status', () => decisionRuntimeManager.getSt
 // Phone, Phone Link, voice keys and self-host credentials all read secure-store
 // secrets, so their handlers wait for the Keychain unlock first.
 registerPhoneIpc(handleGuardedSecrets);
+// This Mac device access (calendar, reminders, contacts, location): login item + permission request.
+registerMacHostIpc(handleGuarded);
 // Phone Link: setup for using the AI apps signed in on the user's phone.
 registerPhoneLinkIpc(handleGuardedSecrets);
 // Voice provider keys (Settings › Voice) in secure-store, plus the Paste button's clipboard read.
