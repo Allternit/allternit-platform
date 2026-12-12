@@ -444,6 +444,7 @@
         }
       ],
       "extendInfo": {
+        "LSHasLocalizedDisplayName": true,
         "NSAppleEventsUsageDescription": "Allternit uses automation to carry out computer-use actions you approve, and sends a text message through Messages only after you approve it.",
         "NSMicrophoneUsageDescription": "Allternit uses the microphone for voice calls and on-device dictation.",
         "NSBluetoothAlwaysUsageDescription": "Allternit uses Bluetooth so this Mac can act as a keyboard and mouse for your own iPhone, after you pair them.",

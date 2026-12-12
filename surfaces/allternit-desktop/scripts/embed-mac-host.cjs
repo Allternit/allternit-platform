@@ -3,7 +3,12 @@
  * Embeds the native Mac host (native/mac-host, "Allternit Native.app") as a
  * login item inside the Desktop app (native-mac plan step 2).
  *
- *   <App>.app/Contents/Library/LoginItems/Allternit Native.app
+ *   <App>.app/Contents/Library/LoginItems/Allternit.app
+ *
+ * The embedded name "Allternit.app" is what Shortcuts and Spotlight show. NEVER
+ * change it after the first release: macOS background items keep the old path
+ * and the login item stops starting (spike 12-12, launchd exit 78; only a
+ * global `sfltool resetbtm` clears it).
  *
  * As an electron-builder afterPack hook: copies the built host and signs it,
  * inside-out, before electron-builder seals the app. Skips with a log line when
@@ -23,7 +28,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const HOST_NAME = 'Allternit Native.app';
+const HOST_NAME = 'Allternit Native.app'; // build output of native/mac-host/build.sh
+const EMBEDDED_NAME = 'Allternit.app'; // fixed forever once released: see header
 const HOST_BUILD = path.join(__dirname, '..', 'native', 'mac-host', 'build', HOST_NAME);
 
 function resolveIdentity(wanted) {
@@ -64,7 +70,7 @@ function hostEntitlements(host, tmp) {
 
 /** Copies the host into the app and signs the host only (the outer app is signed after). */
 function embedHost(app, identity, hostSource) {
-  const dest = path.join(app, 'Contents', 'Library', 'LoginItems', HOST_NAME);
+  const dest = path.join(app, 'Contents', 'Library', 'LoginItems', EMBEDDED_NAME);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'allternit-mac-host-'));
   try {
     const ent = hostEntitlements(hostSource, tmp);
@@ -110,7 +116,7 @@ exports.default = async function embedMacHost(context) {
   }
   const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   embedHost(app, identity, HOST_BUILD);
-  console.log(`[mac-host] Embedded ${HOST_NAME} in Contents/Library/LoginItems (${identity.name}).`);
+  console.log(`[mac-host] Embedded ${EMBEDDED_NAME} in Contents/Library/LoginItems (${identity.name}).`);
 };
 
 if (require.main === module) {
