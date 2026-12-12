@@ -71,7 +71,8 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
     catch (e) {
         notice(e.message||String(e),true);if(e.detail?.error==='duplicate_order'&&e.detail.order_id&&staff())$('notice').append(button('Open existing order',()=>selectOrder(e.detail.order_id)));
     } }
-    function rpc(method, params = {}) { const id = next++; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error('The host did not respond. Sign in or retry.')); }, 30000); pending.set(id, { resolve, reject, timer }); parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*'); }); }
+    const guestMode = typeof deliveryGuest === 'function';
+    function rpc(method, params = {}) { if (guestMode) return deliveryGuest(method, params); const id = next++; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error('The host did not respond. Sign in or retry.')); }, 30000); pending.set(id, { resolve, reject, timer }); parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*'); }); }
     async function tool(name, args = {}, scope = S.ws) { const r = await rpc('tools/call', { name, arguments: { ...args, ...(scope ? { workspace_id: scope } : {}) } }); const v = r?.structuredContent ?? JSON.parse(r?.content?.find(c => c.type === 'text')?.text || '{}'); if (r?.isError) {
         if (['unauthorized', 'invalid_token', 'session_required'].includes(v.error)) {
             stopGPS();
@@ -95,7 +96,7 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
     function orderSource(o){const store=arr(S.boot.stores).find(x=>x.id===o.store_id),rep=arr(S.boot.reps).find(x=>x.id===o.rep_id);return [store?.name,rep?.name?'Rep '+rep.name:null].filter(Boolean).join(' · ')||o.customer_name||'New order';}
     function capacityBar(used,capacity,incomplete=false){const bar=el('div','capacity-track'),fill=el('div','capacity-fill '+(used>capacity?'danger':used>capacity*.85?'amber':''));fill.style.width=Math.min(100,capacity>0?used/capacity*100:0)+'%';bar.setAttribute('role','meter');bar.setAttribute('aria-label',`${incomplete?'At least ':''}${used} of ${capacity} units`);bar.setAttribute('aria-valuenow',String(used));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(capacity));bar.append(fill);return bar;}
     function emptyState(parent,headline,copy,name='inbox'){const n=el('div','empty');append(n,icon(name),el('h3','',headline),el('p','',copy));parent.append(n);}
-    function launch() { const q = new URLSearchParams(location.search), m = document.querySelector('meta[name=delivery-launch]'); let v = {...S.launchContext}; try {
+    function launch() { if(guestMode)return {}; const q = new URLSearchParams(location.search), m = document.querySelector('meta[name=delivery-launch]'); let v = {...S.launchContext}; try {
         if (m)
             v = JSON.parse(m.content);
     }
@@ -160,7 +161,7 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
         return; S.boot = b; S.workspace = b.workspace || null; S.role = b.role || null; if (!S.workspace) {
         chooseWorkspace(b.workspaces);
         return;
-    } S.ws = S.workspace.id; S.date = localDate(); $('workspace').textContent = S.workspace.name; $('zone').textContent = zone(); $('role').textContent = S.role || ''; await refresh(); const context = launch(), order = context.order || context.intake; if (order && staff())
+    } S.ws = S.workspace.id; S.date = localDate(); $('workspace').textContent = S.workspace.name; $('zone').textContent = zone(); $('role').textContent = guestMode ? 'Guest dispatcher' : S.role || ''; await refresh(); const context = launch(), order = context.order || context.intake; if (order && staff())
         await selectOrder(order); }
     function chooseWorkspace(list = S.boot.workspaces) { main.replaceChildren(el('h2', '', 'Choose your crew workspace')); for (const w of arr(list))
         main.append(button(w.name || w.id, () => bootstrap(w.id))); main.append(form('Create workspace', p => { const name = field(p, 'Workspace name', 'name'), brand = field(p, 'Customer-facing brand', 'brand_name'), tz = field(p, 'Timezone', 'tz', 'America/Chicago'); name.required = true; return () => ({ name: name.value, brand_name: brand.value, tz: tz.value }); }, async (data) => { const v = await tool('delivery_bootstrap', { op: 'create_workspace', data }, null); await bootstrap(v.workspace.id); }), form('Accept invitation', p => { const code = field(p, 'Invitation code', 'code'); code.required = true; return () => code.value; }, async (code) => { const v = await tool('delivery_bootstrap', { op: 'accept_invite', code }, null); await bootstrap(v.workspace_id); })); }
@@ -534,11 +535,13 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
     function review(messages, title) { const immutable = arr(messages).map(m => Object.freeze({ ...m })); S.review = immutable; const content = el('div'), checks = []; for (const m of immutable) {
         const c = textCard(m);
         const valid = m.status === 'held' && !m.preview && !m.blocked && m.recipient_e164 && m.body && m.body_hash && Date.parse(m.expires_at) > Date.now();
+        if(guestMode){content.append(c);continue;}
         const check = field(c, 'Include this exact text', 'include', !!valid, 'checkbox');
         check.disabled = !valid;
         checks.push({ m, check });
         content.append(c);
-    } const results = el('div'); const actions = el('div', 'row sticky'); const approve = button('Approve selected exact texts', async () => { const chosen = checks.filter(x => x.check.checked && !x.check.disabled).map(x => ({ message_id: x.m.id || x.m.message_id, body_hash: x.m.body_hash })); if (!chosen.length)
+    } if(guestMode){content.append(el('p','muted','Updates stay on hold until a signed-in crew member reviews them.'));dialog(title,content);return;}
+    const results = el('div'); const actions = el('div', 'row sticky'); const approve = button('Approve selected exact texts', async () => { const chosen = checks.filter(x => x.check.checked && !x.check.disabled).map(x => ({ message_id: x.m.id || x.m.message_id, body_hash: x.m.body_hash })); if (!chosen.length)
         throw Error('Select an eligible held text.'); approve.disabled = true; try {
         const v = await tool('delivery_approve_texts', { surface: 'delivery_app', approvals: chosen });
         results.replaceChildren(...arr(v.results).map(r => el('p', r.status === 'queued' ? 'success' : 'error', `${r.message_id}: ${r.status}${r.code ? ' · ' + r.code : ''}`)));
@@ -571,7 +574,7 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
     function settings() { main.append(el('h2', '', 'Workspace settings')); if (!staff()) {
         empty(main, 'Settings require an owner or dispatcher.');
         return;
-    } const w = S.workspace; main.append(form('Workspace details', p => {
+    } const w = S.workspace; if(!guestMode)main.append(form('Workspace details', p => {
         const refs={},groups=[
             ['Brand',[['Brand name','brand_name'],['Logo HTTPS URL','logo_url'],['Primary color','color_primary'],['Accent color','color_accent']]],
             ['Locations',[['Warehouse name','warehouse_name'],['Warehouse address','warehouse_address'],['Warehouse latitude','warehouse_lat','number'],['Warehouse longitude','warehouse_lng','number'],['Dump address','dump_address'],['Dump latitude','dump_lat','number'],['Dump longitude','dump_lng','number']]],
@@ -737,7 +740,7 @@ main[data-view=Inbox]{display:flex;flex-direction:column;overflow:hidden}
             catch(e){stopGPS();S.opted=false;throw e;}});
         },e=>{stopGPS();S.opted=false;notice('Location sharing stopped: '+e.message,true);},{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
     }
-    window.addEventListener('message', event => { if (event.source !== parent || event.data?.jsonrpc !== '2.0')
+    window.addEventListener('message', event => { if (guestMode || event.source !== parent || event.data?.jsonrpc !== '2.0')
         return; const msg = event.data; if (msg.id != null && !msg.method) {
         const p = pending.get(msg.id);
         if (p) {
