@@ -102,6 +102,7 @@ pub const ERASE: &[(&str, &str)] = &[
     // folders and the folders of spaces they made, their memberships, then the
     // spaces they made (other members' placements there cascade, which puts
     // those items back in their owners' private spaces).
+    ("space_private_profiles", "user_id = $1"),
     ("space_items", OWNER_USER),
     ("space_folders", "(owner_user_id = $1 AND space_id IS NULL) OR space_id IN (SELECT id FROM spaces WHERE owner_user_id = $1)"),
     ("space_members", "user_id = $1 OR space_id IN (SELECT id FROM spaces WHERE owner_user_id = $1)"),

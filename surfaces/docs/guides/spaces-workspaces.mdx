@@ -1,0 +1,47 @@
+---
+title: Spaces as workspaces
+description: Switch between named Spaces and edit their identity, with a preview of the name and logo.
+---
+
+<Note>
+The app-wide switcher and identity editor described here are prepared in source and are not released. The existing Projects Spaces beta is separate. New controls require updated clients and the workspace service. This page does not confirm Desktop, web, PWA or store availability.
+</Note>
+
+Spaces organize projects, folders and artifacts. Each account has one personal Space, initially called **Private**, and can create team Spaces. A Space is a workspace for this content. Personal chats, bots, computers, tools, settings and billing remain account-wide.
+
+## Turn on the beta
+
+Open **Settings → Labs → Spaces · Beta**. It is off by default. The preference applies to the current browser or app. Turning it off restores the flat Projects view and keeps your Spaces and their content.
+
+## Switch workspaces
+
+Use the workspace name below the wordmark in the desktop rail, or in the phone app menu. Choose a Space to open its Projects. The Projects page also has Space buttons.
+
+Selection is saved per signed-in account on that device. It survives navigation and app restarts. Web tabs in the same browser update their selection together. Devices can keep different selections. Switching does not stop a running agent or move an existing conversation.
+
+If a Space is deleted or you lose membership, a successful refresh returns you to Private. If the service cannot be reached, retry; an unavailable team workspace must not be shown as your personal workspace.
+
+## Create or edit identity
+
+Choose **New Space** from the switcher. Owners can choose **Edit this Space** for an existing Space, including their personal Space.
+
+The Studio editor fills the window. On desktop, the identity controls sit on the left and a large live preview sits on the right. Switch the preview between **Desktop rail** and **Phone drawer**. On phones, the editor has a cropped drawer preview above the controls, with **Cancel** and **Save** or **Create** in the top bar.
+
+1. Enter a name of up to 80 characters.
+2. Choose a color swatch. An existing custom color stays saved until you choose another color.
+3. Upload a small image as the logo, or remove the current logo.
+4. Review the name and logo preview, then save.
+
+The web editor accepts PNG, JPEG and WebP images under 5 MB. Native apps accept supported images under 5 MB. Clients resize the image before saving. The server accepts embedded PNG/JPEG icons up to 64 KiB including the data URL, with dimensions up to 1024 pixels. It does not fetch external logo URLs or accept SVG.
+
+Draft edits do not change the saved identity until Save succeeds. Cancel discards them. If the workspace service is older than the editor, update the service before saving.
+
+## Team access
+
+Add existing Allternit accounts by email from the workspace's member settings. This does not send an invitation. Owners edit the team identity and membership. Members see the projects and artifacts placed in that Space.
+
+Project sharing exposes a read-only summary. Membership does not give teammates access to the owner's private project conversations, runs or files. Renaming a Space does not change these permissions. Renaming Private does not turn it into a team Space.
+
+The cloud console's organization/admin workspaces are a separate resource. These Spaces do not create a new billing or account boundary.
+
+See [Spaces API](/api/spaces), [Terminal Spaces](/cli/spaces) and [Projects redesign](/guides/projects-redesign-preview).

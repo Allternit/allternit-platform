@@ -78,6 +78,9 @@ struct NativeSpace: Decodable, Identifiable, Hashable {
     let name: String
     let kind: String
     let role: String
+    let color: String?
+    let logo: String?
+    let identity_version: Int?
     let members: [Member]
 }
 struct NativeSpaceItem: Decodable, Identifiable {
@@ -106,6 +109,15 @@ struct NativeSpacesClient {
     }
     func create(_ name: String) async throws -> NativeSpace {
         try await cloud.request("POST", "spaces", body: ["name": name])
+    }
+    func identity(_ id: String?, name: String, color: String, logo: String) async throws -> NativeSpace {
+        let account = await MainActor.run { AuthManager.shared.currentUserId }
+        let spaces = try await list()
+        guard spaces.first(where: { $0.kind == "private" })?.identity_version == 1 else {
+            throw NSError(domain: "Spaces", code: 503, userInfo: [NSLocalizedDescriptionKey: "Update the workspace service before saving names and logos."])
+        }
+        guard await MainActor.run(body: { account != nil && account == AuthManager.shared.currentUserId }) else { throw CancellationError() }
+        return try await cloud.request(id == nil ? "POST" : "PATCH", id.map { "spaces/\(projectsPathComponent($0))" } ?? "spaces", body: ["name": name, "color": color, "logo": logo])
     }
     func rename(_ space: NativeSpace, name: String) async throws -> NativeSpace {
         try await cloud.request("PATCH", "spaces/\(projectsPathComponent(space.id))", body: ["name": name])

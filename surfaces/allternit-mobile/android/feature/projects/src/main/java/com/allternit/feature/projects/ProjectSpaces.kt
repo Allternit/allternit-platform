@@ -16,20 +16,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Account shelves are cloud-owned; placement alone crosses the selected-runtime proxy. */
-internal class ProjectSpacesState(val accountKey: String?) {
+internal class ProjectSpacesState(val accountKey: String?, initialSelection: String = "private", private val persist: (String) -> Unit = {}) {
     private val boundary = SpaceLoadBoundary(accountKey)
     var revision by mutableLongStateOf(0L); private set
     private val gate = Mutex()
     var spaces by mutableStateOf<List<JsonObject>>(emptyList()); private set
     var items by mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()); private set
-    var selected by mutableStateOf("private")
+    private var chosen by mutableStateOf(initialSelection)
+    var selected: String
+        get() = chosen
+        set(value) { chosen = value; persist(value) }
     var folder by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var ready by mutableStateOf(false); private set
     val placedIds get() = items.filterKeys { it != "private" }.values.flatten().filter { it.str("type") == "project" }.mapNotNull { it.str("id") }.toSet()
     val selectedIds get() = items[selected].orEmpty().filter { it.str("type") == "project" }.mapNotNull { it.str("id") }.toSet()
-    fun contains(p: LibraryProject) = if (!ready) true else if (selected == "private") p.canonicalProjectId !in placedIds else p.canonicalProjectId in selectedIds
+    fun contains(p: LibraryProject) = if (!ready) selected == "private" else if (selected == "private") p.canonicalProjectId !in placedIds else p.canonicalProjectId in selectedIds
 
     fun invalidate(message: String? = null) {
         boundary.invalidate(); revision++
@@ -66,17 +69,22 @@ internal class ProjectSpacesState(val accountKey: String?) {
             if (spaces.none { it.str("id") == selected }) { selected = "private"; folder = null }
         } finally { busy = false }
     }
-    suspend fun change(method: String, path: String, body: JsonElement? = null, runtime: Boolean = false) {
-        if (busy || accountKey == null || accountKey != WorkspaceRuntime.accountKey) return
-        gate.withLock {
-            if (accountKey != WorkspaceRuntime.accountKey) return@withLock
+    suspend fun change(method: String, path: String, body: JsonElement? = null, runtime: Boolean = false): Boolean {
+        if (busy || accountKey == null || accountKey != WorkspaceRuntime.accountKey) return false
+        return gate.withLock {
+            if (accountKey != WorkspaceRuntime.accountKey) return@withLock false
             invalidate()
             val ticket = boundary.ticket()
             busy = true; error = null
             try {
                 val r = if (runtime) WorkspaceRuntime.send(method, path, body) else LibraryNet.cloud(method, path, body)
-                if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return@withLock
-                if (r is ApiResult.Ok) loadUnlocked() else invalidate(r.friendly("update this space"))
+                if (!boundary.accepts(ticket, WorkspaceRuntime.accountKey)) return@withLock false
+                if (r is ApiResult.Ok) {
+                    val savedId = r.value.obj?.str("id")
+                    loadUnlocked()
+                    if (method == "POST" && path == "spaces" && savedId != null && ready) selected = savedId
+                    ready
+                } else { invalidate(r.friendly("update this space")); false }
             } finally { busy = false }
         }
     }
@@ -84,12 +92,18 @@ internal class ProjectSpacesState(val accountKey: String?) {
 
 @Composable
 internal fun ProjectSpaceShelves(state: ProjectSpacesState, projects: List<LibraryProject>, onReload: () -> Unit, launch: (suspend () -> Unit) -> Unit) {
+    var identityEditor by remember(state) { mutableStateOf(false) }
+    var createIdentity by remember(state) { mutableStateOf(false) }
     var manage by remember(state, WorkspaceRuntime.accountKey) { mutableStateOf(false) }
     var summaryId by remember(state, state.selected, WorkspaceRuntime.accountKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.revision, state.error, state.selected, WorkspaceRuntime.accountKey) { summaryId = null }
     val summary = state.summary(summaryId)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Spaces · Beta")
+        Row {
+            TextButton(enabled = state.ready && !state.busy, onClick = { createIdentity = true; identityEditor = true }) { Text("Create workspace") }
+            if (state.spaces.firstOrNull { it.str("id") == state.selected }.str("role") == "owner") TextButton(enabled = state.ready && !state.busy, onClick = { createIdentity = false; identityEditor = true }) { Text("Edit workspace") }
+        }
         if (!state.ready && state.error != null) Text("Spaces unavailable · showing your local Projects.")
         if (state.busy) LibrarySpinner("Loading Spaces")
         state.error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }); TextButton(enabled = !state.busy, onClick = onReload) { Text("Retry Spaces") } }
@@ -108,19 +122,18 @@ internal fun ProjectSpaceShelves(state: ProjectSpacesState, projects: List<Libra
             if (items.isEmpty() && state.selected != "private") Text("No shared items yet. Move a project here from its menu.")
         }
     }
-    if (manage) SpaceManager(state, onBack = { manage = false }, launch = launch)
+    if (identityEditor) WorkspaceIdentityEditor(state, if (createIdentity) null else state.spaces.firstOrNull { it.str("id") == state.selected }, onClose = { identityEditor = false }, onSaved = { identityEditor = false })
+    if (manage) SpaceManager(state, onBack = { manage = false }, onIdentity = { target -> manage = false; createIdentity = target == null; identityEditor = true }, launch = launch)
     summary?.let { item -> AlertDialog(onDismissRequest = { summaryId = null }, title = { Text(item.str("title") ?: "Shared item") }, text = {
         Column { Text(item.str("description") ?: "Read-only summary"); item.str("instructions")?.let { Text(it) }; Text("Team membership shares this summary. Owner-only threads and files are not accessible here.") }
     }, confirmButton = { TextButton(onClick = { summaryId = null }) { Text("Done") } }) }
 }
 
 @Composable
-private fun SpaceManager(state: ProjectSpacesState, onBack: () -> Unit, launch: (suspend () -> Unit) -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun SpaceManager(state: ProjectSpacesState, onBack: () -> Unit, onIdentity: (JsonObject?) -> Unit, launch: (suspend () -> Unit) -> Unit) {
     var email by remember { mutableStateOf("") }
     var memberRole by remember { mutableStateOf("member") }
     var folderName by remember { mutableStateOf("") }
-    var rename by remember(state.selected) { mutableStateOf(state.spaces.firstOrNull { it.str("id") == state.selected }.str("name") ?: "") }
     val space = state.spaces.firstOrNull { it.str("id") == state.selected }
     val owner = space.str("role") == "owner"
     val id = LibraryNet.escape(state.selected)
@@ -132,13 +145,11 @@ private fun SpaceManager(state: ProjectSpacesState, onBack: () -> Unit, launch: 
                     Text("Existing accounts only. This does not send email invitations.")
                     state.error?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     if (state.busy) LibrarySpinner("Updating Spaces")
-                    LibraryField("New team space", name, "Name", "spaceName") { name = it }
-                    TextButton(enabled = !state.busy && name.isNotBlank(), onClick = { launch { state.change("POST", "spaces", buildJsonObject { put("name", name.trim()) }) } }) { Text("Create team space") }
+                    TextButton(enabled = state.ready && !state.busy, onClick = { onIdentity(null) }) { Text("New Space") }
                     if (state.selected != "private") {
                         Text(space.str("name") ?: "Team space")
                         if (owner) {
-                            LibraryField("Rename space", rename, "Name", "spaceRename") { rename = it }
-                            TextButton(enabled = !state.busy && rename.isNotBlank(), onClick = { launch { state.change("PATCH", "spaces/$id", buildJsonObject { put("name", rename.trim()) }) } }) { Text("Save name") }
+                            TextButton(enabled = state.ready && !state.busy, onClick = { onIdentity(space) }) { Text("Edit this Space") }
                             LibraryField("Existing account email", email, "Email", "spaceMemberEmail") { email = it }
                             PillRow(listOf("member", "owner"), memberRole, { it.replaceFirstChar { c -> c.uppercase() } }, { "spaceRole$it" }) { memberRole = it }
                             TextButton(enabled = !state.busy && email.isNotBlank(), onClick = { launch { state.change("POST", "spaces/$id/members", buildJsonObject { put("email", email.trim()); put("role", memberRole) }) } }) { Text("Add or update existing member") }

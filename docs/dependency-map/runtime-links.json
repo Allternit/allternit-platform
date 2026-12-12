@@ -771,6 +771,30 @@
       "label": "Project session membership",
       "kind": "module",
       "path": "allternit/cmd/allternit-api/src/project_session_routes.rs"
+    },
+    {
+      "id": "allternit/cmd/allternit-api/src/project_space.rs",
+      "label": "Runtime workspace bridge",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-api/src/project_space.rs"
+    },
+    {
+      "id": "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs",
+      "label": "Account Spaces",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
+    },
+    {
+      "id": "allternit/cmd/gizzi-code/src/cli/spaces",
+      "label": "Terminal workspaces",
+      "kind": "module",
+      "path": "allternit/cmd/gizzi-code/src/cli/spaces"
+    },
+    {
+      "id": "allternit-ai/src/lib/spaces",
+      "label": "Workspace cloud client",
+      "kind": "module",
+      "path": "allternit-ai/src/lib/spaces"
     }
   ],
   "edges": [
@@ -2274,6 +2298,33 @@
         "allternit-ai/src/shell",
         "allternit/surfaces/allternit-desktop/src/preload/index.ts",
         "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/cli/spaces",
+      "target": "allternit/cmd/allternit-api/src/project_space.rs",
+      "kind": "Authenticated GET/POST/PATCH /api/v1/spaces through the paired owner runtime",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/cli/spaces/client.ts",
+        "allternit/cmd/allternit-api/src/project_space.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/project_space.rs",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs",
+      "kind": "SignedAccountCloud forwards bounded workspace identity for the paired owner only",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/project_space.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/spaces",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs",
+      "kind": "Account-authenticated Spaces identity and shelf APIs, independent of the selected computer",
+      "evidence": [
+        "allternit-ai/src/lib/spaces/client.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
       ]
     }
   ]

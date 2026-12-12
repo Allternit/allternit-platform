@@ -1530,6 +1530,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     onPickMode = ::pickMode,
                     // Wordmark: the current mode's home (Home = new chat page, Code home, ACI home, Bots root), drawer closes.
                     onHome = { pickMode(mode); setDrawer(false) },
+                    onWorkspaceProjects = { openPage(ShellPage.Section(RailRow("projects", "Projects", com.allternit.core.design.R.drawable.ph_folder))); setDrawer(false) },
                     botsWaiting = botsStore.waitingCount,
                     onOpenSession = {
                         openSession(it)
