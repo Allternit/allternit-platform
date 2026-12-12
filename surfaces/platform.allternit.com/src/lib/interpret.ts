@@ -13,6 +13,7 @@ export const OPERATIONS = [
 ] as const;
 
 const REASONS: Record<Code, string> = {
+  'guest-turns-exhausted': 'The guest has used all available turns.',
   unauthorized: 'Sign in again to view your account.',
   forbidden: 'This account does not have access.',
   'not-found': 'Interpret is not available for this account or deployment.',

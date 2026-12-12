@@ -3,6 +3,7 @@ mod agency;
 mod guest;
 mod media;
 mod policy;
+mod profile;
 mod providers;
 mod routes;
 mod store;
@@ -11,7 +12,9 @@ mod tests;
 mod transport;
 mod types;
 mod worker;
-pub fn routes(state: std::sync::Arc<crate::ApiState>) -> axum::Router<std::sync::Arc<crate::ApiState>> {
+pub fn routes(
+    state: std::sync::Arc<crate::ApiState>,
+) -> axum::Router<std::sync::Arc<crate::ApiState>> {
     routes::routes(state).merge(agency::routes())
 }
 pub use worker::{erase_user, start};

@@ -6,8 +6,17 @@
 //! log or a Referer header. The public join exchanges the invite for a
 //! session-bound guest bearer that holds track b. Only SHA-256 hashes of the
 //! invite secret and the guest token are stored (the same `hash` 183's
-//! invites and tickets use). Bearer enforcement on turns and streams is step
-//! 1.3b, which calls [`authenticate_guest`].
+//! invites and tickets use).
+//!
+//! Enforcement (step 1.3b): an `igt_` bearer is accepted only for its own
+//! session and only on [`guest_route_allowed`] routes (agency::session_gate,
+//! store::caller_in). Each accepted turn counts against the invite's
+//! maxTurns ([`admit_turn`]); each billed job on the guest's track adds its
+//! reserved ceiling to spend_microusd ([`charge`], worker::prepare) and the
+//! unused part comes back at settlement ([`GUEST_REFUND_SQL`], store::settle).
+//! The reservation itself still goes through store::reserve, so the agency's
+//! monthly cap and the sponsor's wallet carry guest spend like staff spend.
+//! Guests exist only on agency-sponsored sessions.
 use super::{
     agency,
     routes::{controller, reply, Body},
@@ -17,7 +26,7 @@ use super::{
 use crate::ApiState;
 use axum::{
     extract::{ConnectInfo, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{json, Value};
@@ -34,6 +43,8 @@ pub(crate) const GUEST_MAX_SECONDS: i32 = 1800;
 const INVITE_TTL_SECONDS: i64 = 300;
 /// Guest bearers carry this prefix so 1.3b can tell them from account tokens.
 pub(crate) const GUEST_TOKEN_PREFIX: &str = "igt_";
+/// Guest participants hold track b as `guest:<guestId>`.
+pub(crate) const GUEST_PRINCIPAL_PREFIX: &str = "guest:";
 /// Join attempts per IP per minute; `INTERPRET_GUEST_JOIN_RPM` overrides.
 const JOIN_RPM_DEFAULT: u32 = 10;
 
@@ -43,10 +54,12 @@ pub(crate) const INVITE_USED: &str = "invite-used";
 pub(crate) const GUESTS_DISABLED: &str = "guests-disabled";
 pub(crate) const BUDGET_EXHAUSTED: &str = "budget-exhausted";
 pub(crate) const RATE_LIMITED: &str = "rate-limited";
+/// Not a join error: a live guest that used every turn its invite allows.
+pub(crate) const GUEST_TURNS_EXHAUSTED: &str = "guest-turns-exhausted";
 
 /// One-use claim. The predicate is what makes the invite single-use and
 /// time-bound under concurrency: two joins race, one row changes.
-pub(crate) const CLAIM_INVITE_SQL: &str = "UPDATE interpret_guest_invites SET used_at=now(), used_by=$2, consent_version=$3, max_spend_microusd=COALESCE($4, max_spend_microusd) WHERE id=$1 AND used_at IS NULL AND expires_at > now() RETURNING session_id";
+pub(crate) const CLAIM_INVITE_SQL: &str = "UPDATE interpret_guest_invites SET used_at=now(), used_by=$2, consent_version=$3, max_spend_microusd=COALESCE($4, max_spend_microusd) WHERE id=$1 AND used_at IS NULL AND expires_at > clock_timestamp() RETURNING session_id";
 
 const AUTH_GUEST_SQL: &str = "SELECT g.id,g.participant_id,g.principal_id,g.token_hash,g.language,g.expires_at,i.max_turns,i.max_seconds,i.max_spend_microusd,g.turns_used,g.spend_microusd FROM interpret_guests g JOIN interpret_guest_invites i ON i.id=g.invite_id JOIN interpret_participants p ON p.id=g.participant_id AND p.session_id=g.session_id AND p.user_id=g.principal_id AND p.track='b' AND p.active JOIN interpret_sessions s ON s.id=g.session_id AND s.deleted_at IS NULL AND s.expires_at>now() WHERE g.token_hash=$1 AND g.session_id=$2 AND g.revoked_at IS NULL AND g.expires_at>now()";
 
@@ -64,6 +77,10 @@ pub(crate) fn guest_error(code: &'static str) -> Error {
             "The agency's interpretation allowance has no room for a guest.",
         ),
         RATE_LIMITED => (429, "Too many join attempts. Try again in a minute."),
+        GUEST_TURNS_EXHAUSTED => (
+            403,
+            "This guest link has used all of its turns. Ask for a new one.",
+        ),
         _ => (400, "Guest request refused."),
     };
     let mut e = Error::new(status, code, message);
@@ -140,15 +157,136 @@ fn join_limiter() -> &'static Arc<crate::RateLimiter> {
 
 /// Per-guest spend ceiling: the agency's guestMaxSpendMicrousd, never more
 /// than what is left of the agency's monthly cap.
-pub(crate) fn guest_spend_cap(policy: &Value, remaining: i64) -> i64 {
-    policy["guestMaxSpendMicrousd"]
-        .as_i64()
-        .map_or(remaining, |g| g.min(remaining))
+pub(crate) fn guest_spend_cap(guest_max: Option<i64>, remaining: i64) -> i64 {
+    guest_max.map_or(remaining, |g| g.min(remaining))
 }
+
+/// Guests are sponsored by an agency only (decision 2026-12-10).
+fn personal_refused() -> Error {
+    let mut e = Error::new(
+        403,
+        GUESTS_DISABLED,
+        "Guests can join only agency-sponsored two-person conversations.",
+    );
+    e.known_rejected = true;
+    e
+}
+
+fn guest_denied() -> Error {
+    Error::new(401, "unauthorized", "This guest link is no longer valid.")
+}
+
+/// The bearer, when it is a guest token. Account tokens return None.
+pub(crate) fn guest_bearer(h: &HeaderMap) -> Option<&str> {
+    h.get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| t.starts_with(GUEST_TOKEN_PREFIX))
+}
+
+/// The only routes a guest bearer reaches, all under its own
+/// `/api/v1/interpret/sessions/:sid`: read the session, open a track
+/// connection (its ticket then admits the `/stream` websocket), submit a turn,
+/// and leave (remove its own participant). Everything else is refused.
+pub(crate) fn guest_route_allowed(method: &Method, path: &str, sid: Uuid) -> bool {
+    let base = format!("/api/v1/interpret/sessions/{sid}");
+    let Some(rest) = path.strip_prefix(base.as_str()) else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    match (method.as_str(), rest) {
+        ("GET", "") | ("POST", "/connections") | ("POST", "/turns") | ("GET", "/stream") => true,
+        ("DELETE", r) => r
+            .strip_prefix("/participants/")
+            .is_some_and(|p| p.parse::<Uuid>().is_ok()),
+        _ => false,
+    }
+}
+
+/// Turn admission decision, separate from storage so every case is testable.
+pub(crate) fn turn_admission(live: bool, used: i32, max: i32) -> Result<()> {
+    if !live {
+        return Err(guest_denied());
+    }
+    if used >= max {
+        return Err(guest_error(GUEST_TURNS_EXHAUSTED));
+    }
+    Ok(())
+}
+
+/// Spend admission: a guest without a recorded ceiling is refused (fail
+/// closed); otherwise the reserved ceiling must fit what is left.
+pub(crate) fn spend_admission(live: bool, spent: i64, money: i64, max: Option<i64>) -> Result<()> {
+    if !live {
+        return Err(guest_denied());
+    }
+    let fits = max.is_some_and(|max| {
+        money >= 0 && spent.checked_add(money).is_some_and(|total| total <= max)
+    });
+    if !fits {
+        return Err(guest_error(BUDGET_EXHAUSTED));
+    }
+    Ok(())
+}
+
+/// Counts one accepted turn for a guest caller; account callers pass through.
+/// Runs inside the caller's transaction, so a refused turn counts nothing.
+pub(crate) async fn admit_turn(
+    tx: &mut Transaction<'_, Postgres>,
+    sid: Uuid,
+    user: &str,
+) -> Result<()> {
+    if !user.starts_with(GUEST_PRINCIPAL_PREFIX) {
+        return Ok(());
+    }
+    let row: Option<(Uuid, i32, i32, bool)> = sqlx::query_as("SELECT g.id,g.turns_used,i.max_turns,(g.revoked_at IS NULL AND g.expires_at>now()) FROM interpret_guests g JOIN interpret_guest_invites i ON i.id=g.invite_id WHERE g.principal_id=$1 AND g.session_id=$2 FOR UPDATE OF g")
+        .bind(user)
+        .bind(sid)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let (gid, used, max, live) = row.ok_or_else(guest_denied)?;
+    turn_admission(live, used, max)?;
+    sqlx::query("UPDATE interpret_guests SET turns_used=turns_used+1 WHERE id=$1")
+        .bind(gid)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// When a guest holds `track`, charges the job's reserved ceiling to the
+/// guest and returns its id (stored on the job so settlement can refund the
+/// unused part). Called by worker::prepare in the reservation transaction.
+pub(crate) async fn charge(
+    tx: &mut Transaction<'_, Postgres>,
+    sid: Uuid,
+    track: &str,
+    money: i64,
+) -> Result<Option<Uuid>> {
+    let row: Option<(Uuid, i64, Option<i64>, bool)> = sqlx::query_as("SELECT g.id,g.spend_microusd,i.max_spend_microusd,(g.revoked_at IS NULL AND g.expires_at>now()) FROM interpret_participants p JOIN interpret_guests g ON g.participant_id=p.id AND g.principal_id=p.user_id AND g.session_id=p.session_id JOIN interpret_guest_invites i ON i.id=g.invite_id WHERE p.session_id=$1 AND p.track=$2 AND p.active AND p.user_id LIKE 'guest:%' FOR UPDATE OF g")
+        .bind(sid)
+        .bind(track)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((gid, spent, max, live)) = row else {
+        return Ok(None);
+    };
+    spend_admission(live, spent, money, max)?;
+    sqlx::query("UPDATE interpret_guests SET spend_microusd=spend_microusd+$2 WHERE id=$1")
+        .bind(gid)
+        .bind(money)
+        .execute(&mut **tx)
+        .await?;
+    Ok(Some(gid))
+}
+
+/// Settlement gives the guest back the unused part of a reservation
+/// ($1 reservation id, $2 refund in micro-USD).
+pub(crate) const GUEST_REFUND_SQL: &str = "UPDATE interpret_guests SET spend_microusd=GREATEST(spend_microusd-$2,0) WHERE id IN (SELECT (request->>'guestId')::uuid FROM interpret_provider_jobs WHERE reservation_id=$1 AND request->>'guestId' IS NOT NULL)";
 
 async fn agency_of(tx: &mut Transaction<'_, Postgres>, sid: Uuid) -> Result<Option<String>> {
     Ok(
-        sqlx::query_scalar("SELECT org_id FROM interpret_agency_sessions WHERE session_id=$1")
+        sqlx::query_scalar("SELECT a.org_id FROM interpret_agency_sessions a JOIN interpret_sessions s ON s.id=a.session_id WHERE a.session_id=$1 AND s.data->>'mode'='two_person'")
             .bind(sid)
             .fetch_optional(&mut **tx)
             .await?,
@@ -164,7 +302,10 @@ async fn guest_headroom(tx: &mut Transaction<'_, Postgres>, sid: Uuid, org: &str
             .fetch_optional(&mut **tx)
             .await?
             .ok_or_else(missing)?;
-    if policy["allowGuests"] != true {
+    // An unreadable policy fails closed.
+    let settings: agency::Settings =
+        serde_json::from_value(policy).map_err(|_| guest_error(GUESTS_DISABLED))?;
+    if !settings.allow_guests {
         return Err(guest_error(GUESTS_DISABLED));
     }
     agency::budget(tx, sid, 1).await.map_err(|e| {
@@ -179,11 +320,8 @@ async fn guest_headroom(tx: &mut Transaction<'_, Postgres>, sid: Uuid, org: &str
         .bind(store::period())
         .fetch_one(&mut **tx)
         .await?;
-    let remaining = policy["monthlyCapMicrousd"]
-        .as_i64()
-        .unwrap_or(0)
-        .saturating_sub(used);
-    let cap = guest_spend_cap(&policy, remaining);
+    let remaining = settings.monthly_cap_microusd.saturating_sub(used);
+    let cap = guest_spend_cap(settings.guest_max_spend_microusd, remaining);
     if cap <= 0 {
         return Err(guest_error(BUDGET_EXHAUSTED));
     }
@@ -218,11 +356,10 @@ pub(super) async fn create_invite(
     controller(&s.db, sid, &user).await?;
     let mut tx = s.db.begin().await?;
     store::lock_session(&mut tx, sid, true).await?;
-    let org = agency_of(&mut tx, sid).await?;
-    let max_spend = match org.as_deref() {
-        Some(org) => Some(guest_headroom(&mut tx, sid, org).await?),
-        None => None,
-    };
+    let org = agency_of(&mut tx, sid)
+        .await?
+        .ok_or_else(personal_refused)?;
+    let max_spend = guest_headroom(&mut tx, sid, &org).await?;
     let iid = Uuid::new_v4();
     let invite_secret = secret();
     let expires = chrono::Utc::now() + chrono::Duration::seconds(INVITE_TTL_SECONDS);
@@ -231,7 +368,7 @@ pub(super) async fn create_invite(
         .bind(sid)
         .bind(secret_hash(&invite_secret))
         .bind(expires)
-        .bind(org.as_deref())
+        .bind(&org)
         .bind(&user)
         .bind(GUEST_MAX_TURNS)
         .bind(GUEST_MAX_SECONDS)
@@ -306,13 +443,11 @@ pub(super) async fn join(
     })?;
     // Re-check the agency at join: policy or budget may have changed since
     // the invite was made.
-    let max_spend = match agency_of(&mut tx, sid).await? {
-        Some(org) => {
-            let room = guest_headroom(&mut tx, sid, &org).await?;
-            Some(invite_spend.map_or(room, |v| v.min(room)))
-        }
-        None => invite_spend,
-    };
+    let org = agency_of(&mut tx, sid)
+        .await?
+        .ok_or_else(personal_refused)?;
+    let room = guest_headroom(&mut tx, sid, &org).await?;
+    let max_spend: i64 = invite_spend.map_or(room, |v| v.min(room));
     let gid = Uuid::new_v4();
     let claimed: Option<Uuid> = sqlx::query_scalar(CLAIM_INVITE_SQL)
         .bind(b.invite_id)
@@ -331,7 +466,11 @@ pub(super) async fn join(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((old, active)) = seat {
-        if active {
+        // An expired guest cannot leave via its bearer. Reclaim only
+        // that stale seat, never an active account or another live guest.
+        let expired: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM interpret_guests WHERE session_id=$1 AND participant_id=$2 AND (revoked_at IS NOT NULL OR expires_at<=now()))")
+            .bind(sid).bind(old).fetch_one(&mut *tx).await?;
+        if active && !expired {
             // Dropping tx rolls back the claim: the invite stays usable.
             return Err(Error::new(
                 409,
@@ -387,7 +526,14 @@ pub(super) async fn revoke(
     controller(&s.db, sid, &user).await?;
     let mut tx = s.db.begin().await?;
     store::lock_session(&mut tx, sid, false).await?;
-    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as("SELECT id,participant_id,principal_id FROM interpret_guests WHERE session_id=$1 AND (id=$2 OR participant_id=$2) ORDER BY created_at DESC LIMIT 1 FOR UPDATE")
+    // Hosts may still have just the invite id. Serialize cancellation
+    // with join so either the unused link expires or its guest is revoked.
+    if sqlx::query("UPDATE interpret_guest_invites SET expires_at='-infinity' WHERE session_id=$1 AND id=$2 AND used_at IS NULL")
+        .bind(sid).bind(gid).execute(&mut *tx).await?.rows_affected() > 0 {
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as("SELECT id,participant_id,principal_id FROM interpret_guests WHERE session_id=$1 AND (id=$2 OR participant_id=$2 OR invite_id=$2) ORDER BY created_at DESC LIMIT 1 FOR UPDATE")
         .bind(sid)
         .bind(gid)
         .fetch_optional(&mut *tx)
@@ -417,8 +563,8 @@ pub(super) async fn revoke(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// A live guest, as step 1.3b needs it to admit turns and streams.
-#[allow(dead_code)] // read by step 1.3b
+/// A live guest bearer, resolved for one session.
+#[allow(dead_code)] // limits are read from the row again under lock
 #[derive(Debug, Clone)]
 pub(crate) struct GuestCtx {
     pub guest_id: Uuid,
@@ -436,13 +582,12 @@ pub(crate) struct GuestCtx {
 
 /// Resolves a guest bearer for one session. Fails closed: wrong session,
 /// revoked, expired, seat lost, or session gone all return 401.
-#[allow(dead_code)] // called by step 1.3b
 pub(crate) async fn authenticate_guest(
     db: &PgPool,
     token: &str,
     session_id: Uuid,
 ) -> Result<GuestCtx> {
-    let denied = || Error::new(401, "unauthorized", "This guest link is no longer valid.");
+    let denied = guest_denied;
     if !token.starts_with(GUEST_TOKEN_PREFIX) || token.len() != GUEST_TOKEN_PREFIX.len() + 64 {
         return Err(denied());
     }
@@ -564,7 +709,7 @@ mod tests {
     #[test]
     fn one_use_claim_is_atomic_and_time_bound() {
         assert!(CLAIM_INVITE_SQL.starts_with("UPDATE interpret_guest_invites SET used_at=now()"));
-        assert!(CLAIM_INVITE_SQL.contains("used_at IS NULL AND expires_at > now()"));
+        assert!(CLAIM_INVITE_SQL.contains("used_at IS NULL AND expires_at > clock_timestamp()"));
         assert!(CLAIM_INVITE_SQL.contains("RETURNING"));
         assert!(AUTH_GUEST_SQL.contains("g.revoked_at IS NULL AND g.expires_at>now()"));
         assert!(AUTH_GUEST_SQL.contains("g.session_id=$2"));
@@ -572,16 +717,39 @@ mod tests {
 
     #[test]
     fn spend_cap_never_exceeds_remaining_budget() {
+        assert_eq!(guest_spend_cap(Some(500), 2000), 500);
+        assert_eq!(guest_spend_cap(Some(5000), 2000), 2000);
+        assert_eq!(guest_spend_cap(None, 2000), 2000);
+        assert!(guest_spend_cap(Some(500), -1) <= 0);
+    }
+
+    #[test]
+    fn admission_is_bounded_and_session_specific() {
+        assert!(turn_admission(true, 19, 20).is_ok());
         assert_eq!(
-            guest_spend_cap(&json!({"guestMaxSpendMicrousd":500}), 2000),
-            500
+            turn_admission(true, 20, 20).unwrap_err().code,
+            GUEST_TURNS_EXHAUSTED
         );
-        assert_eq!(
-            guest_spend_cap(&json!({"guestMaxSpendMicrousd":5000}), 2000),
-            2000
-        );
-        assert_eq!(guest_spend_cap(&json!({}), 2000), 2000);
-        assert!(guest_spend_cap(&json!({"guestMaxSpendMicrousd":500}), -1) <= 0);
+        assert_eq!(turn_admission(false, 0, 20).unwrap_err().status, 401);
+        assert!(spend_admission(true, 400, 100, Some(500)).is_ok());
+        assert!(spend_admission(true, 400, 101, Some(500)).is_err());
+        assert!(spend_admission(true, i64::MAX, 1, Some(i64::MAX)).is_err());
+        assert!(spend_admission(true, 0, 1, None).is_err());
+        assert!(spend_admission(false, 0, 1, Some(500)).is_err());
+        let sid = Uuid::new_v4();
+        let path = format!("/api/v1/interpret/sessions/{sid}");
+        assert!(guest_route_allowed(
+            &Method::POST,
+            &format!("{path}/turns"),
+            sid
+        ));
+        assert!(!guest_route_allowed(&Method::GET, &path, Uuid::new_v4()));
+        assert!(!guest_route_allowed(&Method::DELETE, &path, sid));
+        assert!(!guest_route_allowed(
+            &Method::POST,
+            &format!("{path}/guest-invites"),
+            sid
+        ));
     }
 
     #[test]
@@ -602,7 +770,7 @@ mod tests {
         sqlx::raw_sql("CREATE TABLE users(id text PRIMARY KEY,status text); CREATE TABLE user_credits(user_id text PRIMARY KEY,balance_usd double precision); CREATE TABLE credit_transactions(id text PRIMARY KEY,user_id text,amount_usd double precision,transaction_id text UNIQUE,source text,created_at timestamptz)").execute(&state.db).await.unwrap();
         for sql in [
             include_str!("../../migrations_pg/183_interpret_managed_contract.sql"),
-            include_str!("../../migrations_pg/184_interpret_profiles_guests.sql"),
+            include_str!("../../migrations_pg/188_interpret_profiles_guests.sql"),
         ] {
             sqlx::raw_sql(sql).execute(&state.db).await.unwrap();
         }
@@ -663,8 +831,45 @@ mod tests {
         let path = format!("/api/v1/interpret/sessions/{sid}/guest-invites");
         let (status, _) = call(&app, Some("other"), "POST", path.clone(), Value::Null).await;
         assert_ne!(status, 201, "only the controller may invite");
-        let (status, invite) = call(&app, Some("owner"), "POST", path, Value::Null).await;
-        assert_eq!(status, 201);
+        let (status, refusal) = call(&app, Some("owner"), "POST", path.clone(), Value::Null).await;
+        assert_eq!(status, 403);
+        assert_eq!(refusal["code"], GUESTS_DISABLED);
+
+        // The test API token cannot represent a Clerk org member. Seed
+        // funding and invoke controller handlers directly, keeping the
+        // routed checks for sponsor denial and public join.
+        let policy = json!({"enabled":true,"allowGuests":true,"displayName":"Test","directoryListed":false,"retentionDays":1,"monthlyCapMicrousd":5000,"guestMaxSpendMicrousd":500,"terminology":[]});
+        sqlx::query("INSERT INTO interpret_agencies(org_id,sponsor_user_id,policy) VALUES('org','other',$1)").bind(policy).execute(&state.db).await.unwrap();
+        sqlx::query("UPDATE interpret_sessions SET owner_user_id='other' WHERE id=$1")
+            .bind(sid)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO interpret_agency_sessions(session_id,org_id,controller_user_id,sponsor_user_id,review_consent) VALUES($1,'org','owner','other',false)").bind(sid).execute(&state.db).await.unwrap();
+        let (status, _) = call(
+            &app,
+            Some("other"),
+            "GET",
+            format!("/api/v1/interpret/sessions/{sid}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, 404);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "Bearer allternit_interpret_guest_owner".parse().unwrap(),
+        );
+        let response = create_invite(State(state.clone()), Path(sid), headers.clone())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let invite: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         let iid = id(&invite, "inviteId").unwrap();
         let url = invite["url"].as_str().unwrap();
         let fragment = url.split_once('#').unwrap().1;
@@ -735,15 +940,24 @@ mod tests {
             .await
             .is_err());
 
-        let (status, _) = call(
-            &app,
-            Some("owner"),
-            "DELETE",
-            format!("/api/v1/interpret/sessions/{sid}/guests/{}", ctx.guest_id),
-            Value::Null,
-        )
-        .await;
-        assert_eq!(status, 204);
+        assert_eq!(joined["limits"]["maxSpendMicrousd"], 500);
+        assert!(store::participant(&state.db, sid, &ctx.principal_id, "a")
+            .await
+            .is_err());
+        let mut tx = state.db.begin().await.unwrap();
+        admit_turn(&mut tx, sid, &ctx.principal_id).await.unwrap();
+        assert_eq!(
+            charge(&mut tx, sid, "b", 500).await.unwrap(),
+            Some(ctx.guest_id)
+        );
+        assert!(charge(&mut tx, sid, "b", 1).await.is_err());
+        tx.rollback().await.unwrap();
+        let after = authenticate_guest(&state.db, &token, sid).await.unwrap();
+        assert_eq!((after.turns_used, after.spend_microusd), (0, 0));
+        let response = revoke(State(state.clone()), Path((sid, iid)), headers)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
         assert!(authenticate_guest(&state.db, &token, sid).await.is_err());
     }
 }

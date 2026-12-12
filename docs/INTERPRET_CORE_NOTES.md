@@ -26,7 +26,7 @@ All authorized session events fan to both participants. Each submits its own tra
 
 ## Migration and configuration
 
-Apply exactly `cmd/allternit-cloud-api/migrations_pg/183_interpret_managed_contract.sql` through the normal reviewed deployment process. Number 183 is above fetched main's maximum 182; the two known open PRs (#3840 and #3598) were checked read-only (the latter adds migration 173). No migration was executed here.
+Review the database ledger before applying `183_interpret_managed_contract.sql` followed by `188_interpret_profiles_guests.sql` from `cmd/allternit-cloud-api/migrations_pg/`. Delivery uses 184–186 and open PR #3870 reserves 187. No migration was executed here.
 
 Server configuration (names only; no values were read):
 

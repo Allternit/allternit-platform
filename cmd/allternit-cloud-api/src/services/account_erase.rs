@@ -66,13 +66,13 @@ pub const ERASE: &[(&str, &str)] = &[
     // Material this person showed in someone else's conversation (that whole
     // conversation is already closed by interpret::erase_user).
     ("interpret_contexts", "source_owner_id = $1"),
-    // Guest invites this person made (migration 184), and the guests who joined
+    // Guest invites this person made (migration 188), and the guests who joined
     // through them: guests reference invites without a cascade, so they go first.
     // Invites in this person's own sessions also cascade with interpret_sessions.
     ("interpret_guests", "invite_id IN (SELECT id FROM interpret_guest_invites WHERE created_by = $1)"),
     ("interpret_guest_invites", "created_by = $1"),
     ("interpret_sessions", OWNER_USER),
-    // Languages, consent and device profile (migration 184).
+    // Languages, consent and device profile (migration 188).
     ("interpret_profiles", USER),
     // Their agency staff record; open requests assigned to them were cancelled
     // and their audio rooms closed by interpret::erase_user before this runs.

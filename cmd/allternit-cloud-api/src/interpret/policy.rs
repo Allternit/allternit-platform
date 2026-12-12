@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub input_ms: i64,
     pub output_ms: i64,
     pub turns: i64,
@@ -74,7 +76,11 @@ impl Policy {
             p.addis_tts_per_minute,
             p.max_asr_chars_per_utterance,
         ];
-        if p.version.is_empty()
+        if p.plans.values().any(|g| g.label.is_some())
+            || p.accounts
+                .values()
+                .any(|g| g.label.as_deref().is_some_and(|v| v != DEMO_GRANT_LABEL))
+            || p.version.is_empty()
             || p.version.len() > 128
             || rates.iter().any(|n| *n <= 0 || *n > 1_000_000_000)
             || p.accounts.values().chain(p.plans.values()).any(|g| {
@@ -103,6 +109,16 @@ impl Policy {
             ));
         }
         Ok(p)
+    }
+    // A test evidence id is never sufficient to unlock another account.
+    pub fn scoped(mut self, payer: &str) -> Self {
+        if !self.is_demo(payer) {
+            self.validation.retain(|_, id| id != DEMO_GRANT_LABEL);
+        }
+        self
+    }
+    pub fn is_demo(&self, user: &str) -> bool {
+        self.accounts.get(user).and_then(|g| g.label.as_deref()) == Some(DEMO_GRANT_LABEL)
     }
     pub async fn grant(&self, db: &sqlx::PgPool, user: &str) -> Result<Grant> {
         let plan = crate::services::voice_usage::plan_for_user(db, user)
@@ -142,7 +158,7 @@ impl Policy {
             .get(&format!("{language}.{op}"))
             .filter(|s| !s.is_empty() && s.len() <= 128)
             .map(|s| s.as_str());
-        let out = |state: &str, reason: Option<&str>, tts: Result<(), &str>| {
+        let out = |state: &str, reason: Option<&str>, tts: std::result::Result<(), &str>| {
             let mut v = json!({
                 "state": state,
                 "provider": provider,
@@ -200,7 +216,7 @@ impl Policy {
         configured &= env("ALLTERNIT_INTERPRET_TICKET_SECRET")
             .map(|s| s.len() >= 32)
             .unwrap_or(false);
-        let tts: Result<(), &str> = if !configured {
+        let tts: std::result::Result<(), &str> = if !configured {
             Err("provider-unconfigured")
         } else if !voice_ok {
             Err("no-licensed-voice")

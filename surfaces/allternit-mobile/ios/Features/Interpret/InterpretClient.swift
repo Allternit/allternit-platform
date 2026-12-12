@@ -4,6 +4,13 @@ import Foundation
 /// EnvironmentStore, local speech packs or legacy BYOK defaults.
 final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let owner: String
+  private let guest: InterpretGuestJoined?
+  init(guest: InterpretGuestJoined) {
+    self.guest = guest
+    owner = ""
+    mediaDirectory = nil
+    super.init()
+  }
   private let mediaDirectory: URL?
   private lazy var transport: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -13,6 +20,7 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     return URLSession(configuration: config, delegate: self, delegateQueue: nil)
   }()
   init(owner: String) {
+    guest = nil
     self.owner = owner
     mediaDirectory = try? InterpretMedia.scratch()
     super.init()
@@ -41,6 +49,12 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
   }
   func checkOwner() async throws {
     try Task.checkCancellation()
+    if let guest {
+      guard InterpretWire.uuid(guest.sessionId), guest.track == "b", guest.guestToken.hasPrefix("igt_") else {
+        throw URLError(.userAuthenticationRequired)
+      }
+      return
+    }
     let matches = await MainActor.run {
       let auth = AuthManager.shared
       return auth.isClerkConfigured && auth.isSignedIn && auth.currentUserId == self.owner
@@ -53,7 +67,17 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     async throws -> URLRequest
   {
     try await checkOwner()
-    let token = try await AuthManager.shared.getToken()
+    let token: String?
+    if let guest {
+      let root = "interpret/sessions/\(guest.sessionId)"
+      guard (method == "GET" && path == root)
+          || (method == "POST" && [root + "/connections", root + "/turns"].contains(path))
+          || (method == "DELETE" && path.hasPrefix(root + "/participants/") && InterpretWire.uuid(String(path.dropFirst((root + "/participants/").count))))
+      else { throw URLError(.noPermissionsToReadFile) }
+      token = guest.guestToken
+    } else {
+      token = try await AuthManager.shared.getToken()
+    }
     try await checkOwner()
     guard let token, !token.isEmpty else {
       throw InterpretFailure.local("unauthorized", "Sign in to Allternit.")
@@ -330,7 +354,7 @@ extension InterpretClient {
         "provider-protocol-error", "The live connection address is invalid.")
     }
     let socket = transport.webSocketTask(with: url)
-    socket.maximumMessageSize = 65536
+    socket.maximumMessageSize = 131072
     return socket
   }
 }

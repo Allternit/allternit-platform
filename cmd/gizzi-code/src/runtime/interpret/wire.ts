@@ -7,7 +7,7 @@ export type Id = string; // UUID, except opaque cursors/tickets
 export type Track = 'a' | 'b';
 export type Operation = 'assist' | 'read' | 'translate' | 'explain' | 'follow_up';
 export type Code =
-  | 'unauthorized' | 'forbidden' | 'not-found' | 'invalid-request'
+  | 'guest-turns-exhausted' | 'unauthorized' | 'forbidden' | 'not-found' | 'invalid-request'
   | 'language-unsupported' | 'provider-unconfigured' | 'capability-unverified'
   | 'provider-unavailable' | 'provider-rate-limited' | 'provider-protocol-error'
   | 'credits_required' | 'credits_exhausted' | 'usage-cap-reached'
@@ -32,6 +32,7 @@ export interface Capabilities {
   usage: Usage; limits: { [K in keyof typeof LIMITS]: number };
 }
 export interface Usage {
+  grantLabel?: string;
   allowed: boolean; reason?: Code; policyVersion: string;
   periodEndsAt: string; remainingInputMs: number; remainingOutputMs: number;
   remainingTurns: number; remainingSpendMicrousd: number;
@@ -41,6 +42,7 @@ export interface CreateSession {
   tracks: Array<{ track: Track; sourceLanguage: Language; targetLanguage: Language }>;
 }
 export interface Session {
+  demoUnreviewed?: boolean;
   id: Id; revision: number; mode: 'single' | 'two_person';
   preferredLanguage: Language; state: 'open' | 'closed';
   tracks: Array<{ track: Track; sourceLanguage: Language; targetLanguage: Language;

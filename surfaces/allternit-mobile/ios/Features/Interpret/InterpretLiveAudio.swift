@@ -2,6 +2,55 @@
 import AudioToolbox
 import Foundation
 
+/// Half-duplex gate: on speaker-like routes the microphone sends silence while
+/// translated audio plays, and resumes 300 ms after it ends. Headsets stay full duplex.
+final class InterpretMuteGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var flag = false
+  var muted: Bool {
+    get { lock.lock(); defer { lock.unlock() }; return flag }
+    set { lock.lock(); flag = newValue; lock.unlock() }
+  }
+}
+
+final class InterpretDuplex: @unchecked Sendable {
+  static let shared = InterpretDuplex()
+  private let lock = NSLock()
+  private var playing = 0
+  private var generation = 0
+  private weak var gate: InterpretMuteGate?
+  func attach(_ gate: InterpretMuteGate?) {
+    lock.lock()
+    self.gate = gate
+    lock.unlock()
+  }
+  static var headsetRoute: Bool {
+    AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+      [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio].contains($0.portType)
+    }
+  }
+  func playbackBegan() {
+    guard !Self.headsetRoute else { return }
+    lock.lock()
+    playing += 1
+    generation += 1
+    gate?.muted = true
+    lock.unlock()
+  }
+  func playbackEnded() {
+    lock.lock()
+    playing = max(0, playing - 1)
+    generation += 1
+    let mine = generation
+    lock.unlock()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { [self] in
+      lock.lock()
+      if playing == 0, generation == mine { gate?.muted = false }
+      lock.unlock()
+    }
+  }
+}
+
 /// One device's independently owned microphone. No local speech model or English
 /// recognizer. Input voice processing must start successfully or capture fails.
 @MainActor
@@ -9,6 +58,7 @@ final class InterpretLiveCapture {
   private let engine = AVAudioEngine()
   private var installed = false
   private var conversion: InterpretCaptureConversion?
+  private let gate = InterpretMuteGate()
   func start(emit: @escaping @Sendable (Data) -> Void) async throws {
     let allowed = await withCheckedContinuation { continuation in
       AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
@@ -31,8 +81,10 @@ final class InterpretLiveCapture {
           commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
         let converter = AVAudioConverter(from: hardware, to: target)
       else { throw VoiceAudioError.noInput }
-      let conversion = InterpretCaptureConversion(converter: converter, target: target, emit: emit)
+      let conversion = InterpretCaptureConversion(
+        converter: converter, target: target, gate: gate, emit: emit)
       self.conversion = conversion
+      InterpretDuplex.shared.attach(gate)
       input.installTap(onBus: 0, bufferSize: 1024, format: hardware) { buffer, _ in
         conversion.accept(buffer)
       }
@@ -51,17 +103,23 @@ final class InterpretLiveCapture {
     }
     engine.stop()
     conversion = nil
+    gate.muted = false
+    InterpretDuplex.shared.attach(nil)
   }
 }
 private final class InterpretCaptureConversion: @unchecked Sendable {
   let converter: AVAudioConverter
   let target: AVAudioFormat
   let emit: @Sendable (Data) -> Void
+  let gate: InterpretMuteGate
   private var partial = Data()
-  init(converter: AVAudioConverter, target: AVAudioFormat, emit: @escaping @Sendable (Data) -> Void)
-  {
+  init(
+    converter: AVAudioConverter, target: AVAudioFormat, gate: InterpretMuteGate,
+    emit: @escaping @Sendable (Data) -> Void
+  ) {
     self.converter = converter
     self.target = target
+    self.gate = gate
     self.emit = emit
   }
   // Audio tap calls are serial. Convert once, then emit exactly 100 ms PCM16 LE.
@@ -84,7 +142,7 @@ private final class InterpretCaptureConversion: @unchecked Sendable {
     partial.append(
       VoicePCM.encode(Array(UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))))
     while partial.count >= 3200 {
-      emit(Data(partial.prefix(3200)))
+      emit(gate.muted ? Data(count: 3200) : Data(partial.prefix(3200)))
       partial.removeFirst(3200)
     }
   }
@@ -108,6 +166,7 @@ final class InterpretSpeechStream: @unchecked Sendable {
   private var compressedBytes = 0
   private var finished = false
   private var reportedDrain = false
+  private var duplexOpen = false
   private let onDrained: @Sendable () -> Void
   private let mime: String
   init(mime: String, onDrained: @escaping @Sendable () -> Void) {
@@ -193,6 +252,8 @@ final class InterpretSpeechStream: @unchecked Sendable {
         try engine.start()
         player.play()
         started = true
+        duplexOpen = true
+        InterpretDuplex.shared.playbackBegan()
       }
       guard count > 0, bytes <= 65536 else { throw VoiceAudioError.formatUnavailable }
       // WAV uses PCM input buffers; MP3 uses compressed packet descriptions.
@@ -297,11 +358,18 @@ final class InterpretSpeechStream: @unchecked Sendable {
   private func reportDrain() {
     guard finished, pendingFrames == 0, !reportedDrain, !stopped else { return }
     reportedDrain = true
+    closeDuplex()
     onDrained()
+  }
+  private func closeDuplex() {
+    guard duplexOpen else { return }
+    duplexOpen = false
+    InterpretDuplex.shared.playbackEnded()
   }
   func stop() {
     queue.async { [self] in
       stopped = true
+      closeDuplex()
       player.stop()
       engine.stop()
       if started { engine.detach(player) }

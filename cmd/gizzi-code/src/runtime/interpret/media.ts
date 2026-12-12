@@ -44,7 +44,7 @@ export async function upload(file: string, contentType: string, maximum: number,
   if (url.protocol !== "https:" || url.username || url.password || !(url.hostname.endsWith(".r2.cloudflarestorage.com") || url.hostname === "api.allternit.com")) fail("provider-protocol-error", "Upload service returned an unsafe signed URL.")
   let response: Response
   try {
-    response = await fetch(url, { method: "PUT", redirect: "error", headers: { "Content-Type": contentType }, body: bytes, signal: AbortSignal.timeout(90_000) })
+    response = await fetch(url, { method: "PUT", redirect: "error", headers: { "Content-Type": contentType }, body: new Uint8Array(bytes), signal: AbortSignal.timeout(90_000) })
   } catch { return fail("storage-unavailable", "Private upload failed. No turn was submitted.") }
   if (!response.ok) fail("storage-unavailable", "Private upload failed. No turn was submitted.")
   await request("POST", `/files/${ticket.fileId}/complete`, body)

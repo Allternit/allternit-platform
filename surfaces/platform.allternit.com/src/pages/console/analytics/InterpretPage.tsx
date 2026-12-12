@@ -30,6 +30,7 @@ function UsagePanel({ usage, fallback }: { usage: Usage; fallback: boolean }) {
   return <section className={PANEL} aria-labelledby="interpret-usage-title">
     <h2 id="interpret-usage-title" className="m-0 text-[16px] font-semibold">Account allowance</h2>
     {fallback && <p className={MUTED}>Showing allowance from the service status check. The latest allowance check could not be loaded.</p>}
+    {usage.grantLabel==='internal-demo-unreviewed-2026-12' && <p role="status">Unreviewed demo</p>}
     <p className={MUTED}>Account access: <strong>{usage.allowed ? 'Ready' : 'Unavailable'}</strong>.</p>
     {usage.reason && <p className={MUTED}>{reasonText(usage.reason)}</p>}
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

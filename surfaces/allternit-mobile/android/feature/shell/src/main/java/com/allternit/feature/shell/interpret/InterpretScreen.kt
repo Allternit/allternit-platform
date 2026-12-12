@@ -73,6 +73,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
     var showText by remember(state) { mutableStateOf(false) }
     var selectedText by remember(state) { mutableStateOf("") }
     var joinMenu by remember { mutableStateOf(false) }
+    var guestMenu by remember { mutableStateOf(false) }
     var inviteMenu by remember { mutableStateOf(false) }
     var joinId by remember { mutableStateOf("") }
     var joinSecret by remember { mutableStateOf("") }
@@ -254,6 +255,11 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
                     TextButton(onClick = { state.run { state.connectLive(takeOver = true) } }, enabled = !state.busy && state.ready("stt")) { Text("Move voice here") }
                     TextButton(onClick = { joinMenu = true }) { Text("Join") }
                     TextButton(onClick = { inviteMenu = true }) { Text("Invite") }
+                }
+                if (state.session?.optBoolean("demoUnreviewed") == true || state.capabilities?.optJSONObject("usage")?.optString("grantLabel") == "internal-demo-unreviewed-2026-12") Text("Unreviewed demo")
+                state.session?.takeIf { state.canDelete && it.optString("mode") == "two_person" && it.optString("agencyId").isNotBlank() }?.let { session ->
+                    TextButton(onClick = { guestMenu = true }) { Text("Invite a guest") }
+                    if (guestMenu) com.allternit.feature.shell.interpret.setup.GuestInvitePanel(state.api, session.getString("id")) { guestMenu = false }
                 }
                 state.invitation?.let { invitation ->
                     Text("Invitation expires ${invitation.optString("expiresAt")}. The owner pays both tracks.")

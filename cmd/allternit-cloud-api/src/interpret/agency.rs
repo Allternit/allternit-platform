@@ -37,6 +37,12 @@ pub struct Settings {
     pub retention_days: i64,
     pub monthly_cap_microusd: i64,
     pub terminology: Vec<Term>,
+    /// Per-guest spend ceiling; absent means "what is left of the monthly cap".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_max_spend_microusd: Option<i64>,
+    /// Languages the agency offers; absent means all six.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
 }
 impl Settings {
     pub fn validate(&self) -> Result<()> {
@@ -49,6 +55,23 @@ impl Settings {
             return Err(bad(
                 "Check agency name, retention, budget and terminology limits.",
             ));
+        }
+        if self
+            .guest_max_spend_microusd
+            .is_some_and(|g| !(0..=1_000_000_000_000i64).contains(&g))
+        {
+            return Err(bad("Check the guest spending limit."));
+        }
+        if let Some(languages) = &self.languages {
+            if languages.len() > LANGS.len() {
+                return Err(bad("List each agency language once."));
+            }
+            for (i, l) in languages.iter().enumerate() {
+                lang(l)?;
+                if languages[..i].contains(l) {
+                    return Err(bad("List each agency language once."));
+                }
+            }
         }
         if serde_json::to_vec(&self.terminology)?.len() > 8000 {
             return Err(bad("Keep the agency vocabulary under 8,000 UTF-8 bytes."));
@@ -173,6 +196,36 @@ pub async fn session_gate(
     // WebSocket upgrades authenticate a first-frame, one-use ticket instead.
     // Ticket admission and its live lease also check the current staff record.
     let path = req.uri().path();
+    // A guest bearer reaches only its own session's allowed routes. Off
+    // session paths it falls through to handlers, whose store::caller refuses
+    // it (the public guest join ignores the bearer).
+    if let Some(token) = super::guest::guest_bearer(req.headers()) {
+        let parts: Vec<&str> = path.split('/').collect();
+        let sid = parts
+            .iter()
+            .position(|p| *p == "sessions")
+            .and_then(|i| parts.get(i + 1))
+            .map(|p| p.parse::<Uuid>());
+        match sid {
+            None => return next.run(req).await,
+            Some(Ok(sid)) if super::guest::guest_route_allowed(req.method(), path, sid) => {
+                if !path.ends_with("/stream") {
+                    if let Err(e) = super::guest::authenticate_guest(&s.db, token, sid).await {
+                        return e.into_response();
+                    }
+                }
+                return next.run(req).await;
+            }
+            Some(_) => {
+                return Error::new(
+                    403,
+                    "forbidden",
+                    "A guest link works only inside its own conversation.",
+                )
+                .into_response()
+            }
+        }
+    }
     if !path.ends_with("/stream") {
         let parts: Vec<&str> = path.split('/').collect();
         if let Some(i) = parts.iter().position(|p| *p == "sessions") {
@@ -233,6 +286,14 @@ pub fn routes() -> Router<Arc<ApiState>> {
             "/api/v1/orgs/:org/interpret",
             get(get_settings).put(put_settings),
         )
+        .route(
+            "/api/v1/orgs/:org/interpret/setup-status",
+            get(setup_status),
+        )
+        .route(
+            "/api/v1/orgs/:org/interpret/staff-invites",
+            post(invite_staff),
+        )
         .route("/api/v1/orgs/:org/interpret/staff", get(list_staff))
         .route(
             "/api/v1/orgs/:org/interpret/staff/:user",
@@ -280,6 +341,34 @@ pub fn routes() -> Router<Arc<ApiState>> {
 async fn directory(State(s): State<Arc<ApiState>>) -> Result<Response> {
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('orgId',a.org_id,'displayName',a.policy->>'displayName','acceptingRequests',EXISTS(SELECT 1 FROM interpret_agency_staff m WHERE m.org_id=a.org_id AND m.active AND m.role IN ('interpreter','reviewer') AND m.online_until>now())) FROM interpret_agencies a WHERE a.policy->>'directoryListed'='true' AND a.policy->>'enabled'='true' ORDER BY a.org_id LIMIT 50").fetch_all(&s.db).await?;
     Ok(reply(200, json!({"items":rows})))
+}
+async fn setup_status(
+    State(s): State<Arc<ApiState>>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> Result<Response> {
+    member(&s.db, &h, &org, false).await?;
+    let policy: Option<Value> =
+        sqlx::query_scalar("SELECT policy FROM interpret_agencies WHERE org_id=$1")
+            .bind(&org)
+            .fetch_optional(&s.db)
+            .await?;
+    let staff: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM interpret_agency_staff WHERE org_id=$1 AND active AND role IN ('reviewer','interpreter'))")
+        .bind(&org).fetch_one(&s.db).await?;
+    let p = policy.unwrap_or(Value::Null);
+    let state = |done: bool| if done { "done" } else { "missing" };
+    Ok(reply(
+        200,
+        json!({"items":{
+            "org":state(p.is_object()),
+            "staff":state(staff),
+            "languages":state(p["languages"].as_array().is_some_and(|v| !v.is_empty())),
+            "vocabulary":state(p["terminology"].as_array().is_some_and(|v| !v.is_empty())),
+            "budget":state(p["monthlyCapMicrousd"].as_i64().unwrap_or(0)>0),
+            "desk":state(p["enabled"]==true),
+            "guests":state(p["allowGuests"].is_boolean() && (p["allowGuests"]==false || p["guestMaxSpendMicrousd"].as_i64().unwrap_or(0)>0))
+        }}),
+    ))
 }
 async fn get_settings(
     State(s): State<Arc<ApiState>>,
@@ -354,6 +443,108 @@ async fn put_settings(
     tx.commit().await?;
     Ok(reply(200, value))
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StaffInvitation {
+    email: String,
+    role: String,
+}
+
+/// Clerk organization membership does not confer an Interpret staff assignment.
+/// Reserve the request before contacting Clerk so a lost receipt cannot resend mail.
+async fn invite_staff(
+    State(s): State<Arc<ApiState>>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Body(mut b): Body<StaffInvitation>,
+) -> Result<Response> {
+    let m = member(&s.db, &h, &org, true).await?;
+    if !m.admin {
+        return Err(Error::new(
+            403,
+            "forbidden",
+            "Only an organization admin can invite members.",
+        ));
+    }
+    let role = match b.role.as_str() {
+        "staff" => "org:member",
+        "admin" => "org:admin",
+        _ => return Err(bad("Select staff or admin.")),
+    };
+    b.email = b.email.trim().to_owned();
+    if b.email.len() > 254
+        || b.email.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !b.email.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty()
+                && host.contains('.')
+                && !host.contains('@')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+        })
+    {
+        return Err(bad("Enter a valid email address."));
+    }
+    let config = crate::services::user_trust::TrustConfig::from_env();
+    let key = config
+        .clerk_secret_key
+        .as_deref()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(unavailable)?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|_| unavailable())?;
+    let scope = format!("agency-staff-invite/{org}");
+    let mut tx = s.db.begin().await?;
+    let unknown = || {
+        Error::new(
+            409,
+            "outcome-unknown",
+            "Check pending organization invitations before trying again.",
+        )
+    };
+    if let Some((status, _)) =
+        store::idem(&mut tx, &m.user, &scope, &h, &serde_json::to_value(&b)?).await?
+    {
+        return match status {
+            204 => Ok(axum::http::StatusCode::NO_CONTENT.into_response()),
+            422 => Err(bad(
+                "The organization invitation was declined. Check the address and role.",
+            )),
+            _ => Err(unknown()),
+        };
+    }
+    store::finish_idem(&mut tx, &m.user, &scope, &h, 409, &json!({})).await?;
+    tx.commit().await?;
+    let response = http
+        .post(format!(
+            "{}/v1/organizations/{}/invitations",
+            config.clerk_api_base.trim_end_matches('/'),
+            urlencoding::encode(&org)
+        ))
+        .bearer_auth(key)
+        .json(&json!({"email_address":b.email,"role":role,"inviter_user_id":m.user}))
+        .send()
+        .await
+        .map_err(|_| unknown())?;
+    let status = if response.status().is_success() {
+        204
+    } else if response.status().is_client_error() {
+        422
+    } else {
+        return Err(unknown());
+    };
+    let mut tx = s.db.begin().await?;
+    store::finish_idem(&mut tx, &m.user, &scope, &h, status, &json!({})).await?;
+    tx.commit().await?;
+    if status == 422 {
+        return Err(bad(
+            "The organization invitation was declined. Check the address and role.",
+        ));
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+}
 async fn list_staff(
     State(s): State<Arc<ApiState>>,
     Path(org): Path<String>,
@@ -427,7 +618,10 @@ async fn put_staff(
         // already committed, so it is not reported as a failure here.
         privacy(&s.db).await?;
         if let Err(e) = cleanup_rooms(&s.db).await {
-            tracing::warn!(code = e.code, "Interpret room cleanup pending after staff removal");
+            tracing::warn!(
+                code = e.code,
+                "Interpret room cleanup pending after staff removal"
+            );
         }
     }
     Ok(reply(200, value))

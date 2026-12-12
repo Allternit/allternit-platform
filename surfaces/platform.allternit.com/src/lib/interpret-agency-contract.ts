@@ -4,7 +4,7 @@ export type StaffRole = 'manager' | 'reviewer' | 'interpreter';
 export type ReviewState = 'queued' | 'assigned' | 'human' | 'completed' | 'cancelled';
 export interface VocabularyTerm { sourceLanguage: Language; targetLanguage: Language; source: string; target: string }
 export interface AgencyPolicy {
-  displayName: string; enabled: boolean; allowGuests: boolean; directoryListed: boolean;
+  displayName: string; enabled: boolean; allowGuests: boolean; guestMaxSpendMicrousd?: number; languages?: Language[]; directoryListed: boolean;
   retentionDays: number; monthlyCapMicrousd: number; terminology: VocabularyTerm[];
 }
 export interface Agency {

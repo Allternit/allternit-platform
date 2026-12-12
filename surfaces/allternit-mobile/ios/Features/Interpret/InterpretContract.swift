@@ -47,6 +47,7 @@ enum InterpretContract {
   static let demoGrantLabel = "internal-demo-unreviewed-2026-12"
 }
 struct InterpretUsage: Decodable, Sendable {
+  let grantLabel: String?
   let allowed: Bool
   let reason: String?
   let policyVersion: String
@@ -77,6 +78,7 @@ struct InterpretTrack: Codable, Sendable {
   var epoch: Int?
 }
 struct InterpretSession: Decodable, Sendable, Identifiable {
+  let demoUnreviewed: Bool?
   let id: String
   let revision: Int
   let mode: String

@@ -8,6 +8,8 @@ const panel='rounded-xl border border-solid border-[var(--border-subtle)] bg-[va
 const field='rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-2 text-[var(--text-primary)]';
 /** Caller identity comes from the active org token; the server derives the payer. */
 export function InterpretAgencyPanel({orgId}:{orgId:string}){
+ const [guestCap,setGuestCap]=useState('');
+ const [checklist,setChecklist]=useState<Record<string,string>>({});
  const [agency,setAgency]=useState<Agency|null>(null);const [policy,setPolicy]=useState<AgencyPolicy>(initial);
  const [staff,setStaff]=useState<AgencyStaff[]>([]);const [error,setError]=useState('');const [notice,setNotice]=useState('');
  const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);
@@ -17,24 +19,33 @@ export function InterpretAgencyPanel({orgId}:{orgId:string}){
  const scope=useRef(new AbortController());const keys=useRef(new Map<string,string>());const path=`/api/v1/orgs/${encodeURIComponent(orgId)}/interpret`;
  const failure=(e:unknown)=>{if(!scope.current.signal.aborted)setError(e instanceof Error?e.message:'Could not load agency settings.');};
  const load=async()=>{
-  const a=await api.getHosted<Agency>(path,scope.current.signal);scope.current.signal.throwIfAborted();setAgency(a);setPolicy(a.policy);setCap(String(a.policy.monthlyCapMicrousd/1e6));
-  if(a.canManage){const [s,u]=await Promise.all([api.getHosted<{items:AgencyStaff[]}>(path+'/staff',scope.current.signal),api.getHosted<{spentMicrousd:number;reservedMicrousd:number}>(path+'/usage',scope.current.signal)]);scope.current.signal.throwIfAborted();setStaff(s.items);setUsage(u);}
+  const signal=scope.current.signal;
+  const a=await api.getHosted<Agency>(path,scope.current.signal);signal.throwIfAborted();setAgency(a);setPolicy(a.policy);setCap(String(a.policy.monthlyCapMicrousd/1e6));
+  setGuestCap(a.policy.guestMaxSpendMicrousd===undefined?'':String(a.policy.guestMaxSpendMicrousd/1e6));
+  const status=await api.getHosted<{items:Record<string,string>}>(path+'/setup-status',signal);
+  signal.throwIfAborted(); setChecklist(status.items);
+  if(a.canManage){const [s,u]=await Promise.all([api.getHosted<{items:AgencyStaff[]}>(path+'/staff',scope.current.signal),api.getHosted<{spentMicrousd:number;reservedMicrousd:number}>(path+'/usage',scope.current.signal)]);signal.throwIfAborted();setStaff(s.items);setUsage(u);}
  };
- useEffect(()=>{const controller=new AbortController();scope.current=controller;setAgency(null);setPolicy(initial);setStaff([]);setError('');setLoading(true);setNotice('');keys.current.clear();void load().catch(failure).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[orgId]);
+ useEffect(()=>{const controller=new AbortController();scope.current=controller;setAgency(null);setPolicy(initial);setGuestCap('');setCap('0');setUsage(null);setChecklist({});setStaff([]);setError('');setLoading(true);setNotice('');keys.current.clear();void load().catch(failure).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[orgId]);
  const write=async<T,>(suffix:string,body:unknown):Promise<T>=>{
   const encoded=JSON.stringify(body);const signature=path+suffix+encoded+String(agency?.revision??0);const key=keys.current.get(signature)??crypto.randomUUID();keys.current.set(signature,key);
   const value=await api.mutateHosted<T>('PUT',path+suffix,body,key,agency?.revision??0,scope.current.signal);keys.current.delete(signature);return value;
  };
  const action=async(work:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setNotice('');try{await work();await load();setNotice('Saved.');}catch(e){failure(e);}finally{if(!scope.current.signal.aborted)setBusy(false);}};
- const savePolicy=()=>void action(async()=>{const amount=Number(cap);if(!Number.isFinite(amount)||amount<0||amount>1e6||!Number.isSafeInteger(Math.round(amount*1e6)))throw new Error('Enter a valid monthly USD cap.');await write('',{...policy,monthlyCapMicrousd:Math.round(amount*1e6)});});
+ const savePolicy=()=>void action(async()=>{const amount=Number(cap);if(!Number.isFinite(amount)||amount<0||amount>1e6||!Number.isSafeInteger(Math.round(amount*1e6)))throw new Error('Enter a valid monthly USD cap.');const guest=Math.round(Number(guestCap)*1e6);
+ if(policy.allowGuests&&(!Number.isSafeInteger(guest)||guest<=0||guest>1e9))throw new Error('Enter a positive guest limit up to $1,000.');
+ await write('',{...policy,guestMaxSpendMicrousd:policy.allowGuests?guest:0,monthlyCapMicrousd:Math.round(amount*1e6)});});
  if(loading)return <section className={panel} role="status">Loading agency settings…</section>;
  return <section className={panel}><h2>Agency workspace</h2><p>These controls apply to the selected organization. Its funding account is bound by the service when an organization admin creates the workspace.</p>
+ {Object.keys(checklist).length>0&&<details><summary>Setup checklist</summary><ul>{Object.entries(checklist).map(([item,state])=><li key={item}>{item} · {state}</li>)}</ul></details>}
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  <a href="https://ai.allternit.com/interpret/desk" target="_blank" rel="noopener noreferrer">Open interpreter desk</a>
  {(!agency||agency.canManage)&&<fieldset disabled={busy} className="space-y-3"><label className="block">Agency name<input className={field+' block w-full'} value={policy.displayName} maxLength={100} onChange={e=>setPolicy(p=>({...p,displayName:e.target.value}))}/></label>
  <label className="block"><input type="checkbox" checked={policy.enabled} onChange={e=>setPolicy(p=>({...p,enabled:e.target.checked}))}/> Enable the workspace after service setup and evaluation</label>
  <label className="block"><input type="checkbox" checked={policy.directoryListed} onChange={e=>setPolicy(p=>({...p,directoryListed:e.target.checked}))}/> List this agency for interpreter requests</label>
- <p>Listing does not promise staffed hours or immediate acceptance. Guest invitations remain unavailable in the current release candidate.</p>
+ <label className="block"><input type="checkbox" checked={policy.allowGuests} onChange={e=>setPolicy(p=>({...p,allowGuests:e.target.checked}))}/> Allow guests in agency conversations</label>
+ <label className="block">Maximum per guest (USD)<input className={field+' block'} disabled={!policy.allowGuests} type="number" min="0" step="0.01" max="1000" value={guestCap} onChange={e=>setGuestCap(e.target.value)}/></label>
+ <fieldset><legend>Agency languages</legend>{(Object.keys(languages) as (keyof typeof languages)[]).map(l=><label key={l} className="mr-3"><input type="checkbox" checked={(policy.languages??[]).includes(l)} onChange={e=>{const selected=e.target.checked;setPolicy(p=>({...p,languages:selected?[...(p.languages??[]),l]:(p.languages??[]).filter(item=>item!==l)}));}}/> {languages[l]}</label>)}</fieldset>
  <label className="block">Maximum monthly interpretation spend (USD)<input className={field+' block'} type="number" min="0" step="0.01" value={cap} onChange={e=>setCap(e.target.value)}/></label><small>A cap of zero blocks funded usage. This is an operating limit, not a subscription price or wallet top-up.</small>
  <label className="block">Session retention in days<input className={field+' block'} type="number" min="1" max="30" value={policy.retentionDays} onChange={e=>setPolicy(p=>({...p,retentionDays:Number(e.target.value)}))}/></label>
  <button className={field} disabled={!policy.displayName.trim()} onClick={savePolicy}>{agency?'Save policy':'Create agency workspace'}</button></fieldset>}

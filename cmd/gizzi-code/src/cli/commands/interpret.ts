@@ -1,6 +1,6 @@
 import { cmd } from "./cmd"
 import { randomUUID, createHash } from "node:crypto"
-import { mkdir, readFile, writeFile, readdir, rm } from "node:fs/promises"
+import { mkdir, open, readFile, writeFile, readdir, rm } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
 import { InterpretFailure, isAbortFailure, fail, id, interpret, request, LIMITS, type CreateTurn, type CreateSession, type AddContext, type Session, type Page, type Turn } from "@/runtime/interpret/client"
@@ -9,7 +9,7 @@ import { prepareContext, audioInput, localFile } from "@/runtime/interpret/media
 import { record, saveSpeech } from "@/runtime/interpret/audio"
 import { checkRecordingAvailability } from "@/runtime/services/voice"
 
-const actions = ["agencies", "agency", "agency-usage", "review-queue", "review-record", "review-claim", "review-complete", "request-interpreter", "reviews", "capabilities", "languages", "usage", "create", "resume", "list", "delete", "attach", "context", "assist", "read", "translate", "explain", "follow-up", "audio-input", "audio-output", "record", "voice-status", "turn", "turns", "events", "interrupt"] as const
+const actions = ["setup", "guest-invite", "guest-revoke", "agencies", "agency", "agency-usage", "review-queue", "review-record", "review-claim", "review-complete", "request-interpreter", "reviews", "capabilities", "languages", "usage", "create", "resume", "list", "delete", "attach", "context", "assist", "read", "translate", "explain", "follow-up", "audio-input", "audio-output", "record", "voice-status", "turn", "turns", "events", "interrupt"] as const
 const print = (value: unknown) => process.stdout.write(JSON.stringify(value, null, 2) + "\n")
 function required(value: string | undefined, flag: string): string {
   if (!value) fail("invalid-request", `Supply ${flag}. See gizzi interpret --help.`)
@@ -23,6 +23,7 @@ export const InterpretCommand = cmd({
   builder: (yargs) => yargs
     .positional("action", { type: "string", choices: actions, demandOption: true })
     .positional("session", { type: "string", describe: "Session UUID; resume returns its persistent contexts and turns" })
+    .option("guest-id", {type:"string",describe:"Guest, participant or invite UUID to revoke"})
     .option("org", {type:"string",describe:"Selected agency organization ID; requires an active org session"})
     .option("review", {type:"string",describe:"Review request UUID"})
     .option("revision", {type:"number",describe:"Current review revision for assignment"})
@@ -76,9 +77,20 @@ export const InterpretCommand = cmd({
       id(key)
       if (args.cursor && Buffer.byteLength(args.cursor) > 1024) fail("invalid-request", "Pagination cursor exceeds 1024 bytes.")
       const action = args.action
+      if (action === "setup") {
+        if (args.org) {
+          if (!/^org_[A-Za-z0-9]+$/.test(args.org)) fail("invalid-request", "Choose the active organization.")
+          print(await request("GET", `/orgs/${args.org}/interpret/setup-status`))
+        } else {
+          const caps = await interpret.capabilities()
+          print({profile:await request("GET","/interpret/profile"),usage:caps.usage,twoPerson:caps.twoPerson,setup:"https://ai.allternit.com/interpret/start"})
+        }
+        return
+      }
       if (action === "capabilities" || action === "languages") {
         const caps = await interpret.capabilities()
-        print(action === "languages" ? { revision: caps.revision, languages: caps.languages, twoPerson: caps.twoPerson, humanHandoff: caps.humanHandoff } : caps)
+        if (caps.usage.grantLabel === "internal-demo-unreviewed-2026-12" && !args.json) process.stderr.write("Unreviewed demo\n")
+        print(action === "languages" ? { grantLabel:caps.usage.grantLabel, revision: caps.revision, languages: caps.languages, twoPerson: caps.twoPerson, humanHandoff: caps.humanHandoff } : caps)
         return
       }
       if (action === "agencies") { print(await request("GET","/interpret/agencies")); return }
@@ -115,9 +127,34 @@ export const InterpretCommand = cmd({
         const target = language(required(args.target, "--target"))
         const tracks: CreateSession["tracks"] = [{ track: "a", sourceLanguage: source, targetLanguage: target }]
         if (args.twoPerson) tracks.push({ track: "b", sourceLanguage: target, targetLanguage: source })
-        print({ idempotencyKey: key, session: await interpret.create({ mode: args.twoPerson ? "two_person" : "single", preferredLanguage: target, tracks }, key) }); return
+        const session: CreateSession = { mode: args.twoPerson ? "two_person" : "single", preferredLanguage: target, tracks }
+        if (args.org && !/^org_[A-Za-z0-9]+$/.test(args.org)) fail("invalid-request", "Choose the active organization.")
+        print({ idempotencyKey: key, session: args.org ? await request("POST", `/orgs/${args.org}/interpret/sessions`, {session,consentToAgencyReview:false}, {key}) : await interpret.create(session,key) }); return
       }
       const sid = id(required(args.session, "a session UUID"))
+      if (action === "guest-invite") {
+        const output = path.resolve(required(args.output, "--output new-private-link.txt"))
+        // Reserve a private file before creating a bearer link. Never print the URL.
+        const file = await open(output, "wx", 0o600)
+        try {
+          const invite = await request<{ inviteId: string; url: string; expiresAt: string }>(
+            "POST", `/interpret/sessions/${sid}/guest-invites`, {}, { key },
+          )
+          await file.writeFile(invite.url + "\n")
+          print({ inviteId: invite.inviteId, expiresAt: invite.expiresAt, output })
+        } catch (error) {
+          await rm(output, { force: true })
+          throw error
+        } finally {
+          await file.close()
+        }
+        return
+      }
+      if (action === "guest-revoke") {
+        const guest=id(required(args.guestId,"--guest-id"))
+        await request("DELETE",`/interpret/sessions/${sid}/guests/${guest}`)
+        print({revoked:true});return
+      }
       if (action === "reviews") { print(await request("GET",`/interpret/sessions/${sid}/reviews`)); return }
       if (action === "request-interpreter") {
         const org=required(args.org,"--org")
@@ -170,6 +207,7 @@ export const InterpretCommand = cmd({
         if (saved && saved.body.kind === "video" && saved.uploadTrackingVersion !== 1)
           fail("media-not-ready", "Saved video uploads predate required session tracking. Inspect existing contexts/turns before deliberately resubmitting under a fresh key; this key and payload are preserved.")
         if (saved && saved.hash !== hash) fail("idempotency-conflict", "This key belongs to different media or attachment settings. Use its original arguments.")
+        if (args.kind !== "text" && args.kind !== "image" && args.kind !== "video" && args.kind !== "document") return fail("invalid-request","Choose a supported media type.")
         if (!saved) {
           saved = { uploadTrackingVersion: 1, sessionId: sid, hash, body: await prepareContext(sid, file, args.kind, sourceLanguage, args.frames, bounded), revision: session.revision }
           await writeFile(journal, JSON.stringify(saved), { mode: 0o600, flag: "wx" })
@@ -177,6 +215,8 @@ export const InterpretCommand = cmd({
         print({ idempotencyKey: key, context: await interpret.attach(sid, saved.body, saved.revision, key), coverageNote: saved.body.kind === "video" ? "Sampled frames only between timestamps; audio is included only when present." : undefined }); return
       }
       const targetLanguage = language(args.target ?? session.preferredLanguage)
+      if (args.track !== "a" && args.track !== "b") return fail("invalid-request","Choose track a or b.")
+      if (args.speech !== "required" && args.speech !== "if_available" && args.speech !== "off") return fail("invalid-request","Choose a supported speech preference.")
       const body: CreateTurn = { operation: action === "audio-input" ? "assist" : operation(action!), track: args.track,
         targetLanguage, contextIds: args.context.map((value) => id(String(value))), speech: args.speech,
         ...(args.parent ? { parentTurnId: id(args.parent) } : {}),
@@ -197,6 +237,7 @@ export const InterpretCommand = cmd({
         if (saved && saved.uploadTrackingVersion !== 1)
           fail("media-not-ready", "Saved audio upload predates required session tracking. Inspect existing turns/events before deliberately resubmitting under a fresh key; this key and payload are preserved.")
         if (saved && saved.hash !== hash) fail("idempotency-conflict", "This key belongs to different audio or turn settings.")
+        if (args.kind !== "text" && args.kind !== "image" && args.kind !== "video" && args.kind !== "document") return fail("invalid-request","Choose a supported media type.")
         if (!saved) {
           saved = { uploadTrackingVersion: 1, sessionId: sid, hash, input: await audioInput(sid, file, sourceLanguage, bounded) }
           await writeFile(journal, JSON.stringify(saved), { mode: 0o600, flag: "wx" })

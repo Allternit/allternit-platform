@@ -666,7 +666,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Spaces beta (migration 181): Clerk session or a paired runtime's
         // signed request; membership checked on every route.
         .merge(routes::spaces::routes())
-        // Delivery crew (migration 187): Clerk session only, workspace role per
+        // Delivery crew (migration 184): Clerk session only, workspace role per
         // request (owner / dispatcher / driver); public tracking and the Square
         // webhook authenticate themselves.
         .merge(routes::delivery::routes())

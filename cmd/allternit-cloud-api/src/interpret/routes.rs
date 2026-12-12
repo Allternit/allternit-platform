@@ -64,6 +64,10 @@ pub(super) fn reply(status: u16, v: Value) -> Response {
 pub fn routes(state: Arc<ApiState>) -> Router<Arc<ApiState>> {
     Router::new()
         .route("/api/v1/interpret/capabilities", get(capabilities))
+        .route(
+            "/api/v1/interpret/profile",
+            get(super::profile::get).put(super::profile::put),
+        )
         .route("/api/v1/interpret/usage", get(usage))
         .route(
             "/api/v1/interpret/sessions",
@@ -158,7 +162,7 @@ pub(super) async fn no_store(req: Request, next: axum::middleware::Next) -> Resp
 }
 async fn capabilities(State(s): State<Arc<ApiState>>, h: HeaderMap) -> Result<Response> {
     let user = store::caller(&s.db, &h).await?;
-    let p = Policy::load().ok();
+    let p = Policy::load().ok().map(|p| p.scoped(&user));
     let mut languages = serde_json::Map::new();
     for l in LANGS {
         let mut ops = serde_json::Map::new();
@@ -224,6 +228,15 @@ pub(super) async fn create_for(
     agency: Option<(&str, bool, i64)>,
 ) -> Result<Value> {
     lang(&b.preferred_language)?;
+    let conversation = b.conversation_mode.as_deref().unwrap_or("personal");
+    let local_pair = matches!(conversation, "face_to_face" | "two_headset" | "call");
+    if !matches!(
+        conversation,
+        "personal" | "face_to_face" | "two_headset" | "kiosk" | "call"
+    ) || (local_pair && b.mode != "two_person")
+    {
+        return Err(bad("Check the conversation mode and tracks."));
+    }
     if !matches!(b.mode.as_str(), "single" | "two_person")
         || b.tracks.len() != if b.mode == "single" { 1 } else { 2 }
     {
@@ -282,15 +295,24 @@ pub(super) async fn create_for(
     .to_rfc3339();
     let tracks:Vec<Value>=b.tracks.iter().enumerate().map(|(i,t)|json!({"track":t.track,"sourceLanguage":t.source_language,"targetLanguage":t.target_language,"participantId":if i==0{Some(pid)}else{None},"epoch":0})).collect();
     let mut v = json!({"id":sid,"revision":1,"mode":b.mode,"preferredLanguage":b.preferred_language,"state":"open","tracks":tracks,"contextIds":[],"createdAt":now(),"expiresAt":expires,"lastSeq":0});
+    v["conversationMode"] = json!(conversation);
+    let second = local_pair.then(Uuid::new_v4);
+    if let Some(id) = second {
+        v["tracks"][1]["participantId"] = json!(id);
+    }
+    if Policy::load().is_ok_and(|p| p.is_demo(payer)) {
+        v["demoUnreviewed"] = json!(true);
+    }
     if let Some((org, _, _)) = agency {
         v["agencyId"] = json!(org);
     }
     v["assistance"] = json!({"state":"ai"});
-    sqlx::query("INSERT INTO interpret_sessions(id,owner_user_id,data,expires_at) VALUES($1,$2,$3,$4::timestamptz)")
+    sqlx::query("INSERT INTO interpret_sessions(id,owner_user_id,data,expires_at,conversation_mode) VALUES($1,$2,$3,$4::timestamptz,$5)")
         .bind(sid)
         .bind(payer)
         .bind(&v)
         .bind(&expires)
+        .bind(conversation)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
@@ -301,6 +323,16 @@ pub(super) async fn create_for(
     .bind(&user)
     .execute(&mut *tx)
     .await?;
+    if let Some(id) = second {
+        sqlx::query(
+            "INSERT INTO interpret_participants(id,session_id,user_id,track) VALUES($1,$2,$3,'b')",
+        )
+        .bind(id)
+        .bind(sid)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    }
     if let Some((org, consent, _)) = agency {
         sqlx::query("INSERT INTO interpret_agency_sessions(session_id,org_id,controller_user_id,sponsor_user_id,review_consent) VALUES($1,$2,$3,$4,$5)").bind(sid).bind(org).bind(user).bind(payer).bind(consent).execute(&mut *tx).await?;
     }
@@ -313,7 +345,7 @@ async fn get_session(
     Path(sid): Path<Uuid>,
     h: HeaderMap,
 ) -> Result<Response> {
-    let user = store::caller(&s.db, &h).await?;
+    let user = store::caller_in(&s.db, &h, sid).await?;
     let v = store::session(&s.db, sid, &user).await?;
     let etag = v["revision"].to_string();
     let mut r = reply(200, v);
@@ -630,10 +662,19 @@ async fn create_turn(
     h: HeaderMap,
     Body(b): Body<CreateTurn>,
 ) -> Result<Response> {
-    let user = store::caller(&s.db, &h).await?;
+    let user = store::caller_in(&s.db, &h, sid).await?;
     let (owner, _) = store::access(&s.db, sid, &user).await?;
     let (_, epoch) = store::participant(&s.db, sid, &user, &b.track).await?;
     validate_turn(&b)?;
+    if user.starts_with(super::guest::GUEST_PRINCIPAL_PREFIX)
+        && (!b.context_ids.is_empty() || b.parent_turn_id.is_some())
+    {
+        return Err(Error::new(
+            403,
+            "forbidden",
+            "Guest turns cannot reference saved material.",
+        ));
+    }
     let (_, session) = store::access(&s.db, sid, &user).await?;
     if session["mode"] == "two_person" {
         let configured = session["tracks"]
@@ -660,7 +701,14 @@ async fn create_turn(
     if let Some((status, v)) = store::idem(&mut tx, &user, &scope, &h, &request).await? {
         return Ok(reply(status, v));
     }
-    let p = Policy::load()?;
+    // A guest's turn counts against its invite; a replay above counts nothing
+    // and a refused turn rolls the count back with this transaction.
+    // Live audio was already counted at STT reservation. The completed
+    // job and single-use utterance checks below bind it to this track/epoch.
+    if !matches!(&b.input, Some(TurnInput::Live { .. })) {
+        super::guest::admit_turn(&mut tx, sid, &user).await?;
+    }
+    let p = Policy::load()?.scoped(&owner);
     p.grant(&s.db, &owner).await?;
     p.require(&b.target_language, "text")?;
     if b.speech == "required" {
@@ -1071,7 +1119,7 @@ async fn remove_participant(
     Path((sid, pid)): Path<(Uuid, Uuid)>,
     h: HeaderMap,
 ) -> Result<Response> {
-    let user = store::caller(&s.db, &h).await?;
+    let user = store::caller_in(&s.db, &h, sid).await?;
     let mut tx = s.db.begin().await?;
     let owner = store::lock_session(&mut tx, sid, true).await?;
     let target:Option<String>=sqlx::query_scalar("SELECT user_id FROM interpret_participants WHERE id=$1 AND session_id=$2 AND track='b' FOR UPDATE").bind(pid).bind(sid).fetch_optional(&mut *tx).await?;

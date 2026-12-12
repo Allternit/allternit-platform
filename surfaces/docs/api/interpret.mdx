@@ -152,4 +152,17 @@ These endpoints are not deployed or runtime verified. `/api/v1/orgs/:org/interpr
 
 Reviews expire after 30 minutes. Room credentials last 60 seconds for joining; this alone does not disconnect an ongoing room. End, revocation and expiry schedule physical room deletion. Failed cleanup leaves AI paused and retries during maintenance. No credential is persisted in events. Session.assistance reports ai, requested, human or ending. Human entry advances track epochs and revokes old capture connections. Turn.corrections preserves human provenance separately from the original result and saved speech.
 
-The original personal A/B invitation still requires authenticated accounts. The guest tables and planned guest contract are not a usable guest endpoint. Do not advertise unauthenticated sponsored joining yet.
+### Agency guests (source candidate)
+
+Personal invitations still require accounts. For an agency-funded two-person session, the controller can call `POST /api/v1/interpret/sessions/:sid/guest-invites` with guests enabled and budget available. Keep the link fragment private. The public `POST /api/v1/interpret/guest/join` exchanges the invite ID, secret, client nonce, consent version and language for an in-memory guest bearer. Use that bearer for the session snapshot, track B connection, turns and self-removal only. Live speech arrives over the ticketed socket. Guests cannot replay earlier conversation history or attach saved material.
+
+The controller can call `DELETE /api/v1/interpret/sessions/:sid/guests/:gid` with an invite ID before or after join, or a joined guest or participant ID. The guest limit is 20 turns in 30 minutes. Live recognition and the subsequent translation of that utterance consume one turn together. The service can return `guest-turns-exhausted` or `budget-exhausted` before the time limit.
+
+`GET /api/v1/orgs/:org/interpret/setup-status` returns checklist items for members of the active organization. Agency settings accept `languages` and `guestMaxSpendMicrousd`. A zero limit prevents admission. An absent limit uses remaining monthly headroom.
+
+## Setup and local conversation preview
+
+- `GET` and `PUT /api/v1/interpret/profile` read and replace the caller’s languages, consentVersion, consentAt, onboardedAt and deviceProfile. Provide the consent version and timestamp together. Device preferences confer no access.
+- `POST /api/v1/orgs/:org/interpret/staff-invites` requires an organization admin and an idempotency key. Send email and role (`staff` or `admin`). Success returns 204. After an uncertain response check pending organization invitations before submitting another request.
+- For two-person sessions, setting `conversationMode` to `face_to_face`, `two_headset` or `call` reserves both tracks for the controller. Omit it for a remote guest. A second participant cannot take an occupied track.
+- Display an unreviewed warning for `demoUnreviewed` sessions. A demo grant does not establish language validation.

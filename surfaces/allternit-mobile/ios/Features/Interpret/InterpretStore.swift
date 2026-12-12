@@ -6,6 +6,8 @@ import SwiftUI
 final class InterpretStore: ObservableObject {
   static let shared = InterpretStore()
   @Published var presented = false
+  @Published var showingSetup = false
+  @Published private(set) var guestLink: InterpretGuestInvite?
   @Published private(set) var live: InterpretLiveTrack?
   @Published private(set) var historyCursor: String?
   @Published private(set) var invitation: InterpretInvitation?
@@ -22,6 +24,8 @@ final class InterpretStore: ObservableObject {
   @Published private(set) var notice: String?
   @Published private(set) var failure: InterpretFailure?
   @Published private(set) var pendingRecovery = false
+  @Published private(set) var pause: InterpretPauseReason?
+  private var resumeListening = false
   let audio = InterpretAudio()
   private var owner: String?
   private var client: InterpretClient?
@@ -96,6 +100,18 @@ final class InterpretStore: ObservableObject {
       Task { await self.advanceRecipient(token: token) }
     }
     audio.finished = { [weak self] url, duration in self?.submitRecording(url, duration: duration) }
+    audio.pauseRequested = { [weak self] reason in self?.pauseForAudio(reason) }
+    audio.remoteToggle = { [weak self] in
+      guard let self else { return }
+      if self.pause != nil { self.resume() } else { self.talk() }
+    }
+    audio.remotePlay = { [weak self] in
+      guard let self else { return }
+      if self.pause != nil { self.resume() } else if self.live?.listening != true { self.talk() }
+    }
+    audio.remotePause = { [weak self] in
+      if self?.live?.listening == true { self?.stopLive() }
+    }
     audio.interrupted = { [weak self] in
       self?.suspend()
       self?.notice =
@@ -109,7 +125,7 @@ final class InterpretStore: ObservableObject {
     return auth.currentUserId
   }
   private var admissionAvailable: Bool {
-    capabilities?.usage.allowed == true || (session?.mode == "two_person" && activeTrack == "b")
+    capabilities?.usage.allowed == true || session?.agencyId != nil || (session?.mode == "two_person" && activeTrack == "b")
   }
   var humanPaused: Bool { ["human", "ending"].contains(session?.assistance?.state ?? "") }
   var canTalk: Bool { !humanPaused && ready("stt") && ready("text") && admissionAvailable && !pendingRecovery }
@@ -159,6 +175,8 @@ final class InterpretStore: ObservableObject {
   func resetAccount(preserveUnboundShare: Bool = false) {
     expiryTask?.cancel()
     expiryTask = nil
+    showingSetup = false
+    guestLink = nil
     accountScope = UUID()
     suspend()
     if let url = try? liveJournalURL() { try? FileManager.default.removeItem(at: url) }
@@ -284,6 +302,13 @@ final class InterpretStore: ObservableObject {
           "provider-protocol-error", "Update Allternit to use this service version.")
       }
       capabilities = caps
+      if session == nil && UserDefaults.standard.string(forKey: preference("session")) == nil && !pendingRecovery {
+        if let profile = try? await client.getProfile() {
+          try check(token)
+          showingSetup = profile.consentVersion != "interpret-consent-2026-12" || profile.onboardedAt == nil
+          if !showingSetup, let first = profile.languages.first { language = first }
+        }
+      }
       if let id = UserDefaults.standard.string(forKey: preference("session")),
         UUID(uuidString: id) != nil
       {
@@ -328,6 +353,7 @@ final class InterpretStore: ObservableObject {
     }
   }
   private func accept(_ value: InterpretSession) throws {
+    if session?.id != value.id { guestLink = nil }
     try InterpretWire.validate(value)
     if let expiry = Self.date(value.expiresAt), expiry <= Date() {
       clearMedia()
@@ -858,7 +884,36 @@ final class InterpretStore: ObservableObject {
     generation = UUID()
     busy = false
   }
-  func suspend() {
+  /// Route change, call or Siri: stop audio but keep the conversation, and wait for Resume.
+  private func pauseForAudio(_ reason: InterpretPauseReason) {
+    if pause != nil { return }
+    let active = live != nil || audio.recording || audio.playing || !streams.isEmpty
+    guard active else { return }
+    resumeListening = live?.listening == true || audio.recording
+    suspend(keepRemote: true)
+    pause = reason
+    refreshRemote()
+  }
+  func resume() {
+    guard pause != nil else { return }
+    pause = nil
+    notice = nil
+    refreshRemote()
+    if resumeListening {
+      resumeListening = false
+      talk()
+    }
+  }
+  private func refreshRemote() {
+    audio.beginRemote(
+      pair: "\(InterpretLanguage.en.label) / \(language.label)", paused: pause != nil)
+  }
+  func suspend(keepRemote: Bool = false) {
+    if !keepRemote {
+      pause = nil
+      resumeListening = false
+      audio.endRemote()
+    }
     liveGeneration = UUID()
     liveConnectTask?.cancel()
     liveSubmitTask?.cancel()
@@ -868,7 +923,7 @@ final class InterpretStore: ObservableObject {
     liveFinals = []
     cancelInput()
     stopOutput()
-    audio.stop()
+    audio.stop(keepSession: keepRemote)
   }
   func shouldPlayTrack(_ track: String) -> Bool {
     track
@@ -917,6 +972,8 @@ final class InterpretStore: ObservableObject {
       notice = "Speech input is unavailable. Check service status."
       return
     }
+    pause = nil
+    refreshRemote()
     liveConnectTask?.cancel()
     liveConnectTask = Task { [weak self] in
       guard let self, let client = self.client else { return }
@@ -1216,6 +1273,31 @@ final class InterpretStore: ObservableObject {
     if !queuedFinalPlayback.isEmpty {
       let next = queuedFinalPlayback.removeFirst()
       listen(next, automatic: true)
+    }
+  }
+  func saveSetup(_ first: InterpretLanguage, _ second: InterpretLanguage, device: InterpretDeviceProfile?) {
+    let now = ISO8601DateFormatter().string(from: Date())
+    run { [self] client, token in
+      _ = try await client.putProfile(InterpretProfile(languages: [first, second],
+        consentVersion: "interpret-consent-2026-12", consentAt: now, onboardedAt: now, deviceProfile: device))
+      try check(token)
+      language = first
+      UserDefaults.standard.set(first.rawValue, forKey: preference("language"))
+      showingSetup = false
+    }
+  }
+  func manageGuest(revoke: String? = nil) {
+    guard let session, session.mode == "two_person", session.agencyId != nil, activeTrack == "a" else { return }
+    run { [self] client, token in
+      if let revoke {
+        try await client.revokeGuest(session: session.id, guest: revoke)
+        try check(token)
+        guestLink = nil
+      } else {
+        let invite = try await client.createGuestInvite(session: session.id)
+        try check(token)
+        guestLink = invite
+      }
     }
   }
   func createInvitation(otherLanguage: InterpretLanguage) {

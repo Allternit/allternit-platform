@@ -6,7 +6,7 @@ export function language(value: string): Language {
 }
 export async function limits(signal?: AbortSignal) {
   const capabilities = await interpret.capabilities(signal)
-  const bounded = { ...LIMITS } as { [K in keyof typeof LIMITS]: number }
+  const bounded = { ...LIMITS } as { -readonly [K in keyof typeof LIMITS]: number }
   for (const key of Object.keys(LIMITS) as Array<keyof typeof LIMITS>) {
     const advertised = capabilities.limits[key]
     if (!Number.isSafeInteger(advertised) || advertised <= 0) fail("provider-protocol-error", "Server returned invalid media limits.")

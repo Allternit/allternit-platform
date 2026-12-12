@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import MediaPlayer
 
 /// Recorded-utterance transport, explicitly not a verified duplex connection.
 /// Capture and finalized MP3/WAV playback have independent lifetimes.
@@ -10,7 +11,13 @@ final class InterpretAudio: NSObject, ObservableObject, AVAudioRecorderDelegate,
   @Published private(set) var recording = false
   @Published private(set) var playing = false
   var finished: ((URL, Int) -> Void)?
+  @Published private(set) var routeLabel = ""
   var interrupted: (() -> Void)?
+  var pauseRequested: ((InterpretPauseReason) -> Void)?
+  var remoteToggle: (() -> Void)?
+  var remotePlay: (() -> Void)?
+  var remotePause: (() -> Void)?
+  private var remoteTargets: [(MPRemoteCommand, Any)] = []
   var playbackFinished: (() -> Void)?
   private var recorder: AVAudioRecorder?
   private var player: AVAudioPlayer?
@@ -18,27 +25,71 @@ final class InterpretAudio: NSObject, ObservableObject, AVAudioRecorderDelegate,
   private let observations = InterpretAudioObservations()
   override init() {
     super.init()
-    for name in [
-      AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
-      AVAudioSession.mediaServicesWereResetNotification,
-    ] {
-      observations.tokens.append(
-        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-          [weak self] note in
-          // Any interruption or route transition stops safely. Never restart a
-          // microphone, replay a recording or resume output without user action.
-          if name == AVAudioSession.routeChangeNotification,
-            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-            raw == AVAudioSession.RouteChangeReason.categoryChange.rawValue
-          {
-            return
-          }
-          Task { @MainActor [weak self] in
-            self?.stop()
-            self?.interrupted?()
-          }
-        })
+    refreshRoute()
+    observations.tokens.append(
+      NotificationCenter.default.addObserver(
+        forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+      ) { [weak self] note in
+        // Began: pause. Ended (even with shouldResume): stay paused until the user acts.
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
+        Task { @MainActor [weak self] in self?.pauseRequested?(.interruption) }
+      })
+    observations.tokens.append(
+      NotificationCenter.default.addObserver(
+        forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+      ) { [weak self] note in
+        let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+        let reason = AVAudioSession.RouteChangeReason(rawValue: raw)
+        Task { @MainActor [weak self] in
+          self?.refreshRoute()
+          // Headset removed pauses; a new device only updates the label. Never auto-resume.
+          if reason == .oldDeviceUnavailable { self?.pauseRequested?(.headsetDisconnected) }
+        }
+      })
+    observations.tokens.append(
+      NotificationCenter.default.addObserver(
+        forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        // Engines and sessions are rebuilt on the next Resume; stay paused.
+        Task { @MainActor [weak self] in
+          self?.refreshRoute()
+          self?.pauseRequested?(.mediaReset)
+        }
+      })
+  }
+  func refreshRoute() {
+    let out = AVAudioSession.sharedInstance().currentRoute.outputs.first
+    routeLabel = out?.portName ?? ""
+  }
+  // MARK: Lock screen / headset buttons
+  func beginRemote(pair: String, paused: Bool) {
+    let center = MPRemoteCommandCenter.shared()
+    if remoteTargets.isEmpty {
+      let wire: [(MPRemoteCommand, () -> Void)] = [
+        (center.togglePlayPauseCommand, { [weak self] in self?.remoteToggle?() }),
+        (center.playCommand, { [weak self] in self?.remotePlay?() }),
+        (center.pauseCommand, { [weak self] in self?.remotePause?() }),
+      ]
+      for (command, action) in wire {
+        command.isEnabled = true
+        let token = command.addTarget { _ in
+          Task { @MainActor in action() }
+          return .success
+        }
+        remoteTargets.append((command, token))
+      }
     }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+      MPMediaItemPropertyTitle: "Interpret",
+      MPMediaItemPropertyArtist: pair,
+      MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : 1.0,
+    ]
+  }
+  func endRemote() {
+    for (command, token) in remoteTargets { command.removeTarget(token) }
+    remoteTargets = []
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
   private func activate() throws {
     let session = AVAudioSession.sharedInstance()
@@ -111,9 +162,10 @@ final class InterpretAudio: NSObject, ObservableObject, AVAudioRecorderDelegate,
     player = nil
     playing = false
   }
-  func stop() {
+  func stop(keepSession: Bool = false) {
     cancelCapture()
     stopPlayback()
+    if keepSession { return }
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
   nonisolated func audioRecorderDidFinishRecording(
@@ -156,4 +208,23 @@ final class InterpretAudio: NSObject, ObservableObject, AVAudioRecorderDelegate,
 private final class InterpretAudioObservations: @unchecked Sendable {
   var tokens: [NSObjectProtocol] = []
   deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
+}
+
+/// Why the interpreter is paused. Resuming always needs a user action.
+enum InterpretPauseReason: Equatable {
+  case headsetDisconnected, interruption, mediaReset
+  var title: String {
+    switch self {
+    case .headsetDisconnected: return "Headset disconnected"
+    case .interruption: return "Audio interrupted"
+    case .mediaReset: return "Audio restarted"
+    }
+  }
+  var icon: String {
+    switch self {
+    case .headsetDisconnected: return "headphones"
+    case .interruption: return "phone.down.fill"
+    case .mediaReset: return "arrow.triangle.2.circlepath"
+    }
+  }
 }

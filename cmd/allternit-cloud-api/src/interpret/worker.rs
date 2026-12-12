@@ -59,6 +59,13 @@ pub async fn prepare(
     if turn.is_none() {
         let existing:Option<Uuid>=sqlx::query_scalar("SELECT id FROM interpret_provider_jobs WHERE session_id=$1 AND turn_id IS NULL AND kind=$2 AND request->>'step'=$3").bind(sid).bind(kind).bind(step).fetch_optional(&mut *tx).await?;
         if let Some(id) = existing {
+            if kind == "stt" && input.get("utteranceId").is_some() {
+                return Err(Error::new(
+                    409,
+                    "idempotency-conflict",
+                    "This utterance has already started.",
+                ));
+            }
             tx.commit().await?;
             return Ok(id);
         }
@@ -99,6 +106,18 @@ pub async fn prepare(
     } else {
         0
     };
+    // A guest on this track pays its own ceiling first (refused past the
+    // invite's maxSpendMicrousd); the reservation below then holds the same
+    // money against the agency cap and the sponsor's wallet.
+    let guest = super::guest::charge(&mut tx, sid, track, cap).await?;
+    // Count live capture only after validation and deduplication. A failed
+    // reservation rolls back both guest counters with the job.
+    let live = turn.is_none() && kind == "stt" && input.get("utteranceId").is_some();
+    if live {
+        if let Some(gid) = guest {
+            super::guest::admit_turn(&mut tx, sid, &format!("guest:{gid}")).await?;
+        }
+    }
     let rid = store::reserve(
         &mut tx,
         owner,
@@ -110,7 +129,14 @@ pub async fn prepare(
         cap,
     )
     .await?;
-    sqlx::query("INSERT INTO interpret_provider_jobs(id,session_id,turn_id,owner_user_id,track,epoch,kind,provider,request,reservation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)").bind(id).bind(sid).bind(turn).bind(owner).bind(track).bind(epoch).bind(kind).bind(provider_name).bind(json!({"step":step,"language":language,"input":input,"policy":p})).bind(rid).execute(&mut *tx).await?;
+    let mut request = json!({"step":step,"language":language,"input":input,"policy":p});
+    if live {
+        request["utteranceId"] = request["input"]["utteranceId"].clone();
+    }
+    if let Some(g) = guest {
+        request["guestId"] = json!(g);
+    }
+    sqlx::query("INSERT INTO interpret_provider_jobs(id,session_id,turn_id,owner_user_id,track,epoch,kind,provider,request,reservation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)").bind(id).bind(sid).bind(turn).bind(owner).bind(track).bind(epoch).bind(kind).bind(provider_name).bind(request).bind(rid).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -139,7 +165,7 @@ pub async fn dispatch(db: &PgPool, job: Uuid) -> Result<Option<Value>> {
             "Recover this provider operation; it cannot be dispatched again.",
         ));
     }
-    let eligible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM interpret_provider_jobs j JOIN interpret_sessions s ON s.id=j.session_id JOIN interpret_participants p ON p.session_id=s.id AND p.track=j.track WHERE j.id=$1 AND s.deleted_at IS NULL AND s.expires_at>now() AND s.assistance_state NOT IN ('human','ending') AND p.active AND p.epoch=j.epoch AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=s.owner_user_id AND u.status='inactive') AND (j.turn_id IS NULL OR EXISTS(SELECT 1 FROM interpret_turns t WHERE t.id=j.turn_id AND NOT t.interrupted)))").bind(job).fetch_one(&mut *tx).await?;
+    let eligible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM interpret_provider_jobs j JOIN interpret_sessions s ON s.id=j.session_id JOIN interpret_participants p ON p.session_id=s.id AND p.track=j.track WHERE j.id=$1 AND s.deleted_at IS NULL AND s.expires_at>now() AND s.assistance_state NOT IN ('human','ending') AND p.active AND p.epoch=j.epoch AND (p.user_id NOT LIKE 'guest:%' OR EXISTS(SELECT 1 FROM interpret_guests g WHERE g.id::text=j.request->>'guestId' AND g.session_id=s.id AND g.participant_id=p.id AND g.principal_id=p.user_id AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp())) AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=s.owner_user_id AND u.status='inactive') AND (j.turn_id IS NULL OR EXISTS(SELECT 1 FROM interpret_turns t WHERE t.id=j.turn_id AND NOT t.interrupted)))").bind(job).fetch_one(&mut *tx).await?;
     if !eligible {
         store::settle(&mut tx, rid, 0, 0, 0).await?;
         sqlx::query(
@@ -894,7 +920,7 @@ async fn claim_context(db: &PgPool) -> Result<Option<Uuid>> {
 }
 async fn work_context(db: &PgPool, cid: Uuid) -> Result<()> {
     let(sid,owner,mut source,mut data):(Uuid,String,Value,Value)=sqlx::query_as("SELECT c.session_id,s.owner_user_id,c.extracted,c.data FROM interpret_contexts c JOIN interpret_sessions s ON s.id=c.session_id WHERE c.id=$1 AND s.deleted_at IS NULL").bind(cid).fetch_one(db).await?;
-    let p = Policy::load()?;
+    let p = Policy::load()?.scoped(&owner);
     let (_, epoch) = store::participant(db, sid, &owner, "a").await?;
     let raw = media::object(db, sid, id(&source["audio"], "fileId")?)
         .await?

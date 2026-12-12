@@ -9,6 +9,15 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub async fn caller(db: &PgPool, h: &HeaderMap) -> Result<String> {
+    // Guest bearers never act as an account: only caller_in admits them, and
+    // only for their own session.
+    if super::guest::guest_bearer(h).is_some() {
+        return Err(Error::new(
+            401,
+            "unauthorized",
+            "A guest link works only inside its own conversation.",
+        ));
+    }
     if h.get("authorization")
         .and_then(|v| v.to_str().ok())
         .map(|v| v.starts_with("Bearer alt_"))
@@ -43,6 +52,17 @@ pub async fn caller(db: &PgPool, h: &HeaderMap) -> Result<String> {
         return Err(Error::new(403, "forbidden", "Account is inactive."));
     }
     Ok(user.id)
+}
+/// The caller of a guest-enabled session route: a guest bearer resolves to its
+/// track-b principal (`guest:<id>`) for this session only, fail closed;
+/// anything else is an account caller.
+pub async fn caller_in(db: &PgPool, h: &HeaderMap, sid: Uuid) -> Result<String> {
+    match super::guest::guest_bearer(h) {
+        Some(token) => Ok(super::guest::authenticate_guest(db, token, sid)
+            .await?
+            .principal_id),
+        None => caller(db, h).await,
+    }
 }
 pub async fn lock_owner(tx: &mut Transaction<'_, Postgres>, owner: &str) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,183))")
@@ -249,6 +269,7 @@ pub async fn usage(db: &PgPool, user: &str, p: Option<&Policy>) -> Result<Value>
         None => None,
     };
     let g = grant.clone().unwrap_or(Grant {
+        label: None,
         input_ms: 0,
         output_ms: 0,
         turns: 0,
@@ -283,7 +304,7 @@ pub async fn usage(db: &PgPool, user: &str, p: Option<&Policy>) -> Result<Value>
         )
     };
     Ok(super::routes::wire(
-        json!({"allowed":reason.is_none(),"reason":reason,"policyVersion":p.map(|p|p.version.as_str()).unwrap_or("unconfigured"),"periodEndsAt":end,"remainingInputMs":(g.input_ms-u.0-held.0).max(0),"remainingOutputMs":(g.output_ms-u.1-held.1).max(0),"remainingTurns":(g.turns-u.2-held.2).max(0),"remainingSpendMicrousd":(g.spend_microusd-u.3-held.3).max(0)}),
+        json!({"grantLabel":g.label,"allowed":reason.is_none(),"reason":reason,"policyVersion":p.map(|p|p.version.as_str()).unwrap_or("unconfigured"),"periodEndsAt":end,"remainingInputMs":(g.input_ms-u.0-held.0).max(0),"remainingOutputMs":(g.output_ms-u.1-held.1).max(0),"remainingTurns":(g.turns-u.2-held.2).max(0),"remainingSpendMicrousd":(g.spend_microusd-u.3-held.3).max(0)}),
     ))
 }
 /// Admission and strict settlement share the owner lock. Other wallet users cannot
@@ -392,6 +413,11 @@ pub async fn settle(
     }
     let refund = cap - actual;
     if refund > 0 {
+        sqlx::query(super::guest::GUEST_REFUND_SQL)
+            .bind(rid)
+            .bind(refund)
+            .execute(&mut **tx)
+            .await?;
         let inserted=sqlx::query("INSERT INTO credit_transactions(id,user_id,amount_usd,transaction_id,source,created_at) VALUES($1,$2,$3,$4,'interpret_refund',now()) ON CONFLICT(transaction_id) DO NOTHING").bind(Uuid::new_v4().to_string()).bind(&owner).bind(refund as f64/1_000_000.0).bind(format!("interpret-refund-{rid}")).execute(&mut **tx).await?.rows_affected();
         if inserted == 1 {
             sqlx::query("UPDATE user_credits SET balance_usd=balance_usd+$2 WHERE user_id=$1")

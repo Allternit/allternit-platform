@@ -32,7 +32,7 @@ If names, numbers or dates are unclear, Interpret shows uncertainty or asks for 
 
 ## What this version does not include
 
-The original product proposal also describes agency workspaces, staff review and correction, terminology management, human takeover, organization-funded guest access, external plugins/MCP Apps and a dedicated subscription funnel. The current source candidate adds agency policy/staff/vocabulary controls, a consented review desk, separate human corrections, LiveKit handoff and a focused web entry. These additions are not deployed or runtime verified. Organization-funded unauthenticated guests and external plugin/MCP App distribution remain unimplemented. No trial or new Interpret price is approved. Provider source and translated interface labels do not establish measured local-language accuracy or duplex latency.
+The original product proposal also describes agency workspaces, staff review and correction, terminology management, human takeover, organization-funded guest access, external plugins/MCP Apps and a dedicated subscription funnel. The current source candidate adds agency policy/staff/vocabulary controls, a consented review desk, separate human corrections, LiveKit handoff and a focused web entry. These additions are not deployed or runtime verified. External plugin and MCP App distribution remain unimplemented. No trial or new Interpret price is approved. Provider source and translated interface labels do not establish measured local-language accuracy or duplex latency.
 
 ## Two people
 
@@ -85,3 +85,22 @@ The source candidate includes Human interpreter inside Interpret. Choose a confi
 Human corrections appear as separate records beside the original AI translation. They do not rewrite speech that someone already heard. Agency staff use `/interpret/desk` in the shared web application. Native iOS source connects through the existing audio SDK. Android source pauses native AI audio and opens the same-account browser experience; this is explicitly a browser handoff, not verified native human audio.
 
 The public `/interpret` entry preserves the chosen language through account sign-in. `/interpret/start` opens the focused workspace. Existing account billing handles subscriptions and payment problems; interpretation still requires a configured allowance and direction-specific validation. A paid plan alone does not establish interpretation readiness. These routes are source work until the shared app is deployed.
+
+
+## Set up a conversation in the preview
+
+Choose your languages and check the microphone before speaking. A saved device preference cannot grant microphone access. If you see **Unreviewed demo**, use sample phrases and ask a fluent speaker to check the translation.
+
+For two people sharing a device, select face-to-face mode and switch speakers when the other person takes a turn. For separate desktop audio inputs, select the devices for each side and start capture explicitly. Use headphones to prevent translated audio from feeding back into the microphone.
+
+## Invite a guest in the web preview
+
+This flow is still under review. On the interpreter desk, select your organization and open **Agency setup**. A manager can enable the desk, set a monthly budget, and save a positive per-guest limit with guests enabled. Review the saved settings before inviting anyone.
+
+In a new conversation, open **Two people**, select the agency funding option, and choose **Invite a guest**. Share the QR code or link privately. The link works once within five minutes. The guest chooses a language, reviews consent and checks the microphone. Use the language configured for the second speaker. Guests receive live captions from connection time. Earlier captions do not replay.
+
+Choose **Cancel link** before someone joins or **Remove guest** after they join. Access lasts up to 30 minutes or 20 turns and may end sooner if the spending limit is reached.
+
+On a phone with a linked preview app, open the invitation directly. If the link opens in a browser, complete the consent and microphone check there. Keep the link private and stay in the foreground while speaking. If you leave after joining, ask the host for a fresh invitation.
+
+Organization admins can invite staff from agency setup. Verify the email address and role before confirming. An admin invitation gives organization-wide privileges. Check pending invitations before retrying if the result is unclear.

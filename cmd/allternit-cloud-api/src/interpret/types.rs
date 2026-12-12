@@ -122,6 +122,8 @@ pub struct TrackSpec {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateSession {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_mode: Option<String>,
     pub mode: String,
     pub preferred_language: String,
     pub tracks: Vec<TrackSpec>,

@@ -7422,6 +7422,8 @@
         "allternit/surfaces/platform.allternit.com/src/lib/interpret.ts",
         "allternit/cmd/allternit-cloud-api/tools/interpret-media-runner.py",
         "allternit/docs/INTERPRET_AGENCY_CONTRACT.ts",
+        "allternit-ai/src/pages/InterpretGuestPage.tsx",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/188_interpret_profiles_guests.sql",
         "allternit-ai/src/pages/InterpretLandingPage.tsx",
         "allternit-ai/src/pages/InterpretStartPage.tsx",
         "allternit-ai/src/pages/InterpretDeskPage.tsx",

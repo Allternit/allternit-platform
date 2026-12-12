@@ -38,6 +38,12 @@ struct InterpretStage: View {
       VStack(spacing: 16) {
         ScrollView {
           VStack(spacing: 22) {
+            if store.session?.demoUnreviewed == true || store.capabilities?.usage.grantLabel == "internal-demo-unreviewed-2026-12" {
+              Text("Unreviewed demo").font(.caption.bold()).foregroundStyle(.orange)
+            }
+            if store.signedIn && store.session == nil {
+              Button("Language and device setup") { store.showingSetup = true }.disabled(store.busy)
+            }
             InterpretMark().frame(width: 116, height: 116).padding(.top, 22)
             Text(t(.welcome)).font(.system(.title2, design: .serif)).multilineTextAlignment(.center)
             Picker(
@@ -49,6 +55,7 @@ struct InterpretStage: View {
               store.busy || store.pendingRecovery || store.hasLiveConnection || audio.recording)
             if !store.signedIn { Button(t(.signIn)) { AuthManager.shared.isPresentingAuth = true } }
             if store.busy { ProgressView(t(.waiting)) }
+            if let reason = store.pause { pausedCard(reason) }
             if let live = store.live { InterpretLiveStatus(live: live, language: store.language) }
             if store.failure != nil {
               Text(
@@ -149,6 +156,7 @@ struct InterpretStage: View {
       .sheet(isPresented: $showSource) {
         if let url = store.localSource { InterpretSourcePreview(url: url, title: t(.original)) }
       }
+      .sheet(isPresented: $store.showingSetup) { InterpretPhoneSetup(store: store, first: store.language) }
       .sheet(isPresented: $showPeople) { people }
       .confirmationDialog(t(.close), isPresented: $confirmRemoval, titleVisibility: .visible) {
         Button(
@@ -281,6 +289,25 @@ struct InterpretStage: View {
       }
     }.padding(16).background(Color("BgTertiary"), in: RoundedRectangle(cornerRadius: 18))
   }
+  private func pausedCard(_ reason: InterpretPauseReason) -> some View {
+    VStack(spacing: 12) {
+      Image(systemName: reason.icon).font(.system(size: 34)).accessibilityHidden(true)
+      Text(reason.title).font(.headline)
+      if !audio.routeLabel.isEmpty {
+        Text(audio.routeLabel).font(.footnote).foregroundStyle(.secondary)
+      }
+      Button {
+        store.resume()
+      } label: {
+        Label("Resume", systemImage: "play.fill").font(.title3.weight(.semibold))
+          .frame(maxWidth: .infinity).padding(.vertical, 16)
+          .background(Color("BgTertiary"), in: Capsule())
+      }
+    }
+    .padding(20).frame(maxWidth: .infinity)
+    .background(Color("BgTertiary"), in: RoundedRectangle(cornerRadius: 18))
+    .accessibilityElement(children: .contain)
+  }
   private var details: some View {
     DisclosureGroup(t(.details)) {
       VStack(alignment: .leading, spacing: 12) {
@@ -345,6 +372,19 @@ struct InterpretStage: View {
       Form {
         Picker(t(.otherLanguage), selection: $otherLanguage) {
           ForEach(InterpretLanguage.allCases) { language in Text(language.label).tag(language) }
+        }
+        if let session = store.session, session.agencyId != nil, session.mode == "two_person", store.activeTrack == "a" {
+          Section("Agency guest") {
+            if let pid = session.tracks.first(where: { $0.track == "b" })?.participantId {
+              Button("Remove guest", role: .destructive) { store.manageGuest(revoke: pid) }
+            } else if let link = store.guestLink, let url = URL(string: link.url) {
+              ShareLink(item: url) { Text("Share one-use link") }
+              Text(link.expiresAt).font(.caption)
+              Button("Cancel link") { store.manageGuest(revoke: link.inviteId) }
+            } else {
+              Button("Create agency guest link") { store.manageGuest() }
+            }
+          }.disabled(store.busy)
         }
         Toggle(t(.payBoth), isOn: $approvesBoth)
         Button(t(.invite)) { store.createInvitation(otherLanguage: otherLanguage) }
@@ -478,13 +518,16 @@ private struct InterpretCamera: UIViewControllerRepresentable {
 }
 struct InterpretPresentation: ViewModifier {
   @ObservedObject private var store = InterpretStore.shared
+  @ObservedObject private var guest = InterpretGuestDoor.shared
   @ObservedObject private var auth = AuthManager.shared
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   func body(content: Content) -> some View {
     ZStack {
-      content.allowsHitTesting(!store.presented).accessibilityHidden(store.presented)
-      if store.presented {
+      content.allowsHitTesting(!store.presented && guest.link == nil).accessibilityHidden(store.presented || guest.link != nil)
+      if let link = guest.link {
+        InterpretGuestStage(link: link).id(link.id).zIndex(2)
+      } else if store.presented {
         InterpretStage(store: store).id(store.accountScope).zIndex(1)
           .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
       }
@@ -520,6 +563,16 @@ enum InterpretEntry {
     guard isCustom || isUniversal else { return false }
     let parts = Array(url.pathComponents.dropFirst())
     let id = isCustom ? parts.first : parts.dropFirst().first
+    if id == "guest", isUniversal, url.path == "/interpret/guest" {
+      guard let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+        let fields = URLComponents(string: "?" + fragment)?.queryItems,
+        let raw = fields.first(where: { $0.name == "i" })?.value, let invite = UUID(uuidString: raw),
+        let secret = fields.first(where: { $0.name == "g" })?.value, secret.utf8.count == 64,
+        secret.allSatisfy({ $0.isHexDigit }) else { return true }
+      InterpretStore.shared.close()
+      InterpretGuestDoor.shared.link = .init(id: invite, secret: secret)
+      return true
+    }
     if id == "join",
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
       let inviteID = query.first(where: { $0.name == "inviteId" })?.value,
@@ -734,4 +787,220 @@ private struct InterpretHumanHelp: View {
 private struct InterpretHumanRoomStatus: View {
   @ObservedObject var room: LiveKit.Room
   var body: some View { Text(room.connectionState == .connected ? "Interpreter audio connected" : "Interpreter audio connecting or disconnected").font(.subheadline) }
+}
+
+/// Guest identity never enters the account store, journals or shared preferences.
+@MainActor private final class InterpretGuestDoor: ObservableObject {
+  struct Link { let id: UUID; let secret: String }
+  static let shared = InterpretGuestDoor()
+  @Published var link: Link?
+}
+
+private struct InterpretGuestStage: View {
+  let link: InterpretGuestDoor.Link
+  @Environment(\.scenePhase) private var phase
+  @State private var language: InterpretLanguage = .so
+  @State private var agreed = false
+  @State private var busy = false
+  @State private var admitted = false
+  @State private var ended = false
+  @State private var message = ""
+  @State private var captions: [String] = []
+  @State private var live: InterpretLiveTrack?
+  @State private var client: InterpretClient?
+  @State private var leavePath: String?
+  @State private var playback: [String: InterpretSpeechStream] = [:]
+  @State private var task: Task<Void, Never>?
+  @State private var demo = false
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        if demo { Text("Unreviewed demo").foregroundStyle(.orange) }
+        if !admitted && !ended {
+          Section("Your language") {
+            Picker("Language", selection: $language) {
+              ForEach(InterpretLanguage.allCases) { Text($0.label).tag($0) }
+            }
+            Text("Use the language your host chose for the second speaker. Check your headset before joining.")
+          }
+          Section("Before you join") {
+            Toggle("I agree to send microphone audio for interpretation and share captions with the other speaker.", isOn: $agreed)
+            Text("Joining starts hands-free listening. Leave to stop the microphone. The link works once.")
+            Button(busy ? "Connecting…" : "Join and listen") {
+              busy = true
+              task = Task { await join() }
+            }.disabled(!agreed || busy)
+          }
+        }
+        if !message.isEmpty { Text(message).accessibilityAddTraits(.isStaticText) }
+        if !captions.isEmpty {
+          Section("Captions") {
+            ForEach(Array(captions.enumerated()), id: \.offset) { item in Text(item.element) }
+          }
+        }
+      }
+      .navigationTitle("Interpret guest")
+      .toolbar {
+        Button(admitted ? "Leave" : "Close") {
+          stop()
+          InterpretGuestDoor.shared.link = nil
+        }
+      }
+    }
+    .onDisappear { stop() }
+    .onChange(of: phase) { _, next in
+      if next == .background { stop(); message = "Guest session ended." }
+    }
+  }
+
+  private func join() async {
+    defer { busy = false }
+    do {
+      guard await AVAudioApplication.requestRecordPermission() else {
+        message = "Allow microphone access in Settings before joining."
+        return
+      }
+      try Task.checkCancellation()
+      let grant = try await InterpretClient.joinAsGuest(.init(inviteId: link.id.uuidString, secret: link.secret,
+        clientNonce: UUID().uuidString, consentVersion: "interpret-guest-consent-2026-12", language: language))
+      try Task.checkCancellation()
+      admitted = true
+      let api = InterpretClient(guest: grant)
+      client = api
+      let root = "interpret/sessions/\(grant.sessionId)"
+      let session: InterpretSession = try await api.call(root)
+      guard let seat = session.tracks.first(where: { $0.track == "b" }), let pid = seat.participantId else { throw URLError(.badServerResponse) }
+      leavePath = root + "/participants/" + pid
+      demo = session.demoUnreviewed == true
+      let connection = InterpretLiveTrack(client: api, session: session, track: "b", supportsPartials: false,
+        maxUtteranceMs: 30000, afterSeq: session.lastSeq, waiting: [])
+      live = connection
+      connection.onFailure = { _ in message = "Connection ended. Ask the host for a new link."; stop() }
+      connection.onFinal = { id in
+        Task { @MainActor in
+          guard !ended else { return }
+          let turn = InterpretCreateTurn(operation: "translate", track: "b", targetLanguage: seat.targetLanguage,
+            contextIds: [], input: InterpretInput(kind: "live", utteranceId: id), parentTurnId: nil, speech: "if_available")
+          do { let _: InterpretTurn = try await api.post(root + "/turns", turn, key: id) }
+          catch { if !ended { message = "Could not confirm translation. Check captions before repeating." } }
+        }
+      }
+      connection.onEvent = { event in
+        guard !ended else { return }
+        if event.body.type == "session.updated" { message = "Listening in \(seat.sourceLanguage.label). Leave to stop." }
+        if let turn = event.body.turn, turn.terminal {
+          playback[turn.id]?.finish()
+          if let result = turn.result {
+            captions.append(turn.track == "b" ? result.sourceText : result.text)
+            if captions.count > 40 { captions.removeFirst() }
+          } else if let error = turn.error { message = error.message }
+        }
+        if event.body.type == "speech.chunk", event.track == "a", let id = event.body.turnId,
+           let raw = event.body.audio, let data = Data(base64Encoded: raw), data.count <= 65536,
+           let mime = event.body.mime, ["audio/mpeg","audio/wav"].contains(mime) {
+          if playback[id] == nil && playback.count < 2 {
+            playback[id] = InterpretSpeechStream(mime: mime) {
+              Task { @MainActor in playback[id] = nil }
+            }
+          }
+          do { try await playback[id]?.append(data) }
+          catch { playback.removeValue(forKey: id)?.stop(); message = "Audio unavailable. Read the captions." }
+        }
+      }
+      try await connection.connect()
+      try await Task.sleep(for: .seconds(max(0,min(1800,grant.limits.maxSeconds))))
+      message = "Guest time ended."
+      stop()
+    } catch is CancellationError {} catch {
+      if !ended { message = "Could not join. Check your connection and ask the host for a new link."; stop() }
+    }
+  }
+
+  private func stop() {
+    guard !ended else { return }
+    ended = true
+    task?.cancel()
+    task = nil
+    live?.stop()
+    live?.onFinal = nil
+    live?.onEvent = nil
+    live?.onFailure = nil
+    live = nil
+    playback.values.forEach { $0.stop() }
+    playback.removeAll()
+    if let api = client {
+      let path = leavePath
+      Task {
+        if let path { try? await api.delete(path) }
+        api.cancel()
+      }
+    }
+    client = nil
+    admitted = false
+  }
+}
+
+private struct InterpretPhoneSetup: View {
+  @ObservedObject var store: InterpretStore
+  @State var first: InterpretLanguage
+  @State private var second: InterpretLanguage = .en
+  @State private var device: InterpretDeviceProfile?
+  @State private var status = ""
+  @State private var consent = false
+
+  private func route(_ port: AVAudioSession.Port?) -> InterpretAudioRoute {
+    switch port {
+    case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return .bluetooth
+    case .usbAudio: return .usb
+    case .headphones, .headsetMic, .lineIn, .lineOut: return .wired
+    default: return .builtin
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Picker("My language", selection: $first) {
+          ForEach(InterpretLanguage.allCases) { Text($0.label).tag($0) }
+        }
+        Picker("Other speaker", selection: $second) {
+          ForEach(InterpretLanguage.allCases) { Text($0.label).tag($0) }
+        }
+        Section("Audio") {
+          Button("Check microphone and output") {
+            Task {
+              device = nil
+              guard await AVAudioApplication.requestRecordPermission() else {
+                status = "Allow the microphone in Settings, or continue with text."
+                return
+              }
+              let audio = AVAudioSession.sharedInstance()
+              do {
+                try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
+                try audio.setActive(true)
+                defer { try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
+                guard let input = audio.currentRoute.inputs.first, let output = audio.currentRoute.outputs.first else {
+                  status = "No audio route detected. Check your headset."
+                  return
+                }
+                device = .init(deviceClass: UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone,
+                               input: route(input.portType), output: route(output.portType))
+                status = "\(input.portName) → \(output.portName)"
+              } catch { status = "Audio unavailable. You can still use text." }
+            }
+          }
+          Text(status.isEmpty ? "This checks the selected route without uploading audio." : status)
+        }
+        Toggle("I agree to send the material I submit for cloud interpretation.", isOn: $consent)
+        if let failure = store.failure { Text(failure.message) }
+        Button(device == nil ? "Save for text" : "Save setup") {
+          store.saveSetup(first, second, device: device)
+        }.disabled(!consent || first == second || store.busy)
+      }
+      .navigationTitle("Set up Interpret")
+      .toolbar { Button("Close") { store.showingSetup = false }.disabled(store.busy) }
+      .onAppear { if first == second { second = .so } }
+    }
+  }
 }

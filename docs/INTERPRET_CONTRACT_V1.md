@@ -184,7 +184,7 @@ For a newly uploaded Interpret microphone/audio-input WAV, POST the normal /api/
 
 ## Additive source extension, 2026-12-09
 
-See INTERPRET_AGENCY_CONTRACT.ts and the API/operator guides for the current candidate: PDF/text sources, explicit agency/controller/sponsor identity, budget and policy, consented queue/assignment, immutable corrections and real LiveKit human rooms. Shared web adds focused landing/start and staff desk routes. Native iOS includes room controls; Android uses an explicitly labeled browser handoff. None of these source additions establishes deployment or runtime acceptance. Sponsored unauthenticated guests, external plugin/MCP App distribution and actual per-language/pilot evidence remain unfinished. Existing Allternit billing is reused; no new Interpret price or trial was created.
+See INTERPRET_AGENCY_CONTRACT.ts and the API/operator guides for the current candidate: PDF/text sources, explicit agency/controller/sponsor identity, budget and policy, consented queue/assignment, immutable corrections and real LiveKit human rooms. Shared web adds focused landing/start and staff desk routes. Native iOS includes room controls; Android uses an explicitly labeled browser handoff. None of these source additions establishes deployment or runtime acceptance. Guest access is described below. External plugin distribution and per-language pilot evidence remain open. Existing Allternit billing is reused; no new Interpret price or trial was created.
 
 
 ## Additive Phase 0 contract, 2026-12-10
@@ -199,7 +199,7 @@ Each speech operation (`stt`, `tts`, `liveStt`) of each language reports `{state
 
 `DeviceProfile {deviceClass: phone|tablet|desktop|kiosk|web|link|pack, input, output}` where input and output are `builtin|bluetooth|wired|usb|speakerphone|system_audio`. It is informational and feeds echo policy only; bounded enums, never an authorization input. `ConversationMode` is `personal|face_to_face|two_headset|kiosk|call`, optional on CreateSession and Session (default personal).
 
-Rule: in `face_to_face` and `two_headset`, the controller's own connection may send turns for track B only while no remote participant holds track B. A later join for B is refused (`track-in-use`) while the controller holds it, and the controller is refused while a remote participant holds it.
+Two-person sessions created with `face_to_face`, `two_headset` or `call` reserve track B for the controller in the creation transaction. Leave conversationMode unset for remote guests. A later join for B is refused (`track-in-use`) while the controller holds it, and the controller is refused while a remote participant holds it.
 
 ### Guest (no account)
 
@@ -209,7 +209,7 @@ Rule: in `face_to_face` and `two_headset`, the controller's own connection may s
 | POST /api/v1/interpret/guest/join | public, rate-limited; `{inviteId, secret, clientNonce, consentVersion, language}` → `{guestToken, sessionId, track:"b", expiresAt, limits:{maxTurns:20, maxSeconds:1800, maxSpendMicrousd}}` |
 | DELETE /api/v1/interpret/sessions/:sid/guests/:gid | controller revokes a guest → 204 |
 
-The secret appears only in the URL fragment `#g=<secret>`. Invite expiry is 5 minutes, one use. Join errors: `invite-expired`, `invite-used`, `guests-disabled`, `budget-exhausted`, `rate-limited`. The guest token works only on that session's track B. Sponsor and agency still cannot read transcripts that were not shared.
+The link fragment is `#g=<secret>&i=<inviteId>`. Only an agency-funded two-person session can issue it. The controller can cancel an unused invite or revoke the joined guest by passing the invite ID to the guest DELETE route. A guest can also be revoked by guest or participant ID. Invite expiry is 5 minutes, one use. Join errors: `invite-expired`, `invite-used`, `guests-disabled`, `budget-exhausted`, `rate-limited`. The guest token permits the session snapshot, track B connection, turn submission and self-removal. Live events start at connection time. Guests cannot reference saved contexts or parent turns. A live turn counts at speech recognition reservation. Submitting its completed utterance consumes no second turn. Other turns count on acceptance. The 21st turn returns `guest-turns-exhausted`. Sponsor and agency still cannot read transcripts that were not shared.
 
 ### Profile
 
@@ -217,7 +217,7 @@ The secret appears only in the URL fragment `#g=<secret>`. Invite expiry is 5 mi
 
 ### Agency setup
 
-`GET /api/v1/orgs/:org/interpret/setup-status` returns items `{org, staff, languages, vocabulary, budget, desk, guests}`, each `done|missing`. `POST /api/v1/orgs/:org/interpret/staff-invites` with `{email, role: "staff"|"admin"}`; no org-invite route exists today, so the implementation may use Clerk org invitations server-side. Agency settings gain `allowGuests` (default false) and `guestMaxSpendMicrousd`.
+`GET /api/v1/orgs/:org/interpret/setup-status` returns items `{org, staff, languages, vocabulary, budget, desk, guests}`, each `done|missing`. `POST /api/v1/orgs/:org/interpret/staff-invites` with `{email, role: "staff"|"admin"}` requires an organization admin and an idempotency key. The server invites through Clerk. Check pending invitations before retrying an uncertain outcome. Agency settings gain `allowGuests` (default false) and `guestMaxSpendMicrousd`.
 
 ### Wizard prompt bank
 

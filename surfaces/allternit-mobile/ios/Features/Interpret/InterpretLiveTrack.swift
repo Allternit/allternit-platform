@@ -107,7 +107,7 @@ final class InterpretLiveTrack: ObservableObject {
         case .data(let bytes): data = bytes
         @unknown default: throw URLError(.cannotParseResponse)
         }
-        guard data.count <= 65536 else { throw URLError(.dataLengthExceedsMaximum) }
+        guard data.count <= 131072 else { throw URLError(.dataLengthExceedsMaximum) }
         let event = try JSONDecoder().decode(InterpretEvent.self, from: data)
         try InterpretWire.validate(event)
         guard event.version == 1, event.sessionId == sessionID, event.seq >= 0 else {
@@ -270,7 +270,7 @@ final class InterpretLiveTrack: ObservableObject {
   private func send(_ value: [String: Any]) async throws {
     guard let socket else { throw URLError(.networkConnectionLost) }
     let data = try JSONSerialization.data(withJSONObject: value)
-    guard data.count <= 65536, let string = String(data: data, encoding: .utf8) else {
+    guard data.count <= 131072, let string = String(data: data, encoding: .utf8) else {
       throw InterpretFailure.local(
         "invalid-request", "Voice data exceeds the stream encoding limit.")
     }

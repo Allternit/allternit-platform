@@ -85,6 +85,12 @@ async fn session_routes_reject_foreign_owners_and_dedupe_creation() {
     .execute(&state.db)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations_pg/188_interpret_profiles_guests.sql"
+    ))
+    .execute(&state.db)
+    .await
+    .unwrap();
     for (user, token) in [
         ("owner", "allternit_interpret_owner_regression"),
         ("other", "allternit_interpret_other_regression"),
@@ -155,6 +161,12 @@ async fn audit_fixture() -> (std::sync::Arc<crate::ApiState>, axum::Router) {
     sqlx::raw_sql("CREATE TABLE users(id text PRIMARY KEY,status text); CREATE TABLE user_credits(user_id text PRIMARY KEY,balance_usd double precision); CREATE TABLE credit_transactions(id text PRIMARY KEY,user_id text,amount_usd double precision,transaction_id text UNIQUE,source text,created_at timestamptz)").execute(&state.db).await.unwrap();
     sqlx::raw_sql(include_str!(
         "../../migrations_pg/183_interpret_managed_contract.sql"
+    ))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations_pg/188_interpret_profiles_guests.sql"
     ))
     .execute(&state.db)
     .await
@@ -587,9 +599,16 @@ fn agency_membership_follows_active_org_role_and_staff_record() {
     assert_eq!(e.status, 403);
     // A member without (or with a removed) staff row has no access.
     assert_eq!(
-        membership(Some("org_a"), Some("org:member"), false, "org_a", None, false)
-            .unwrap_err()
-            .status,
+        membership(
+            Some("org_a"),
+            Some("org:member"),
+            false,
+            "org_a",
+            None,
+            false
+        )
+        .unwrap_err()
+        .status,
         404
     );
     // Admin of a different active org (org switched in Clerk): no access.
@@ -634,9 +653,15 @@ async fn agency_sponsor_cannot_read_sessions_it_only_pays_for() {
         format!("/api/v1/interpret/sessions/{sid}/turns"),
         format!("/api/v1/interpret/sessions/{sid}/events"),
     ] {
-        let (status, _) =
-            audit_request(app.clone(), "owner", "GET", path.clone(), uuid::Uuid::new_v4(), json!({}))
-                .await;
+        let (status, _) = audit_request(
+            app.clone(),
+            "owner",
+            "GET",
+            path.clone(),
+            uuid::Uuid::new_v4(),
+            json!({}),
+        )
+        .await;
         assert!(status == 403 || status == 404, "{path} returned {status}");
     }
     let (status, list) = audit_request(

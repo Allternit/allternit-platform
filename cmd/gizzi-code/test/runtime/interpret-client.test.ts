@@ -30,14 +30,14 @@ test("a non-aborted caller signal cannot disable the GET deadline", async () => 
     const caller = new AbortController()
     const deadline = new AbortController()
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() => deadline.signal)
-    const network = spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const network = spyOn(globalThis as { fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (_url, init) => {
       const result = pendingUntilAbort(init!.signal!)
       deadline.abort(new DOMException("Request deadline", "TimeoutError"))
       return result
     })
     try {
       const error = await raw("GET", "/interpret/capabilities", undefined, { signal: caller.signal }).catch((error) => error)
-      expect(error.name).toBe("TimeoutError")
+      expect(error).toMatchObject({ name: "TimeoutError" })
       expect(caller.signal.aborted).toBe(false)
     } finally { network.mockRestore(); timeout.mockRestore() }
   })
@@ -47,7 +47,7 @@ test("a caller cancellation during POST preserves its exact reason", async () =>
   await withAccount(async () => {
     const caller = new AbortController()
     const reason = new DOMException("User cancelled", "AbortError")
-    const network = spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const network = spyOn(globalThis as { fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (_url, init) => {
       const result = pendingUntilAbort(init!.signal!)
       caller.abort(reason)
       return result
@@ -71,7 +71,7 @@ test("deadline during response-body decoding stays TimeoutError", async () => {
   await withAccount(async () => {
     const deadline = new AbortController()
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() => deadline.signal)
-    const network = spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const network = spyOn(globalThis as { fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (_url, init) => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           init!.signal!.addEventListener("abort", () => controller.error(init!.signal!.reason), { once: true })
@@ -82,7 +82,7 @@ test("deadline during response-body decoding stays TimeoutError", async () => {
     })
     try {
       const error = await request("GET", "/interpret/capabilities", undefined, { signal: new AbortController().signal }).catch((error) => error)
-      expect(error.name).toBe("TimeoutError")
+      expect(error).toMatchObject({ name: "TimeoutError" })
     } finally { network.mockRestore(); timeout.mockRestore() }
   })
 })
@@ -97,7 +97,7 @@ for (const role of [undefined, "capture", "derivative"] as const) {
       const file = join(tmp.path, "source.wav")
       await writeFile(file, Buffer.from("bounded-upload-fixture"))
       const observed: Array<{ path: string; method: string; headers: Headers }> = []
-      const network = spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const network = spyOn(globalThis as { fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url, init) => {
         const parsed = new URL(String(url))
         observed.push({ path: parsed.pathname, method: init!.method!, headers: new Headers(init!.headers) })
         if (parsed.pathname === "/api/v1/files/uploads") return Response.json({ fileId: UPLOADED_FILE, putUrl: "https://test-account.r2.cloudflarestorage.com/private-upload" })
@@ -125,7 +125,7 @@ for (const role of [undefined, "capture", "derivative"] as const) {
 test("missing session stops capture/context before file decoding or upload", async () => {
   await withAccount(async () => {
     const observed: string[] = []
-    const network = spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const network = spyOn(globalThis as { fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
       observed.push(new URL(String(url)).pathname)
       return Response.json({ code: "not-found", message: "Session not found", requestId: UPLOADED_FILE, retryable: false }, { status: 404 })
     })

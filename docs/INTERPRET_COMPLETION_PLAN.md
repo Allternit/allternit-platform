@@ -36,7 +36,7 @@ External plugin runs a real narrowly scoped MCP server using the signed-in Allte
 
 ## Acceptance
 
-Pilot prospect research is saved at `/Users/joe/Desktop/Allternit/Research/live-interpretation/PILOT-PROSPECTS.md`. Eoj asked us to look up companies; Surad and Minnesota Language Bridge are agency prospects, with SCRS a separate community usability prospect. None is a partner or available staff member. Do not populate production directory/staff records from public listings. No outreach was authorized or sent; generic agency implementation does not depend on a named partner.
+Keep prospect research private. Do not populate production directory or staff records from public listings. Pilot access requires a confirmed agency and authorized staff.
 
 Source coverage is not completion. Build-train compile/database/billing/security regressions, every client surface, actual provider language directions and physical duplex still require execution. Prepare consented benchmark packs, measurement/annotation tools and operational checks without inventing reviewers, results, partner commitments or pricing. Final approval gates must identify concrete remaining external inputs. Do not repeat the earlier full-product completion claim.
 

@@ -32,7 +32,7 @@ pub async fn connection(
     h: HeaderMap,
     Body(b): Body<ConnectionRequest>,
 ) -> Result<Response> {
-    let user = store::caller(&s.db, &h).await?;
+    let user = store::caller_in(&s.db, &h, sid).await?;
     let (owner, _) = store::access(&s.db, sid, &user).await?;
     let (_pid, _) = store::participant(&s.db, sid, &user, &b.track).await?;
     if b.after_seq < 0 {
@@ -193,7 +193,7 @@ async fn authenticated(
         }
     };
     let mut tx = db.begin().await?;
-    let row:Option<(Uuid,String,String,i64,i64,bool,bool)>=sqlx::query_as("SELECT c.id,c.user_id,c.track,c.epoch,c.after_seq,c.consumed,c.expires_at>now() FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.ticket_hash=$1 AND c.session_id=$2 AND p.active AND p.epoch=c.epoch AND s.deleted_at IS NULL AND s.expires_at>now() AND s.assistance_state NOT IN ('human','ending') FOR UPDATE OF c").bind(hash(ticket.as_bytes())).bind(sid).fetch_optional(&mut *tx).await?;
+    let row:Option<(Uuid,String,String,i64,i64,bool,bool)>=sqlx::query_as("SELECT c.id,c.user_id,c.track,c.epoch,c.after_seq,c.consumed,c.expires_at>now() FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.ticket_hash=$1 AND c.session_id=$2 AND p.active AND p.epoch=c.epoch AND s.deleted_at IS NULL AND s.expires_at>now() AND s.assistance_state NOT IN ('human','ending') AND (c.user_id NOT LIKE 'guest:%' OR EXISTS(SELECT 1 FROM interpret_guests g WHERE g.principal_id=c.user_id AND g.session_id=c.session_id AND g.participant_id=c.participant_id AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp())) FOR UPDATE OF c").bind(hash(ticket.as_bytes())).bind(sid).fetch_optional(&mut *tx).await?;
     let (cid, user, track, epoch, after, used, fresh) =
         row.ok_or_else(|| Error::new(401, "unauthorized", "Invalid track ticket."))?;
     if used {
@@ -278,6 +278,11 @@ async fn run(
     after: &mut i64,
 ) -> Result<()> {
     let session = store::session(db, sid, user).await?;
+    // An invited guest joins live. Prior participants' captions must not
+    // be replayed even when a new client asks for history from sequence 0.
+    if user.starts_with(super::guest::GUEST_PRINCIPAL_PREFIX) {
+        *after = session["lastSeq"].as_i64().ok_or_else(missing)?;
+    }
     send(ws, confirmation(sid, track, epoch, *after, session.clone())).await?;
     // Initial replay is durable only. Ephemeral chunks before this connection
     // are recovered through cached audio, never replayed as fresh speech.
@@ -415,8 +420,8 @@ async fn handle_event(
                     "Finish the current utterance first.",
                 ));
             }
-            let p = Policy::load()?;
             let (owner, session) = store::access(db, sid, user).await?;
+            let p = Policy::load()?.scoped(&owner);
             let pending:i64=sqlx::query_scalar("SELECT count(*) FROM interpret_provider_jobs WHERE session_id=$1 AND track=$2 AND kind='stt' AND state IN ('prepared','dispatched','outcome_unknown')").bind(sid).bind(track).fetch_one(db).await?;
             if pending >= 2 {
                 return Err(Error::new(
@@ -452,10 +457,9 @@ async fn handle_event(
                 "stt",
                 &language,
                 &format!("live-{utterance}"),
-                json!({"durationMs":30000}),
+                json!({"durationMs":30000,"utteranceId":utterance}),
             )
             .await?;
-            sqlx::query("UPDATE interpret_provider_jobs SET request=request||jsonb_build_object('utteranceId',$2::text) WHERE id=$1").bind(job).bind(utterance.to_string()).execute(db).await?;
             let (tx, rx) = tokio::sync::mpsc::channel(10);
             let db = db.clone();
             let track = track.to_string();
@@ -584,7 +588,7 @@ async fn poll_events(
     // "revoked" and never learn that an interpreter joined. An authorized caller
     // first receives the pending events (including that update), then the stream
     // closes; a caller who lost access receives nothing more.
-    let (valid, ai):(bool,bool)=sqlx::query_as("SELECT EXISTS(SELECT 1 FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.id=$1 AND p.active AND s.deleted_at IS NULL AND s.expires_at>now() AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=c.user_id AND u.status='inactive') AND NOT EXISTS(SELECT 1 FROM interpret_agency_sessions a WHERE a.session_id=s.id AND (a.controller_user_id=c.user_id OR a.sponsor_user_id=c.user_id) AND NOT EXISTS(SELECT 1 FROM interpret_agency_staff f WHERE f.org_id=a.org_id AND f.user_id=c.user_id AND f.active))), EXISTS(SELECT 1 FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.id=$1 AND c.active_until>now() AND p.epoch=$2 AND s.assistance_state NOT IN ('human','ending'))").bind(cid).bind(epoch).fetch_one(db).await?;
+    let (valid, ai):(bool,bool)=sqlx::query_as("SELECT EXISTS(SELECT 1 FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.id=$1 AND p.active AND s.deleted_at IS NULL AND s.expires_at>now() AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=c.user_id AND u.status='inactive') AND NOT EXISTS(SELECT 1 FROM interpret_agency_sessions a WHERE a.session_id=s.id AND (a.controller_user_id=c.user_id OR a.sponsor_user_id=c.user_id) AND NOT EXISTS(SELECT 1 FROM interpret_agency_staff f WHERE f.org_id=a.org_id AND f.user_id=c.user_id AND f.active)) AND (c.user_id NOT LIKE 'guest:%' OR EXISTS(SELECT 1 FROM interpret_guests g WHERE g.principal_id=c.user_id AND g.session_id=c.session_id AND g.participant_id=c.participant_id AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()))), EXISTS(SELECT 1 FROM interpret_connections c JOIN interpret_participants p ON p.id=c.participant_id JOIN interpret_sessions s ON s.id=c.session_id WHERE c.id=$1 AND c.active_until>now() AND p.epoch=$2 AND s.assistance_state NOT IN ('human','ending'))").bind(cid).bind(epoch).fetch_one(db).await?;
     if !valid {
         return Err(Error::new(
             403,
