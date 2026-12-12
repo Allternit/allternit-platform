@@ -8,6 +8,9 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import log from 'electron-log';
+import { authManager } from './auth-manager.js';
+import { URLS } from './config.js';
 import { macHostCall, setAccess, type MacCapability } from './mac-host-client.js';
 
 export const MAC_CAPABILITIES: readonly MacCapability[] = ['calendar', 'reminders', 'contacts', 'location'];
@@ -83,6 +86,7 @@ export async function turnOn(capability: MacCapability): Promise<TurnOnResult> {
   setLoginItem(true);
   await setAccess(capability, true);
   enabledSet.add(capability);
+  void reportToCloud();
   return { ...result, enabled: true };
 }
 
@@ -93,6 +97,7 @@ export async function turnOff(capability: MacCapability): Promise<{ capability: 
   // set is empty after a launch where the host was down, and must not decide alone.
   const now = await status();
   if (now.running && MAC_CAPABILITIES.every((c) => !now.access[c])) setLoginItem(false);
+  void reportToCloud();
   return { capability, enabled: false };
 }
 
@@ -118,6 +123,83 @@ export async function status(): Promise<MacHostStatus> {
   }
 }
 
+// ---- Cloud report (contract section 6, cloud-api step 10) ----------------------------
+// Other surfaces learn the Mac's switch states from cloud-api, and may only turn a
+// switch OFF there; Desktop picks those narrowings up in the report response.
+
+const REPORT_EVERY_MS = 60_000; // cloud marks a device online for 180 s after a report
+let reportTimer: NodeJS.Timeout | null = null;
+let reporting = false;
+
+function cloudApiBaseUrl(): string {
+  return (process.env.ALLTERNIT_CLOUD_API_URL || URLS.CLOUD_API).replace(/\/$/, '');
+}
+
+interface DescribeDetail {
+  serial?: string;
+  access?: Record<string, boolean>;
+  capabilities?: Record<string, { available?: boolean; availability?: string }>;
+}
+
+/** Sends the Mac's capability map and applies any "turn off" queued from another surface. */
+export async function reportToCloud(): Promise<void> {
+  if (!isMac() || reporting) return;
+  reporting = true;
+  try {
+    const token = (await authManager.getSession())?.accessToken;
+    if (!token) return; // not paired: nothing to report
+    let detail: DescribeDetail;
+    try {
+      detail = ((await macHostCall<{ detail?: DescribeDetail }>('device.describe')) ?? {}).detail ?? {};
+    } catch {
+      return; // host not running (no switch on yet): the device simply stays offline in the cloud
+    }
+    if (!detail.serial?.startsWith('mac:')) return;
+    const capabilities: Record<string, { enabled: boolean; available: boolean; availability: string }> = {};
+    for (const c of MAC_CAPABILITIES) {
+      const cap = detail.capabilities?.[c];
+      capabilities[c] = { enabled: detail.access?.[c] === true, available: cap?.available === true, availability: cap?.availability ?? 'unknown' };
+    }
+    const res = await fetch(`${cloudApiBaseUrl()}/api/v1/runtime-devices/me/device-capabilities`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ serial: detail.serial, name: 'This Mac', capabilities }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      log.warn(`[MacHost] capability report refused: HTTP ${res.status}`);
+      return;
+    }
+    const body = (await res.json().catch(() => ({}))) as { pendingNarrowings?: { capability?: string; enabled?: boolean }[] };
+    for (const n of body.pendingNarrowings ?? []) {
+      // Only narrowing is ever applied from the cloud; widening happens on this Mac only (D7).
+      if (n.enabled === false && MAC_CAPABILITIES.includes(n.capability as MacCapability)) {
+        await turnOffQuietly(n.capability as MacCapability);
+      }
+    }
+  } catch (error) {
+    log.warn('[MacHost] capability report failed:', error instanceof Error ? error.message : String(error));
+  } finally {
+    reporting = false;
+  }
+}
+
+/** turnOff without the trailing report (the report loop that called it already reported). */
+async function turnOffQuietly(capability: MacCapability): Promise<void> {
+  await setAccess(capability, false);
+  enabledSet.delete(capability);
+  const now = await status();
+  if (now.running && MAC_CAPABILITIES.every((c) => !now.access[c])) setLoginItem(false);
+}
+
+/** Starts the report loop (macOS only). Safe to call more than once. */
+export function startMacHostReporting(): void {
+  if (!isMac() || reportTimer) return;
+  reportTimer = setInterval(() => void reportToCloud(), REPORT_EVERY_MS);
+  reportTimer.unref?.();
+  void app.whenReady().then(() => reportToCloud());
+}
+
 type Guarded = (channel: string, fn: (event: unknown, ...args: any[]) => unknown) => void;
 const asCapability = (v: unknown): MacCapability => {
   if (!MAC_CAPABILITIES.includes(v as MacCapability)) throw new Error('invalid_args');
@@ -126,6 +208,7 @@ const asCapability = (v: unknown): MacCapability => {
 
 /** IPC for Settings > Device Access > This Mac (UI is built in a later step). */
 export function registerMacHostIpc(handle: Guarded): void {
+  startMacHostReporting();
   handle('macHost:status', () => status());
   handle('macHost:turnOn', (_e, capability: unknown) => turnOn(asCapability(capability)));
   handle('macHost:turnOff', (_e, capability: unknown) => turnOff(asCapability(capability)));
