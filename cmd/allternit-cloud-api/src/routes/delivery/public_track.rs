@@ -192,7 +192,7 @@ fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-fn token_cipher() -> DlResult<CredentialCipher> {
+pub(super) fn token_cipher() -> DlResult<CredentialCipher> {
     // No plaintext fallback, including development. Never log key material.
     let key = std::env::var("DELIVERY_TOKEN_KEY")
         .ok()
@@ -302,7 +302,7 @@ async fn track_data(state: &ApiState, access: &Value, token: &str) -> DlResult<V
     let data: Value = sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
           'brand',jsonb_build_object('name',w.brand_name,'logo_url',w.logo_url,'color_primary',w.color_primary,'color_accent',w.color_accent,'reply_phone',w.reply_phone),
-          'type',ot.key,'greeting_name',split_part(trim(regexp_replace(coalesce(o.customer_name,''),'[[:space:]]+',' ','g')),' ',1),'status',o.status,
+          'type',split_part(ot.key,'__',1),'greeting_name',split_part(trim(regexp_replace(coalesce(o.customer_name,''),'[[:space:]]+',' ','g')),' ',1),'status',o.status,
           'configured_steps',ot.steps,
           'events',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',e.kind,'payload',e.payload,'at',e.at) ORDER BY e.at,e.id) FROM dl_events e WHERE e.order_id=o.id AND e.public),'[]'::jsonb),
           'window',jsonb_build_object('start',o.window_start,'end',o.window_end,'tz',w.tz),

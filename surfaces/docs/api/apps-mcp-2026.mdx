@@ -17,7 +17,8 @@ An artifact app is an `artifacts` record with these additive columns.
 | --- | --- |
 | `app_name`, `app_icon` | Display name and icon. |
 | `app_slug` | 16 characters from `a-z0-9`, letter first, set once, unique. The hosted address is `https://SLUG.allternitusercontent.com`. |
-| `app_pinned_version` | Integer version the app is pinned to. |
+| `app_pinned_version` | Active published version. |
+| `app_auto_publish` | Owner opt-in for compatible saves. Defaults to false. |
 | `app_capability_snapshot` | The capabilities the version declares. Compared with the install's grant. |
 | `app_permission_tier` | `browser`, `app` or `full`. |
 | `app_install_scope` | `private`, `people`, `org` or `link`. |
@@ -41,6 +42,7 @@ Capability names in `granted_capabilities` and the snapshot are `storage`, `ai`,
 | --- | --- |
 | `GET /api/v2/artifacts/{id}/app` | The app record, or `{app: null}`. |
 | `PUT /api/v2/artifacts/{id}/app` | Owner only. Body `{name, icon?, tier, install_scope?, tools?, skill_ref?, pinned_version?, export_mcp?}`. Unknown fields are refused. `422 invalid_install_scope`. |
+| `PATCH /api/v2/artifacts/{id}/app` | Owner only. Send `{version, expected_version, auto_publish}`. A stale publication, incompatible format or changed capability snapshot returns 409. No change to the slug, access list, tools or install tier. |
 | `GET /api/v2/public/apps/{slug}` | Public app record. `404` for private apps; `410` when killed; `install` and `install_reason` (`tier_too_high`, `org_only`); `no-store`. |
 | `GET /api/v1/apps` | The shelf: `{yours, servers}`. Rows are `{kind, provenance, tier, installed, pinned, link, slug}` with provenance `you`, `org` or `shared`. |
 | `POST /api/v1/apps/{kind}/{ref}/install` | Body `{granted_tier, pinned?, consent?}`. Returns `{install, needs_consent, requested_tier?, added_capabilities?}`. `403 tier_not_allowed` above the cap. |
@@ -200,3 +202,8 @@ Allternit's connect screen reads other servers' cards the same way: **Add** on a
 - [MCP events](/guides/mcp-events)
 - [MCP servers API](/api/mcp-servers)
 - [Relay self-host runbook](/admin/relay-self-host)
+
+
+## Hosted release lifecycle
+
+Migration 192 records version changes and automatic publishing settings in `hosted_app_history`. Set automatic publishing only on the latest saved version. The save transaction advances the published version when the author is the owner, the previous version was live and format and capabilities still match. Assistant and collaborator edits pause it. PUT replaces app configuration and clears automatic publishing. Restoring a version keeps stored user data. Signed-in pinned installations use the installed version through the hosted content and MCP resource readers. App publishing and the original artifact’s sharing settings are separate.

@@ -160,7 +160,7 @@ pub trait AppsStore: Send + Sync {
     /// Exported apps `user_id` can open (own, org, link-installed browser apps).
     async fn exported_apps(&self, user_id: &str) -> Result<Vec<ExportedApp>, String>;
     /// The pinned version's body (HTML for `text/html` apps).
-    async fn app_body(&self, app: &ExportedApp) -> Result<Option<String>, String>;
+    async fn app_body(&self, user_id: &str, app: &ExportedApp) -> Result<Option<String>, String>;
     /// One storage call on the app, as `user_id` (after [`mirror_gate`]).
     async fn storage(&self, app: &ExportedApp, user_id: &str, op: StorageOp) -> Result<Value, MirrorError>;
     /// One AI completion billed to `user_id` (after [`mirror_gate`]).
@@ -499,7 +499,7 @@ async fn read_app(store: &dyn AppsStore, user_id: &str, id: &Value, uri: &str) -
     let domain = store.app_domain();
     let Some(app) = visible_apps(store, user_id).await.into_iter().find(|a| a.slug == slug) else { return not_found() };
     let (text, frame_domains) = if is_html(&app.body_format) {
-        match store.app_body(&app).await {
+        match store.app_body(user_id, &app).await {
             Ok(Some(html)) => {
                 let html = match binding_for(user_id, &app) {
                     Some(token) => with_binding_meta(html, &token),
@@ -669,8 +669,8 @@ impl AppsStore for PgAppsStore<'_> {
             "SELECT a.id, a.app_slug, a.app_name, a.owner_id, COALESCE(a.org_id, ''), a.app_permission_tier, \
                     a.app_capability_snapshot, v.body_format, i.granted_tier, i.granted_capabilities \
              FROM artifacts a \
-             JOIN artifact_versions v ON v.artifact_id = a.id AND v.version = a.app_pinned_version \
              LEFT JOIN app_installs i ON i.user_id = $1 AND i.app_kind = 'artifact' AND i.app_ref = a.id \
+             JOIN artifact_versions v ON v.artifact_id = a.id AND v.version = COALESCE(CASE WHEN i.pinned THEN i.pinned_version END,a.app_pinned_version) \
              WHERE a.app_slug IS NOT NULL AND a.app_name IS NOT NULL AND a.app_permission_tier IS NOT NULL \
                AND a.app_capability_snapshot @> '{\"export_mcp\": true}'::jsonb \
                AND (a.owner_id = $1 \
@@ -700,11 +700,15 @@ impl AppsStore for PgAppsStore<'_> {
             .collect())
     }
 
-    async fn app_body(&self, app: &ExportedApp) -> Result<Option<String>, String> {
+    async fn app_body(&self, user_id: &str, app: &ExportedApp) -> Result<Option<String>, String> {
         sqlx::query_scalar::<_, String>(
-            "SELECT v.body FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id AND v.version = a.app_pinned_version WHERE a.id = $1",
+            "SELECT v.body FROM artifacts a
+             LEFT JOIN app_installs i ON i.user_id=$2 AND i.app_kind='artifact' AND i.app_ref=a.id
+             JOIN artifact_versions v ON v.artifact_id=a.id AND v.version=COALESCE(CASE WHEN i.pinned THEN i.pinned_version END,a.app_pinned_version)
+             WHERE a.id=$1 AND a.app_capability_snapshot @> '{\"export_mcp\":true}'::jsonb",
         )
         .bind(&app.artifact_id)
+        .bind(user_id)
         .fetch_optional(&self.state.db)
         .await
         .map_err(|e| e.to_string())

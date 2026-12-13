@@ -1,24 +1,10 @@
-//! Single revocable Xpress Men capability. No Clerk session or owner impersonation.
+//! A release-specific, revocable crew capability. No Clerk session or owner impersonation.
 use super::*;
 use sha2::{Digest, Sha256};
 
-// SHA-256 of "<registered slug>:<random 256-bit fragment>". Neither value is
-// in the build. Deleting dl_app_links permanently invalidates this grant.
-const GRANT: &str = "17c553926365b8a32e4e356d52a14b8cae46ad51d720415f02419fc5afbbd0f6";
 tokio::task_local! { static BOARD: String; }
 pub(super) fn board() -> Option<String> {
     BOARD.try_with(Clone::clone).ok()
-}
-pub(super) async fn page() -> Html<String> {
-    Html(app_html().await.replacen(
-        "<script>",
-        concat!(
-            "<script>",
-            include_str!("../../assets/delivery-guest.js"),
-            "</script><script>"
-        ),
-        1,
-    ))
 }
 fn allowed(name: &str, args: &Value) -> bool {
     match name {
@@ -72,19 +58,21 @@ pub(super) async fn endpoint(
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or_else(DlError::forbidden)?;
-    if secret.len() != 64
-        || slug.len() != 37
-        || hex::encode(Sha256::digest(format!("{slug}:{secret}").as_bytes())) != GRANT
-    {
+    if secret.len() != 64 || slug.len() != 37 || !secret.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(DlError::forbidden());
     }
     let params: Value =
         serde_json::from_slice(&body).map_err(|_| DlError::bad("Invalid request."))?;
-    execute(&state, slug, params).await.map(Json)
+    let grant = hex::encode(Sha256::digest(format!("{slug}:{secret}").as_bytes()));
+    if params["name"] == "read_private_app" {
+        let html = super::super::hosted_delivery::guest(&state, slug, &grant).await?;
+        return Ok(Json(json!({"html":html})));
+    }
+    execute(&state, slug, &grant, params).await.map(Json)
 }
-async fn execute(state: &Arc<ApiState>, slug: &str, params: Value) -> DlResult<Value> {
-    let ws:String=sqlx::query_scalar("SELECT l.workspace_id FROM dl_app_links l JOIN dl_workspaces w ON w.id=l.workspace_id WHERE l.slug=$1 AND w.deleted_at IS NULL")
-        .bind(slug).fetch_optional(&state.db).await?.ok_or_else(DlError::forbidden)?;
+async fn execute(state: &Arc<ApiState>, slug: &str, grant: &str, params: Value) -> DlResult<Value> {
+    let ws:String=sqlx::query_scalar("SELECT l.workspace_id FROM dl_app_links l JOIN dl_active_apps a USING(workspace_id) WHERE l.slug=$1 AND a.guest_grant_sha256=$2")
+        .bind(slug).bind(grant).fetch_optional(&state.db).await?.ok_or_else(DlError::forbidden)?;
     let name = field(&params, "name")?;
     let mut args = params["arguments"].clone();
     if !allowed(name, &args)
@@ -131,13 +119,29 @@ mod tests {
         .execute(&state.db)
         .await
         .unwrap();
+        let digest = "a".repeat(64);
+        sqlx::query("UPDATE dl_app_channels SET guest_grant_sha256=$1 WHERE workspace_id='w_a'")
+            .bind(&digest)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert!(
+            super::super::super::hosted_delivery::guest(&state, slug, "wrong")
+                .await
+                .is_err()
+        );
+        assert!(
+            super::super::super::hosted_delivery::guest(&state, slug, &digest)
+                .await
+                .is_ok()
+        );
         let boot = json!({"name":"delivery_bootstrap","arguments":{}});
         assert!(
             endpoint(State(state.clone()), HeaderMap::new(), Bytes::new())
                 .await
                 .is_err()
         );
-        let result = execute(&state, slug, boot.clone()).await.unwrap();
+        let result = execute(&state, slug, &digest, boot.clone()).await.unwrap();
         assert_eq!(result["structuredContent"]["role"], "dispatcher");
         assert_eq!(result["structuredContent"]["workspace"]["id"], "w_a");
         assert!(board().is_none());
@@ -161,6 +165,7 @@ mod tests {
             assert!(execute(
                 &state,
                 slug,
+                &digest,
                 json!({"name":"delivery_bootstrap","arguments":args})
             )
             .await
@@ -171,6 +176,6 @@ mod tests {
             .execute(&state.db)
             .await
             .unwrap();
-        assert!(execute(&state, slug, boot).await.is_err());
+        assert!(execute(&state, slug, &digest, boot).await.is_err());
     }
 }

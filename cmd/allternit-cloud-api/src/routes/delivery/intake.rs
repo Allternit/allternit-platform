@@ -168,7 +168,7 @@ async fn intake(
     }
     let id = new_id("dlo_");
     row.extend(json!({"id":id,"workspace_id":ctx.workspace_id,"type_id":type_id,"store_id":store,"status":"draft","photo_id":photo_id,"created_by":"intake","extraction":extraction,"confidence":confidence_map(&extraction)}).as_object().unwrap().clone());
-    if type_key == "transfer" {
+    if type_key.split("__").next() == Some("transfer") {
         row.insert("transfer".into(), json!(true));
     }
     let geocode = row.get("address_text").and_then(Value::as_str).is_some();
