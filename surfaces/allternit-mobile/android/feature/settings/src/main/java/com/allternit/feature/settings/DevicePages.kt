@@ -180,12 +180,15 @@ internal fun DevicePairingPage(host: SettingsHost, back: () -> Unit) {
 
 /** `GET /api/v1/devices/capabilities` (contract device-mac, section 6). Frozen JSON names. */
 internal data class MacCapability(val id: String, val enabled: Boolean, val available: Boolean, val availability: String?)
-internal data class MacDevice(val serial: String, val platform: String, val name: String, val online: Boolean, val capabilities: List<MacCapability>)
+internal data class MacDevice(val serial: String, val platform: String, val name: String, val online: Boolean, val capabilities: List<MacCapability>) {
+    /** "Mac" or "PC" (a Windows computer), for the words under each switch. */
+    val noun: String get() = if (platform == "windows") "PC" else "Mac"
+}
 
 internal fun parseMacDevices(body: kotlinx.serialization.json.JsonElement): List<MacDevice> =
     body.listUnder("devices", "items").mapNotNull { d ->
         val serial = d.str("serial") ?: return@mapNotNull null
-        if (d.str("platform") != "macos") return@mapNotNull null
+        val platform = d.str("platform")?.takeIf { it == "macos" || it == "windows" } ?: return@mapNotNull null
         val caps = (d["capabilities"] as? kotlinx.serialization.json.JsonObject).orEmpty().mapNotNull { (id, v) ->
             val c = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
             MacCapability(
@@ -195,7 +198,7 @@ internal fun parseMacDevices(body: kotlinx.serialization.json.JsonElement): List
                 c.str("availability"),
             )
         }
-        MacDevice(serial, "macos", d.str("name") ?: "Mac", (d["online"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true", caps)
+        MacDevice(serial, platform, d.str("name") ?: if (platform == "windows") "PC" else "Mac", (d["online"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true", caps)
     }
 
 private fun macCapabilityTitle(id: String): String = when (id) {
@@ -207,7 +210,7 @@ private fun macCapabilityTitle(id: String): String = when (id) {
 }
 
 /**
- * "Your Mac": each Mac with online state and its switches. A switch can be turned off here (POST set with
+ * "Your Mac" / "Your PC": each Mac and Windows PC with online state and its switches. A switch can be turned off here (POST set with
  * `enabled: false`); it is never turned on from the phone (the cloud answers 403 `widen_on_mac`), so an off one points
  * to Allternit Desktop.
  */
@@ -219,13 +222,13 @@ private fun MacAccessSection() {
     LoadView(load, reload, "load your Mac") { body ->
         val macs = parseMacDevices(body)
         if (macs.isNotEmpty()) {
-            SLabel("Your Mac")
+            SLabel(when { macs.all { it.platform == "macos" } -> "Your Mac"; macs.all { it.platform == "windows" } -> "Your PC"; else -> "Your computers" })
             for (mac in macs) {
                 SCard(Modifier.padding(top = 8.dp)) {
                     SRow(mac.name, "mac_${mac.serial}", detail = if (mac.online) "Online" else "Offline", chevron = false)
                     for (cap in mac.capabilities) {
                         SDivider()
-                        SToggleRow(macCapabilityTitle(cap.id), "mac_${mac.serial}_${cap.id}", cap.enabled, detail = if (cap.enabled) null else "Turn on in Allternit Desktop on your Mac.", onChange = { next ->
+                        SToggleRow(macCapabilityTitle(cap.id), "mac_${mac.serial}_${cap.id}", cap.enabled, detail = if (cap.enabled) null else "Turn on in Allternit Desktop on your ${mac.noun}.", onChange = { next ->
                             // Turning on is never offered here; only off is sent.
                             if (!next) scope.launch {
                                 val r = Net.send("POST", "devices/${LibraryNet.escape(mac.serial)}/capabilities/${LibraryNet.escape(cap.id)}/set", kotlinx.serialization.json.buildJsonObject { put("enabled", kotlinx.serialization.json.JsonPrimitive(false)) })
