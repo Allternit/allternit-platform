@@ -166,6 +166,7 @@ private struct EmptyStatePadNote: View {
 private struct PadCard<Content: View>: View {
     let title: String
     let size: PadSize
+    var phoneTabs: AnyView? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -382,7 +383,12 @@ private struct PadLinksTile: View {
                     .accessibilityHint("Opens in Safari")
                     if canEdit {
                         PadIconButton(systemName: "xmark", label: "Remove link \(link.title)") {
-                            save { $0.links.remove(at: min(index, max($0.links.count - 1, 0))) }
+                            NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove link"))) {
+                                save { data in
+                                    guard data.links.indices.contains(index), data.links[index].url == link.url else { return }
+                                    data.links.remove(at: index)
+                                }
+                            }
                         }
                     }
                 }
@@ -478,7 +484,9 @@ private struct PadChecklistTile: View {
                         .accessibilityHint(canEdit ? "Double tap to toggle" : "")
                         if canEdit {
                             PadIconButton(systemName: "xmark", label: "Remove \(item.text)") {
-                                save { $0.checklist.removeAll { $0.id == item.id } }
+                                NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove checklist item"))) {
+                                    save { $0.checklist.removeAll { $0.id == item.id } }
+                                }
                             }
                         }
                     }
@@ -535,7 +543,9 @@ private struct PadActionsTile: View {
                     actionButton(action)
                     if canEdit {
                         PadIconButton(systemName: "xmark", label: "Remove \(action.label)") {
-                            save { $0.actions.removeAll { $0.id == action.id } }
+                            NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove quick action"))) {
+                                save { $0.actions.removeAll { $0.id == action.id } }
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -814,6 +824,7 @@ struct ProjectTabCard<Content: View>: View {
                     .accessibilityHint("Opens what is waiting")
                 }
                 HStack(spacing: 8) {
+                    if let phoneTabs { phoneTabs } else {
                     Picker("Project view", selection: Binding(get: { view }, set: onViewChange)) {
                         Text("Pad").tag(PadView.pad)
                         Text("List").tag(PadView.list)
@@ -821,6 +832,7 @@ struct ProjectTabCard<Content: View>: View {
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220, minHeight: 44)
                     .accessibilityLabel("Project view")
+                    }
                     Spacer(minLength: 0)
                     if let onEdit {
                         Button(action: onEdit) {

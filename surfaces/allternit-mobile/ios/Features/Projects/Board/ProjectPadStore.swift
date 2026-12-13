@@ -125,7 +125,9 @@ enum PadLayout: String, CaseIterable, Codable, Sendable {
     var style: ProjectLayoutKind? { self == .pad ? nil : ProjectLayoutKind(rawValue: rawValue) }
 }
 
-enum PadView: String, Codable, Sendable { case pad, list }
+// Preserve the additive web coordinator selection even before native H2 UI
+// is available, so editing a tile does not silently overwrite that selection.
+enum PadView: String, Codable, Sendable { case al, pad, list }
 
 // MARK: - Records
 
@@ -458,7 +460,7 @@ extension ProjectPad {
         let layout: PadLayout = layoutRaw == "custom" ? .pad : layoutRaw.flatMap(PadLayout.init(rawValue:)) ?? .pad
         let colors = (r["colors"] as? String).flatMap { ProjectColorSet.isValid($0) ? $0 : nil } ?? "quiet"
         let template = (r["template"] as? String).flatMap { !$0.isEmpty && PadJSON.length($0) <= PadLimits.template ? $0 : nil }
-        return ProjectPad(view: (r["view"] as? String) == "list" ? .list : .pad, layout: layout, colors: colors,
+        return ProjectPad(view: PadView(rawValue: r["view"] as? String ?? "pad") ?? .pad, layout: layout, colors: colors,
                           hidden: hidden, template: template, tiles: PadTile.normalize(r["tiles"]),
                           data: PadData.normalize(r["data"]), updatedAt: PadJSON.millis(r["updatedAt"]))
     }
@@ -548,8 +550,13 @@ enum PadOutcome: Equatable, Sendable {
 
 protocol ProjectPadTransport: Sendable {
     func fetch(scope: String) async -> PadOutcome
+    func snapshot() async -> any ProjectPadTransport
     /// `nil` deletes the record.
     func put(scope: String, pad: ProjectPad?) async -> PadOutcome
+}
+
+extension ProjectPadTransport {
+    func snapshot() async -> any ProjectPadTransport { self }
 }
 
 /// `GET/PUT /project-pad/:scope` through `APIClient` (`.direct`, `.relay`, `.unavailable`).
@@ -557,6 +564,9 @@ struct RuntimeProjectPadTransport: ProjectPadTransport {
     let client: APIClient
 
     init(client: APIClient = .shared) { self.client = client }
+    func snapshot() async -> any ProjectPadTransport {
+        RuntimeProjectPadTransport(client: await client.pinned())
+    }
 
     /// `project-pad/<encodeURIComponent(scope)>`, relative to the API base.
     static func path(scope: String) -> String {
@@ -568,6 +578,7 @@ struct RuntimeProjectPadTransport: ProjectPadTransport {
     func fetch(scope: String) async -> PadOutcome { await call(scope: scope, method: "GET", body: nil) }
 
     func put(scope: String, pad: ProjectPad?) async -> PadOutcome {
+        let selected = RuntimeProjectPadTransport(client: await client.pinned())
         /// `{"pad": …}` with an explicit null for a delete.
         struct Body: Encodable {
             let pad: ProjectPad?
@@ -577,8 +588,18 @@ struct RuntimeProjectPadTransport: ProjectPadTransport {
             }
             enum CodingKeys: String, CodingKey { case pad }
         }
-        guard let body = try? JSONEncoder().encode(Body(pad: pad)) else { return .failed }
-        return await call(scope: scope, method: "PUT", body: body)
+        var wirePad = pad
+        if pad?.view == .al {
+            let capability = await selected.fetch(scope: scope)
+            switch capability {
+            case .ok(let data):
+                let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if (object?["supported_views"] as? [String])?.contains("al") != true { wirePad?.view = .pad }
+            default: return capability
+            }
+        }
+        guard let body = try? JSONEncoder().encode(Body(pad: wirePad)) else { return .failed }
+        return await selected.call(scope: scope, method: "PUT", body: body)
     }
 
     private func call(scope: String, method: String, body: Data?) async -> PadOutcome {
@@ -652,12 +673,16 @@ final class ProjectPadStore: ObservableObject {
     @Published private(set) var status: SyncStatus = .loading
     /// A load or sync failure worth showing (the pad still shows).
     @Published private(set) var error: String?
+    @Published private(set) var supportsAl = false
 
     let scope: String
     let mode: PadMode
 
     /// The status line to show under the pad, if any.
-    var statusMessage: String? { Self.statusMessages[status] }
+    var statusMessage: String? {
+        if pad.view == .al && !supportsAl && status == .synced { return "Al selection is saved on this device. Update the computer to sync this view." }
+        return Self.statusMessages[status]
+    }
     /// Whether the project has a pad of its own (not just the default template).
     var hasOwnPad: Bool { stored != nil }
 
@@ -675,6 +700,9 @@ final class ProjectPadStore: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var writeChain: Task<Void, Never>?
     private var observer: AnyCancellable?
+    private var identityObserver: AnyCancellable?
+    private let identityProvider: @MainActor () -> String
+    @Published private(set) var contextIdentity: String
 
     /// - Parameters:
     ///   - scope: `project:<mode>:<id>` with the web's mode (`ProjectPadStore.scope(mode:id:)`).
@@ -689,7 +717,10 @@ final class ProjectPadStore: ObservableObject {
          transport: ProjectPadTransport = RuntimeProjectPadTransport(),
          defaults: UserDefaults = .standard,
          saveDelayMilliseconds: UInt64 = 400,
+         identityProvider: @escaping @MainActor () -> String = { NativeProjectRuntimeIdentity.current },
          isSignedIn: @escaping @MainActor () -> Bool = { AuthManager.shared.isSignedIn || AuthManager.shared.isSkippingAuth }) {
+        self.identityProvider = identityProvider
+        self.contextIdentity = identityProvider()
         self.scope = scope
         self.mode = mode
         self.legacyLookScopes = legacyLookScopes.filter { $0 != scope }
@@ -706,9 +737,21 @@ final class ProjectPadStore: ObservableObject {
                     guard let self,
                           note.userInfo?["scope"] as? String == self.scope,
                           note.userInfo?["source"] as? String != self.source else { return }
+                    guard self.identityProvider() == self.contextIdentity else { self.load(); return }
                     self.show(self.readLocal())
                 }
             }
+        identityObserver = Publishers.MergeMany([
+            EnvironmentStore.shared.objectWillChange.eraseToAnyPublisher(),
+            AuthManager.shared.objectWillChange.eraseToAnyPublisher(),
+            RuntimeRelayStore.shared.objectWillChange.eraseToAnyPublisher(),
+            InstanceStore.shared.objectWillChange.eraseToAnyPublisher()
+        ]).receive(on: RunLoop.main).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.identityProvider() != self.contextIdentity else { return }
+                self.load()
+            }
+        }
     }
 
     /// The pad scope for a project, as the web builds it from the appearance
@@ -736,6 +779,11 @@ final class ProjectPadStore: ObservableObject {
     /// callers (and tests) can wait for it.
     @discardableResult
     func load() -> Task<Void, Never> {
+        if identityProvider() != contextIdentity {
+            saveTask?.cancel(); saveTask = nil
+            contextIdentity = identityProvider()
+            show(nil); supportsAl = false
+        }
         loadTask?.cancel()
         generation += 1
         let forGeneration = generation
@@ -752,11 +800,15 @@ final class ProjectPadStore: ObservableObject {
             return Task {}
         }
         status = .loading
+        supportsAl = false
         let transport = transport
         let scope = scope
+        let identity = contextIdentity
         let task = Task { [weak self] in
-            let outcome = await transport.fetch(scope: scope)
-            guard let self, self.generation == forGeneration, !Task.isCancelled else { return }
+            let selected = await transport.snapshot()
+            guard let self, self.contextIdentity == identity, self.identityProvider() == identity else { return }
+            let outcome = await selected.fetch(scope: scope)
+            guard self.contextIdentity == identity, self.identityProvider() == identity, self.generation == forGeneration, !Task.isCancelled else { return }
             await self.finishLoad(outcome, startEdits: startEdits)
         }
         loadTask = task
@@ -768,7 +820,10 @@ final class ProjectPadStore: ObservableObject {
         let edited = edits != startEdits
         switch outcome {
         case .ok(let body):
-            let remote: ProjectPad?
+            if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                supportsAl = (object["supported_views"] as? [String])?.contains("al") == true
+            }
+            var remote: ProjectPad?
             do {
                 remote = try ProjectPad.decodeResponse(body, mode: mode)
             } catch {
@@ -776,6 +831,13 @@ final class ProjectPadStore: ObservableObject {
                 status = .local
                 self.error = "The runtime sent a pad this app could not read."
                 return
+            }
+            if !supportsAl, let local = readLocal(), local.view == .al {
+                var wireFallback = local
+                wireFallback.view = .pad
+                // Only our exact legacy echo may keep a local-only Al choice.
+                // A remote List/Pad selection or any content/timestamp edit wins.
+                if remote == wireFallback { remote = local }
             }
             if let remote {
                 if !edited {
@@ -812,6 +874,7 @@ final class ProjectPadStore: ObservableObject {
     /// Change the pad. Shows at once, saves on this device, and syncs after a
     /// short pause; the last save wins.
     func save(_ change: (inout ProjectPad) -> Void) {
+        guard identityProvider() == contextIdentity else { load(); return }
         if status == .signedOut {
             error = Self.statusMessages[.signedOut]
             return
@@ -850,12 +913,20 @@ final class ProjectPadStore: ObservableObject {
         let previous = writeChain
         let transport = transport
         let scope = scope
+        let identity = contextIdentity
         let task = Task { [weak self] in
             await previous?.value
-            let outcome = await transport.put(scope: scope, pad: next)
-            guard let self else { return }
+            guard let self, self.contextIdentity == identity, self.identityProvider() == identity else { return }
+            let selected = await transport.snapshot()
+            guard self.contextIdentity == identity, self.identityProvider() == identity else { return }
+            let outcome = await selected.put(scope: scope, pad: next)
+            guard self.contextIdentity == identity, self.identityProvider() == identity else { return }
             switch outcome {
-            case .ok: self.status = .synced
+            case .ok(let body):
+                self.status = .synced
+                if let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+                    self.supportsAl = (object["supported_views"] as? [String])?.contains("al") == true
+                }
             case .oldRuntime: self.status = .oldRuntime
             case .signedOut: self.status = .signedOut
             case .local, .failed: self.status = .local
@@ -877,11 +948,24 @@ final class ProjectPadStore: ObservableObject {
 
     // MARK: Local copy
 
-    private var localKey: String { Self.localPrefix + scope }
+    private var legacyKey: String { Self.localPrefix + scope }
+    private var localKey: String { contextIdentity.isEmpty ? legacyKey : legacyKey + ".identity." + contextIdentity }
+    /// An old unscoped cache may be adopted once, never by a second identity.
+    private func canAdoptLegacy() -> Bool {
+        if contextIdentity.isEmpty { return true }
+        guard isSignedIn() else { return false }
+        let key = legacyKey + ".legacyIdentity"
+        if defaults.string(forKey: key) == nil { defaults.set(contextIdentity, forKey: key) }
+        return defaults.string(forKey: key) == contextIdentity
+    }
 
     private func readLocal() -> ProjectPad? {
-        guard let data = defaults.data(forKey: localKey) else { return nil }
-        return ProjectPad.decodeStored(data, mode: mode)
+        guard isSignedIn() else { return nil }
+        if let data = defaults.data(forKey: localKey) { return ProjectPad.decodeStored(data, mode: mode) }
+        guard localKey != legacyKey, canAdoptLegacy(), let data = defaults.data(forKey: legacyKey),
+              let pad = ProjectPad.decodeStored(data, mode: mode) else { return nil }
+        if let encoded = try? JSONEncoder().encode(pad) { defaults.set(encoded, forKey: localKey) }
+        return pad
     }
 
     private func writeLocal(_ pad: ProjectPad) {
@@ -892,6 +976,7 @@ final class ProjectPadStore: ObservableObject {
 
     /// The look saved before pads, converted. Read only; the old key stays.
     private func convertedLook() -> ProjectPad? {
+        guard canAdoptLegacy() else { return nil }
         for lookScope in [scope] + legacyLookScopes {
             if let data = defaults.data(forKey: ProjectLook.storageKey(scope: lookScope)),
                let look = ProjectLook.decodeSaved(data) {

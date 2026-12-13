@@ -32,8 +32,8 @@ struct VPSServersManagerView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
-                if let connection = connectionToDelete {
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = connectionToDelete] in
+                if let connection = pendingTarget {
                     performDelete(connection)
                 }
             }

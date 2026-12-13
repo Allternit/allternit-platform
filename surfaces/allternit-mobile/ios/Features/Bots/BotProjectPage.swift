@@ -110,9 +110,7 @@ struct BotProjectPage: View {
                     breadcrumb
                     header
                     projectPadCard
-                    threadsCard
-                    conversation
-                        .id("conversation")
+                    NavigationLink("Drive · read only") { NativeDriveView(targetKind: "project", targetId: projectId) }
                     Button { withAnimation(.easeOut(duration: 0.2)) { showMore.toggle() } } label: {
                         HStack(spacing: 6) {
                             Image(systemName: showMore ? "chevron.up" : "chevron.down").font(.system(size: 12))
@@ -179,10 +177,10 @@ struct BotProjectPage: View {
             }
         }
         .alert("Delete project", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { deleteProject() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteProject() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Delete \"\(title)\"? Its threads aren't deleted: they stay with their bots, outside any project. This can't be undone.")
+            Text("Delete \"\(title)\"? Supported projects and captured children move to Recently deleted for up to 30 days. Older runtimes may delete permanently after the cancellation window.")
         }
         .fullScreenCover(isPresented: Binding(get: { sheet?.id == PageSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
             sheetContent(.customize)
@@ -268,7 +266,16 @@ struct BotProjectPage: View {
             colorHex: folderAppearance?.color ?? Appearance.defaultColor,
             onEdit: { sheet = .padEdit },
             onNeeds: { if waiting.isEmpty { (data.needsYou.first?.open ?? { sheet = .statusPage })() } else { openWaiting() } },
-            onStatus: { sheet = .statusPage }
+            onStatus: { sheet = .statusPage },
+            alContent: AnyView(VStack(alignment: .leading, spacing: 12) {
+                if let loadError { Text(loadError).font(.footnote).foregroundStyle(Theme.statusError) }
+                ProjectStatusCard(projectId: projectId) { sheet = .statusPage }
+                NativeProjectStatusTable(data: data)
+                conversation.id("conversation")
+            }),
+            threadsContent: AnyView(NativeProjectThreadsView(scope: "bot:\(projectId)", threads: threads, artifacts: artifacts,
+                extra: AnyView(Button("Thread graph") { sheet = .graph }.frame(minHeight: 44)),
+                onReopen: { reopen($0) }, onChanged: { await refresh() }))
         )
     }
 

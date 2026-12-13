@@ -396,21 +396,17 @@ async fn delete_template(
     let user_id = user.user_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let rows = conn.execute(
-            "DELETE FROM desktop_templates WHERE id = ?1 AND (user_id = ?2 OR (?3 = 'system' AND user_id = 'system'))",
-            rusqlite::params![&id, &user_id, &user_id],
-        )?;
-        Ok::<_, rusqlite::Error>(rows)
+        crate::trash::move_owned(&conn, &user_id, "template", &id, "desktop_templates", "user_id", "name")
     })
     .await;
 
     match result {
-        Ok(Ok(0)) => (
+        Ok(Ok(None)) => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "template not found or access denied"})),
         )
             .into_response(),
-        Ok(Ok(_)) => (StatusCode::NO_CONTENT, ()).into_response(),
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
         Ok(Err(e)) => {
             warn!(error = %e, "failed to delete desktop template");
             (

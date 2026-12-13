@@ -644,7 +644,7 @@ extension View {
                 Button { onArchive() } label: { Label("Archive", systemImage: "archivebox") }
             }
             if let onDelete = actions.onDelete {
-                Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
+                Button(holdRole: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
             }
         } preview: {
             SessionHoldPreview(sessionId: id, title: title)

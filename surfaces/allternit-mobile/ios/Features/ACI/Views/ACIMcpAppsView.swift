@@ -1063,7 +1063,7 @@ private struct ACIInstalledAppSheet: View {
                     Button("Open Connectors") { dismiss(); onManageConnectors() }
                         .buttonStyle(DirectoryQuietButton())
                 } else {
-                    Button("Remove") {
+                    Button(holdTitle: "Remove app · can't undo") {
                         Task {
                             await model.remove(current)
                             dismiss()

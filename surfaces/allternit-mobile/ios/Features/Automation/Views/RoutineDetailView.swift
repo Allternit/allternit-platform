@@ -57,7 +57,7 @@ struct RoutineDetailView: View {
             }
         }
         .alert("Delete this routine?", isPresented: $isDeleteConfirmPresented) {
-            Button("Delete", role: .destructive) { deleteRoutine() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteRoutine() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can't be undone.")

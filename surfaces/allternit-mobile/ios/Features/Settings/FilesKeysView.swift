@@ -110,7 +110,7 @@ struct FilesKeysSection: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing
         ) { device in
-            Button("Remove", role: .destructive) { Task { await remove(device) } }
+            Button(holdTitle: "Remove", role: .destructive, irreversible: true) { Task { await remove(device) } }
         } message: { device in
             Text("\(device.deviceName) loses the Files key. Make a new key afterwards so it can't open new copies.")
         }

@@ -1558,8 +1558,10 @@ async fn delete_routine(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<Json<serde_json::Value>, RoutineApiError> {
     let user = get_user(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let _quiet = crate::trash::quiet_delete(&state.db, &user.user_id, "routines", &id).await
+        .map_err(|message| RoutineApiError(StatusCode::CONFLICT, Some(json!({"error": {"code": "stop_unconfirmed", "message": message}}))))?;
     let conn = state.db.connect().map_err(|e| {
         warn!("db error: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1573,24 +1575,15 @@ async fn delete_routine(
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
 
-    if let Some(gizzi_job_id) = gizzi_job_id {
-        let client = crate::net_client::client();
-        if let Err(e) = cron_daemon_delete_job(&client, &gizzi_job_id).await {
-            warn!("failed to delete daemon routine job: {}", e);
-        }
+    if gizzi_job_id.is_some() {
+        // Scheduler-backed restore needs an explicit pause/resume contract;
+        // do not permanently delete a cloud job behind a soft-delete client.
+        return Err(RoutineApiError(StatusCode::CONFLICT, Some(json!({"error": {"code": "remote_trash_unavailable", "message": "Cloud scheduler routines need pause and restore support before they can use Undo"}}))));
     }
-
-    conn.execute(
-        "DELETE FROM routines WHERE id = ?1 AND user_id = ?2",
-        [&id, &user.user_id],
-    )
-    .map_err(|e| {
-        warn!("delete routine failed: {}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    info!("routine deleted: {}", id);
-    Ok(StatusCode::NO_CONTENT)
+    let stamp = crate::trash::move_owned(&conn, &user.user_id, "routine", &id, "routines", "user_id", "name")
+        .map_err(|e| { warn!("trash routine failed: {e}"); StatusCode::INTERNAL_SERVER_ERROR })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(serde_json::to_value(stamp).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
 }
 
 async fn run_routine(

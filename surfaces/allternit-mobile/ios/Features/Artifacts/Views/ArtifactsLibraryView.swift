@@ -99,6 +99,11 @@ struct ArtifactsLibraryView: View {
                 PolishedTabPage(title: "Artifacts", introKey: .artifacts, hero: { ArtifactsIntroHero() }) {
                     if searching, searchDraft.isEmpty, !recentSearches.isEmpty { recentSearchesList }
                     if let notice { noticeBar(notice) }
+                    HStack {
+                        NavigationLink("Recently deleted") { NativeRecentlyDeletedView() }
+                        Spacer()
+                        NavigationLink("Drive") { NativeDriveView(targetKind: "library", targetId: "library") }
+                    }.font(.footnote).padding(.horizontal, 16).frame(minHeight: 44)
                     yourArtifacts
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -171,12 +176,12 @@ struct ArtifactsLibraryView: View {
             set: { if !$0 { deletingSession = nil } }
         )) {
             Button("Cancel", role: .cancel) { deletingSession = nil }
-            Button("Delete", role: .destructive) {
-                if let session = deletingSession { deleteEditorSession(session) }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deletingSession] in
+                if let session = pendingTarget { deleteEditorSession(session) }
                 deletingSession = nil
             }
         } message: {
-            Text("Its chat and file are deleted. People it's shared with lose access. This can't be undone.")
+            Text("Its chat and file are deleted. People it's shared with lose access. You have 10 seconds to Undo before deletion starts.")
         }
         .fullScreenCover(item: $studio, onDismiss: { Task { await store.reload() } }) { session in
             ArtifactStudioView(studio: session)
@@ -1026,7 +1031,7 @@ private struct ArtifactLibraryCard: View {
         .contextMenu { menuItems }
         .alert("Delete permanently?", isPresented: $confirmDelete) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete permanently", role: .destructive, action: onDelete)
+            Button(holdTitle: "Delete permanently", role: .destructive, action: onDelete)
         } message: {
             Text("This can’t be undone.")
         }

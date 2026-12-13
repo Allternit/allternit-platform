@@ -181,9 +181,9 @@ async fn delete_template(
     Path(id): Path<String>,
 ) -> Response {
     let db = state.db.clone();
-    match tokio::task::spawn_blocking(move || delete_row(&db.connect()?, &user.user_id, &id)).await {
-        Ok(Ok(true)) => Json(json!({ "success": true })).into_response(),
-        Ok(Ok(false)) => (StatusCode::NOT_FOUND, Json(json!({ "error": "template not found" }))).into_response(),
+    match tokio::task::spawn_blocking(move || crate::trash::move_owned(&db.connect()?, &user.user_id, "template", &id, "bot_templates", "user_id", "template")).await {
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (StatusCode::NOT_FOUND, Json(json!({ "error": {"code": "not_found", "message": "Template not found"} }))).into_response(),
         Ok(Err(e)) => db_error(e),
         Err(e) => db_error(e),
     }

@@ -621,7 +621,7 @@ struct CodeSessionsOverview: View {
         .plainCodeRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if s != .archived {
-                Button(role: .destructive) { onArchive(session) } label: {
+                Button(holdRole: .destructive) { onArchive(session) } label: {
                     Label("Archive", systemImage: "archivebox")
                 }
             }
@@ -739,10 +739,10 @@ private struct HoldToDelete: ViewModifier {
         if enabled {
             held(content)
                 .confirmationDialog(title, isPresented: $confirming, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive, action: onDelete)
+                    Button(holdTitle: "Delete", role: .destructive, action: onDelete)
                     Button("Cancel", role: .cancel) {}
                 }
-                .accessibilityAction(named: "Delete", onDelete)
+                .accessibilityAction(named: "Delete") { NativeDeleteCenter.shared.confirm(label: AnyView(Text("Delete")), action: onDelete) }
         } else {
             content
         }

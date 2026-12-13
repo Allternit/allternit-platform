@@ -60,11 +60,14 @@ struct CodeProjectDetailView: View {
                         PadThread(id: session.id, title: session.displayTitle, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
                     }, title: live.title,
                                    modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
-                                   onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true })
-                    ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
-                    NativeProjectCoordinatorView(projectId: live.id)
-                    newSessionButton
-                    sessionList
+                                   onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
+                                   alContent: AnyView(VStack(alignment: .leading, spacing: 12) { NativeProjectStatusTable(data: board); NativeProjectCoordinatorView(projectId: live.id) }),
+                                   threadsContent: AnyView(NativeWorkspaceThreadsView(projectId: live.id, extra: AnyView(VStack(alignment: .leading, spacing: 14) {
+                                       ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
+                                       newSessionButton
+                                       sessionList
+                                   }))))
+                    NavigationLink("Drive · read only") { NativeDriveView(targetKind: "project", targetId: live.id) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -79,8 +82,11 @@ struct CodeProjectDetailView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $thread) { target in
-            CodeProjectThreadScreen(target: target, project: live)
+        .fullScreenCover(item: $thread) { target in
+            NavigationStack {
+                CodeProjectThreadScreen(target: target, project: live)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { thread = nil } } }
+            }
         }
         .sheet(isPresented: $picksFolder) {
             ProjectFolderPickerSheet(title: live.title) { folder in

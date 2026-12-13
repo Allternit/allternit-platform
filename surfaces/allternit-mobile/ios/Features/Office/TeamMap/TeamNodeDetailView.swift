@@ -284,7 +284,7 @@ struct TeamLevelPicker: View {
         }
         .padding(.vertical, 4)
         .confirmationDialog("Remove \(grant.app.displayName) from this bot?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove access", role: .destructive) { remove() }
+            Button(holdTitle: "Remove access", role: .destructive, irreversible: true) { remove() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The bot can't use \(grant.app.displayName) until someone gives it back.")

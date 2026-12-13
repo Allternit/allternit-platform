@@ -112,7 +112,7 @@ struct DeleteAccountView: View {
                 .disabled(isDeleting)
                 .accessibilityLabel("Type DELETE to confirm")
 
-            Button(role: .destructive, action: { Task { await delete() } }) {
+            Button(holdRole: .destructive, irreversible: true, action: { Task { await delete() } }) {
                 HStack {
                     if isDeleting {
                         ProgressView()

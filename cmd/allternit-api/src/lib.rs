@@ -171,6 +171,7 @@ pub mod bar_routes;
 pub mod team_routes;
 pub mod channel_tools;
 pub mod templates_routes;
+pub mod trash;
 pub mod memory_curation;
 pub mod memory_consolidation;
 pub mod placement;

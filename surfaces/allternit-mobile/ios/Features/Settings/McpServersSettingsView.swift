@@ -382,7 +382,7 @@ struct McpServerDetailView: View {
             }
         }
         .confirmationDialog("Remove \(current.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove server", role: .destructive) { Task { await remove() } }
+            Button(holdTitle: "Remove server", role: .destructive) { Task { await remove() } }
             Button("Keep", role: .cancel) {}
         } message: {
             Text("This deletes \(current.sourcePath) from your computer. Agents lose its tools. This can't be undone here.")

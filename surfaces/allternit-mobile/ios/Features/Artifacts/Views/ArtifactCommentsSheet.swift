@@ -81,8 +81,8 @@ struct ArtifactCommentsSheet: View {
                 isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                 titleVisibility: .visible
             ) {
-                Button("Delete", role: .destructive) {
-                    if let comment = confirmDelete { Task { await remove(comment) } }
+                Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = confirmDelete] in
+                    if let comment = pendingTarget { Task { await remove(comment) } }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {

@@ -401,10 +401,10 @@ struct HistorySidebarView: View {
             isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) { if let s = deleteTarget { deleteTarget = nil; delete(s) } }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingTarget = deleteTarget] in if let s = pendingTarget { deleteTarget = nil; delete(s) } }
             Button("Cancel", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("This can't be undone.")
+            Text("You have 10 seconds to Undo before deletion starts.")
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -832,7 +832,7 @@ struct HistorySidebarView: View {
         .buttonStyle(DrawerRowPressStyle())
         .drawerRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
+            Button(holdRole: .destructive) {
                 delete(session)
             } label: {
                 Label("Delete chat", systemImage: "trash")

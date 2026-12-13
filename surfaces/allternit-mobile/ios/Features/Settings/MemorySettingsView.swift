@@ -609,7 +609,7 @@ private struct MemoryItemsSection: View {
             titleVisibility: .visible,
             presenting: confirmDelete
         ) { row in
-            Button("Delete", role: .destructive) { Task { await remove(row) } }
+            Button(holdTitle: "Delete", role: .destructive) { Task { await remove(row) } }
             Button("Keep", role: .cancel) {}
         } message: { row in
             Text("Allternit forgets “\(row.text)”.")

@@ -1751,6 +1751,18 @@ async fn run_project_watch<D: RoutineDriver>(
 /// `running` when the run starts (so the UI can show it live and stop it)
 /// and completed when it ends.
 pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRoutine, trigger: Trigger) -> RunOutcome {
+    let _activity = crate::trash::activity_lease(db).await;
+    let deleted = db.connect().map(|c| {
+        let active: bool = c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?1 AND user_id = ?2 AND status = 'active')", r.kind.table()), params![r.id, r.user_id], |row| row.get(0)).unwrap_or(false);
+        ((!matches!(&trigger, Trigger::Manual { .. })) && !active)
+            || crate::trash::is_trashed(&c, &["routine"], &r.id)
+            || r.agent_id.as_deref().is_some_and(|bot| crate::trash::is_trashed(&c, &["bot"], bot))
+            || crate::automation_routes::delivery_project(&r.config).is_some_and(|p| crate::trash::is_trashed(&c, &["project"], p))
+            || crate::automation_routes::delivery_session(&r.config).is_some_and(|sid| crate::trash::is_trashed(&c, &["session", "chat"], sid))
+    }).unwrap_or(true);
+    if deleted {
+        return RunOutcome { status: "cancelled", output: None, error: Some("Item is in Recently deleted".into()), session_id: None, auto_paused: false, reason: Some("stopped") };
+    }
     let started = Utc::now();
     let mut monitor_hash: Option<String> = None;
     let bot = r.agent_id.as_deref().and_then(|id| bot_info(db, id));
@@ -1801,7 +1813,7 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
         if let Some((skill, serial, inputs)) = phone_replay_of(&r.config) {
             // After a run stopped at a step that needs the owner, only their
             // Retry (a manual run) replays it: never back into the hold on a schedule.
-            if !matches!(trigger, Trigger::Manual { .. }) && waiting_on_owner(db, r) {
+            if !matches!(&trigger, Trigger::Manual { .. }) && waiting_on_owner(db, r) {
                 return Ok((WAITING_ON_YOU.to_string(), "skipped", None));
             }
             let out = driver.run_phone_skill(r, &skill, serial.as_deref(), &inputs).await?;

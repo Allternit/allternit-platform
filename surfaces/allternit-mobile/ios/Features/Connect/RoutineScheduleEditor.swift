@@ -277,7 +277,7 @@ struct RoutineScheduleEditor: View {
                     if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
                 }
                 if let onDelete {
-                    Section { Button("Remove routine", role: .destructive, action: onDelete) }
+                    Section { Button(holdTitle: "Remove routine", role: .destructive, action: onDelete) }
                 }
             }
             .navigationTitle("Schedule")

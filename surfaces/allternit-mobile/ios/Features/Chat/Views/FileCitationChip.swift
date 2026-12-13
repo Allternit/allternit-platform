@@ -1,6 +1,7 @@
 import SwiftUI
 import QuickLook
 import MarkdownView
+import CryptoKit
 
 /// A file-line citation in an assistant reply: `[[cite:<ref>#L<start>-<end>]]`
 /// (or `#L<n>` for one line). The ref may hold colons (`file:msg:<id>:<n>`,
@@ -152,6 +153,7 @@ enum CitationAttachments {
         case upload(id: String, name: String)
         case data(url: String, name: String)
         case drive(id: String, name: String)
+        case googleDrive(MountedDriveCitationReference)
     }
 
     nonisolated(unsafe) private static let lock = NSLock()
@@ -181,6 +183,7 @@ enum CitationAttachments {
     }
 
     static func name(for ref: String) -> String {
+        if ref.hasPrefix("file:gdrive:") { return "Drive file" }
         if let attachment = attachment(for: ref) { return attachment.name }
         let pieces = ref.split(separator: ":", omittingEmptySubsequences: true)
         switch pieces.first {
@@ -193,6 +196,7 @@ enum CitationAttachments {
     }
 
     static func source(for ref: String) -> Source? {
+        if ref.hasPrefix("file:gdrive:") { return MountedDriveCitationReference(ref: ref).map(Source.googleDrive) }
         let pieces = ref.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         if pieces.count >= 3, pieces[0] == "file", pieces[1] == "drive" {
             return .drive(id: pieces[2...].joined(separator: ":"), name: name(for: ref))
@@ -321,13 +325,17 @@ private struct FileCitationHost: ViewModifier {
             .quickLookPreview($previewURL)
             .sheet(item: $detail) { item in
                 FileCitationSheet(detail: item)
-                    .presentationDetents([.height(260), .medium])
+                    .presentationDetents(item.citation.ref.hasPrefix("file:gdrive:") ? [.medium, .large] : [.height(260), .medium])
             }
     }
 
     @MainActor
     private func open(_ citation: FileCitation) async {
         guard let source = CitationAttachments.source(for: citation.ref) else {
+            detail = FileCitationDetail(citation: citation, problem: citation.ref.hasPrefix("file:gdrive:") ? "This mounted Drive citation is invalid or incomplete." : nil)
+            return
+        }
+        if case .googleDrive = source {
             detail = FileCitationDetail(citation: citation, problem: nil)
             return
         }
@@ -354,43 +362,45 @@ private struct FileCitationSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Label {
-                    Text(detail.citation.name)
-                        .font(.headline)
-                        .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                } icon: {
-                    Image(systemName: "doc.text")
-                        .foregroundColor(Color("AccentPrimary"))
-                }
-                Text("Lines \(detail.citation.lines.dropFirst())")
-                    .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
-                Text(detail.citation.ref)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
-                    .textSelection(.enabled)
-                    .padding(10)
+            Group {
+                if let reference = MountedDriveCitationReference(ref: detail.citation.ref) {
+                    MountedDriveCitationContent(citation: detail.citation, reference: reference)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label {
+                            Text(detail.citation.name)
+                                .font(.headline)
+                                .foregroundColor(Color("TextPrimary"))
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        } icon: {
+                            Image(systemName: "doc.text")
+                                .foregroundColor(Color("AccentPrimary"))
+                        }
+                        Text("Lines \(detail.citation.lines.dropFirst())")
+                            .font(.subheadline)
+                            .foregroundColor(Color("TextSecondary"))
+                        Text(detail.citation.ref)
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundColor(Color("TextSecondary"))
+                            .textSelection(.enabled)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
+                        if let problem = detail.problem {
+                            Text(problem)
+                                .font(.footnote)
+                                .foregroundColor(Color("TextSecondary"))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
-                if let problem = detail.problem {
-                    Text(problem)
-                        .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
                 }
-                Spacer(minLength: 0)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .navigationTitle("Cited lines")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }
@@ -402,6 +412,9 @@ enum FileCitationFetch {
         switch source {
         case .drive(let id, _):
             return await FilesDriveQuickLook.localCopy(itemId: id)
+        case .googleDrive:
+            // Virtual mount/file IDs never enter the mutable Files engine.
+            return nil
         case .upload(let id, let name):
             guard let data = try? await UploadFetcher.data(uploadId: id) else { return nil }
             return write(data, name: name)
@@ -431,6 +444,157 @@ enum FileCitationFetch {
             return url
         } catch {
             return nil
+        }
+    }
+}
+
+
+/// Opaque IDs plus a digest, never a URL, path, credential or permission grant.
+struct MountedDriveCitationReference: Equatable, Sendable {
+    let runtimeId: String
+    let mountId: String
+    let fileId: String
+    let textSHA256: String
+    init?(ref: String) {
+        let parts = ref.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 6, parts[0] == "file", parts[1] == "gdrive",
+              !parts[2].isEmpty, !parts[3].isEmpty, !parts[4].isEmpty,
+              parts[2...4].allSatisfy({ $0 != "." && $0 != ".." && $0.utf8.count <= 512 && !$0.contains(where: { $0.isWhitespace || $0.isNewline }) }),
+              parts[5].utf8.count == 64,
+              parts[5].utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { return nil }
+        runtimeId = parts[2]; mountId = parts[3]; fileId = parts[4]; textSHA256 = parts[5].lowercased()
+    }
+    /// Existing read-only alias of the canonical /drive/mounts/.../text handler.
+    /// Its Files-v2 relay gate cannot wake a sleeping/paid computer without a
+    /// wake ticket. No ticket is supplied and this is not an engine item route.
+    var noWakeReadPath: String {
+        "/api/v1/files/v2/drive/mounts/\(projectsPathComponent(mountId))/files/\(projectsPathComponent(fileId))/text"
+    }
+    static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
+
+    func evaluate(_ document: NativeDriveText, citation: FileCitation) -> MountedDriveCitationResult {
+        guard document.isReadableText,
+              !document.text.contains("No document content was read."),
+              !document.text.contains("too large to read here."),
+              !document.text.contains("Its text is not on this computer") else {
+            return .unavailable("This source returned metadata or export guidance, not readable document content.")
+        }
+        guard Self.digest(document.text) == textSHA256 else { return .changed(document) }
+        let lines = document.text.components(separatedBy: "\n")
+        let last = citation.end ?? citation.start
+        guard citation.start >= 1, last >= citation.start, last <= lines.count else {
+            return .unavailable("The cited line range is not present in the exact bounded text returned by this source.")
+        }
+        return .verified(name: document.name, lines: (citation.start...last).map { number in
+            let raw = lines[number - 1]
+            return MountedDriveCitationLine(number: number, text: raw.hasSuffix("\r") ? String(raw.dropLast()) : raw)
+        })
+    }
+}
+struct MountedDriveCitationLine: Equatable, Identifiable, Sendable { let number: Int; let text: String; var id: Int { number } }
+enum MountedDriveCitationResult: Sendable {
+    case loading
+    case verified(name: String, lines: [MountedDriveCitationLine])
+    case changed(NativeDriveText)
+    case unavailable(String)
+}
+
+enum MountedDriveCitationRead {
+    @MainActor static func read(_ reference: MountedDriveCitationReference) async throws -> NativeDriveText {
+        guard reference.runtimeId != "local" else {
+            throw APIError.httpError(statusCode: 409, message: "This citation belongs to a Desktop-local runtime. Open it on that computer; this phone cannot guess its location.")
+        }
+        let identity = NativeAccountSessionIdentity.current
+        guard identity.userId != nil, let token = try await AuthManager.shared.getToken(), !token.isEmpty,
+              NativeAccountSessionIdentity.current == identity else {
+            throw APIError.httpError(statusCode: 401, message: "Sign in to the account that owns the original computer, then reopen this citation.")
+        }
+        let relay = RuntimeRelayClient(tokenProvider: {
+            guard await MainActor.run(body: { NativeAccountSessionIdentity.current == identity }) else { throw CancellationError() }
+            return token
+        })
+        let owned = try await relay.fetchDevices()
+        guard NativeAccountSessionIdentity.current == identity else { throw CancellationError() }
+        guard let runtime = owned.first(where: { $0.id == reference.runtimeId }), runtime.isOnline, runtime.hasRelayConnection else {
+            throw APIError.httpError(statusCode: 503, message: "The original owned computer is unavailable. Open it yourself, then retry. This citation will not wake it or use a different computer.")
+        }
+        var components = URLComponents(url: RuntimeRelayClient.relayBaseURL(runtimeId: runtime.id), resolvingAgainstBaseURL: false)
+        components?.percentEncodedPath = reference.noWakeReadPath
+        guard let url = components?.url else { throw APIError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"; request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // RuntimeRelayClient authenticates the proxy with the captured owner token.
+        let (data, response) = try await relay.send(request, runtimeId: runtime.id)
+        guard NativeAccountSessionIdentity.current == identity else { throw CancellationError() }
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(statusCode: http.statusCode, message: APIErrorBody.parse(data).message)
+        }
+        return try JSONDecoder().decode(NativeDriveText.self, from: data)
+    }
+}
+
+private struct MountedDriveCitationContent: View {
+    let citation: FileCitation
+    let reference: MountedDriveCitationReference
+    @ObservedObject private var auth = AuthManager.shared
+    @State private var openingIdentity = NativeAccountSessionIdentity.current
+    @State private var result: MountedDriveCitationResult = .loading
+    @State private var latestShown = false
+    @State private var generation = 0
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                switch result {
+                case .loading: ProgressView("Opening the cited file on its original computer…")
+                case .verified(let name, let lines):
+                    Label(name, systemImage: "doc.text").font(.headline)
+                    Text("Verified cited text · \(citation.lines)").font(.footnote).foregroundStyle(.secondary)
+                    ForEach(lines) { line in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(String(line.number)).foregroundStyle(.secondary).frame(minWidth: 32, alignment: .trailing)
+                            Text(line.text.isEmpty ? " " : line.text).frame(maxWidth: .infinity, alignment: .leading)
+                        }.font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                    }
+                case .changed(let document):
+                    Label(document.name, systemImage: "doc.text").font(.headline)
+                    Text("This file changed since the reply cited it. The original cited lines cannot be verified.").foregroundStyle(Theme.statusWarning)
+                    if latestShown {
+                        Text("Latest readable text · not the cited revision").font(.footnote.weight(.semibold))
+                        if document.truncated { Text("Latest text is truncated.").font(.footnote) }
+                        Text(document.text).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                    } else {
+                        Button("Show latest text") { latestShown = true }.frame(minHeight: 44)
+                    }
+                case .unavailable(let error):
+                    Label("Cited file unavailable", systemImage: "exclamationmark.triangle").font(.headline)
+                    Text(error).font(.footnote).foregroundStyle(Theme.statusWarning)
+                }
+                Button("Retry original source") { Task { await load() } }.frame(minHeight: 44)
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color("BgPrimary"))
+        .task(id: citation.id) { await load() }
+        .onChange(of: auth.currentUserId) { _, _ in invalidate() }
+        .onChange(of: auth.currentSession?.id) { _, _ in invalidate() }
+        .onDisappear { generation += 1; result = .loading; latestShown = false }
+    }
+    private func invalidate() {
+        generation += 1; latestShown = false
+        result = .unavailable("The account or sign-in session changed. Close and reopen this citation under its owner's account.")
+    }
+    private func load() async {
+        guard NativeAccountSessionIdentity.current == openingIdentity else { invalidate(); return }
+        generation += 1; let requestGeneration = generation
+        result = .loading; latestShown = false
+        do {
+            let document = try await MountedDriveCitationRead.read(reference)
+            guard requestGeneration == generation, NativeAccountSessionIdentity.current == openingIdentity else { return }
+            result = reference.evaluate(document, citation: citation)
+        } catch {
+            guard requestGeneration == generation else { return }
+            result = .unavailable(FriendlyErrorMessage.from(error))
         }
     }
 }

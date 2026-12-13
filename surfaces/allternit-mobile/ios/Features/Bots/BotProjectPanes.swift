@@ -100,7 +100,7 @@ struct ProjectPaneScreen: View {
                     if !added.isEmpty {
                         Menu("Remove view") {
                             ForEach(added, id: \.self) { option in
-                                Button(option.label, role: .destructive) {
+                                Button(holdTitle: option.label, role: .destructive) {
                                     added.removeAll { $0 == option }
                                     saveAdded()
                                     if kind == option { kind = .threads }

@@ -212,7 +212,7 @@ struct CodeModeView: View {
         }
         .sheet(isPresented: $isPairingPresented) { RuntimePairingView() }
         .confirmationDialog("Delete this session?", isPresented: $isDeleteConfirmPresented, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { if let activeSessionId { deleteSession(activeSessionId) } }
+            Button(holdTitle: "Delete", role: .destructive) { [pendingId = activeSessionId] in if let pendingId { deleteSession(pendingId) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It can't be restored.")

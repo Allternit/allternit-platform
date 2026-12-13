@@ -1,0 +1,34 @@
+{
+  "dag_id": "dag_631506",
+  "node_id": "n_3889",
+  "status": "review_fixes_source_complete",
+  "task": "docs/PROJECTS_REVIEW_FIXES_TASK.md",
+  "notes": "docs/PROJECTS_TAKEOVER_NOTES.md",
+  "original_sentinel_preserved": true,
+  "review_fixes": {
+    "partial_list_retains_local_items": true,
+    "coverage_and_warnings": true,
+    "empty_refuses_partial_cloud_coverage": true,
+    "cloud_200_cap_is_explicit_partial_coverage": true,
+    "delete_requires_quiet_stop_or_refuses": true,
+    "bot_project_children_and_scheduler_work_guarded": true,
+    "blocking_tasks_retain_exclusion_on_disconnect": true,
+    "restore_does_not_resume_work": true,
+    "h2_supported_views": [
+      "pad",
+      "list",
+      "al"
+    ],
+    "h2_capability_includes_null_pad_get_and_put": true
+  },
+  "verification": {
+    "source_syntax_parse": "passed",
+    "diff_whitespace": "passed",
+    "runtime_verified": false,
+    "builds_typechecks_tests_executed": false
+  },
+  "all_item_program_complete": false,
+  "remaining_feature_family_gaps": "Documented in takeover notes; no broader completion claim.",
+  "client_or_p2_source_edited": false,
+  "commits_pushes_prs_deploys_executed": false
+}

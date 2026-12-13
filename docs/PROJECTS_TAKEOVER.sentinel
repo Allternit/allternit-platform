@@ -1,0 +1,29 @@
+{
+  "dag_id": "dag_631506",
+  "node_id": "n_3889",
+  "lane": "trash_backend",
+  "status": "source_handoff_complete_with_documented_gaps",
+  "feature_acceptance_complete": false,
+  "runtime_verified": false,
+  "factory_node_claimed_or_closed": false,
+  "notes": "docs/PROJECTS_TAKEOVER_NOTES.md",
+  "h2_supported_views": [
+    "al",
+    "pad",
+    "list"
+  ],
+  "cloud_spaces_dispatch": "paired_owner_checked",
+  "checks": [
+    "source_syntax_parse_only",
+    "git_diff_whitespace"
+  ],
+  "not_executed": [
+    "builds",
+    "typechecks",
+    "tests",
+    "commits",
+    "pushes",
+    "prs",
+    "deploys"
+  ]
+}

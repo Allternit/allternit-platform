@@ -205,7 +205,7 @@ struct FolderLookSheet<Extras: View>: View {
                         if !hasImage {
                             Text("Choose an image to use it as cover art.").font(.footnote).foregroundColor(.secondary)
                         } else {
-                            Button("Remove image", role: .destructive) {
+                            Button(holdTitle: "Remove image", role: .destructive) {
                                 draft.image = nil
                                 edit { $0.art = .title }
                             }
@@ -463,7 +463,7 @@ struct ProjectMembershipView: View {
         }
         .confirmationDialog("Detach session? History and files stay intact.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             if let member = removing {
-                Button("Detach membership", role: .destructive) {
+                Button(holdTitle: "Detach membership", role: .destructive) {
                     Task {
                         busy = true
                         defer { busy = false; removing = nil }
@@ -557,7 +557,7 @@ struct ProjectRecordManageView: View {
             } catch { self.error = FriendlyErrorMessage.from(error) }
         }
         .confirmationDialog("Delete project?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Delete project", role: .destructive) {
+            Button(holdTitle: "Delete project", role: .destructive) {
                 Task {
                     busy = true
                     defer { busy = false }

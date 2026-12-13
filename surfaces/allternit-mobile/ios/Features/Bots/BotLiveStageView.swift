@@ -174,7 +174,7 @@ struct BotLiveStageView: View {
     private func chip(_ title: String, remove: @escaping () -> Void) -> some View {
         HStack(spacing: 4) {
             Text(title).font(.caption).lineLimit(1).frame(maxWidth: 160)
-            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
+            Button(holdRole: .destructive, action: remove) { Image(systemName: "xmark.circle.fill") }
                 .accessibilityLabel("Remove \(title)")
         }
         .padding(.horizontal, 10)

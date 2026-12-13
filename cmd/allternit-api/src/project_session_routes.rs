@@ -49,12 +49,14 @@ fn keys(db: &DbHandle, session: &str) -> Vec<String> {
 /// covers it from then on (see `agent_session_routes::membership_idle`), so
 /// this lease never waits on the engine and cannot wedge a session.
 pub(crate) struct TurnLease {
+    _activity: tokio::sync::OwnedRwLockReadGuard<()>,
     _guards: Vec<tokio::sync::OwnedRwLockReadGuard<()>>,
 }
 pub(crate) async fn turn_lease(db: &DbHandle, session: &str) -> TurnLease {
+    let activity = crate::trash::activity_lease(db).await;
     let mut guards = Vec::new();
     for key in keys(db, session) { guards.push(lock(db, &key).read_owned().await); }
-    TurnLease { _guards: guards }
+    TurnLease { _activity: activity, _guards: guards }
 }
 
 /// Record authenticated creation only. A client cannot set this through metadata.

@@ -61,7 +61,7 @@ struct TwinSettingsView: View {
             titleVisibility: .visible,
             presenting: confirmDelete
         ) { memory in
-            Button(memory.isProposed ? "Dismiss" : "Delete", role: .destructive) {
+            Button(holdTitle: memory.isProposed ? "Dismiss suggestion" : "Delete memory", role: .destructive) {
                 Task { await remove(memory) }
             }
             Button("Keep", role: .cancel) {}

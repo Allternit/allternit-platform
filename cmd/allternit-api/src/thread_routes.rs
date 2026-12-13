@@ -82,7 +82,7 @@ pub fn thread_router() -> Router<Arc<AppState>> {
         .merge(crate::project_session_routes::router())
         .route("/threads", get(list_threads).post(create_thread))
         .route("/threads/by-session/:session_id", get(thread_by_session))
-        .route("/threads/:id", get(get_thread).patch(patch_thread))
+        .route("/threads/:id", get(get_thread).patch(patch_thread).delete(delete_thread))
         .route("/threads/:id/starters", post(thread_starters))
         .route("/threads/:id/resolve", post(resolve_thread))
         .route("/threads/:id/archive", post(archive_thread))
@@ -94,6 +94,25 @@ pub fn thread_router() -> Router<Arc<AppState>> {
         .route("/threads/:id/events", get(thread_events))
         .route("/projects/:project_id/bots", get(get_team).put(put_team))
         .route("/bot-projects", get(bot_projects))
+}
+
+/// Move a durable bot thread and its generations to Recently deleted.
+async fn delete_thread(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "bot_threads", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || {
+        let _quiet = _quiet;
+        crate::trash::move_owned(&db.connect()?, &user.user_id, "thread", &id, "bot_threads", "user_id", "title")
+    }).await {
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Thread not found"}}))).into_response(),
+        Ok(Err(e)) => crate::trash::Fail::Db(e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 // ─── Wire types ─────────────────────────────────────────────────────────────
@@ -637,6 +656,10 @@ pub fn sync_user_threads(db: &DbHandle, user_id: &str) -> rusqlite::Result<usize
         let rows = stmt.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get(3)?)))?;
         rows.filter_map(Result::ok).collect()
     };
+    // Moved generations no longer have live bot_thread_sessions rows. They
+    // are intentionally absent, not orphan chats to import under a new id.
+    let trashed = crate::trash::trashed_ids(&conn, &["session", "chat"]);
+    let orphans: Vec<_> = orphans.into_iter().filter(|(id, _, _, _)| !trashed.contains(id)).collect();
     let ts = now();
     for (session_id, bot_id, canonical, project_id) in &orphans {
         let id = uuid::Uuid::new_v4().to_string();
@@ -898,6 +921,7 @@ pub fn enforce_envelope_bg(db: &DbHandle, thread_id: &str) {
 }
 
 pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, mut body: CreateThreadBody) -> Result<ThreadView, String> {
+    let _activity = crate::trash::activity_lease(db).await;
     if body.title.trim().is_empty() {
         return Err("title is required".into());
     }

@@ -942,24 +942,67 @@ async fn delete_content_artifact(
 ) -> impl IntoResponse {
     let db = state.db.clone();
     let user_id = user.user_id;
+    let data_dir = state.data_dir.clone();
 
+    // Recently deleted (Projects redesign §1): `deleted_at` already hid the
+    // artifact; the ledger adds restore, and its purge removes the rows and
+    // the version bodies stored on disk.
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        if fetch_artifact_meta(&conn, &id, &user_id)?.is_none() {
-            return Ok(false);
-        }
+        let Some(meta) = fetch_artifact_meta(&conn, &id, &user_id)? else {
+            return Ok(None);
+        };
+        let tx = conn.unchecked_transaction()?;
         let now = now_rfc3339();
-        conn.execute(
-            "UPDATE content_artifacts SET deleted_at = ?2 WHERE id = ?1",
-            params![id, &now],
+        tx.execute(
+            "UPDATE content_artifacts SET deleted_at = ?2, deleted_by = ?3 WHERE id = ?1",
+            params![id, &now, user_id],
         )?;
-        Ok(true)
+        let mut stmt = tx.prepare(
+            "SELECT file_path FROM content_artifact_versions WHERE artifact_id = ?1 AND file_path IS NOT NULL",
+        )?;
+        let blobs = stmt
+            .query_map(params![id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(|p| {
+                let path = std::path::Path::new(&p);
+                if path.is_absolute() { p } else { data_dir.join(path).to_string_lossy().into_owned() }
+            })
+            .collect();
+        drop(stmt);
+        let parent = match meta.project_id.as_deref() {
+            Some(project_id) => tx
+                .query_row(
+                    "SELECT title FROM cowork_projects WHERE id = ?1 AND user_id = ?2",
+                    params![project_id, user_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|name| crate::trash::Parent { kind: "project".into(), id: project_id.to_string(), name }),
+            None => None,
+        };
+        let stamp = crate::trash::put(
+            &tx,
+            crate::trash::Entry {
+                kind: "artifact".into(),
+                id: id.clone(),
+                owner: user_id.clone(),
+                name: meta.title.clone(),
+                parent,
+                undo: vec![crate::trash::Undo::Soft { table: "content_artifacts".into(), key: "id".into(), id: json!(id) }],
+                blobs,
+                ..Default::default()
+            },
+        )?;
+        tx.commit()?;
+        Ok(Some(stamp))
     })
     .await;
 
     match result {
-        Ok(Ok(true)) => Json(json!({"ok": true})).into_response(),
-        Ok(Ok(false)) => (
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "not found"})),
         )

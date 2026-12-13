@@ -687,7 +687,7 @@ private struct VoiceVendorRow: View {
                 }
                 Spacer(minLength: 8)
                 if key != nil {
-                    Button("Disconnect") {
+                    Button(holdTitle: "Disconnect key", irreversible: true) {
                         keySync.disconnect(vendor)
                         error = nil
                     }

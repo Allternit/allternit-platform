@@ -69,7 +69,7 @@ final class ProjectPadStoreTests: XCTestCase {
     private func makeStore(_ client: APIClient) -> ProjectPadStore {
         ProjectPadStore(scope: scope, mode: .chat, legacyLookScopes: [legacyScope],
                         transport: RuntimeProjectPadTransport(client: client), defaults: defaults,
-                        saveDelayMilliseconds: 0, isSignedIn: { true })
+                        saveDelayMilliseconds: 0, identityProvider: { "" }, isSignedIn: { true })
     }
 
     private func saveOldLook(_ json: String, scope: String) {
@@ -77,6 +77,15 @@ final class ProjectPadStoreTests: XCTestCase {
     }
 
     // MARK: Scope
+
+    func testSyncedAlViewSurvivesPadRoundTrip() throws {
+        var pad = ProjectPad(view: .al)
+        pad.data.notes = "Keep the project notes"
+        let encoded = try JSONEncoder().encode(pad)
+        let decoded = try JSONDecoder().decode(ProjectPad.self, from: encoded)
+        XCTAssertEqual(decoded.view, .al)
+        XCTAssertEqual(decoded.data.notes, "Keep the project notes")
+    }
 
     func testScopeUsesTheWebFormula() {
         XCTAssertEqual(ProjectPadStore.scope(mode: "cowork", id: "abc"), "project:cowork:abc")
@@ -310,5 +319,129 @@ final class PadCustomColorsTests: XCTestCase {
         XCTAssertEqual(look?.colors, "#a1b2c3,#00ff7f")
         XCTAssertEqual(ProjectColorSet.named("#a1b2c3,#00ff7f").custom?.main, 0xA1B2C3)
         XCTAssertNil(ProjectColorSet.named("blue").custom)
+    }
+}
+
+
+extension ProjectPadStoreTests {
+    /// Regression: old runtimes reject view=al. Preserve the user's Al selection
+    /// locally while the real transport sends a valid pad without losing notes.
+    func testLegacyRuntimeKeepsAlLocallyAndSyncsPadContents() async throws {
+        PadStubProtocol.handler = { method, _, body in
+            if method == "GET" { return (200, #"{"pad":null}"#) }
+            let object = try? JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any]
+            let pad = object?["pad"] as? [String: Any]
+            XCTAssertEqual(pad?["view"] as? String, "pad")
+            XCTAssertEqual((pad?["data"] as? [String: Any])?["notes"] as? String, "Keep this note")
+            return (200, #"{"pad":null}"#)
+        }
+        let store = makeStore(stubbedClient())
+        await store.load().value
+        store.save { $0.view = .al; $0.data.notes = "Keep this note" }
+        await store.flush()
+        XCTAssertEqual(store.pad.view, .al)
+        XCTAssertEqual(store.pad.data.notes, "Keep this note")
+        XCTAssertFalse(store.supportsAl)
+        XCTAssertEqual(store.statusMessage, "Al selection is saved on this device. Update the computer to sync this view.")
+    }
+
+    func testCapableRuntimeReceivesAlSelection() async throws {
+        let response = #"{"pad":null,"supported_views":["pad","list","al"]}"#
+        PadStubProtocol.handler = { method, _, body in
+            if method == "PUT" {
+                let object = try? JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any]
+                XCTAssertEqual((object?["pad"] as? [String: Any])?["view"] as? String, "al")
+            }
+            return (200, response)
+        }
+        let store = makeStore(stubbedClient())
+        await store.load().value
+        store.save { $0.view = .al }
+        await store.flush()
+        XCTAssertEqual(store.pad.view, .al)
+        XCTAssertTrue(store.supportsAl)
+        XCTAssertEqual(store.status, .synced)
+        XCTAssertNil(store.statusMessage)
+    }
+}
+
+extension ProjectPadStoreTests {
+    private func loadComparedPad(local: ProjectPad, remote: ProjectPad, supportsAl: Bool) async throws -> ProjectPadStore {
+        defaults.set(try JSONEncoder().encode(local), forKey: ProjectPadStore.localPrefix + scope)
+        var object: [String: Any] = ["pad": try JSONSerialization.jsonObject(with: JSONEncoder().encode(remote))]
+        if supportsAl { object["supported_views"] = ["pad", "list", "al"] }
+        let response = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        PadStubProtocol.handler = { _, _, _ in (200, response) }
+        let store = makeStore(stubbedClient())
+        await store.load().value
+        return store
+    }
+    private func comparisonPad() -> ProjectPad {
+        var local = ProjectPad(view: .al, updatedAt: 12345)
+        local.data.notes = "Original note"
+        return local.normalized(mode: .chat)
+    }
+
+    func testLegacyExactWireEchoPreservesLocalAl() async throws {
+        let local = comparisonPad()
+        var remote = local; remote.view = .pad
+        let store = try await loadComparedPad(local: local, remote: remote, supportsAl: false)
+        XCTAssertEqual(store.pad, local)
+        XCTAssertFalse(store.supportsAl)
+    }
+
+    func testLegacyExplicitRemoteListWinsOverLocalAl() async throws {
+        let local = comparisonPad()
+        var remote = local; remote.view = .list
+        let store = try await loadComparedPad(local: local, remote: remote, supportsAl: false)
+        XCTAssertEqual(store.pad, remote)
+        let saved = try XCTUnwrap(defaults.data(forKey: ProjectPadStore.localPrefix + scope))
+        XCTAssertEqual(ProjectPad.decodeStored(saved, mode: .chat)?.view, .list)
+    }
+
+    func testLegacyChangedRemoteNotesWinOverLocalAl() async throws {
+        let local = comparisonPad()
+        var remote = local; remote.view = .pad; remote.data.notes = "Edited on another client"
+        let store = try await loadComparedPad(local: local, remote: remote, supportsAl: false)
+        XCTAssertEqual(store.pad, remote)
+        XCTAssertEqual(store.pad.data.notes, "Edited on another client")
+    }
+
+    func testLegacyDifferentTimestampIsNotAnExactEcho() async throws {
+        let local = comparisonPad()
+        var remote = local; remote.view = .pad; remote.updatedAt += 1
+        let store = try await loadComparedPad(local: local, remote: remote, supportsAl: false)
+        XCTAssertEqual(store.pad, remote)
+    }
+
+    func testSupportingRuntimePadAlwaysWinsEvenForExactLegacyShape() async throws {
+        let local = comparisonPad()
+        var remote = local; remote.view = .pad
+        let store = try await loadComparedPad(local: local, remote: remote, supportsAl: true)
+        XCTAssertTrue(store.supportsAl)
+        XCTAssertEqual(store.pad, remote)
+    }
+
+    func testRuntimeAccountIdentityChangeDropsOldCapabilityAndLocalPad() async throws {
+        var identity = "user-a|runtime-a"
+        let client = stubbedClient()
+        let store = ProjectPadStore(scope: scope, mode: .chat, transport: RuntimeProjectPadTransport(client: client),
+                                    defaults: defaults, saveDelayMilliseconds: 0, identityProvider: { identity }, isSignedIn: { true })
+        let al = comparisonPad()
+        let alObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(al))
+        let capable = String(decoding: try JSONSerialization.data(withJSONObject: ["pad": alObject, "supported_views": ["pad", "list", "al"]]), as: UTF8.self)
+        PadStubProtocol.handler = { _, _, _ in (200, capable) }
+        await store.load().value
+        XCTAssertTrue(store.supportsAl)
+        XCTAssertEqual(store.pad.view, .al)
+
+        identity = "user-b|runtime-b"
+        var other = al; other.view = .list; other.data.notes = "Second identity's notes"
+        let legacy = String(decoding: try JSONSerialization.data(withJSONObject: ["pad": JSONSerialization.jsonObject(with: JSONEncoder().encode(other))]), as: UTF8.self)
+        PadStubProtocol.handler = { _, _, _ in (200, legacy) }
+        await store.load().value
+        XCTAssertFalse(store.supportsAl)
+        XCTAssertEqual(store.pad, other)
+        XCTAssertEqual(store.pad.data.notes, "Second identity's notes")
     }
 }

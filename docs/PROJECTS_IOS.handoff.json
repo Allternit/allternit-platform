@@ -1,0 +1,37 @@
+{
+  "dag_id": "dag_631506",
+  "node_id": "n_291",
+  "wih_id": "wih_5273",
+  "status": "ios_handoff_incomplete_acceptance",
+  "task": "docs/PROJECTS_IOS_TASK.md",
+  "review": "docs/PROJECTS_IOS_REVIEW.md",
+  "citation_contract": "docs/PROJECTS_DRIVE_CITATION_CONTRACT.md",
+  "notes": "docs/PROJECTS_IOS_NOTES.md",
+  "bookkeeping_owner": "root",
+  "source_preserved": true,
+  "current_fix_source_written": [
+    "mounted_drive_citation_chips_hash_changed_unavailable",
+    "auth_renewal_account_session_and_route_pinning",
+    "recoverable_deferred_delete_cancellation_no_stacked_server_window",
+    "alert_target_snapshot_preservation"
+  ],
+  "previous_fixes_preserved": true,
+  "remaining": [
+    "compile_typecheck_test_runtime_ui_acceptance_not_performed",
+    "final_independent_source_review_not_performed",
+    "citation_no_wake_alias_vs_canonical_contract_reconciliation",
+    "combined_P2_backend_integration_and_real_auth_unverified",
+    "legacy_routes_do_not_all_provide_30_day_trash",
+    "Picker_OAuth_Windows_space_mount_limits_remain"
+  ],
+  "full_acceptance": false,
+  "runtime_verified": false,
+  "google_connection_verified": false,
+  "tests_authored_not_run": true,
+  "builds_typechecks_tests_executed": false,
+  "servers_installs_commits_pushes_deployments_executed": false,
+  "page_created": false,
+  "all_surface_program_complete": false,
+  "source_inventory_files": 91,
+  "checkpoint_reason": "Coordinator ended review expansion after Eoj raised the overrun; overall task remains unfinished"
+}

@@ -206,8 +206,11 @@ struct GroupsListView: View {
                 .buttonStyle(GroupRowPressStyle())
                 .plainGroupRow(top: 0, bottom: 0)
                 .swipeActions {
-                    Button("Delete", role: .destructive) {
-                        Task { try? await store.deleteGroup(group.id) }
+                    Button(holdTitle: "Delete", role: .destructive) {
+                        Task {
+                            do { try await store.deleteGroup(group.id) }
+                            catch { NativeDeleteCenter.shared.message = "Couldn't delete group. \(FriendlyErrorMessage.from(error)) Try again." }
+                        }
                     }
                 }
             }

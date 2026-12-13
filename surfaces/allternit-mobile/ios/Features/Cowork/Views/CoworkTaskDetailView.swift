@@ -52,7 +52,7 @@ struct CoworkTaskDetailView: View {
             }
         }
         .alert("Delete this task?", isPresented: $isDeleteConfirmPresented) {
-            Button("Delete", role: .destructive) { deleteTask() }
+            Button(holdTitle: "Delete", role: .destructive) { deleteTask() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can't be undone.")

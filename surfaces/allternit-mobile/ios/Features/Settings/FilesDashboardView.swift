@@ -77,7 +77,7 @@ struct FilesDashboardView: View {
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .confirmationDialog("Turn off this share?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
                             titleVisibility: .visible, presenting: revoking) { share in
-            Button("Turn off", role: .destructive) { Task { await revoke(share) } }
+            Button(holdTitle: "Turn off", role: .destructive, irreversible: true) { Task { await revoke(share) } }
         } message: { _ in
             Text("People with the link lose access on their next request.")
         }

@@ -172,14 +172,14 @@ struct WebhooksSettingsView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Delete Trigger", role: .destructive) {
-                if let trigger = triggerPendingDeletion {
+            Button(holdTitle: "Delete Trigger", role: .destructive) { [pendingTarget = triggerPendingDeletion] in
+                if let trigger = pendingTarget {
                     Task { await delete(trigger) }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("External systems posting to its inbound URL will stop waking the bot. This can't be undone.")
+            Text("External systems posting to its inbound URL will stop waking the bot. You have 10 seconds to Undo before deletion starts.")
         }
         .alert("Webhook action failed", isPresented: Binding(
             get: { actionError != nil },

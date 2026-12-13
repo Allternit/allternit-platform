@@ -175,7 +175,7 @@ struct ImpactMapView: View {
         .confirmationDialog(confirmTitle, isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
         ), titleVisibility: .visible, presenting: confirming) { item in
-            Button(item.kind == "skill" ? "Turn off" : "Forget", role: .destructive) {
+            Button(holdTitle: item.kind == "skill" ? "Turn off" : "Forget", role: .destructive) {
                 Task { await perform(item) }
             }
             Button("Cancel", role: .cancel) {}

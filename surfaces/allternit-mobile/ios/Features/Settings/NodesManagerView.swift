@@ -30,8 +30,8 @@ struct NodesManagerView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Remove Node", role: .destructive) {
-                if let node = nodeToDelete {
+            Button(holdTitle: "Remove Node", role: .destructive) { [pendingTarget = nodeToDelete] in
+                if let node = pendingTarget {
                     performDelete(node)
                 }
             }

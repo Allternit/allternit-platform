@@ -32,7 +32,7 @@ struct ReplyVoiceSection: View {
         SettingsLabeledRow(title: "Kokoro voice") {
             switch pack.state {
             case .ready:
-                Button("Remove") { pack.remove() }
+                Button(holdTitle: "Remove downloaded voice") { pack.remove() }
                     .buttonStyle(SettingsQuietButtonStyle())
             case .downloading(let progress):
                 HStack(spacing: 8) {

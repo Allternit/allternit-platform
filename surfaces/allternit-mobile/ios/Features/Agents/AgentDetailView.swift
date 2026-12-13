@@ -1055,8 +1055,12 @@ struct GreetingEditorSheet: View {
                         TextField("Suggested prompt", text: promptBinding(index))
                     }
                     .onDelete { offsets in
-                        prompts.remove(atOffsets: offsets)
-                        ensureTrailingBlankRow()
+                        let before = prompts
+                        NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove suggested prompts"))) {
+                            guard prompts == before else { return }
+                            prompts.remove(atOffsets: offsets)
+                            ensureTrailingBlankRow()
+                        }
                     }
                 } header: {
                     Text("Suggested prompts")

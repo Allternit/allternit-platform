@@ -357,8 +357,8 @@ struct HeartbeatSchedulerView: View {
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Remove", role: .destructive) {
-                if let row = pendingDelete { Task { await remove(row) } }
+            Button(holdTitle: "Remove", role: .destructive) { [pendingTarget = pendingDelete] in
+                if let row = pendingTarget { Task { await remove(row) } }
             }
             Button("Cancel", role: .cancel) {}
         }

@@ -136,7 +136,7 @@ struct FilesItemSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Move \(item.name) to Trash?", isPresented: $confirmTrash, titleVisibility: .visible) {
-                Button("Move to Trash", role: .destructive) {
+                Button(holdTitle: "Move to Trash", role: .destructive) {
                     run(.openFile) { try await model.trash(item); dismiss() }
                 }
             } message: {

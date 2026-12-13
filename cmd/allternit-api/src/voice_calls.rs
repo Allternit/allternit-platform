@@ -267,6 +267,7 @@ impl VoiceTurner for GizziStreamTurner {
         let _membership_lease = if no_stream_reason(db, session_id).is_none() {
             Some(crate::project_session_routes::turn_lease(db, session_id).await)
         } else { None };
+        crate::trash::ensure_session_live(db, session_id)?;
         if crate::gateway_runner::is_vendor_session(db, session_id) {
             return stream_vendor_turn(session_id, text, &events).await;
         }

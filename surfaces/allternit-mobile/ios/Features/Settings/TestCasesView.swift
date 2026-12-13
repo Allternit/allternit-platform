@@ -50,7 +50,7 @@ struct TestCasesView: View {
         .confirmationDialog("Delete this test case?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible, presenting: pendingDelete) { item in
-            Button("Delete", role: .destructive) { Task { await delete(item) } }
+            Button(holdTitle: "Delete", role: .destructive) { Task { await delete(item) } }
             Button("Cancel", role: .cancel) {}
         } message: { item in Text(item.title) }
         .sheet(isPresented: $showLive) { RunLiveSheet(client: client, caseCount: cases.count) }

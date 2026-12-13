@@ -2768,6 +2768,11 @@ async fn delete_agent(
     _headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "agents", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -2776,24 +2781,46 @@ async fn delete_agent(
         let id = id.clone();
         let user_id = user_id.clone();
         move || {
+        let _quiet = _quiet;
+            // Recently deleted (Projects redesign §1): the row moves into the
+            // trash ledger; the mailbox is revoked by the purge, not now, so
+            // a restore brings the bot back whole.
             let conn = db.connect()?;
-            conn.execute(
-                "DELETE FROM agents WHERE id = ?1 AND user_id = ?2",
-                params![id, user_id],
+            let tx = conn.unchecked_transaction()?;
+            let name: Option<String> = tx
+                .query_row(
+                    "SELECT name FROM agents WHERE id = ?1 AND user_id = ?2",
+                    params![id, user_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(name) = name else { return Ok(None) };
+            let undo = crate::trash::take_tree(&tx, "agents", "id = ?1 AND user_id = ?2", params![id, user_id])?;
+            let stamp = crate::trash::put(
+                &tx,
+                crate::trash::Entry {
+                    kind: "bot".into(),
+                    id: id.clone(),
+                    owner: user_id.clone(),
+                    name,
+                    undo,
+                    hooks: vec![crate::trash::Hook::AgentMailbox { agent_id: id.clone() }],
+                    ..Default::default()
+                },
             )?;
-            Ok::<_, rusqlite::Error>(())
+            tx.commit()?;
+            Ok::<_, rusqlite::Error>(Some(stamp))
         }
     })
     .await;
 
     match result {
-        Ok(Ok(())) => {
-            // Best-effort mailflare teardown for the agent's email channel
-            // (deletes the mailbox + Cloudflare routing rule). Never fails the
-            // delete.
-            crate::agent_email_routes::revoke_agent_mailbox(&id, &db).await;
-            Json(json!({"success": true})).into_response()
-        }
+        Ok(Ok(Some(stamp))) => stamp.into_response(),
+        Ok(Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "not_found", "message": "Bot not found"}})),
+        )
+            .into_response(),
         Ok(Err(e)) => {
             warn!("DB error deleting agent: {}", e);
             (

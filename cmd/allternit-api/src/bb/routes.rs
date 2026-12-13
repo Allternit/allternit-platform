@@ -17,6 +17,20 @@ use crate::auth::AuthUser;
 use crate::AppState;
 use axum::Extension;
 
+fn bb_trash(state: &AppState, owner: &str, kind: &str, id: &str) -> axum::response::Response {
+    match state.db.connect().and_then(|c| crate::trash::soft_bb(&c, owner, kind, id)) {
+        Ok(Some(stamp)) => stamp.into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Not found"}}))).into_response(),
+        Err(e) => crate::trash::Fail::Db(e).into_response(),
+    }
+}
+
+fn owned_thread(state: &AppState, owner: &str, id: &str) -> bool {
+    bb_db(state).get_thread(id).ok().flatten().is_some_and(|t| {
+        bb_db(state).get_project(owner, &t.project_id).ok().flatten().is_some()
+    })
+}
+
 pub fn bb_router() -> Router<Arc<AppState>> {
     Router::new()
         // Projects
@@ -122,16 +136,12 @@ async fn delete_project(
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let user_id = user.user_id;
-    match bb_db(&state).delete_project(&user_id, &id) {
-        Ok(true) => (StatusCode::NO_CONTENT, ()).into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-            .into_response(),
-    }
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "bb_projects", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
+    bb_trash(&state, &user.user_id, "project", &id)
 }
 
 async fn add_project_source(
@@ -274,9 +284,12 @@ async fn list_threads(
 
 async fn create_thread(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Json(req): Json<CreateThreadRequest>,
 ) -> impl IntoResponse {
+    if bb_db(&state).get_project(&user.user_id, &req.project_id).ok().flatten().is_none() {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Project not found"}}))).into_response();
+    }
     let provider_id = req.provider_id.as_deref().unwrap_or("codex");
     let title = req.title.as_deref();
     match bb_db(&state).create_thread(&req.project_id, req.environment_id.as_deref(), provider_id, title) {
@@ -301,9 +314,12 @@ async fn create_thread(
 
 async fn get_thread(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if !owned_thread(&state, &user.user_id, &id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Not found"}}))).into_response();
+    }
     match bb_db(&state).get_thread(&id) {
         Ok(Some(thread)) => (StatusCode::OK, Json(thread)).into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response(),
@@ -317,10 +333,16 @@ async fn get_thread(
 
 async fn update_thread(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     Json(req): Json<UpdateThreadRequest>,
 ) -> impl IntoResponse {
+    if !owned_thread(&state, &user.user_id, &id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Not found"}}))).into_response();
+    }
+    if req.deleted_at.is_some() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"code": "use_delete", "message": "Use DELETE to move a thread to Recently deleted"}}))).into_response();
+    }
     match bb_db(&state).update_thread(&id, &req) {
         Ok(Some(thread)) => (StatusCode::OK, Json(thread)).into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response(),
@@ -334,36 +356,26 @@ async fn update_thread(
 
 async fn delete_thread(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
-    match bb_db(&state).update_thread(&id, &UpdateThreadRequest {
-        title: None,
-        status: None,
-        archived_at: None,
-        pinned_at: None,
-        deleted_at: Some(now),
-    }) {
-        Ok(Some(_)) => (StatusCode::NO_CONTENT, ()).into_response(),
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-            .into_response(),
-    }
+    let _quiet = match crate::trash::quiet_delete(&state.db, &user.user_id, "bb_threads", &id).await {
+        Ok(guard) => guard,
+        Err(message) => return crate::trash::stop_unconfirmed(message),
+    };
+
+    bb_trash(&state, &user.user_id, "thread", &id)
 }
 
 async fn send_message(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     Json(req): Json<SendMessageRequest>,
 ) -> impl IntoResponse {
+    if !owned_thread(&state, &user.user_id, &id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Not found"}}))).into_response();
+    }
     let content = req.input.iter().map(|i| i.content.clone()).collect::<Vec<String>>().join("\n\n");
     let data = json!({"role": "user", "content": content});
     match bb_db(&state).append_event(&id, None, "turn", "message", data) {
@@ -378,9 +390,12 @@ async fn send_message(
 
 async fn list_events(
     State(state): State<Arc<AppState>>,
-    Extension(_user): Extension<AuthUser>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if !owned_thread(&state, &user.user_id, &id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "not_found", "message": "Not found"}}))).into_response();
+    }
     match bb_db(&state).list_events(&id, None) {
         Ok(items) => (StatusCode::OK, Json(json!({ "items": items }))).into_response(),
         Err(e) => (
@@ -532,7 +547,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.status(), StatusCode::OK);
 
         // List is empty after delete
         let resp = app

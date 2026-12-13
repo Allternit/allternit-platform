@@ -386,13 +386,13 @@ struct SubagentEditorView: View {
                 }
             }
             .confirmationDialog("Delete \(type?.name ?? "this subagent")?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { Task { await remove(reset: false) } }
+                Button(holdTitle: "Delete", role: .destructive) { Task { await remove(reset: false) } }
                 Button("Keep", role: .cancel) {}
             } message: {
                 Text("Brains can't hand work to it anymore. Past runs keep their face.")
             }
             .confirmationDialog("Reset \(type?.name ?? "this subagent")?", isPresented: $confirmReset, titleVisibility: .visible) {
-                Button("Reset to default", role: .destructive) { Task { await remove(reset: true) } }
+                Button(holdTitle: "Reset to default", role: .destructive) { Task { await remove(reset: true) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Your changes to this built-in are removed.")

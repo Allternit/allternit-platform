@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 /// (`chatMenuHoldsExtras` false) keep them here in a fourth group. Picks
 /// stage into the shared `AttachmentStore` and show above the composer text.
 struct ComposerPlusSheet: View {
+    @State private var showingDrive = false
     @ObservedObject var attachmentStore: AttachmentStore
     /// The chat on screen. Permission acts on it (or on the pending choice
     /// for a chat that doesn't exist yet).
@@ -117,7 +118,18 @@ struct ComposerPlusSheet: View {
             // The + itself plays the light haptic as it opens the sheet.
             if fadesIn { withAnimation(Motion.fade) { appeared = true } } else { appeared = true }
         }
+        .onChange(of: sessionId) { _, _ in showingDrive = false }
         .modifier(PlusSheetBackground())
+        .sheet(isPresented: $showingDrive) {
+            NavigationStack {
+                if let sessionId, !sessionId.isEmpty, !ACILocalImageStore.isLocal(sessionId) {
+                    NativeDriveView(targetKind: "session", targetId: sessionId) { name, text in
+                        attachmentStore.add(StagedAttachment(thumbnail: nil, data: Data(text.utf8), filename: name, mediaType: "text/plain"))
+                        showingDrive = false
+                    }
+                } else { Text("Start a conversation before adding Drive context. You can upload a file now.").padding() }
+            }
+        }
         .presentationDetents(Self.sheetDetents)
         .presentationCornerRadius(28)
         .presentationDragIndicator(.hidden)
@@ -345,6 +357,8 @@ struct ComposerPlusSheet: View {
                 PlusRow(icon: "camera", title: "Camera", testId: "plusSheetCamera") { cameraTapped() }
                 PlusDivider()
                 PlusRow(icon: "doc.badge.plus", title: "Add files", testId: "plusSheetAddFiles") { isFilePickerPresented = true }
+                PlusDivider()
+                PlusRow(icon: "externaldrive", title: "Drive context · read only") { showingDrive = true }
                 PlusDivider()
                 PlusRow(icon: "link", title: "GitHub link", isActive: isGitHubInputVisible, testId: "plusSheetGithub") {
                     withAnimation(Motion.pick(Motion.deck, reduced: reduceMotion)) { isGitHubInputVisible.toggle() }
