@@ -1,0 +1,15 @@
+{
+  "dag": "dag_594708",
+  "lane": "console_executor_core_source_audit",
+  "status": "read_only_source_review_complete",
+  "input": "docs/interpret-core-audit-input",
+  "report": "docs/INTERPRET_CORE_AUDIT.md",
+  "manifestEntriesVerified": 10,
+  "additionalFindings": 8,
+  "priorities": { "P1": 4, "P2": 4 },
+  "knownItemsExcluded": true,
+  "currentCoreComparison": "required_by_root",
+  "productCodeEdited": false,
+  "buildsOrTestsRun": false,
+  "additionalAgents": false
+}

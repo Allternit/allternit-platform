@@ -1,0 +1,19 @@
+{
+  "dag": "dag_594708",
+  "node": "n_8058",
+  "lane": "console",
+  "status": "implementation_complete",
+  "revision": "customer_view_and_cancellation_refinements",
+  "contract": "docs/INTERPRET_CONTRACT_V1.md + docs/INTERPRET_CONTRACT_V1.ts",
+  "localContract": "surfaces/platform.allternit.com/src/lib/interpret-contract.ts",
+  "route": "/analytics/interpret",
+  "notes": "docs/INTERPRET_CONSOLE_NOTES.md",
+  "customerStatusLabels": ["Ready", "Setup needed", "Not ready", "Unavailable"],
+  "technicalDetails": "collapsed_by_default",
+  "requestCancellation": "abort_on_refresh_identity_change_and_unmount",
+  "authSnapshotIsolation": "preserved",
+  "sourceConsistency": "passed",
+  "runtimeVerification": "pending_train",
+  "built": false,
+  "deployed": false
+}

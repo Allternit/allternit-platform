@@ -1,0 +1,10 @@
+IMPLEMENTATION_COMPLETE
+dag=dag_594708
+node=n_9324
+contract=INTERPRET_CONTRACT_V1
+assist=default-natural-intent
+notes=docs/INTERPRET_GIZZI_NOTES.md
+verification=source-consistency-only; train-runtime-verification-required
+model-manager-ownership=recorded-os-start-and-command-identity; retained-live-child-handles; guarded-orphan-shutdown
+client-review=composed-request-deadlines; preserved-cancellation-reasons; server-frame-cap-before-sampling
+temporary-uploads=session-role-v1; capture-wav; derivative-video-frames-and-audio; originals-independent; presigned-put-content-type-only
