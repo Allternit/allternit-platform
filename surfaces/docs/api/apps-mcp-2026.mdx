@@ -207,3 +207,9 @@ Allternit's connect screen reads other servers' cards the same way: **Add** on a
 ## Hosted release lifecycle
 
 Migration 192 records version changes and automatic publishing settings in `hosted_app_history`. Set automatic publishing only on the latest saved version. The save transaction advances the published version when the author is the owner, the previous version was live and format and capabilities still match. Assistant and collaborator edits pause it. PUT replaces app configuration and clears automatic publishing. Restoring a version keeps stored user data. Signed-in pinned installations use the installed version through the hosted content and MCP resource readers. App publishing and the original artifact’s sharing settings are separate.
+
+## Hosted form contract
+
+Migration 194 adds opt-in hosted forms. A signed-in owner reads settings and recent responses with `GET /api/v2/artifacts/{id}/forms`. Use PUT with `enabled`, `revision` (zero for creation), and `spec`. The spec has a title, intro and up to eight forms. Each form has a key, label and 1–30 fields. Fields have a key, label, required flag, kind and optional choices. Kinds include text, textarea, date, email, tel and select. DELETE on the receipt suffix removes the answer payload. The owner endpoints cannot set managed destinations.
+
+Public GET and POST use `/api/v2/public/forms/{handle}`. GET exposes the published schema and media flags only. POST requires the form key in `form`, UUID in `request_id`, published `revision` and a string map in `answers`. Retry the identical body with the same UUID after transport failures. Success returns only a receipt. A changed replay or stale version returns 409. GET does not list responses. Disabled forms, sharing restrictions and killed links prevent public access. The host uses the app origin at `/forms` and `/forms/{key}`. Publication does not change artifact visibility.

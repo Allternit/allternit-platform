@@ -947,3 +947,36 @@ async fn hosted_owner_release_updates_and_restores_without_changing_slug_or_publ
     call(&router,"POST",&versions,&owner,Some(json!({"base_version":2,"body":"draft"}))).await;
     assert_eq!(call(&router,"GET",&link,&owner,None).await.1["version"],1);
 }
+
+#[tokio::test]
+async fn hosted_forms_private_app_public_write_only_owner_inbox() {
+    let (router, db) = setup().await;
+    sqlx::raw_sql(include_str!("../../migrations_pg/194_hosted_app_forms.sql")).execute(&db).await.unwrap();
+    let alice = who("form_owner", None, None);
+    let bob = who("other_owner", None, None);
+    let id=create(&router,&alice,"page","Private inventory").await;
+    let path=format!("/api/v2/artifacts/{id}/forms");
+    let (_,app)=call(&router,"PUT",&format!("/api/v2/artifacts/{id}/app"),&alice,Some(json!({"name":"Private","tier":"browser","install_scope":"private"}))).await;
+    let public=format!("/api/v2/public/forms/{}",app["app"]["slug"].as_str().unwrap());
+    let mut config=json!({"revision":0,"enabled":true,"spec":{"title":"Requests","intro":"For review","forms":[{"key":"contact","label":"Contact","fields":[{"key":"message","label":"Message","kind":"text","required":true}]}]}});
+    assert_eq!(send(&router,request("GET",&public,None,None)).await.0,StatusCode::NOT_FOUND);
+    assert_eq!(call(&router,"PUT",&path,&alice,Some(config.clone())).await.0,StatusCode::OK);
+    let mut data=json!({"revision":1,"form":"contact","request_id":"a42e810e-1a55-437d-9ee2-cd75e3d68f31","answers":{"message":"private answer"}});
+    let (status,out)=send(&router,request("POST",&public,None,Some(data.clone()))).await;
+    assert_eq!(status,StatusCode::CREATED,"{out}");
+    assert_eq!(out.as_object().unwrap().len(),1);
+    assert_eq!(send(&router,request("POST",&public,None,Some(data.clone()))).await.1,out);
+    data["answers"]["workspace_id"]=json!("other");
+    assert_eq!(send(&router,request("POST",&public,None,Some(data))).await.0,StatusCode::BAD_REQUEST);
+    let (_,body)=send(&router,request("GET",&public,None,None)).await;
+    assert!(!body.to_string().contains("private answer"));
+    assert!(!body.to_string().contains("Private inventory"));
+    assert!(!call(&router,"GET",&path,&bob,None).await.0.is_success());
+    let (_,inbox)=call(&router,"GET",&path,&alice,None).await;
+    assert_eq!(inbox["replies"].as_array().unwrap().len(),1);
+    assert!(inbox.to_string().contains("private answer"));
+    config["enabled"]=json!(false);
+    config["revision"]=json!(1);
+    assert_eq!(call(&router,"PUT",&path,&alice,Some(config)).await.0,StatusCode::OK);
+    assert_eq!(send(&router,request("GET",&public,None,None)).await.0,StatusCode::NOT_FOUND);
+}
