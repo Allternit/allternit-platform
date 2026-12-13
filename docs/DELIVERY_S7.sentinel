@@ -1,0 +1,1 @@
+{"dag":"dag_430510","node":"n_9","lane":"S7","status":"implementation_complete_local_diff","notes":"docs/DELIVERY_S7_NOTES.md","verification":"rustfmt_check_and_git_diff_check_passed; tests_written_not_executed","activation":"requires_hosted_connector_configuration_and_Square_sandbox_acceptance","published":false}
