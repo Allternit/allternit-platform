@@ -1,0 +1,59 @@
+name: delivery-routing
+services:
+  osrm:
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:v5.27.1}
+    command: [osrm-routed, --algorithm, mld, --max-table-size, '1000', /data/minnesota-latest.osrm]
+    volumes:
+      - ./data:/data:ro
+    networks: [routing]
+    mem_limit: 2304m
+    cpus: 3
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+  vroom:
+    image: ${VROOM_IMAGE:-ghcr.io/vroom-project/vroom-docker:v1.15.0}
+    environment:
+      VROOM_ROUTER: osrm
+    volumes:
+      - ./vroom-conf:/conf
+    ports:
+      - '${ROUTING_BIND:-127.0.0.1}:3000:3000'
+    networks: [routing]
+    depends_on: [osrm]
+    mem_limit: 768m
+    cpus: 2
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+  # Optional and separately budgeted: the routing pair above totals 3 GiB.
+  # This profile needs outbound HTTPS during import and is not started normally.
+  geocode:
+    image: mediagis/nominatim:4.5
+    profiles: [geocode]
+    environment:
+      PBF_PATH: /imports/minnesota-latest.osm.pbf
+      IMPORT_WIKIPEDIA: 'false'
+      IMPORT_US_POSTCODES: 'false'
+      IMPORT_GB_POSTCODES: 'false'
+      THREADS: '2'
+    volumes:
+      - ./data:/imports:ro
+      - nominatim:/var/lib/postgresql/14/main
+    ports:
+      - '${ROUTING_BIND:-127.0.0.1}:8088:8080'
+    networks: [geocoding]
+    mem_limit: 6g
+    cpus: 2
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+networks:
+  routing:
+    internal: true
+  geocoding: {}
+volumes:
+  nominatim: {}
