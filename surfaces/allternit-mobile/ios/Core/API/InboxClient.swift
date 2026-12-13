@@ -88,9 +88,7 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
         let phone: PhoneHoldDetail?
         /// A text an agent wants to send from the owner's iPhone (`subkind: "text_send"`).
         let textSend: TextSendDetail?
-        /// A Mac write hold (device contract section 8): approved only on the full device write sheet.
-    var isDeviceWrite: Bool { subkind == "device_write" }
-    /// An outside app asking to read Messages (`messages_access`).
+        /// An outside app asking to read Messages (`messages_access`).
         let messagesAccess: MessagesAccessDetail?
         /// A write an agent wants to make on the owner's Mac (`subkind: "device_write"`).
         let deviceWrite: DeviceWriteDetail?
@@ -121,6 +119,8 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     var isPhoneAction: Bool { subkind == "phone_action" }
     /// A text hold (Native Bridge): approved only on the full text review sheet.
     var isTextSend: Bool { subkind == "text_send" }
+    /// A Mac write hold (device contract section 8): approved only on the full device write sheet.
+    var isDeviceWrite: Bool { subkind == "device_write" }
     /// An outside app asking for Messages access: answered on this iPhone's own screen.
     var isMessagesAccess: Bool { subkind == "messages_access" || kind == "messages_access" }
     /// Never approved from a row, a notification, a widget or Siri.
