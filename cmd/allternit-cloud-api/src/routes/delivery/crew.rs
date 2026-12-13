@@ -2,7 +2,7 @@
 //!
 //! - Workspaces: `POST/GET /workspaces` (any signed-in), `GET/PATCH /workspace`
 //! - People: `GET/POST /members`, `PATCH/DELETE /members/:user_id`, `POST /invites/:code/accept`
-//! - Master data: `/trucks`, `/stores`, `/reps` (GET M; write O D), `/order-types` (PATCH O),
+//! - Master data: `/trucks`, `/stores`, `/reps` (GET M; write O D), `/order-types` (POST, PATCH O),
 //!   `/templates` (`PUT /templates/:kind` O D; preview and rendering are S8's `texts.rs`)
 //! - Board: `GET /week` (O D), `GET /today` (M; V own routes), `GET /load/:truck_id/:date`
 //! - Routes: `GET/PATCH /routes/:id`, `POST /routes/:id/publish|start|finish`
@@ -106,7 +106,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .merge(master_routes(&TRUCKS))
         .merge(master_routes(&STORES))
         .merge(master_routes(&REPS))
-        .route("/api/v2/delivery/order-types", get(list_order_types))
+        .route("/api/v2/delivery/order-types", get(list_order_types).post(create_order_type))
         .route("/api/v2/delivery/order-types/:id", patch(patch_order_type))
         .route("/api/v2/delivery/templates", get(list_templates))
         .route("/api/v2/delivery/templates/:kind", put(put_template))
@@ -767,7 +767,7 @@ static REPS: Master = Master {
     prefix: "dlr_",
     plural: "reps",
     singular: "rep",
-    fields: &["store_id", "name", "phone", "opted_out_at"],
+    fields: &["store_id","name","phone","opted_out_at","email","branch_role","contact_notes"],
     required: &["name"],
 };
 
@@ -838,6 +838,13 @@ async fn check_master(
         }
     }
     if m.table == "dl_reps" {
+        for key in ["email", "branch_role", "contact_notes"] {
+            if let Some(v) = set.get(key) {
+                if !v.is_null() && !v.as_str().is_some_and(|x| x.len() <= 1000 && (key != "email" || (x.contains('@') && !x.contains(char::is_whitespace)))) {
+                    return Err(DlError::bad("Check the contact details."));
+                }
+            }
+        }
         if let Some(p) = set.get("phone") {
             if !(p.is_null() || p.as_str().is_some_and(is_e164)) {
                 return Err(DlError::bad("phone must be an E.164 number."));
@@ -1057,6 +1064,36 @@ fn check_order_type_fields(set: &Map<String, Value>) -> DlResult<()> {
         }
     }
     Ok(())
+}
+
+// Custom keys keep the seed family before "__" for the stop planner.
+async fn create_order_type(
+    State(state): State<Arc<ApiState>>, headers: HeaderMap, body: Bytes,
+) -> DlResult<Response> {
+    let ctx = ctx(&state, &headers).await?;
+    ctx.need(Cap::OrderTypes)?;
+    let b = body_object(&body)?;
+    let base = b.get("base").and_then(Value::as_str).unwrap_or_default();
+    let mut row = orders::seed_order_types().into_iter().find(|v| v["key"] == base)
+        .and_then(|v| v.as_object().cloned()).ok_or_else(|| DlError::bad("Choose a supported workflow."))?;
+    let label = b.get("label").and_then(Value::as_str).unwrap_or_default().trim();
+    row.extend(pick(&b, &["triggers","required"]));
+    row.insert("label".into(),json!(label));
+    check_order_type_fields(&row)?;
+    let mut tx=state.db.begin().await?;
+    texts::lock(&mut tx,&ctx.workspace_id).await?;
+    let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dl_order_types WHERE workspace_id=$1 AND lower(label)=lower($2))")
+        .bind(&ctx.workspace_id).bind(label).fetch_one(&mut *tx).await?;
+    if duplicate {return Err(DlError::bad("An order type already uses this name."));}
+    let id=new_id("dlot_");
+    let suffix:String=Sha256::digest(id.as_bytes()).iter().take(12).map(|n| char::from(b'a'+n%26)).collect();
+    row.insert("key".into(),json!(format!("{base}__{suffix}")));
+    row.insert("id".into(),json!(id));
+    row.insert("workspace_id".into(),json!(ctx.workspace_id));
+    let saved=insert_row(&mut tx,"dl_order_types",&row).await?;
+    log_event(&mut tx,&ctx.workspace_id,None,None,&ctx.actor(),"order_type.created",json!({"order_type_id":id}),false).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"order_type":saved})).into_response())
 }
 
 async fn patch_order_type(
@@ -1430,7 +1467,7 @@ async fn load(
              COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',i.sku,'description',i.description,'qty',i.qty, \
              'size_units',i.size_units,'is_removal',i.is_removal,'removal_text',i.removal_text,'length_in',i.length_in,'width_in',i.width_in,'height_in',i.height_in,'weight_lb',i.weight_lb,'cargo_zone',i.cargo_zone) ORDER BY i.position) \
              FROM dl_items i WHERE i.order_id=o.id AND (CASE WHEN st.kind IN ('removal','dump') \
-             THEN (i.is_removal OR ot.key='removal_only') ELSE NOT i.is_removal END)), '[]'::jsonb)) \
+             THEN (i.is_removal OR split_part(ot.key,'__',1)='removal_only') ELSE NOT i.is_removal END)), '[]'::jsonb)) \
              FROM dl_stops st JOIN dl_orders o ON o.id=st.order_id \
              JOIN dl_order_types ot ON ot.id=o.type_id AND ot.workspace_id=o.workspace_id \
              WHERE st.route_id=$1 ORDER BY st.seq,st.id",
@@ -1814,7 +1851,7 @@ async fn start_route(
         "SELECT DISTINCT st.order_id FROM dl_stops st JOIN dl_orders o ON o.id = st.order_id \
          JOIN dl_order_types t ON t.id = o.type_id \
          WHERE st.route_id = $1 AND st.kind IN ('delivery', 'removal') AND st.status = 'pending' \
-         AND t.key <> 'transfer' AND o.status NOT IN ('delivered', 'cancelled')",
+         AND split_part(t.key,'__',1) <> 'transfer' AND o.status NOT IN ('delivered', 'cancelled')",
     )
     .bind(&id)
     .fetch_all(&mut *tx)

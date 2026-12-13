@@ -86,7 +86,7 @@ Model-visible tools:
 | Tool | Result |
 | --- | --- |
 | `delivery_today` | Today's routes, stops and holds |
-| `delivery_week` | The week board |
+| `delivery_week` | Seven days of slots, bookings, truck loads and the unassigned queue |
 | `delivery_truck_load` | A truck's load list for a date |
 | `delivery_find_order` | Order summaries matching a query |
 | `delivery_add_order_from_photo` | A draft order. Never books |
@@ -134,6 +134,7 @@ The webhook `POST /api/v2/delivery/webhooks/square` is public and signed. The si
 | `dl_messages` body and number | NULL at every terminal status |
 | Tracking tokens | SHA-256 stored only; expire 14 days after delivery by default |
 | `dl_pings` | Deleted 48 hours after the point time |
+| Crew photos and approved message history | Delete manually or erase content on order anonymization or deletion |
 | Intake photos | Deleted 30 days after delivered or cancelled |
 | Proof photos | Deleted 12 months after delivery |
 | Workspace logo | Kept until replaced or cleared; public by design |
@@ -144,11 +145,13 @@ Retention runs from the existing cloud-api maintenance hook. No new scheduled jo
 
 ## Shared crew interface
 
-The HTML resource `cmd/allternit-cloud-api/assets/delivery-crew.v1.html` is shared by Desktop, browser/PWA and both native app hosts. Its reference is the original split intake, slot board, map/list route and load-bars design. The responsive layout stacks the map and stop list, uses a phone day strip, and focuses photo review on flagged values. Admin fields and item dimensions remain editable in disclosures. Light/dark tokens and reduced-motion handling are local to the resource; no React package or additional runtime dependency was introduced.
+The interface lives in a private artifact version outside the platform binary. Migration 191 links one reviewed revision to one workspace through `dl_app_releases` and `dl_app_channels`. The app shelf, install route and MCP resource use current membership. The connector stays reserved. A normal artifact cannot acquire Delivery privileges through its name or slug. Use the signed-in crew link to select a workspace if several releases are available.
 
 Low-confidence review is a client confirmation aid, separate from backend validation and message approval. Checking a value never approves a text. Actual operational actions still commit before returned holds are reviewed by the trusted host. Polling avoids replacing unchanged DOM or active input/disclosure edits.
 
-For local UI iteration, a debug cloud-api build can read `DELIVERY_APP_RESOURCE_PATH` on each authenticated resource request (maximum 2 MiB). Point it at the real crew HTML file and use the development host's **Reload app** button after an edit. Release builds always use the embedded resource. Authentication, workspace checks, sandboxing and message approval are identical in both modes. Numeric settings accept decimal coordinates and capacity values; server validation still enforces each field's range and type.
+Use a synthetic workspace for staging. Apply migrations 190 and 191 before switching the service. Publish the reviewed crew HTML through a trusted operator with the exact workspace, owner, digest and expected channel revision. Reject sample wrappers. Review the script and measure the packaged size before activation. The limit is 2 MiB. Keep the release private and guest access off by default. Verify that an unrelated member receives no HTML. The API verifies SHA-256 at read time. Missing or corrupt releases fail closed.
+
+Activate an older approved revision by adding a release that references its version. Preserve business records. A new launch reads the current channel. Existing sessions keep their drafts until the user reopens the app. Provision a release for every authorized crew before switching the shared endpoint. Apply migration 192 before switching the general app publisher.
 
 The web host loads the static, credential-free relay at `/mcp/delivery/sandbox` as a separate-origin HTTP document. This avoids inheriting the Desktop shell's script policy through `srcdoc`; both the relay and app frames keep opaque origins. The relay permits only the fixed map CDN and tile endpoints and blob workers. The Desktop shell's policy and vendor app permissions remain unchanged. In development, `VITE_DELIVERY_API_URL` accepts only a loopback origin and routes only Delivery requests there; account and artifact traffic continue to use their normal cloud origin.
 
@@ -166,7 +169,7 @@ The app host's Delivery assistant reuses ChatComposer, its model/voice/dropzone 
 
 ## Crew app and host contract
 
-The crew resource (`assets/delivery-crew.v1.html`) talks to its host only through standard MCP Apps messages:
+The private crew resource talks to its host only through standard MCP Apps messages:
 
 - **Ask buttons** send `ui/update-model-context` with `structuredContent.focus` (`kind` is `order`, `day`, `route` or `settings`, plus `id` and `label`), then `ui/message` with the question. On the page variant the frame has no chat session, so `McpAppFrame` hands the text to its `sendPrompt` prop; AppShell opens the Delivery chat and sends it once the session is ready.
 - **Open a screen** arrives as `ui/notifications/tool-input` with `view` (`Inbox`, `Week`, `Today`, `Truck load`, `Texts` or `Settings`), `order`, `date` (YYYY-MM-DD), `truck` and `section` (a Settings section key such as `brand`, `locations` or `hours`). An `open` object with the same keys is also accepted. The host's `delivery_open` skill action sends it through `McpAppFrameHandle.refresh`. Treat the launch meta tag and URL as startup context only. For a subsequent tool input, validate the supplied IDs independently. An omitted order must not reopen the original deep link. Guest frames ignore these notifications.
@@ -206,7 +209,7 @@ After sign-in, `GET /api/v2/delivery/shared/:slug` resolves the signed-in member
 
 ## Xpress Men browser capability
 
-The app-host Worker serves the standalone Delivery UI at the registered Xpress Men host’s `/guest` path. The browser sends the random URL fragment as a bearer only on same-origin POST requests. Keep the full URL out of logs, tickets, agent context and screenshots. The Worker drops cookies and query strings and checks the origin. Cloud API validates the SHA-256 digest of the slug and secret and checks the live registry on each call to `POST /mcp/delivery/guest`. Deleting the registration revokes access. A replacement grant requires a fresh high-entropy key and deployment of updated digests.
+The app-host Worker serves a credential loader at the registered host’s `/guest` path. Only an authenticated `read_private_app` POST can fetch the screen. GET on the cloud guest endpoint has no app body. The browser sends the random URL fragment as a bearer only on same-origin POST requests. Keep the full URL out of logs, tickets, agent context and screenshots. The Worker drops cookies and query strings and checks the origin. Cloud API validates the SHA-256 digest of the slug and secret and checks the live registry on each call to `POST /mcp/delivery/guest`. Deleting the registration revokes access. A release must opt in to a guest grant by digest. Clearing that digest revokes the grant.
 
 The request contains a tool name and arguments. Closed schemas, an operation allowlist and a request-scoped dispatcher bound to that workspace constrain REST dispatch. Changes share a guest actor. No session is issued. Owner settings, approvals, payment links, invitations, GPS and general agent access require authenticated surfaces. The ordinary signed-in and customer tracking paths are unchanged.
 
@@ -215,3 +218,21 @@ The reserved xpressmen host serves the guest shell at the root. A 128-bit base64
 Only the crew locator and `?chat=1` go to the signed-in app. Never forward a fragment or bearer through sign-in. The production Delivery web routes enable authenticated cloud session sync when no explicit deployment flag is set. The host loads the regular composer with the verified workspace context. Guest credentials cannot start an agent session.
 
 Keep the Delivery route object stable across authentication updates. The shell resets the MCP frame when that object changes. Continue to remount on account or crew changes. A missing node (428) and an offline relay (runtime_offline) have separate recovery instructions in the session panel.
+
+## Crew records and measured loads
+
+Apply migration 190 before deploying the shared resource. The app-only tool `delivery_crew_records` maps to POST /api/v2/delivery/crew-records. Derive the workspace from authenticated context. Keep this tool out of guest and model allowlists. Owners and dispatchers can read inbox, thread and link, manage reusable wording, and manage photos. Only owners can delete threads. Assigned drivers can list, read and attach photos on started routes. Use 100-row pages for inbox and thread. Photo uploads use base64 JPEG, up to 1 MiB decoded and 40 per order.
+
+Approved outbound messages are recorded transactionally with transport approval. Strip URLs and seal the display copy with the credential cipher bound to order and record IDs. A missing cipher permits metadata-only history and blocks photo storage. No private media, phone contents or bearer links belong in model context. Android reply classification remains stop, start or other. Terminal transport cleanup, approval hashes, opt-outs and audit events are independent of the history. The anonymization trigger clears labels and encrypted payloads, leaving only non-content metadata. Deleting an order removes its rows.
+
+The rig profile accepts trim and six-digit hex paint. Placement coordinates use inches with x across and y along the usable area. Use the returned rotated dimensions directly. Draw missing heights as footprints. The floor plan remains provisional. Test with separate orders for a pickup and dump, missing dimensions, stale links, cross-workspace requests, driver access and anonymization.
+
+The Inside view renders both measured floors at one scale. Number the bed before the trailer and preserve these indexes through depth sorting and individual views. Shape details are illustrative within the placement envelope. The client derives open floor area from placed rectangles only, excludes unplaced pieces and never writes positions back to the route.
+
+## Dispatch and directory changes
+
+Migration 190 also adds saved places, rep contact metadata and a number tied to one Android sender registration. The number is entered by the owner and is never inferred from the reply number. Owner access is required for sender changes. The private records tool adds places, place_save and sender_line. Registering a new handset starts with an unknown number.
+
+An owner can create a type through delivery_bootstrap operation order_type_create, mapped to POST /api/v2/delivery/order-types. Supply a label and a base from delivery, delivery_removal, removal_only or transfer. The server supplies the transition graph and stop rules. A generated key preserves the base before a double underscore. Resolve the complete key in the authenticated workspace for draft assignment. Resolve the base family for routing, completion, transfer and customer tracking. PATCH on a confirmed order refuses a different type.
+
+Schedule composes delivery_week responses for the displayed calendar month. Drag and tap share the same reviewed, revision-checked booking action. The completion review reads the saved order and only offers photos from completed delivery or removal stops. No automated rep transport, signature or tracking credential is added. Review OS sharing and file download capabilities in each app host before rollout.

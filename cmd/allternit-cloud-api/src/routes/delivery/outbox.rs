@@ -372,6 +372,13 @@ async fn inbound(
     if orders.is_empty() {
         return Err(DlError::not_found());
     }
+    // Associate only unambiguous business replies. Never upload handset inboxes.
+    if let Some((order,))=sqlx::query_as::<_,(String,)>("SELECT min(o.id) FROM dl_orders o JOIN dl_messages m ON m.order_id=o.id WHERE o.workspace_id=$1 AND o.customer_phone=$2 AND o.anonymized_at IS NULL AND m.to_role='customer' AND m.status IN ('submitted','sending','unknown') AND m.approved_at<=$3 AND m.approved_at>$3 - interval '7 days' HAVING count(DISTINCT o.id)=1")
+        .bind(&c.workspace_id).bind(&b.from_e164).bind(b.at).fetch_optional(&mut *tx).await? {
+        let id=format!("reply_{}_{}",order,b.at.timestamp_millis());
+        sqlx::query("INSERT INTO dl_crew_records(id,order_id,kind,label,at) SELECT $1,$2,'reply',$3,$4 FROM dl_orders WHERE id=$2 AND anonymized_at IS NULL FOR SHARE ON CONFLICT DO NOTHING")
+            .bind(id).bind(order).bind(&b.kind).bind(b.at).execute(&mut *tx).await?;
+    }
     if b.kind == "stop" {
         sqlx::query("INSERT INTO dl_optouts(workspace_id,phone_e164,at,source) VALUES($1,$2,$3,'inbound_stop') ON CONFLICT(workspace_id,phone_e164) DO UPDATE SET at=greatest(dl_optouts.at,EXCLUDED.at),source='inbound_stop',cleared_at=NULL WHERE dl_optouts.at<=EXCLUDED.at AND (dl_optouts.cleared_at IS NULL OR dl_optouts.cleared_at<=EXCLUDED.at)").bind(&c.workspace_id).bind(&b.from_e164).bind(b.at).execute(&mut *tx).await?;
     } else if b.kind == "start" {

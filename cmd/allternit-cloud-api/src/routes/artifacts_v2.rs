@@ -106,7 +106,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v2/public/artifacts/:id", get(public_artifact))
         // Apps + MCP 2026 (migration 161): make an artifact an app, and the
         // public app record by its slug (no auth).
-        .route("/api/v2/artifacts/:id/app", get(get_app).put(put_app))
+        .route("/api/v2/artifacts/:id/app", get(get_app).put(put_app).patch(publish_version))
         .route("/api/v2/public/apps/:slug", get(public_app))
         .route("/api/v2/public/apps/:slug/content", get(public_app_content))
         .route(
@@ -1520,7 +1520,13 @@ async fn get_app(
     let caller = caller(&state, &headers).await?;
     let (row, _access) = load_with_access(&state.db, &id, &caller).await?;
     let app = fetch_app(&state.db, &row.id).await?;
-    Ok(Json(json!({ "app": app.json() })))
+    let mut result=app.json();
+    if let Some(record)=result.as_mut() {
+        let enabled:bool=sqlx::query_scalar("SELECT app_auto_publish FROM artifacts WHERE id=$1")
+            .bind(&row.id).fetch_one(&state.db).await?;
+        record["auto_publish"]=json!(enabled);
+    }
+    Ok(Json(json!({ "app": result })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1547,6 +1553,44 @@ fn check_app_name(name: &str) -> Result<String> {
         ));
     }
     Ok(name.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishVersion {
+    version: i32,
+    expected_version: i32,
+    auto_publish: bool,
+}
+
+// Move only the release pointer. Publishing must not widen sharing,
+// reconfigure tools, or mint a new installation/slug.
+async fn publish_version(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let caller=caller(&state,&headers).await?;
+    let req:PublishVersion=parse_json(&body)?;
+    let (row,access)=load_with_access(&state.db,&id,&caller).await?;
+    require(access,Access::Owner,"Publishing a version")?;
+    let saved=sqlx::query_as::<_,AppRow>(&format!(
+        "UPDATE artifacts SET app_pinned_version=$2,app_auto_publish=$3,updated_at=now()
+         WHERE id=$1 AND owner_id=$4 AND app_slug IS NOT NULL AND app_pinned_version=$5
+         AND $2 BETWEEN 1 AND current_version AND (NOT $3 OR $2=current_version)
+         AND (app_capability_snapshot - 'export_mcp')=capabilities
+         AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_versions prev USING(artifact_id)
+           WHERE v.artifact_id=$1 AND v.version=$2 AND prev.version=$5
+           AND v.body_format=prev.body_format AND length(trim(v.body))>0)
+         RETURNING {APP_COLUMNS}"))
+        .bind(&row.id).bind(req.version).bind(req.auto_publish).bind(&caller.id).bind(req.expected_version)
+        .fetch_optional(&state.db).await?
+        .ok_or_else(||ArtifactError::coded(StatusCode::CONFLICT,"release_conflict",
+            "Check the published version, content and permissions before updating."))?;
+    let mut app=saved.json().ok_or_else(ArtifactError::not_found)?;
+    app["auto_publish"]=json!(req.auto_publish);
+    Ok(Json(json!({"app":app})))
 }
 
 async fn put_app(
@@ -1646,7 +1690,7 @@ async fn put_app(
         let minted = crate::routes::share_links::mint_label(APP_SLUG_LEN);
         let updated = sqlx::query_as::<_, AppRow>(&format!(
             "UPDATE artifacts SET app_name = $2, app_icon = $3, app_slug = COALESCE(app_slug, $4), \
-                 app_pinned_version = $5, \
+                 app_pinned_version = $5, app_auto_publish = false, \
                  app_capability_snapshot = CASE \
                      WHEN COALESCE($10::boolean, (app_capability_snapshot->>'export_mcp')::boolean) IS NULL \
                      THEN capabilities \
@@ -1718,7 +1762,7 @@ fn install_rule(
 /// The app a public slug (or one of its active hosted link names) opens, with
 /// the same gates for the record and its content: 404 unknown / paused /
 /// private / org artifacts off, 410 `killed`.
-async fn resolve_public_app(state: &ApiState, slug: &str) -> Result<PublicAppRow> {
+async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -> Result<PublicAppRow> {
     if slug.is_empty()
         || slug.len() > 63
         || !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -1760,7 +1804,10 @@ async fn resolve_public_app(state: &ApiState, slug: &str) -> Result<PublicAppRow
     // A private artifact is the owner's alone; an org that turns artifacts off
     // closes its apps at once (same re-check as the public link route).
     if row.visibility == "private" {
-        return Err(ArtifactError::not_found());
+        if !has_credentials(headers) || row.app.app_slug.as_deref()!=Some(slug)
+            || !caller(state,headers).await.is_ok_and(|c| c.id==row.owner_id) {
+            return Err(ArtifactError::not_found());
+        }
     }
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     if settings.as_ref().is_some_and(|s| !s.enabled) {
@@ -1785,7 +1832,7 @@ async fn public_app(
         return Ok(([(header::CACHE_CONTROL,"private, no-store"),(header::HeaderName::from_static("x-robots-tag"),"noindex")],
             Json(json!({"slug":slug,"name":"Delivery crew","tier":"app","install":false,"launch":"delivery"}))).into_response());
     }
-    let row = resolve_public_app(&state, &slug).await?;
+    let row = resolve_public_app(&state, &slug, &headers).await?;
     let tier = row.app.app_permission_tier.clone().ok_or_else(ArtifactError::not_found)?;
     // Signed in is optional: it only widens `install` for the owner and the org.
     let viewer = if has_credentials(&headers) { caller(&state, &headers).await.ok() } else { None };
@@ -1836,10 +1883,10 @@ async fn public_app_content(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let app = resolve_public_app(&state, &slug).await?;
+    let app = resolve_public_app(&state, &slug, &headers).await?;
     let row = fetch_row(&state.db, &app.id).await?.ok_or_else(ArtifactError::not_found)?;
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
-    let public = app.app.app_permission_tier.as_deref() == Some("browser")
+    let public = row.visibility=="link" && app.app.app_permission_tier.as_deref() == Some("browser")
         && app.app.app_install_scope.as_deref() == Some("link")
         && policy(&row.subject(), settings.as_ref()).link_allowed;
 
@@ -1853,8 +1900,8 @@ async fn public_app_content(
         Err(_) if public => None,
         Err(e) => return Err(e),
     };
-    let authorized = match viewer {
-        Some(who) => match load_with_access(&state.db, &row.id, &who).await {
+    let authorized = match viewer.as_ref() {
+        Some(who) => match load_with_access(&state.db, &row.id, who).await {
             Ok(_) => true,
             Err(_) if public => false,
             Err(e) => return Err(e),
@@ -1869,7 +1916,11 @@ async fn public_app_content(
         ));
     }
 
-    let seen = app.app.app_pinned_version.unwrap_or(row.current_version);
+    let published=app.app.app_pinned_version.ok_or_else(ArtifactError::not_found)?;
+    let seen=if let Some(who)=viewer.as_ref().filter(|_|authorized) {
+        sqlx::query_scalar::<_,i32>("SELECT pinned_version FROM app_installs WHERE user_id=$1 AND app_kind='artifact' AND app_ref=$2 AND pinned AND pinned_version IS NOT NULL")
+            .bind(&who.id).bind(&row.id).fetch_optional(&state.db).await?.unwrap_or(published)
+    } else {published};
     let version = fetch_version(&state.db, &row.id, seen).await?.ok_or_else(ArtifactError::not_found)?;
     let mut body = json!({
         "slug": app.app.app_slug.clone().unwrap_or(slug),

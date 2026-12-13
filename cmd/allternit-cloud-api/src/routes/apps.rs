@@ -247,7 +247,7 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
         "SELECT v.id, v.name, v.icon, v.tier, (i.id IS NOT NULL) AS installed, COALESCE(i.pinned, false) AS pinned, i.granted_tier \
            FROM vendor_apps v \
            LEFT JOIN app_installs i ON i.user_id = $1 AND i.app_kind = 'vendor' AND i.app_ref = v.id \
-          WHERE v.owner_user_id = $1 OR (v.owner_org_id IS NOT NULL AND v.owner_org_id = $2) \
+          WHERE (v.owner_user_id = $1 OR (v.owner_org_id IS NOT NULL AND v.owner_org_id = $2)) AND v.connector_id <> 'allternit-delivery' AND v.ui_resource <> 'ui://allternit/delivery' \
           ORDER BY v.created_at DESC",
     )
     .bind(&caller.user_id)
@@ -273,15 +273,17 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
         })
         .collect();
 
-    // Reserved first-party app. No vendor row can nominate its connector or location grant.
-    let install: Option<(String, bool)> = sqlx::query_as(
-        "SELECT granted_tier, pinned FROM app_installs WHERE user_id = $1 AND app_kind = 'vendor' AND app_ref = 'delivery'",
-    ).bind(&caller.user_id).fetch_optional(&state.db).await?;
-    servers.insert(0, json!({"kind":"vendor","ref":"delivery","slug":"delivery","name":"Delivery crew",
-        "icon":"↗","provenance":"server","tier":"app","installed":install.is_some(),
-        "granted_tier":install.as_ref().map(|i| &i.0),"pinned":install.as_ref().is_some_and(|i| i.1),
-        "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",
-        "ui_resource":"ui://allternit/delivery","capability_snapshot":{"location":true}}));
+    if super::hosted_delivery::visible(&state,&caller.user_id).await? {
+        // Reserved first-party app. No vendor row can nominate its connector or location grant.
+        let install: Option<(String, bool)> = sqlx::query_as(
+            "SELECT granted_tier, pinned FROM app_installs WHERE user_id = $1 AND app_kind = 'vendor' AND app_ref = 'delivery'",
+        ).bind(&caller.user_id).fetch_optional(&state.db).await?;
+        servers.insert(0, json!({"kind":"vendor","ref":"delivery","slug":"delivery","name":"Delivery crew",
+            "icon":"↗","provenance":"server","tier":"app","installed":install.is_some(),
+            "granted_tier":install.as_ref().map(|i| &i.0),"pinned":install.as_ref().is_some_and(|i| i.1),
+            "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",
+            "ui_resource":"ui://allternit/delivery","capability_snapshot":{"location":true}}));
+    }
     Ok(Json(json!({ "yours": yours, "servers": servers })).into_response())
 }
 
@@ -307,12 +309,13 @@ struct ArtifactTarget {
 
 async fn resolve(state: &ApiState, caller: &Caller, kind: &str, app_ref: &str) -> Result<Option<Target>, ApiError> {
     if kind == "vendor" && app_ref == "delivery" {
+        if !super::hosted_delivery::visible(state,&caller.user_id).await? { return Ok(None); }
         return Ok(Some(Target { required_tier: "app".into(), cap_tier: "app".into(),
             snapshot: json!({"location":true}), pinned_version: None }));
     }
     if kind == "vendor" {
         let row: Option<(String,)> = sqlx::query_as(
-            "SELECT tier FROM vendor_apps WHERE id = $1 \
+            "SELECT tier FROM vendor_apps WHERE id = $1 AND connector_id <> 'allternit-delivery' AND ui_resource <> 'ui://allternit/delivery' \
                AND (owner_user_id = $2 OR (owner_org_id IS NOT NULL AND owner_org_id = $3))",
         )
         .bind(app_ref)
@@ -437,7 +440,7 @@ async fn install(
                                    granted_capabilities, pinned) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, false)) \
          ON CONFLICT (user_id, app_kind, app_ref) DO UPDATE SET \
-           org_id = EXCLUDED.org_id, pinned_version = EXCLUDED.pinned_version, \
+           org_id = EXCLUDED.org_id, pinned_version = CASE WHEN app_installs.pinned AND COALESCE($9,true) THEN app_installs.pinned_version ELSE EXCLUDED.pinned_version END, \
            granted_tier = EXCLUDED.granted_tier, granted_capabilities = EXCLUDED.granted_capabilities, \
            pinned = COALESCE($9, app_installs.pinned), updated_at = now() \
          RETURNING {INSTALL_COLS}"
@@ -495,7 +498,7 @@ async fn patch_install(
         Err(_) => return Ok(bad("invalid_body", "Send { pinned: true|false } as JSON.")),
     };
     let row: Option<InstallRow> = sqlx::query_as(&format!(
-        "UPDATE app_installs SET pinned = $4, updated_at = now() \
+        "UPDATE app_installs SET pinned = $4, pinned_version = CASE WHEN $4 AND NOT pinned AND app_kind='artifact' THEN (SELECT app_pinned_version FROM artifacts WHERE id=app_ref) ELSE pinned_version END, updated_at = now() \
           WHERE user_id = $1 AND app_kind = $2 AND app_ref = $3 RETURNING {INSTALL_COLS}"
     ))
     .bind(&caller.user_id)
@@ -548,6 +551,9 @@ async fn create_vendor_app(
     if !(req.server_url.starts_with("https://") || req.server_url.starts_with("http://")) {
         return Ok(bad("invalid_server_url", "server_url is an http(s) address."));
     }
+    if req.connector_id.trim().eq_ignore_ascii_case("allternit-delivery") || req.ui_resource == "ui://allternit/delivery" {
+        return Ok(bad("reserved_connector","This connector is managed by the workspace."));
+    }
     if req.connector_id.trim().is_empty() {
         return Ok(bad("invalid_connector", "connector_id is required."));
     }
@@ -597,8 +603,7 @@ async fn create_vendor_app(
 async fn list_vendor_apps(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let caller = signed_in_caller(&state, &headers).await?;
     let rows: Vec<VendorRow> = sqlx::query_as(&format!(
-        "SELECT {VENDOR_COLS} FROM vendor_apps WHERE owner_user_id = $1 \
-            OR (owner_org_id IS NOT NULL AND owner_org_id = $2) ORDER BY created_at DESC"
+        "SELECT {VENDOR_COLS} FROM vendor_apps WHERE (owner_user_id = $1 OR (owner_org_id IS NOT NULL AND owner_org_id = $2)) AND connector_id <> 'allternit-delivery' AND ui_resource <> 'ui://allternit/delivery' ORDER BY created_at DESC"
     ))
     .bind(&caller.user_id)
     .bind(caller.organization_id.as_deref())

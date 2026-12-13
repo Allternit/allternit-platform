@@ -55,7 +55,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/mcp/delivery", get(endpoint).post(endpoint))
         .route(
             "/mcp/delivery/guest",
-            get(guest::page).post(guest::endpoint),
+            axum::routing::post(guest::endpoint),
         )
         .route("/mcp/delivery/sandbox", get(sandbox))
         .route(
@@ -86,24 +86,6 @@ fn base() -> Option<String> {
 }
 fn resource(base: &str) -> String {
     format!("{base}/delivery")
-}
-async fn app_html() -> String {
-    // Local MCP App iteration should not relink the whole API for each CSS
-    // edit. Release builds always serve the embedded, versioned resource.
-    #[cfg(debug_assertions)]
-    if let Ok(path) = std::env::var("DELIVERY_APP_RESOURCE_PATH") {
-        if let Ok(metadata) = tokio::fs::metadata(&path).await {
-            if metadata.len() <= 2 * 1024 * 1024 {
-                if let Ok(html) = tokio::fs::read_to_string(&path).await {
-                    if html.len() <= 2 * 1024 * 1024 {
-                        return html;
-                    }
-                }
-            }
-        }
-        tracing::warn!(code = "delivery_resource_unavailable", "Using bundled Delivery app resource");
-    }
-    include_str!("../../assets/delivery-crew.v1.html").to_owned()
 }
 async fn metadata() -> Response {
     let Some(base) = base() else {
@@ -479,18 +461,21 @@ async fn serve_authenticated(
                         Some("delivery:read"),
                     );
                 }
-                let result = resource_access(&state, &caller, &headers).await;
-                match result {
-                    Err(e) => return e.into_response(),
-                    Ok(_) if name == "resources/list" => rpc(
-                        &id,
-                        json!({"resources":[{"uri":URI,"name":"Delivery crew","mimeType":MIME}]}),
-                    ),
-                    Ok(_) if params["uri"] == URI => rpc(
-                        &id,
-                        json!({"contents":[{"uri":URI,"mimeType":MIME,"text":app_html().await,"_meta":ui_meta()}]}),
-                    ),
-                    Ok(_) => err(&id, -32602, "Unknown resource"),
+                if name == "resources/list" {
+                    match super::hosted_delivery::visible(&state,&caller.user).await {
+                        Ok(true) => rpc(&id,json!({"resources":[{"uri":URI,"name":"Delivery crew","mimeType":MIME}]})),
+                        Ok(false) => rpc(&id,json!({"resources":[]})),
+                        Err(_) => return DlError::internal().into_response(),
+                    }
+                } else if params["uri"] != URI {
+                    err(&id,-32602,"Unknown resource")
+                } else {
+                    let requested=headers.get("x-delivery-workspace").and_then(|v|v.to_str().ok())
+                        .or_else(||params["workspace_id"].as_str());
+                    match super::hosted_delivery::member(&state,&caller.user,requested,params["crew"].as_str()).await {
+                        Ok((body,revision)) => rpc(&id,json!({"contents":[{"uri":URI,"mimeType":MIME,"text":body,"_meta":ui_meta(),"revision":revision}]})),
+                        Err(e) => return e.into_response(),
+                    }
                 }
             }
             _ => err(&id, -32601, "Method not found"),
@@ -500,34 +485,6 @@ async fn serve_authenticated(
     let status = StatusCode::from_u16(mcp_protocol::http_status(era.is_modern(), &reply))
         .unwrap_or(StatusCode::OK);
     (status, Json(reply)).into_response()
-}
-/// Static HTML has no tenant data. A new authenticated user must be able to
-/// load it before creating/accepting a workspace. Existing members still select
-/// a workspace through the same membership resolver as every REST data route.
-async fn resource_access(
-    state: &Arc<ApiState>,
-    caller: &Identity,
-    headers: &HeaderMap,
-) -> DlResult<()> {
-    let workspaces = dispatch(
-        state,
-        caller,
-        headers,
-        &json!({}),
-        "GET",
-        "/workspaces".into(),
-        json!({}),
-    )
-    .await?;
-    match workspaces["workspaces"].as_array() {
-        Some(list) if list.is_empty() => Ok(()),
-        Some(list) if list.len() > 1 && !headers.contains_key("x-delivery-workspace") => Ok(()),
-        Some(_) => REST_USER
-            .scope(caller.user.clone(), delivery::ctx(state, headers))
-            .await
-            .map(|_| ()),
-        None => Err(DlError::internal()),
-    }
 }
 fn review_required() -> DlError {
     DlError::new(
@@ -619,6 +576,8 @@ fn tool(name: &str, mut schema: Value, required: &[&str], app: bool, description
 fn rig_schema() -> Value {
     let mut fields = Map::new();
     fields.insert("vehicle_type".into(), en(&["pickup_trailer", "pickup", "van", "box_truck", "other"]));
+    fields.insert("trim".into(), json!({"type":"string","maxLength":60}));
+    fields.insert("paint".into(), json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}));
     fields.insert("measurements_confirmed".into(), boolean());
     for prefix in ["bed", "trailer"] {
         for suffix in ["length_in", "width_in", "height_in", "payload_lb"] {
@@ -744,7 +703,7 @@ fn setup_schema() -> Value {
                 json!({"name":string(),"address":string(),"lat":{"type":["number","null"]},"lng":{"type":["number","null"]},"notes":string()})
             }
             _ => {
-                json!({"store_id":id_schema(),"name":string(),"phone":{"type":["string","null"]},"opted_out_at":{"type":["string","null"]}})
+                json!({"store_id":{"type":["string","null"]},"email":{"type":["string","null"]},"branch_role":{"type":["string","null"]},"contact_notes":{"type":["string","null"]},"name":string(),"phone":{"type":["string","null"]},"opted_out_at":{"type":["string","null"]}})
             }
         };
         add(&format!("{entity}_list"), json!({}), &[]);
@@ -790,6 +749,16 @@ fn setup_schema() -> Value {
         "store_id",
     ]);
     add(
+        "order_type_create",
+        json!({"data":object(json!({"base":en(&delivery::orders::TYPE_KEYS),
+        "label":{"type":"string","minLength":1,"maxLength":60},
+        "triggers":array(object(json!({"on":en(&["draft","received","booked","picked_up","en_route","delivered","cancelled","start"]),"text":en(&delivery::crew::TEMPLATE_KINDS),"to":en(&["customer","rep"]),"enabled":boolean()}),&["on","text","to","enabled"])),
+        "required":object(json!({"received":array(required_fields.clone()),"booked":array(required_fields.clone())}),&[]),
+        "steps":array(object(json!({"key":en(&delivery::orders::STATUSES),"label":{"type":"string","maxLength":60}}),&["key","label"]))
+    }),&["base","label"])}),
+        &["data"],
+    );
+    add(
         "order_type_save",
         json!({"id":id_schema(),"data":object(json!({
         "label":{"type":"string","minLength":1,"maxLength":60},
@@ -828,6 +797,7 @@ fn tools() -> Vec<Value> {
         tool("delivery_optimize",json!({"op":en(&["optimize","reorder","publish","start","finish"]),"route_id":id_schema(),"date":date(),"truck_ids":array(id_schema()),"keep_locked":boolean(),"driver_ids":array(id_schema()),"stops":array(object(json!({"stop_id":id_schema(),"seq":integer(),"locked":boolean()}),&["stop_id"])),"dry_run":boolean()}),&["op"],true,"Optimize or manage a route. Start returns holds only; review and approve separately."),
         tool("delivery_template_edit",json!({"op":en(&["list","save","preview"]),"kind":en(&delivery::crew::TEMPLATE_KINDS),"body":{"type":"string","minLength":1,"maxLength":480},"enabled":boolean(),"order_id":id_schema()}),&["op"],true,"List, save or preview a text template."),
         tool("delivery_pay_link",json!({"order_id":id_schema(),"amount_cents":{"type":"integer","minimum":1},"note":string()}),&["order_id"],true,"Create a payment link. Never charge a card."),
+        tool("delivery_crew_records",json!({"op":en(&["inbox","thread","link","delete_thread","save_wording","delete_wording","attach","photos","photo","delete_photo","places","place_save","sender_line"]),"place_kind":en(&["warehouse","dump"]),"lat":{"type":["number","null"]},"lng":{"type":["number","null"]},"order_id":id_schema(),"id":id_schema(),"offset":{"type":"integer","minimum":0,"maximum":1000000},"title":{"type":"string","maxLength":140},"body":{"type":"string","maxLength":480},"photo_kind":en(&["item","packing","removal"]),"data_base64":{"type":"string","maxLength":1400000}}),&["op"],true,"Private crew conversations, saved wording, current order tracking link and cargo photos. Never sends."),
         tool("delivery_texts",json!({"order_id":id_schema(),"message_id":id_schema(),"body_hash":string(),"kind":en(&delivery::crew::TEMPLATE_KINDS),"status":en(&["held","queued","sending","submitted","failed","expired","denied","cancelled","unknown"]),"body":{"type":"string","minLength":1,"maxLength":480}}),&[],true,"List texts or create a hold for an order. Never approve."),
         tool("delivery_approve_texts",json!({"surface":string(),"approvals":{"type":"array","minItems":1,"maxItems":100,"items":approve}}),&["surface","approvals"],true,"Only after the person reviews exact text and recipient. Requires a host-supplied Clerk human proof; model calls cannot approve."),
         tool("delivery_deny_texts",json!({"message_ids":{"type":"array","minItems":1,"maxItems":100,"items":id_schema()}}),&["message_ids"],true,"Deny held texts from any app surface."),
@@ -855,6 +825,7 @@ fn is_write(name: &str, args: &Value) -> bool {
             None | Some("workspaces" | "share_details" | "share_resolve" | "members" | "trucks_list" | "stores_list" | "reps_list" | "geocode_search")
         ),
         "delivery_template_edit" => args["op"] != "list" && args["op"] != "preview",
+        "delivery_crew_records" => !matches!(args["op"].as_str(), Some("inbox"|"thread"|"link"|"photos"|"photo"|"places")),
         "delivery_texts" => args.get("order_id").is_some() || args.get("message_id").is_some(),
         "delivery_square" => args["op"] != "status",
         "delivery_requests" => args.get("id").is_some(),
@@ -1237,6 +1208,7 @@ async fn call(
             )
             .await
         }
+        "delivery_crew_records" => send("POST","/crew-records".into(),body(args,&[])).await,
         "delivery_texts" => {
             if args.get("message_id").is_some() {
                 field(args, "body")?;
@@ -1376,6 +1348,7 @@ async fn setup(
             )
             .await
         }
+        "order_type_create" => send("POST","/order-types".into(),data).await,
         "order_type_save" => {
             send(
                 "PATCH",
@@ -1432,10 +1405,12 @@ async fn setup(
             if result["role"] == "owner" {
                 // Crew links use the fixed crew-<hex>.allternitusercontent.com Worker route, not the global APP_DOMAIN (#3861).
                 result["hosted_sharing"] = json!(true);
+            }
+            if matches!(result["role"].as_str(),Some("owner"|"dispatcher")) && guest_board().is_none() {
                 let ws = result["workspace"]["id"]
                     .as_str()
                     .ok_or_else(DlError::internal)?;
-                result["sender_phone"] = sqlx::query_scalar::<_, Value>("SELECT jsonb_build_object('label',label,'active',active,'last_seen_at',last_seen_at,'platform',platform) FROM dl_sender_phones WHERE workspace_id=$1 AND active AND credential_hash IS NOT NULL AND credential_revoked_at IS NULL")
+                result["sender_phone"] = sqlx::query_scalar::<_, Value>("SELECT jsonb_build_object('label',label,'active',active,'last_seen_at',last_seen_at,'platform',platform,'line_number',to_jsonb(p)->>'line_number','id',id) FROM dl_sender_phones p WHERE workspace_id=$1 AND active AND credential_hash IS NOT NULL AND credential_revoked_at IS NULL")
                     .bind(ws).fetch_optional(&state.db).await?.unwrap_or(Value::Null);
             }
             for (key, path) in [
@@ -1508,6 +1483,7 @@ mod tests {
             .execute(&state.db)
             .await
             .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations_pg/190_delivery_crew_records.sql")).execute(&state.db).await.unwrap();
         sqlx::raw_sql(include_str!("../../migrations_pg/185_delivery_equipment.sql"))
             .execute(&state.db)
             .await
@@ -1517,6 +1493,17 @@ mod tests {
             .await
             .unwrap();
         sqlx::raw_sql("INSERT INTO dl_workspaces (id,name,brand_name,created_by) VALUES ('w_a','A','A','user_owner'),('w_b','B','B','user_other'); INSERT INTO dl_members (workspace_id,user_id,role) VALUES ('w_a','user_owner','owner'),('w_b','user_other','owner'); INSERT INTO dl_trucks (id,workspace_id,name) VALUES ('truck_a','w_a','Truck A'),('truck_b','w_b','Truck B');").execute(&state.db).await.unwrap();
+        for migration in [include_str!("../../migrations_pg/085_artifacts_v2.sql"),include_str!("../../migrations_pg/191_private_app_releases.sql")] {
+            sqlx::raw_sql(migration).execute(&state.db).await.unwrap();
+        }
+        use sha2::Digest;
+        let hash=hex::encode(sha2::Sha256::digest(b"<html>Private</html>"));
+        sqlx::query("INSERT INTO artifacts(id,owner_id,kind,title) VALUES ('app','system:hosted-delivery','page','Sample')")
+            .execute(&state.db).await.unwrap();
+        sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,size_bytes,sha256,author_id) VALUES('app',1,'<html>Private</html>','text/html',20,$1,'fixture')")
+            .bind(&hash).execute(&state.db).await.unwrap();
+        sqlx::query("WITH release AS (INSERT INTO dl_app_releases(workspace_id,artifact_id,version,digest,published_by) VALUES ('w_a','app',1,$1,'fixture') RETURNING workspace_id,revision) INSERT INTO dl_app_channels(workspace_id,revision) SELECT * FROM release")
+            .bind(&hash).execute(&state.db).await.unwrap();
         state
     }
     async fn doc(response: Response) -> Value {
@@ -1556,7 +1543,7 @@ mod tests {
     #[test]
     fn catalog_has_exact_visibility_closed_schemas_and_ui_binding() {
         let tools = tools();
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 24);
         assert_eq!(
             tools
                 .iter()
@@ -1570,7 +1557,7 @@ mod tests {
                 .iter()
                 .filter(|t| t["_meta"]["ui"]["visibility"] == json!(["app"]))
                 .count(),
-            15
+            16
         );
         for t in &tools {
             assert_eq!(t["inputSchema"]["additionalProperties"], false);
@@ -1768,6 +1755,81 @@ mod tests {
             "caller headers cannot bind MCP identity"
         );
         assert!(internal_user().is_none());
+    }
+    #[tokio::test]
+    async fn owner_can_add_a_type_and_assign_it_only_to_drafts_in_that_crew() {
+        let state = fixture().await;
+        let owner = caller(true);
+        let h = HeaderMap::new();
+        let mut dispatcher = caller(true);
+        dispatcher.user = "user_dispatch".into();
+        sqlx::query("INSERT INTO dl_members(workspace_id,user_id,role) VALUES ('w_a','user_dispatch','dispatcher')")
+            .execute(&state.db).await.unwrap();
+        let create = json!({"workspace_id":"w_a","op":"order_type_create",
+            "data":{"label":"Premium delivery","base":"delivery_removal"}});
+        assert!(valid(&schema("delivery_bootstrap"), &create));
+        assert!(setup(&state,&dispatcher,&h,&create).await.is_err());
+        let result = setup(&state,&owner,&h,&create).await.unwrap();
+        let key = result["order_type"]["key"].as_str().unwrap();
+        assert!(key.starts_with("delivery_removal__"));
+        assert_eq!(result["order_type"]["stops"]["removal"], "customer");
+        assert!(setup(&state,&owner,&h,&create).await.is_err());
+        let old = setup(&state,&owner,&h,&json!({"workspace_id":"w_a","op":"order_type_create",
+            "data":{"label":"Basic delivery","base":"delivery"}})).await.unwrap();
+        sqlx::query("INSERT INTO dl_orders(id,workspace_id,type_id,created_by) VALUES ('order_a','w_a',$1,'user_owner')")
+            .bind(old["order_type"]["id"].as_str().unwrap()).execute(&state.db).await.unwrap();
+        let mut patch = json!({"workspace_id":"w_a","id":"order_a","revision":1,"type_key":key});
+        let updated=call(&state,&dispatcher,&h,"delivery_order_save",&patch).await.unwrap();
+        assert_eq!(updated["order"]["type"],key);
+        sqlx::query("UPDATE dl_orders SET status='received' WHERE id='order_a'").execute(&state.db).await.unwrap();
+        patch["revision"]=updated["order"]["revision"].clone();
+        patch["type_key"]=old["order_type"]["key"].clone();
+        assert!(call(&state,&owner,&h,"delivery_order_save",&patch).await.is_err());
+        let foreign = json!({"workspace_id":"w_b","type_key":key,"order_no":"test"});
+        let mut other = caller(true);
+        other.user="user_other".into();
+        assert!(call(&state,&other,&h,"delivery_order_save",&foreign).await.is_err());
+    }
+    #[tokio::test]
+    async fn private_records_scope_and_erase_content_without_sending() {
+        let state = fixture().await;
+        let owner = caller(true);
+        let mut driver = caller(true);
+        driver.user = "user_driver".into();
+        sqlx::raw_sql(
+            "INSERT INTO dl_members(workspace_id,user_id,role) VALUES ('w_a','user_driver','driver');
+             INSERT INTO dl_order_types(id,workspace_id,key,label,flow) VALUES ('ta','w_a','delivery','Delivery','[]'),('tb','w_b','delivery','Delivery','[]');
+             INSERT INTO dl_orders(id,workspace_id,type_id,created_by) VALUES ('oa','w_a','ta','user_owner'),('ob','w_b','tb','user_other');
+             INSERT INTO dl_crew_records(id,order_id,kind,label,sealed) VALUES ('ra','oa','packing','chair','ciphertext'),('rb','ob','reply','other',NULL);"
+        ).execute(&state.db).await.unwrap();
+        let h = HeaderMap::new();
+        let tool = "delivery_crew_records";
+        let save = json!({"workspace_id":"w_a","op":"save_wording","title":"Arrival","body":"Hello {{customer_first_name}}"});
+        assert!(valid(&schema(tool), &save));
+        assert!(is_write(tool, &save));
+        assert!(call(&state, &driver, &h, tool, &save).await.is_err());
+        call(&state, &owner, &h, tool, &save).await.unwrap();
+        let inbox = json!({"workspace_id":"w_a","op":"inbox"});
+        assert!(!is_write(tool, &inbox));
+        let v = call(&state, &owner, &h, tool, &inbox).await.unwrap();
+        assert_eq!(v["threads"], json!([]));
+        assert_eq!(v["wording"][0]["title"], "Arrival");
+        let other = json!({"workspace_id":"w_a","op":"thread","order_id":"ob"});
+        assert!(call(&state, &owner, &h, tool, &other).await.is_err());
+        let media = json!({"workspace_id":"w_a","op":"photos","order_id":"oa"});
+        assert!(call(&state, &driver, &h, tool, &media).await.is_err());
+        let v = call(&state, &owner, &h, tool, &media).await.unwrap();
+        assert_eq!(v["photos"][0]["title"], "chair");
+        assert!(v["photos"][0].get("sealed").is_none());
+        sqlx::query("UPDATE dl_orders SET anonymized_at=now() WHERE id='oa'")
+            .execute(&state.db).await.unwrap();
+        assert!(call(&state, &owner, &h, tool, &media).await.is_err());
+        let cleared: bool = sqlx::query_scalar("SELECT label='' AND sealed IS NULL FROM dl_crew_records WHERE id='ra'")
+            .fetch_one(&state.db).await.unwrap();
+        assert!(cleared);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM dl_messages")
+            .fetch_one(&state.db).await.unwrap();
+        assert_eq!(count, 0);
     }
     #[tokio::test]
     async fn crew_link_requires_membership_and_owner_controls() {
@@ -2048,22 +2110,14 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn zero_workspace_user_loads_static_resource_and_creates_first_workspace_through_mcp() {
+    async fn zero_workspace_user_cannot_load_private_resource_and_creates_first_workspace_through_mcp() {
         let state = fixture().await;
         let mut first = caller(true);
         first.user = "user_first_run".into();
-        let loaded = doc(request(
-            state.clone(),
-            first.clone(),
-            "resources/read",
-            json!({"uri":URI}),
-        )
-        .await)
-        .await;
-        let html = loaded["result"]["contents"][0]["text"]
-            .as_str()
-            .expect("first-run HTML is readable");
-        assert!(!html.contains("Truck A") && !html.contains("user_owner"));
+        let loaded = request(state.clone(),first.clone(),"resources/read",json!({"uri":URI})).await;
+        assert_eq!(loaded.status(),StatusCode::FORBIDDEN);
+        let list = doc(request(state.clone(),first.clone(),"resources/list",json!({})).await).await;
+        assert_eq!(list["result"]["resources"],json!([]));
         let bootstrap = doc(request(
             state.clone(),
             first.clone(),

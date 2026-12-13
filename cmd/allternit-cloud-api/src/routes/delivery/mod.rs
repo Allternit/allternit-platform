@@ -39,6 +39,7 @@ pub mod sharing;
 pub mod square;
 pub mod square_webhook;
 pub mod texts;
+pub mod records;
 
 use std::sync::Arc;
 
@@ -71,6 +72,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .merge(square::routes())
         .merge(square_webhook::routes())
         .merge(texts::routes())
+        .merge(records::routes())
         .merge(outbox::routes())
         .merge(notify::routes())
         .layer(axum::middleware::map_response(no_store))

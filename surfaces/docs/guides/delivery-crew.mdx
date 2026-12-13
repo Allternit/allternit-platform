@@ -19,7 +19,7 @@ It does not decide anything for you. A person confirms every order, and a person
 
 ## Set up a workspace
 
-1. Open the Delivery app from the Apps shelf and choose **Create workspace**. Give it a name and the brand name your customers should see.
+1. Use the invitation for your private crew. After you accept, open **Delivery crew** in Apps. Only crews with an active release see it. The owner can edit the customer-facing brand in Settings.
 2. Add your **trucks**: a name, how much each can carry, and whether it is active.
 3. Add your **stores** and the sales **reps** you work with, if any.
 4. Add **members**. Each person has one role:
@@ -27,12 +27,12 @@ It does not decide anything for you. A person confirms every order, and a person
 | Role | What they can do |
 | --- | --- |
 | Owner | Everything: workspace settings, quiet hours, the text off switch, Square, members and roles, retention. |
-| Dispatcher | Orders, booking, the week board, routes, trucks, stores, reps, text wording and approving texts. |
+| Dispatcher | Orders, booking, the schedule, routes, trucks, stores, reps, text wording and approving texts. |
 | Driver | Sees only the routes they drive. Can run stop actions, send location, see the load list and approve texts for their own stops. |
 
 ### Share your crew workspace
 
-On a server with hosted sharing enabled, the owner opens **Settings → Share crew app → Create crew link**. Copy the link to open the same workspace on another device. Keep using your own Allternit account.
+On a server with hosted sharing enabled, the owner opens **Settings → Team & sharing → Share crew app → Create crew link**. Copy the link to open the same workspace on another device. Keep using your own Allternit account.
 
 To add someone, enter their verified primary Allternit email, choose their role and select **Create invitation**. Send them the same crew link yourself. No email goes out automatically. They sign in, review the crew name and role, and select **Accept invitation**. Invitations expire after seven days. Creating another invitation for the same address replaces the pending one.
 
@@ -80,7 +80,7 @@ To confirm, an order needs an order number, the customer's name, a valid phone n
 2. Pick a date and a 2-hour window, and a truck if you want one. The address must be placed on the map. If the app could not find it, drop a pin.
 3. The booked text appears for review. Approve it, or leave it for later. The order is booked either way.
 
-The **Week board** shows each truck's windows and booked delivery units. Select an unscheduled order, then select an empty window; you can also drag an order into a window on desktop. The booking form opens before anything is saved. On a phone, use the day strip to focus on one day. Truck route peak and physical cargo appear separately in **Truck load**.
+Choose **Schedule**. Use the calendar button to cycle through day, week and month. Pick a date to see the full agenda, including multiple jobs in the same time window. Filter by truck. The queue contains confirmed orders waiting for a booking. Drag an order to a date or window, or tap it and select the time. **Add** works even when a window has other deliveries. Use **Move** or drag a booked job to reschedule it. Review the truck, date and times and press **Save**. These edits change booking windows. Use **Route** to change the actual stop sequence.
 
 ## Today's route and locked stops
 
@@ -132,7 +132,7 @@ When an order is booked, the customer gets a private link by text. It opens a pa
 
 | Surface | How it works |
 | --- | --- |
-| Allternit Desktop | The full Delivery app, including the week board, route map and text review. |
+| Allternit Desktop | The full Delivery app, including the schedule, route map and text review. |
 | ai.allternit.com | The same app in the browser. Location on the web comes from the browser and is asked for only while a stop is on the way. |
 | ai.allternit.com on a phone | The same screens at phone size. |
 | m.allternit.com (PWA) | The same screens at phone size, with the browser share option for photos. |
@@ -150,7 +150,7 @@ Customer names, numbers and addresses are personal data. Delivery crew keeps the
 - The owner can erase one order's customer details at once.
 - Order photos are deleted 30 days after the order is delivered or cancelled. Proof photos and signatures are kept 12 months.
 - Truck location points are deleted after 48 hours.
-- The text body and the customer's number are removed from Allternit's records once a text is finished.
+- The sending queue clears the text and phone number when sending finishes. The separate crew history described below can retain a private copy until deletion or order anonymization.
 
 For the technical details, see the [Delivery crew developer reference](/dev/delivery-crew).
 
@@ -182,7 +182,7 @@ The assistant requires a working Allternit runtime and a brain that can use tool
 
 ## Intake workspace and chat layout
 
-On desktop, intake uses three independently scrolling panes: order queue, original source and review fields. The review action stays at the bottom of its pane. Upload ticket and Paste message sit together in the page header. Order actions such as cancellation and payment links sit in an Order actions disclosure. Phone review shows required fields rather than hiding them behind a flagged-only toggle.
+On desktop, scroll the full Orders list or switch to grid or deck. Open an order to review the original source beside the editable fields. The review action stays at the bottom of its pane. Upload ticket and Paste message sit together in the page header. Order actions such as cancellation and payment links sit in an Order actions disclosure. Phone review shows the required fields.
 
 Ask Allternit opens the shared Allternit chat-session UI in a docked, resizable pane beside the app. Drag the divider to give either side more room. It uses the same session header, transcript, tool steps, message actions, floating composer, limits, permissions and questions as chat sessions. The crew workspace adapts to its own pane width: its queue becomes a horizontal strip, with source and review beside each other at tablet widths. Neither pane covers the other. Close chat to give the crew app the full workspace. On phone, the docked chat uses a bottom region. No customer data or agent tool permissions change because of this layout.
 
@@ -201,13 +201,20 @@ Every route on **Today** has **Start in Google Maps** and **Start in Apple Maps*
 - **Text sender phone** (owner): shows whether the business Android phone is connected, with the 3 setup steps.
 - **Team & sharing**, **Square payments**, **Order types** and **Data retention** are owner sections.
 
-## Week board windows
+## Create and reuse records
 
-Each truck on each day shows its booked orders and an **open** button with the number of free windows. Choose it to pick a time, then the order to book. Or pick an order under **Not yet scheduled** first, then a window.
+In **Orders**, use the layout button to cycle through the full list, grid and deck. **New order** opens a draft. Choose the order type, store and sales rep at the top. **New type**, **New store** and **New sales rep** save a directory entry separately from the order. Save the order to keep the assignment.
+
+- Owners can open **Settings → Order types → New**, enter a name, choose a workflow, check required details for confirmation and booking, select automatic draft events and press **Save**. Use **Edit** for changes. Choose a different workflow on a draft before confirmation.
+- **Settings → Warehouse & dump** has separate **New** actions for each kind of place. Enter the name and address, verify the map pin and choose whether to use it for routes. A saved place is available again through **Use for routes**.
+- **Settings → Sales reps → New** records name, store, role, phone, email and contact preferences. Choose **Orders** next to a rep to see linked orders. Selecting a rep with a store fills the store on the order.
+- An owner with a registered Android sender can enter the active SIM number in **Text sender phone**. Texts labels it as owner entered. Verify the SIM on the handset. The reply number is a separate setting.
+- Signed-in staff can open **Rep handoff** on a saved order. Review the assigned contact, choose details and check individual completion photos. Customer name and items start unchecked. Review the result, then choose the correct recipient yourself using the device share sheet. Hosts without sharing can offer copy and download instead. The review does not send a text or email.
+- In **Load**, the Silverado with an enclosed trailer is an illustrative exterior. Switch to **Trailer** or **Pickup bed** for measured cargo. Rotate the cutaway or choose **Overhead**. The red edge marks the rear.
 
 ## Ask buttons and change cards
 
-**Ask** buttons sit next to each order, each day on the week board, each route and each Settings section. Ask opens Allternit chat beside the app and asks about that item. The chat can also open a screen or an order for you, change settings, trucks, stores and reps, plan or reorder a route and assign drivers, draft a customer text, fix order fields from the ticket photo, and move an order's status. Every change shows a card with what will change; nothing is saved until you choose **Apply change**. A drafted text waits under **Texts** for a crew member to approve it. The chat never approves a text, never takes a payment and never shares location.
+**Ask** buttons sit next to each order, the selected day on the schedule, each route and each Settings section. Ask opens Allternit chat beside the app and asks about that item. The chat can also open a screen or an order for you, change settings, trucks, stores and reps, plan or reorder a route and assign drivers, draft a customer text, fix order fields from the ticket photo, and move an order's status. Every change shows a card with what will change; nothing is saved until you choose **Apply change**. A drafted text waits under **Texts** for a crew member to approve it. The chat never approves a text, never takes a payment and never shares location.
 
 If you opened a link to one order, you can still ask chat to open another order or switch screens. Save or discard unsaved edits before asking chat to switch.
 
@@ -217,14 +224,34 @@ Under **Settings → Trucks**, save the usable inside dimensions for each cargo 
 
 Enter packaged item length, width, height, weight and an optional cargo area under the item’s additional details. **Truck load** shows the pickup bed and trailer separately, suggested floor positions, and items still needing measurements or placement review. Suggestions require inside length and width, do not stack furniture, and load later stops deeper. Removals need reserved room. Dispatch capacity units remain a separate planning measure and never establish physical fit. Check clearances, securement, payload and towing ratings before travel.
 
+Choose **Inside** on the pickup and trailer picture to compare both floors at the same scale. Tap **Pickup bed** or **Trailer** for a closer look, then drag to rotate or choose **Overhead**. Match a number to its item card to see the order and stop when available. The red edge marks the rear. Open percentages describe floor area only. The shapes are illustrations based on item descriptions and packed dimensions. Unknown heights appear as flat footprints. Check items awaiting placement separately.
+
 ## Xpress Men guest access
 
-Open the full guest link in a desktop or phone browser, including the code after the #. It opens the live board without an Allternit account. Anyone who receives a forwarded copy can see customer details, edit and cancel deliveries, change vehicles, manage routes and prepare text drafts. Share it only with trusted dispatchers. Each change is recorded under the shared guest identity.
+Guest access starts off. If enabled for this release, open the full guest link in a desktop or phone browser, including the code after the #. It opens the live board without an Allternit account. Anyone who receives a forwarded copy can see customer details, edit and cancel deliveries, change vehicles, manage routes and prepare text drafts. Share it only with trusted dispatchers. Each change is recorded under the shared guest identity.
 
-Choose **Allternit Chat** to open the crew workspace in a separate tab with the composer open. Sign in with your own Allternit account. You need membership in the crew to use its tools. The guest tab stays open. Message approvals, payments, location sharing and account controls use your signed-in permissions. The ordinary crew link still requires sign-in. To revoke guest access, the owner can disable the crew link under **Settings → Share crew app**. This also disables the member shortcut. Creating a replacement member link does not restore guest access.
+Choose **Allternit Chat** to open the crew workspace in a separate tab with the composer open. Sign in with your own Allternit account. You need membership in the crew to use its tools. The guest tab stays open. Message approvals, payments, location sharing and account controls use your signed-in permissions. The ordinary crew link still requires sign-in. To revoke guest access, the owner can disable the crew link under **Settings → Team & sharing → Share crew app**. This also disables the member shortcut. Creating a replacement member link does not restore guest access.
 
 You can also share the shorter Xpress Men address. Use **Copy Link** on the complete URL, including the 22 characters after the #. The address alone does not grant access. The guest board checks for changes every 30 seconds while visible and when you return to the tab. An unchanged result leaves the current screen in place.
 
 ### If chat cannot reach a computer
 
 Open Allternit Desktop under the same account you used to join the crew. Check **Settings → Account → Runtimes**. Your active computer can differ from the default computer used by web chat. Confirm that the default is running the full desktop app and choose **Retry**. Changing the default also affects your phone and bots. The delivery board remains available while chat reconnects.
+
+## Review a load and quote
+
+Open **Orders → Browse items**. Choose delivery or removal and search by room, product name or SKU. The layout button cycles through list, grid and deck. The illustrations represent categories. Confirm the exact SKU with the store, including pieces of a set and packaging. Use **Add item** for anything missing. Enter packed dimensions per piece in inches.
+
+Where enabled, **Bid review** compares the work with your starting bid. Check the account, assembly time, extra rooms, helper cost, travel, removal and timing. The over-$1,000 prompt applies only to Ashley and Furniture Mart deliveries. Set VIP and additional-item adjustments yourself. Confirm the negotiated price before applying it to the order draft. The review does not send a quote or collect money.
+
+In **Load**, use **Edit vehicle setup** to record trim, paint and actual inside dimensions. Drag to rotate or choose a fixed view. The numbered blocks show suggested unstacked positions for remaining deliveries and collected removals. Check the missing-items list before relying on the open floor percentage. A position cannot establish safe fit, weight or towing capacity.
+
+On a saved order choose **Load photos** or **Photos** beside a piece. Upload a packing or removal photo without customer paperwork. Open a saved picture from an item. Use **Compare edges** to mark two ends of a known length and two ends of a parallel item edge at the same depth. Perspective can distort the result. Verify the dimensions with a tape, apply them to the item and save the order. A matching label and removal type let the item show the saved picture. Photos save separately and stay private to authorized crew. Delete unwanted pictures from the gallery.
+
+## Conversations and automatic drafts
+
+Sign in as owner or dispatcher and open **Texts**. Select a customer by order. Use **+ Wording** for saved shortcuts and **+ Saved** to insert one into a conversation. Assign wording to a stage to change future drafts. **Automation** shows which order changes prepare messages, the sender and phone setup. Check the recipient, wording and link before approving each message. A phone submission does not confirm receipt.
+
+**Track** opens the current private customer link when available. Only share it with that customer. The live marker requires a recent driver location during that customer's active stop.
+
+History starts when recording is available. Tracking and payment links are masked in saved messages. If encryption is unavailable, only activity information appears. The business phone retains incoming wording. The crew sees reply and opt-out events. Owners can delete the saved thread without clearing pending approvals or consent records. Order anonymization clears the thread and private photos.

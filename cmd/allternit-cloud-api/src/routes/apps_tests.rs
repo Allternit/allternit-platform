@@ -13,6 +13,8 @@ async fn setup() -> Arc<ApiState> {
     for sql in [
         include_str!("../../migrations_pg/085_artifacts_v2.sql"),
         include_str!("../../migrations_pg/161_apps_mcp_2026.sql"),
+        include_str!("../../migrations_pg/184_delivery.sql"),
+        include_str!("../../migrations_pg/191_private_app_releases.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&state.db).await.expect("migration");
     }
@@ -79,6 +81,9 @@ async fn shelf_returns_yours_and_servers() {
 
     let (status, shelf) = call(&state, "GET", "/api/v1/apps", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{shelf}");
+    assert!(!shelf["servers"].as_array().unwrap().iter().any(|v|v["ref"]=="delivery"));
+    let (status,_) = call(&state,"POST","/api/v1/apps/vendor/delivery/install",json!({"granted_tier":"app"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let mine = shelf["yours"].as_array().unwrap().iter().find(|r| r["ref"] == art).expect("own app on the shelf");
     assert_eq!(mine["kind"], "artifact");
     assert_eq!(mine["provenance"], "you");

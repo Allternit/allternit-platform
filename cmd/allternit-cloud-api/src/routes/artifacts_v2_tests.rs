@@ -23,6 +23,7 @@ async fn setup() -> (Router, PgPool) {
         .execute(&state.db).await.expect("109 applies");
     sqlx::raw_sql(include_str!("../../migrations_pg/161_apps_mcp_2026.sql"))
         .execute(&state.db).await.expect("161 applies");
+    sqlx::raw_sql(include_str!("../../migrations_pg/192_hosted_app_updates.sql")).execute(&state.db).await.unwrap();
     sqlx::raw_sql(include_str!("../../migrations_pg/166_plan_artifacts.sql"))
         .execute(&state.db).await.expect("166 applies");
     // cloud_skills: an app's skill_ref must name one of the publisher's skills.
@@ -921,4 +922,28 @@ async fn artifacts_v2_counts_match_the_list_per_kind() {
     assert_eq!(viewer_counts, json!({ "total": 1, "byKind": { "sheet": 1 } }));
     let (status, _) = call(&router, "GET", "/api/v1/artifacts/counts?scope=everyone", &owner, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn hosted_owner_release_updates_and_restores_without_changing_slug_or_publishing_drafts() {
+    let (router, _) = setup().await;
+    let owner=who("release_owner",None,None);
+    let other=who("outsider",None,None);
+    let id=create(&router,&owner,"page","Hosted").await;
+    let path=format!("/api/v2/artifacts/{id}/app");
+    let (_,app)=call(&router,"PUT",&path,&owner,Some(json!({"name":"Hosted","tier":"browser"}))).await;
+    let link=format!("/api/v2/public/apps/{}/content",app["app"]["slug"].as_str().unwrap());
+    let release=json!({"expected_version":1,"version":1,"auto_publish":true});
+    assert_eq!(call(&router,"GET",&link,&other,None).await.0,StatusCode::NOT_FOUND);
+    assert_eq!(call(&router,"PATCH",&path,&other,Some(release.clone())).await.0,StatusCode::NOT_FOUND);
+    assert_eq!(call(&router,"PATCH",&path,&owner,Some(release.clone())).await.0,StatusCode::OK);
+    let versions=format!("/api/v2/artifacts/{id}/versions");
+    call(&router,"POST",&versions,&owner,Some(json!({"base_version":1,"body":"version two"}))).await;
+    assert_eq!(call(&router,"GET",&link,&owner,None).await.1["body"],"version two");
+    assert_eq!(call(&router,"PATCH",&path,&owner,Some(release)).await.0,StatusCode::CONFLICT);
+    let (_,restored)=call(&router,"PATCH",&path,&owner,
+        Some(json!({"expected_version":2,"version":1,"auto_publish":false}))).await;
+    assert_eq!(restored["app"]["slug"],app["app"]["slug"]);
+    call(&router,"POST",&versions,&owner,Some(json!({"base_version":2,"body":"draft"}))).await;
+    assert_eq!(call(&router,"GET",&link,&owner,None).await.1["version"],1);
 }
