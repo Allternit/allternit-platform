@@ -667,6 +667,8 @@ export function assistantMessageToMessageParam(
 }
 
 export type Options = {
+  /** Ink Lean keeps the actual provider request shell-only. */
+  guidanceProfile?: 'lean'
   getToolPermissionContext: () => Promise<ToolPermissionContext>
   /** A CLI brain's tool approvals go through the TUI's permission prompt (cliBrain.ts). */
   cliToolApproval?: (
@@ -1106,7 +1108,7 @@ async function* queryModel(
   }
 
   let advisorModel: string | undefined
-  if (isAgenticQuery && isAdvisorEnabled()) {
+  if (options.guidanceProfile !== 'lean' && isAgenticQuery && isAdvisorEnabled()) {
     let advisorOption = options.advisorModel
 
     const advisorExperiment = getExperimentAdvisorModels()
@@ -1145,7 +1147,7 @@ async function* queryModel(
 
   // Check if tool search is enabled (checks mode, model support, and threshold for auto mode)
   // This is async because it may need to calculate MCP tool description sizes for TstAuto mode
-  let useToolSearch = await isToolSearchEnabled(
+  let useToolSearch = options.guidanceProfile !== 'lean' && await isToolSearchEnabled(
     options.model,
     tools,
     options.getToolPermissionContext,
@@ -1383,7 +1385,7 @@ async function* queryModel(
   // Build minimal context for detailed tracing (when beta tracing is enabled)
   // Note: The actual new_context message extraction is done in sessionTracing.ts using
   // hash-based tracking per querySource (agent) from the messagesForAPI array
-  const extraToolSchemas = [...(options.extraToolSchemas ?? [])]
+  const extraToolSchemas = options.guidanceProfile === 'lean' ? [] : [...(options.extraToolSchemas ?? [])]
   if (advisorModel) {
     // Server tools must be in the tools array by API contract. Appended after
     // toolSchemas (which carries the cache_control marker) so toggling /advisor

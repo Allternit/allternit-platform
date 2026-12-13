@@ -1,0 +1,9 @@
+dag_835813/n_9933: composable Ink Unix IPC and cancellation source work finished.
+Follow-up proof only; the earlier GUIDANCE_TUI_DONE.sentinel is not reused.
+Handoff: docs/GUIDANCE_TUI_TRANSPORT_NOTES.md
+Authoritative source: cmd/gizzi-code/src/cli/ui/ink-app
+Executable verification UNRUN. No suites/builds/typechecks/commits/pushes/model calls.
+Remote/VM/Windows and current sandbox IPC placement explicitly unsupported.
+Latest review: stable descriptor/current-implementation MCP dispatch; endpoint-bound closures.
+Default sandbox IPC status: unsupported; exact enforcing command/socket policy prerequisite in notes.
+Canonical processed receipts only; known protected metadata excluded.

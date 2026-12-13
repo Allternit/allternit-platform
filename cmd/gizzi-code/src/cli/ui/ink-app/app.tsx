@@ -32,6 +32,7 @@ import { RailsInboxBridge } from './components/RailsInboxBridge'
 import { TaskMirrorBridge } from './components/TaskMirrorBridge'
 import { RailsDagBridge } from './components/RailsDagBridge'
 import { getSessionId } from './bootstrap/state.js'
+import { configureGuidanceClient, setLaunchGuidance } from './utils/guidanceClient'
 import { routeInternalFetch } from './utils/routeInternalFetch'
 import { initializeLspServerManager, shutdownLspServerManager } from './services/lsp/manager'
 import { lspDiagnosticsEnabled } from './services/lsp/builtinServers'
@@ -66,6 +67,9 @@ export async function tui(options?: any): Promise<void> {
   if (options?.args?.sessionID) {
     switchSession(asSessionId(String(options.args.sessionID)))
   }
+
+  const launchGuidance = options?.guidance ?? options?.args?.guidance
+  if (launchGuidance !== undefined) setLaunchGuidance(launchGuidance)
 
   enableConfigs()
   enableSharedConfigs()
@@ -114,6 +118,7 @@ export async function tui(options?: any): Promise<void> {
     })
   })
 
+  configureGuidanceClient(options?.url, options?.fetch ?? globalThis.fetch)
   if (options?.fetch) {
     globalThis.fetch = routeInternalFetch(options.fetch, options.url, globalThis.fetch)
   }

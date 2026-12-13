@@ -387,6 +387,7 @@ fun ChatScreen(
         // Running generations: one chip each; tap opens the full view, press and hold peeks.
         RunningStrip()
         BrowserImageControls(viewModel)
+        GuidanceControl(viewModel)
         composer()
     }
     }

@@ -234,6 +234,7 @@ internal fun ChatPage(
                 color = c.textSecondary, fontSize = 12.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
+            com.allternit.feature.chat.GuidanceControl(chat)
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
         } else ChatScreen(
             viewModel = chat,

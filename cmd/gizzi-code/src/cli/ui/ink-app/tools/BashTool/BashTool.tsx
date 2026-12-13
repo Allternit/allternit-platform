@@ -636,6 +636,8 @@ export const BashTool = buildTool({
       // Use the new async generator version of runShellCommand
       const commandGenerator = runShellCommand({
         input,
+        disableBackgrounding: toolUseContext.options.guidanceProfile === 'lean',
+        guidanceShellEnvironment: toolUseContext.guidanceShellEnvironment,
         abortController,
         // Use the always-shared task channel so async agents' background
         // bash tasks are actually registered (and killable on agent exit).
@@ -818,6 +820,8 @@ export const BashTool = buildTool({
 } satisfies ToolDef<InputSchema, Out, BashProgress>);
 async function* runShellCommand({
   input,
+  disableBackgrounding = false,
+  guidanceShellEnvironment,
   abortController,
   setAppState,
   setToolJSX,
@@ -827,6 +831,8 @@ async function* runShellCommand({
   agentId
 }: {
   input: BashToolInput;
+  disableBackgrounding?: boolean;
+  guidanceShellEnvironment?: ToolUseContext['guidanceShellEnvironment'];
   abortController: AbortController;
   setAppState: (f: (prev: AppState) => AppState) => void;
   setToolJSX?: SetToolJSXFn;
@@ -870,9 +876,10 @@ async function* runShellCommand({
   // Determine if auto-backgrounding should be enabled
   // Only enable for commands that are allowed to be auto-backgrounded
   // and when background tasks are not disabled
-  const shouldAutoBackground = !isBackgroundTasksDisabled && isAutobackgroundingAllowed(command);
+  const shouldAutoBackground = !disableBackgrounding && !isBackgroundTasksDisabled && isAutobackgroundingAllowed(command);
   const shellCommand = await exec(command, abortController.signal, 'bash', {
     timeout: timeoutMs,
+    guidanceShellEnvironment,
     onProgress(lastLines, allLines, totalLines, totalBytes, isIncomplete) {
       lastProgressOutput = lastLines;
       fullOutput = allLines;
@@ -966,7 +973,7 @@ async function* runShellCommand({
   // In assistant mode, the main agent should stay responsive. Auto-background
   // blocking commands after ASSISTANT_BLOCKING_BUDGET_MS so the agent can keep
   // coordinating instead of waiting. The command keeps running — no state loss.
-  if (feature('KAIROS') && getKairosActive() && isMainThread && !isBackgroundTasksDisabled && run_in_background !== true) {
+  if (feature('KAIROS') && getKairosActive() && isMainThread && !disableBackgrounding && !isBackgroundTasksDisabled && run_in_background !== true) {
     setTimeout(() => {
       if (shellCommand.status === 'running' && backgroundShellId === undefined) {
         assistantAutoBackgrounded = true;
@@ -979,7 +986,7 @@ async function* runShellCommand({
   // When explicitly requested via run_in_background, always honor the request
   // regardless of the command type (isAutobackgroundingAllowed only applies to automatic backgrounding)
   // Skip if background tasks are disabled - run in foreground instead
-  if (run_in_background === true && !isBackgroundTasksDisabled) {
+  if (run_in_background === true && !disableBackgrounding && !isBackgroundTasksDisabled) {
     const shellId = await spawnBackgroundTask();
     logEvent('tengu_bash_command_explicitly_backgrounded', {
       command_type: getCommandTypeForLogging(command)
@@ -1100,7 +1107,7 @@ async function* runShellCommand({
 
       // Show minimal backgrounding UI if available
       // Skip if background tasks are disabled
-      if (!isBackgroundTasksDisabled && backgroundShellId === undefined && elapsedSeconds >= PROGRESS_THRESHOLD_MS / 1000 && setToolJSX) {
+      if (!disableBackgrounding && !isBackgroundTasksDisabled && backgroundShellId === undefined && elapsedSeconds >= PROGRESS_THRESHOLD_MS / 1000 && setToolJSX) {
         // Register this command as a foreground task so it can be backgrounded via Ctrl+B
         if (!foregroundTaskId) {
           foregroundTaskId = registerForeground({

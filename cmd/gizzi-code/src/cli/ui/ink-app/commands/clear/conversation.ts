@@ -2,6 +2,7 @@
  * Conversation clearing utility.
  * This module has heavier dependencies and should be lazy-loaded when possible.
  */
+import { guidanceForClear, inheritClearedGuidance } from '../../utils/guidanceClient'
 import { feature } from 'bun:bundle'
 import { readGizziEnv, setGizziEnv } from '@/shared/utils/gizziEnv.js';
 import { randomUUID, type UUID } from 'crypto'
@@ -64,6 +65,7 @@ export async function clearConversation({
   setAppState?: (f: (prev: AppState) => AppState) => void
   setConversationId?: (id: UUID) => void
 }): Promise<void> {
+  const nextGuidance = await guidanceForClear()
   // Execute SessionEnd hooks before clearing (bounded by
   // GIZZI_CODE_SESSIONEND_HOOKS_TIMEOUT_MS, default 1.5s)
   const sessionEndTimeoutMs = getSessionEndHookTimeoutMs()
@@ -194,6 +196,7 @@ export async function clearConversation({
   // Generate new session ID to provide fresh state
   // Set the old session as parent for analytics lineage tracking
   regenerateSessionId({ setCurrentAsParent: true })
+  await inheritClearedGuidance(nextGuidance)
   // Update the environment variable so subprocesses use the new session ID
   if (process.env.USER_TYPE === 'ant' && readGizziEnv('SESSION_ID')) {
     setGizziEnv('SESSION_ID', getSessionId())

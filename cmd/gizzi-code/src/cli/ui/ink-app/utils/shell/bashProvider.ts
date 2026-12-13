@@ -80,6 +80,7 @@ export async function createBashShellProvider(
         id: number | string
         sandboxTmpDir?: string
         useSandbox: boolean
+        guidanceShellFrontend?: boolean
       },
     ): Promise<{ commandString: string; cwdFilePath: string }> {
       let snapshotFilePath = await snapshotPromise
@@ -170,6 +171,12 @@ export async function createBashShellProvider(
       const sessionEnvScript = await getSessionEnvironmentScript()
       if (sessionEnvScript) {
         commandParts.push(sessionEnvScript)
+      }
+
+      // Snapshot/login initialization can reset PATH. Add the private frontend
+      // only after that setup, without embedding its path or token in the command.
+      if (opts.guidanceShellFrontend) {
+        commandParts.push('export PATH="$GIZZI_CAP_BIN:$PATH"')
       }
 
       // Disable extended glob patterns for security (after sourcing user config to override)
