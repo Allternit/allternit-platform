@@ -218,6 +218,7 @@ internal fun PhoneIconButton(icon: Int, label: String, testTag: String? = null, 
 @Composable
 internal fun ShellHome(
     mode: ShellMode,
+    onInterpret: (() -> Unit)? = null,
     store: ShellSessionsStore,
     models: ModelStore,
     menuButton: @Composable () -> Unit,
@@ -289,6 +290,11 @@ internal fun ShellHome(
                 else -> null
             },
         )
+        }
+        if (mode == ShellMode.Home && onInterpret != null) {
+            androidx.compose.material3.OutlinedButton(onClick = onInterpret, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                androidx.compose.material3.Text("Interpret · Talk, Show, Share")
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (mode == ShellMode.Home) LaunchGreeting(showMark = false)

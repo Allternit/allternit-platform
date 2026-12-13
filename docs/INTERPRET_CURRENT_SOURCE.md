@@ -1,0 +1,1 @@
+Current source after Eoj’s UX correction: ../allternit-interpret-core. This lane snapshot predates the voice-controls entry and the scope reconciliation. See core docs/INTERPRET_UX_REVISION.md and Research/live-interpretation/implementation-review/SCOPE-STATUS.md. No production completion claim.
