@@ -117,9 +117,15 @@ async fn private_summary(conn: &mut PgConnection, s: &Scope, out: &mut Value) ->
     }
     let events: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,'at',at,'kind',kind,'recipient',
-         CASE WHEN kind IN ('issue_received','return_requested') AND actor='rep' THEN 'rep' ELSE 'customer' END)
+         CASE WHEN kind IN ('proof_approved','issue_received','return_requested') AND actor='rep' THEN 'rep' ELSE 'customer' END)
          FROM (
            SELECT 'service-'||id AS id,at,kind,actor FROM svc_events WHERE request_id=$1
+           UNION ALL
+           SELECT 'route-'||id,at,'en_route',actor FROM dl_events
+           WHERE workspace_id=$2 AND order_id=$3 AND kind='status.en_route'
+           UNION ALL
+           SELECT 'proof-'||id,at,kind,'rep' FROM svc_events
+           WHERE request_id=$1 AND kind='proof_approved' AND EXISTS (SELECT 1 FROM svc_requests WHERE id=$1 AND rep_verified)
            UNION ALL
            SELECT 'payment-'||id,at,payload->>'payment_status',actor FROM dl_events
            WHERE workspace_id=$2 AND order_id=$3 AND kind='delivery.payment.updated' AND public

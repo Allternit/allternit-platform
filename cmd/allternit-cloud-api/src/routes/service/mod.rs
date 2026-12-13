@@ -139,6 +139,8 @@ async fn public(
         {
             return Ok(r);
         }
+        // Retire abandoned uploads with their expired, unsubmitted session.
+        sqlx::query("DELETE FROM svc_requests WHERE id IN (SELECT id FROM svc_requests WHERE artifact_id=$1 AND order_id IS NULL AND expires_at<now() LIMIT 25 FOR UPDATE SKIP LOCKED)").bind(&scope.artifact_id).execute(&state.db).await?;
         let form = string(&input, "form");
         if !matches!(form, "customer" | "rep")
             || !spec["forms"]
@@ -268,6 +270,7 @@ async fn dispatch(
             return Err(stale());
         }
         let rev = s.revision + 1;
+        let mut notice = None;
         let response = match op {
             "estimate" if s.role == s.form => {
                 let answers =
@@ -323,6 +326,16 @@ async fn dispatch(
                 .bind(&order)
                 .execute(&mut *tx)
                 .await?;
+                notice = Some(delivery::Emit {
+                    name: if s.order_id.is_empty() {
+                        "delivery.order.created"
+                    } else {
+                        "delivery.order.updated"
+                    },
+                    data: json!({"workspace_id":s.workspace,"order_id":order,"order_no":format!("WEB-{receipt}"),"source":"public_form","status":"draft"}),
+                    row_id: format!("{id}-{rev}"),
+                    drivers: None,
+                });
                 json!({"receipt":receipt,"revision":rev,"estimate":s.estimate,"slot":safe_slot(&slot),"status":"requested"})
             }
             "approve_quote" if staff && !s.order_id.is_empty() => {
@@ -338,12 +351,19 @@ async fn dispatch(
         };
         sqlx::query("INSERT INTO svc_events(request_id,kind,actor,payload) VALUES($1,$2,$3,$4)")
             .bind(id)
-            .bind(op)
+            .bind(match op {
+                "submit" => "submitted",
+                "approve_quote" => "quote_approved",
+                _ => op,
+            })
             .bind(if staff { &s.actor } else { &s.role })
             .bind(json!({"revision":rev,"amount_cents":response["estimate"]["approved_cents"]}))
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if let Some(event) = notice {
+            delivery::fire(&state.db, &s.workspace, vec![event]);
+        }
         return Ok(response);
     }
     if op == "verify_rep" && staff && s.form == "rep" && !s.order_id.is_empty() {
@@ -441,3 +461,6 @@ async fn dispatch(
         _ => journey::call(state, &s, input).await,
     }
 }
+
+#[cfg(test)]
+mod integration;
