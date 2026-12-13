@@ -423,12 +423,12 @@ Selected workflows in `.github/workflows/`:
 - `docs/Core_System/01-Reality/` — active architecture specs
 - `docs/Core_System/02-Target/` — aspirational specs (SYSTEM_LAW, kernel, workflow, memory, security)
 - `docs/Core_System/03-Gaps/` — gap analysis and migration plans
-- `docs/Future_Blueprints/` — robotics, RLM, intent compiler, mobile parity
+- `docs/archive/Future_Blueprints/` — robotics, RLM, intent compiler, mobile parity
 - `docs/Operations/` — deployment, BYOC, computer-use guides, port registry
-- `docs/Business_Strategy/` — brand authority, manufacturing strategy
-- `docs/Product_and_Content/` — A://Labs catalog, skills/templates
+- `docs/archive/Business_Strategy/` — brand authority, manufacturing strategy
+- `docs/archive/Product_and_Content/` — A://Labs catalog, skills/templates
 - `docs/public/` — public docs: API reference, CLI, SDK, tools, ACI, guides, parity matrix
-- `docs/agent-activity-design/`, `docs/agent-tasks/` — agent UX/task specs
+- `docs/archive/agent-activity-design/`, `docs/agent-tasks/` — agent UX/task specs
 - `docs/architecture/` — ADRs
 - `docs/Audits_and_Research/` — competitor audits, CrewAI mapping, MCP integration
 

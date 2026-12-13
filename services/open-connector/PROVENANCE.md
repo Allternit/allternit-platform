@@ -10,7 +10,7 @@ This directory is a **fully vendored copy** of [oomol-lab/open-connector](https:
 
 ## Why vendored instead of a submodule
 
-Allternit runs this as a self-hosted sidecar under our own control. A fully vendored copy means there is no live link back to the upstream repository or to OOMOL as a company — updates only happen when we deliberately re-import a newer commit and review the diff. See `docs/gap-analysis/OPEN_CONNECTOR_GAP_ANALYSIS.md` at the repo root for the analysis that led to this decision.
+Allternit runs this as a self-hosted sidecar under our own control. A fully vendored copy means there is no live link back to the upstream repository or to OOMOL as a company — updates only happen when we deliberately re-import a newer commit and review the diff. See `docs/archive/gap-analysis/OPEN_CONNECTOR_GAP_ANALYSIS.md` at the repo root for the analysis that led to this decision.
 
 ## Runtime independence audit (performed at import time)
 

@@ -32,7 +32,7 @@ Allternit Cloud launches **capital-light and multi-provider**: own the control p
 ## Governing Documents
 
 1. **Allternit Cloud Strategy Gameplan v1.2** (`~/Downloads/Allternit_Cloud_Strategy_Gameplan_v1.2.docx`) — strategic scope, revenue model, service catalog, scheduler economics, execution roadmap, phased end-state.
-2. **Phase notes** in `docs/desktop-cloud-mvp/` — implementation details for desktop-cloud substrate, billing, capacity, etc.
+2. **Phase notes** in `docs/archive/desktop-cloud-mvp/` — implementation details for desktop-cloud substrate, billing, capacity, etc.
 3. **This tracker** — execution list and file map.
 
 ---

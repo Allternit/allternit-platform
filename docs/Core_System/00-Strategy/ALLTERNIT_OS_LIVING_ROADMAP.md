@@ -5,8 +5,8 @@
 **Created:** August 2, 2026  
 **Last reviewed:** August 2, 2026  
 **Review cadence:** Update at every architecture decision, milestone exit, or material evidence change  
-**Canonical companion:** `docs/Future_Blueprints/BLUEPRINT-ALLTERNIT_AGENTIC_OS_V2.md`  
-**Native OS companion:** `docs/Future_Blueprints/BLUEPRINT-ALLTERNIT_NATIVE_OS.md`  
+**Canonical companion:** `docs/archive/Future_Blueprints/BLUEPRINT-ALLTERNIT_AGENTIC_OS_V2.md`  
+**Native OS companion:** `docs/archive/Future_Blueprints/BLUEPRINT-ALLTERNIT_NATIVE_OS.md`  
 **OS benchmark:** `docs/Core_System/00-Strategy/CANONICAL_OS_BENCHMARK_AND_AGENTIC_MAPPING.md`  
 **Gap register:** `docs/Core_System/00-Strategy/ALLTERNIT_OS_GAP_AND_TRACEABILITY_REGISTER.md`  
 **Upstream sourcing:** `docs/Core_System/00-Strategy/ALLTERNIT_OS_UPSTREAM_FORK_AND_BORROW_REGISTER.md`  

@@ -20,16 +20,12 @@ docs/archive/**                               # archived docs
 docs/learnings/**                             # dated session learnings
 docs/programs/**                              # finished program plans and notes (rails, ao)
 docs/pipeline/**                              # dated track plans
-docs/parity-reports/**                        # dated parity reports
-docs/parity-reports-archive/**                # dated parity reports
 docs/agent-tasks/**                           # dated task briefs
-docs/reports/**                               # dated reports
 docs/audit/**                                 # dated audits
 docs/jobs/**                                  # dated job notes
 docs/Core_System/**                           # superseded 2026 architecture snapshot (pre-Factory)
 docs/architecture/2026-09-04-p1-route-inventory.md   # dated route inventory
 docs/Operations/OWNER_ACTIONS.md              # dated owner-action log
-.steering/plans/**                            # dated steering plans
 .allternit/shared-context.md                  # dated shared-context log
 alabs-generated-courses/**                    # generated course content (regenerated from sources)
 
