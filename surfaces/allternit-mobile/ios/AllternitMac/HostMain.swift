@@ -7,7 +7,7 @@ import Foundation
 /// Allternit native host (native-mac PLAN step 6). No Dock icon, no window
 /// (LSUIElement). Two modes:
 /// - default: answers `device.*` on the Unix socket (contract
-///   CONTRACT-device-mac §2) and runs the App Intents in MacAppIntents.swift;
+///   CONTRACT-device-mac §2);
 /// - `--request <capability>`: asks macOS for one permission, prints one
 ///   JSON line and exits (contract Frozen block, §5). No socket.
 @main
@@ -30,7 +30,6 @@ enum HostMain {
             exit(1)
         }
         host.server = server
-        host.widget.start()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.run()
@@ -45,9 +44,6 @@ final class Host {
     var server: SocketServer?
 
     let switches = MacSwitchStore.shared
-
-    /// The "Allternit Today" widget's data (step 16).
-    lazy var widget = WidgetSnapshotWriter(host: self)
 
     let registry = NativeCapabilityRegistry(
         providers: [CalendarProvider(), RemindersProvider(), ContactsProvider(), LocationProvider()],
@@ -66,7 +62,6 @@ final class Host {
                 result = describe()
             } else if method == "device.access.set" {
                 result = try switches.handleSet(params)
-                widget.refreshSoon()
             } else if registry.handles(method) {
                 // The registry checks principal, then the switch (re-read on
                 // every call), then the provider checks OS access.
