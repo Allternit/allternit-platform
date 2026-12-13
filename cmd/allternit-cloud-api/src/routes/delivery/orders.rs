@@ -347,7 +347,7 @@ pub fn stop_effect(
 pub const ORDER_SUMMARY: &str = "jsonb_build_object('id', o.id, 'order_no', o.order_no, 'type', t.key, \
     'status', o.status, 'revision', o.revision, 'customer_name', o.customer_name, 'address_text', o.address_text, \
     'lat', o.lat, 'lng', o.lng, 'pickup_location', o.pickup_location, 'geocode_status', o.geocode_status, 'booked_date', o.booked_date, \
-    'window_start', o.window_start, 'window_end', o.window_end, 'truck_id', o.truck_id, 'store_id', o.store_id, \
+    'window_start', o.window_start, 'window_end', o.window_end, 'truck_id', o.truck_id, 'store_id', o.store_id, 'rep_id', o.rep_id, \
     'payment_status', o.payment_status, 'opted_out', o.opted_out_at IS NOT NULL)";
 
 /// SQL condition: the order `o` has a stop on a route driven by `$n`.
@@ -373,7 +373,7 @@ impl Locked {
         s(&self.order, "status").unwrap_or_default().to_string()
     }
     pub fn type_key(&self) -> String {
-        s(&self.otype, "key").unwrap_or_default().to_string()
+        s(&self.otype, "key").unwrap_or_default().split("__").next().unwrap_or_default().to_string()
     }
 }
 
@@ -821,7 +821,7 @@ async fn list(
         Some(ctx.user_id.clone())
     };
     let sql = format!(
-        "SELECT {ORDER_SUMMARY}, o.created_at, o.id FROM dl_orders o JOIN dl_order_types t ON t.id = o.type_id \
+        "SELECT {ORDER_SUMMARY} || jsonb_build_object('preview_item',(SELECT jsonb_build_object('description',i.description,'is_removal',i.is_removal) FROM dl_items i WHERE i.order_id=o.id ORDER BY i.position LIMIT 1)), o.created_at, o.id FROM dl_orders o JOIN dl_order_types t ON t.id = o.type_id \
          WHERE o.workspace_id = $1 AND ($2::text IS NULL OR o.status = $2) AND ($3::date IS NULL OR o.booked_date = $3) \
          AND ($4::text IS NULL OR o.truck_id = $4) AND ($5::text IS NULL OR o.store_id = $5) \
          AND ($6::text IS NULL OR lower(o.order_no || ' ' || coalesce(o.customer_name, '')) LIKE '%' || $6 || '%') \
@@ -981,7 +981,7 @@ async fn create(
     row.insert("type_id".into(), json!(type_id));
     row.insert("status".into(), json!("draft"));
     row.insert("created_by".into(), json!(ctx.actor()));
-    if type_key == "transfer" {
+    if type_key.split("__").next() == Some("transfer") {
         row.insert("transfer".into(), json!(true));
     }
     insert_row(&mut tx, "dl_orders", &row).await?;
@@ -1049,6 +1049,18 @@ async fn patch_order(
     let mut fields: Vec<&str> = ORDER_FIELDS.to_vec();
     fields.extend_from_slice(PATCH_ONLY_FIELDS);
     let mut set = pick(&b, &fields);
+    if let Some(key) = b.get("type_key").and_then(Value::as_str) {
+        if l.otype["key"] != key {
+            if l.order["status"] != "draft" {
+                return Err(DlError::bad("Only drafts can switch order types."));
+            }
+            let type_id: String = sqlx::query_scalar("SELECT id FROM dl_order_types WHERE workspace_id=$1 AND key=$2")
+                .bind(&ctx.workspace_id).bind(key).fetch_optional(&mut *tx).await?
+                .ok_or_else(|| DlError::bad("Unknown order type."))?;
+            set.insert("type_id".into(),json!(type_id));
+            set.insert("transfer".into(),json!(key.split("__").next()==Some("transfer")));
+        }
+    }
     let geocode = clean_order_fields(&mut tx, &ctx.workspace_id, &mut set).await?;
     if set.contains_key("order_no") || set.contains_key("store_id") {
         let order_no = set

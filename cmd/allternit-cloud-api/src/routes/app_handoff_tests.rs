@@ -16,6 +16,7 @@ async fn setup() -> (Router, PgPool) {
     for (name, sql) in [
         ("085", include_str!("../../migrations_pg/085_artifacts_v2.sql")),
         ("161", include_str!("../../migrations_pg/161_apps_mcp_2026.sql")),
+        ("192", include_str!("../../migrations_pg/192_hosted_app_updates.sql")),
         ("162", include_str!("../../migrations_pg/162_app_handoff.sql")),
     ] {
         sqlx::raw_sql(sql).execute(&state.db).await.unwrap_or_else(|e| panic!("{name} applies: {e}"));

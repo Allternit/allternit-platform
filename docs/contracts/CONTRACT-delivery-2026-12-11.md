@@ -451,7 +451,7 @@ A **hold** is `{id, kind, to_role, to_last4, recipient_label, body, body_hash, e
 ## 9. MCP server `/mcp/delivery` (S9, `mcp_edge_delivery.rs`)
 
 - Served by cloud-api itself (not relayed to a runtime), streamable HTTP like `/mcp/phone`. Metadata at `/.well-known/oauth-protected-resource/mcp/delivery` with `resource = <MCP_PUBLIC_URL>/delivery`, scopes `profile`, `delivery:read`, `delivery:write`. A Clerk `profile` token passes with both (Clerk cannot mint custom scopes). Project keys and CLI keys are refused. Callers see only their own memberships; `workspace_id` is optional when they have one workspace.
-- `resources/list` and `resources/read`: `ui://allternit/delivery`, mimeType `text/html;profile=mcp-app`, body = `cmd/allternit-cloud-api/assets/delivery-crew.v1.html` (S11, `include_str!`). Empty CSP connect/resource domains except OpenFreeMap tiles (`https://tiles.openfreemap.org`) for the map. The app reaches data only through the app-only tools below.
+- `resources/list` and `resources/read`: `ui://allternit/delivery`, mimeType `text/html;profile=mcp-app`, body = active private artifact version, resolved by crew membership and verified by digest (migration 191). Empty CSP connect/resource domains except OpenFreeMap tiles (`https://tiles.openfreemap.org`) for the map. The app reaches data only through the app-only tools below.
 - `delivery_today` and `delivery_week` carry `_meta.ui.resourceUri = "ui://allternit/delivery"`.
 - **Every tool that can cause a text returns a hold in `pending_texts`, never a sent text.** A model-visible tool MUST NOT approve a hold. Approval exists only as the app-only tool `delivery_approve_texts`, which requires `surface` and is refused (`review_required`) unless it is one of the §11.4 review surfaces.
 - Tool errors use `isError: true` and `structuredContent: {"error":"<code>"}` with §6.2 codes.
@@ -769,7 +769,7 @@ S3 creates `routes/delivery/mod.rs` declaring **every** submodule below with a s
 | S8 | `routes/delivery/texts.rs` (holds, hash, approve, deny, templates render, quiet hours, opt-out, caps), `routes/delivery/outbox.rs` (sender phone, claim, result, inbound); `docs/contracts/CONTRACT-native-bridge-2026-12-04.md` (add §13 from §11.9 only) |
 | S9 | `routes/mcp_edge_delivery.rs`; one merge line in `routes/mcp_edge.rs`; tests |
 | S10 | `routes/delivery/notify.rs` (crew push, customer web push, `dl_customer_push` routes) |
-| S11a, S11b | `cmd/allternit-cloud-api/assets/delivery-crew.v1.html` (S11b appends; one lane at a time), plus the Apps shelf registration file S11a finds and names in its PR |
+| S11a, S11b | Private artifact release outside the platform binary, plus the Apps shelf registration file S11a finds and names in its PR |
 | S12 | `allternit-ai/app-host-worker/src/track.ts`, `allternit-ai/app-host-worker/src/index.ts` (one route), `allternit/cmd/allternit-cloud-api` reserved-slug list entry for `track` (named in the PR) |
 | S13 | `allternit-ai/src/lib/artifacts/runtime/types.ts`, `src/lib/ai/mcp/sandbox-proxy.ts`, `src/components/share/ShareTargetView.tsx` (+ the share handler it uses) |
 | S14 | Android `McpAppHost.kt`; new `feature/delivery` location service; manifest; share intent; push |

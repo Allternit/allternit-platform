@@ -1066,7 +1066,7 @@ async fn optimize(
     {
         return Err(conflict());
     }
-    let orders: Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(o.*) || jsonb_build_object('type_key',t.key) FROM dl_orders o JOIN dl_order_types t ON t.id=o.type_id AND t.workspace_id=o.workspace_id WHERE o.workspace_id=$1 AND o.booked_date=$2 AND o.status='booked' AND (o.truck_id IS NULL OR o.truck_id=ANY($3)) ORDER BY o.id FOR UPDATE OF o,t").bind(&ctx.workspace_id).bind(input.date).bind(&ids).fetch_all(&mut *tx).await?;
+    let orders: Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(o.*) || jsonb_build_object('type_key',split_part(t.key,'__',1)) FROM dl_orders o JOIN dl_order_types t ON t.id=o.type_id AND t.workspace_id=o.workspace_id WHERE o.workspace_id=$1 AND o.booked_date=$2 AND o.status='booked' AND (o.truck_id IS NULL OR o.truck_id=ANY($3)) ORDER BY o.id FOR UPDATE OF o,t").bind(&ctx.workspace_id).bind(input.date).bind(&ids).fetch_all(&mut *tx).await?;
     let mut prepared = Vec::new();
     for mut order in orders {
         // Exclude an order scheduled on an unselected truck, even if its

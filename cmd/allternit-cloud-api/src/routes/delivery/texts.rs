@@ -609,6 +609,7 @@ pub async fn approve(
             validate(&mut tx,&m).await?;
             if let Some(code)=blocked(&mut tx,&ctx.workspace_id,s(&m,"to_e164"),true).await? {return Err(err(code));}
             allowed(&mut tx,ctx,&m).await?;
+            super::records::approved(&mut tx,&m).await?;
             sqlx::query("UPDATE dl_messages SET status='queued',approved_by=$2,approved_at=now(),surface=$3,updated_at=now() WHERE id=$1").bind(&a.message_id).bind(ctx.actor()).bind(surface).execute(&mut *tx).await?;
             let event=log_event(&mut tx,&ctx.workspace_id,Some(s(&m,"order_id")),None,&ctx.actor(),"text.approved",json!({"message_id":a.message_id}),false).await?;
             let users: Vec<String>=sqlx::query_scalar("SELECT user_id FROM dl_sender_phones WHERE workspace_id=$1 AND active").bind(&ctx.workspace_id).fetch_all(&mut *tx).await?;
@@ -947,6 +948,7 @@ pub(super) mod integration_tests {
             .execute(&mut *migration).await.unwrap();
         sqlx::raw_sql(include_str!("../../../migrations_pg/184_delivery.sql"))
             .execute(&mut *migration).await.unwrap();
+        sqlx::raw_sql(include_str!("../../../migrations_pg/190_delivery_crew_records.sql")).execute(&mut *migration).await.unwrap();
         sqlx::raw_sql(include_str!("../../../migrations_pg/185_delivery_equipment.sql"))
             .execute(&mut *migration).await.unwrap();
         sqlx::query("SELECT set_config('search_path',current_schema(),false)")

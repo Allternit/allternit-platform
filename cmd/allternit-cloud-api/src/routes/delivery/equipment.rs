@@ -12,6 +12,16 @@ pub fn validate_profile(profile: &Value) -> DlResult<()> {
                 if value.as_str().is_some_and(|v| {
                     ["pickup_trailer", "pickup", "van", "box_truck", "other"].contains(&v)
                 }) => {}
+            "trim"
+                if value.as_str().is_some_and(|v| {
+                    v.chars().count() <= 60 && !v.chars().any(char::is_control)
+                }) => {}
+            "paint"
+                if value.as_str().is_some_and(|v| {
+                    v.len() == 7
+                        && v.starts_with('#')
+                        && v[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                }) => {}
             "measurements_confirmed" if value.is_boolean() => {}
             "bed_length_in" | "bed_width_in" | "bed_height_in" | "trailer_length_in"
             | "trailer_width_in" | "trailer_height_in" => {
@@ -136,7 +146,7 @@ impl Zone {
                             l: r.l - placed_l,
                         });
                     }
-                    self.placements.push(json!({"description":item["description"],"order_no":order,"seq":seq,"piece":piece,"x_in":r.x,"y_in":r.y,"width_in":placed_w,"length_in":placed_l,"rotated":rotated}));
+                    self.placements.push(json!({"description":item["description"],"order_no":order,"seq":seq,"piece":piece,"x_in":r.x,"y_in":r.y,"width_in":placed_w,"length_in":placed_l,"rotated":rotated,"height_in":item["height_in"],"sku":item["sku"],"is_removal":item["is_removal"]}));
                     if let Some(weight) = item["weight_lb"].as_f64() {
                         self.weight += weight;
                     } else {
@@ -159,14 +169,32 @@ pub fn load_plan(rows: &[Value], profile: &Value) -> Value {
     ];
     let mut unresolved = vec![];
     let mut total = 0_u64;
-    // Last delivery is deepest in the load. Removals are separately reserved, never counted as already loaded.
+    // A completed collection occupies floor space until its dump stop.
+    let dumped: std::collections::HashSet<&str> = rows
+        .iter()
+        .filter(|r| r["kind"] == "dump" && r["status"] == "done")
+        .filter_map(|r| r["order_id"].as_str())
+        .collect();
+    if !matches!(
+        profile["vehicle_type"].as_str(),
+        None | Some("pickup_trailer")
+    ) {
+        zones.retain(|z| z.key != "trailer");
+    }
+    // Pack later deliveries deepest. Only include completed collections still aboard.
     for row in rows.iter().rev().filter(|r| {
-        r["kind"] == "delivery"
-            && r["status"] != "done"
-            && r["status"] != "skipped"
-            && r["order_status"] != "cancelled"
+        (r["kind"] == "removal"
+            && r["status"] == "done"
+            && !r["order_id"].as_str().is_some_and(|id| dumped.contains(id)))
+            || r["kind"] == "delivery"
+                && r["status"] != "done"
+                && r["status"] != "skipped"
+                && r["order_status"] != "cancelled"
     }) {
-        for item in row["items"].as_array().into_iter().flatten() {
+        for source in row["items"].as_array().into_iter().flatten() {
+            let mut item = source.clone();
+            item["is_removal"] = json!(row["kind"] == "removal");
+            let item = &item;
             let qty = item["qty"].as_u64().unwrap_or(0);
             total += qty;
             let mut unplaced = 0_u64;
@@ -253,6 +281,25 @@ mod tests {
             assert!(validate_profile(&v).is_err());
         }
         assert!(validate_profile(&json!({"vehicle_type":"pickup_trailer","bed_length_in":79,"trailer_length_in":144,"trailer_width_in":null,"measurements_confirmed":false})).is_ok());
+    }
+    #[test]
+    fn dump_only_clears_matching_order_and_pickup_has_no_trailer() {
+        let profile = json!({"vehicle_type":"pickup","paint":"#ed2345","trim":"Crew cab","bed_length_in":78,"bed_width_in":50});
+        assert!(validate_profile(&profile).is_ok());
+        assert!(validate_profile(&json!({"paint":"url(x)"})).is_err());
+        let item = json!({"description":"old chair","length_in":25,"width_in":24,"qty":1});
+        let p = load_plan(
+            &[
+                json!({"kind":"removal","seq":1,"order_id":"a","status":"done","items":[item]}),
+                json!({"kind":"removal","seq":2,"order_id":"b","status":"done","items":[item]}),
+                json!({"kind":"dump","seq":3,"order_id":"b","status":"done"}),
+            ],
+            &profile,
+        );
+        assert_eq!(p["zones"].as_array().unwrap().len(), 1);
+        assert_eq!(p["item_count"], 1);
+        assert_eq!(p["zones"][0]["placements"][0]["is_removal"], true);
+        assert_eq!(p["zones"][0]["placements"][0]["seq"], 1);
     }
     #[test]
     fn unknown_width_never_becomes_a_fit_claim() {
