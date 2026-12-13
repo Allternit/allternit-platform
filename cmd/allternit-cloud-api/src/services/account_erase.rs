@@ -53,6 +53,7 @@ pub const RETAIN: &[(&str, &str)] = &[
     ("inference_usage", "finance: token counts and cost, no content"),
     ("platform_org_policies", "organization settings, keyed by org; the spend alert address belongs to the org"),
     ("artifact_versions", "versions of other people's artifacts, author cleared"),
+    ("drive_google_cleanup", "pending revoke/delete queue: it must outlive the account so the worker can revoke the Google grant and delete the copies, then it deletes each row"),
 ];
 
 /// `(table, condition)`, run in this order with the user id as `$1`. A table
@@ -71,6 +72,9 @@ pub const ERASE: &[(&str, &str)] = &[
     // Invites in this person's own sessions also cascade with interpret_sessions.
     ("interpret_guests", "invite_id IN (SELECT id FROM interpret_guest_invites WHERE created_by = $1)"),
     ("interpret_guest_invites", "created_by = $1"),
+    // Human reviews of this person's own sessions (they also cascade). A review
+    // they asked for or were assigned in someone else's session is scrubbed below.
+    ("interpret_reviews", "session_id IN (SELECT id FROM interpret_sessions WHERE owner_user_id = $1)"),
     ("interpret_sessions", OWNER_USER),
     // Languages, consent and device profile (migration 188).
     ("interpret_profiles", USER),
@@ -85,6 +89,8 @@ pub const ERASE: &[(&str, &str)] = &[
     ("dl_events", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
     ("dl_orders", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
     ("dl_routes", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
+    // Store reps (names, phones, emails) of a sole-owner workspace; they also cascade with it.
+    ("dl_reps", "workspace_id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
     ("dl_workspaces", "id IN (SELECT m.workspace_id FROM dl_members m WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM dl_members other WHERE other.workspace_id = m.workspace_id AND other.role = 'owner' AND other.user_id <> $1))"),
     // A member's location, membership, sender and invitations in others' workspaces.
     ("dl_pings", USER),
@@ -198,6 +204,16 @@ pub const ERASE: &[(&str, &str)] = &[
     ("artifact_storage", USER),
     ("artifact_library_archives", USER),
     ("motion_render_jobs", USER),
+    // Published sites, their publish history and the linked Google Business
+    // location of this person's apps (migrations 192, 195, 200). All cascade
+    // with the artifact; listed so the owner columns are classified.
+    ("hosted_sites", OWNER),
+    ("hosted_app_history", OWNER),
+    ("svc_google_locations", OWNER),
+    // A brain grant is this person's consent to spend on service requests,
+    // including on a co-owned workspace's app: it ends with the account
+    // (migration 198). Another owner can grant again.
+    ("svc_brains", "granted_by = $1"),
     ("artifacts", OWNER),
     // Runs, schedules, tasks.
     ("mirror_sessions", USER),
@@ -220,6 +236,8 @@ pub const ERASE: &[(&str, &str)] = &[
     ("hosted_runtime_usage_sessions", USER),
     ("hosted_runtime_instances", USER),
     ("cloud_phones", USER),
+    // Mac and Windows device capability reports (migration 193).
+    ("device_capabilities", "account_id = $1"),
     ("computer_pairing_codes", USER),
     ("paired_computers", USER),
     // Alert incidents (migration 157) go before the rules they point at, then
@@ -385,6 +403,14 @@ const SCRUB: &[&str] = &[
     "UPDATE dl_payment_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
     "UPDATE dl_app_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
     "UPDATE dl_routes SET driver_ids = array_remove(driver_ids, $1) WHERE $1 = ANY(driver_ids)",
+    "UPDATE dl_app_releases SET published_by = 'deleted' WHERE published_by = $1 OR published_by = 'user:' || $1",
+    // Service requests on an app this person staffed but did not own: the
+    // business keeps its review, proof and media decisions, not who made them.
+    // These columns are NOT NULL once a row is approved or completed.
+    "UPDATE svc_media SET reviewed_by = 'deleted' WHERE reviewed_by = $1",
+    "UPDATE svc_reviews SET decided_by = 'deleted' WHERE decided_by = $1",
+    "UPDATE svc_journeys SET proof_by = 'deleted' WHERE proof_by = $1",
+    "UPDATE svc_events SET actor = 'deleted' WHERE actor = $1",
     // A share on someone else's computer keeps working; only who made it goes.
     "UPDATE files_shares SET created_by = 'deleted' WHERE created_by = $1",
     // Approvals on another account's Files key keep working; only who approved goes.
@@ -961,6 +987,54 @@ mod tests {
         erase_rows(&db, "crew_b").await.unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM dl_workspaces WHERE id='shared'").await, 0);
         assert_eq!(count(&db, "SELECT count(*) FROM dl_trucks WHERE id='truck'").await, 0);
+        drop_db(db, &base, &name).await;
+    }
+
+    /// Regression (train 20261213-0919): migrations 195-200 added service-request,
+    /// brain-grant and hosted-site tables that account erasure did not cover.
+    /// A co-owner's brain grant must end with their account, their name must leave
+    /// the business's review, media, proof and event records, and the owner's
+    /// published site must stay until the owner's own account goes.
+    #[tokio::test]
+    async fn service_records_drop_a_departed_staffer_and_keep_the_business() {
+        let Some((db, base, name)) = migrated_db().await else {
+            eprintln!("skipped: TEST_DATABASE_URL must permit creating a database");
+            return;
+        };
+        db.execute("INSERT INTO users(id,email,name) VALUES ('owner_b','b@example.test','B'),('staff_a','a@example.test','A');
+            INSERT INTO artifacts(id,owner_id,kind,title) VALUES ('app','owner_b','app','Shop');
+            INSERT INTO dl_workspaces(id,name,brand_name,created_by) VALUES ('ws','Shop','Shop','owner_b');
+            INSERT INTO dl_members(workspace_id,user_id,role) VALUES ('ws','owner_b','owner'),('ws','staff_a','owner');
+            INSERT INTO hosted_sites(artifact_id,owner_id,host) VALUES ('app','owner_b','site-0123456789abcdef');
+            INSERT INTO svc_brains(artifact_id,granted_by,workspace_id) VALUES ('app','staff_a','ws');
+            INSERT INTO hosted_forms(artifact_id,handle,spec,enabled) VALUES ('app','shop','{}',true);
+            INSERT INTO svc_config(artifact_id,workspace_id,enabled,config) VALUES ('app','ws',true,'{}');
+            INSERT INTO svc_requests(id,artifact_id,form_key,customer_hash,secrets,receipt) VALUES ('q','app','customer','hash','sealed','receipt');
+            INSERT INTO svc_events(request_id,kind,actor) VALUES ('q','status','staff_a'),('q','submitted','customer');
+            INSERT INTO svc_reviews(id,request_id,role,rating,comment,recommend,consent,approved,decided_by,decided_at)
+              VALUES ('r','q','customer',5,'Great',true,true,true,'staff_a',now());
+            INSERT INTO svc_journeys(request_id,started_at,completed_at,proof_ids,proof_by,proof_at)
+              VALUES ('q',now()-interval '1 hour',now(),'{p}','staff_a',now());
+            INSERT INTO svc_media(id,artifact_id,request_id,uploader_role,actor,kind,name,mime,size,state,received,data,item,reviewed_by)
+              VALUES ('m','app','q','customer','','room','x','image/png',1,'ready',1,decode('00','hex'),'0','staff_a');")
+            .await.unwrap();
+        erase_rows(&db, "staff_a").await.unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM svc_brains").await, 0, "the departed staffer's brain grant ends");
+        assert_eq!(count(&db, "SELECT count(*) FROM svc_requests WHERE id='q'").await, 1, "the business keeps its request");
+        assert_eq!(count(&db, "SELECT count(*) FROM hosted_sites WHERE artifact_id='app'").await, 1, "the owner's site stays");
+        for (sql, table) in [
+            ("SELECT count(*) FROM svc_reviews WHERE decided_by='deleted'", "svc_reviews"),
+            ("SELECT count(*) FROM svc_journeys WHERE proof_by='deleted' AND completed_at IS NOT NULL", "svc_journeys"),
+            ("SELECT count(*) FROM svc_media WHERE reviewed_by='deleted'", "svc_media"),
+            ("SELECT count(*) FROM svc_events WHERE actor='deleted'", "svc_events"),
+        ] {
+            assert_eq!(count(&db, sql).await, 1, "{table} keeps the record without the staffer");
+        }
+        let left: i64 = count(&db, "SELECT (SELECT count(*) FROM svc_reviews WHERE decided_by='staff_a') + (SELECT count(*) FROM svc_journeys WHERE proof_by='staff_a') + (SELECT count(*) FROM svc_media WHERE reviewed_by='staff_a') + (SELECT count(*) FROM svc_events WHERE actor='staff_a')").await;
+        assert_eq!(left, 0);
+        erase_rows(&db, "owner_b").await.unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM hosted_sites").await, 0, "the site goes with its owner");
+        assert_eq!(count(&db, "SELECT count(*) FROM svc_requests").await, 0);
         drop_db(db, &base, &name).await;
     }
 
