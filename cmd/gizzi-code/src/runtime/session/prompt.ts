@@ -40,6 +40,7 @@ import { InstructionPrompt } from "@/runtime/session/instruction"
 import { Plugin } from "@/runtime/integrations/plugin"
 import PROMPT_PLAN from "@/runtime/session/prompt/plan.txt"
 import BUILD_SWITCH from "@/runtime/session/prompt/build-switch.txt"
+import { ResourceNotices } from "./execution-policy"
 import MAX_STEPS from "@/runtime/session/prompt/max-steps.txt"
 import WRAP_UP from "@/runtime/session/prompt/wrap-up.txt"
 import { defer } from "@/shared/util/defer"
@@ -822,6 +823,7 @@ const message = await createUserMessage(input)
     let lean = false
     let guidancePinned = false
     const guidanceStartedAt = Date.now()
+    const resourceNotices = new ResourceNotices()
 
     // Structured output state
     // Note: On session resumption, state is reset but outputFormat is preserved
@@ -1485,7 +1487,7 @@ const message = await createUserMessage(input)
       // Claude 4.6+ returns a 400 on an assistant prefill: the step-limit notice rides the tail instead.
       const claudeRoute = model.api.id.toLowerCase().includes("claude")
       if (isLastStep && claudeRoute) tail.push(MAX_STEPS)
-      if (lean) {
+      if (resourceNotices.take(guard!.remainingWallClockMs(), guard!.limits.turnWallClockMs)) {
         const assistants = msgs.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
         const costs = await Promise.all(assistants.map(async (m) => {
           const pricedModel = m.providerID === model.providerID && m.modelID === model.id ? model
@@ -1499,7 +1501,10 @@ const message = await createUserMessage(input)
         const childAssistants = childMessages.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
         const meter = { turn: msgs.filter((m) => m.info.role === "user").length, step,
           contextTokens: Token.estimate(JSON.stringify({ system, messages: MessageV2.toModelMessages(msgs, model), tools: Object.fromEntries(Object.entries(tools).map(([k, v]) => [k, { description: v.description, inputSchema: v.inputSchema }])) })),
-          contextSource: "runtime_estimate", usageScope: "stored_assistant_messages", elapsedMs: Date.now() - guidanceStartedAt,
+          contextSource: "runtime_estimate", usageScope: "stored_assistant_messages", sessionElapsedMs: Date.now() - guidanceStartedAt,
+          wallClockScope: "current_turn_slice", limitMs: guard!.limits.turnWallClockMs,
+          elapsedMs: guard!.limits.turnWallClockMs - guard!.remainingWallClockMs(), remainingMs: guard!.remainingWallClockMs(),
+          goalRemainingMs: (() => { const goal = GoalEngine.getCurrentGoal(sessionID); return goal?.state === "in_progress" ? GoalEngine.remainingWallClockMs(goal.id) : null })(),
           inputTokens: assistants.reduce((n, m) => n + m.tokens.input, 0),
           cacheReadTokens: assistants.reduce((n, m) => n + m.tokens.cache.read, 0),
           cacheWriteTokens: assistants.reduce((n, m) => n + m.tokens.cache.write, 0),
@@ -1794,6 +1799,7 @@ const message = await createUserMessage(input)
           } satisfies MessageV2.TextPart)
           // New goal slice: fresh guardrail counters and wall clock.
           guard.reset()
+          resourceNotices.reset()
           turnStepBase = step
           armWallClock(guard)
           continue
@@ -3114,7 +3120,7 @@ Build the plan incrementally in this file. It is the only file you may edit.
 ## Workflow
 1. Explore. Start with the explore subagent. Use one agent when the scope is small or the files are known; use up to three in parallel, each with its own search focus, when the scope is wide. Plan mode is also used outside code, so adapt the exploration to the task.
 2. Ask the user only about intent and tradeoffs that the repo or files cannot answer, with the question tool, two to four options and a recommended default. Do not use the question tool to ask whether the plan is okay.
-3. Design. Unless the task is trivial, have a plan agent check your approach against what you found. Give it the filenames, constraints and code paths you traced.
+3. Design the approach from the evidence. Use an independent plan review when task risk or an unresolved tradeoff justifies its context and coordination cost. Give any reviewer the relevant filenames, constraints and code paths.
 4. Write the final plan to the plan file: your recommended approach only, the files or places that change, ordered steps, edge cases, and a done check for each step. Keep it compact.
 5. End the turn by asking a question or by calling plan_exit. Approval is requested only through plan_exit.
 

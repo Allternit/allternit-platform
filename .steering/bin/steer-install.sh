@@ -22,7 +22,9 @@ skip() { printf '  [skip] %s\n' "$1"; }
 
 echo "== kimi =="
 KIMI_HOME="${KIMI_CODE_HOME:-$HOME/.kimi-code}"
-if [ -f "$KIMI_HOME/config.toml" ] && grep -q 'steer-stop\.sh' "$KIMI_HOME/config.toml"; then
+if [ "${ALLTERNIT_CHECKPOINT_REVIEW:-0}" != "1" ]; then
+  skip "checkpoint Stop review is opt-in"
+elif [ -f "$KIMI_HOME/config.toml" ] && grep -q 'steer-stop\.sh' "$KIMI_HOME/config.toml"; then
   skip "Stop hook already registered in $KIMI_HOME/config.toml"
 else
   mkdir -p "$KIMI_HOME"; touch "$KIMI_HOME/config.toml"
@@ -119,22 +121,7 @@ EOF
   ok "added Agent Trees hooks to $KIMI_HOME/config.toml"
 fi
 
-if [ -f "$KIMI_HOME/config.toml" ] && grep -q 'git-discipline-gate\.sh' "$KIMI_HOME/config.toml"; then
-  skip "git-discipline gate already registered in $KIMI_HOME/config.toml"
-else
-  mkdir -p "$KIMI_HOME"; touch "$KIMI_HOME/config.toml"
-  cat >> "$KIMI_HOME/config.toml" <<'EOF'
-
-# Git-discipline gate: a session cannot end while the shared checkout is
-# detached, behind/ahead origin/main, or holding unmerged stale branches
-# (AGENTS.md commandment 6). Runs before the steering Stop consult.
-[[hooks]]
-event = "Stop"
-command = "bash .steering/bin/git-discipline-gate.sh"
-timeout = 60
-EOF
-  ok "added git-discipline Stop gate to $KIMI_HOME/config.toml"
-fi
+# Git discipline remains a manual landing diagnostic, not a Stop hook.
 
 echo "== Claude Code =="
 if [ -f "$REPO/.claude/settings.json" ]; then
@@ -151,7 +138,6 @@ import json, os, sys
 home = sys.argv[1]
 path = os.path.join(home, "hooks.json")
 stop_entry = {"type": "command", "command": "bash .steering/bin/steer-stop.sh", "timeout": 600}
-gate_entry = {"type": "command", "command": "bash .steering/bin/git-discipline-gate.sh", "timeout": 60}
 commit_gate_entry = {"type": "command", "command": "bash .steering/bin/steer-pre-commit-gate.sh", "timeout": 600}
 wt_entry = {"type": "command", "command": "bash .steering/bin/session-worktree.sh", "timeout": 10}
 guard_entry = {"type": "command", "command": "bash .steering/bin/guard-main-checkout.sh", "timeout": 10}
@@ -168,6 +154,8 @@ for event, entry, matcher in (("Stop", stop_entry, None), ("PreToolUse", commit_
                               ("UserPromptSubmit", wt_entry, None), ("PreToolUse", guard_entry, "Bash|shell"),
                               ("PreToolUse", build_guard_entry, "Bash|shell"),
                               ("PreToolUse", tree_guard_entry, "Bash|shell"), ("PostToolUse", tree_ckpt_entry, None)):
+    if event == "Stop" and os.environ.get("ALLTERNIT_CHECKPOINT_REVIEW") != "1":
+        continue
     groups = cfg["hooks"].setdefault(event, [])
     # Whole command: "guard" alone would also match guard-main-checkout.sh.
     if any(" ".join(entry["command"].split()[1:]) in h.get("command", "")
@@ -180,12 +168,6 @@ for event, entry, matcher in (("Stop", stop_entry, None), ("PreToolUse", commit_
     groups.append(group)
     changed = True
     print(f"  [ok] added {event} hook to hooks.json")
-# git-discipline gate: deterministic, runs before the steering Stop consult.
-stop_groups = cfg["hooks"].setdefault("Stop", [])
-if not any("git-discipline-gate" in h.get("command", "") for g in stop_groups for h in g.get("hooks", [])):
-    stop_groups.insert(0, {"hooks": [gate_entry]})
-    changed = True
-    print("  [ok] added git-discipline Stop gate to hooks.json (first in Stop order)")
 if changed:
     with open(path, "w") as f:
         json.dump(cfg, f, indent=2)

@@ -1,3 +1,4 @@
+import { GuidanceEvaluation } from "@/runtime/session/guidance-evidence"
 import { Log } from "@/shared/util/log"
 import path from "path"
 import { pathToFileURL } from "url"
@@ -1281,9 +1282,8 @@ export namespace Config {
   export const Info = z
     .object({
       guidance: z.object({
-        autoEvidence: z.array(z.object({ version: z.literal(1), id: z.string().min(1),
-          providerID: z.string().min(1), modelID: z.string().min(1), task: z.string().min(1),
-          environment: z.string().min(1), profile: z.literal("lean") })).optional(),
+        autoEvidence: z.array(GuidanceEvaluation).optional(),
+        environmentID: z.string().min(1).optional().describe("Versioned deployment identity for Auto evidence; local/unspecified cannot authorize Lean."),
       }).optional().describe("Explicit versioned Guidance evaluation evidence. Without an exact model/task/environment match Auto uses Full."),
       $schema: z.string().optional().describe("JSON schema reference for configuration validation"),
       theme: z.string().optional().describe("Theme name to use for the interface"),
@@ -1439,8 +1439,9 @@ export namespace Config {
           checks: z
             .array(z.string())
             .optional()
-            .describe("Shell commands run after each goal round (default: detected typecheck/test or cargo check)"),
-          review: z.boolean().optional().describe("Run the independent reviewer after each goal round (default: true)"),
+            .describe("Explicit goal verification commands; no commands are inferred. Build-train repositories defer these commands to the train."),
+          review: z.boolean().optional().describe("Enable independent goal review (default: true, when workspace inputs change)."),
+          cadence: z.enum(["changes", "round"]).optional().describe("Goal verification cadence, independent of Guidance (default: changes)."),
         })
         .optional(),
       routing: z

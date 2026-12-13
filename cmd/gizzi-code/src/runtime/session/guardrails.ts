@@ -1,10 +1,9 @@
 import z from "zod/v4"
 import { BusEvent } from "@/shared/bus/bus-event"
+import { executionLimits } from "./execution-policy"
 import {
   GUARDRAIL_DEFAULTS_VERSION,
   STUCK_DEFAULTS,
-  TURN_LIMIT_CEILING,
-  TURN_LIMIT_DEFAULTS,
   type AgentKind,
   type TurnLimits,
 } from "./guardrail-defaults"
@@ -61,19 +60,11 @@ export namespace Guardrails {
     return "primary"
   }
 
-  function clamp(value: number | undefined, fallback: number, ceiling: number) {
-    if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback
-    return Math.min(Math.floor(value), ceiling)
-  }
-
   /** Versioned default for the agent's kind, overridden by its config, never above the ceiling. */
   export function limits(agent: AgentLike): TurnLimits {
-    const base = TURN_LIMIT_DEFAULTS[agentKind(agent)]
-    return {
-      steps: clamp(agent.steps, base.steps, TURN_LIMIT_CEILING.steps),
-      toolCalls: clamp(agent.maxToolCalls, base.toolCalls, TURN_LIMIT_CEILING.toolCalls),
-      turnWallClockMs: clamp(agent.turnTimeoutMs, base.turnWallClockMs, TURN_LIMIT_CEILING.turnWallClockMs),
-    }
+    return executionLimits(agentKind(agent), {
+      steps: agent.steps, toolCalls: agent.maxToolCalls, turnWallClockMs: agent.turnTimeoutMs,
+    })
   }
 
   /** Deterministic JSON (sorted keys) so `{a,b}` and `{b,a}` are the same action. */

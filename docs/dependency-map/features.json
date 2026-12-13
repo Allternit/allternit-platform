@@ -7244,11 +7244,20 @@
         "allternit/surfaces/docs/api/guidance.mdx",
         "allternit-ai/src/components/session-composer",
         "allternit-ai/src/lib/guidance",
-        "allternit/surfaces/allternit-mobile"
+        "allternit/surfaces/allternit-mobile",
+        "allternit/cmd/gizzi-code/src/runtime/session/execution-policy.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/guidance-evidence.ts",
+        "allternit/cmd/gizzi-code/src/runtime/review/goal-checks.ts"
       ],
       "evidence": [
         "allternit/surfaces/docs/guides/guidance.mdx",
         "allternit/surfaces/docs/api/guidance.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-09",
+          "note": "Harness audit implementation: independent native/Ink resource policy, change-triggered goal review, explicit train-owned checks, sparse resource notices, V2 Auto provenance and descendant evaluation accounting. Source only; live provider verification and benchmarks pending."
+        }
       ]
     },
     {

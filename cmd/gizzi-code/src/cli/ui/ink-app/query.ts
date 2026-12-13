@@ -1,6 +1,7 @@
 // @ts-nocheck
 // biome-ignore-all assist/source/organizeImports: ANT-ONLY import markers must not be reordered
 import { Bus } from '@/shared/bus'
+import { executionLimits, ResourceNotices } from '@/runtime/session/execution-policy'
 import { TuiEvent } from './event'
 import { approveCliTool } from './services/api/cliBrain.js'
 import type { CliToolApproval } from '@/runtime/runtime-driver'
@@ -113,7 +114,7 @@ import { count } from './utils/array.js'
 import { untilToolAbort } from './utils/toolApprovalLifetime'
 import { beginInkGuidance } from './utils/guidanceClient'
 import { isCliBrainModel } from './services/api/cliBrain'
-import { leanTools, LEAN_PROMPT, LEAN_MAX_TURNS, LEAN_DEADLINE_MS } from './query/guidance'
+import { leanTools, LEAN_PROMPT } from './query/guidance'
 import { getWorkspaceSystemPrompt } from '../../../runtime/session/session-context.js'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -201,7 +202,7 @@ export type QueryParams = {
   // from cumulative API usage. See configureTaskBudgetParams in claude.ts.
   taskBudget?: { total: number }
   deps?: QueryDeps
-  inkGuidance?: { seenUsage: Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>; lean: boolean; meter: () => string; usage: { input: number; cacheRead: number; cacheWrite: number; output: number } }
+  inkGuidance?: { seenUsage: Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>; lean: boolean; meter: () => string; notice: () => boolean; usage: { input: number; cacheRead: number; cacheWrite: number; output: number } }
 }
 
 // -- query loop state
@@ -242,11 +243,15 @@ export async function* query(
   let guidance: Awaited<ReturnType<typeof beginInkGuidance>> | undefined
   let lean = false
   const started = Date.now()
-  const deadline = started + LEAN_DEADLINE_MS
+  const limits = executionLimits(sleepAgentId ? 'subagent' : 'primary', { steps: params.maxTurns })
+  const deadline = started + limits.turnWallClockMs
+  const notices = new ResourceNotices()
+  params = { ...params, maxTurns: limits.steps }
   let timeout: ReturnType<typeof setTimeout> | undefined
   const seenUsage = new Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>()
   const usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-  const meter = () => `Guidance meter: elapsed_ms=${Date.now() - started}; input_tokens=${usage.input}; cache_read_tokens=${usage.cacheRead}; cache_write_tokens=${usage.cacheWrite}; output_tokens=${usage.output}; cost=unknown; child_usage=unknown; limit_ms=${LEAN_DEADLINE_MS}; max_iterations=${Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS)}`
+  const meter = () => `Runtime resource status (harness data): elapsed_ms=${Date.now() - started}; input_tokens=${usage.input}; cache_read_tokens=${usage.cacheRead}; cache_write_tokens=${usage.cacheWrite}; output_tokens=${usage.output}; cost=unknown; child_usage=unknown; limit_ms=${limits.turnWallClockMs}; remaining_ms=${Math.max(0, deadline - Date.now())}; max_iterations=${limits.steps}`
+  params = { ...params, inkGuidance: { lean: false, meter, usage, seenUsage, notice: () => notices.take(Math.max(0, deadline - Date.now()), limits.turnWallClockMs) } }
   try {
     guidance = !sleepAgentId && (params.querySource.startsWith('repl_main_thread') || params.querySource === 'sdk')
       ? await beginInkGuidance(params.messages.some(m => m.type === 'assistant'), isCliBrainModel(params.toolUseContext.options.mainLoopModel))
@@ -261,13 +266,12 @@ export async function* query(
       // Freeze this request/tool profile for the trajectory. Refresh affects the
       // wrapped catalog, never replaces shell-only exposure with Full tools.
       params = { ...params, canUseTool: (...args) => untilToolAbort(context.abortController.signal, () => originalCanUseTool(...args)), systemPrompt: asSystemPrompt([LEAN_PROMPT, ...(context.options.customSystemPrompt ? [context.options.customSystemPrompt] : []), ...(context.options.appendSystemPrompt ? [context.options.appendSystemPrompt] : [])]),
-        maxTurns: Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS),
         toolUseContext: { ...context, options: { ...context.options, guidanceProfile: 'lean', tools, refreshTools: () => tools } },
-        inkGuidance: { lean: true, meter, usage, seenUsage },
+        inkGuidance: { lean: true, meter, usage, seenUsage, notice: () => notices.take(Math.max(0, deadline - Date.now()), limits.turnWallClockMs) },
       }
-      timeout = setTimeout(() => context.abortController.abort(new Error('Lean turn time budget exhausted')), LEAN_DEADLINE_MS)
-      timeout.unref?.()
     }
+    timeout = setTimeout(() => params.toolUseContext.abortController.abort(new Error('Turn time budget exhausted')), Math.max(1, deadline - Date.now()))
+    timeout.unref?.()
     if (!lean) await sleepReminderStart(sleepAgentId, params.toolUseContext.options.mainLoopModel)
     const terminal = yield* queryLoop(params, consumedCommandUuids)
     if (lean) yield createSystemMessage(meter(), 'info')
@@ -676,7 +680,7 @@ async function* queryLoop(
     }
 
     if (lean && isCliBrainModel(currentModel)) throw new Error('Lean cannot execute through an external CLI harness; start a new native conversation')
-    if (lean) {
+    if (params.inkGuidance?.notice()) {
       const meterMessage = createUserMessage({ content: `${params.inkGuidance!.meter()}; iteration=${turnCount}; context_tokens_estimate=${tokenCountWithEstimation(messagesForQuery)}; context_source=provider_usage_plus_tail_estimate_or_transcript_estimate`, isMeta: true })
       messagesForQuery.push(meterMessage)
       yield meterMessage

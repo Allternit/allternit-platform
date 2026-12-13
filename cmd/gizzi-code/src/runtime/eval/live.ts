@@ -1,5 +1,6 @@
 // Live eval runner: restore the workspace, run the real agent, check files, grade.
 import fs from "fs/promises"
+import { exportedUsage } from "./usage"
 import os from "os"
 import path from "path"
 import { spawn } from "child_process"
@@ -35,7 +36,7 @@ export interface Attempt {
   tokens: number
   ms: number
   events_path: string
-  accounting?: { costKnown: boolean; tokensKnown: boolean; source: "session_export" | "unavailable"; childUsage: "unknown" }
+  accounting?: { costKnown: boolean; tokensKnown: boolean; source: "session_export" | "unavailable"; childUsage: "included" | "unknown" }
 }
 
 export interface LiveOptions {
@@ -113,10 +114,10 @@ function sessionIdOf(stdout: string): string | undefined {
   }
 }
 
-async function exportCost(argv: string[], sessionID: string, env: NodeJS.ProcessEnv): Promise<{ cost: number; tokens: number; costKnown: boolean; tokensKnown: boolean } | undefined> {
+async function exportCost(argv: string[], sessionID: string, env: NodeJS.ProcessEnv): Promise<{ cost: number; tokens: number; costKnown: boolean; tokensKnown: boolean; childUsage: "included" | "unknown" } | undefined> {
   const out = await new Promise<string>((resolve) => {
     const [cmd, ...args] = argv
-    const child = spawn(cmd!, [...args, "export", sessionID], { env, stdio: ["ignore", "pipe", "ignore"] })
+    const child = spawn(cmd!, [...args, "export", sessionID, "--include-children"], { env, stdio: ["ignore", "pipe", "ignore"] })
     let s = ""
     child.stdout.on("data", (b: Buffer) => (s += b.toString()))
     const t = setTimeout(() => child.kill("SIGKILL"), 120_000)
@@ -127,23 +128,7 @@ async function exportCost(argv: string[], sessionID: string, env: NodeJS.Process
     })
   })
   try {
-    const data = JSON.parse(out)
-    let cost = 0
-    let tokens = 0
-    let count = 0
-    let costKnown = true
-    let tokensKnown = true
-    for (const m of data.messages ?? []) {
-      const info = m.info ?? {}
-      if (info.role !== "assistant") continue
-      count++
-      costKnown &&= typeof info.cost === "number" && Number.isFinite(info.cost) && (info.cost > 0 || info.costKnown === true)
-      tokensKnown &&= typeof info.tokens?.input === "number" && typeof info.tokens?.output === "number"
-      cost += Number(info.cost) || 0
-      const t = info.tokens ?? {}
-      tokens += (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0)
-    }
-    return { cost, tokens, costKnown: count > 0 && costKnown, tokensKnown: count > 0 && tokensKnown }
+    return exportedUsage(JSON.parse(out))
   } catch {
     return undefined
   }
@@ -192,7 +177,13 @@ export async function runLive(opts: LiveOptions): Promise<{ attempts: Attempt[];
         if (opts.model) args.push("--model", opts.model)
         if (i === 0 && opts.guidance) args.push("--guidance", opts.guidance)
         args.push(turn.text)
-        const r = await runGizzi(args, work, env, left, eventsFile, opts.signal)
+        // The model must see the runner's real remaining allowance, not a
+        // two-hour default while its parent will stop it in a few minutes.
+        const configuredTimeout = Number(env.GIZZI_TURN_TIMEOUT_MS)
+        if (env.GIZZI_TURN_TIMEOUT_MS !== undefined && (!Number.isSafeInteger(configuredTimeout) || configuredTimeout < 1)) throw new Error("GIZZI_TURN_TIMEOUT_MS must be a positive integer")
+        const turnEnv = { ...env, GIZZI_TURN_TIMEOUT_MS: String(Math.max(1, Math.floor(Math.min(left,
+          Number.isSafeInteger(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : Infinity)))) }
+        const r = await runGizzi(args, work, turnEnv, left, eventsFile, opts.signal)
         sessionID ??= sessionIdOf(r.stdout)
         if (r.timedOut) timedOut = true
         if (r.timedOut || opts.signal?.aborted || !sessionID) break
@@ -215,7 +206,7 @@ export async function runLive(opts: LiveOptions): Promise<{ attempts: Attempt[];
         const cost = await exportCost(argv, sessionID, env)
         if (cost) {
           trajectory = { ...trajectory, cost_usd: cost.cost, tokens: cost.tokens }
-          accounting = { costKnown: cost.costKnown, tokensKnown: cost.tokensKnown, source: "session_export", childUsage: "unknown" }
+          accounting = { costKnown: cost.costKnown, tokensKnown: cost.tokensKnown, source: "session_export", childUsage: cost.childUsage }
         }
       }
       const graded = gradeAll(trajectory as any, c.graders as any)

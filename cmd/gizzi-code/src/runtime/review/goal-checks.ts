@@ -1,9 +1,11 @@
-import path from "path"
 import { Log } from "@/shared/util/log"
 import { Config } from "@/runtime/context/config/config"
 import { ModelJobs } from "@/runtime/context/config/model-jobs"
 import { ReviewVerdict } from "./verdict"
 import type { Reviewer } from "./index"
+import { createHash } from "node:crypto"
+import { guidancePolicyFingerprint } from "../session/guidance-evidence"
+import { verificationInputs, verificationOwnedByTrain } from "./verification-inputs"
 
 const log = Log.create({ service: "review.goal" })
 
@@ -31,6 +33,8 @@ export namespace GoalRoundChecks {
     /** Model to switch the session to (models.jobs.goalEscalate). */
     escalate?: ModelJobs.ModelRef
     noProgressRounds: number
+    reused?: boolean
+    deferredChecks?: string[]
   }
 
   interface State {
@@ -38,36 +42,13 @@ export namespace GoalRoundChecks {
     repeats: number
     escalated: boolean
     lastReview?: ReviewVerdict.Stored
+    inputKey?: string
+    result?: RoundResult
   }
   const state = new Map<string, State>()
 
   export function reset(sessionID: string) {
     state.delete(sessionID)
-  }
-
-  /** Detect checks: config `goal.checks`, else package.json typecheck/test, else Cargo.toml → cargo check. */
-  export async function detectChecks(cwd: string, configured?: string[]): Promise<string[]> {
-    if (configured) return configured.filter((c) => c.trim())
-    const pkg = await Bun.file(path.join(cwd, "package.json"))
-      .json()
-      .catch(() => undefined)
-    if (pkg?.scripts && typeof pkg.scripts === "object") {
-      const exists = (file: string) => Bun.file(path.join(cwd, file)).exists()
-      const runner = (await exists("bun.lock")) || (await exists("bun.lockb"))
-        ? "bun run"
-        : (await exists("pnpm-lock.yaml"))
-          ? "pnpm run"
-          : (await exists("yarn.lock"))
-            ? "yarn"
-            : "npm run"
-      const checks: string[] = []
-      if (typeof pkg.scripts.typecheck === "string") checks.push(`${runner} typecheck`)
-      const test = pkg.scripts.test
-      if (typeof test === "string" && !/no test specified/i.test(test)) checks.push(`${runner} test`)
-      if (checks.length) return checks
-    }
-    if (await Bun.file(path.join(cwd, "Cargo.toml")).exists()) return ["cargo check"]
-    return []
   }
 
   export async function runCheck(command: string, cwd: string, abort?: AbortSignal): Promise<CheckResult> {
@@ -106,8 +87,11 @@ export namespace GoalRoundChecks {
   export interface Deps {
     review: (input: Reviewer.RunInput) => Promise<ReviewVerdict.Stored | null>
     runCheck: typeof runCheck
-    goalConfig: () => Promise<{ checks?: string[]; review?: boolean } | undefined>
+    goalConfig: () => Promise<{ checks?: string[]; review?: boolean; cadence?: "changes" | "round" } | undefined>
     escalationModel: () => Promise<ModelJobs.ModelRef | undefined>
+    policyIdentity: () => Promise<string>
+    inputs: typeof verificationInputs
+    trainOwnsChecks: typeof verificationOwnedByTrain
   }
 
   async function defaultDeps(): Promise<Deps> {
@@ -117,6 +101,9 @@ export namespace GoalRoundChecks {
       runCheck,
       goalConfig: async () => (await Config.get()).goal,
       escalationModel: () => ModelJobs.jobModel("goalEscalate"),
+      policyIdentity: async () => guidancePolicyFingerprint(await Config.get()),
+      inputs: verificationInputs,
+      trainOwnsChecks: verificationOwnedByTrain,
     }
   }
 
@@ -126,8 +113,18 @@ export namespace GoalRoundChecks {
   ): Promise<RoundResult> {
     const d = { ...(await defaultDeps()), ...deps } as Deps
     const cfg = await d.goalConfig().catch(() => undefined)
+    // No shell commands are inferred from package manifests. Configuration names
+    // the checks, and the build train retains ownership in its repositories.
+    const commands = (cfg?.checks ?? []).filter((command) => command.trim())
+    const deferredChecks = await d.trainOwnsChecks(input.cwd) ? commands : []
+    const identity = cfg?.cadence === "round" ? undefined : await d.inputs(input.cwd)
+    const inputKey = identity ? createHash("sha256").update(JSON.stringify({ policy: await d.policyIdentity(), environment: Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b)), identity, commands, review: cfg?.review !== false, deferredChecks })).digest("hex") : undefined
+    const previousState = state.get(input.sessionID)
+    if (!input.abort?.aborted && inputKey && inputKey === previousState?.inputKey && previousState.result) {
+      return { ...previousState.result, escalate: undefined, reused: true }
+    }
     const checks: CheckResult[] = []
-    for (const command of await detectChecks(input.cwd, cfg?.checks)) {
+    for (const command of deferredChecks.length ? [] : commands) {
       if (input.abort?.aborted) break
       checks.push(await d.runCheck(command, input.cwd, input.abort))
     }
@@ -146,8 +143,13 @@ export namespace GoalRoundChecks {
     const failing = failedChecks.length > 0 || (review !== null && review.verdict !== "PASS")
     const current = state.get(input.sessionID) ?? { repeats: 0, escalated: false }
     if (!failing) {
-      state.set(input.sessionID, { repeats: 0, escalated: current.escalated, lastReview: review ?? current.lastReview })
-      return { checks, review, noProgressRounds: 0 }
+      const result = { checks, review, noProgressRounds: 0, deferredChecks,
+        feedback: deferredChecks.length ? "Configured verification is deferred to the build train; these checks have not run in this session." : undefined }
+      // Failed/aborted reviewers must be retried, never cached as acceptance.
+      const reusable = !input.abort?.aborted && (cfg?.review === false || review !== null)
+      state.set(input.sessionID, { repeats: 0, escalated: current.escalated, lastReview: review ?? current.lastReview,
+        inputKey: reusable ? inputKey : undefined, result })
+      return result
     }
     const fingerprint = ReviewVerdict.fingerprint(
       review ?? { verdict: "PASS", findings: [], unverified: [] },
@@ -161,7 +163,9 @@ export namespace GoalRoundChecks {
       escalate = await d.escalationModel().catch(() => undefined)
       if (escalate) escalated = true
     }
-    state.set(input.sessionID, { fingerprint, repeats, escalated, lastReview: review ?? current.lastReview })
-    return { checks, review, feedback: feedbackText(checks, review), escalate, noProgressRounds: repeats }
+    const result = { checks, review, feedback: feedbackText(checks, review), escalate, noProgressRounds: repeats, deferredChecks }
+    state.set(input.sessionID, { fingerprint, repeats, escalated, lastReview: review ?? current.lastReview,
+      inputKey: input.abort?.aborted ? undefined : inputKey, result })
+    return result
   }
 }

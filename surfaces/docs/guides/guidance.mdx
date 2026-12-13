@@ -33,7 +33,7 @@ Root TUI `gizzi --guidance lean` selects the profile before the first request. I
 
 After execution, a different profile remains pending until a fresh conversation. `/clear` carries the requested selection into the new conversation; a branch inherits the executed profile and retained context. External CLI/fabric models report unsupported. Returning from their retained history requires a fresh native conversation.
 
-Ink Lean disables automatic compaction and model fallback that would rewrite bound thinking. At a context limit it requires explicit recovery. Native HTTP sessions retain their own existing compaction recovery policy. Both paths preserve permissions and enforce bounded execution. These source paths require executable verification before release.
+Resource limits are resolved independently of Full or Lean. Ink Lean disables automatic compaction and model fallback that would rewrite bound thinking. At a context limit it requires explicit recovery. Native HTTP sessions retain their own existing compaction recovery policy. Both paths preserve permissions and enforce bounded execution. These source paths require executable verification before release.
 
 ## Live changes and retained context
 
@@ -61,3 +61,38 @@ The native HTTP runtime's local macOS/Linux bridge and narrow sandbox IPC placem
 Approvals, connector-off checks, revocation, redaction, effect receipts and cancellation remain in the canonical runtime dispatcher. The frontend does not connect directly to MCP servers or receive provider secrets.
 
 See the [API contract](/api/guidance) for state fields and errors, and [Factory agents](/factory/agents) for per-agent startup selection.
+
+
+## Independent execution and verification policy
+
+Full and Lean select guidance and tool exposure. Both native and Ink loops now use the existing native finite resource defaults: primary work has 500 iterations/steps and a two-hour wall-clock ceiling; subagents have 200 and one hour. The loops count work differently, so equal limits do not imply equal completed work. These are existing defaults reused across loops, not newly benchmarked recommendations. Explicit agent limits still apply. This changes Ink Lean from its previous 40-iteration/ten-minute cap and also gives Ink Full a finite shared default.
+
+The runtime environment can set `GIZZI_TURN_MAX_STEPS` and `GIZZI_TURN_TIMEOUT_MS` to positive integers. They apply to either profile, cannot exceed runtime hard ceilings, and cannot widen a smaller explicit agent limit. An invalid value fails startup. Spend limits, permissions and cancellation remain separate.
+
+Both profiles receive resource status at the start and at 25% and 10% wall-clock remaining, instead of on every iteration. Native status identifies the current turn slice, elapsed time, total allowance, remaining time and any goal allowance. Ink status identifies its query allowance and remaining time. Capability context status can still be requested on demand. These notices do not authorize extra work or rewrite history.
+
+Goal verification is independent of Guidance:
+
+```json
+{
+  "goal": {
+    "checks": ["your-authorized-targeted-check"],
+    "review": true,
+    "cadence": "changes"
+  }
+}
+```
+
+Only explicitly configured checks run. Package manifests no longer cause automatic typecheck/test discovery. In Allternit build-train repositories, coding sessions defer configured checks to the train. Independent review remains enabled by default, but unchanged Git workspace inputs and policy reuse the previous result. Changes to tracked or untracked contents, environment, commands or review policy cause another check. Non-Git, oversized or unreadable inputs do not reuse results. For verification that depends on external state or ignored files, use `cadence: "round"` or run an explicit acceptance check. Cached evidence never means that a new deployment or external system was checked.
+
+Context recovery still depends on the execution adapter and a proven provider-safe codec. Resource policy separation does not enable automatic rewriting of bound thinking. Ink Lean still requires explicit recovery; native recovery retains its existing policy. This remains a release verification requirement.
+
+## Evaluation evidence and Auto
+
+Use `gizzi debug guidance-policy` in the actual runtime environment to obtain its `harnessRevision`, `policyFingerprint`, resource limits and deployment identity. This command prints a digest, not the underlying configuration or secrets. Configure a versioned `guidance.environmentID`; the evidence identity combines the actual execution environment with this deployment id (for example `local@mac-v1`). Use `--environment <actual-session-environment-id>` for a remote environment when inspecting its identity. The broad `local` environment and an `unspecified` task cannot authorize Auto Lean.
+
+Auto now requires version 2 evidence with exact provider, model, task and environment, the current harness revision and configuration fingerprint, a report artifact, evaluation and expiry timestamps, and explicit accepted/permissions-passed/accounting-complete results. Version 1 records still parse but no longer authorize Lean. Expired or mismatched evidence keeps fresh Auto sessions on Full; a retained Auto Lean session requires a new session when its evidence no longer matches. No evidence is created or promoted automatically. Treat the artifact as a reviewed evaluation record, not a claim inferred from a model name.
+
+The paired runner records an explicit `frontier` or `supported` cohort, the harness revision, resource policy and configuration fingerprint. Each arm starts in a fresh restored workspace. The live runner passes its remaining outer timeout into the runtime so the model sees the allowance that is actually enforced. The manifest records that outer cap. It still reports `autoEligible: false`: human acceptance and provider-safe recovery verification remain separate. Compare instruction and tool exposure at matched effective resource/recovery policies before attributing improvements to guidance.
+
+`gizzi export <sessionID> --include-children` includes nested worker and reviewer sessions. Live evaluations use this export for total usage. A truncated/missing session tree or an unknown child price leaves total accounting unknown. The UI contract remains Guidance V1 on Desktop, web, phone, PWA, iOS and Android; no client needs a new control for these runtime policies.

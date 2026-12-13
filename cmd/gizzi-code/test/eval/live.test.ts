@@ -19,7 +19,7 @@ const a = process.argv.slice(2)
 if (a[0] === "export") { console.log(JSON.stringify({ messages: [{ info: { role: "assistant", cost: 0.25, tokens: { input: 10, output: 5 } } }] })); process.exit(0) }
 const dir = a[a.indexOf("--dir") + 1]
 const prompt = a[a.length - 1]
-fs.appendFileSync(process.env.EVAL_STUB_LOG, JSON.stringify({ args: a, config: process.env.GIZZI_CONFIG_CONTENT ?? null }) + "\\n")
+fs.appendFileSync(process.env.EVAL_STUB_LOG, JSON.stringify({ args: a, turnTimeout: process.env.GIZZI_TURN_TIMEOUT_MS, config: process.env.GIZZI_CONFIG_CONTENT ?? null }) + "\\n")
 if (prompt.startsWith("write:")) fs.writeFileSync(path.join(dir, "out.txt"), prompt.slice(6))
 if (prompt === "hang") setTimeout(() => {}, 60000)
 else console.log(JSON.stringify({ type: "text", sessionID: "ses_fake", part: { text: "done" } }))
@@ -225,4 +225,12 @@ test("tests: timeout fails", async () => {
   const r = await runChecks(w, [{ type: "tests", command: "sleep 5" }], b, { testsTimeoutMs: 200 })
   expect(r.results[0].pass).toBe(false)
   expect(r.results[0].detail).toContain("timed out")
+})
+
+
+test("the runtime receives the outer runner allowance", async () => {
+  await run(mkCase(), { timeoutMs: 60_000 })
+  const entry = (await logged()).at(-1)
+  expect(Number(entry.turnTimeout)).toBeGreaterThan(0)
+  expect(Number(entry.turnTimeout)).toBeLessThanOrEqual(60_000)
 })

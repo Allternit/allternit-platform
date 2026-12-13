@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { HARNESS_POLICY_REVISION } from "../../src/runtime/session/execution-policy"
+import { guidancePolicyFingerprint, guidanceEnvironmentIdentity } from "../../src/runtime/session/guidance-evidence"
 import { Guidance } from "../../src/runtime/session/guidance"
 import { Session } from "../../src/runtime/session"
 import { SessionStatus } from "../../src/runtime/session/status"
@@ -63,11 +65,22 @@ describe("Guidance durable execution profile", () => {
     await Session.remove(session.id)
   }))
 
-  test("Auto evidence requires exact version/model/task/environment without name inference", () => {
-    const evidence = [{ version: 1 as const, id: "reviewed-v1", providerID: "p", modelID: "m", task: "edit", environment: "local", profile: "lean" as const }]
-    expect(Guidance.resolveAuto(evidence, { providerID: "p", modelID: "m", task: "edit", environment: "local" })?.id).toBe("reviewed-v1")
-    expect(Guidance.resolveAuto(evidence, { providerID: "p", modelID: "m", task: "edit", environment: "vm" })).toBeUndefined()
-    expect(Guidance.resolveAuto(evidence, { providerID: "p", modelID: "m-lean", task: "edit", environment: "local" })).toBeUndefined()
+  test("Auto rejects legacy, expired and mismatched policy evidence", () => {
+    expect(guidanceEnvironmentIdentity("local", "mac-v1")).not.toBe(guidanceEnvironmentIdentity("vm-1", "mac-v1"))
+    const policyFingerprint = guidancePolicyFingerprint({ goal: { review: false } })
+    const context = { providerID: "p", modelID: "m", task: "edit-v1", environment: "mac-v1", policyFingerprint }
+    const evidence = { version: 2 as const, id: "reviewed-v2", ...context, profile: "lean" as const,
+      harnessRevision: HARNESS_POLICY_REVISION, artifact: "local-reviewed-report.json",
+      evaluatedAt: "2026-12-01T00:00:00Z", expiresAt: "2027-01-01T00:00:00Z",
+      accepted: true as const, permissionsPassed: true as const, accountingComplete: true as const }
+    const now = Date.parse("2026-12-09T00:00:00Z")
+    expect(Guidance.resolveAuto([evidence], context, now)?.id).toBe("reviewed-v2")
+    expect(Guidance.resolveAuto([{ ...evidence, version: 1 }], context, now)).toBeUndefined()
+    expect(Guidance.resolveAuto([evidence], { ...context, policyFingerprint: "0".repeat(64) }, now)).toBeUndefined()
+    expect(Guidance.resolveAuto([evidence], { ...context, task: "unspecified" }, now)).toBeUndefined()
+    expect(Guidance.resolveAuto([evidence], { ...context, environment: "local" }, now)).toBeUndefined()
+    expect(Guidance.resolveAuto([evidence], context, Date.parse("2027-01-02T00:00:00Z"))).toBeUndefined()
+    expect(guidancePolicyFingerprint({ goal: { review: true } })).not.toBe(policyFingerprint)
     expect(Guidance.initial("auto")).toMatchObject({ effective: "full", reason: "no_evaluation_evidence" })
   })
 })

@@ -13,8 +13,6 @@ import { toolEndpointFingerprint } from '../utils/toolEndpointFingerprint'
 import { guidanceTransport } from './guidanceTransport'
 import { BASH_TOOL_NAME } from '../tools/BashTool/toolName'
 
-export const LEAN_MAX_TURNS = 40
-export const LEAN_DEADLINE_MS = 10 * 60_000
 export const LEAN_PROMPT = 'You are Gizzi, a coding assistant. Complete the user task concisely. Use Bash for shell text and file work. Respect project instructions, permissions, sandbox and approvals. Discover other authorized capabilities through the scoped gizzi-cap frontend described by Bash. Do not bypass denied tools. Stop on cancellation or budget exhaustion. If context fills, ask the user to start /clear; do not rewrite history.'
 const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('list') }).strict(),

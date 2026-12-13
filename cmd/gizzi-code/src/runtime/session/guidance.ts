@@ -1,4 +1,5 @@
 import z from "zod/v4"
+import { GuidanceEvaluation, guidancePolicyFingerprint, guidanceEnvironmentIdentity, resolveGuidanceEvidence, type GuidanceEvaluationContext } from "./guidance-evidence"
 import { Storage } from "./storage/storage"
 import { Lock } from "@/shared/util/lock"
 import { SessionStatus } from "./status"
@@ -111,29 +112,29 @@ export namespace Guidance {
     return write(id, next)
   }
   /** Called once the turn owns its abort controller, before resolving any prompts/tools. */
-  export const Evaluation = z.object({ version: z.literal(1), id: z.string().min(1),
-    providerID: z.string().min(1), modelID: z.string().min(1), task: z.string().min(1),
-    environment: z.string().min(1), profile: z.literal("lean") })
-  export type EvaluationContext = { providerID: string; modelID: string; task: string; environment: string }
-  export function resolveAuto(evidence: z.infer<typeof Evaluation>[], context?: EvaluationContext) {
-    return context ? evidence.find((e) => e.version === 1 && e.providerID === context.providerID && e.modelID === context.modelID && e.task === context.task && e.environment === context.environment) : undefined
-  }
+  export const Evaluation = GuidanceEvaluation
+  export type EvaluationContext = GuidanceEvaluationContext
+  export const resolveAuto = resolveGuidanceEvidence
   export async function begin(id: string, context?: EvaluationContext): Promise<State> {
     using _ = await Lock.write(`guidance:${id}`)
     const info = await session(id)
     let record = settle(await read(id))
     const before = JSON.stringify(record.state)
+    const config = record.state.requested === "auto"
+      ? await import("@/runtime/context/config/config").then(({ Config }) => Config.get()) : undefined
+    if (context && config) context = { ...context, environment: guidanceEnvironmentIdentity(context.environment, config.guidance?.environmentID),
+      policyFingerprint: guidancePolicyFingerprint(config) }
+
     if (record.started && record.state.requested === "auto" && record.profile === "lean" && context) {
-      const { Config } = await import("@/runtime/context/config/config")
-      const evidence = resolveAuto((await Config.get()).guidance?.autoEvidence ?? [], context)
+      const evidence = resolveAuto(config?.guidance?.autoEvidence ?? [], context)
       if (!evidence) {
         record.state = { ...record.state, status: "pending", pending: "auto", reason: "auto_evidence_context_changed", nextAction: "new_session", context: "retained", revision: record.state.revision + 1 }
         return write(id, record)
       }
+      record.state.evaluationID = evidence.id
     }
     if (!record.started && record.state.requested === "auto") {
-      const { Config } = await import("@/runtime/context/config/config")
-      const evidence = resolveAuto((await Config.get()).guidance?.autoEvidence ?? [], context)
+      const evidence = resolveAuto(config?.guidance?.autoEvidence ?? [], context)
       record.autoResolved = evidence ? "lean" : "full"
       record.profile = record.autoResolved
       record.state = { ...record.state, effective: record.profile,

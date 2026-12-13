@@ -11,7 +11,7 @@ export const ExportCommand = cmd({
   command: "export [sessionID]",
   describe: "export session data as JSON",
   builder: (yargs: Argv) => {
-    return yargs.positional("sessionID", {
+    return yargs.option("include-children", { type: "boolean", default: false, describe: "Include descendant sessions for complete usage accounting" }).positional("sessionID", {
       describe: "session id to export",
       type: "string",
     })
@@ -69,9 +69,26 @@ export const ExportCommand = cmd({
       try {
         const sessionInfo = await Session.get(sessionID!)
         const messages = await Session.messages({ sessionID: sessionID! })
+        const descendants: { info: Awaited<ReturnType<typeof Session.get>>; messages: Awaited<ReturnType<typeof Session.messages>> }[] = []
+        let descendantsComplete = true
+        if (args["include-children"]) {
+          const queue = [sessionID!]
+          const seen = new Set(queue)
+          while (queue.length) {
+            const parent = queue.shift()!
+            for (const child of await Session.children(parent)) {
+              if (seen.has(child.id)) continue
+              if (seen.size >= 1000) { descendantsComplete = false; continue }
+              seen.add(child.id)
+              queue.push(child.id)
+              descendants.push({ info: child, messages: await Session.messages({ sessionID: child.id }) })
+            }
+          }
+        }
 
         const exportData = {
           info: sessionInfo,
+          ...(args["include-children"] ? { descendants, descendantsComplete } : {}),
           messages: messages.map((msg) => ({
             info: msg.info,
             parts: msg.parts,

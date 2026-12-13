@@ -9,6 +9,7 @@
 #
 # Guards: does nothing unless <cwd>/.steering/checkpoint.md exists and
 # <cwd>/.steering/off does not. Fails open on any consult error.
+[ "${ALLTERNIT_CHECKPOINT_REVIEW:-0}" = "1" ] || exit 0
 set -u
 . "$(dirname "$0")/steer-common.sh"
 
