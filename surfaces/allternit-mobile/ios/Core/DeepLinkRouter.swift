@@ -142,6 +142,8 @@ enum DeepLink: Equatable, Sendable {
         if components.path == "/app/vendor/delivery" || components.path == "/delivery" || components.path.hasPrefix("/delivery/") {
             let legacy = components.path.split(separator: "/")
             let intake = query["intake"] ?? query["order"] ?? (legacy.count == 3 && legacy[1] == "order" ? String(legacy[2]) : nil)
+            if let intake, intake.wholeMatch(of: /dlo_[A-Za-z0-9_-]{1,124}/) == nil { return nil }
+            if let workspace = query["workspace"], workspace.wholeMatch(of: /dlw_[A-Za-z0-9_-]{1,124}/) == nil { return nil }
             return .delivery(intake: intake, workspace: query["workspace"])
         }
         if let thread = query["allternit_thread"], let bot = query["bot"] {

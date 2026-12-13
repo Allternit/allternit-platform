@@ -235,6 +235,10 @@ internal fun AciAppsShelf() {
     LaunchedEffect(Unit) { model.refresh() }
 
     fun open(row: ShelfRow) {
+        if (row.isVendor && row.slug == "delivery") {
+            if (!openDeliveryEntry(context)) model.notice = "Couldn't open Delivery on this device."
+            return
+        }
         scope.launch {
             val url = AppsShelfModel.openLink(row.slug, row.link, row.isVendor)
             if (url == null) model.notice = "${row.name} has no link to open yet." else opened = url to row.name
@@ -255,6 +259,7 @@ internal fun AciAppsShelf() {
                         Text("Dismiss", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 44.dp).clickable { model.notice = null }.padding(8.dp))
                     }
                 }
+                com.allternit.feature.artifacts.SiteCapabilitiesButton()
                 ShelfSection("Made by you / your org", model.yours, "Apps you make, or your org shares, show up here.", model, context, ::open)
                 ShelfSection("From a connected server", model.servers, "Connect an MCP server and its apps show up here.", model, context, ::open)
                 LinksSection(model, context) { stopping = it }

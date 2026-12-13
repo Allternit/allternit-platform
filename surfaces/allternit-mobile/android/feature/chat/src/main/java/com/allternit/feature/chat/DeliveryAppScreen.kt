@@ -1,6 +1,10 @@
 package com.allternit.feature.chat
 
 import androidx.compose.runtime.*
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
@@ -17,6 +21,13 @@ import kotlinx.serialization.json.*
 /** Delivery deep links open the real MCP resource in the existing native app host. No new rail. */
 @Composable
 fun DeliveryAppScreen(intake: String?, requestedWorkspace: String?, onClose: () -> Unit) {
+    key(requestedWorkspace, intake) {
+        DeliveryScreenContent(intake, requestedWorkspace, onClose)
+    }
+}
+
+@Composable
+private fun DeliveryScreenContent(intake: String?, requestedWorkspace: String?, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     val backend = remember { val http = ApiClients.okHttp(AllternitAuth.tokenProvider); ChatBackend(http, AllternitApi(http, ApiConfig()), context = context) }
@@ -27,7 +38,12 @@ fun DeliveryAppScreen(intake: String?, requestedWorkspace: String?, onClose: () 
     LaunchedEffect(requestedWorkspace) {
         try {
             all = DeliverySession.workspaces()
-            selected = requestedWorkspace?.takeIf { id -> all!!.any { it.first == id } } ?: all!!.singleOrNull()?.first
+            if (requestedWorkspace != null && all!!.none { it.first == requestedWorkspace }) {
+                all = null
+                error = "This Delivery workspace is unavailable for your account."
+                return@LaunchedEffect
+            }
+            selected = requestedWorkspace ?: all!!.singleOrNull()?.first
             DeliverySession.workspace = selected
         } catch (_: Exception) { error = "Couldn't load Delivery. Reopen after checking sign-in and connection." }
     }
@@ -42,12 +58,65 @@ fun DeliveryAppScreen(intake: String?, requestedWorkspace: String?, onClose: () 
             all!!.forEach { (id, name) -> TextButton(onClick = { selected = id; DeliverySession.workspace = id }) { Text((if (selected == id) "✓ " else "") + name) } }
         }
         if (all != null && (selected != null || all!!.isEmpty())) key(selected, intake) {
+            val scopedOrder = intake.takeIf { requestedWorkspace == null || requestedWorkspace == selected }
+            selected?.let { DeliveryServicePanel(it, scopedOrder) }
             McpAppHostLayer(backend, resetKey = selected) {
                 AnswerCardTail(AnswerExtras(app = AnswerAppRegion(
                     serverId = DELIVERY_CONNECTOR, resourceUri = DeliveryTracking.APP_RESOURCE_URI, title = "Delivery",
-                    toolInput = buildJsonObject { intake?.let { put("intake", it) }; selected?.let { put("workspace_id", it) } }, height = 480.0,
+                    toolInput = buildJsonObject { scopedOrder?.let { put("intake", it) }; selected?.let { put("workspace_id", it) } }, height = 480.0,
                 )), "delivery-deep-link-${selected.orEmpty()}", backend)
             }
         }
     }
+}
+
+@Composable
+private fun DeliveryServicePanel(workspace: String, initialOrder: String?) {
+    var show by remember { mutableStateOf(false) }
+    TextButton(onClick = { show = true }) { Text("Service summary and links") }
+    if (!show) return
+    val context = LocalContext.current
+    var order by remember { mutableStateOf(initialOrder.orEmpty()) }
+    var loading by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val url = DeliveryLinks.appUrl(workspace, order.takeIf { it.isNotEmpty() })
+    if (loading) LaunchedEffect(workspace, order) {
+        result = null
+        try {
+            result = DeliverySession.serviceSummary(workspace, order)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            result = "Summary unavailable. Check service setup, order ID and workspace access."
+        } finally {
+            loading = false
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { show = false },
+        title = { Text("Service summary and links") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = order, onValueChange = { order = it; result = null },
+                    singleLine = true, enabled = !loading, isError = url == null, label = { Text("Order ID (dlo_…)") })
+                if (url == null) Text("Enter a valid Delivery order ID.")
+                Button(enabled = !loading && url != null && order.isNotEmpty(), onClick = { loading = true }) { Text("Load summary") }
+                if (loading) CircularProgressIndicator()
+                result?.let { Text(it) }
+                TextButton(enabled = url != null, onClick = {
+                    try {
+                        // Pin a browser so the verified Delivery app link cannot reopen this sheet.
+                        val browser = requireNotNull(CustomTabsClient.getPackageName(context, emptyList<String>()))
+                        val tab = CustomTabsIntent.Builder().build()
+                        tab.intent.setPackage(browser)
+                        tab.launchUrl(context, android.net.Uri.parse(requireNotNull(url)))
+                    } catch (_: Exception) {
+                        result = "Couldn't open a browser. Manage links in the Delivery screen."
+                    }
+                }) { Text(if (order.isEmpty()) "Open signed-in Delivery" else "Open order and links") }
+                Text("Sign in as owner or dispatcher to manage customer and rep links.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { show = false }) { Text("Done") } },
+    )
 }

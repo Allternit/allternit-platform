@@ -263,8 +263,9 @@ async fn show(
     Path(handle): Path<String>,
 ) -> Result<Json<Value>> {
     let p = published(&state, &handle).await?;
+    let service:Option<Value>=sqlx::query_scalar("SELECT config->'public' FROM svc_config WHERE artifact_id=$1 AND enabled AND config ? 'public'").bind(&p.artifact_id).fetch_optional(&state.db).await?;
     Ok(Json(
-        json!({"spec":p.spec,"revision":p.revision,"logo":p.logo,"cover":p.cover}),
+        json!({"spec":p.spec,"revision":p.revision,"logo":p.logo,"cover":p.cover,"service":service}),
     ))
 }
 async fn media(
@@ -298,6 +299,7 @@ async fn submit(
         .map_err(|_| invalid())?;
     let b: Submission = serde_json::from_slice(&body).map_err(|_| invalid())?;
     let p = published(&state, &handle).await?;
+    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM svc_config WHERE artifact_id=$1 AND enabled)").bind(&p.artifact_id).fetch_one(&state.db).await? {return Err(stale());}
     if p.revision != b.revision {
         return Err(stale());
     }
@@ -352,4 +354,14 @@ async fn submit(
     sqlx::query("INSERT INTO hosted_form_receipts(artifact_id,request_id,receipt,fingerprint,form_key,answers) VALUES($1,$2,$3,$4,$5,$6)").bind(p.artifact_id).bind(b.request_id).bind(&receipt).bind(fingerprint).bind(b.form).bind(stored).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(response(receipt))
+}
+
+pub(crate) async fn service_form(state:&ApiState,handle:&str)->Result<(String,Value,Value)>{
+ let p=published(state,handle).await?;
+ Ok((p.artifact_id,p.spec,p.destination.ok_or_else(ArtifactError::not_found)?))
+}
+pub(crate) fn service_answers(spec:Value,form:&str,raw:Value)->Result<Value>{
+ let spec:Spec=serde_json::from_value(spec).map_err(|_|invalid())?;
+ validate(&spec)?;
+ answers(&spec,&Submission{form:form.to_owned(),request_id:uuid::Uuid::nil(),revision:0,answers:serde_json::from_value(raw).map_err(|_|invalid())?})
 }
