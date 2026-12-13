@@ -874,9 +874,9 @@ struct ComposerView: View {
             // Voice is the entry point; choosing Interpret never starts the
             // normal chat microphone or changes the chat/model underneath.
             Menu {
-                Button("Talk to Allternit", systemImage: "waveform", action: voiceModeTapped)
+                Button(SpeechCatalog.modes["conversation"] ?? "Conversation", systemImage: "waveform", action: voiceModeTapped)
                     .disabled(!isVoiceModeEnabled)
-                Button("Interpret", systemImage: "globe") { InterpretStore.shared.open() }
+                Button(SpeechCatalog.modes["translation"] ?? "Translation", systemImage: "globe") { InterpretStore.shared.open() }
             } label: {
                 Image(systemName: "waveform")
                     .font(.system(size: 15, weight: .bold))
@@ -887,7 +887,7 @@ struct ComposerView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Voice options")
+            .accessibilityLabel(SpeechCatalog.name)
         }
     }
 

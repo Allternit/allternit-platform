@@ -152,7 +152,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
                     PixelWordmark(height = 16.dp)
                     TextButton(onClick = { languageMenu = true }, enabled = !state.recording && !state.busy) { Text(interpretLanguages.getValue(state.language)) }
                 }
-                Text(label("Interpret"), style = MaterialTheme.typography.headlineMedium)
+                Text(com.allternit.feature.chat.voice.SpeechCatalog.name, style = MaterialTheme.typography.headlineMedium)
                 Text(label("Speak a question, show something, or share it here."), style = MaterialTheme.typography.bodyLarge)
                 TextButton(onClick = { state.openHumanHelp() }) { Text(if (state.language == "so") "Turjubaan" else "Human interpreter · browser") }
                 TextButton(onClick = { showText = true }, enabled = state.canAttach && !state.busy) { Text(if (state.language == "so") "Ku dar qoraal" else "Paste text") }

@@ -234,7 +234,7 @@ internal class InterpretState(private val context: Context, private val user: St
         if (busy) return
         busy = true
         work = scope.launch { try { block() } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { notice = e.message ?: "Interpret unavailable. Try again." }
+            catch (e: Exception) { notice = e.message ?: "Translation unavailable. Try again." }
             finally { busy = false } }
     }
     suspend fun refresh() {
@@ -296,7 +296,11 @@ internal class InterpretState(private val context: Context, private val user: St
         notice = "Selected text attached. Choose Read, Translate or Explain."
     }
     fun openHumanHelp() {
-        val s = session ?: run { notice = "Start a conversation before requesting human help."; return }
+        val s = session
+        if (s == null) {
+            notice = "Start a conversation before requesting human help."
+            return
+        }
         background()
         val url = "https://ai.allternit.com/interpret/start?interpret=${s.getString("id")}&lang=$targetLanguage"
         context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -885,6 +885,18 @@
       "label": "Interpret organization controls",
       "kind": "module",
       "path": "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx"
+    },
+    {
+      "id": "allternit/contracts/speech",
+      "label": "Speech catalog and role contract",
+      "kind": "module",
+      "path": "allternit/contracts/speech"
+    },
+    {
+      "id": "allternit/services/open-notebook",
+      "label": "Notebook narration service",
+      "kind": "service",
+      "path": "allternit/services/open-notebook"
     }
   ],
   "edges": [
@@ -2532,6 +2544,33 @@
       "evidence": [
         "allternit/surfaces/platform.allternit.com/src/pages/console/analytics/InterpretAgencyPanel.tsx",
         "allternit/cmd/allternit-cloud-api/src/interpret/agency.rs"
+      ]
+    },
+    {
+      "source": "allternit/services/voice",
+      "target": "allternit/contracts/speech",
+      "kind": "includes shared Speech catalog",
+      "evidence": [
+        "allternit/services/voice/src/lib.rs",
+        "allternit/contracts/speech/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-cloud-api/src/interpret",
+      "target": "allternit/contracts/speech",
+      "kind": "selects managed Speech language routes",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/interpret/policy.rs",
+        "allternit/contracts/speech/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/services/open-notebook",
+      "target": "allternit/services/voice",
+      "kind": "Speech narration HTTP /v1/tts, operator-configured host",
+      "evidence": [
+        "allternit/services/open-notebook/src/services/tts.py",
+        "allternit/services/voice/src/server.rs"
       ]
     }
   ]

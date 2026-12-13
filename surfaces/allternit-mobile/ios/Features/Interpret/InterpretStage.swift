@@ -99,7 +99,7 @@ struct InterpretStage: View {
         }.padding(.horizontal, 20).padding(.bottom, 12)
       }
       .background(Color("BgPrimary").ignoresSafeArea()).foregroundStyle(Color("TextPrimary"))
-      .navigationTitle(t(.title)).navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(SpeechCatalog.name).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(t(.close)) {

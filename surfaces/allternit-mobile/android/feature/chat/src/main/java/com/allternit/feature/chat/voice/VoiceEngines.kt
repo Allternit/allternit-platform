@@ -70,10 +70,15 @@ enum class VoiceRoute { Device, Legacy, OpenAI, ElevenLabs }
 object VoiceRouter {
     fun candidates(preference: String?, pushToTalk: Boolean): List<VoiceRoute> {
         if (pushToTalk) return listOf(VoiceRoute.Legacy)
-        return when (preference) {
-            "openai" -> listOf(VoiceRoute.OpenAI, VoiceRoute.Device, VoiceRoute.Legacy)
-            "elevenlabs" -> listOf(VoiceRoute.ElevenLabs, VoiceRoute.Device, VoiceRoute.Legacy)
-            else -> listOf(VoiceRoute.Device, VoiceRoute.Legacy)
+        return (SpeechCatalog.conversationRoutes[preference ?: "auto"]
+            ?: SpeechCatalog.conversationRoutes.getValue("auto")).mapNotNull { id ->
+            when (id) {
+                "device" -> VoiceRoute.Device
+                "system" -> VoiceRoute.Legacy
+                "openai" -> VoiceRoute.OpenAI
+                "elevenlabs" -> VoiceRoute.ElevenLabs
+                else -> null
+            }
         }
     }
 }

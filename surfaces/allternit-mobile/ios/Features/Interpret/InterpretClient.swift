@@ -41,7 +41,7 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         configured.user == nil, configured.password == nil, configured.query == nil
       else {
         throw InterpretFailure.local(
-          "provider-unconfigured", "Interpret requires the hosted Allternit API.")
+          "provider-unconfigured", "Translation requires the hosted Allternit API.")
       }
       return configured.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "api/v1"
         ? configured : configured.appendingPathComponent("api/v1")
@@ -129,7 +129,7 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         throw failure
       }
       throw InterpretFailure.local(
-        "http-\(http.statusCode)", "Interpret is unavailable. Refresh to check service status.")
+        "http-\(http.statusCode)", "Translation is unavailable. Refresh to check service status.")
     }
   }
   func call<T: Decodable>(
@@ -188,7 +188,7 @@ final class InterpretClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     if let binding {
       guard InterpretWire.uuid(binding.sessionID) else {
         throw InterpretFailure.local(
-          "invalid-request", "Temporary media requires a valid Interpret conversation.")
+          "invalid-request", "Temporary media requires a valid translation conversation.")
       }
       admission.setValue(binding.sessionID, forHTTPHeaderField: "X-Allternit-Interpret-Session")
       admission.setValue(binding.role, forHTTPHeaderField: "X-Allternit-Interpret-Role")

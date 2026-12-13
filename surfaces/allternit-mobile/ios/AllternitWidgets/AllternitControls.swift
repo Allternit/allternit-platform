@@ -72,11 +72,11 @@ struct InterpretControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "\(controlRoot).interpret") {
             ControlWidgetButton(action: StartInterpretIntent()) {
-                Label("Interpret", systemImage: "character.bubble.fill")
+                Label("Translate", systemImage: "character.bubble.fill")
             }
         }
-        .displayName("Interpret")
-        .description("Opens Allternit Interpret for live two-way interpretation. Works on the Action Button.")
+        .displayName("Translate")
+        .description("Opens Allternit Speech for live two-way interpretation. Works on the Action Button.")
     }
 }
 

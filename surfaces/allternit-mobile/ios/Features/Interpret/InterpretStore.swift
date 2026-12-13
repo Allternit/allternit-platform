@@ -263,7 +263,7 @@ final class InterpretStore: ObservableObject {
   }
   private func run(_ operation: @escaping @MainActor (InterpretClient, UUID) async throws -> Void) {
     guard let client else {
-      notice = "Sign in to Allternit to use Interpret."
+      notice = "Sign in to Allternit to use translation."
       return
     }
     task?.cancel()
@@ -345,7 +345,7 @@ final class InterpretStore: ObservableObject {
       try check(token)
       if !caps.usage.allowed {
         notice =
-          "Interpret is unavailable for this account (\(caps.usage.reason ?? "usage-cap-reached"))."
+          "Translation is unavailable for this account (\(caps.usage.reason ?? "usage-cap-reached"))."
       }
       if pendingRecovery {
         notice = "An earlier request needs recovery. Recover it before sending another request."
@@ -364,7 +364,7 @@ final class InterpretStore: ObservableObject {
     else {
       throw InterpretFailure.local(
         "device-capability-required",
-        "This phone supports a single-person Interpret conversation. Two-person audio is not verified on this device."
+        "This phone supports a single-person translation conversation. Two-person audio is not verified on this device."
       )
     }
     if ["human", "ending"].contains(value.assistance?.state ?? "") { suspend() }

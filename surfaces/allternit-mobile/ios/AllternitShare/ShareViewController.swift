@@ -310,7 +310,7 @@ struct ShareView: View {
             VStack(spacing: 0) {
                 if interpret.available {
                     VStack(spacing: 8) {
-                        Button(interpret.busy ? "Saving source…" : "Save for Interpret") { interpret.save() }
+                        Button(interpret.busy ? "Saving source…" : "Save for translation") { interpret.save() }
                             .buttonStyle(.bordered).disabled(interpret.busy || interpret.saved)
                         if let message = interpret.message { Text(message).font(.caption).multilineTextAlignment(.center) }
                         if interpret.saved { Button("Done — open Allternit to continue") { finish() } }

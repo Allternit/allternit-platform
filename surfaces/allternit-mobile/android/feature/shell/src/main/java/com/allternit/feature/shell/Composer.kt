@@ -1029,16 +1029,16 @@ internal fun Composer(
     // Enter language assistance from voice, without starting another pipeline.
     if (voiceOptionsOpen) androidx.compose.material3.AlertDialog(
         onDismissRequest = { voiceOptionsOpen = false },
-        title = { Text("Voice") },
+        title = { Text(com.allternit.feature.chat.voice.SpeechCatalog.name) },
         text = { Text("Talk to Allternit or get help across languages.") },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = {
                 voiceOptionsOpen = false
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("allternit://interpret")).setPackage(context.packageName))
-            }) { Text("Interpret") }
+            }) { Text(com.allternit.feature.chat.voice.SpeechCatalog.modes.getValue("translation")) }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = { voiceOptionsOpen = false; startVoice() }) { Text("Talk to Allternit") }
+            androidx.compose.material3.TextButton(onClick = { voiceOptionsOpen = false; startVoice() }) { Text(com.allternit.feature.chat.voice.SpeechCatalog.modes.getValue("conversation")) }
         },
     )
 

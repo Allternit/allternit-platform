@@ -141,7 +141,8 @@ class Dictation(
     private var recognizer: SpeechRecognizer? = null
     private val silenceStop = Runnable { teardown() }
 
-    val isAvailable: Boolean get() = SpeechRecognizer.isRecognitionAvailable(context)
+    val isAvailable: Boolean get() = Build.VERSION.SDK_INT >= 31 &&
+        runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
 
     override fun start() {
         if (isRecording) return
@@ -151,13 +152,15 @@ class Dictation(
             errorMessage = "Microphone access is off. Enable it in Settings to dictate messages."
             return
         }
-        if (!onDevice && !isAvailable) {
-            errorMessage = "Speech recognition isn't available right now."
+        val localAvailable = Build.VERSION.SDK_INT >= 31 &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+        if (!localAvailable) {
+            errorMessage = "On-device dictation isn't available. Download Speech in Settings or choose a supported language."
             return
         }
         val r = runCatching {
-            if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            else SpeechRecognizer.createSpeechRecognizer(context)
+            if (Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            else null
         }.getOrNull()
         if (r == null) {
             errorMessage = "Couldn't start dictation: no speech service on this phone."

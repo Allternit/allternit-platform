@@ -54,7 +54,7 @@ object InterpretTileState {
 class InterpretTile : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
-            label = "Interpret"
+            label = "Translate"
             state = if (InterpretTileState.running.value) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             updateTile()
         }

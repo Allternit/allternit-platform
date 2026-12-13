@@ -74,7 +74,7 @@ internal fun FirstRun(initialLanguage: String, onDone: (FirstRunResult) -> Unit,
     val dotIndex = DOTS.indexOf(if (step == RunStep.Declined) RunStep.Consent else step)
 
     SetupDirection(language) {
-        Column(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp).semantics { contentDescription = "Set up Interpret" },
+        Column(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp).semantics { contentDescription = "Set up translation" },
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SetupDots(DOTS.size, dotIndex)
             when (step) {

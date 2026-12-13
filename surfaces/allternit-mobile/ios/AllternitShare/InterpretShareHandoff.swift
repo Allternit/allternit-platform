@@ -77,7 +77,7 @@ final class InterpretShareHandoff: ObservableObject {
         try InterpretShareInbox.save(copied, owner: owner)
         saved = true
         message =
-          "Saved privately for Interpret. Open Allternit to review and attach it. Nothing has been uploaded."
+          "Saved privately for translation. Open Allternit to review and attach it. Nothing has been uploaded."
       } catch is CancellationError {} catch { message = error.localizedDescription }
       busy = false
     }
