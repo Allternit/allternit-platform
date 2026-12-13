@@ -385,8 +385,7 @@ export namespace AsyncToolsRules {
           kind,
         }
       }
-      const failed = plan.lastStatus === "failed"
-      return { type: "tool_result", toolUseId: id, ...(failed ? { status: "failed" as const } : {}), content, kind }
+      return { type: "tool_result", toolUseId: id, ...(plan.lastStatus ? { status: plan.lastStatus } : {}), content, kind }
     }
 
     const seenFirst = new Set<string>()
@@ -400,6 +399,10 @@ export namespace AsyncToolsRules {
           if (waitIds.has(b.toolUseId)) continue
           const plan = plans.get(b.toolUseId)
           if (seenFirst.has(b.toolUseId)) continue
+          // A finished async call reads as one ordinary call: its result goes where
+          // it ended, after what the assistant said while it ran. An unfinished one
+          // stays where it started.
+          if (plan?.async && plan.ended && !isFinalStatus(b.status)) continue
           seenFirst.add(b.toolUseId)
           blocks.push(plan?.async ? finalFor(b.toolUseId, "first") : { ...b, kind: "first" })
         } else {

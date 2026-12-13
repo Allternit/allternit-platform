@@ -10,7 +10,7 @@ const auth = (token: string): Provider.AuthPlan => ({
 })
 
 test("classifies async validation errors but leaves authorization and unrelated requests alone", () => {
-  const examples = {
+  const examples: Record<AsyncRepair.Reason, string[]> = {
     wait_definition: ["a request with a running or late result needs an entry for the wait tool",
       "must leave the wait tool available after its last message", "Tool names must be unique"],
     unsupported: ["does not support async tools", "uses async tools, which that model does not support"],
@@ -27,7 +27,7 @@ test("classifies async validation errors but leaves authorization and unrelated 
     duplicate: ["each tool_use must have a single result", "was sent after the call ended"],
     ordering: ["`tool_result` blocks must come before other content"],
   }
-  for (const [reason, messages] of Object.entries(examples)) {
+  for (const [reason, messages] of Object.entries(examples) as [AsyncRepair.Reason, string[]][]) {
     for (const message of messages) {
       expect(AsyncRepair.classify(400, message)).toBe(reason)
       expect(AsyncRepair.classify(403, message)).toBeUndefined()

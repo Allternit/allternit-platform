@@ -359,7 +359,8 @@ describe("async placement: compaction carry-forward (DD10)", () => {
       }
       const projected = ContextProjector.project(out)
       expect(projected.anomalies.filter((a) => a.kind.includes("dropped"))).toEqual([])
-      expect(json(projected.messages)).toContain(FINAL)
+      // json() escapes the newline in FINAL, so look for it the same way.
+      expect(json(projected.messages)).toContain(JSON.stringify(FINAL).slice(1, -1))
       expect(json(ContextProjector.project(render(kept(), { ...opts, carried })).messages)).toBe(json(projected.messages))
     })
   }
