@@ -2,7 +2,8 @@
 # Builds the native Mac host ("Allternit Native.app") from the AllternitMac
 # target in the iOS Xcode project, signs it with Developer ID when present
 # (hardened runtime, timestamp, entitlements) and copies it to ./build/.
-# Spike (native-mac PLAN step 1): Debug build, no notarization.
+# Release build by default (CONFIGURATION=Debug for a quick local build). Desktop
+# runs it through scripts/prepare-mac-host.cjs; notarization happens with the app.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -12,10 +13,11 @@ DD="$REPO/.dd-mac"
 OUT="$HERE/build/Allternit Native.app"
 ENTITLEMENTS="$IOS/AllternitMac/AllternitMac.entitlements"
 
-xcodebuild -project "$IOS/Allternit.xcodeproj" -scheme AllternitMac -configuration Debug \
+CONFIGURATION="${CONFIGURATION:-Release}"
+xcodebuild -project "$IOS/Allternit.xcodeproj" -scheme AllternitMac -configuration "$CONFIGURATION" \
   -derivedDataPath "$DD" build
 
-BUILT="$DD/Build/Products/Debug/Allternit.app"
+BUILT="$DD/Build/Products/$CONFIGURATION/Allternit.app"
 [ -d "$BUILT/Contents/Resources/Metadata.appintents" ] || { echo "missing Metadata.appintents" >&2; exit 1; }
 [ -d "$BUILT/Contents/PlugIns/AllternitMacWidget.appex" ] || { echo "missing AllternitMacWidget.appex" >&2; exit 1; }
 
