@@ -1104,7 +1104,12 @@ async fn call(
             send("POST", format!("/orders/{id}/book"), b).await
         }
         "delivery_bootstrap" => setup(state, caller, headers, args).await,
-        "delivery_service" => send("POST","/service".into(),args.clone()).await,
+        "delivery_service" => {
+            let mut body=args.clone();
+            // dispatch has already selected the authenticated workspace via headers.
+            if let Some(fields)=body.as_object_mut(){ fields.remove("workspace_id"); }
+            send("POST","/service".into(),body).await
+        },
         "delivery_orders" => {
             let path = if args.get("id").is_some() {
                 format!("/orders/{}", path_id(args, "id")?)
