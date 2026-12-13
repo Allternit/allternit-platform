@@ -35,6 +35,13 @@ export namespace BackgroundTask {
   // Cap on the output kept for a running task; the newest bytes win.
   export const MAX_LIVE_OUTPUT = 64_000
 
+  /**
+   * Kind of the row behind an async tool call (async tools DD4). The row's id
+   * is the call's `ref` (ToolPart.async.ref), which links it to the tool part
+   * and so to the callID; runtime/session/async/calls.ts owns these rows.
+   */
+  export const TOOL_KIND = "tool"
+
   /** Id prefix of rows another process owns (the TUI's mirrored tasks); restart cleanup leaves them alone. */
   export const EXTERNAL_ID_PREFIX = "tui_"
 
@@ -47,7 +54,9 @@ export namespace BackgroundTask {
     policies: {} as Record<string, PrintPolicy>,
     // In-process cancel hooks (kill a shell, abort a child session). They do
     // not survive a restart, which `initialize` settles as `interrupted`.
-    cancellers: {} as Record<string, () => void | Promise<void>>,
+    // The cancel reason is passed along (async tool calls put it in their
+    // failed result); hooks that take no argument ignore it.
+    cancellers: {} as Record<string, (reason: string) => void | Promise<void>>,
   }))
 
   function fromRow(row: typeof BackgroundTaskTable.$inferSelect): Info {
@@ -137,7 +146,7 @@ export namespace BackgroundTask {
     return info
   }
 
-  export function onCancel(id: string, cancel: () => void | Promise<void>): void {
+  export function onCancel(id: string, cancel: (reason: string) => void | Promise<void>): void {
     state().cancellers[id] = cancel
   }
 
@@ -221,7 +230,7 @@ export namespace BackgroundTask {
 
   export async function cancel(id: string, reason = "Cancelled by user"): Promise<Info> {
     const canceller = state().cancellers[id]
-    if (canceller) await Promise.resolve(canceller())
+    if (canceller) await Promise.resolve(canceller(reason))
     return settle(id, "cancelled", { error: reason })
   }
 

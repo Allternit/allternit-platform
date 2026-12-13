@@ -24,6 +24,19 @@
 //! A thread turn is a `platform_responses` row with an `mdl_` id (never listed
 //! under `/v1/responses`); its items carry that id.
 //!
+//! **Async tools** (async-tools plan DD7/DD15, Claude's "Make tool calls
+//! async" docs): `tools` may hold the wait tool `{"type":"wait_20261101",
+//! "name":"wait","max_wait_seconds"?}` and a `tool_result` block may set
+//! `status` (`running` | `completed` | `failed`). [`check_async`] returns the
+//! validation 400s of Claude's "Async tool errors" page with the same message
+//! text (`messages.{i}.content.{j}: …`), in the Platform envelope. Every model
+//! here runs through the chat-completions bridge, so async calls are emulated
+//! (DD7, see [`bridge`]): the wait tool is a `wait` function tool, a running
+//! first result is a plain tool result, and late results ride inside a `wait`
+//! tool result. On a thread, a continue request reaches a call in the thread's
+//! history only from the leading `tool_result` blocks of its first message
+//! (the late result goes first, before any text).
+//!
 //! **Errors keep the Platform envelope** (`{"error":{type,code,message,param}}`
 //! from `error.rs`), not Anthropic's `{"type":"error","error":{…}}`: one error
 //! shape across `/v1`, and the SDKs parse that one. Mid-stream failures are an
@@ -53,6 +66,9 @@ use crate::ApiState;
 
 const MAX_MESSAGES: usize = 500;
 const MAX_TOOLS: usize = 128;
+/// The wait tool's `type` (async tools).
+const WAIT_TOOL_TYPE: &str = "wait_20261101";
+const MAX_WAIT_SECONDS: u64 = 86_400;
 
 pub fn register(table: RouteTable) -> RouteTable {
     table.add("/v1/messages", &["POST"], post(create))
@@ -73,6 +89,8 @@ struct MessagesBody {
     stream: bool,
     metadata: Option<Value>,
     thread: Option<Value>,
+    /// Compaction on demand isn't run here; it is read only for the async-tools 400.
+    compaction: Option<Value>,
 }
 
 fn invalid(param: &str, message: impl Into<String>) -> PlatformError {
@@ -101,15 +119,113 @@ fn image_part(block: &Value, param: &str) -> Result<Value, PlatformError> {
     Ok(json!({ "type": "input_image", "image_url": url }))
 }
 
-fn tool_result_text(block: &Value, param: &str) -> Result<String, PlatformError> {
+/// Where a block sits: `messages[{msg}].content[{block}]` as our `param`,
+/// `messages.{msg}.content.{block}` in an async-tools message (Claude's path
+/// form). `block` is `None` for a string `content`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Loc {
+    msg: usize,
+    block: Option<usize>,
+    /// A `tool_result` with `tool_reference` blocks, and whether other blocks sit beside them.
+    tool_ref: bool,
+    mixed: bool,
+}
+
+impl Loc {
+    fn param(&self) -> String {
+        match self.block {
+            Some(j) => format!("messages[{}].content[{j}]", self.msg),
+            None => format!("messages[{}]", self.msg),
+        }
+    }
+
+    fn path(&self) -> String {
+        match self.block {
+            Some(j) => format!("messages.{}.content.{j}", self.msg),
+            None => format!("messages.{}", self.msg),
+        }
+    }
+
+    fn msg_param(&self) -> String {
+        format!("messages[{}]", self.msg)
+    }
+
+    fn msg_path(&self) -> String {
+        format!("messages.{}", self.msg)
+    }
+}
+
+/// An async-tools 400: Claude's message text after the block's path.
+fn async_err(loc: Option<&Loc>, text: &str) -> PlatformError {
+    match loc {
+        Some(l) => invalid(&l.param(), format!("{}: {text}", l.path())),
+        // A block of the thread's stored history (a continue request).
+        None => invalid("thread", text.to_string()),
+    }
+}
+
+fn async_msg_err(loc: Option<&Loc>, text: &str) -> PlatformError {
+    match loc {
+        Some(l) => invalid(&l.msg_param(), format!("{}: {text}", l.msg_path())),
+        None => invalid("thread", text.to_string()),
+    }
+}
+
+// The async-tools messages (Claude's "Async tool errors" page; each heading is
+// quoted whole in its message).
+const E_NEEDS_WAIT: &str = "a request with a running or late result needs an entry for the wait tool.";
+const E_NOT_CUSTOM: &str = "a `tool_result` can set `status: \"running\"`, or follow an earlier result of the same call, only when the call's tool is a custom tool that the request defines.";
+const E_TOOL_REF: &str = "a call accepts one result only when it is answered with a `tool_result` that holds a `tool_reference` block. Send one final result instead.";
+const E_TOOL_REF_MIXED: &str = "`tool_reference` blocks cannot be mixed with other content.";
+const E_STATUS_AND_IS_ERROR: &str = "`status` and `is_error` cannot be sent together.";
+const E_ERROR_EMPTY: &str = "content cannot be empty if `is_error` is true";
+const E_ERROR_TEXT_ONLY: &str = "all content must be type `text` if `is_error` is true";
+const E_STATUS_VALUE: &str = "Input should be 'running', 'completed' or 'failed'";
+const E_SINGLE_RESULT: &str = "each tool_use must have a single result. Two results for one call need a response from Claude between them.";
+const E_AFTER_END: &str = "a `tool_result` was sent after the call ended. A call accepts no more results after its final result.";
+const E_UNEXPECTED_ID: &str = "unexpected `tool_use_id` found in `tool_result` blocks";
+const E_RESULTS_FIRST: &str = "`tool_result` blocks must come before other content.";
+const E_COMPACTION: &str = "`compaction` cannot be used with a running or late `tool_result`.";
+const E_NAMES_UNIQUE: &str = "Tool names must be unique.";
+
+fn e_missing_results(ids: &[String]) -> String {
+    format!(
+        "`tool_use` ids were found without `tool_result` blocks immediately after: {}. Each `tool_use` block must have a corresponding `tool_result` block in the next message.",
+        ids.join(", ")
+    )
+}
+
+/// A `tool_result` block's output text and `status` (`failed` for `is_error: true`).
+/// Checks the block-level async-tools rules; `tool_reference` blocks are noted
+/// in `loc` and left to [`check_async`], which knows whether this is a first,
+/// running or late result.
+fn tool_result_text(block: &Value, param: &str, loc: &mut Loc) -> Result<(String, Option<&'static str>), PlatformError> {
+    let status = match block.get("status") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str() {
+            Some("running") => Some("running"),
+            Some("completed") => Some("completed"),
+            Some("failed") => Some("failed"),
+            _ => return Err(invalid(&format!("{param}.status"), format!("{}.status: {E_STATUS_VALUE}", loc.path()))),
+        },
+    };
+    let is_error = block.get("is_error").filter(|v| !v.is_null());
+    if status.is_some() && is_error.is_some() {
+        return Err(async_err(Some(loc), E_STATUS_AND_IS_ERROR));
+    }
+    let failed = status == Some("failed") || is_error.and_then(Value::as_bool) == Some(true);
     let text = match &block["content"] {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
         Value::Array(parts) => {
+            loc.tool_ref = parts.iter().any(|p| p["type"] == "tool_reference");
+            loc.mixed = loc.tool_ref && parts.iter().any(|p| p["type"] != "tool_reference");
             let mut out = String::new();
             for (k, p) in parts.iter().enumerate() {
                 match p["type"].as_str() {
                     Some("text") => out.push_str(p["text"].as_str().unwrap_or("")),
+                    _ if failed => return Err(async_err(Some(loc), E_ERROR_TEXT_ONLY)),
+                    Some("tool_reference") => {}
                     _ => return Err(invalid(&format!("{param}.content[{k}].type"), "tool_result content takes text blocks only here.")),
                 }
             }
@@ -117,14 +233,27 @@ fn tool_result_text(block: &Value, param: &str) -> Result<String, PlatformError>
         }
         _ => return Err(invalid(&format!("{param}.content"), "tool_result content must be a string or text blocks.")),
     };
-    Ok(if block["is_error"].as_bool() == Some(true) { format!("Error: {text}") } else { text })
+    if failed && text.is_empty() {
+        return Err(async_err(Some(loc), E_ERROR_EMPTY));
+    }
+    let status = status.or(failed.then_some("failed"));
+    Ok((if failed { format!("Error: {text}") } else { text }, status))
 }
 
 /// Anthropic `messages` → items, in order. Consecutive text/image blocks of one
 /// message stay one message item; `tool_use` / `tool_result` blocks become their
 /// own items where they stand.
+#[cfg(test)]
 fn blocks_to_items(messages: &[Value]) -> Result<Vec<NewItem>, PlatformError> {
+    blocks_to_located_items(messages).map(|(items, _)| items)
+}
+
+/// [`blocks_to_items`], plus where each item came from (same length). A
+/// `tool_result`'s `status` is kept in its item content (`content.status`), which
+/// the bridge reads to emulate async calls and a thread keeps for later turns.
+fn blocks_to_located_items(messages: &[Value]) -> Result<(Vec<NewItem>, Vec<Option<Loc>>), PlatformError> {
     let mut out = Vec::new();
+    let mut locs: Vec<Option<Loc>> = Vec::new();
     for (i, m) in messages.iter().enumerate() {
         let param = format!("messages[{i}]");
         let role = match m["role"].as_str() {
@@ -135,19 +264,26 @@ fn blocks_to_items(messages: &[Value]) -> Result<Vec<NewItem>, PlatformError> {
         let blocks = match &m["content"] {
             Value::String(s) if !s.is_empty() => {
                 out.push(message_item(role, vec![json!({ "type": text_type, "text": s })]));
+                locs.push(Some(Loc { msg: i, ..Loc::default() }));
                 continue;
             }
             Value::Array(b) if !b.is_empty() => b,
             _ => return Err(invalid(&format!("{param}.content"), "content must be a non-empty string or array of blocks.")),
         };
         let mut parts: Vec<Value> = Vec::new();
-        let flush = |parts: &mut Vec<Value>, out: &mut Vec<NewItem>| {
+        // The first block of the message item being collected.
+        let mut first_part = 0;
+        let flush = |parts: &mut Vec<Value>, out: &mut Vec<NewItem>, locs: &mut Vec<Option<Loc>>, first: usize| {
             if !parts.is_empty() {
                 out.push(message_item(role, std::mem::take(parts)));
+                locs.push(Some(Loc { msg: i, block: Some(first), ..Loc::default() }));
             }
         };
         for (j, b) in blocks.iter().enumerate() {
             let bp = format!("{param}.content[{j}]");
+            if parts.is_empty() {
+                first_part = j;
+            }
             match (b["type"].as_str(), role) {
                 (Some("text"), _) => {
                     let text = b["text"].as_str().ok_or_else(|| invalid(&format!("{bp}.text"), "A text block needs text."))?;
@@ -155,16 +291,24 @@ fn blocks_to_items(messages: &[Value]) -> Result<Vec<NewItem>, PlatformError> {
                 }
                 (Some("image"), "user") => parts.push(image_part(b, &bp)?),
                 (Some("tool_use"), "assistant") => {
-                    flush(&mut parts, &mut out);
+                    flush(&mut parts, &mut out, &mut locs, first_part);
                     let id = b["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| invalid(&format!("{bp}.id"), "A tool_use block needs an id."))?;
                     let name = b["name"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| invalid(&format!("{bp}.name"), "A tool_use block needs a name."))?;
                     let input = if b["input"].is_null() { json!({}) } else { b["input"].clone() };
                     out.push(NewItem::function_call(id, name, &input.to_string()));
+                    locs.push(Some(Loc { msg: i, block: Some(j), ..Loc::default() }));
                 }
                 (Some("tool_result"), "user") => {
-                    flush(&mut parts, &mut out);
+                    flush(&mut parts, &mut out, &mut locs, first_part);
                     let id = b["tool_use_id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| invalid(&format!("{bp}.tool_use_id"), "A tool_result block needs tool_use_id."))?;
-                    out.push(NewItem::function_call_output(id, &tool_result_text(b, &bp)?));
+                    let mut loc = Loc { msg: i, block: Some(j), ..Loc::default() };
+                    let (text, status) = tool_result_text(b, &bp, &mut loc)?;
+                    let mut item = NewItem::function_call_output(id, &text);
+                    if let Some(st) = status {
+                        item.content["status"] = json!(st);
+                    }
+                    out.push(item);
+                    locs.push(Some(loc));
                 }
                 (Some(t @ ("image" | "tool_use" | "tool_result")), _) => {
                     return Err(invalid(&format!("{bp}.type"), format!("{t} blocks don't belong in a {role} message.")));
@@ -173,9 +317,9 @@ fn blocks_to_items(messages: &[Value]) -> Result<Vec<NewItem>, PlatformError> {
                 (None, _) => return Err(invalid(&format!("{bp}.type"), "Each block needs a type.")),
             }
         }
-        flush(&mut parts, &mut out);
+        flush(&mut parts, &mut out, &mut locs, first_part);
     }
-    Ok(out)
+    Ok((out, locs))
 }
 
 /// Output items → Anthropic content blocks (`text`, `tool_use` with the
@@ -239,23 +383,238 @@ fn system_text(v: &Option<Value>) -> Result<Option<String>, PlatformError> {
     }
 }
 
-/// Anthropic tools → chat tools. Server tools (typed, like `web_search_…`) aren't run here.
+/// Anthropic tools → chat tools. Server tools (typed, like `web_search_…`) aren't
+/// run here. The wait tool (`wait_20261101`) becomes a `wait` function tool: the
+/// model calls it like any client tool and the client answers it (DD7).
 fn chat_tools(tools: &[Value]) -> Result<Vec<Value>, PlatformError> {
     if tools.len() > MAX_TOOLS {
         return Err(invalid("tools", format!("At most {MAX_TOOLS} tools.")));
     }
-    tools
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            if !matches!(t["type"].as_str(), None | Some("custom")) {
-                return Err(invalid(&format!("tools[{i}].type"), "Server tools aren't supported; define client tools with name and input_schema."));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(tools.len());
+    for (i, t) in tools.iter().enumerate() {
+        let tool = match t["type"].as_str() {
+            Some(WAIT_TOOL_TYPE) => {
+                if t["name"].as_str() != Some("wait") {
+                    return Err(invalid(&format!("tools[{i}].name"), "The wait tool's name is always wait."));
+                }
+                let max = match t.get("max_wait_seconds").filter(|v| !v.is_null()) {
+                    None => None,
+                    Some(v) => Some(v.as_u64().filter(|n| (1..=MAX_WAIT_SECONDS).contains(n)).ok_or_else(|| {
+                        invalid(&format!("tools[{i}].max_wait_seconds"), format!("max_wait_seconds is an integer from 1 to {MAX_WAIT_SECONDS}."))
+                    })?),
+                };
+                wait_chat_tool(max)
             }
-            let name = t["name"].as_str().filter(|n| valid_tool_name(n)).ok_or_else(|| invalid(&format!("tools[{i}].name"), "A tool name is 1-64 letters, digits, underscores or dashes."))?;
-            let schema = t.get("input_schema").filter(|s| s.is_object()).ok_or_else(|| invalid(&format!("tools[{i}].input_schema"), "input_schema must be a JSON Schema object."))?;
-            Ok(bridge::chat_tool(name, t["description"].as_str(), Some(schema)))
-        })
-        .collect()
+            None | Some("custom") => {
+                let name = t["name"].as_str().filter(|n| valid_tool_name(n)).ok_or_else(|| invalid(&format!("tools[{i}].name"), "A tool name is 1-64 letters, digits, underscores or dashes."))?;
+                let schema = t.get("input_schema").filter(|s| s.is_object()).ok_or_else(|| invalid(&format!("tools[{i}].input_schema"), "input_schema must be a JSON Schema object."))?;
+                bridge::chat_tool(name, t["description"].as_str(), Some(schema))
+            }
+            _ => return Err(invalid(&format!("tools[{i}].type"), "Server tools aren't supported; define client tools with name and input_schema.")),
+        };
+        // The wait tool is always `wait`, so a custom tool named `wait` clashes with it.
+        if !seen.insert(t["name"].as_str().unwrap_or_default().to_string()) {
+            return Err(invalid(&format!("tools[{i}].name"), format!("tools: {E_NAMES_UNIQUE}")));
+        }
+        out.push(tool);
+    }
+    Ok(out)
+}
+
+/// The wait tool as a chat function tool (emulated async tools, DD7).
+fn wait_chat_tool(max_wait_seconds: Option<u64>) -> Value {
+    let mut description = String::from(
+        "Wait for a result from a tool call that is still running. Call it when you have nothing else to do until a running call sends a result. Late results arrive inside the answer to this call.",
+    );
+    if let Some(max) = max_wait_seconds {
+        description.push_str(&format!(" One wait lasts at most {max} seconds."));
+    }
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "timeout_seconds": { "type": "integer", "minimum": 1, "description": "Optional. The longest this one wait should last, in seconds." }
+        },
+    });
+    bridge::chat_tool("wait", Some(&description), Some(&schema))
+}
+
+/// What the request's `tools` define, for [`check_async`].
+#[derive(Debug, Default)]
+struct ToolSet {
+    custom: std::collections::HashSet<String>,
+    wait: bool,
+}
+
+impl ToolSet {
+    /// Call after [`chat_tools`] accepted `tools`.
+    fn of(tools: &[Value]) -> Self {
+        let mut set = Self::default();
+        for t in tools {
+            match t["type"].as_str() {
+                Some(WAIT_TOOL_TYPE) => set.wait = true,
+                _ => {
+                    if let Some(n) = t["name"].as_str() {
+                        set.custom.insert(n.to_string());
+                    }
+                }
+            }
+        }
+        set
+    }
+}
+
+// ---- async tools: the conversation rules ----------------------------------------
+
+/// One item of the conversation as [`check_async`] reads it. `loc` is `None`
+/// for a thread's stored history.
+struct Entry<'a> {
+    item: bridge::ItemView<'a>,
+    loc: Option<&'a Loc>,
+}
+
+#[derive(Debug)]
+struct CallState {
+    name: String,
+    results: usize,
+    was_async: bool,
+    ended: bool,
+    /// The assistant turn the last result answered.
+    last_turn: usize,
+    from_history: bool,
+}
+
+/// The conversation-level async-tools 400s (Claude's "Async tool errors"
+/// page), over the thread's history (no path) and this request's items.
+///
+/// `continued`: on a thread continue, a call in the history is reachable only
+/// from the leading `tool_result` blocks of the request's first message; a later
+/// result for it is `unexpected tool_use_id` (the late result goes first, before
+/// any text).
+fn check_async(entries: &[Entry<'_>], tools: &ToolSet, continued: bool, compaction: bool) -> Result<(), PlatformError> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Side {
+        Assistant,
+        User,
+    }
+    let mut calls: std::collections::HashMap<String, CallState> = std::collections::HashMap::new();
+    // Calls of the last assistant turn that have no first result yet.
+    let mut pending: Vec<String> = Vec::new();
+    let mut turn = 0usize;
+    let mut last: Option<Side> = None;
+    let mut seen_other = false;
+    let mut turn_start: Option<&Loc> = None;
+    // The first running or late result (for the wait-tool and compaction rules).
+    let mut first_async: Option<Option<&Loc>> = None;
+
+    for e in entries {
+        let it = e.item;
+        let side = match (it.kind, it.role) {
+            ("function_call", _) | ("message", Some("assistant")) if !matches!(it.status, "failed" | "incomplete") => Side::Assistant,
+            ("function_call_output", _) | ("message", Some("user")) => Side::User,
+            _ => continue,
+        };
+        if side == Side::Assistant {
+            if last == Some(Side::User) && !pending.is_empty() {
+                return Err(async_msg_err(turn_start, &e_missing_results(&pending)));
+            }
+            if last != Some(Side::Assistant) {
+                turn += 1;
+                pending.clear();
+            }
+            if it.kind == "function_call" {
+                let id = it.content["call_id"].as_str().unwrap_or_default().to_string();
+                let name = it.content["name"].as_str().unwrap_or_default().to_string();
+                pending.push(id.clone());
+                calls.insert(id, CallState { name, results: 0, was_async: false, ended: false, last_turn: turn, from_history: e.loc.is_none() });
+            }
+            last = Some(side);
+            continue;
+        }
+        if last != Some(Side::User) {
+            seen_other = false;
+            turn_start = e.loc;
+        }
+        last = Some(side);
+        if it.kind == "message" {
+            seen_other = true;
+            continue;
+        }
+        let id = it.content["call_id"].as_str().unwrap_or_default();
+        let running = it.content["status"].as_str() == Some("running");
+        let (tool_ref, mixed) = e.loc.map(|l| (l.tool_ref, l.mixed)).unwrap_or_default();
+
+        if let Some(k) = pending.iter().position(|p| p == id) {
+            // The call's first result: it answers the assistant turn right before.
+            if seen_other {
+                return Err(async_msg_err(turn_start, &e_missing_results(&pending)));
+            }
+            pending.remove(k);
+            let Some(c) = calls.get_mut(id) else { continue };
+            if tool_ref {
+                return Err(async_err(e.loc, if running { E_TOOL_REF } else if mixed { E_TOOL_REF_MIXED } else { "tool_reference blocks aren't supported here; send text." }));
+            }
+            if running {
+                if !tools.custom.contains(&c.name) {
+                    return Err(async_err(e.loc, E_NOT_CUSTOM));
+                }
+                c.was_async = true;
+                if first_async.is_none() {
+                    first_async = Some(e.loc);
+                }
+            }
+            c.results = 1;
+            c.last_turn = turn;
+            c.ended = !running;
+            continue;
+        }
+
+        // A later result. On a continue, the history's calls are reachable only
+        // from the leading results of the request's first message.
+        let reachable = |c: &CallState| match e.loc {
+            Some(l) if continued && c.from_history => !seen_other && l.msg == 0,
+            _ => true,
+        };
+        let Some(c) = calls.get_mut(id).filter(|c| reachable(c)) else {
+            return Err(async_err(e.loc, E_UNEXPECTED_ID));
+        };
+        if c.results > 0 && c.last_turn == turn {
+            return Err(async_err(e.loc, E_SINGLE_RESULT));
+        }
+        if c.results == 0 || !c.was_async {
+            return Err(async_err(e.loc, E_UNEXPECTED_ID));
+        }
+        if c.ended {
+            return Err(async_err(e.loc, E_AFTER_END));
+        }
+        if !tools.custom.contains(&c.name) {
+            return Err(async_err(e.loc, E_NOT_CUSTOM));
+        }
+        if tool_ref {
+            return Err(async_err(e.loc, E_TOOL_REF));
+        }
+        if seen_other {
+            return Err(async_err(e.loc, E_RESULTS_FIRST));
+        }
+        c.results += 1;
+        c.last_turn = turn;
+        c.ended = !running;
+        if first_async.is_none() {
+            first_async = Some(e.loc);
+        }
+    }
+    if last == Some(Side::User) && !pending.is_empty() {
+        return Err(async_msg_err(turn_start, &e_missing_results(&pending)));
+    }
+    if let Some(at) = first_async {
+        if !tools.wait {
+            return Err(async_err(at, E_NEEDS_WAIT));
+        }
+        if compaction {
+            return Err(invalid("compaction", format!("compaction: {E_COMPACTION}")));
+        }
+    }
+    Ok(())
 }
 
 fn chat_tool_choice(tc: &Option<Value>) -> Result<Option<Value>, PlatformError> {
@@ -440,7 +799,7 @@ async fn create(
     }
     let thread = parse_thread(&body.thread)?;
     let system = system_text(&body.system)?;
-    let mut input = blocks_to_items(&body.messages)?;
+    let (mut input, mut locs) = blocks_to_located_items(&body.messages)?;
     refuse_file_images(&input)?;
 
     // The chain and the tools this turn runs with.
@@ -466,6 +825,7 @@ async fn create(
         Thread::Create => {
             if let Some(s) = &system {
                 input.insert(0, message_item("system", vec![json!({ "type": "input_text", "text": s })]));
+                locs.insert(0, None);
             }
             None
         }
@@ -480,6 +840,16 @@ async fn create(
         Some(c) => items::history(db, &c.id, None).await?,
         None => Vec::new(),
     };
+    // Async tools: the errors page's 400s, before the model runs.
+    {
+        let entries: Vec<Entry<'_>> = history
+            .iter()
+            .map(|item| Entry { item: item.into(), loc: None })
+            .chain(input.iter().zip(&locs).map(|(item, loc)| Entry { item: item.into(), loc: loc.as_ref() }))
+            .collect();
+        let compaction = body.compaction.as_ref().is_some_and(|c| !c.is_null());
+        check_async(&entries, &ToolSet::of(&tools_raw), matches!(thread, Thread::Continue(_)), compaction)?;
+    }
     // The id is minted first so the usage rows (`mdl:{id}:{meter}`) can point at it.
     let id = new_id("mdl_");
     let account_id = chain.as_ref().map(|c| c.account_id.clone()).unwrap_or_else(|| caller.account_id.clone());
@@ -631,6 +1001,34 @@ mod tests {
         let c = Completion { text: String::new(), tool_calls: vec![ToolCallOut { id: "call_x".into(), name: "f".into(), arguments: "not json".into() }], ..Default::default() };
         assert_eq!(items_to_blocks(&completion_items(&c)), vec![json!({ "type": "tool_use", "id": "call_x", "name": "f", "input": {} })]);
         assert_eq!(stop_reason(&c), "tool_use");
+    }
+
+    #[test]
+    fn async_result_validation() {
+        let call = json!({"role":"assistant","content":[{"type":"tool_use","id":"a","name":"query","input":{}}]});
+        let running = json!({"type":"tool_result","tool_use_id":"a","status":"running","content":"started"});
+        let query = json!({"name":"query","input_schema":{"type":"object"}});
+        let wait = json!({"type":"wait_20261101","name":"wait"});
+        let verify = |blocks: Value, tools: &[Value], compact: bool| {
+            let user = json!({"role":"user","content":blocks});
+            let (items, locs) = blocks_to_located_items(&[call.clone(), user])?;
+            let entries: Vec<_> = items.iter().zip(&locs)
+                .map(|(item, loc)| Entry { item: item.into(), loc: loc.as_ref() }).collect();
+            check_async(&entries, &ToolSet::of(tools), false, compact)
+        };
+        let tools = [query.clone(), wait];
+        assert!(verify(json!([running]), &tools, false).is_ok());
+        assert!(verify(json!([running]), &[query], false).is_err());
+        assert!(verify(json!([running]), &tools, true).is_err());
+        assert!(verify(json!([running, running]), &tools, false).is_err());
+        assert!(verify(json!([{"type":"text","text":"before"},running]), &tools, false).is_err());
+        for bad in [
+            json!({"type":"tool_result","tool_use_id":"a","status":"failed","content":""}),
+            json!({"type":"tool_result","tool_use_id":"a","status":"running","is_error":false}),
+            json!({"type":"tool_result","tool_use_id":"a","status":"unknown"}),
+        ] {
+            assert!(verify(json!([bad]), &tools, false).is_err());
+        }
     }
 
     #[test]

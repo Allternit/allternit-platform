@@ -582,6 +582,7 @@
               "tools/send-user-message",
               "tools/ask-user-later",
               "tools/shell",
+              "tools/async-tools",
               "tools/inbox",
               "tools/memory",
               "tools/past-chats",

@@ -139,3 +139,8 @@ node scripts/answer-eval/run.mjs --brain <model id>[,…] [--only comparison,pla
 | `allternit-ai/src/lib/answers/shape-eval.ts` | Prompt set, SSE reply reader, per-brain scoring and table. |
 | `allternit-ai/scripts/answer-eval/run.mjs`, `fixtures/` | The on-demand runner and its dry-run answers. |
 | `allternit-ai/src/lib/answers/__fixtures__/` | Lint test fixtures (a ChatGPT-style comparison passes; a narrated answer fails). |
+
+
+## Async tool jobs
+
+A tool part can carry `async.ref`, `async.phase`, `async.first`, and ordered `async.results`. Progress updates belong to the original call ID. Keep the row open until completion or failure. See [Async tools](/tools/async-tools) for availability and limits.

@@ -308,3 +308,51 @@ describe("replay", () => {
     expect(text.isOpen).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// async tools (running / progress / waiting)
+// ---------------------------------------------------------------------------
+
+describe("async tool calls", () => {
+  const head: ReplyEvent[] = [
+    { type: "reply.started", replyId: "r1", runId: "run1", ts: TS },
+    { type: "reply.item.added", replyId: "r1", runId: "run1", itemId: "t1", kind: "tool_call", ts: TS },
+    { type: "tool_call.started", replyId: "r1", runId: "run1", itemId: "t1", toolCallId: "t1", toolName: "bash", ts: TS },
+    { type: "tool_call.running", replyId: "r1", runId: "run1", itemId: "t1", toolCallId: "t1", ref: "ref-1", statusText: "Started", ts: TS + 1 },
+  ];
+  const item = (s: ConversationReplyState) => s.replies["r1"].items[0] as any;
+
+  it("running -> progress -> completed lands on one item", () => {
+    const state = applyEvents([
+      ...head,
+      { type: "tool_call.progress", replyId: "r1", runId: "run1", itemId: "t1", toolCallId: "t1", statusText: "50%", status: "running", output: "half", ts: TS + 2 },
+      { type: "tool_call.completed", replyId: "r1", runId: "run1", itemId: "t1", toolCallId: "t1", output: "done", ts: TS + 3 },
+    ]);
+    expect(state.replies["r1"].items).toHaveLength(1);
+    expect(item(state)).toMatchObject({
+      state: "done",
+      ref: "ref-1",
+      progressOutput: ["half"],
+      progressLines: ["Started", "50%"],
+      output: "done",
+      isOpen: false,
+    });
+  });
+
+  it("running -> failed with reason cancelled", () => {
+    const state = applyEvents([
+      ...head,
+      { type: "tool_call.failed", replyId: "r1", runId: "run1", itemId: "t1", toolCallId: "t1", error: "cancelled by user", reason: "cancelled", ts: TS + 2 },
+    ]);
+    expect(state.replies["r1"].items).toHaveLength(1);
+    expect(item(state)).toMatchObject({ state: "error", reason: "cancelled", ref: "ref-1" });
+  });
+
+  it("run.waiting sets then clears waitingOn", () => {
+    const w = [{ toolCallId: "t1", toolName: "bash", ref: "ref-1", since: TS }];
+    const waiting = applyEvents([...head, { type: "run.waiting", replyId: "r1", runId: "run1", waitingOn: w, ts: TS + 2 }]);
+    expect(waiting.replies["r1"].waitingOn).toEqual(w);
+    const cleared = reduceReplyEvent(waiting, { type: "run.waiting", replyId: "r1", runId: "run1", waitingOn: [], ts: TS + 3 });
+    expect(cleared.replies["r1"].waitingOn).toBeUndefined();
+  });
+});

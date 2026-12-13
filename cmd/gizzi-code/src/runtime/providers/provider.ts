@@ -1,3 +1,4 @@
+import { AsyncPrewarm } from "../session/async/prewarm"
 import { nativeToolsetFetch } from "@/runtime/tools/computer-toolset/anthropic-native"
 import z from "zod/v4"
 import fuzzysort from "fuzzysort"
@@ -947,6 +948,13 @@ export namespace Provider {
           }
         }
 
+        // Async tools (DD3, C3): the x-gizzi-async header never reaches the
+        // network. On an Anthropic-body SDK (direct, Google Cloud, Foundry) it
+        // drives the body rewrite: `status` on results, the native wait tool.
+        const asyncWire = ProviderTransform.applyAsyncWire(model.api.npm, opts)
+        if (asyncWire.present && !asyncWire.rewritten && ProviderTransform.CLAUDE_ASYNC_WIRE_NPM.has(model.api.npm))
+          log.warn("async tools header not applied", { providerID: model.providerID, npm: model.api.npm })
+
         // Claude 5.x fields the bundled @ai-sdk/anthropic can't send (ProviderTransform.claudeWire).
         if (model.api.npm === "@ai-sdk/anthropic" && opts.method === "POST" && typeof opts.body === "string") {
           const headers = new Headers(opts.headers as HeadersInit | undefined)
@@ -993,6 +1001,9 @@ export namespace Provider {
         // function tools for computer_toolset_20260801 /
         // browser_toolset_20260801 on the wire (falls back to the function
         // tools when the model rejects them). See computer-toolset/anthropic-native.ts.
+        if (asyncWire.header?.wait && model.api.npm === "@ai-sdk/anthropic" && typeof opts.body === "string") {
+          AsyncPrewarm.capture(retryHintUrl, opts.body, (body, signal) => fetchFn(input, { ...reqInit, body, signal }))
+        }
         const sendRequest = () =>
           model.api.npm === "@ai-sdk/anthropic" &&
           opts.method === "POST" &&

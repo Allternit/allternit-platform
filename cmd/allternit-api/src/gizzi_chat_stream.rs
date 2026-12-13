@@ -141,6 +141,202 @@ pub(crate) fn gizzi_error_text(error: &serde_json::Value) -> String {
         .to_string()
 }
 
+/// Per-call relay state for async tool calls (C8). A late final result reuses
+/// the same `toolCallId`, so the state is keyed by call id and survives the
+/// first result.
+#[derive(Default)]
+pub(crate) struct AsyncRelay {
+    calls: HashMap<String, AsyncCallState>,
+    waiting: bool,
+}
+
+#[derive(Default)]
+struct AsyncCallState {
+    running_sent: bool,
+    last_seq: Option<i64>,
+    final_sent: bool,
+}
+
+fn async_reason(ended: Option<&str>) -> Option<&'static str> {
+    match ended {
+        Some("cancelled") => Some("cancelled"),
+        Some("deadline") => Some("deadline"),
+        Some("interrupted") => Some("interrupted"),
+        _ => None,
+    }
+}
+
+impl AsyncRelay {
+    /// True while any async call has been announced but not finished, or the
+    /// session reports `phase: waiting`. The stream must not time out then.
+    pub(crate) fn holds_open(&self) -> bool {
+        self.waiting || self.calls.values().any(|c| c.running_sent && !c.final_sent)
+    }
+
+    fn emit(
+        &mut self,
+        call_id: &str,
+        tool: &str,
+        ref_id: &str,
+        phase: &str,
+        ended: Option<&str>,
+        output: &str,
+        progress: Option<(i64, &str)>,
+    ) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        if call_id.is_empty() {
+            return out;
+        }
+        let st = self.calls.entry(call_id.to_string()).or_default();
+        if st.final_sent {
+            return out;
+        }
+        match phase {
+            "running" => {
+                if !st.running_sent {
+                    st.running_sent = true;
+                    out.push(json!({
+                        "type": "tool_running",
+                        "toolCallId": call_id,
+                        "toolName": tool,
+                        "ref": ref_id,
+                        "statusText": "Running in the background",
+                    }));
+                }
+                if let Some((seq, text)) = progress {
+                    if st.last_seq.map_or(true, |l| seq > l) {
+                        st.last_seq = Some(seq);
+                        out.push(json!({
+                            "type": "tool_progress",
+                            "toolCallId": call_id,
+                            "toolName": tool,
+                            "ref": ref_id,
+                            "status": "running",
+                            "output": text,
+                        }));
+                    }
+                }
+            }
+            "completed" | "failed" => {
+                st.final_sent = true;
+                if phase == "failed" {
+                    let mut f = json!({
+                        "type": "tool_error",
+                        "toolCallId": call_id,
+                        "toolName": tool,
+                        "ref": ref_id,
+                        "error": output,
+                    });
+                    if let Some(r) = async_reason(ended) {
+                        f["reason"] = json!(r);
+                    }
+                    out.push(f);
+                } else {
+                    out.push(json!({
+                        "type": "tool_result",
+                        "toolCallId": call_id,
+                        "toolName": tool,
+                        "ref": ref_id,
+                        "output": output,
+                    }));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Frames for a ToolPart that carries `async` (message.part.updated).
+    pub(crate) fn from_part(&mut self, part: &serde_json::Map<String, serde_json::Value>) -> Vec<serde_json::Value> {
+        let Some(a) = part.get("async").filter(|a| a.is_object()) else {
+            return Vec::new();
+        };
+        let call_id = part.get("callID").or_else(|| part.get("toolUseId")).and_then(|v| v.as_str()).unwrap_or("");
+        let tool = part.get("tool").or_else(|| part.get("name")).and_then(|v| v.as_str()).unwrap_or("tool");
+        let ref_id = a.get("ref").and_then(|v| v.as_str()).unwrap_or("");
+        let phase = a.get("phase").and_then(|v| v.as_str()).unwrap_or("running");
+        let ended = a.get("ended").and_then(|v| v.as_str());
+        let results = a.get("results").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let last = results.last();
+        if phase == "running" {
+            // Newest running result after the first (seq > first) is progress.
+            let progress = last.and_then(|r| {
+                let seq = r.get("seq").and_then(|v| v.as_i64())?;
+                let status = r.get("status").and_then(|v| v.as_str()).unwrap_or("running");
+                let text = r.get("output").and_then(|v| v.as_str())?;
+                (status == "running" && seq > 0).then_some((seq, text))
+            });
+            return self.emit(call_id, tool, ref_id, phase, ended, "", progress);
+        }
+        let output = part
+            .get("state")
+            .and_then(|s| s.get("output").or_else(|| s.get("error")))
+            .and_then(|v| v.as_str())
+            .or_else(|| last.and_then(|r| r.get("output")).and_then(|v| v.as_str()))
+            .unwrap_or("");
+        // A final result with no earlier running frame still announces itself first.
+        let mut frames = self.emit(call_id, tool, ref_id, "running", ended, "", None);
+        frames.extend(self.emit(call_id, tool, ref_id, phase, ended, output, None));
+        frames
+    }
+
+    /// Frames for a `tool.async.updated` bus event.
+    pub(crate) fn from_event(&mut self, props: &serde_json::Value) -> Vec<serde_json::Value> {
+        let g = |k: &str| props.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        let phase = g("phase");
+        let result = props.get("result").filter(|r| r.is_object());
+        let text = result.and_then(|r| r.get("output")).and_then(|v| v.as_str()).unwrap_or("");
+        let seq = result.and_then(|r| r.get("seq")).and_then(|v| v.as_i64());
+        let progress = match (phase, seq) {
+            ("running", Some(seq)) if seq > 0 && result.and_then(|r| r.get("status")).and_then(|v| v.as_str()).unwrap_or("running") == "running" => Some((seq, text)),
+            _ => None,
+        };
+        let mut frames = self.emit(g("callID"), g("tool"), g("ref"), "running", None, "", None);
+        if phase == "running" {
+            frames.extend(self.emit(g("callID"), g("tool"), g("ref"), "running", None, "", progress));
+        } else {
+            let ended = props.get("ended").and_then(|v| v.as_str());
+            frames.extend(self.emit(g("callID"), g("tool"), g("ref"), phase, ended, text, None));
+        }
+        frames
+    }
+
+    /// `session_status` frame for a busy status, plus the empty-waiting frame
+    /// when waiting just ended. Returns None when there is nothing waiting-related.
+    pub(crate) fn from_status(&mut self, status: &serde_json::Value) -> Option<serde_json::Value> {
+        let is_waiting = status.get("phase").and_then(|v| v.as_str()) == Some("waiting");
+        if is_waiting {
+            self.waiting = true;
+            let list: Vec<serde_json::Value> = status
+                .get("waitingOn")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|w| json!({
+                            "toolCallId": w.get("callID").cloned().unwrap_or(json!("")),
+                            "toolName": w.get("tool").cloned().unwrap_or(json!("tool")),
+                            "ref": w.get("ref").cloned().unwrap_or(json!("")),
+                            "since": w.get("since").cloned().unwrap_or(json!(0)),
+                        }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Some(json!({ "type": "session_status", "phase": "waiting", "waitingOn": list }));
+        }
+        self.end_waiting()
+    }
+
+    /// The closing `waitingOn: []` frame, once, if waiting was active.
+    pub(crate) fn end_waiting(&mut self) -> Option<serde_json::Value> {
+        if self.waiting {
+            self.waiting = false;
+            Some(json!({ "type": "session_status", "phase": "waiting", "waitingOn": [] }))
+        } else {
+            None
+        }
+    }
+}
+
 /// Translate a Gizzi event-bus stream into frontend SSE events.
 fn chat_event_stream(
     gizzi_events: reqwest::Response,
@@ -154,10 +350,18 @@ fn chat_event_stream(
         let mut saw_text = false;
         let mut saw_tool = false;
         let mut buf = String::new();
+        let mut relay = AsyncRelay::default();
+        let mut announced = std::collections::HashSet::<String>::new();
         let mut byte_stream = gizzi_events.bytes_stream();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(180);
 
         loop {
+            // A session held open for async tool calls is busy, not idle: keep
+            // pushing the overall deadline out while any call is outstanding.
+            // The 5s read timeout below still lets SSE keep-alives flow.
+            if relay.holds_open() {
+                deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+            }
             if tokio::time::Instant::now() > deadline {
                 warn!(session_id = %session_id, "Gizzi chat stream timed out");
                 yield Ok(Event::default().data(json!({
@@ -241,12 +445,19 @@ fn chat_event_stream(
                                         saw_tool = true;
                                         let id = part.get("toolUseId").or_else(|| part.get("callID")).and_then(|v| v.as_str()).unwrap_or("");
                                         let name = part.get("name").or_else(|| part.get("tool")).and_then(|v| v.as_str()).unwrap_or("tool");
-                                        let input = part.get("input").cloned().unwrap_or(json!({}));
-                                        yield Ok(Event::default().data(json!({
-                                            "type": "content_block_start",
-                                            "messageId": message_id,
-                                            "content_block": { "id": id, "type": "tool_use", "name": name, "input": input }
-                                        }).to_string()));
+                                        // Part updates include progress and sent-marker writes.
+                                        // Start each UI row once, even on replay.
+                                        if id.is_empty() || announced.insert(id.to_owned()) {
+                                            let input = part.get("input").or_else(|| part.get("state")?.get("input")).cloned().unwrap_or(json!({}));
+                                            yield Ok(Event::default().data(json!({
+                                                "type": "content_block_start",
+                                                "messageId": message_id,
+                                                "content_block": { "id": id, "type": "tool_use", "name": name, "input": input }
+                                            }).to_string()));
+                                        }
+                                        for frame in relay.from_part(part) {
+                                            yield Ok(Event::default().data(frame.to_string()));
+                                        }
                                     } else if part_type == "tool_result" {
                                         let id = part.get("toolUseId").and_then(|v| v.as_str()).unwrap_or("");
                                         let name = part.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
@@ -270,6 +481,12 @@ fn chat_event_stream(
                                     }
                                 }
                             }
+                            "tool.async.updated" => {
+                                saw_tool = true;
+                                for frame in relay.from_event(props) {
+                                    yield Ok(Event::default().data(frame.to_string()));
+                                }
+                            }
                             "session.status" => {
                                 let status_type = props
                                     .get("status")
@@ -278,6 +495,14 @@ fn chat_event_stream(
                                     .unwrap_or("");
                                 if status_type == "busy" {
                                     was_busy = true;
+                                    if let Some(frame) = props.get("status").and_then(|st| relay.from_status(st)) {
+                                        let mut frame = frame;
+                                        frame["messageId"] = json!(message_id);
+                                        yield Ok(Event::default().data(frame.to_string()));
+                                        if relay.waiting {
+                                            continue;
+                                        }
+                                    }
                                     // status_update: forward a phase/note so the client's status line can show it.
                                     if let Some(status) = props.get("status").filter(|s| s.get("phase").is_some() || s.get("note").is_some()) {
                                         yield Ok(Event::default().data(json!({
@@ -287,6 +512,9 @@ fn chat_event_stream(
                                         }).to_string()));
                                     }
                                 } else if status_type == "idle" && was_busy {
+                                    if let Some(frame) = relay.end_waiting() {
+                                        yield Ok(Event::default().data(frame.to_string()));
+                                    }
                                     let finish = cowork_turn_finish(saw_text, saw_tool, None);
                                     if finish.status == "error" {
                                         yield Ok(Event::default().data(json!({
@@ -1440,5 +1668,85 @@ mod run_code_files_tests {
         assert!(!odd.to_string_lossy().contains(".."));
         // `-` in a session would make `a-b` + `c` collide with `a` + `b-c`.
         assert_ne!(manifest_path(up, "a-b", "c"), manifest_path(up, "a", "b-c"));
+    }
+
+    #[test]
+    fn async_part_maps_running_progress_and_final_with_one_call_id() {
+        let mut r = AsyncRelay::default();
+        let running = json!({"callID":"c1","tool":"bash","async":{"ref":"bg_1","phase":"running","results":[]}});
+        let f = r.from_part(running.as_object().unwrap());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["type"], "tool_running");
+        assert_eq!(f[0]["ref"], "bg_1");
+        assert!(r.holds_open());
+        // Repeat update does not repeat tool_running.
+        assert!(r.from_part(running.as_object().unwrap()).is_empty());
+        let prog = json!({"callID":"c1","tool":"bash","async":{"ref":"bg_1","phase":"running",
+            "results":[{"seq":1,"status":"running","output":"50%"}]}});
+        let f = r.from_part(prog.as_object().unwrap());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["type"], "tool_progress");
+        assert_eq!(f[0]["status"], "running");
+        assert_eq!(f[0]["output"], "50%");
+        assert!(r.from_part(prog.as_object().unwrap()).is_empty());
+        let done = json!({"callID":"c1","tool":"bash","state":{"output":"all done"},
+            "async":{"ref":"bg_1","phase":"completed","ended":"finished","results":[]}});
+        let f = r.from_part(done.as_object().unwrap());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["type"], "tool_result");
+        assert_eq!(f[0]["toolCallId"], "c1");
+        assert_eq!(f[0]["output"], "all done");
+        assert!(!r.holds_open());
+        // Nothing after final.
+        assert!(r.from_part(done.as_object().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn async_failure_carries_reason() {
+        let mut r = AsyncRelay::default();
+        let ev = json!({"callID":"c2","tool":"bash","ref":"bg_2","phase":"failed","ended":"cancelled",
+            "result":{"seq":2,"status":"failed","output":"stopped"}});
+        let f = r.from_event(&ev);
+        assert_eq!(f[0]["type"], "tool_running");
+        assert_eq!(f[1]["type"], "tool_error");
+        assert_eq!(f[1]["reason"], "cancelled");
+        assert_eq!(f[1]["error"], "stopped");
+        let mut r = AsyncRelay::default();
+        let ev = json!({"callID":"c3","tool":"bash","ref":"bg_3","phase":"failed","ended":"error",
+            "result":{"seq":2,"status":"failed","output":"boom"}});
+        let f = r.from_event(&ev);
+        assert!(f[1].get("reason").is_none());
+    }
+
+    #[test]
+    fn async_event_progress_and_late_result() {
+        let mut r = AsyncRelay::default();
+        let p = json!({"callID":"c4","tool":"t","ref":"bg_4","phase":"running","result":{"seq":1,"status":"running","output":"x"}});
+        let f = r.from_event(&p);
+        assert_eq!(f.iter().map(|v| v["type"].as_str().unwrap()).collect::<Vec<_>>(), vec!["tool_running", "tool_progress"]);
+        let d = json!({"callID":"c4","tool":"t","ref":"bg_4","phase":"completed","result":{"seq":2,"status":"completed","output":"late"}});
+        let f = r.from_event(&d);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["type"], "tool_result");
+        assert_eq!(f[0]["toolCallId"], "c4");
+        assert_eq!(f[0]["output"], "late");
+    }
+
+    #[test]
+    fn waiting_status_maps_and_ends_with_empty_list() {
+        let mut r = AsyncRelay::default();
+        let st = json!({"type":"busy","phase":"waiting","waitingOn":[{"callID":"c1","tool":"bash","ref":"bg_1","since":123}]});
+        let f = r.from_status(&st).unwrap();
+        assert_eq!(f["type"], "session_status");
+        assert_eq!(f["phase"], "waiting");
+        assert_eq!(f["waitingOn"][0]["toolCallId"], "c1");
+        assert_eq!(f["waitingOn"][0]["toolName"], "bash");
+        assert_eq!(f["waitingOn"][0]["since"], 123);
+        assert!(r.holds_open());
+        let f = r.from_status(&json!({"type":"busy"})).unwrap();
+        assert_eq!(f["waitingOn"], json!([]));
+        assert!(!r.holds_open());
+        assert!(r.from_status(&json!({"type":"busy"})).is_none());
+        assert!(r.end_waiting().is_none());
     }
 }

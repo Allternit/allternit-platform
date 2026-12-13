@@ -1,6 +1,31 @@
 {
   "features": [
     {
+      "id": "feature:async-tools",
+      "label": "Async tool jobs and late results",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Detach long calls, report progress, wait for results and cancel individual jobs.",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/runtime/session/prompt.ts",
+        "allternit/cmd/allternit-api/src/gizzi_chat_stream.rs",
+        "allternit-ai/src/views/chat/ChatComposer.tsx"
+      ],
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/session",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app",
+        "allternit/cmd/allternit-api/src/gizzi_chat_stream.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/model_messages.rs",
+        "allternit/services/subscription-gateway/adapters/claude-managed-agents",
+        "allternit/surfaces/allternit-mobile/ios/Features/RunTree",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/platform.allternit.com/src/pages/console/agents",
+        "allternit/surfaces/docs/tools",
+        "allternit-ai/src/views/chat",
+        "allternit-ai/src/lib/agents"
+      ]
+    },
+    {
       "id": "feature:chat",
       "label": "Chat with streamed replies (includes former Cowork)",
       "product": "product:ai-allternit",

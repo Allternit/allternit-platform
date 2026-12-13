@@ -14,7 +14,7 @@ import { tmpdir } from "../fixture/fixture"
 
 Log.init({ print: false })
 
-type Step = { finish: "tool-calls" | "stop"; tool?: { name: string; input: any; output?: string; error?: string } }
+type Step = { text?: string; inspect?: (input: any) => void; finish: "tool-calls" | "stop"; tool?: { name: string; input: any; output?: string; execute?: (input: any, callID: string) => Promise<unknown>; error?: string } }
 let script: Step[] = []
 const calls: { system: string[]; tail: string[] }[] = []
 let callSeq = 0
@@ -37,16 +37,22 @@ mock.module("../../src/runtime/session/llm", () => ({
       }
       calls.push({ system: input.system, tail: input.tail ?? [] })
       const step = script.shift() ?? { finish: "stop" }
+      step.inspect?.(input)
       const id = `call_${++callSeq}`
       return {
         fullStream: (async function* () {
           yield { type: "start" }
           yield { type: "start-step" }
+          if (step.text) {
+            yield { type: "text-start", id }
+            yield { type: "text-delta", id, text: step.text }
+            yield { type: "text-end", id }
+          }
           if (step.tool) {
             yield { type: "tool-input-start", id, toolName: step.tool.name }
             yield { type: "tool-call", toolCallId: id, toolName: step.tool.name, input: step.tool.input }
             if (step.tool.error !== undefined) yield { type: "tool-error", toolCallId: id, input: step.tool.input, error: new Error(step.tool.error) }
-            else yield { type: "tool-result", toolCallId: id, input: step.tool.input, output: { output: step.tool.output ?? "", metadata: {}, title: "" } }
+            else yield { type: "tool-result", toolCallId: id, input: step.tool.input, output: step.tool.execute ? await step.tool.execute(input, id) : { output: step.tool.output ?? "", metadata: {}, title: "" } }
           }
           yield {
             type: "finish-step",
@@ -178,3 +184,105 @@ describe("O12 guardrails in the loop", () => {
     })
   }, 60_000)
 })
+
+test("a stopped response with pending work wakes once on a late result, without a human action", async () => {
+  const { AsyncCalls } = await import("../../src/runtime/session/async/calls")
+  const { AsyncToolsContract } = await import("../../src/shared/async-tools/contract")
+  const { MessageV2 } = await import("../../src/runtime/session/message-v2")
+  const { SessionStatus } = await import("../../src/runtime/session/status")
+  await withProject({}, async () => {
+    let finish
+    let waiting = 0
+    let request
+    const unsubscribe = Bus.subscribe(SessionStatus.Event.Status, event => {
+      if (event.properties.status.phase !== "waiting") return
+      waiting++
+      finish?.({ output: "late-result-763" })
+    })
+    try {
+      const trips = await run([
+        { finish: "tool-calls", tool: {
+          name: "bash", input: { command: "fixture" },
+          async execute(input, callID) {
+            const sessionID = input.sessionID
+            const assistant = MessageV2.infos(sessionID).findLast(m => m.role === "assistant")
+            return AsyncCalls.run({
+              sessionID, callID, messageID: assistant.id, tool: "bash", args: { command: "fixture" },
+              turnAbort: input.abort, enabled: true, config: AsyncToolsContract.resolveConfig(),
+              execute: () => new Promise(resolve => {
+                finish = resolve
+                AsyncCalls.detach(sessionID, callID, { policy: "explicit" })
+              }),
+            })
+          },
+        } },
+        { finish: "stop", text: "Still checking." },
+        { finish: "stop", text: "Finished.", inspect: input => { request = input } },
+      ])
+      expect(trips).toEqual([])
+      expect(waiting).toBe(1)
+      expect(calls).toHaveLength(3)
+      expect(request.user.async).toEqual({ kind: "results" })
+      expect(request.user.metadata?.subscription?.action_id).toBeUndefined()
+      expect(JSON.stringify(request.messages).split("late-result-763")).toHaveLength(2)
+    } finally { unsubscribe() }
+  })
+}, 60_000)
+
+test("overlapping jobs wake separately when one is stopped and the other completes", async () => {
+  const { AsyncCalls } = await import("../../src/runtime/session/async/calls")
+  const { AsyncToolsContract } = await import("../../src/shared/async-tools/contract")
+  const { MessageV2 } = await import("../../src/runtime/session/message-v2")
+  const { SessionStatus } = await import("../../src/runtime/session/status")
+  await withProject({}, async () => {
+    const jobs = []
+    const replies = []
+    const sizes = []
+    const start = (command: string) => ({
+      finish: "tool-calls", tool: {
+        name: "bash", input: { command },
+        async execute(input, callID) {
+          const sessionID = input.sessionID
+          const assistant = MessageV2.infos(sessionID).findLast(m => m.role === "assistant")
+          return AsyncCalls.run({
+            sessionID, callID, messageID: assistant.id, tool: "bash", args: { command },
+            turnAbort: input.abort, enabled: true, config: AsyncToolsContract.resolveConfig(),
+            execute: signal => new Promise((resolve, reject) => {
+              jobs.push({ sessionID, callID, resolve, signal })
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+              AsyncCalls.detach(sessionID, callID, { policy: "explicit" })
+            }),
+          })
+        },
+      },
+    })
+    const unsubscribe = Bus.subscribe(SessionStatus.Event.Status, event => {
+      const { status, sessionID } = event.properties
+      if (status.phase !== "waiting" || sessionID !== jobs[0]?.sessionID) return
+      sizes.push(status.waitingOn.length)
+      if (sizes.length === 1) void AsyncCalls.cancel(sessionID, jobs[0].callID, "fixture-stop-12")
+      if (sizes.length === 2) jobs[1].resolve({ output: "fixture-second-34" })
+    })
+    try {
+      const inspect = input => { replies.push({ kind: input.user.async?.kind, body: JSON.stringify(input.messages) }) }
+      const trips = await run([
+        start("first"), start("second"),
+        { finish: "stop", text: "Checking both." },
+        { finish: "stop", text: "Checking the remaining job.", inspect },
+        { finish: "stop", text: "Finished.", inspect },
+      ])
+      expect(trips).toEqual([])
+      expect(sizes).toEqual([2, 1])
+      expect(jobs.map(job => job.signal.aborted)).toEqual([true, false])
+      expect(replies.map(r => r.kind)).toEqual(["results", "results"])
+      expect(replies[0].body).toContain("fixture-stop-12")
+      expect(replies[0].body).not.toContain("fixture-second-34")
+      for (const marker of ["fixture-stop-12", "fixture-second-34"]) {
+        expect(replies[1].body.split(marker)).toHaveLength(2)
+      }
+      expect(calls).toHaveLength(5)
+    } finally {
+      unsubscribe()
+    }
+  })
+}, 60_000)

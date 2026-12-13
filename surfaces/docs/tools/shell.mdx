@@ -34,3 +34,8 @@ Pass `expected_state_version` from `get_state` so a command built on an out-of-d
 4. The first reply wins. The runtime publishes `shell.command.replied`, the stream delivers it as `shell_command_replied` (`request_id`, `session_id`, `ok`), and any other open window or device stops running that command. A later reply for the same request is ignored.
 
 When you approve an `install_app` or `fork_app`, the command carries `check_id`, the id of the approval you gave. The app refuses either action with `approval_required` when `check_id` is missing.
+
+
+## Async tool jobs
+
+A long shell command can become a background job. Keep the job ID to follow output or stop the process. See [Async tools](/tools/async-tools) for availability and limits.

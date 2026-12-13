@@ -88,14 +88,14 @@ export namespace SessionCompaction {
 
     loop: for (let msgIndex = msgs.length - 1; msgIndex >= 0; msgIndex--) {
       const msg = msgs[msgIndex]
-      if (msg.info.role === "user") turns++
+      if (msg.info.role === "user" && !msg.info.async) turns++
       if (turns < 2) continue
       if (msg.info.role === "assistant" && msg.info.summary) break loop
       for (let partIndex = msg.parts.length - 1; partIndex >= 0; partIndex--) {
         const part = msg.parts[partIndex]
         if (part.type === "tool")
           if (part.state.status === "completed") {
-            if (PRUNE_PROTECTED_TOOLS.includes(part.tool)) continue
+            if (part.async || PRUNE_PROTECTED_TOOLS.includes(part.tool)) continue
 
             if (part.state.time.compacted) break loop
             const estimate = Token.estimate(part.state.output)
@@ -213,7 +213,7 @@ export namespace SessionCompaction {
       ? ["Preserve this durable TODO list verbatim in the summary:", ...todos.map((todo) => `- [${todo.status}] (${todo.priority}) ${todo.content}`)].join("\n")
       : ""
     const promptText = compacting.prompt ?? [defaultPrompt, todoPrompt, ...compacting.context].filter(Boolean).join("\n\n")
-    let history = MessageV2.toModelMessages(input.messages, model)
+    let history = MessageV2.toModelMessages(input.messages, model, { flattenAsync: true })
     let result: SessionProcessor.Result = "stop"
     let recoveryAttempts = 0
     let summary = ""

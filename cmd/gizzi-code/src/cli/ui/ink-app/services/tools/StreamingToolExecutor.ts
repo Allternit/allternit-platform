@@ -47,6 +47,7 @@ export class StreamingToolExecutor {
   // so sibling subprocesses die immediately instead of running to completion.
   // Aborting this does NOT abort the parent — query.ts won't end the turn.
   private siblingAbortController: AbortController
+  private responseDone = false
   private discarded = false
   // Signal to wake up getRemainingResults when progress is available
   private progressAvailableResolve?: () => void
@@ -141,6 +142,8 @@ export class StreamingToolExecutor {
   private async processQueue(): Promise<void> {
     for (const tool of this.tools) {
       if (tool.status !== 'queued') continue
+      // A wait must see the whole response before it can decide to hold.
+      if (tool.block.name === 'wait' && !this.responseDone) continue
 
       if (this.canExecuteTool(tool.isConcurrencySafe)) {
         await this.executeTool(tool)
@@ -322,7 +325,7 @@ export class StreamingToolExecutor {
         tool.block,
         tool.assistantMessage,
         this.canUseTool,
-        { ...this.toolUseContext, abortController: toolAbortController },
+        { ...this.toolUseContext, abortController: toolAbortController, responseToolCount: this.tools.length },
       )
 
       // Track if this specific tool has produced an error result.
@@ -456,6 +459,7 @@ export class StreamingToolExecutor {
       return
     }
 
+    this.responseDone = true
     while (this.hasUnfinishedTools()) {
       await this.processQueue()
 

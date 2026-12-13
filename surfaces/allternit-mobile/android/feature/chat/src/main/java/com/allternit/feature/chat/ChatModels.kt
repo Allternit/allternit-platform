@@ -85,6 +85,7 @@ data class ToolCallRecord(
     val finishedAt: Long? = null,
     /** Local validated ACI result retained when the runtime later replaces output text. */
     val browserImageResult: String? = null,
+    val jobRef: String? = null,
     /** Engine picture or GIF folded onto this call from an assistant file part with source `tool-call://<id>`: a data URL, up to 8 MiB. */
     val attachedImageUrl: String? = null,
     val attachedImageMime: String? = null,
@@ -282,6 +283,7 @@ data class MessageRecord(
             error = call.error ?: old.error,
             output = call.output ?: old.output,
             input = call.input?.takeIf { it.isNotEmpty() } ?: old.input,
+            jobRef = call.jobRef ?: old.jobRef,
             metadata = call.metadata ?: old.metadata,
             files = call.files ?: old.files,
             run = call.run ?: old.run,
@@ -314,6 +316,7 @@ data class MessageRecord(
                         "pending", "running" -> ToolState.Running
                         else -> ToolState.Done
                     },
+                    jobRef = part.obj("async")?.str("ref"),
                     title = state?.str("title"),
                     error = state?.str("error"),
                     output = state?.get("output")?.asText(),

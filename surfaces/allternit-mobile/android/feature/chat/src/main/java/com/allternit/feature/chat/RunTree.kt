@@ -312,10 +312,10 @@ fun AgentRunTreeSheet(steps: List<ToolCallRecord>, sessionId: String?, isStreami
     }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
 
-    fun control(action: String, node: RunNode) {
+    fun controlTask(action: String, id: String?) {
         val sid = sessionId ?: return
         val b = backend ?: return
-        val taskId = node.taskId ?: return
+        val taskId = id ?: return
         if (taskId in busy) return
         busy = busy + taskId
         scope.launch {
@@ -330,6 +330,8 @@ fun AgentRunTreeSheet(steps: List<ToolCallRecord>, sessionId: String?, isStreami
         }
     }
 
+    fun control(action: String, node: RunNode) = controlTask(action, node.taskId)
+
     val tree = RunTreeBuilder.tree(rootName, steps, tasks)
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = c.bgPrimary, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
@@ -339,6 +341,16 @@ fun AgentRunTreeSheet(steps: List<ToolCallRecord>, sessionId: String?, isStreami
                 Text("Done", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("agentRunTreeDone").clickable(onClick = onDismiss).padding(8.dp))
             }
             Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val jobs = tasks.filter { it.kind == "tool" }
+                if (jobs.isNotEmpty()) Text("Jobs", fontWeight = FontWeight.SemiBold)
+                jobs.forEach { job ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(job.description, modifier = Modifier.weight(1f), maxLines = 2)
+                        if (job.isLive) androidx.compose.material3.TextButton(enabled = job.id !in busy, onClick = { controlTask("stop", job.id) }) {
+                            Text("Stop")
+                        } else Text(job.status)
+                    }
+                }
                 var agents = 0; var running = 0; var interrupted = 0; var failed = 0; var cost: Double? = null; var tokens = 0
                 tree.walk { n, d ->
                     if (d > 0) { agents++; if (n.status.isLive) running++; if (n.status == RunStatus.Interrupted) interrupted++; if (n.status == RunStatus.Failed) failed++ }
