@@ -13,9 +13,9 @@
 //! threads or files; threads stay with the owner's computer.
 //!
 //! - `GET    /api/v1/spaces` → `{spaces:[Space]}`, private first
-//! - `POST   /api/v1/spaces` `{name, color?}` → 201 Space (caller is its owner)
+//! - `POST   /api/v1/spaces` `{name, color?, logo?}` → 201 Space (caller is its owner)
 //! - `GET    /api/v1/spaces/:id` → Space (members only, else 404)
-//! - `PATCH  /api/v1/spaces/:id` `{name?, color?}` → Space (owner role)
+//! - `PATCH  /api/v1/spaces/:id` `{name?, color?, logo?}` → Space (owner role)
 //! - `DELETE /api/v1/spaces/:id` → trash item (owner role; soft delete, kind `space`)
 //! - `POST   /api/v1/spaces/:id/members` `{email, role?}` → Space (owner role; adds or changes a role)
 //! - `DELETE /api/v1/spaces/:id/members/:user_id` → `{space_id, user_id, removed}` (owner role)
@@ -52,6 +52,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -114,7 +115,7 @@ fn not_owner() -> Response {
 }
 
 fn private_space() -> Response {
-    fail(StatusCode::BAD_REQUEST, "private_space", "Your private space can't be renamed, deleted or shared.")
+    fail(StatusCode::BAD_REQUEST, "private_space", "Your private space can't be deleted or shared.")
 }
 
 fn bad(code: &str, message: &str) -> Response {
@@ -191,6 +192,44 @@ fn clean_color(color: &str) -> Result<String, Response> {
     }
 }
 
+/// Embedded raster identity only: no URLs, SVG scripts or tracking requests.
+fn clean_logo(value: Option<&str>) -> Result<Option<String>, Response> {
+    let Some(value) = value.filter(|v| !v.is_empty()) else { return Ok(None) };
+    if value.len() > 65_536 { return Err(bad("bad_logo", "Logo must fit in 64 KiB. Choose a smaller image.")); }
+    let (payload, png) = if let Some(v) = value.strip_prefix("data:image/png;base64,") { (v, true) }
+        else if let Some(v) = value.strip_prefix("data:image/jpeg;base64,") { (v, false) }
+        else { return Err(bad("bad_logo", "Logo must be a base64 PNG or JPEG.")) };
+    let bytes = STANDARD.decode(payload).map_err(|_| bad("bad_logo", "Logo is not valid base64."))?;
+    let valid = if png { bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 24 }
+        else { bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9]) && bytes.len() >= 12 };
+    if !valid { return Err(bad("bad_logo", "Logo does not match its image type.")); }
+    let dimensions = if png && &bytes[12..16] == b"IHDR" {
+        Some((u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())))
+    } else if !png {
+        // Read JPEG frame dimensions before any client decodes the image.
+        let mut at = 2; let mut dimensions = None;
+        while at + 4 <= bytes.len() && bytes[at] == 0xff {
+            while at < bytes.len() && bytes[at] == 0xff { at += 1; }
+            let Some(&marker) = bytes.get(at) else { break }; at += 1;
+            if marker == 0xda || marker == 0xd9 { break }
+            if marker == 0x01 || (0xd0..=0xd7).contains(&marker) { continue }
+            if at + 2 > bytes.len() { break }
+            let len = u16::from_be_bytes([bytes[at], bytes[at + 1]]) as usize;
+            if len < 2 || at + len > bytes.len() { break }
+            if matches!(marker, 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc5 | 0xc6 | 0xc7 | 0xc9 | 0xca | 0xcb | 0xcd | 0xce | 0xcf) && len >= 7 {
+                dimensions = Some((u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]) as u32, u16::from_be_bytes([bytes[at + 3], bytes[at + 4]]) as u32));
+                break;
+            }
+            at += len;
+        }
+        dimensions
+    } else { None };
+    if !matches!(dimensions, Some((1..=1024, 1..=1024))) {
+        return Err(bad("bad_logo", "Logo dimensions must be between 1 and 1024 pixels."));
+    }
+    Ok(Some(value.to_string()))
+}
+
 fn clean_text(field: &str, value: Option<&str>, max: usize) -> Result<Option<String>, Response> {
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
     if value.chars().count() > max {
@@ -214,6 +253,7 @@ struct Team {
     id: String,
     name: String,
     color: String,
+    logo: Option<String>,
     maker: String,
     role: String,
     created_at: DateTime<Utc>,
@@ -225,17 +265,17 @@ impl Team {
     }
 }
 
-type TeamRow = (String, String, String, String, String, DateTime<Utc>);
+type TeamRow = (String, String, String, String, String, DateTime<Utc>, Option<String>);
 
-fn team((id, name, color, maker, role, created_at): TeamRow) -> Team {
-    Team { id, name, color, maker, role, created_at }
+fn team((id, name, color, maker, role, created_at, logo): TeamRow) -> Team {
+    Team { id, name, color, maker, role, created_at, logo }
 }
 
 /// The caller's view of a live team space; 404 when it is deleted or the
 /// caller is not on it (existence is never revealed).
 async fn team_of(db: &PgPool, id: &str, user: &str) -> Result<Team, Response> {
     let row: Option<TeamRow> = sqlx::query_as(
-        "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at \
+        "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at, s.logo \
          FROM spaces s JOIN space_members m ON m.space_id = s.id AND m.user_id = $2 \
          WHERE s.id = $1::uuid AND s.deleted_at IS NULL",
     )
@@ -262,7 +302,7 @@ async fn lock_team(db: &PgPool, id: &str, user: &str) -> Result<(Transaction<'st
         return Err(missing());
     }
     let row: Option<TeamRow> = sqlx::query_as(
-        "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at \
+        "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at, s.logo \
          FROM spaces s JOIN space_members m ON m.space_id = s.id AND m.user_id = $2 \
          WHERE s.id = $1::uuid AND s.deleted_at IS NULL",
     )
@@ -317,6 +357,8 @@ fn team_json(t: &Team, members: Vec<Value>) -> Value {
         "id": t.id,
         "name": t.name,
         "color": t.color,
+        "logo": t.logo,
+        "identity_version": 1,
         "kind": "team",
         "role": t.role,
         "members": members,
@@ -338,10 +380,16 @@ async fn private_json(db: &PgPool, who: &Member) -> Result<Value, Response> {
             .await
             .map_err(db_err)?;
     let (name, email, avatar, created) = me.unwrap_or((None, None, None, None));
+    let profile: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, color, logo FROM space_private_profiles WHERE user_id = $1")
+        .bind(&who.user).fetch_optional(db).await.map_err(db_err)?;
+    let (space_name, color, logo) = profile.unwrap_or(("Private".into(), PRIVATE_COLOR.into(), None));
     Ok(json!({
         "id": PRIVATE,
-        "name": "Private space",
-        "color": PRIVATE_COLOR,
+        "name": space_name,
+        "color": color,
+        "logo": logo,
+        "identity_version": 1,
         "kind": "private",
         "role": "owner",
         "members": [{
@@ -363,7 +411,7 @@ async fn list(State(state): State<Arc<ApiState>>, headers: HeaderMap, method: Me
     reply(async {
         let who = member(&state, &headers, &method, &uri, &[]).await?;
         let rows: Vec<TeamRow> = sqlx::query_as(
-            "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at \
+            "SELECT s.id::text, s.name, s.color, s.owner_user_id, m.role, s.created_at, s.logo \
              FROM spaces s JOIN space_members m ON m.space_id = s.id AND m.user_id = $1 \
              WHERE s.deleted_at IS NULL ORDER BY lower(s.name), s.created_at",
         )
@@ -386,7 +434,9 @@ async fn list(State(state): State<Arc<ApiState>>, headers: HeaderMap, method: Me
 async fn create(State(state): State<Arc<ApiState>>, headers: HeaderMap, method: Method, uri: Uri, body: Bytes) -> Response {
     reply(async {
         let who = member(&state, &headers, &method, &uri, &body).await?;
-        let map = object(&body, "{name, color?}")?;
+        if body.len() > 70_000 { return Err(bad("bad_body", "Workspace identity is too large.")); }
+        let map = object(&body, "{name, color?, logo?}")?;
+        let logo = clean_logo(text(&map, "logo")?)?;
         let name = clean_name(text(&map, "name")?, "name")?;
         if name.eq_ignore_ascii_case(PRIVATE) || name.eq_ignore_ascii_case("Private space") {
             return Err(bad("bad_name", "Pick another name: your private space already has it."));
@@ -406,12 +456,13 @@ async fn create(State(state): State<Arc<ApiState>>, headers: HeaderMap, method: 
         let id = uuid::Uuid::new_v4().to_string();
         let mut tx = state.db.begin().await.map_err(db_err)?;
         let created: DateTime<Utc> = sqlx::query_scalar(
-            "INSERT INTO spaces (id, owner_user_id, name, color) VALUES ($1::uuid, $2, $3, $4) RETURNING created_at",
+            "INSERT INTO spaces (id, owner_user_id, name, color, logo) VALUES ($1::uuid, $2, $3, $4, $5) RETURNING created_at",
         )
         .bind(&id)
         .bind(&who.user)
         .bind(&name)
         .bind(&color)
+        .bind(&logo)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_err)?;
@@ -422,7 +473,7 @@ async fn create(State(state): State<Arc<ApiState>>, headers: HeaderMap, method: 
             .await
             .map_err(db_err)?;
         tx.commit().await.map_err(db_err)?;
-        let t = Team { id, name, color, maker: who.user.clone(), role: "owner".into(), created_at: created };
+        let t = Team { id, name, color, logo, maker: who.user.clone(), role: "owner".into(), created_at: created };
         let space = team_space_json(&state.db, &t).await?;
         Ok((StatusCode::CREATED, Json(space)).into_response())
     }
@@ -453,18 +504,32 @@ async fn update(
 ) -> Response {
     reply(async {
         let who = member(&state, &headers, &method, &uri, &body).await?;
+        if body.len() > 70_000 { return Err(bad("bad_body", "Workspace identity is too large.")); }
+        let map = object(&body, "{name?, color?, logo?}")?;
+        let name = if map.contains_key("name") { Some(clean_name(text(&map, "name")?, "name")?) } else { None };
+        let color = text(&map, "color")?.map(clean_color).transpose()?;
+        let logo = clean_logo(text(&map, "logo")?)?;
+        let set_logo = map.contains_key("logo");
+        if id == PRIVATE {
+            // One atomic upsert: concurrent partial edits preserve omitted fields.
+            sqlx::query("INSERT INTO space_private_profiles (user_id, name, color, logo) VALUES ($1, COALESCE($2, 'Private'), COALESCE($3, '#5c5c5a'), $4) ON CONFLICT (user_id) DO UPDATE SET name = COALESCE($2, space_private_profiles.name), color = COALESCE($3, space_private_profiles.color), logo = CASE WHEN $5 THEN $4 ELSE space_private_profiles.logo END")
+                .bind(&who.user).bind(&name).bind(&color).bind(&logo).bind(set_logo)
+                .execute(&state.db).await.map_err(db_err)?;
+            return Ok(Json(private_json(&state.db, &who).await?).into_response());
+        }
         let (mut tx, mut t) = lock_owned_team(&state.db, &id, &who).await?;
-        let map = object(&body, "{name?, color?}")?;
         if map.contains_key("name") {
             t.name = clean_name(text(&map, "name")?, "name")?;
         }
         if let Some(color) = text(&map, "color")? {
             t.color = clean_color(color)?;
         }
-        sqlx::query("UPDATE spaces SET name = $2, color = $3, updated_at = now() WHERE id = $1::uuid AND deleted_at IS NULL")
+        if set_logo { t.logo = logo; }
+        sqlx::query("UPDATE spaces SET name = $2, color = $3, logo = $4, updated_at = now() WHERE id = $1::uuid AND deleted_at IS NULL")
             .bind(&t.id)
             .bind(&t.name)
             .bind(&t.color)
+            .bind(&t.logo)
             .execute(&mut *tx)
             .await
             .map_err(db_err)?;
@@ -1438,6 +1503,7 @@ mod tests {
         sqlx::raw_sql(include_str!("../../migrations_pg/172_account_project_sharing.sql")).execute(&state.db).await.expect("172 applies");
         for _ in 0..2 {
             sqlx::raw_sql(include_str!("../../migrations_pg/181_spaces.sql")).execute(&state.db).await.expect("181 applies and re-applies");
+            sqlx::raw_sql(include_str!("../../migrations_pg/187_space_identity.sql")).execute(&state.db).await.expect("187 applies and re-applies");
         }
         let db = state.db.clone();
         (routes().with_state(state), db)
@@ -1575,9 +1641,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn folders_group_artifacts_and_private_space_cannot_be_changed() {
+    async fn folders_group_artifacts_and_private_identity_is_account_scoped() {
         let (router, _db) = setup().await;
-        assert_eq!(send(&router, "PATCH", "/api/v1/spaces/private", "ana", Some(json!({ "name": "x" }))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(send(&router, "PATCH", "/api/v1/spaces/private", "ana", Some(json!({ "name": "Ana work" }))).await.0, StatusCode::OK);
+        let (_, own) = send(&router, "GET", "/api/v1/spaces/private", "ana", None).await;
+        let (_, other) = send(&router, "GET", "/api/v1/spaces/private", "bo", None).await;
+        assert_eq!(own["name"], "Ana work");
+        assert_eq!(other["name"], "Private");
+        assert_eq!(send(&router, "PATCH", "/api/v1/spaces/private", "ana", Some(json!({"logo":"data:image/svg+xml;base64,PHN2Zz4="}))).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(send(&router, "DELETE", "/api/v1/spaces/private", "ana", None).await.0, StatusCode::BAD_REQUEST);
 
         let (status, folder) = send(&router, "POST", "/api/v1/spaces/private/folders", "ana", Some(json!({ "name": "Drafts" }))).await;
@@ -1598,4 +1669,25 @@ mod tests {
         assert_eq!(ids(&all), vec!["art_ana"]);
         assert_eq!(all["items"][0].get("folder_id"), None);
     }
+    #[tokio::test]
+    async fn workspace_identity_round_trips_and_only_owner_can_change_it() {
+        let (router, _db) = setup().await;
+        let logo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=";
+        let (status, made) = send(&router, "POST", "/api/v1/spaces", "ana", Some(json!({"name":"Studio", "color":"#AABBCC", "logo":logo}))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(made["logo"], logo);
+        assert_eq!(made["color"], "#aabbcc");
+        let path = format!("/api/v1/spaces/{}", made["id"].as_str().unwrap());
+        assert_eq!(send(&router, "POST", &format!("{path}/members"), "ana", Some(json!({"email":"Bo@Example.com"}))).await.0, StatusCode::OK);
+        assert_eq!(send(&router, "PATCH", &path, "bo", Some(json!({"name":"Hijacked"}))).await.0, StatusCode::FORBIDDEN);
+        let (_, seen) = send(&router, "GET", &path, "bo", None).await;
+        assert_eq!(seen["logo"], logo);
+        let (_, removed) = send(&router, "PATCH", &path, "ana", Some(json!({"logo":null}))).await;
+        assert_eq!(removed["logo"], Value::Null);
+        assert_eq!(removed["name"], "Studio");
+        assert_eq!(send(&router, "PATCH", &path, "ana", Some(json!({"logo":"https://tracking.example/logo.png"}))).await.0, StatusCode::BAD_REQUEST);
+        let oversized = format!("data:image/png;base64,{}", "a".repeat(65_536));
+        assert_eq!(send(&router, "PATCH", &path, "ana", Some(json!({"logo":oversized}))).await.0, StatusCode::BAD_REQUEST);
+    }
+
 }

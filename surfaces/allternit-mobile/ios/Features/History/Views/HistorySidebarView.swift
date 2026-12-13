@@ -308,6 +308,7 @@ struct HistorySidebarView: View {
             ZStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    NativeWorkspaceSwitcher { go(.projects) }
 
                     if isCustomizing && hasSections {
                         RailCustomizeBanner(
