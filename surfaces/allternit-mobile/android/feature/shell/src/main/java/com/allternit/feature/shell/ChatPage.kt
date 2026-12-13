@@ -261,6 +261,7 @@ internal fun ChatPage(
             com.allternit.feature.chat.GuidanceControl(chat)
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
         } else ChatScreen(
+            subscriptionInComposer = true,
             viewModel = chat,
             backend = backend,
             callbacks = callbacks,

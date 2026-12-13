@@ -6,6 +6,7 @@ import { MessageV2 } from "@/runtime/session/message-v2"
 import { SessionRetry } from "@/runtime/session/retry"
 import { Config } from "@/runtime/context/config/config"
 import { ProviderQuotas, type QuotaWindow } from "@/runtime/providers/quota"
+import { selection } from "../drivers/subscriptions"
 import { SessionLimit } from "@/runtime/session/limit"
 import { CloudContinue } from "@/runtime/session/cloud-continue"
 import { Log } from "@/shared/util/log"
@@ -392,14 +393,16 @@ export namespace SessionPause {
     const session = await Session.get(sessionID).catch(() => undefined)
     if (!session?.paused) return
     if (session.paused.until + RESET_GRACE_MS > Date.now()) return schedule(sessionID, session.paused)
-    if (session.paused.providerID) {
+    const profile = session.paused.providerID ? await selection(sessionID, session.paused.providerID) : undefined
+    if (session.paused.providerID && (!profile || profile.name === "main")) {
       const still = await quotaLanding(session.paused.providerID)
+      if ((await Session.get(sessionID)).paused?.at !== session.paused.at) return
       if (still && still.until > Date.now()) {
         Session.setPaused({ sessionID, paused: { ...session.paused, until: still.until } })
         return schedule(sessionID, { ...session.paused, until: still.until })
       }
     }
-    await resume(sessionID).catch((error) => log.warn("automatic resume failed", { sessionID, error }))
+    await resume(sessionID, { expectedPauseAt: session.paused.at }).catch((error) => log.warn("automatic resume failed", { sessionID, error }))
   }
 
   /**
@@ -410,11 +413,13 @@ export namespace SessionPause {
     sessionID: string,
     opts: {
       model?: { providerID: string; modelID: string }
+      expectedPauseAt?: number
       /** A visible note for the transcript, sent with the continue prompt (Keep going on Cloud). */
       note?: ResumeNote
     } = {},
   ) {
     const session = await Session.get(sessionID)
+    if (!session.paused || (opts.expectedPauseAt !== undefined && session.paused.at !== opts.expectedPauseAt)) return
     clearTimeout(timers.get(sessionID))
     timers.delete(sessionID)
     const early = Boolean(session.paused && session.paused.until > Date.now())

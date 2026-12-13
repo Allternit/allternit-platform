@@ -1,0 +1,321 @@
+#!/usr/bin/python3
+"""Local subscription picker. Each CLI handles its own authentication."""
+import concurrent.futures, json, os, re, select, stat, subprocess, sys, termios, tty
+from pathlib import Path
+
+HOME = Path.home()
+ALIASES={'xsub':'codex','codex-pick':'codex','csub':'claude','claude-pick':'claude'}
+REGISTRY=HOME/'.allternit/subs-tools'
+BUILTINS={'claude':'Claude Code','codex':'Codex'}
+VALID = re.compile(r'[a-z][a-z0-9_-]{0,30}')
+os.umask(0o077)
+
+def private(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise SystemExit('Expected a private profile directory at ' + str(path))
+
+def tools():
+    REGISTRY.mkdir(mode=0o700,parents=True,exist_ok=True)
+    private(REGISTRY)
+    return dict(BUILTINS,**{p.stem:p.stem for p in sorted(REGISTRY.glob('*.json'))
+                            if VALID.fullmatch(p.stem) and p.stem not in BUILTINS})
+
+def check_config(config):
+    if not isinstance(config,dict) or not isinstance(config.get('binary'),str):
+        raise ValueError('Invalid executable')
+    path=Path(config['binary'])
+    if not path.is_absolute() or not path.is_file() or not os.access(path,os.X_OK):
+        raise ValueError('Choose an absolute path to an installed executable')
+    if path.samefile(__file__):
+        raise ValueError('A picker cannot launch itself')
+    var=config.get('profile_env','')
+    if not isinstance(var,str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*_(HOME|DIR|PATH)',var) or var.startswith(('LD_','DYLD_','PYTHON','XDG_','BASH_')):
+        raise ValueError('Use the tool’s own profile directory variable, such as TOOL_CONFIG_DIR')
+    clear=config.get('clear_env',[])
+    if not isinstance(clear,list) or any(not isinstance(k,str) or not re.fullmatch('[A-Z][A-Z0-9_]*',k) for k in clear):
+        raise ValueError('Use a list of environment variable names')
+    return config
+
+def register():
+    print('Add a CLI that stores separate logins in separate configuration directories.')
+    print('Check its documentation first. Leave the tool name blank to cancel.')
+    name=input('Tool name: ').strip()
+    if not name: return
+    if not VALID.fullmatch(name) or name in tools():
+        print('Use a new lowercase tool name, such as my-cli.')
+        return
+    import shutil
+    exe=input('Executable path or command ['+name+']: ').strip() or name
+    binary=shutil.which(os.path.expanduser(exe))
+    if not binary or not os.path.isabs(binary):
+        print('Executable not found. No changes made.')
+        return
+    var=input('Profile directory environment variable: ').strip()
+    clear=input('API key variable names to unset, separated by spaces (optional): ').split()
+    config=check_config(dict(binary=binary,profile_env=var,clear_env=clear))
+    print(f'{name} uses {binary} with {var}. Sign in inside the CLI for each profile.')
+    if input('Save this tool? [y/N] ').lower()!='y': return
+    with (REGISTRY/(name+'.json')).open('x') as file:
+        json.dump(config,file,indent=2)
+    print('Saved. Run subs '+name)
+
+def select_tool(tool):
+    global CODEX,COMMAND,TITLE,CLI,ROOT,LOGIN,CUSTOM
+    if tool not in tools(): raise SystemExit('Unknown tool. Run subs --tools.')
+    CODEX=tool=='codex'
+    COMMAND='subs '+tool
+    TITLE=tools()[tool]
+    CUSTOM=None
+    CLI = Path('/opt/homebrew/bin/codex') if CODEX else HOME/'.local/bin/claude'
+    if not CLI.is_file():
+        import shutil
+        command=shutil.which(tool) if tool in BUILTINS else None
+        if command and os.path.isabs(command):
+            CLI=Path(command)
+    LOGIN = [CLI,'login'] if CODEX else [CLI,'auth','login','--claudeai']
+    ROOT=HOME/'.allternit'/(tool+'-profiles')
+    if tool not in BUILTINS:
+        config=REGISTRY/(tool+'.json')
+        st=config.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode & 0o022:
+            raise SystemExit('Unsafe tool configuration')
+        CUSTOM=check_config(json.loads(config.read_text()))
+        CLI=Path(CUSTOM['binary'])
+        ROOT=REGISTRY/tool
+    ROOT.mkdir(mode=0o700,exist_ok=True)
+    private(ROOT)
+
+def names():
+    private(ROOT)
+    return ['main'] + sorted(p.name for p in ROOT.iterdir() if p.name != 'main' and VALID.fullmatch(p.name) and p.is_dir() and not p.is_symlink())
+
+def folder(name):
+    if name not in names():
+        raise SystemExit(f'Unknown profile. Run {COMMAND} to add one.')
+    if name == 'main':
+        return HOME/('.codex' if CODEX else '.claude')
+    private(ROOT/name)
+    return ROOT/name
+
+def environment(name):
+    path = folder(name)
+    env = os.environ.copy()
+    if CUSTOM:
+        for k in CUSTOM.get('clear_env',[]):
+            env.pop(k,None)
+        var=CUSTOM['profile_env']
+        env.pop(var,None)
+        if name!='main':
+            env[var]=str(path)
+        return env
+    if CODEX:
+        for key in ('CODEX_HOME','CODEX_API_KEY','OPENAI_API_KEY','OPENAI_BASE_URL',
+                    'CODEX_ACCESS_TOKEN','CODEX_THREAD_ID','CODEX_SESSION_ID','CODEX_TOOL_CALL_ID',
+                    'OPENAI_ORG_ID','OPENAI_PROJECT_ID','CODEX_REFRESH_TOKEN','CODEX_CI'):
+            env.pop(key,None)
+        if name != 'main':
+            env['CODEX_HOME'] = str(path)
+        return env
+    env.pop('CLAUDE_CONFIG_DIR',None)
+    for key in list(env):
+        if key.startswith(('ANTHROPIC_', 'CLAUDE_CODE_USE_', 'CLAUDE_CODE_OAUTH_TOKEN')) or key in ('CLAUDE_CODE_API_KEY_HELPER','CLAUDE_CODE_SESSION_ACCESS_TOKEN','CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR'):
+            env.pop(key,None)
+    if name != 'main':
+        env['CLAUDE_CONFIG_DIR'] = str(path)
+    return env
+
+def status(name):
+    try:
+        if CUSTOM:
+            folder(name)
+            return 'ready','Default · check login in CLI' if name=='main' else 'Check login in CLI',None
+        if CODEX:
+            proc = subprocess.run([CLI,'login','status'],env=environment(name),cwd=HOME,
+                                  capture_output=True,timeout=10,text=True)
+            result=(proc.stdout+'\n'+proc.stderr).strip().splitlines()
+            if proc.returncode==0 and 'Logged in using ChatGPT' in result:
+                return 'ready','ChatGPT · signed in',None
+            if proc.returncode==1 and 'Not logged in' in result:
+                return 'out','Sign in with ChatGPT',None
+            return 'error','Could not verify a ChatGPT login',None
+        proc = subprocess.run([CLI,'auth','status','--json'],env=environment(name),cwd=HOME,
+                              capture_output=True,timeout=10)
+        d = json.loads(proc.stdout)
+        if not isinstance(d,dict) or d.get('configDirectory') != str(folder(name)):
+            return 'error','Could not verify profile',None
+        if d.get('loggedIn') is False and d.get('authMethod')=='none':
+            return 'out','Sign in with Claude',None
+        if proc.returncode or d.get('loggedIn') is not True or d.get('authMethod') != 'claude.ai':
+            return 'error','No verified Claude subscription login',None
+        email = str(d.get('email') or '')
+        plan = str(d.get('subscriptionType') or 'Claude').title()
+        label = (email[:2]+'…@'+email.split('@')[-1]) if '@' in email else 'Signed in'
+        safe = re.sub(r'[^A-Za-z0-9@. ·…_+-]','',plan+' · '+label).replace('  ',' ')
+        return 'ready',safe,(email.lower(),d.get('orgId')) if email else None
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return 'error','Status unavailable',None
+
+def profiles():
+    keys=names()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(keys,pool.map(status,keys)))
+
+def lines(data):
+    rows=[]
+    for name,(state,label,identity) in data.items():
+        duplicate=identity and sum(row[2]==identity for row in data.values())>1
+        rows.append(f"{name:<12} {label}"+('  · same account' if duplicate else ''))
+    return rows
+
+def key():
+    old=termios.tcgetattr(0)
+    try:
+        tty.setcbreak(0)
+        c=os.read(0,1)
+        if c==b'\x1b' and select.select([0],[],[],0.12)[0]:
+            if os.read(0,1) in [b'[',b'O'] and select.select([0],[],[],0.12)[0]:
+                return {b'A':'up',b'B':'down'}.get(os.read(0,1),'')
+        return c.decode('ascii','ignore').lower()
+    finally:
+        termios.tcsetattr(0,termios.TCSADRAIN,old)
+
+def choose(data,top=False):
+    rows=([f'{k:<12} {v}' for k,v in data.items()]+['+ Add CLI tool'] if top else lines(data)+['+ Add subscription'])
+    heading='Subscriptions   /   Choose a tool' if top else TITLE+'   /   Accounts   ·   '+COMMAND
+    pos=0
+    print('\033[?1049h\033[?25l',end='')
+    try:
+        while True:
+            print(f'\033[H\033[2J\n  \033[1m{heading}\033[0m\n')
+            height=max(1,(os.get_terminal_size().lines or 24)-10)
+            start=max(0,pos-height+1)
+            for i,row in enumerate(rows[start:start+height],start):
+                print(('  \033[1;36m› ' if i==pos else '    ')+str(i+1)+'  '+row+'\033[0m')
+            print('\n  ↑ ↓  Move    Enter  Select    A  Add    R  Refresh    Q  Quit')
+            hint='Choose a tool, then a subscription.' if top else 'B  Back to tools'
+            print('\n  '+hint+'\n  Launches in '+str(Path.cwd()),flush=True)
+            c=key()
+            if c in ('q','\x1b','\x04'): return None
+            if c in ('up','k'): pos=(pos-1)%len(rows)
+            if c in ('down','j'): pos=(pos+1)%len(rows)
+            if not top and c=='b': return ':'
+            if c=='a': return '+'
+            if c=='r': return '*'
+            if c in ('\n','\r'): return (list(data)+['+'])[pos]
+            if c.isdigit() and len(rows)<=9 and 1<=int(c)<=len(rows): return (list(data)+['+'])[int(c)-1]
+    finally:
+        print('\033[?25h\033[?1049l',end='',flush=True)
+
+def login(name):
+    if status(name)[0]!='out':
+        print('Sign-in skipped. Select a signed-out profile.')
+        return
+    print(f'{TITLE} will open sign-in for {name}. Choose the intended subscription in your browser.',flush=True)
+    if subprocess.call(LOGIN,cwd=HOME,env=environment(name)):
+        print('Sign-in did not finish. Select this profile to retry.')
+        return
+    data=profiles()
+    state,label,identity=data[name]
+    if state!='ready':
+        print(TITLE,'did not confirm a subscription login.')
+    elif identity and any(n!=name and item[2]==identity for n,item in data.items()):
+        print('This matches another saved login. Check your browser account before using it.')
+    else:
+        print('Saved by',TITLE,name,label)
+    input('Press Return for the picker. ')
+
+def accounts(args):
+    if args in (['-h'],['--help']):
+        print(f'''{COMMAND}             Interactive {TITLE} account picker
+{COMMAND} --list      Check saved profiles
+{COMMAND} NAME        Open a profile in this directory
+{COMMAND} --add NAME  Add another subscription''')
+        return
+    if args==['--list']:
+        print('\n'.join(lines(profiles())))
+        return
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise SystemExit(f'Open Terminal to use {COMMAND}.')
+    if args and args[0]=='--add' and len(args)<=2:
+        choice='+'
+    elif len(args)<=1:
+        choice=args[0] if args else None
+    else:
+        raise SystemExit(f'Run {COMMAND} --help for usage.')
+    while True:
+        if choice is None:
+            choice=choose(profiles())
+            if choice is None: return
+        if choice==':': return 'back'
+        if choice=='*':
+            choice=None
+            continue
+        if choice=='+':
+            name=args[1] if len(args)==2 else input('Profile name (for example studio, blank cancels): ').strip()
+            args=[]
+            if not name:
+                choice=None
+                continue
+            if not VALID.fullmatch(name) or name in names():
+                print('Choose a new name with lowercase letters, digits, _ or - starting with a letter.')
+                choice=None
+                continue
+            (ROOT/name).mkdir(mode=0o700)
+            choice=name
+        state,label,_=status(choice)
+        if state=='ready':
+            print('Opening '+TITLE+' · '+choice+' · '+label,flush=True)
+            os.execve(CLI,[str(CLI)],environment(choice))
+        if state=='out':
+            login(choice)
+        else:
+            raise SystemExit(label+'. No account was launched.')
+        choice=None
+
+def main():
+    args=sys.argv[1:]
+    alias=ALIASES.get(Path(sys.argv[0]).name)
+    if alias: args.insert(0,alias)
+    if args in (['--help'],['-h']):
+        print("""subs                    Pick a CLI, then a subscription
+subs TOOL               Pick a subscription
+subs TOOL NAME          Launch in this directory
+subs TOOL --add NAME    Add a profile
+subs --list             List all profiles
+subs --tools            Show registered tools
+subs --add-tool         Register an installed CLI""")
+        return
+    if args==['--tools']:
+        print('\n'.join(tools()))
+        return
+    if args==['--list']:
+        for tool in tools():
+            try:
+                select_tool(tool)
+                print(tool+'\n  '+'\n  '.join(lines(profiles())))
+            except (ValueError,OSError,SystemExit) as exc:
+                print(tool,'unavailable:',exc)
+        return
+    if args and args!=['--add-tool']:
+        select_tool(args[0])
+        if accounts(args[1:])!='back': return
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise SystemExit('Open Terminal to use subs.')
+    if args==['--add-tool']:
+        register()
+        return
+    while True:
+        tool=choose(tools(),True)
+        if tool is None: return
+        if tool=='*': continue
+        if tool=='+':
+            register()
+            continue
+        select_tool(tool)
+        if accounts([])!='back': return
+
+if __name__=='__main__':
+    try: main()
+    except (KeyboardInterrupt,EOFError): print()
+    except (ValueError,OSError) as exc: raise SystemExit(str(exc))

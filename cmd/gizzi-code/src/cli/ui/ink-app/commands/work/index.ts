@@ -67,3 +67,11 @@ export const connections = {
   isHidden: true,
   load: () => import('./connections.js'),
 } satisfies Command
+
+export const subs = {
+  type: 'local-jsx',
+  name: 'subs',
+  description: 'Choose a subscription for this Allternit chat',
+  argumentHint: '[session-id]',
+  load: () => import('./subs.js'),
+} satisfies Command

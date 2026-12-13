@@ -124,6 +124,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     /** Ready for you (step 23): the inbox hooks of the card the greeting slot shows, by card key. Null elsewhere. */
     cardHooks: ((cardKey: String) -> AnswerCardHooks?)? = null,
+    subscriptionInComposer: Boolean = false,
 ) {
     val c = AllternitTheme.colors
     val view = LocalView.current
@@ -405,7 +406,12 @@ fun ChatScreen(
         RunningStrip()
         BrowserImageControls(viewModel)
         GuidanceControl(viewModel)
-        composer()
+        val subscriptions = rememberSubscriptions(backend, viewModel.currentSessionId, viewModel.isStreaming)
+        SubscriptionNotice(subscriptions)
+        if (!subscriptionInComposer) SubscriptionChip(subscriptions)
+        androidx.compose.runtime.CompositionLocalProvider(LocalThreadSubscriptions provides subscriptions) {
+            composer()
+        }
     }
     }
 }

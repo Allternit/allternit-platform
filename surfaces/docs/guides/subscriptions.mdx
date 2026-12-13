@@ -168,3 +168,15 @@ These connections use the `ui_bridge` lane and are **best effort**. Gemini and C
 ## Open models and your plan
 
 Open models on Allternit Cloud depend on your plan, not on your own subscription. Free runs open models on your device with Freeweights. Plus pays with credits you buy. Max and Ultra use up to 50% of the month's plan credits, then credits you buy. Open Research is by agreement. See [Open models](/guides/open-models#who-can-use-them) for the full table.
+
+## Switch coding subscriptions in a thread
+
+On your personal computer, run `subs` in Terminal. Choose Claude Code or Codex, press **A**, name the profile and sign in with the provider. Check the account in the browser before you approve. The original login is called **main**. Run `subs --list` to see saved profiles. Running `subs codex second` starts a new terminal session using the profile named **second**.
+
+In an existing Claude Code or Codex chat, wait for the current turn to stop. Open the account menu beside the model in the composer to switch before a limit. If a near-limit warning appears, you can also choose **Switch account** there. When a usage limit pauses the thread and one other login is available, choose **Continue with** to request a resume. With several alternatives, choose from the list. Leave the thread paused to wait for the reset.
+
+Only select an account authorized for this project. The new provider session receives recent conversation text and the current request. It can use the project's permitted tools and files. The provider's private session history stays with the old login. The selected account applies to this tool in this thread. Other threads and terminal windows keep their own settings.
+
+In Gizzi Code, use `/subs` in an Allternit bot chat or `gizzi subs --session SESSION_ID` from the shell. For a signed-out profile, open `subs` on the computer that runs the CLI and sign in again. A signed-in account may still have reached its limit. Switching cannot remove a spending limit.
+
+Custom tools registered with `subs --add-tool` work in Terminal only. Their profile directory must isolate the login as well as settings.

@@ -155,6 +155,10 @@ pub struct AuthUser {
 #[derive(Clone, Debug)]
 pub(crate) struct InteractiveOwner;
 
+/// Node-bound signature checked by the cloud relay verifier. Separate from human approval.
+#[derive(Clone, Debug)]
+pub(crate) struct VerifiedDataPlane;
+
 /// A verified Clerk JWT with no session id (`sid`): an OAuth access token
 /// Clerk issued to an outside client (an MCP connector such as claude.ai).
 /// Inserted next to `AuthUser` by `auth_middleware`, so routes that run or
@@ -1157,6 +1161,7 @@ pub async fn auth_middleware(
                 }
                 let headers = request.headers_mut();
                 insert_user_headers(headers, &user);
+                request.extensions_mut().insert(VerifiedDataPlane);
                 request.extensions_mut().insert(user);
                 return next.run(request).await;
             }

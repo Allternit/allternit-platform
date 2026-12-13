@@ -1,6 +1,28 @@
 {
   "features": [
     {
+      "id": "feature:thread-subscriptions",
+      "label": "Choose a coding subscription per thread",
+      "product": "product:ai-allternit",
+      "evidence": ["allternit/cmd/allternit-api/src/agent_session_routes.rs", "allternit/surfaces/docs/api/agent-sessions.mdx"],
+      "status": "building",
+      "description": "Use a saved Claude Code or Codex subscription for one thread and continue a usage pause.",
+      "touches": [
+        "allternit-ai/src/components/chat",
+        "allternit-ai/src/views/chat",
+        "allternit-ai/src/views/code",
+        "allternit-ai/src/views/bots",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_sessions.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session",
+        "allternit/cmd/gizzi-code/src/runtime/drivers",
+        "allternit/cmd/gizzi-code/src/cli/commands",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/docs/guides/subscriptions.mdx"
+      ]
+    },
+    {
       "id": "feature:chat",
       "label": "Chat with streamed replies (includes former Cowork)",
       "product": "product:ai-allternit",

@@ -1,3 +1,4 @@
+import { subscriptions, switchSubscription } from "@/runtime/session/subscriptions"
 import { Guidance } from "@/runtime/session/guidance"
 import { Hono } from "hono"
 import { SessionHandoff } from "@/runtime/session/handoff"
@@ -44,6 +45,18 @@ const log = Log.create({ service: "server" })
 
 export const SessionRoutes = lazy(() =>
   new Hono()
+    .get("/:sessionID/subscriptions", async c => c.json(await subscriptions(c.req.param("sessionID"))))
+    .post("/:sessionID/subscriptions",
+      validator("json", z.object({
+        name: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
+        revision: z.string().min(1).max(512),
+        shareRecentText: z.literal(true),
+      }).strict()),
+      async c => {
+        const { name, revision } = c.req.valid("json")
+        const ok = await switchSubscription(c.req.param("sessionID"), name, revision)
+        return ok ? c.json({ switched: true }) : c.json({ error: "Account or thread changed. Refresh and try again." }, 409)
+      })
     .get("/:sessionID/guidance",
       describeRoute({ summary: "Get Guidance", operationId: "session.guidance.get",
         responses: { 200: { description: "Validated Guidance state", content: { "application/json": { schema: resolver(Guidance.State) } } }, ...errors(404) } }),

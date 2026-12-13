@@ -63,6 +63,7 @@ import { VaultCommand } from "@/cli/commands/vault"
 import { CodemapCommand } from "@/cli/commands/codemap"
 import { StatusCommand } from "@/cli/commands/status"
 import { AuthCommand } from "@/cli/commands/auth"
+import { SubsCommand } from "@/cli/commands/subs"
 import { ConfigCommand } from "@/cli/commands/config"
 import { ProfileCommand } from "@/cli/commands/profile"
 import { PermissionProfileCommand } from "@/cli/commands/permission-profile"
@@ -189,6 +190,7 @@ export const COMMANDS: RegisteredCommand[] = [
   VaultCommand,
   CodemapCommand,
   AuthCommand,
+  SubsCommand,
   ConfigCommand,
   ProfileCommand,
   PermissionProfileCommand,
