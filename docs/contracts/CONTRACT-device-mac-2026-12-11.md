@@ -191,7 +191,7 @@ The 12-12 finding (SPIKE.md): a launchd-started background host cannot raise a m
 | Name macOS shows | "Allternit". Done without renaming files: Desktop `Info.plist` has `LSHasLocalizedDisplayName = true` and every `<lang>.lproj/InfoPlist.strings` has `CFBundleDisplayName = "Allternit"` (`scripts/mac-display-name.cjs`, afterPack, before signing). Proven on the spike rig: prompt read `Allow "Allternit" to access your calendar?` |
 | File names | the app file stays `Allternit Desktop.app`; bundle id, `CFBundleName` and `productName` unchanged. The nested host is `Contents/Library/LoginItems/Allternit.app` from the first release (`embed-mac-host.cjs` `EMBEDDED_NAME`). **It MUST NEVER be renamed after release.** A renamed login item stops starting (launchd exit 78) until a global background-items reset (SPIKE.md name test) |
 | Background-activity notice | macOS names the outer app. In production that is the Desktop product name; whether the localized display name changes it is **unverified** (check on the first train build) |
-| Spotlight | the intent is eligible (`visibilityFlags 15`); on-screen result **unverified**. Look once on the first train build |
+| Shortcuts, Spotlight, widget | none on the Mac. Dropped 2026-12-13 (Eoj): they repeated what Apple's Calendar, Reminders, Siri and widgets already show, and macOS does not list actions or widgets from a nested login item (indexed, never shown; SPIKE.md 12-13) |
 | Windows identity (step 17) | sparse package `Allternit.DeviceHost` (`native/device-win/package/AppxManifest.xml`, `uap10:AllowExternalContent`, capabilities `appointments`, `contacts`, `location`, `runFullTrust`); the exe's embedded manifest names it. Desktop registers it on the first "This PC" switch-on (`AllternitDeviceHost.exe --register <msix>`, `PackageManager.AddPackageByUriAsync` with `ExternalLocationUri` = `resources\device-win`) |
 | Windows publisher | package `Publisher` = exe `<msix publisher>` = certificate subject. Default `CN=Allternit`, from `build.win.signtoolOptions.publisherName`; **unverified** against the real certificate (Gate G-W, none yet). Override `WIN_DEVICE_PUBLISHER` |
 | Windows unsigned builds | Windows refuses an unsigned package, so `prepare-device-win.cjs` ships the host without the .msix when `WIN_CSC_LINK` is not set. The host runs and `device.describe` works; every capability reports `needs_setup` and turning a switch on answers `unavailable` (`reason: identity_package_missing`). Today's Windows releases are unsigned, so this is the shipped state until Gate G-W |
@@ -285,7 +285,7 @@ Registry-handled methods need a valid `principal` or answer `permission_denied` 
 
 | Surface | Mark | What | Steps |
 |---|---|---|---|
-| Desktop macOS | BUILD | Native host login item "Allternit"; Calendar, Reminders, Contacts, Location providers; App Intents and Spotlight; widget; Settings > Device Access > This Mac; `device.*` tools | 1-3 (spike, done), 6, 7, 8, 11, 15, 16 |
+| Desktop macOS | BUILD | Native host login item "Allternit"; Calendar, Reminders, Contacts, Location providers; Settings > Device Access > This Mac; `device.*` tools (steps 15-16, Shortcuts actions and widget, dropped 2026-12-13) | 1-3 (spike, done), 6, 7, 8, 11 |
 | Desktop Windows | BUILD | Same contract on WinRT Appointments, Contacts and Geolocator, gated on the package-identity check. Computer use: HAS (cua-driver) | 17 |
 | Desktop Linux | BUILD (tools) / N/A (providers) | the shared Electron `device.*` tools and aliases ship to Linux. N/A for local providers (no cross-desktop calendar, contacts or reminders API; calendars sit in Google or CalDAV, which connectors cover; GeoClue often returns no fix, DECISIONS Q6 accepted) | 8 |
 | ai.allternit.com + phone layout | BUILD | Devices list shows the Mac; reduce-only switches; Mac holds in the inbox | 11 |
@@ -309,5 +309,4 @@ Registry-handled methods need a valid `principal` or answer `permission_denied` 
 - Cloud-api device-capabilities shape and storage (section 6): step 10 and MAP (f).
 - Location entitlement key and `NSLocationWhenInUseUsageDescription` need (section 5): step 2/7.
 - Windows (step 17 decided ids, identity and no Reminders): still open are the consent prompt for the sparse-package host, the certificate subject (Gate G-W) and cloud-api accepting `win:` serials.
-- Spotlight on-screen result and the widget gallery: first train build and step 16.
 - Background-activity notice name after the display-name fix: first train build.
