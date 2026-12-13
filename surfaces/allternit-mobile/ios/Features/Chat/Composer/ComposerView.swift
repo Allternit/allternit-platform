@@ -582,11 +582,14 @@ struct ComposerView: View {
         return deckBandOpen || forcedDeckOpen
     }
 
-    /// The edges of the card a tray is joined to right now.
+    /// The edges of the card a tray is joined to right now. The launch
+    /// composers' (`.full`) bottom strip is Desktop's dock, a separate tray
+    /// behind the card (item 61), so the card keeps its bottom border and
+    /// shadow; only the chat thread's strip joins the card's sides.
     private var deckJoin: DeckJoin {
         var join: DeckJoin = []
         if topDeck != nil || launchModeTrayOpen { join.insert(.top) }
-        if trayOpen { join.insert(.bottom) }
+        if trayOpen, deck != .full { join.insert(.bottom) }
         return join
     }
 

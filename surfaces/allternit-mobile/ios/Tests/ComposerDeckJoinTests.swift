@@ -14,6 +14,9 @@ import XCTest
 ///   passes the card's corner;
 /// - the tray is exactly as wide as the card (no inset);
 /// - the card has no shadow while a tray is joined, and has one with none.
+/// The launch composers' dock (item 61, Desktop's ComposerDeck) is checked
+/// on its own: a separate tray behind a card that keeps its shadow, inset
+/// 6 pt a side and tucked 18 pt under the card's bottom edge.
 @MainActor
 final class ComposerDeckJoinTests: XCTestCase {
     private static let openRadius: CGFloat = 22
@@ -67,6 +70,19 @@ final class ComposerDeckJoinTests: XCTestCase {
         XCTAssertGreaterThan(card.shadowOpacity, 0)
         XCTAssertNil(probes[.topTray])
         XCTAssertNil(probes[.bottomTray])
+    }
+
+    func testDockSitsBehindTheCardLikeDesktop() throws {
+        for radius in [Self.openRadius, Self.restRadius] {
+            let probes = layout(radius: radius, cardHeight: radius == Self.restRadius ? 52 : 120, join: [], dock: true)
+            let card = try XCTUnwrap(probes[.card])
+            let tray = try XCTUnwrap(probes[.bottomTray])
+            XCTAssertGreaterThan(card.shadowOpacity, 0, "card keeps its shadow over the dock, radius \(radius)")
+            XCTAssertEqual(tray.rect.minY, card.rect.maxY - DeckTuck.dockTuck, accuracy: 0.5, "dock tucks 18 pt under the card")
+            XCTAssertGreaterThan(tray.rect.maxY, card.rect.maxY, "dock shows below the card")
+            XCTAssertEqual(tray.rect.minX, card.rect.minX + DeckTuck.dockInset, accuracy: 0.5, "dock inset leading")
+            XCTAssertEqual(tray.rect.maxX, card.rect.maxX - DeckTuck.dockInset, accuracy: 0.5, "dock inset trailing")
+        }
     }
 
     // MARK: Helpers
@@ -123,7 +139,7 @@ final class ComposerDeckJoinTests: XCTestCase {
     /// Stacks the card and its trays as ComposerView does (top tray, card
     /// with its chip room, bottom deck; spacing 0, card drawn over the
     /// trays), hosts it in a window and returns the drawn rects.
-    private func layout(radius: CGFloat, cardHeight: CGFloat, join: DeckJoin) -> [DeckJoinPart: Resolved] {
+    private func layout(radius: CGFloat, cardHeight: CGFloat, join: DeckJoin, dock: Bool = false) -> [DeckJoinPart: Resolved] {
         let box = Box()
         let root = VStack(spacing: 0) {
             if join.contains(.top) {
@@ -139,13 +155,13 @@ final class ComposerDeckJoinTests: XCTestCase {
                 .modifier(ComposerCardChrome(radius: radius, join: join, height: cardHeight))
                 .padding(.top, Self.chipRoom)
                 .zIndex(1)
-            if join.contains(.bottom) {
+            if join.contains(.bottom) || dock {
                 HStack {
                     Text("Agent mode")
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
-                .deckTray(.bottom, cardRadius: radius, innerPadding: 8, outerPadding: 6, minVisibleHeight: 40)
+                .deckTray(.bottom, cardRadius: radius, dock: dock, innerPadding: 8, outerPadding: 6, minVisibleHeight: 40)
                 .zIndex(0)
             }
         }
