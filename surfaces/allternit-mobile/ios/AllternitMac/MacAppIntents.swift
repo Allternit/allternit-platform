@@ -99,6 +99,7 @@ struct ShowTodaysEventsIntent: AppIntent {
 
     init() {}
 
+    @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog {
         let now = Date()
         let start = Calendar.current.startOfDay(for: now)
@@ -125,6 +126,7 @@ struct ShowRemindersIntent: AppIntent {
 
     init() {}
 
+    @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog {
         let result = try await MacIntentReads.run("device.reminders.list", ["completed": false, "limit": 200])
         let rows = (result["reminders"] as? [[String: Any]] ?? []).sorted { a, b in
