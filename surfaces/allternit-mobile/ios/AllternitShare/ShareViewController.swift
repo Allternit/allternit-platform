@@ -23,7 +23,7 @@ final class ShareViewController: UIViewController {
             openApp: { [weak self] delivery in self?.openAllternit(delivery: delivery) }
         )
         let files = FilesShareModel(providers: providers)
-        let host = UIHostingController(rootView: ShareView(model: model, files: files, finish: { [weak self] in
+        let host = UIHostingController(rootView: ShareView(model: model, files: files, providers: providers, finish: { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
         }))
         addChild(host)
@@ -294,11 +294,13 @@ struct ShareView: View {
     @ObservedObject var files: FilesShareModel
     let finish: () -> Void
     @State private var destination: Destination
+    @StateObject private var interpret: InterpretShareHandoff
 
-    init(model: ShareModel, files: FilesShareModel, finish: @escaping () -> Void) {
+    init(model: ShareModel, files: FilesShareModel, providers: [NSItemProvider], finish: @escaping () -> Void) {
         self.model = model
         self.files = files
         self.finish = finish
+        _interpret = StateObject(wrappedValue: InterpretShareHandoff(providers: providers))
         // A computer's Inbox first when Files is set up on this phone.
         _destination = State(initialValue: files.isAvailable ? .computer : .bot)
     }
@@ -306,6 +308,14 @@ struct ShareView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if interpret.available {
+                    VStack(spacing: 8) {
+                        Button(interpret.busy ? "Saving source…" : "Save for Interpret") { interpret.save() }
+                            .buttonStyle(.bordered).disabled(interpret.busy || interpret.saved)
+                        if let message = interpret.message { Text(message).font(.caption).multilineTextAlignment(.center) }
+                        if interpret.saved { Button("Done — open Allternit to continue") { finish() } }
+                    }.padding()
+                }
                 if (files.isAvailable || model.deliveryAvailable) && files.phase == .picking && model.phase != .saving && model.phase != .deliverySaved {
                     Picker("Send to", selection: $destination) {
                         if files.isAvailable { Text("A computer").tag(Destination.computer) }
@@ -324,6 +334,7 @@ struct ShareView: View {
                     content
                 }
             }
+                .onDisappear { interpret.cancel() }
                 .navigationTitle("Share to Allternit")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

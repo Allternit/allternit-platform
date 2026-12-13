@@ -111,6 +111,21 @@ describe('displayMediaHandler', () => {
   it('gives web pages nothing', async () => {
     expect(await ask('https://evil.example.com')).toEqual({});
   });
+
+  const askAudio = (h: ReturnType<typeof displayMediaHandler>, securityOrigin: string) =>
+    new Promise<unknown>((resolve) => h({ securityOrigin, frame: null, videoRequested: true, audioRequested: true, userGesture: false }, resolve));
+
+  it('adds loopback audio for app pages that ask for it', async () => {
+    const h = displayMediaHandler({ getSources: async () => sources, primaryDisplayId: () => '1', loopbackSupported: () => true });
+    expect(await askAudio(h, 'http://127.0.0.1:8013')).toEqual({ video: sources[1], audio: 'loopback' });
+  });
+
+  it('leaves audio out when loopback is unsupported, and for web pages', async () => {
+    const off = displayMediaHandler({ getSources: async () => sources, primaryDisplayId: () => '1', loopbackSupported: () => false });
+    expect(await askAudio(off, 'http://127.0.0.1:8013')).toEqual({ video: sources[1] });
+    const on = displayMediaHandler({ getSources: async () => sources, primaryDisplayId: () => '1', loopbackSupported: () => true });
+    expect(await askAudio(on, 'https://evil.example.com')).toEqual({});
+  });
 });
 
 describe('installSessionSecurityHandlers CSP', () => {
