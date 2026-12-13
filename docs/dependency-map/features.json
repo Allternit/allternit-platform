@@ -7416,8 +7416,12 @@
       "label": "Delivery crew: orders, routes, tracking and approved texts",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Privately released Delivery artifact for authorized crews: photo intake, booked windows, dispatch calendar, configurable order types, rep directory, saved locations, measured cargo cutaway, packing photos, reusable wording, order conversations, item catalog, draft bids, route optimization, private customer tracking, Square payment links and exact-text approval for dispatch from a registered Android business phone. Source integrated locally; builds, deployment and device acceptance remain pending.",
+      "description": "Privately released Delivery artifact for authorized crews: photo intake, booked windows, dispatch calendar, configurable order types, rep directory, saved locations, measured cargo cutaway, packing photos, reusable wording, order conversations, item catalog, draft bids, route optimization, private customer tracking, Square payment links and exact-text approval for dispatch from a registered Android business phone. Optional hosted service intake adds evidence, estimates, schedule holds, role links, proof, feedback and owner-sponsored analysis. Verification and activation are separate.",
       "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes/service",
+        "allternit-ai/app-host-worker/src/service.ts",
+        "allternit-ai/app-host-worker/src/showcase.ts",
+        "allternit/surfaces/docs/guides/service-requests.mdx",
         "allternit/cmd/allternit-cloud-api/src/routes/delivery",
         "allternit/cmd/allternit-cloud-api/src/routes/mcp_edge_delivery.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/hosted_delivery.rs",
@@ -8283,6 +8287,10 @@
       "label": "Turn a furniture order photo into a fulfilled delivery",
       "description": "Crew reviews extracted order details, books a delivery window, plans truck load and route, reviews each customer text, completes proof of delivery and offers a Square payment link.",
       "steps": [
+        {
+          "at": "allternit-ai/app-host-worker/src/service.ts",
+          "says": "On enabled apps the customer or rep submits a request with evidence and an available slot for dispatch review."
+        },
         {
           "at": "allternit/cmd/allternit-cloud-api/src/routes/delivery",
           "says": "Create an editable draft, validate fields, book and assign a route; changes produce held texts only."

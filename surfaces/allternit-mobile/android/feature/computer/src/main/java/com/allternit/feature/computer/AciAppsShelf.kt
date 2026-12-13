@@ -235,6 +235,10 @@ internal fun AciAppsShelf() {
     LaunchedEffect(Unit) { model.refresh() }
 
     fun open(row: ShelfRow) {
+        if (row.isVendor && row.slug == "delivery") {
+            if (!openDeliveryEntry(context)) model.notice = "Couldn't open Delivery on this device."
+            return
+        }
         scope.launch {
             val url = AppsShelfModel.openLink(row.slug, row.link, row.isVendor)
             if (url == null) model.notice = "${row.name} has no link to open yet." else opened = url to row.name

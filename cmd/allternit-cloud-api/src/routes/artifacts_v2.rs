@@ -64,7 +64,7 @@ pub mod app_handoff;
 #[path = "artifact_render.rs"]
 mod artifact_render;
 #[path = "hosted_forms.rs"]
-mod hosted_forms;
+pub(crate) mod hosted_forms;
 
 pub(crate) type Result<T> = std::result::Result<T, ArtifactError>;
 

@@ -38,6 +38,39 @@ object DeliverySession {
             else -> throw IllegalStateException("Delivery refused the request. Check sign-in, workspace and connection.")
         }
     }
+    suspend fun serviceSummary(ws: String, order: String): String {
+        require(workspace == ws && DeliveryLinks.appUrl(ws, order) != null)
+        val reply = call("tools/call", buildJsonObject {
+            put("name", "delivery_service")
+            put("arguments", buildJsonObject {
+                put("workspace_id", ws)
+                put("order_id", order)
+                put("op", "service_summary")
+            })
+        }).jsonObject
+        require(workspace == ws && reply["isError"] != JsonPrimitive(true))
+        val data = reply.getValue("structuredContent").jsonObject
+        val status = data.getValue("status").jsonPrimitive
+        require(status.isString && Regex("[A-Za-z][A-Za-z0-9_-]{0,47}").matches(status.content))
+        val estimate = data["estimate"] as? JsonObject
+        fun price(key: String) = (estimate?.get(key) as? JsonPrimitive)
+            ?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 }
+            ?.let { java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).format(java.math.BigDecimal.valueOf(it, 2)) }
+        val approved = price("approved_cents")
+        val low = price("low_cents")
+        val high = price("high_cents")
+        return buildString {
+            append(status.content.replace('_', ' '))
+            appendLine()
+            append(when {
+                approved != null -> "Approved quote · $approved"
+                low != null && high != null -> "Estimate · $low–$high"
+                else -> "Quote pending review"
+            })
+            (data["media"] as? JsonArray)?.let { append("\nFiles · ${it.size}") }
+        }
+    }
+
     /** Native location consent is bound to a current assigned stop, never iframe claims alone. */
     suspend fun requireLocationStop(ws: String, route: String, stop: String) {
         require(workspace == ws) { "Choose this workspace before sharing location." }

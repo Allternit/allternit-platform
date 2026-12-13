@@ -185,7 +185,7 @@ struct AppsShelfView: View {
 
     private func open(_ row: AppsShelfRow) {
         if row.slug == "delivery" {
-            DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: OutboxStore.deliveryWorkspaceId))
+            DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: nil))
             return
         }
         Task {

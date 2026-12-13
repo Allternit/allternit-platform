@@ -23,6 +23,9 @@
     <!-- Android 11+ package visibility: the speech recognizer and the text-to-speech engine. -->
     <queries>
         <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
         <intent>

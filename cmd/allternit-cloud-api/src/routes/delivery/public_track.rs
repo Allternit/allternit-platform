@@ -192,7 +192,7 @@ fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-pub(super) fn token_cipher() -> DlResult<CredentialCipher> {
+pub(crate) fn token_cipher() -> DlResult<CredentialCipher> {
     // No plaintext fallback, including development. Never log key material.
     let key = std::env::var("DELIVERY_TOKEN_KEY")
         .ok()
