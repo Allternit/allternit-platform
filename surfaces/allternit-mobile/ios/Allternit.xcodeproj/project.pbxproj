@@ -1244,7 +1244,7 @@
 		FFEBE0249A2059122766EEAB /* AppLockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF6F3A42020EF5A1EC87EF83 /* AppLockStore.swift */; };
 		EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13E9D67612A1A692125B910 /* HostMain.swift */; };
 		9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */; };
-		A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E006857400D0079ED8F1BA /* SpikeIntent.swift */; };
+		A621C48D2C55DC81DDF870FB /* MacAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E006857400D0079ED8F1BA /* MacAppIntents.swift */; };
 		C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785091E0A380EFB0EE345CA1 /* MacStubs.swift */; };
 		94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B5EEB6276BDDC1A8CA17AF /* NativeCapabilityProvider.swift */; };
 		BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E03270539E7E033AB35F39C /* NativeCapabilityRegistry.swift */; };
@@ -2482,7 +2482,7 @@
 		FFF283EBCA1007FFA2E30C0F /* FwIdentityFace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FwIdentityFace.swift; sourceTree = "<group>"; };
 		F13E9D67612A1A692125B910 /* HostMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostMain.swift; sourceTree = "<group>"; };
 		F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketServer.swift; sourceTree = "<group>"; };
-		F3E006857400D0079ED8F1BA /* SpikeIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeIntent.swift; sourceTree = "<group>"; };
+		F3E006857400D0079ED8F1BA /* MacAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppIntents.swift; sourceTree = "<group>"; };
 		785091E0A380EFB0EE345CA1 /* MacStubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStubs.swift; sourceTree = "<group>"; };
 		CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSwitchStore.swift; sourceTree = "<group>"; };
 		963F9242ABCAA8C37D9B0A49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -4879,7 +4879,7 @@
 			children = (
 				F13E9D67612A1A692125B910 /* HostMain.swift */,
 				F0557DEF54FE1A6EC00AF1CC /* SocketServer.swift */,
-				F3E006857400D0079ED8F1BA /* SpikeIntent.swift */,
+				F3E006857400D0079ED8F1BA /* MacAppIntents.swift */,
 				785091E0A380EFB0EE345CA1 /* MacStubs.swift */,
 				CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */,
 				963F9242ABCAA8C37D9B0A49 /* Info.plist */,
@@ -6557,7 +6557,7 @@
 			files = (
 				EB0DE30183552877FBF6B3DE /* HostMain.swift in Sources */,
 				9955AAD02BAF682D98B48B95 /* SocketServer.swift in Sources */,
-				A621C48D2C55DC81DDF870FB /* SpikeIntent.swift in Sources */,
+				A621C48D2C55DC81DDF870FB /* MacAppIntents.swift in Sources */,
 				C24DACCD70A932545F9152E7 /* MacStubs.swift in Sources */,
 				94F662125C8A46400EF27CAF /* NativeCapabilityProvider.swift in Sources */,
 				BD41F40A6B81DCF4ADDA47D2 /* NativeCapabilityRegistry.swift in Sources */,

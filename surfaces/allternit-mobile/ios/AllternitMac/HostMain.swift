@@ -7,7 +7,7 @@ import Foundation
 /// Allternit native host (native-mac PLAN step 6). No Dock icon, no window
 /// (LSUIElement). Two modes:
 /// - default: answers `device.*` on the Unix socket (contract
-///   CONTRACT-device-mac §2) and runs the App Intents in SpikeIntent.swift;
+///   CONTRACT-device-mac §2) and runs the App Intents in MacAppIntents.swift;
 /// - `--request <capability>`: asks macOS for one permission, prints one
 ///   JSON line and exits (contract Frozen block, §5). No socket.
 @main
