@@ -119,7 +119,7 @@ fn seed_triggers(key: &str) -> Value {
     ];
     if key != "removal_only" {
         t.push(
-            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": false }),
+            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": true }),
         );
     }
     if key != "transfer" {
@@ -1969,7 +1969,7 @@ mod tests {
             .collect();
         assert_eq!(
             enabled,
-            vec!["received", "booked", "on_the_way", "delivered"]
+            vec!["received", "booked", "picked_up", "on_the_way", "delivered"]
         );
         let transfer = types
             .iter()

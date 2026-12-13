@@ -1400,50 +1400,80 @@ async fn load(
         let drivers = route.as_ref().map(|r| r.1.clone()).unwrap_or_default();
         ctx.on_route(Cap::StopActions, &drivers)?;
     }
-    let rows: Vec<(i32, String, String, String, Value, f64)> = match &route {
+    let rows: Vec<Value> = match &route {
         None => Vec::new(),
-        Some((route_id, _)) => sqlx::query_as(
-            "SELECT st.seq, st.kind, o.id, o.order_no, \
-             COALESCE((SELECT jsonb_agg(jsonb_build_object('sku', i.sku, 'description', i.description, 'qty', i.qty, \
-                'size_units', i.size_units, 'is_removal', i.is_removal, 'removal_text', i.removal_text) ORDER BY i.position) \
-                FROM dl_items i WHERE i.order_id = o.id AND i.is_removal = (st.kind = 'removal')), '[]'::jsonb), \
-             CASE WHEN st.kind = 'delivery' THEN (SELECT COALESCE(SUM(i.qty * COALESCE(i.size_units, 0)), 0)::float8 \
-                FROM dl_items i WHERE i.order_id = o.id AND NOT i.is_removal) ELSE 0 END \
-             FROM dl_stops st JOIN dl_orders o ON o.id = st.order_id \
-             WHERE st.route_id = $1 AND st.kind IN ('delivery', 'removal') AND st.status <> 'skipped' AND o.status <> 'cancelled' \
-             ORDER BY st.seq",
-        )
-        .bind(route_id)
-        .fetch_all(&state.db)
-        .await?,
+        Some((route_id, _)) => sqlx::query_scalar(
+            "SELECT jsonb_build_object('seq',st.seq,'kind',st.kind,'status',st.status,'order_id',o.id, \
+             'order_no',o.order_no,'order_status',o.status,'type_key',ot.key,'items', \
+             COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',i.sku,'description',i.description,'qty',i.qty, \
+             'size_units',i.size_units,'is_removal',i.is_removal,'removal_text',i.removal_text) ORDER BY i.position) \
+             FROM dl_items i WHERE i.order_id=o.id AND (CASE WHEN st.kind IN ('removal','dump') \
+             THEN (i.is_removal OR ot.key='removal_only') ELSE NOT i.is_removal END)), '[]'::jsonb)) \
+             FROM dl_stops st JOIN dl_orders o ON o.id=st.order_id \
+             JOIN dl_order_types ot ON ot.id=o.type_id AND ot.workspace_id=o.workspace_id \
+             WHERE st.route_id=$1 ORDER BY st.seq,st.id",
+        ).bind(route_id).fetch_all(&state.db).await?,
     };
-    let used: f64 = rows.iter().map(|r| r.5).sum();
-    let stops: Vec<Value> = rows
-        .iter()
-        .map(|(seq, kind, order_id, order_no, items, _)| {
-            json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no, "items": items })
-        })
-        .collect();
-    let mut load_order: Vec<Value> = rows
-        .iter()
-        .rev()
-        .filter(|r| r.1 == "delivery")
-        .map(|(seq, kind, order_id, order_no, _, _)| json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no }))
-        .collect();
-    load_order.extend(
-        rows.iter()
-            .filter(|r| r.1 == "removal")
-            .map(|(seq, kind, order_id, order_no, _, _)| json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no })),
-    );
+    let progress = load_progress(&rows, capacity);
+    let mut load_order: Vec<Value> = rows.iter().rev()
+        .filter(|r| r["kind"] == "delivery" && r["status"] != "done" && r["status"] != "skipped" && r["order_status"] != "cancelled")
+        .map(|r| json!({"seq":r["seq"],"kind":r["kind"],"order_id":r["order_id"],"order_no":r["order_no"]})).collect();
+    load_order.extend(rows.iter().filter(|r| r["kind"] == "removal" && r["status"] != "done" && r["status"] != "skipped" && r["order_status"] != "cancelled")
+        .map(|r| json!({"seq":r["seq"],"kind":r["kind"],"order_id":r["order_id"],"order_no":r["order_no"]})));
     Ok(Json(json!({
         "truck": { "id": truck_id, "name": truck_name, "capacity_units": capacity },
         "date": date.format("%Y-%m-%d").to_string(),
-        "used_units": used,
-        "over_capacity": used > capacity,
-        "stops": stops,
-        "load_order": load_order
+        "used_units": progress["used_units"], "available_units": progress["available_units"],
+        "peak_units": progress["peak_units"], "load_incomplete": progress["load_incomplete"],
+        "over_capacity": progress["over_capacity"], "stops": rows, "load_order": load_order,
+        "load_timeline": progress["timeline"]
     }))
     .into_response())
+}
+
+/// Current cargo follows completed physical actions; planned peak follows stop
+/// order. Removals remain aboard until the corresponding dump is completed.
+fn load_progress(rows: &[Value], capacity: f64) -> Value {
+    let (mut current, mut planned, mut peak) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut incomplete = false;
+    let mut current_incomplete = false;
+    let mut timeline = Vec::new();
+    for row in rows {
+        if row["status"] == "skipped" {
+            continue;
+        }
+        let kind = row["kind"].as_str().unwrap_or("");
+        let sign = match kind {
+            "pickup" | "removal" => 1.0,
+            "delivery" | "dump" => -1.0,
+            _ => continue,
+        };
+        let mut amount = 0.0;
+        let mut unknown = false;
+        for item in row["items"].as_array().into_iter().flatten() {
+            match (item["qty"].as_f64(), item["size_units"].as_f64()) {
+                (Some(q), Some(size))
+                    if q > 0.0 && size >= 0.0 && q.is_finite() && size.is_finite() =>
+                {
+                    amount += q * size
+                }
+                _ => unknown = true,
+            }
+        }
+        if row["status"] == "done" {
+            current += sign * amount;
+            current_incomplete |= unknown || current < -0.001;
+        }
+        if row["order_status"] != "cancelled" || row["status"] == "done" {
+            planned += sign * amount;
+            incomplete |= unknown || planned < -0.001;
+            peak = peak.max(planned);
+            timeline.push(json!({"seq":row["seq"],"kind":kind,"used_units":planned.max(0.0),"unknown_size":unknown}));
+        }
+    }
+    incomplete |= current_incomplete;
+    json!({"used_units":current.max(0.0),"available_units":if current_incomplete {Value::Null} else {json!((capacity-current).max(0.0))},
+        "peak_units":peak,"load_incomplete":incomplete,"over_capacity":current>capacity || peak>capacity,"timeline":timeline})
 }
 
 // ---------------------------------------------------------------------------
@@ -1836,7 +1866,7 @@ async fn handle_request(
 }
 
 // ---------------------------------------------------------------------------
-// Photos (JSON upload; contract 7.2)
+// Photos (JSON/base64 or bounded multipart file + kind; contract 7.2)
 // ---------------------------------------------------------------------------
 
 fn looks_like(mime: &str, bytes: &[u8]) -> bool {
@@ -1847,6 +1877,244 @@ fn looks_like(mime: &str, bytes: &[u8]) -> bool {
     }
 }
 
+/// Parse only the two contract fields. Body size is capped by the route before
+/// this runs; binary file bytes are never interpreted as text or logged. This
+/// small parser avoids adding axum's optional multipart dependency in S3's lane.
+fn decode_photo(headers: &HeaderMap, body: &[u8]) -> DlResult<(String, String, Vec<u8>)> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json");
+    let media = content_type.split(';').next().unwrap_or("").trim();
+    let (kind, mime, bytes) = if media.eq_ignore_ascii_case("multipart/form-data") {
+        multipart_photo(content_type, body)?
+    } else if media.eq_ignore_ascii_case("application/json") {
+        let b = body_object(body)?;
+        let kind = b
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let mime = b
+            .get("mime")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let data = b
+            .get("data_base64")
+            .and_then(Value::as_str)
+            .ok_or_else(|| DlError::missing_fields(&["data_base64"]))?;
+        if data.len() > PHOTO_MAX_BYTES / 3 * 4 + 8 {
+            return Err(DlError::payload_too_large());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .map_err(|_| DlError::bad("data_base64 is not base64."))?;
+        (kind, mime, bytes)
+    } else {
+        return Err(DlError::bad("Use application/json or multipart/form-data."));
+    };
+    if !matches!(kind.as_str(), "intake" | "proof" | "signature") {
+        return Err(DlError::bad("kind is intake, proof or signature."));
+    }
+    if !matches!(mime.as_str(), "image/jpeg" | "image/png") {
+        return Err(DlError::bad("mime is image/jpeg or image/png."));
+    }
+    if bytes.len() > PHOTO_MAX_BYTES {
+        return Err(DlError::payload_too_large());
+    }
+    if !looks_like(&mime, &bytes) {
+        return Err(DlError::bad("The data is not that kind of image."));
+    }
+    Ok((kind, mime, bytes))
+}
+
+fn multipart_photo(content_type: &str, body: &[u8]) -> DlResult<(String, String, Vec<u8>)> {
+    fn bad() -> DlError {
+        DlError::bad("Expected multipart file and kind fields.")
+    }
+    fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
+        bytes.windows(needle.len()).position(|w| w == needle)
+    }
+    // Split delimiters only outside quoted strings, then validate and decode
+    // every parameter, including ignored filenames. Never use filename as a
+    // path or let text inside it become a name/boundary parameter.
+    fn params(value: &str) -> DlResult<(&str, Vec<(&str, String)>)> {
+        fn token(s: &str) -> bool {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        }
+        if value.chars().any(char::is_control) {
+            return Err(bad());
+        }
+        let mut parts = Vec::new();
+        let (mut start, mut quoted, mut escaped) = (0, false, false);
+        for (i, ch) in value.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if quoted && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                quoted = !quoted;
+            }
+            if ch == ';' && !quoted {
+                parts.push(&value[start..i]);
+                start = i + 1;
+            }
+        }
+        if quoted || escaped {
+            return Err(bad());
+        }
+        parts.push(&value[start..]);
+        let head = parts[0].trim();
+        if head.is_empty() {
+            return Err(bad());
+        }
+        let mut parsed = Vec::new();
+        for part in parts.into_iter().skip(1) {
+            let (key, raw) = part.trim().split_once('=').ok_or_else(bad)?;
+            let (key, raw) = (key.trim(), raw.trim());
+            if !token(key) {
+                return Err(bad());
+            }
+            let decoded = if let Some(inner) = raw.strip_prefix('"') {
+                let inner = inner.strip_suffix('"').ok_or_else(bad)?;
+                let mut decoded = String::new();
+                let mut chars = inner.chars();
+                while let Some(ch) = chars.next() {
+                    match ch {
+                        '\\' => match chars.next() {
+                            Some(ch @ ('"' | '\\')) => decoded.push(ch),
+                            _ => return Err(bad()),
+                        },
+                        '"' => return Err(bad()),
+                        _ => decoded.push(ch),
+                    }
+                }
+                decoded
+            } else {
+                if !token(raw) {
+                    return Err(bad());
+                }
+                raw.to_owned()
+            };
+            parsed.push((key, decoded));
+        }
+        Ok((head, parsed))
+    }
+    let mut boundary = None;
+    for (key, value) in params(content_type)?.1 {
+        if key.eq_ignore_ascii_case("boundary") {
+            if boundary.is_some() {
+                return Err(bad());
+            }
+            if value.is_empty()
+                || value.len() > 70
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b))
+            {
+                return Err(bad());
+            }
+            boundary = Some(value);
+        }
+    }
+    let boundary = boundary.ok_or_else(bad)?;
+    let first = format!("--{boundary}\r\n");
+    let marker = format!("\r\n--{boundary}");
+    let mut rest = body.strip_prefix(first.as_bytes()).ok_or_else(bad)?;
+    let mut kind = None;
+    let mut file = None;
+    // Exactly two fields, in either order. Reject duplicate/unknown fields,
+    // malformed framing and excess header data, never split on bare boundary text.
+    for _ in 0..2 {
+        let header_end = find(rest, b"\r\n\r\n")
+            .filter(|n| *n <= 8192)
+            .ok_or_else(bad)?;
+        let header_text = std::str::from_utf8(&rest[..header_end]).map_err(|_| bad())?;
+        let mut name = None;
+        let mut mime = None;
+        let mut disposition = false;
+        for line in header_text.split("\r\n") {
+            if line.chars().any(char::is_control) {
+                return Err(bad());
+            }
+            let (key, value) = line.split_once(':').ok_or_else(bad)?;
+            if key.eq_ignore_ascii_case("content-disposition") {
+                if disposition {
+                    return Err(bad());
+                }
+                disposition = true;
+                let (head, parameters) = params(value.trim())?;
+                if !head.eq_ignore_ascii_case("form-data") {
+                    return Err(bad());
+                }
+                for (key, value) in parameters {
+                    if key.eq_ignore_ascii_case("name") {
+                        if name.is_some() {
+                            return Err(bad());
+                        }
+                        name = Some(value);
+                    }
+                    // filename/filename* and other metadata are validated by
+                    // params, then ignored. Only name selects a form field.
+                }
+            } else if key.eq_ignore_ascii_case("content-type") {
+                if mime.is_some() {
+                    return Err(bad());
+                }
+                mime = Some(value.trim().to_ascii_lowercase());
+            } else {
+                return Err(bad());
+            }
+        }
+        rest = &rest[header_end + 4..];
+        // A delimiter is valid only if followed by CRLF or the closing --.
+        let mut offset = 0;
+        let end = loop {
+            let n = find(&rest[offset..], marker.as_bytes()).ok_or_else(bad)? + offset;
+            let suffix = &rest[n + marker.len()..];
+            if suffix.starts_with(b"\r\n") || suffix.starts_with(b"--") {
+                break n;
+            }
+            offset = n + 1;
+        };
+        let value = &rest[..end];
+        match name.as_deref() {
+            Some("kind") if kind.is_none() && value.len() <= 16 => {
+                kind = Some(
+                    std::str::from_utf8(value)
+                        .map_err(|_| bad())?
+                        .trim()
+                        .to_owned(),
+                );
+            }
+            Some("file") if file.is_none() => {
+                if value.len() > PHOTO_MAX_BYTES {
+                    return Err(DlError::payload_too_large());
+                }
+                file = Some((mime.ok_or_else(bad)?, value.to_vec()));
+            }
+            _ => return Err(bad()),
+        }
+        rest = &rest[end + marker.len()..];
+        if let Some(tail) = rest.strip_prefix(b"--") {
+            if !tail.is_empty() && tail != b"\r\n" {
+                return Err(bad());
+            }
+            let (mime, bytes) = file.ok_or_else(bad)?;
+            return Ok((kind.ok_or_else(bad)?, mime, bytes));
+        }
+        rest = rest.strip_prefix(b"\r\n").ok_or_else(bad)?;
+    }
+    Err(bad())
+}
+
 async fn upload_photo(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
@@ -1854,35 +2122,9 @@ async fn upload_photo(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     ctx.need_some(Cap::StopActions)?;
-    let b = body_object(&body)?;
-    let kind = b
-        .get("kind")
-        .and_then(Value::as_str)
-        .filter(|k| matches!(*k, "intake" | "proof" | "signature"))
-        .ok_or_else(|| DlError::bad("kind is intake, proof or signature."))?;
+    let (kind, mime, bytes) = decode_photo(&headers, &body)?;
     if kind == "intake" {
         ctx.need(Cap::OrdersWrite)?;
-    }
-    let mime = b
-        .get("mime")
-        .and_then(Value::as_str)
-        .filter(|m| matches!(*m, "image/jpeg" | "image/png"))
-        .ok_or_else(|| DlError::bad("mime is image/jpeg or image/png."))?;
-    let data = b
-        .get("data_base64")
-        .and_then(Value::as_str)
-        .ok_or_else(|| DlError::missing_fields(&["data_base64"]))?;
-    if data.len() > PHOTO_MAX_BYTES / 3 * 4 + 8 {
-        return Err(DlError::payload_too_large());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.trim())
-        .map_err(|_| DlError::bad("data_base64 is not base64."))?;
-    if bytes.len() > PHOTO_MAX_BYTES {
-        return Err(DlError::payload_too_large());
-    }
-    if !looks_like(mime, &bytes) {
-        return Err(DlError::bad("The data is not that kind of image."));
     }
     let id = new_id("dlp_");
     sqlx::query(
@@ -1926,6 +2168,116 @@ async fn get_photo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truck_load_counts_removals_until_dump_and_tracks_planned_peak() {
+        let item = json!({"qty":1,"size_units":6});
+        let rows = vec![
+            json!({"seq":1,"kind":"pickup","status":"done","items":[item]}),
+            json!({"seq":2,"kind":"delivery","status":"done","items":[item]}),
+            json!({"seq":3,"kind":"removal","status":"done","items":[item]}),
+            json!({"seq":4,"kind":"dump","status":"pending","items":[item]}),
+        ];
+        let load = load_progress(&rows, 10.0);
+        assert_eq!(load["used_units"], 6.0);
+        assert_eq!(load["available_units"], 4.0);
+        assert_eq!(load["peak_units"], 6.0);
+        assert_eq!(load["load_incomplete"], false);
+        let mut dumped = rows;
+        dumped[3]["status"] = json!("done");
+        assert_eq!(load_progress(&dumped, 10.0)["used_units"], 0.0);
+        dumped[2]["items"][0]["size_units"] = Value::Null;
+        let unknown = load_progress(&dumped, 10.0);
+        assert_eq!(unknown["load_incomplete"], true);
+        assert!(unknown["available_units"].is_null());
+    }
+
+    #[test]
+    fn photo_upload_preserves_binary_multipart_and_json() {
+        let bytes = b"\xff\xd8\xffbinary\r\n--BOUNDnot-a-delimiter";
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=\"BOUND\"".parse().unwrap(),
+        );
+        let mut body = b"--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sheet.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND--\r\n");
+        assert_eq!(
+            decode_photo(&headers, &body).unwrap(),
+            ("intake".into(), "image/jpeg".into(), bytes.to_vec())
+        );
+        let mut kind_first = b"--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"web; sample.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        kind_first.extend_from_slice(bytes);
+        kind_first.extend_from_slice(b"\r\n--BOUND--\r\n");
+        assert_eq!(decode_photo(&headers, &kind_first).unwrap().2, bytes);
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        let json = json!({"kind":"intake","mime":"image/jpeg","data_base64":base64::engine::general_purpose::STANDARD.encode(bytes)});
+        assert_eq!(
+            decode_photo(&headers, json.to_string().as_bytes())
+                .unwrap()
+                .2,
+            bytes
+        );
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUND".parse().unwrap(),
+        );
+        assert!(decode_photo(&headers, &body[..body.len() - 5]).is_err());
+        let duplicate = b"--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nproof\r\n--BOUND--";
+        assert!(decode_photo(&headers, duplicate).is_err());
+    }
+
+    #[test]
+    fn multipart_filename_parameters_respect_quotes_and_reject_malformed_values() {
+        let bytes = b"\xff\xd8\xffsynthetic";
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUND".parse().unwrap(),
+        );
+        let body_for = |filename: &str| {
+            // Put name after filename to prove filename text cannot select the
+            // field, even if it contains semicolons and apparent parameters.
+            let mut body = format!("--BOUND\r\nContent-Disposition: form-data; filename={filename}; name=\"file\"\r\nContent-Type: image/jpeg\r\n\r\n").into_bytes();
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND--\r\n");
+            body
+        };
+        for filename in [
+            r#""sheet;part.jpg""#,
+            r#""sheet\";part.jpg""#,
+            r#""folder\\sheet;part.jpg""#,
+            r#""sheet; name=kind; boundary=WRONG.jpg""#,
+        ] {
+            assert_eq!(
+                decode_photo(&headers, &body_for(filename)).unwrap(),
+                ("intake".into(), "image/jpeg".into(), bytes.to_vec()),
+                "{filename}"
+            );
+        }
+        for filename in [
+            "\"unterminated.jpg",
+            "\"dangling\\",
+            "\"sheet\"junk",
+            "sheet\"part\".jpg",
+            r#""sheet"part".jpg""#,
+            r#""sheet\q.jpg""#,
+            "",
+            "sheet part.jpg",
+            "\"sheet\tpart.jpg\"",
+            "\"sheet\0part.jpg\"",
+            "\"sheet\u{7f}part.jpg\"",
+            "\"sheet\rpart.jpg\"",
+            "\"sheet\npart.jpg\"",
+            "\"sheet\\\tpart.jpg\"",
+        ] {
+            assert!(
+                decode_photo(&headers, &body_for(filename)).is_err(),
+                "accepted malformed filename: {filename:?}"
+            );
+        }
+    }
 
     #[test]
     fn dispatcher_cannot_touch_owner_only_workspace_fields() {

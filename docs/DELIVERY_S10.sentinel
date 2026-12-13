@@ -1,0 +1,7 @@
+S10 owned source prepared: dag_430510 / n_2250
+2026-12-11 — local source only; not built, runtime-tested or live.
+Notes: docs/DELIVERY_S10_NOTES.md
+Implemented crew event-sink wake/dedupe/preferences reuse; token-gated customer subscription/key/off routes and status push; Worker proof/photo/push controls, trusted-IP forwarding, bounded upstreams and generic no-cache notification worker. Focused regression tests added, not executed.
+Cross-lane code handoff: existing notifications.rs delivery formatter opens /; delivery app/order deep-link contract and receiver must be finalized by their owners. Operator configuration: VAPID/APNs/token key and authenticated trusted ingress, detailed in notes.
+Passed allowed formatting/syntax/whitespace checks; docs links: checked 893 nav entries, 881 pages: 0 problem(s).
+No builds/typechecks/suites/commits/pushes/deploys/real notifications/credential access. Other edits preserved; no catalog/crew HTML/native files touched.

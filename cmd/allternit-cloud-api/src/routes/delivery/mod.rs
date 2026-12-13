@@ -69,6 +69,27 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .merge(outbox::routes())
         .merge(notify::routes())
         .layer(axum::middleware::map_response(no_store))
+        .layer(axum::middleware::from_fn(classify_limit))
+}
+
+// Internal route classification, overwritten before authentication. Never trust
+// a caller-supplied marker. Shared ctx/session helpers enforce user/workspace keys.
+async fn classify_limit(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    request.headers_mut().remove("x-delivery-internal-limit");
+    let lane = match (request.method().as_str(), request.uri().path()) {
+        ("POST", "/api/v2/delivery/intake") => Some("intake"),
+        ("POST", "/api/v2/delivery/routes/optimize") => Some("optimize"),
+        _ => None,
+    };
+    if let Some(lane) = lane {
+        request
+            .headers_mut()
+            .insert("x-delivery-internal-limit", HeaderValue::from_static(lane));
+    }
+    next.run(request).await
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -176,6 +197,13 @@ impl DlError {
 
 impl IntoResponse for DlError {
     fn into_response(self) -> Response {
+        let retry_after = self
+            .extra
+            .as_ref()
+            .and_then(|v| v.get("retry_after"))
+            .and_then(Value::as_u64)
+            .unwrap_or(60)
+            .max(1);
         let mut body = Map::new();
         body.insert("error".into(), Value::String(self.code.into()));
         body.insert("message".into(), Value::String(self.message));
@@ -184,7 +212,14 @@ impl IntoResponse for DlError {
                 body.insert(k, v);
             }
         }
-        (self.status, Json(Value::Object(body))).into_response()
+        let mut response = (self.status, Json(Value::Object(body))).into_response();
+        if self.status == StatusCode::TOO_MANY_REQUESTS {
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_str(&retry_after.to_string()).unwrap(),
+            );
+        }
+        response
     }
 }
 
@@ -368,18 +403,46 @@ impl Ctx {
 
 /// The signed-in Clerk user; API tokens are 403.
 pub async fn session_user(state: &ApiState, headers: &HeaderMap) -> DlResult<String> {
-    // Tests stand in for a Clerk session with this header; compiled out of
-    // every non-test build (same pattern as connections::session_user).
     #[cfg(test)]
-    if let Some(id) = headers
+    let test_user = headers
         .get("x-test-session-user")
         .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    #[cfg(not(test))]
+    let test_user: Option<String> = None;
+    let user = match test_user {
+        Some(user) => user,
+        None => {
+            crate::auth::require_session_user(&state.db, headers)
+                .await?
+                .id
+        }
+    };
+    delivery_limit(state, &format!("dl:user:{user}"), 120).await?;
+    if headers
+        .get("x-delivery-internal-limit")
+        .and_then(|v| v.to_str().ok())
+        == Some("intake")
     {
-        return Ok(id.to_string());
+        delivery_limit(state, &format!("dl:intake:{user}"), 20).await?;
     }
-    Ok(crate::auth::require_session_user(&state.db, headers)
-        .await?
-        .id)
+    Ok(user)
+}
+
+async fn delivery_limit(state: &ApiState, key: &str, max: u32) -> DlResult<()> {
+    state
+        .rate_limiter
+        .check_with_limit(key, max)
+        .await
+        .map(|_| ())
+        .map_err(|info| {
+            DlError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "Too many requests. Try again shortly.",
+            )
+            .with(json!({"retry_after":info.reset_after.as_secs()+1}))
+        })
 }
 
 /// The caller and their role in the workspace named by `X-Delivery-Workspace`,
@@ -405,6 +468,14 @@ pub async fn ctx(state: &ApiState, headers: &HeaderMap) -> DlResult<Ctx> {
         _ => return Err(DlError::workspace_required()),
     };
     let role = Role::parse(&role).ok_or_else(DlError::forbidden)?;
+    if headers
+        .get("x-delivery-internal-limit")
+        .and_then(|v| v.to_str().ok())
+        == Some("optimize")
+    {
+        // Rate keys follow authorized tenancy, never an arbitrary header value.
+        delivery_limit(state, &format!("dl:optimize:{workspace_id}"), 6).await?;
+    }
     Ok(Ctx {
         user_id,
         workspace_id,
@@ -617,6 +688,7 @@ pub fn fire(db: &PgPool, workspace_id: &str, emits: Vec<Emit>) {
                     );
                 }
             }
+            notify::after_event(&db, &workspace_id, &e).await;
         }
     });
 }
@@ -647,7 +719,8 @@ pub fn start_retention_task(db: PgPool) {
 /// `dl_events` is kept (its payloads hold no PII).
 pub async fn run_retention(db: &PgPool) -> Result<u64, sqlx::Error> {
     let mut total = 0u64;
-    let steps: [&str; 8] = [
+    let steps: [&str; 9] = [
+        "UPDATE dl_tokens SET token_encrypted=NULL WHERE token_encrypted IS NOT NULL AND (expires_at<=now() OR revoked_at IS NOT NULL)",
         // GPS pings: 48 hours.
         "DELETE FROM dl_pings WHERE at < now() - interval '48 hours'",
         // Intake photos: 30 days after the order is delivered or cancelled.

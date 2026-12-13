@@ -1,0 +1,5 @@
+S5 local recovery complete: dag_430510 / n_7297
+Refreshed 2026-12-11 after coordinator multipart quoting review.
+Notes: docs/DELIVERY_S5_NOTES.md
+Quote-aware validated parameters, escaped quote/backslash handling, malformed/control-character rejection, and filename/removal regressions added locally.
+Formatting and whitespace checks pass. Regressions not run; no builds, typechecks, suites, commits, pushes, PRs or deployments. Not tested or live.
