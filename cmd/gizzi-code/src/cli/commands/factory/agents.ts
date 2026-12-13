@@ -136,7 +136,7 @@ export const AgentsCommand = cmd({
               command: "new <branch>",
               describe: "make (or reuse) a tree: fresh origin/main, disk gate, lease, warm-base seed, its own env",
               options: {
-                path: { type: "string", describe: "where to put it (default <repo>-<branch slug> next to the repo)" },
+                path: { type: "string", describe: "where to put it (default <repo>-<branch slug> in the worktrees/ folder next to the repo, or next to the repo)" },
                 owner: { type: "string", describe: "session:<id>, bot:<name> or human:<name>" },
                 once: { type: "boolean", describe: "a one-off tree (ledger commit): source only, expires in an hour" },
                 "source-only": { type: "boolean", describe: "skip dependency installs (code-only workers)" },

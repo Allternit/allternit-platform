@@ -89,12 +89,22 @@ pub fn size_bytes(path: &Path) -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.parse::<u64>().ok().map(|k| k * 1024)
 }
 
-/// The default tree path: `<repo parent>/<repo>-<branch slug>`
+/// The default tree path: `<repo parent>/worktrees/<repo>-<branch slug>` when the
+/// repo's parent has a `worktrees/` folder, else `<repo parent>/<repo>-<branch slug>`
 /// (`session/abc` → `allternit-session-abc`, the session-worktree name).
+/// The `worktrees/` folder keeps the workspace root free of worktrees (Eoj, 2026-12-13).
 pub fn default_path(main: &Path, branch: &str) -> PathBuf {
     let id = tree_id(&git::repo_name(main), branch);
     let slug = id.split_once('~').map(|(_, s)| s).unwrap_or(&id);
-    main.parent().unwrap_or(Path::new("/")).join(format!("{}-{slug}", git::repo_name(main)))
+    worktrees_home(main).join(format!("{}-{slug}", git::repo_name(main)))
+}
+
+/// Where new worktrees of `main` go: `<repo parent>/worktrees` if that folder
+/// exists, otherwise the repo's parent.
+pub fn worktrees_home(main: &Path) -> PathBuf {
+    let parent = main.parent().unwrap_or(Path::new("/"));
+    let home = parent.join("worktrees");
+    if home.is_dir() { home } else { parent.to_path_buf() }
 }
 
 pub struct NewRequest<'a> {
@@ -559,6 +569,15 @@ mod tests {
     fn default_path_matches_session_worktree_names() {
         let p = default_path(Path::new("/w/allternit"), "session/abc123");
         assert_eq!(p, PathBuf::from("/w/allternit-session-abc123"));
+    }
+
+    #[test]
+    fn default_path_uses_the_worktrees_folder_when_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("allternit");
+        std::fs::create_dir_all(dir.path().join("worktrees")).unwrap();
+        let p = default_path(&main, "session/abc123");
+        assert_eq!(p, dir.path().join("worktrees").join("allternit-session-abc123"));
     }
 
     #[test]
