@@ -58,7 +58,8 @@
     "prepare:meeting-bot": "node scripts/prepare-meeting-bot.cjs",
     "prepare:file-provider": "node scripts/prepare-file-provider.cjs",
     "prepare:mac-host": "node scripts/prepare-mac-host.cjs",
-    "prepare:app-helper": "bash native/app-helper/build.sh"
+    "prepare:app-helper": "bash native/app-helper/build.sh",
+    "prepare:device-win": "node scripts/prepare-device-win.cjs"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.30.0",
@@ -660,6 +661,14 @@
         {
           "from": "resources/files-win/",
           "to": "files-win/"
+        },
+        {
+          "from": "resources/device-win/",
+          "to": "device-win/",
+          "filter": [
+            "AllternitDeviceHost.exe",
+            "AllternitDeviceHost.msix"
+          ]
         },
         {
           "from": "resources/meeting-bot-native/win32-${arch}/",
