@@ -55,7 +55,7 @@ function sign(target, identity, entitlements) {
 
 /** The host keeps the entitlements it was built with. */
 function hostEntitlements(host, tmp) {
-  const out = path.join(tmp, 'host.entitlements');
+  const out = path.join(tmp, `${path.basename(host)}.entitlements`);
   try {
     const xml = execFileSync('codesign', ['-d', '--entitlements', ':-', host], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     if (xml.includes('<plist')) {
@@ -77,6 +77,15 @@ function embedHost(app, identity, hostSource) {
     fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     execFileSync('ditto', [hostSource, dest]);
+    // Inside-out: the "Allternit Today" widget (Contents/PlugIns/*.appex,
+    // sandboxed) keeps its own entitlements and is signed before the host.
+    const plugIns = path.join(dest, 'Contents', 'PlugIns');
+    if (fs.existsSync(plugIns)) {
+      for (const name of fs.readdirSync(plugIns).filter((n) => n.endsWith('.appex'))) {
+        const appex = path.join(plugIns, name);
+        sign(appex, identity, hostEntitlements(appex, tmp));
+      }
+    }
     sign(dest, identity, ent);
     execFileSync('codesign', ['--verify', '--strict', dest], { stdio: 'inherit' });
   } finally {
