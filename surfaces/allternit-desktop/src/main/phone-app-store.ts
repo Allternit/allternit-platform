@@ -85,9 +85,24 @@ const MAC_ERRORS: Record<string, { error: ToolErrorCode; message: string }> = {
   ETIMEDOUT: { error: 'timeout', message: 'This Mac did not answer in time. Try again.' },
 };
 
-/** A device error code (contract §4) as the tool error a bot gets, worded for the iPhone or this Mac. */
-export function deviceError(code: string, detail: string, on: 'iphone' | 'mac'): ToolResult {
-  const known = (on === 'mac' ? MAC_ERRORS[code] : undefined) ?? APP_ERRORS[code];
+/** The same codes from this PC's device host (win-host-client.ts, native-mac step 17), worded for Windows. */
+const WIN_ERRORS: Record<string, { error: ToolErrorCode; message: string }> = {
+  device_access_off: { error: 'device_access_off', message: 'The person has not turned this on for this PC. Ask them to open Allternit Desktop, go to Settings > Device Access and switch it on. Do not retry until they say so.' },
+  permission_denied: { error: 'device_access_off', message: 'Windows access is denied for Allternit. Ask the person to allow it in Windows Settings > Privacy & security, then switch it on in Allternit Desktop Settings > Device Access.' },
+  needs_setup: { error: 'device_access_off', message: 'This PC has not been set up for this access yet. Ask the person to turn it on in Allternit Desktop Settings > Device Access. Do not retry until they say so.' },
+  device_offline: { error: 'device_offline', message: 'The Allternit device host on this PC is not running. Ask the person to open Allternit Desktop and check Settings > Device Access.' },
+  bad_params: { error: 'invalid_args', message: 'This PC refused the arguments.' },
+  unknown_method: { error: 'not_supported', message: 'This PC cannot do this (Windows has no Reminders, or the Allternit device host is older). Update Allternit Desktop.' },
+  device_failed: { error: 'phone_failed', message: 'This PC could not complete that.' },
+  not_found: { error: 'not_found', message: 'No such item on this PC. On Windows, Allternit can delete only events it added.' },
+  bad_request: { error: 'phone_failed', message: 'The Allternit device host on this PC did not understand the request. Update Allternit Desktop.' },
+  internal: { error: 'phone_failed', message: 'The Allternit device host on this PC hit an error. Try again.' },
+  ETIMEDOUT: { error: 'timeout', message: 'This PC did not answer in time. Try again.' },
+};
+
+/** A device error code (contract §4) as the tool error a bot gets, worded for the iPhone, this Mac or this PC. */
+export function deviceError(code: string, detail: string, on: 'iphone' | 'mac' | 'windows'): ToolResult {
+  const known = (on === 'mac' ? MAC_ERRORS[code] : on === 'windows' ? WIN_ERRORS[code] : undefined) ?? APP_ERRORS[code];
   if (!known) return fail('phone_failed', detail || `The device answered ${code || 'an error'}.`);
   return fail(known.error, code === 'bad_params' && detail ? `${known.message} ${detail}` : known.message);
 }
