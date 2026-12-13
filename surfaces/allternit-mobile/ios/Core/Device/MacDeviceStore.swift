@@ -18,6 +18,9 @@ struct MacDevice: Decodable, Identifiable, Equatable, Sendable {
 
     var id: String { serial }
     var isMac: Bool { platform == "macos" }
+    var isPC: Bool { platform == "windows" }
+    /// "Mac" or "PC", for the words under each switch.
+    var noun: String { isPC ? "PC" : "Mac" }
     var displayName: String { (name?.isEmpty == false ? name : nil) ?? "Your Mac" }
     /// Capability name and state, in a steady order.
     var capabilityRows: [(name: String, enabled: Bool)] {
@@ -62,7 +65,7 @@ final class MacDeviceStore: ObservableObject {
             }
             struct Body: Decodable { let devices: [MacDevice]? }
             let body = try JSONDecoder().decode(Body.self, from: data)
-            devices = (body.devices ?? []).filter { $0.isMac }
+            devices = (body.devices ?? []).filter { $0.isMac || $0.isPC }
             message = nil
         } catch {
             message = "Could not load your Mac. Try again later."

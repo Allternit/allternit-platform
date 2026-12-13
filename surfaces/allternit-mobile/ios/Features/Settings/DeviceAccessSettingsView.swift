@@ -47,12 +47,14 @@ struct DeviceAccessSettingsView: View {
         }
     }
 
-    /// "Your Mac": each Mac from the cloud list. A switch that is on can only be
-    /// turned off here. Turning one on happens in Allternit Desktop on the Mac.
+    /// "Your Mac" / "Your PC": each Mac and Windows PC from the cloud list. A
+    /// switch that is on can only be turned off here. Turning one on happens in
+    /// Allternit Desktop on that computer.
     @ViewBuilder
     private var yourMacSection: some View {
         if !macs.devices.isEmpty {
-            SettingsDescription(text: "Your Mac")
+            SettingsDescription(text: macs.devices.allSatisfy(\.isMac) ? "Your Mac"
+                                : macs.devices.allSatisfy(\.isPC) ? "Your PC" : "Your computers")
             ForEach(macs.devices) { mac in
                 SettingsCardBox {
                     SettingsLabeledRow(title: mac.displayName, detail: mac.online == true ? "Online" : "Offline") { EmptyView() }
@@ -62,7 +64,7 @@ struct DeviceAccessSettingsView: View {
                                 Text(MacDeviceWords.capabilityTitle(row.name))
                                     .font(.system(size: 15))
                                     .foregroundColor(Color("TextPrimary"))
-                                Text(row.enabled ? "On" : "Off. Turn on in Allternit Desktop on your Mac.")
+                                Text(row.enabled ? "On" : "Off. Turn on in Allternit Desktop on your \(mac.noun).")
                                     .font(.system(size: 13))
                                     .foregroundColor(Color("TextSecondary"))
                             }
