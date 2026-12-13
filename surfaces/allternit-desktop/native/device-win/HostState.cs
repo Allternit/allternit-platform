@@ -18,9 +18,26 @@ internal sealed class HostState
     public static string FilePath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Allternit", "device-host.json");
 
-    /// <summary>allternit-device-&lt;user SID&gt;: one pipe per Windows user.</summary>
-    public static string PipeName() =>
-        "allternit-device-" + (WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName);
+    /// <summary>
+    /// allternit-device-&lt;user SID&gt;-&lt;random key&gt;: one pipe per Windows user.
+    /// The key is made once per install and kept in this user-only file, so
+    /// another local user cannot guess the name and create the pipe first
+    /// (FirstPipeInstance would then stop the host from starting).
+    /// </summary>
+    public string PipeName()
+    {
+        lock (gate)
+        {
+            var o = Read();
+            if (o["pipeKey"]?.GetValue<string>() is not { Length: 32 } key)
+            {
+                key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+                o["pipeKey"] = key;
+                Write(o);
+            }
+            return "allternit-device-" + (WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName) + "-" + key;
+        }
+    }
 
     private JsonObject Read()
     {
@@ -46,11 +63,12 @@ internal sealed class HostState
     /// <summary>Makes the install id once per install (lowercase UUID) and records the pipe name.</summary>
     public void Save()
     {
+        var pipe = PipeServer.PipePath(PipeName());
         lock (gate)
         {
             var o = Read();
             if (o["installId"]?.GetValue<string>() is not { Length: > 0 }) o["installId"] = Guid.NewGuid().ToString().ToLowerInvariant();
-            o["pipe"] = PipeServer.PipePath(PipeName());
+            o["pipe"] = pipe;
             if (o["access"] is not JsonObject) o["access"] = new JsonObject();
             Write(o);
         }

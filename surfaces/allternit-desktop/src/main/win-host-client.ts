@@ -1,7 +1,7 @@
 /**
  * Client for the Windows device host (native/device-win, native-mac step 17):
  * newline-delimited JSON over the per-user named pipe
- * `\\.\pipe\allternit-device-<SID>` (contract section 2, same envelope as
+ * `\\.\pipe\allternit-device-<SID>-<key>` (key: random per install) (contract section 2, same envelope as
  * mac-host-client.ts). Request {id, method, params}; reply {id, result} or
  * {id, error:{code,message}}; replies may come out of order.
  *

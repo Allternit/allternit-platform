@@ -48,7 +48,7 @@ internal static class Program
                 Console.Out.WriteLine(new Host(state).Describe().ToJsonString());
                 return 0;
             case "--pipe-name":
-                Console.Out.WriteLine(PipeServer.PipePath(HostState.PipeName()));
+                Console.Out.WriteLine(PipeServer.PipePath(state.PipeName()));
                 return 0;
             case "--serve":
                 // One host per user: a second start exits at once.
@@ -56,7 +56,7 @@ internal static class Program
                 {
                     if (!first) return 0;
                     state.Save(); // writes installId + pipe so Desktop can find it
-                    await new PipeServer(HostState.PipeName(), new Host(state)).RunAsync();
+                    await new PipeServer(state.PipeName(), new Host(state)).RunAsync();
                     return 0;
                 }
             default:

@@ -1,7 +1,7 @@
 # Windows device host smoke (native-mac step 17, CONTRACT-device-mac-2026-12-11).
 # Runs AllternitDeviceHost.exe the way Desktop does (no Desktop, no identity package):
 #   1. `--describe` prints the contract section 1 envelope: platform "windows", serial win:<uuid>.
-#   2. `--serve` listens on \\.\pipe\allternit-device-<SID> (named in device-host.json);
+#   2. `--serve` listens on \\.\pipe\allternit-device-<SID>-<key> (named in device-host.json);
 #      over the pipe, newline JSON: device.describe answers with the same serial,
 #      device.reminders.list answers unknown_method (Windows has no Reminders),
 #      device.calendar.list with every switch off answers device_access_off,
