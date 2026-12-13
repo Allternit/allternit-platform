@@ -53,6 +53,17 @@ pub const RETAIN: &[(&str, &str)] = &[
 /// `(table, condition)`, run in this order with the user id as `$1`. A table
 /// that another table references without a cascade comes after that table.
 pub const ERASE: &[(&str, &str)] = &[
+    // Delivery S4: erase an owned workspace, including its accounting rows.
+    // Events have no FK and must go explicitly before the cascading workspace delete.
+    ("dl_events", "workspace_id IN (SELECT workspace_id FROM dl_members WHERE user_id = $1 AND role = 'owner')"),
+    ("dl_orders", "workspace_id IN (SELECT workspace_id FROM dl_members WHERE user_id = $1 AND role = 'owner')"),
+    ("dl_routes", "workspace_id IN (SELECT workspace_id FROM dl_members WHERE user_id = $1 AND role = 'owner')"),
+    ("dl_workspaces", "id IN (SELECT workspace_id FROM dl_members WHERE user_id = $1 AND role = 'owner')"),
+    // A member's location, membership, sender and invitations in others' workspaces.
+    ("dl_pings", USER),
+    ("dl_sender_phones", USER),
+    ("dl_invites", "created_by = $1 OR created_by = 'user:' || $1 OR accepted_by = $1 OR lower(email) IN (SELECT lower(email) FROM users WHERE id = $1)"),
+    ("dl_members", USER),
     // Files drive (migrations 143, 144). Drops before their share; guests and
     // the access log cascade from files_shares.
     // Files keys (migration 146): envelopes and requests before the devices and keys they name.
@@ -326,6 +337,20 @@ pub const ERASE: &[(&str, &str)] = &[
 /// Clears the user from rows that stay: kept records, and work that belongs to
 /// someone else. Runs after [`ERASE`], in the same transaction.
 const SCRUB: &[&str] = &[
+    // Delivery audit and business records in someone else's workspace keep no account attribution.
+    "UPDATE dl_workspaces SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_photos SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_orders SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_routes SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_route_revisions SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_events SET actor = 'deleted' WHERE actor = $1 OR actor = 'user:' || $1",
+    "UPDATE dl_templates SET approved_by = 'deleted' WHERE approved_by = $1 OR approved_by = 'user:' || $1",
+    "UPDATE dl_messages SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_messages SET approved_by = 'deleted' WHERE approved_by = $1 OR approved_by = 'user:' || $1",
+    "UPDATE dl_attempts SET decided_by = 'deleted' WHERE decided_by = $1 OR decided_by = 'user:' || $1",
+    "UPDATE dl_requests SET handled_by = 'deleted' WHERE handled_by = $1 OR handled_by = 'user:' || $1",
+    "UPDATE dl_payment_links SET created_by = 'deleted' WHERE created_by = $1 OR created_by = 'user:' || $1",
+    "UPDATE dl_routes SET driver_ids = array_remove(driver_ids, $1) WHERE $1 = ANY(driver_ids)",
     // A share on someone else's computer keeps working; only who made it goes.
     "UPDATE files_shares SET created_by = 'deleted' WHERE created_by = $1",
     // Approvals on another account's Files key keep working; only who approved goes.
@@ -651,6 +676,8 @@ pub(crate) async fn delete_objects(db: &PgPool, store: Option<&dyn ObjectStore>,
 /// Erases and scrubs in one transaction, so a failure leaves nothing half done.
 pub(crate) async fn erase_rows(db: &PgPool, user_id: &str) -> Result<(), ApiError> {
     let mut tx = db.begin().await?;
+    // Delivery's append-only trigger permits erasure only inside this transaction.
+    sqlx::query("SELECT set_config('delivery.retention', 'on', true)").execute(&mut *tx).await?;
     for (table, condition) in ERASE {
         sqlx::query(&format!("DELETE FROM {table} WHERE {condition}")).bind(user_id).execute(&mut *tx).await?;
     }
