@@ -845,3 +845,6 @@ The existing load tool adds a provisional unstacked floor plan for remaining del
 ## Hosted crew links
 
 A workspace may have one owner-managed registration in dl_app_links (migration 186). The public registry returns only the generic Delivery launch record for an active crew slug. The app-host Worker redirects the root to the trusted workspace’s matching /app/<slug> path. Crew links convey no capability. The first-party workspace checks authentication and consent, resolves membership on the server, and uses normal Delivery role checks for each operation. Invite acceptance requires an unexpired unused invitation and matching verified primary email. A replacement invitation expires outstanding invitations for the address. Revocation and link disablement are separate from member removal.
+
+## Hosted forms
+The reusable hosted form contract is documented in surfaces/docs/api/apps-mcp-2026.mdx. A provisioned delivery.draft destination accepts only validated answers. No public read of orders, role assignment, pricing, scheduling, notifications, tracking or payment actions. A link to a form carries no crew access. An unverified submission receives only an opaque receipt.

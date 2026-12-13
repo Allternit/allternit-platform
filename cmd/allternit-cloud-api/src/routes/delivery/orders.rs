@@ -2093,3 +2093,77 @@ mod tests {
             .any(|t| t["text"] == json!("on_the_way")));
     }
 }
+
+/// Reusable draft-only destination for owner-provisioned hosted forms. The
+/// binding is server-side. Public answers never select a workspace or role.
+pub(crate) async fn form_draft(
+    conn: &mut PgConnection,
+    binding: &Value,
+    form: &str,
+    answers: &Value,
+    receipt: &str,
+) -> DlResult<()> {
+    let invalid = || DlError::bad("Check the request details.");
+    if binding["kind"] != "delivery.draft" {
+        return Err(invalid());
+    }
+    let workspace = binding["workspace"].as_str().ok_or_else(invalid)?;
+    let owner = binding["owner"].as_str().ok_or_else(invalid)?;
+    let read = |key: &str| answers[key].as_str().unwrap_or("").trim();
+    let key = binding["types"][read("service")].as_str().ok_or_else(invalid)?;
+    let type_id: String = sqlx::query_scalar(
+        "SELECT t.id FROM dl_order_types t JOIN dl_workspaces w ON t.workspace_id=w.id
+         JOIN dl_members m ON m.workspace_id=w.id WHERE w.deleted_at IS NULL AND w.id=$1
+         AND t.key=$2 AND m.user_id=$3 AND m.role='owner' FOR SHARE OF w,m,t",
+    )
+    .bind(workspace).bind(key).bind(owner).fetch_optional(&mut *conn).await?
+    .ok_or_else(DlError::not_found)?;
+    let digits: String = read("customer_phone").chars().filter(char::is_ascii_digit).collect();
+    let phone = if digits.len()==10 && !read("customer_phone").starts_with('+') {
+        format!("+1{digits}")
+    } else {
+        format!("+{digits}")
+    };
+    if !is_e164(&phone) || read("customer_name").is_empty() || read("items").is_empty() {
+        return Err(invalid());
+    }
+    let mut notes = format!("Unverified public request · {form}");
+    for (field, value) in answers.as_object().ok_or_else(invalid)? {
+        if !matches!(field.as_str(), "customer_name"|"customer_phone"|"address_text"|"items") {
+            notes.push_str(&format!("\n{}: {}",field.replace('_'," "),value.as_str().unwrap_or("")));
+        }
+    }
+    let order = new_id("dlo_");
+    sqlx::query("INSERT INTO dl_orders(id,workspace_id,type_id,order_no,status,customer_name,customer_phone,address_text,notes,created_by,transfer)
+        VALUES($1,$2,$3,$4,'draft',$5,$6,$7,$8,'public_form',$9)")
+        .bind(&order).bind(workspace).bind(type_id).bind(format!("WEB-{receipt}"))
+        .bind(read("customer_name")).bind(phone).bind(read("address_text")).bind(notes)
+        .bind(key=="transfer").execute(&mut *conn).await?;
+    let mut items=vec![];
+    for (field,removal) in [("items",key=="removal_only"),("removals",true)] {
+        for line in read(field).lines().map(str::trim).filter(|v|!v.is_empty()) {
+            let (qty, description)=line.split_once(' ').and_then(|(n,d)|{
+                let q=n.trim_end_matches(['x','X','×']).parse::<u16>().ok()?;
+                (q>0 && q<=100 && !d.trim().is_empty()).then_some((q,d.trim()))
+            }).unwrap_or((1,line));
+            items.push(json!({"description":description,"qty":qty,"is_removal":removal}));
+        }
+    }
+    replace_items(conn,&order,&Value::Array(items)).await?;
+    log_event(conn,workspace,Some(&order),None,"public_form","order.created",json!({"source":"public_form","type":key}),false).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn hosted_form_draft_is_unverified_and_has_no_side_effects() {
+    let state=super::public_track::tests::fixture().await;
+    let mut tx=state.db.begin().await.unwrap();
+    let binding=json!({"kind":"delivery.draft","workspace":"w","owner":"owner","types":{"Moving":"delivery"}});
+    let data=json!({"customer_name":"Test","customer_phone":"6125550100","items":"2 Chairs\n1 Table","service":"Moving","rep_name":"Staff"});
+    assert!(form_draft(&mut tx,&binding,"rep",&data,"1234").await.is_err());
+    sqlx::query("INSERT INTO dl_members(workspace_id,user_id,role) VALUES('w','owner','owner')").execute(&mut *tx).await.unwrap();
+    form_draft(&mut tx,&binding,"rep",&data,"1234").await.unwrap();
+    let ok:bool=sqlx::query_scalar("SELECT status='draft' AND payment_status='none' AND booked_date IS NULL AND notes LIKE '%Staff%' AND (SELECT sum(qty) FROM dl_items WHERE order_id=o.id)=3 AND NOT EXISTS(SELECT 1 FROM dl_messages WHERE order_id=o.id) FROM dl_orders o WHERE order_no='WEB-1234'").fetch_one(&mut *tx).await.unwrap();
+    assert!(ok);
+    tx.rollback().await.unwrap();
+}
