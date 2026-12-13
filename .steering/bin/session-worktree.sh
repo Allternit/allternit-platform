@@ -30,6 +30,10 @@ marker="$state_dir/wt-nag-$session_id"
 touch "$marker"
 
 repo_name=$(basename "$top")
+# New worktrees go in <repo parent>/worktrees/ when that folder exists (Eoj 2026-12-13),
+# the same rule as `gizzi agents tree new` and `gizzi swarm`.
+wt_home="$(dirname "$top")/worktrees"; [ -d "$wt_home" ] || wt_home="$(dirname "$top")"
+wt="$wt_home/$repo_name-session-$short"
 short=$(printf '%s' "$session_id" | tail -c 7)
 branch=$(git -C "$top" branch --show-current 2>/dev/null)
 
@@ -43,10 +47,10 @@ cat <<EOF
 with other sessions. Do this NOW, before any other work:
 
   gizzi agents tree new "session/$short" --owner "session:$session_id" --root "$top"
-  cd "$(dirname "$top")/$repo_name-session-$short"
+  cd "$wt"
   eval "\$(gizzi agents tree env)"
 
-(Without gizzi: git -C "$top" worktree add "$top-session-$short" -b "session/$short")
+(Without gizzi: git -C "$top" worktree add "$wt" -b "session/$short")
 
 The tree starts from fresh origin/main, is seeded from the warm base (build
 output included, so builds are incremental), has its own data dir and target,
@@ -62,11 +66,11 @@ cat <<EOF
 ($top), which multiple agents use — commits and branch switches here collide
 with other sessions. Do this NOW, before any other work:
 
-  git -C "$top" worktree add "$top-session-$short" -b "session/$short"
-  touch "$top-session-$short/.session-worktree" 2>/dev/null || true
-  cd "$top-session-$short"
+  git -C "$top" worktree add "$wt" -b "session/$short"
+  touch "$wt/.session-worktree" 2>/dev/null || true
+  cd "$wt"
 
-Then work exclusively inside $top-session-$short for the rest of this
+Then work exclusively inside $wt for the rest of this
 session (current base branch: ${branch:-unknown}). When your work is reviewed
 and merged, the worktree is removed and session/$short deleted. Do NOT commit
 or switch branches in the shared checkout — a PreToolUse guard blocks it.

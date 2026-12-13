@@ -26,7 +26,7 @@ Trees turn those rules into code. Each rule below names the command that enforce
 
 ```bash
 gizzi agents tree new session/abc123        # make (or reuse) the tree
-cd ../allternit-session-abc123
+cd ../worktrees/allternit-session-abc123   # or ../allternit-session-abc123 without a worktrees/ folder
 eval "$(gizzi agents tree env)"             # its own data dir and target dir
 # ... work; a checkpoint is saved after each edit ...
 gizzi agents tree done                      # after the PR is merged
@@ -37,7 +37,7 @@ gizzi agents tree done                      # after the PR is merged
 3. **`done`** lands the tree when its work is on `origin/main`.
 4. **`pause`** keeps a tree whose work is not merged yet. **`resume`** makes it active again.
 
-The default path is `<repo parent>/<repo>-<branch slug>`, so `session/abc123` in `allternit` becomes `allternit-session-abc123`, the same name the session hook has always used. The tree id is `<repo>~<branch slug>`, for example `allternit~session-abc123`.
+The default path is `<repo parent>/worktrees/<repo>-<branch slug>` when the repo's parent folder has a `worktrees/` folder, and `<repo parent>/<repo>-<branch slug>` when it doesn't. So `session/abc123` in `allternit` becomes `worktrees/allternit-session-abc123`, the same name the session hook has always used. Make the `worktrees/` folder once and every new tree, `gizzi swarm` worker and session-hook worktree goes there, which keeps the folder that holds your repos free of worktrees. The tree id is `<repo>~<branch slug>`, for example `allternit~session-abc123`.
 
 Leases live in `<factory home>/trees/leases.json`. A lease lasts 24 hours (1 hour for a `--once` tree) and every checkpoint, `sync` or `resume` pushes it out again.
 
@@ -277,7 +277,7 @@ Served by the Factory engine and proxied by allternit-api for Desktop, web and p
       "id": "allternit~session-abc123",
       "repo": "allternit",
       "repoPath": "/Users/me/Desktop/allternit-workspace/allternit",
-      "path": "/Users/me/Desktop/allternit-workspace/allternit-session-abc123",
+      "path": "/Users/me/Desktop/allternit-workspace/worktrees/allternit-session-abc123",
       "branch": "session/abc123",
       "base": "9f1c…",
       "owner": { "kind": "session", "id": "abc123", "label": "abc123" },

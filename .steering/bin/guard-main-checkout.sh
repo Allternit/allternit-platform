@@ -75,7 +75,7 @@ concurrent agents never collide on one HEAD. Create/reuse yours:
 
   gizzi agents tree new session/<id> --root \"$top\"   (Agent Trees)
   # or, with an older gizzi:
-  git -C \"$top\" worktree add \"$top-session-<id>\" -b \"session/<id>\"
+  git -C \"$top\" worktree add \"$(dirname \"$top\")/worktrees/$(basename \"$top\")-session-<id>\" -b \"session/<id>\"
 
 then re-run the command there. (Human/orchestrator merges from the shared
 checkout remain allowed via STEER_GUARD_OFF=1.)"
