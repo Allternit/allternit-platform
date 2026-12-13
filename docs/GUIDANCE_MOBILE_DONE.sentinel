@@ -1,0 +1,5 @@
+dag_835813/n_9933
+Both iOS and Android native Guidance source implementations and GUIDANCE_MOBILE_NOTES.md are present.
+Coordinator review applied: active/no-pending explicit startup, implicit Full compatibility, non-destructive pending new-session action.
+Source review only; no builds/tests/typechecks/commits/pushes/installs/servers/paid evals/deployments.
+Factory claim returned node not found; coordinator must reconcile DAG status.

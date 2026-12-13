@@ -1,0 +1,5 @@
+dag_835813/n_9933: Ink command-scoped composable Unix IPC implementation written; executable verification NOT RUN.
+Authoritative subtree: cmd/gizzi-code/src/cli/ui/ink-app
+Handoff: docs/GUIDANCE_TUI_NOTES.md
+No builds/tests/typechecks/commits/pushes/model calls.
+Sandbox IPC/remote/VM/Windows explicitly unsupported; see placement evidence in notes.

@@ -1,0 +1,14 @@
+{
+  "dag": "dag_835813",
+  "node": "n_9933",
+  "wih": "wih_3562",
+  "status": "runtime_lane_written_integration_required",
+  "contract": "docs/GUIDANCE_CONTRACT_READY.md",
+  "notes": "docs/GUIDANCE_RUNTIME_NOTES.md",
+  "bridge": "docs/GUIDANCE_RUNTIME_BRIDGE.md",
+  "verification": "source whitespace check passed; executable checks unrun",
+  "remaining": ["default sandbox scoped IPC placement integration", "train executable acceptance", "provider-safe compact/clear codec unsupported", "VM/cloud/Windows capability transport unsupported"],
+  "factory_claim": "installed CLI returned node not found",
+  "full_freehand_parity": false,
+  "committed": false
+}
