@@ -5,7 +5,7 @@
  *
  *   <App>.app/Contents/Library/LoginItems/Allternit.app
  *
- * The embedded name "Allternit.app" is what Shortcuts and Spotlight show. NEVER
+ * The embedded name "Allternit.app" is what macOS Login Items show. NEVER
  * change it after the first release: macOS background items keep the old path
  * and the login item stops starting (spike 12-12, launchd exit 78; only a
  * global `sfltool resetbtm` clears it).
@@ -55,7 +55,7 @@ function sign(target, identity, entitlements) {
 
 /** The host keeps the entitlements it was built with. */
 function hostEntitlements(host, tmp) {
-  const out = path.join(tmp, 'host.entitlements');
+  const out = path.join(tmp, `${path.basename(host)}.entitlements`);
   try {
     const xml = execFileSync('codesign', ['-d', '--entitlements', ':-', host], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     if (xml.includes('<plist')) {
