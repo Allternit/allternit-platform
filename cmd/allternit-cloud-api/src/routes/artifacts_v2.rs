@@ -63,6 +63,8 @@ pub mod app_handoff;
 // Motion cloud render (jobs, queue, MP4 download).
 #[path = "artifact_render.rs"]
 mod artifact_render;
+#[path = "hosted_forms.rs"]
+mod hosted_forms;
 
 pub(crate) type Result<T> = std::result::Result<T, ArtifactError>;
 
@@ -115,6 +117,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         )
         .merge(artifact_runtime::routes())
         .merge(artifact_render::routes())
+        .merge(hosted_forms::routes())
         .merge(app_handoff::routes())
 }
 

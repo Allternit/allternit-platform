@@ -179,7 +179,7 @@ pub(super) fn limited(seconds: u64) -> Response {
         .into_response()
 }
 
-pub(super) async fn check_limit(state: &ApiState, key: &str, limit: u32) -> Result<(), Response> {
+pub(crate) async fn check_limit(state: &ApiState, key: &str, limit: u32) -> Result<(), Response> {
     state
         .public_rate_limiter
         .check_with_limit(key, limit)
@@ -240,7 +240,7 @@ pub async fn current_url(conn: &mut PgConnection, order_id: &str) -> DlResult<Op
 
 /// Use TCP peer by default. A reverse proxy may forward the original client IP
 /// only when its exact peer address is explicitly allowlisted; never trust arbitrary XFF.
-fn client_ip(request: &Request) -> String {
+pub(crate) fn client_ip(request: &Request) -> String {
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
