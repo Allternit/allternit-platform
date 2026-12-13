@@ -75,7 +75,7 @@ internal data class CatEntry(
             val tier = o.str("tier")
             return CatEntry(
                 id = id, name = o.str("name") ?: id, blurb = o.str("blurb"), author = o.str("author"), authorUrl = o.str("author_url"),
-                serverUrl = o.str("server_url"), categories = strings("categories"), interactive = o.bool("interactive") ?: false,
+                serverUrl = o.str("server_url"), categories = (listOfNotNull(o.str("category")) + strings("categories")).filter { it.isNotBlank() }.distinct(), interactive = o.bool("interactive") ?: false,
                 screenPack = o.str("screen_pack"), tier = tier, iconUrl = o.str("icon_url"), available = o.bool("available") ?: true,
                 unavailableReason = o.str("unavailable_reason"), appId = o.str("app_id"), group = o.str("group"),
                 verified = o.bool("verified") ?: (tier == "verified" || tier == "official"),

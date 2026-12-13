@@ -108,3 +108,11 @@ Content runs never edit `catalog.json`. Each run owns only its own plugin folder
 ## Run records
 
 `catalog/runs/<id>/<skill>.md` records one real run of the skill in Gizzi with a CLI brain. Its frontmatter has `plugin`, `skill`, `date` (YYYY-MM-DD), `brain` (provider/model), `gizzi` (version) and `verdict` (`pass`, or `fixed` when the skill was changed and run again). The body has `## Prompt`, `## Output` and `## Verdict` sections. Records sit outside `plugins/`, so they are never installed.
+
+## Category index presentation
+
+The bottom category index uses the existing connections catalog contract (`GET /api/v1/connections/catalog?category=...`), separate from the plugin-install contract above. The four headings are client presentation groups: Topic, Department, Industry, and Everyday life. They are not API fields.
+
+Web counts each entry once for each non-empty primary `category` and secondary `categories` value, ignoring case for duplicates. Keep the original key when filtering. The backend already matches primary and secondary categories case-insensitively. Web retains the base category list while results are filtered, so the category menu stays available. The index uses its own responsive grid, independent of List, Grid, or Deck.
+
+Native apps use their current catalog data and filter paths. Android includes the primary category when reading catalog entries. iOS groups the categories in its existing Customize directory and applies a selected category to the All shelf or the current section. No new endpoint, package, permission, or installation action is added.

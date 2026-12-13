@@ -187,6 +187,9 @@ struct CustomizeScreen: View {
                                 .padding(.vertical, 8)
                             }
                             landing.padding(.top, 20)
+                            if query.isEmpty && category == nil && collection == nil && !showAll && [.all, .connectors, .skills, .plugins].contains(tab) {
+                                categoryIndex.padding(.top, 36)
+                            }
                             }
                             .frame(minHeight: pinnedPick ? PinnedRow.pickedMinHeight : 0, alignment: .top)
                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id(Self.bottomAnchor) }
@@ -578,6 +581,9 @@ struct CustomizeScreen: View {
     /// All: a few of each kind, each with Show all to its own tab.
     @ViewBuilder
     private var allLanding: some View {
+        if let category {
+            DirectoryBackLink(label: "All categories · \(Self.titleCase(category))") { self.category = nil }
+        }
         let kinds: [CustomizeSection] = [.connectors, .skills, .plugins]
         if kinds.allSatisfy({ items[$0] == nil }) && !loading.isEmpty {
             PolishCardSkeletons(count: 4)
@@ -585,13 +591,50 @@ struct CustomizeScreen: View {
         ForEach(kinds, id: \.self) { kind in
             let pool = items[kind] ?? []
             let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-            let shown = pool.filter { q.isEmpty || "\($0.name) \($0.description)".lowercased().contains(q) }
+            let shown = pool.filter { (category == nil || $0.category == category) && (q.isEmpty || "\($0.name) \($0.description)".lowercased().contains(q)) }
             if !shown.isEmpty {
                 landingSection(kind.label, onShowAll: { selectTab(CatalogTab(section: kind)) }) {
-                    itemCollection(Array(shown.sorted { $0.enabled && !$1.enabled }.prefix(4)), in: kind)
+                    itemCollection(category == nil ? Array(shown.sorted { $0.enabled && !$1.enabled }.prefix(4)) : shown, in: kind)
                 }
             }
         }
+    }
+
+    /// Bottom-of-catalog index, with the same quiet rows as Desktop.
+    private var categoryIndex: some View {
+        let source = tab == .all ? items.values.flatMap { $0 } : pool
+        let names = Array(Set(source.compactMap(\.category))).filter { !$0.isEmpty }.sorted()
+        return VStack(alignment: .leading, spacing: 28) {
+            if !names.isEmpty {
+                Text("Categories").font(.system(size: 18, weight: .medium))
+                ForEach(catalogCategoryGroups, id: \.self) { group in
+                    let rows = names.filter { catalogCategoryGroup($0) == group }
+                    if !rows.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(group).font(.system(size: 14, weight: .medium))
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], alignment: .leading, spacing: 0) {
+                                ForEach(rows, id: \.self) { name in
+                                    Button { category = name } label: {
+                                        HStack(spacing: 10) {
+                                            PhIcon(group == "Everyday life" ? "house" : group == "Industry" ? "buildings" : group == "Department" ? "users" : "tag", size: 17)
+                                                .foregroundColor(Color("TextSecondary"))
+                                            Text(Self.titleCase(name.replacingOccurrences(of: "-", with: " ")))
+                                                .font(.system(size: 13.5)).multilineTextAlignment(.leading)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("catalogCategory_\(name)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .foregroundColor(Color("TextPrimary"))
     }
 
     // MARK: - Hero spotlight (E)
@@ -1065,35 +1108,6 @@ struct CustomizeScreen: View {
         if rest.count > 6 {
             landingSection("More \(section.label.lowercased())", onShowAll: { showAll = true }) {
                 cardGrid(Array(rest.dropFirst(6).prefix(6)))
-            }
-        }
-        let counts = Dictionary(grouping: list.compactMap(\.category), by: { $0 }).mapValues { $0.count }
-        let keys = counts.keys.sorted { counts[$0]! != counts[$1]! ? counts[$0]! > counts[$1]! : $0 < $1 }
-        if !keys.isEmpty {
-            landingSection("Categories") {
-                VStack(spacing: 10) {
-                    ForEach(keys, id: \.self) { key in
-                        Button { category = key } label: {
-                            HStack(spacing: 12) {
-                                PhIcon(section.icon, size: 17)
-                                    .foregroundColor(Color("TextSecondary"))
-                                    .frame(width: 36, height: 36)
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-                                Text(Self.titleCase(key))
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color("TextPrimary"))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("\(counts[key] ?? 0)")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
-                            }
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
             }
         }
         directoryCard
@@ -1749,4 +1763,14 @@ private struct CustomizeIntroHero: View {
             }
         }
     }
+}
+
+// Presentation groups only. Category filter keys stay exactly as supplied by the directory.
+private let catalogCategoryGroups = ["Topic", "Department", "Industry", "Everyday life"]
+private func catalogCategoryGroup(_ name: String) -> String {
+    let key = name.lowercased().replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    if ["customer support", "support", "data", "design", "engineering", "finance", "hr", "it & security", "security", "legal", "marketing", "operations", "product", "sales", "recruiting", "admin", "accounting", "crm", "sales intelligence", "advertising"].contains(key) { return "Department" }
+    if ["agencies & staffing", "agriculture", "construction", "education", "energy", "financial services", "government", "health & life sciences", "health life sciences", "healthcare", "insurance", "manufacturing", "media & entertainment", "media entertainment", "mining", "nonprofit", "real estate", "retail & e commerce", "software & saas", "telecommunications", "transportation & logistics", "travel & hospitality", "hospitality", "utilities", "research & academia", "logistics"].contains(key) { return "Industry" }
+    if ["arts & crafts", "beauty & grooming", "books & reading", "cars", "events & going out", "faith", "family & relationships", "film & tv", "fitness", "food", "games", "gaming", "health", "home", "learning", "maps & transit", "money & personal finance", "music", "news", "photos & videos", "research", "shopping", "commerce shopping", "consumer health", "social", "social media", "sports", "travel", "volunteering & giving", "work & career", "writing", "personal"].contains(key) { return "Everyday life" }
+    return "Topic"
 }

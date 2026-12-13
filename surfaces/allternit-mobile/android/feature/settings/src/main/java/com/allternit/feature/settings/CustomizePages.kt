@@ -489,6 +489,13 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
                         CATALOG_TAB_MORE -> CatalogMoreTab(layout) { more = it }
                         else -> CatalogBody(load, reload, tab, query, category, interactive, yours, layout) { open = it }
                     }
+                    if (tab in listOf(CATALOG_TAB_ALL, CATALOG_TAB_CONNECTORS, CATALOG_TAB_SKILLS) && query.isBlank() && category == null && !interactive) {
+                        CatalogCategoryIndex(cats) { name ->
+                            category = name
+                            pinScope.launch { scroll.scrollTo(0) }
+                        }
+                    }
+                    if (category != null) SButton("Clear category", "catalogClearCategory") { category = null }
                 }
             }
         }
@@ -670,4 +677,39 @@ internal fun pageTopSearch(search: PageSearch, placeholder: String, tag: String)
     BackHandler(enabled = search.open) { search.close() }
     if (!search.open) return null
     return { com.allternit.feature.artifacts.LibraryTopSearch(true, search.query, placeholder, tag, onCancel = { search.close() }) { search.query = it } }
+}
+
+// Presentation grouping only; pass the untouched category back to CatalogClient.
+private fun catalogCategoryGroup(name: String): String {
+    val key = name.lowercase().replace('-', ' ').replace('_', ' ').trim()
+    if (key in listOf("customer support", "support", "data", "design", "engineering", "finance", "hr", "it & security", "security", "legal", "marketing", "operations", "product", "sales", "recruiting", "admin", "accounting", "crm", "sales intelligence", "advertising")) return "Department"
+    if (key in listOf("agencies & staffing", "agriculture", "construction", "education", "energy", "financial services", "government", "health & life sciences", "health life sciences", "healthcare", "insurance", "manufacturing", "media & entertainment", "media entertainment", "mining", "nonprofit", "real estate", "retail & e commerce", "software & saas", "telecommunications", "transportation & logistics", "travel & hospitality", "hospitality", "utilities", "research & academia", "logistics")) return "Industry"
+    if (key in listOf("arts & crafts", "beauty & grooming", "books & reading", "cars", "events & going out", "faith", "family & relationships", "film & tv", "fitness", "food", "games", "gaming", "health", "home", "learning", "maps & transit", "money & personal finance", "music", "news", "photos & videos", "research", "shopping", "commerce shopping", "consumer health", "social", "social media", "sports", "travel", "volunteering & giving", "work & career", "writing", "personal")) return "Everyday life"
+    return "Topic"
+}
+
+@Composable
+private fun CatalogCategoryIndex(categories: List<String>, onPick: (String) -> Unit) {
+    if (categories.isEmpty()) return
+    val c = AllternitTheme.colors
+    Column(Modifier.fillMaxWidth().padding(top = 32.dp).testTag("catalogCategories"), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        androidx.compose.material3.Text("Categories", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { heading() })
+        listOf("Topic", "Department", "Industry", "Everyday life").forEach { group ->
+            val names = categories.filter { catalogCategoryGroup(it) == group }
+            if (names.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Text(group, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { heading() })
+                names.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { name ->
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onPick(name) }.padding(horizontal = 6.dp, vertical = 8.dp).testTag("catalogCategory_$name"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(painterResource(DesignR.drawable.ph_stack), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
+                                androidx.compose.material3.Text(name.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }, color = c.textPrimary, fontSize = 13.5.sp)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
 }
