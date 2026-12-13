@@ -1321,6 +1321,7 @@ async fn main() {
 
     // ── Protected routes (require authentication) ─────────────────────────────
     let protected = Router::new()
+        .merge(allternit_api::guidance_routes::router())
         // Agency API alpha (WP11): public /v1 developer surface, behind the
         // same auth_middleware as everything else on this router.
         .merge(allternit_api::agency_api::agency_router())

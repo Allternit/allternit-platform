@@ -56,6 +56,7 @@ export const SpawnCommand = cmd({
       .option("cwd", { type: "string", describe: "folder to work in (default: here)" })
       .option("handoff", { type: "string", describe: "a handoff file the session reads first" })
       .option("runtime", { type: "string", describe: "runtime id; overrides <cli>" })
+      .option("guidance", { type: "string", choices: ["full", "lean", "auto"], describe: "initial native Guidance; external runtimes report unsupported" })
       .option("mode", { type: "string", choices: [...START_MODES], describe: "permission mode" })
       .option("window", { type: "boolean", describe: "open a new terminal window attached to the session" })
       .option("terminal", { type: "string", choices: [...TERMINALS], describe: "terminal to open (default: detect)" })
@@ -97,6 +98,7 @@ export const SpawnCommand = cmd({
         folder,
         runtime: normalizeRuntime(String(args.runtime ?? args.cli)),
         mode: guard.mode,
+        guidance: args.guidance as "full" | "lean" | "auto" | undefined,
         prompt: seedPrompt(file),
         depth: guard.depth,
       }

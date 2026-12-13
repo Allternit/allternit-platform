@@ -219,6 +219,7 @@ export * as ACP from '@agentclientprotocol/sdk';
 
 // Re-export the generated HTTP client — this is what acp.ts and other consumers
 // need for session management, globalEvents, prompt(), etc.
+export type { GuidanceMode, GuidanceStateV1, GuidancePatch } from './guidance.js';
 export { createAllternitClient, AllternitClient } from './gen/allternit-client.js';
 export type { Event } from './gen/entity-types.js';
 export * from './gen/entity-types.js';

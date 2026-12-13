@@ -1,4 +1,5 @@
 import { Hono } from "hono"
+import { HTTPException } from "hono/http-exception"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
@@ -9,6 +10,7 @@ import { InstanceBootstrap } from "@/runtime/context/project/bootstrap"
 import { Project } from "@/runtime/context/project/project"
 import { Flag } from "@/runtime/context/flag/flag"
 import { Session } from "@/runtime/session"
+import { Guidance } from "@/runtime/session/guidance"
 import { SessionPrompt } from "@/runtime/session/prompt"
 import { SessionTable } from "@/runtime/session/session.sql"
 import { Database, desc } from "@/runtime/session/storage/db"
@@ -100,6 +102,7 @@ const StartRequest = z.object({
   folder: z.object({ path: z.string().min(1) }),
   runtime: z.string().min(1),
   mode: z.string().optional(),
+  guidance: Guidance.Mode.optional(),
   confirmBypass: z.boolean().optional(),
   prompt: z.string().optional(),
   origin: z.object({
@@ -181,6 +184,12 @@ export const SessionStartRoutes = () =>
         init: InstanceBootstrap,
         async fn() {
           const created = await Session.create({ title, surface: "code" })
+          if (body.guidance) {
+            const state = await Guidance.patch(created.id, { mode: body.guidance })
+            if (state.requested !== body.guidance || state.status !== "active" || state.pending !== undefined || state.context === "external" || (body.guidance !== "auto" && state.effective !== body.guidance)) {
+              throw new HTTPException(409, { res: Response.json({ error: "guidance_not_active", state }, { status: 409 }) })
+            }
+          }
           await PermissionNext.setMode(created.id, MODE_TO_ENGINE[mode as AppMode])
           await Storage.write(originKey(created.id), { ...body.origin, depth, mode, startedAt: Date.now() })
           if (prompt) {

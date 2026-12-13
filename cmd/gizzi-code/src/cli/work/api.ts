@@ -1,3 +1,4 @@
+import { requireActiveGuidance } from "@/cli/commands/guidance-state"
 /**
  * Work views shared by the CLI (`gizzi computers`, `gizzi run --on`,
  * `gizzi artifact share`) and the TUI (`/decisions`, `/pr`, `/projects`,
@@ -418,11 +419,12 @@ function followLinks(runtimeId: string, sessionID: string): { web: string; phone
   return { web: `https://ai.allternit.com/?${query}`, phone: `https://m.allternit.com/?${query}` }
 }
 
-async function createRuntimeSession(relay: RelayCall, name: string, model?: { providerID: string; modelID: string }): Promise<string> {
+async function createRuntimeSession(relay: RelayCall, name: string, model?: { providerID: string; modelID: string }, guidance?: "full" | "lean" | "auto"): Promise<string> {
   const created = await relay("POST", "/api/v1/agent-sessions", {
     name,
     origin_surface: "code",
     model,
+    ...(guidance ? { guidance } : {}),
     metadata: { sourceRef: { harness: "gizzi-cli" } },
   })
   const sessionID: string = created.id ?? created.session?.id ?? created.sessionId
@@ -437,10 +439,14 @@ async function createRuntimeSession(relay: RelayCall, name: string, model?: { pr
 export async function runOnRuntime(
   runtimeId: string,
   text: string,
-  opts: { title?: string; model?: { providerID: string; modelID: string } } = {},
+  opts: { title?: string; model?: { providerID: string; modelID: string }; guidance?: "full" | "lean" | "auto" } = {},
 ): Promise<{ sessionID: string; web: string; phone: string }> {
   const relay = runtimeRelay(runtimeId)
-  const sessionID = await createRuntimeSession(relay, opts.title ?? text.slice(0, 60), opts.model)
+  const sessionID = await createRuntimeSession(relay, opts.title ?? text.slice(0, 60), opts.model, opts.guidance)
+  if (opts.guidance) {
+    const state = await relay("GET", `/v1/session/${encodeURIComponent(sessionID)}/guidance`)
+    requireActiveGuidance(state, opts.guidance)
+  }
   await relay("POST", `/api/v1/agent-sessions/${encodeURIComponent(sessionID)}/messages`, { text })
   return { sessionID, ...followLinks(runtimeId, sessionID) }
 }

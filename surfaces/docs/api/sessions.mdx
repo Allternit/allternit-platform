@@ -702,3 +702,8 @@ curl -X PUT https://api.allternit.com/api/v1/beta/sessions/sess_2f8a9c4e5d3b/too
 - [Memory API](/api/memory)
 - [Webhooks](/api/webhooks)
 - [Token Budgets guide](/guides/token-budgets)
+
+
+## Guidance integration
+
+Create accepts optional `guidance: "full" | "lean" | "auto"`. The public session exposes the requested initial choice. Its worker confirms active native state before the first task and preserves later live choices. This field is not current execution state. See [Guidance API](/api/guidance).

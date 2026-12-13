@@ -60,6 +60,7 @@ import { PromptDialog } from '../components/hooks/PromptDialog';
 import type { PromptRequest, PromptResponse } from '../types/hooks';
 import PromptInput from '../components/PromptInput/PromptInput';
 import { PromptInputQueuedCommands } from '../components/PromptInput/PromptInputQueuedCommands';
+import { useNativeGuidanceSession, type NativeGuidanceSession } from '../hooks/useNativeGuidanceSession';
 import { useRemoteSession } from '../hooks/useRemoteSession';
 import { useDirectConnect } from '../hooks/useDirectConnect';
 import { useBotChatSession } from '../hooks/useBotChatSession';
@@ -647,6 +648,7 @@ export type Props = {
   taskListId?: string;
   // Remote session config for --remote mode (uses CCR as execution engine)
   remoteSessionConfig?: RemoteSessionConfig;
+  nativeGuidanceSession?: NativeGuidanceSession;
   // Direct connect config for `claude connect` mode (connects to a claude server)
   directConnectConfig?: DirectConnectConfig;
   // SSH session for `claude ssh` mode (local REPL, remote tools over ssh)
@@ -678,11 +680,12 @@ export function REPL({
   disableSlashCommands = false,
   taskListId,
   remoteSessionConfig,
+  nativeGuidanceSession,
   directConnectConfig,
   sshSession,
   thinkingConfig
 }: Props): React.ReactNode {
-  const isRemoteSession = !!remoteSessionConfig;
+  const isRemoteSession = !!remoteSessionConfig || !!nativeGuidanceSession;
 
   // Agent definition is state so /resume can update it mid-session
   const [mainThreadAgentDefinition, setMainThreadAgentDefinition] = useState(initialMainThreadAgentDefinition);
@@ -1572,8 +1575,9 @@ export function REPL({
     tools: combinedInitialTools
   });
 
+  const nativeGuidance = useNativeGuidanceSession({ config: nativeGuidanceSession, setMessages, setIsLoading: setIsExternalLoading, setToolUseConfirmQueue });
   // Use whichever remote mode is active
-  const activeRemote = sshRemote.isRemoteMode ? sshRemote : directConnect.isRemoteMode ? directConnect : botChat.isRemoteMode ? botChat : remoteSession;
+  const activeRemote = nativeGuidance.isRemoteMode ? nativeGuidance : sshRemote.isRemoteMode ? sshRemote : directConnect.isRemoteMode ? directConnect : botChat.isRemoteMode ? botChat : remoteSession;
   const [pastedContents, setPastedContents] = useState<Record<number, PastedContent>>({});
   const [submitCount, setSubmitCount] = useState(0);
   // Ref instead of state to avoid triggering React re-renders on every
@@ -3952,7 +3956,13 @@ export function REPL({
     // process — they have no remote equivalent. Let those fall through to
     // handlePromptSubmit so they execute locally. Prompt commands and
     // plain text go to the remote.
-    if (activeRemote.isRemoteMode && !(isSlashCommand && commands.find(c => {
+    const nativeSlash = nativeGuidanceSession && isSlashCommand ? input.trim().slice(1).split(/\s/)[0] : undefined;
+    const nativeLocalCommand = !!nativeSlash && ['guidance', 'help', 'exit', 'quit'].includes(nativeSlash);
+    if (nativeSlash && !nativeLocalCommand) {
+      setMessages(rows => [...rows, createSystemMessage('This command is unavailable in the native Guidance client. Use /guidance status, or start a fresh native session. Context compact/clear are unsupported.', 'warning')]);
+      return;
+    }
+    if (activeRemote.isRemoteMode && !nativeLocalCommand && !(isSlashCommand && commands.find(c => {
       const name = input.trim().slice(1).split(/\s/)[0];
       return isCommandEnabled(c) && (c.name === name || c.aliases?.includes(name!) || getCommandName(c) === name);
     })?.type === 'local-jsx')) {

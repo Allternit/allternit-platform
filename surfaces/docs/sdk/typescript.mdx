@@ -60,3 +60,8 @@ try {
   }
 }
 ```
+
+
+## Guidance integration
+
+Native SDK sessions expose `guidance` and `setGuidance`; public `sessions.create({ guidance: "lean" })` forwards an initial choice. See the [Guidance API](/api/guidance) for runtime state, pending transitions and older-runtime errors. Source changes await SDK distribution rebuild.

@@ -1,0 +1,67 @@
+---
+title: Guidance API
+description: Versioned native session selection, authenticated routing and startup guarantees
+---
+
+This contract is implemented in source and awaits executable verification.
+
+## Routes and routing
+
+| Caller | Route |
+| --- | --- |
+| Native engine | `GET/PATCH /session/:sessionID/guidance` (also under `/v1`) |
+| Workspace gateway | `GET/PATCH /v1/session/:sessionID/guidance` |
+| Selected computer | Existing authenticated `POST /api/v1/runtime-devices/:id/proxy`, targeting the gateway route above |
+| Cloud convenience route | Same `/v1/session/:sessionID/guidance`, with optional `x-allternit-runtime-id`; otherwise the normal default-node resolver |
+
+The cloud resolves scoped account authentication and checks runtime ownership through the existing relay. The gateway checks authoritative session ownership. Client-editable metadata cannot grant session access. Unknown or unmapped sessions remain 404; there is no claim-by-id endpoint.
+
+The native engine's own authenticated CLI sessions do not automatically become public gateway sessions. Gateway-owned creation paths register membership from authenticated creation evidence: agent-sessions, start-anywhere, and managed public sessions, including worker recreation. Existing unmapped native sessions require an authoritative migration rather than an arbitrary caller assertion.
+
+The proxy preserves native status and body, including revision conflicts and older-runtime 404s. It carries the native `directory` query and `x-gizzi-directory` header conventions. Selecting a computer does not change the session id or bypass access checks.
+
+## Request and response
+
+```json
+{"mode":"lean","expectedRevision":3}
+```
+
+`mode` is required. `expectedRevision` is an optional nonnegative integer. A stale revision returns 409 with `error: guidance_revision_conflict` and the current state. Unknown session returns 404; malformed mode returns 400. Runtime unavailability returns a gateway error, never a successful local-only update.
+
+```typescript
+type GuidanceStateV1 = {
+  version: 1
+  requested: "full" | "lean" | "auto"
+  effective: "full" | "lean"
+  status: "active" | "pending" | "unsupported"
+  revision: number
+  reason: string
+  context: "fresh" | "retained" | "external"
+  pending?: "full" | "lean" | "auto"
+  nextAction?: "wait" | "new_session" | "native_session"
+  actualHarness?: string
+  evaluationID?: string
+}
+```
+
+A 200 PATCH can still be pending or unsupported. Display returned state. Explicit startup selection requires requested mode equality, active status and no pending value; Full/Lean must also match the effective profile. Do not send the first paid task after a pending Lean response.
+
+## Initial selection and persistence
+
+Native session create and start-anywhere accept optional `guidance: full|lean|auto`. Authenticated `/api/v1/agent-sessions` creation forwards this field. Public `/api/v1/sessions` accepts the same field and exposes the requested initial selection. Its worker applies it only when creating the native session, including replacement after a missing native session. It does not reset later live choices on each message.
+
+The public session's `guidance` field is the initial selection, not a claim about current execution. Read the native endpoint for effective and pending state. Native Guidance storage is durable per session; omission on resume does not write a default. The dedicated endpoint is authoritative; an optional `Session.Info.guidance` field is not required.
+
+## SDK source entrypoints
+
+The native TypeScript SDK exports `GuidanceMode`, `GuidanceStateV1`, `GuidancePatch`, `session.guidance({path:{sessionID}})` and `session.setGuidance({path:{sessionID},body:{mode,expectedRevision}})`. Both retain the client's configured authentication, directory and transport. Errors remain errors.
+
+Public TypeScript and Python sessions accept the initial selection in `sessions.create`. TypeScript uses `guidance: "lean"`; Python uses `guidance="lean"`. Their returned public session field describes the requested initial mode. Generated distributions have not been rebuilt in this lane.
+
+## Evaluation coordinator
+
+`runtime/eval/guidance-comparison.ts::compareGuidance` runs Full/Lean pairs through the existing `runLive`. Each arm restores the same saved case workspace into a fresh directory. The manifest hashes case, model, provider configuration identity, environment identity, time limits, pair count and alternating arm order. Cancellation and partial runs retain an incomplete report.
+
+The existing no-effects configuration remains in force. A case that allows effects needs explicit `allowEffects`. Cost and token totals are null when accounting is unavailable. Child usage is marked unknown. The report never authorizes Auto or asserts benchmark gains. No model evaluations were run for this integration.
+
+See [Guidance](/guides/guidance) for live transition and platform limitations.

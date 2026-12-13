@@ -5,6 +5,8 @@
  * Gizzi TUI Entry Point - Ink-based REPL initialization.
  */
 import React from 'react'
+import type { NativeGuidanceSession } from './hooks/useNativeGuidanceSession'
+import { requireActiveGuidance } from '@/cli/commands/guidance-state'
 import { createRoot } from './ink'
 import { App } from './components/App'
 import { REPL } from './screens/REPL'
@@ -32,6 +34,7 @@ import { RailsInboxBridge } from './components/RailsInboxBridge'
 import { TaskMirrorBridge } from './components/TaskMirrorBridge'
 import { RailsDagBridge } from './components/RailsDagBridge'
 import { getSessionId } from './bootstrap/state.js'
+import { configureGuidanceClient } from './utils/guidanceClient'
 import { routeInternalFetch } from './utils/routeInternalFetch'
 import { initializeLspServerManager, shutdownLspServerManager } from './services/lsp/manager'
 import { lspDiagnosticsEnabled } from './services/lsp/builtinServers'
@@ -104,6 +107,36 @@ export async function tui(options?: any): Promise<void> {
     bypassAvailable: permissionInit.toolPermissionContext.isBypassPermissionsModeAvailable,
   })
 
+  let nativeGuidanceSession: NativeGuidanceSession | undefined
+  if (options?.args?.guidance !== undefined || options?.args?.sessionID?.startsWith('ses_')) {
+    const workerFetch = options?.fetch ?? globalThis.fetch
+    const request: NativeGuidanceSession['request'] = async (path, method = 'GET', body) => {
+      const url = new URL(path.replace(/^\//, ''), String(options.url).replace(/\/?$/, '/'))
+      url.searchParams.set('directory', currentCwd)
+      const response = await workerFetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      const raw = await response.text()
+      if (!response.ok) throw new Error(`Native session unavailable (HTTP ${response.status}): ${raw}`)
+      return raw ? JSON.parse(raw) : undefined
+    }
+    let sessionID = options?.args?.sessionID
+    if (sessionID && !sessionID.startsWith('ses_')) throw new Error('Guidance requires a native session; this Ink conversation has no native session mapping.')
+    if (!sessionID && options?.args?.continue) sessionID = (await request('/session/list')).find((row: any) => !row.parentID)?.id
+    let created = false
+    if (!sessionID) { sessionID = (await request('/session', 'POST', { guidance: options.args.guidance })).id; created = true }
+    else if (options.args.fork) sessionID = (await request(`/session/${sessionID}/fork`, 'POST', {})).id
+    if (!sessionID) throw new Error('Native session creation returned no session id')
+    if (options.args.guidance !== undefined) {
+      let state = await request(`/session/${sessionID}/guidance`)
+      if (state.requested !== options.args.guidance) state = await request(`/session/${sessionID}/guidance`, 'PATCH', { mode: options.args.guidance, expectedRevision: state.revision })
+      requireActiveGuidance(state, options.args.guidance)
+    }
+    if (created) await request(`/permission/mode/${sessionID}`, 'PUT', { mode: initialPermissionMode })
+    switchSession(asSessionId(sessionID))
+    const model = options.args.model?.split('/')
+    nativeGuidanceSession = { sessionID, request, initialPrompt: options.args.prompt, agent: options.args.agent,
+      ...(model?.length > 1 ? { model: { providerID: model[0], modelID: model.slice(1).join('/') } } : {}) }
+  }
+
   // Register as a Factory peer so other local agents can discover and message
   // this session. Fire-and-forget: failures are logged but never block TUI.
   // The actual inbox listener is mounted inside the React tree by
@@ -114,6 +147,7 @@ export async function tui(options?: any): Promise<void> {
     })
   })
 
+  configureGuidanceClient(options?.url, options?.fetch ?? globalThis.fetch)
   if (options?.fetch) {
     globalThis.fetch = routeInternalFetch(options.fetch, options.url, globalThis.fetch)
   }
@@ -140,7 +174,7 @@ export async function tui(options?: any): Promise<void> {
   ]
   const initialMessages = [
     ...startupNotices.map(text => createSystemMessage(text, 'warning')),
-    ...(options?.args?.prompt
+    ...(!nativeGuidanceSession && options?.args?.prompt
       ? [createUserMessage({ content: options.args.prompt })]
       : []),
   ]
@@ -166,6 +200,7 @@ export async function tui(options?: any): Promise<void> {
       >
         <>
           <REPL
+            nativeGuidanceSession={nativeGuidanceSession}
             commands={initialCommands}
             debug={false}
             initialTools={initialTools}

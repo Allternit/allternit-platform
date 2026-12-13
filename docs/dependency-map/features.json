@@ -7011,6 +7011,29 @@
       "evidence": [
         "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
+    },
+    {
+      "id": "feature:adaptive-guidance",
+      "label": "Native Guidance profiles",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Full, Lean and conservative Auto with durable native state, authenticated selected-computer routing, explicit startup gates, Factory native-session selection and paired eval accounting. Executable verification pending; native-session Ink client implemented; legacy UUID conversation conversion remains unsupported.",
+      "touches": [
+        "allternit/cmd/gizzi-code/src/runtime/session",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session-start.ts",
+        "allternit/cmd/gizzi-code/src/cli",
+        "allternit/cmd/gizzi-code/packages/sdk/src",
+        "allternit/cmd/gizzi-code/src/runtime/eval",
+        "allternit/cmd/allternit-api/src/guidance_routes.rs",
+        "allternit/cmd/allternit-api/src/session_start_routes.rs",
+        "allternit/cmd/allternit-api/src/session_worker.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_sessions.rs",
+        "allternit/factory/engine/src/agents",
+        "allternit/sdk/allternit-sdk/src/ai-runtime/cloud-agents",
+        "allternit/sdk/allternit-python/src/allternit/sessions.py",
+        "allternit/surfaces/docs/guides/guidance.mdx",
+        "allternit/surfaces/docs/api/guidance.mdx"
+      ]
     }
   ],
   "journeys": [

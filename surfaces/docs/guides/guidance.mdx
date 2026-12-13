@@ -1,0 +1,61 @@
+---
+title: Guidance
+description: Full, Lean and conservative Auto for native Gizzi sessions
+---
+
+Guidance selects the native session's instruction and tool-exposure profile. This implementation is under integration review. Executable verification and benchmarks have not run.
+
+| Selection | Behavior |
+| --- | --- |
+| `full` | Current default native profile. |
+| `lean` | Minimal descriptive instructions and Bash tool exposure. Authorized capabilities remain accessible through the scoped shell bridge. |
+| `auto` | Full with `no_evaluation_evidence` unless a versioned evaluation record matches the exact provider, model, task and environment. Model names do not select Lean. |
+
+Guidance does not change permissions, approvals, sandbox policy, connector grants, account tool bans, budget or audit settings.
+
+## Native CLI and start anywhere
+
+```bash
+gizzi run --guidance lean "Inspect the project and explain the entrypoint"
+gizzi start --folder /path/to/project --guidance auto --prompt "Inspect the project"
+gizzi run --session ses_example --guidance full "Continue"
+```
+
+An explicit startup selection must return the requested mode as `active`, with no `pending` value, before the task is sent. Pending, unsupported, mismatched and unavailable responses stop startup. On resume, omitting `--guidance` preserves the stored choice. A new session uses Full when no choice was supplied.
+
+`run --on <computer>` carries the same selection through the authenticated owner relay. It confirms native state before sending the first message. External start runtimes reject Guidance with an unsupported response.
+
+## Read and change state
+
+`/guidance full|lean|auto|status` is registered in the Ink TUI. It reads and updates the native worker endpoint for a canonical native session. It displays requested, effective, pending, status, revision, context, reason, actual harness and next action when available.
+
+Root TUI `gizzi --guidance lean` creates a native session and confirms its selection before the first task. Canonical native resumes use the same native route. The TUI follows native messages and presents native permission/question requests through its existing controls. Cancellation aborts the native session. It does not use the separate Ink provider loop for these turns.
+
+A legacy UUID-based Ink conversation has no native mapping and reports Guidance unavailable. In a native Guidance client, local slash commands that would change only the legacy transcript or preferences are refused. Use `/guidance`, `/help` or `/exit`; start a new native session when required. Unrenderable questions abort the turn visibly. This bridge awaits executable UI verification.
+
+A missing endpoint on an older runtime is unavailable. The client does not save a local preference or claim success.
+
+## Live changes and retained context
+
+Busy updates persist the desired selection and return pending state. The runtime applies supported changes at a safe boundary. A different execution profile after execution has started can require a new session. The response exposes `new_session_required` and `nextAction: new_session` instead of silently changing provider context.
+
+Earlier provider thinking, messages and tool definitions are not rewritten. Full material retained in a conversation is disclosed as `context: retained`. A Full-to-Lean request does not promise a small fresh-session token count. A fork inherits the requested choice and executed profile with retained context. Deleting a session deletes its Guidance record.
+
+External CLI and Fabric brains expose unsupported state with external context and the actual harness. Their own prompts remain effective.
+
+## Shell capabilities and context
+
+The runtime supplies a command-scoped `guidance` frontend inside authorized native Bash execution. Discovery, search, schema and invocation use the canonical wrapped dispatcher. The token binds the session, command, approval context and cancellation signal; caller-supplied identity cannot grant access.
+
+```bash
+guidance '{"op":"list"}'
+guidance '{"op":"schema","name":"available_tool"}'
+guidance '{"op":"invoke","name":"available_tool","args":{}}'
+guidance '{"op":"context","action":"status"}'
+```
+
+The local macOS/Linux bridge and narrow sandbox IPC placement are implemented. Executable verification is pending. VM, cloud-environment and Windows transport remain unsupported. Context compact and clear remain unsupported without a proven provider-safe codec. The bridge does not provide full Freehand parity.
+
+Approvals, connector-off checks, revocation, redaction, effect receipts and cancellation remain in the canonical runtime dispatcher. The frontend does not connect directly to MCP servers or receive provider secrets.
+
+See the [API contract](/api/guidance) for state fields and errors, and [Factory agents](/factory/agents) for per-agent startup selection.

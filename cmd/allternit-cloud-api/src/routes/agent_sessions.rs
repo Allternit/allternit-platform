@@ -43,6 +43,7 @@ const PANE_REPLY_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route("/v1/session/:id/guidance", get(get_guidance).patch(patch_guidance))
         .route(
             "/api/v1/agent-sessions",
             get(list_sessions).post(create_session),
@@ -747,4 +748,26 @@ mod tests {
 
         std::env::remove_var(ALLOW_DEV_TOKEN_ENV);
     }
+}
+
+// Guidance uses the same scoped auth + owner relay as the namespace above.
+async fn guidance_relay(state: &ApiState, headers: &HeaderMap, method: &str, id: &str, query: &RawQuery, body: &[u8]) -> Result<Response, ApiError> {
+    let path = with_query(&format!("/v1/session/{}/guidance", urlencoding::encode(id)), query);
+    if let Some(runtime) = headers.get("x-allternit-runtime-id").and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty()) {
+        let user = crate::auth::resolve_user_scoped(&state.db, headers, "compute").await?;
+        let request = super::runtime_relay::RelayRequest {
+            method: method.into(), path, headers: super::runtime_relay::relay_headers_from_http(headers),
+            body: String::from_utf8(body.to_vec()).map_err(|_| ApiError::BadRequest("Invalid Guidance body".into()))?,
+            body_encoding: "utf8".into(),
+        };
+        // relay_request_to_runtime verifies that this computer belongs to user.
+        return super::runtime_relay::relay_request_to_runtime(&state.db, &state.contabo_runtime_service, &state.quota_service, &state.provisioning_service, &user.id, runtime, request).await;
+    }
+    relay_data_plane_request(state, headers, method, path, body).await
+}
+async fn get_guidance(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(id): Path<String>, query: RawQuery) -> Result<Response, ApiError> {
+    guidance_relay(&state, &headers, "GET", &id, &query, &[]).await
+}
+async fn patch_guidance(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(id): Path<String>, query: RawQuery, body: Bytes) -> Result<Response, ApiError> {
+    guidance_relay(&state, &headers, "PATCH", &id, &query, &body).await
 }

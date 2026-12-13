@@ -280,6 +280,7 @@ struct RunContext {
     organization_id: Option<String>,
     agent: AgentRow,
     effective_permissions: Value,
+    guidance: Option<String>,
     gizzi_session_id: Option<String>,
     /// `user_interrupt` events after this sequence stop the run.
     interrupt_baseline: i64,
@@ -317,6 +318,7 @@ fn load_context(conn: &rusqlite::Connection, task: &TaskRow) -> rusqlite::Result
         .map(str::to_string);
     let mut effective_permissions = json!({});
     let mut gizzi_session_id = None;
+    let mut guidance = None;
     let mut interrupt_baseline = 0;
     let mut deployment_run_id = None;
     let mut fallback_prompt = None;
@@ -343,6 +345,7 @@ fn load_context(conn: &rusqlite::Connection, task: &TaskRow) -> rusqlite::Result
             )));
         }
         let metadata = parse(metadata);
+        guidance = metadata.get("guidance").and_then(Value::as_str).map(str::to_string);
         effective_permissions = metadata
             .get("effective_permissions")
             .cloned()
@@ -426,6 +429,7 @@ fn load_context(conn: &rusqlite::Connection, task: &TaskRow) -> rusqlite::Result
         agent,
         effective_permissions,
         gizzi_session_id,
+        guidance,
         interrupt_baseline,
         deployment_run_id,
         fallback_prompt,
@@ -618,21 +622,40 @@ async fn create_gizzi_session(
     gizzi: &str,
     agent: &AgentRow,
     task_id: &str,
+    guidance: Option<&str>,
+    owner: (&AppState, &str),
 ) -> Result<String, GizziError> {
+    let mut initial = json!({"title": format!("Agent session: {}", agent.name), "surface": "chat"});
+    if let Some(mode) = guidance { initial["guidance"] = json!(mode); }
     let session = gizzi_post(
         client,
         format!("{gizzi}/v1/session"),
         &agent.id,
         task_id,
-        &json!({"title": format!("Agent session: {}", agent.name), "surface": "chat"}),
+        &initial,
     )
     .await?;
-    session
+    let id = session
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| GizziError::Decode("gizzi returned no session id".into()))
+        .ok_or_else(|| GizziError::Decode("gizzi returned no session id".into()))?;
+    crate::project_session_routes::register_owner(&owner.0.db, &id, owner.1)
+        .map_err(|e| GizziError::Decode(format!("could not record native session owner: {e}")))?;
+    if let Some(mode) = guidance {
+        let response = client.get(format!("{gizzi}/v1/session/{}/guidance", urlencoding::encode(&id)))
+            .header("x-allternit-agent-id", &agent.id).send().await
+            .map_err(|e| GizziError::Unreachable(e.to_string()))?;
+        if !response.status().is_success() {
+            return Err(GizziError::Http(response.status().as_u16(), response.text().await.unwrap_or_default()));
+        }
+        let state: Value = response.json().await.map_err(|e| GizziError::Decode(e.to_string()))?;
+        if !crate::guidance_routes::selection_active(&state, mode) {
+            return Err(GizziError::Http(409, json!({"error":"guidance_not_active", "state":state}).to_string()));
+        }
+    }
+    Ok(id)
 }
 
 /// Post the turn on `session_id`; a reused session Gizzi no longer knows
@@ -645,12 +668,14 @@ async fn drive_turn(
     task_id: &str,
     session_id: String,
     reused: bool,
+    guidance: Option<&str>,
+    owner: (&AppState, &str),
     body: &Value,
 ) -> Result<(String, Value), GizziError> {
     let url = |sid: &str| format!("{gizzi}/v1/session/{}/message", urlencoding::encode(sid));
     match gizzi_post(client, url(&session_id), &agent.id, task_id, body).await {
         Err(GizziError::Http(404, _)) if reused => {
-            let fresh = create_gizzi_session(client, gizzi, agent, task_id).await?;
+            let fresh = create_gizzi_session(client, gizzi, agent, task_id, guidance, owner).await?;
             let message = gizzi_post(client, url(&fresh), &agent.id, task_id, body).await?;
             Ok((fresh, message))
         }
@@ -789,13 +814,13 @@ async fn execute_task(state: &Arc<AppState>, config: &WorkerConfig, task: TaskRo
     let gizzi = config.gizzi_url.as_str();
     let (session_id, reused) = match ctx.gizzi_session_id.clone() {
         Some(id) => (id, true),
-        None => match create_gizzi_session(&client, gizzi, &ctx.agent, &task.id).await {
+        None => match create_gizzi_session(&client, gizzi, &ctx.agent, &task.id, ctx.guidance.as_deref(), (state, &ctx.user_id)).await {
             Ok(id) => (id, false),
             Err(e) => return fail(state, config, &task, Some(&ctx), e.into_failure(gizzi)).await,
         },
     };
 
-    let turn = drive_turn(&client, gizzi, &ctx.agent, &task.id, session_id.clone(), reused, &body);
+    let turn = drive_turn(&client, gizzi, &ctx.agent, &task.id, session_id.clone(), reused, ctx.guidance.as_deref(), (state, &ctx.user_id), &body);
     tokio::pin!(turn);
     let mut ticker = tokio::time::interval(config.control_interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

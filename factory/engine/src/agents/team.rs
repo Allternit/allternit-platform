@@ -72,6 +72,9 @@ impl Binding {
 /// validation error with a path instead of a parse failure).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BotEntry {
+    /// Versioned native session extension; independent of brain/model ABI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance_v1: Option<super::delivery::GuidanceSelectionV1>,
     #[serde(default)]
     pub bot: String,
     #[serde(default)]
