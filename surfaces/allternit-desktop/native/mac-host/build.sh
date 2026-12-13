@@ -17,6 +17,7 @@ xcodebuild -project "$IOS/Allternit.xcodeproj" -scheme AllternitMac -configurati
 
 BUILT="$DD/Build/Products/Debug/Allternit.app"
 [ -d "$BUILT/Contents/Resources/Metadata.appintents" ] || { echo "missing Metadata.appintents" >&2; exit 1; }
+[ -d "$BUILT/Contents/PlugIns/AllternitMacWidget.appex" ] || { echo "missing AllternitMacWidget.appex" >&2; exit 1; }
 
 rm -rf "$OUT"
 mkdir -p "$HERE/build"
@@ -25,6 +26,11 @@ ditto "$BUILT" "$OUT"
 IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
 if [ -n "$IDENTITY" ]; then
   echo "Signing with: $IDENTITY"
+  # Inside-out: the sandboxed "Allternit Today" widget first, with its own entitlements.
+  for APPEX in "$OUT"/Contents/PlugIns/*.appex; do
+    [ -d "$APPEX" ] || continue
+    codesign --force --options runtime --timestamp --entitlements "$IOS/AllternitMacWidget/AllternitMacWidget.entitlements" --sign "$IDENTITY" "$APPEX"
+  done
   codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$OUT"
 else
   echo "No Developer ID Application identity; keeping the ad-hoc signature (socket team check is off)."

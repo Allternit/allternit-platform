@@ -30,6 +30,7 @@ enum HostMain {
             exit(1)
         }
         host.server = server
+        host.widget.start()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.run()
@@ -44,6 +45,9 @@ final class Host {
     var server: SocketServer?
 
     let switches = MacSwitchStore.shared
+
+    /// The "Allternit Today" widget's data (step 16).
+    lazy var widget = WidgetSnapshotWriter(host: self)
 
     let registry = NativeCapabilityRegistry(
         providers: [CalendarProvider(), RemindersProvider(), ContactsProvider(), LocationProvider()],
@@ -62,6 +66,7 @@ final class Host {
                 result = describe()
             } else if method == "device.access.set" {
                 result = try switches.handleSet(params)
+                widget.refreshSoon()
             } else if registry.handles(method) {
                 // The registry checks principal, then the switch (re-read on
                 // every call), then the provider checks OS access.
