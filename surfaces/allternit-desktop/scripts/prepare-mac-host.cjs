@@ -1,6 +1,6 @@
 /**
- * Builds the native Mac host (login item "Allternit", its App Intents and the
- * "Allternit Today" widget) with native/mac-host/build.sh, so the afterPack
+ * Builds the native Mac host (login item "Allternit") with
+ * native/mac-host/build.sh, so the afterPack
  * hook (scripts/embed-mac-host.cjs) can put it in the app bundle at
  * Contents/Library/LoginItems/Allternit.app. Without this step the hook skips
  * embedding and Desktop ships with no Mac device access.
@@ -9,7 +9,7 @@
  * afterPack hook then skips embedding too).
  *
  * Idempotent: does nothing when the build is newer than every source it is
- * made from (the host, the widget, the shared providers, the Xcode project).
+ * made from (the host, the shared providers, the Xcode project).
  */
 'use strict';
 
@@ -30,7 +30,6 @@ const native = path.resolve(__dirname, '..', 'native', 'mac-host');
 const ios = path.resolve(__dirname, '..', '..', 'allternit-mobile', 'ios');
 const sources = [
   path.join(ios, 'AllternitMac'),
-  path.join(ios, 'AllternitMacWidget'),
   path.join(ios, 'Core', 'Native'),
   path.join(ios, 'SystemSurfaces', 'AppGroup.swift'),
   path.join(ios, 'Allternit.xcodeproj', 'project.pbxproj'),

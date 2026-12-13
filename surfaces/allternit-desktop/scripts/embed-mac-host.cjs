@@ -5,7 +5,7 @@
  *
  *   <App>.app/Contents/Library/LoginItems/Allternit.app
  *
- * The embedded name "Allternit.app" is what Shortcuts and Spotlight show. NEVER
+ * The embedded name "Allternit.app" is what macOS Login Items show. NEVER
  * change it after the first release: macOS background items keep the old path
  * and the login item stops starting (spike 12-12, launchd exit 78; only a
  * global `sfltool resetbtm` clears it).
@@ -77,15 +77,6 @@ function embedHost(app, identity, hostSource) {
     fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     execFileSync('ditto', [hostSource, dest]);
-    // Inside-out: the "Allternit Today" widget (Contents/PlugIns/*.appex,
-    // sandboxed) keeps its own entitlements and is signed before the host.
-    const plugIns = path.join(dest, 'Contents', 'PlugIns');
-    if (fs.existsSync(plugIns)) {
-      for (const name of fs.readdirSync(plugIns).filter((n) => n.endsWith('.appex'))) {
-        const appex = path.join(plugIns, name);
-        sign(appex, identity, hostEntitlements(appex, tmp));
-      }
-    }
     sign(dest, identity, ent);
     execFileSync('codesign', ['--verify', '--strict', dest], { stdio: 'inherit' });
   } finally {
