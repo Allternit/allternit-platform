@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Embedded in AllternitDeviceHost.exe. The <msix> element ties the exe to the sparse
+  package in package/AppxManifest.xml: once that package is registered with the exe's
+  folder as its external location, Windows starts this exe with package identity, which
+  WinRT AppointmentStore / ContactStore need. publisher MUST equal the package
+  Publisher, which MUST equal the signing certificate's subject.
+  scripts/prepare-device-win.cjs rewrites the publisher before it builds.
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="Allternit.DeviceHost"/>
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=Allternit"
+        packageName="Allternit.DeviceHost"
+        applicationId="DeviceHost"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+</assembly>

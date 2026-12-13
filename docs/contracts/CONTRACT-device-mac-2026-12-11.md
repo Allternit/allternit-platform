@@ -3,6 +3,7 @@
 > **Frozen 2026-12-12 (after G1).** Every "proposed" item below is now decided as written, and lanes build against it without changing it:
 > hold `action` = `"mac device write"`; hold kinds `mac_calendar_create`, `mac_calendar_delete`, `mac_reminders_create`, `mac_reminders_update` (inbox subkind `device_write`); the `payloadHash` recipe in section 8; refusal code `widen_on_mac` (HTTP 403); the client timeouts and back-off in section 2; wire aliases `device_<capability>_<method>`; the cloud devices row shape in section 6; alias tools given a `mac:` serial route to the Mac; host `describe.version`.
 > Switch state: **the host owns it.** Desktop changes it only through a new socket method `device.access.set {capability, enabled}` (host writes its defaults); Desktop never writes the defaults directly.
+> Windows (step 17, decided 2026-12-13): host `native/device-win` (C#/.NET 8), pipe `\\.\pipe\allternit-device-<user SID>-<install key>`, state and install id in `%LOCALAPPDATA%\Allternit\device-host.json`, sparse identity package (DECISIONS Q5), calendar writes in an app-owned "Allternit" calendar, no Reminders. Details in the Windows rows below. Still **unverified** until a signed Windows build runs on a real PC: the consent prompts and the certificate subject (Gate G-W).
 > Permission request: host supports `--request <capability>` when started by LaunchServices (`open -n <host> --args --request calendar`); it asks macOS, prints one JSON line `{capability, status}` and exits. Desktop uses it (step 7); if step 6 finds LaunchServices launches cannot prompt either, step 7 falls back to a Node addon and this line is amended.
 > Decided in step 6: App Group `MQ85968PQP.com.allternit.desktop` (team-prefixed, entitlement only, no profile); socket `~/Library/Group Containers/MQ85968PQP.com.allternit.desktop/native-host.sock` (the Application Support path only in Debug builds not signed by the team); install id in that group's defaults, key `installID`; switches in the same defaults (`deviceAccess.<capability>`, `MacSwitchStore`); `describe.version` = 1 at the top of the result. Still open (verified in the named step, not decided here): request mode raising a prompt from the nested host (step 7, on a signed build), Spotlight on screen and widget gallery (train build, step 16).
 
@@ -27,7 +28,7 @@ Out of scope: Mac Messages (Native Bridge covers iPhone Messages; DECISIONS Q4),
 |---|---|---|---|
 | Mac | `mac:<install-uuid>` | host's `UserDefaults` key `installID` (spike: the host's own defaults domain; target: App Group defaults so Desktop and host agree, **unverified**) | `UUID().uuidString.lowercased()` on first run (`HostMain.swift` `installID()`) |
 | iPhone / Android with the Allternit app | `app:<id>` | as today (`phone-app-store.ts`, `APP_SERIAL_PREFIX = 'app:'`) | unchanged |
-| Windows | `win:<install-uuid>` | per-install file under the Windows Desktop's app data (path **unverified**, step 17) | a random UUID on first run, lowercase |
+| Windows | `win:<install-uuid>` | `%LOCALAPPDATA%\Allternit\device-host.json` key `installId`, written by the host (`native/device-win/HostState.cs`); Desktop reads it only from `device.describe` | `Guid.NewGuid()` lowercase on first run |
 
 Rules:
 
@@ -63,6 +64,8 @@ Rules:
 
 Extra Mac-only keys under `detail` MAY be added later. Bots MUST ignore keys they do not know.
 
+Windows `device.describe` (step 17) has the same keys with `detail.device = "windows"`, `detail.platform = "windows"`, `detail.serial = "win:<uuid>"`, `detail.os = "Windows 10.0.<build>"`, top-level `version: 1`, and one Windows-only key `detail.packaged` (true when the host runs with the sparse package identity). `detail.access` and `detail.capabilities` hold `calendar`, `contacts`, `location` only; each capability entry has `id, title, methods, permissions, available, availability, needsSetup, allowFallback, enabled`. `needsSetup` is `["register_identity_package"]` when the host has no identity, `["allow_in_desktop_settings"]` when Windows has not asked yet.
+
 ## 2. Transport: Electron main to host
 
 The host is a background login item. Electron main is the only client. Other surfaces never talk to the socket; they reach the Mac through the Desktop tool gateway.
@@ -89,6 +92,16 @@ Peer check (implemented in `SocketServer.peerAllowed`):
 
 Spike evidence (SPIKE.md): an unsigned client was refused (-67050); a Developer ID client was accepted.
 
+Windows (step 17):
+
+| Item | Value |
+|---|---|
+| Pipe | `\\.\pipe\allternit-device-<user SID>-<install key>`; the key is 32 random hex characters made once per install and kept in `device-host.json` (`pipeKey`, user-only folder), so another local user cannot create the pipe first. The host writes the full path into `device-host.json` key `pipe`; Desktop (`win-host-client.ts`) connects to that path only if it matches `\\.\pipe\allternit-device-[A-Za-z0-9-]+` |
+| Access | `PipeSecurity`: owner and one allow rule for the current user's SID, network logons denied; the first instance uses `FirstPipeInstance`. There is no signature peer check (unlike the Mac): any process of the same Windows user can connect, the same trust level as the user's own files. **Risk:** another local user could create the predictable pipe name first; the host then fails to start rather than join it, but Desktop does not verify the server process |
+| Framing, ids, timeouts, retries, errors | the same as the Mac rows above (one JSON line, 1 MB limit, 5 s / 20 s, 250 ms / 1 s / 3 s, `unknown_outcome` for writes) |
+| One host per user | named mutex `Local\allternit-device-host` |
+| Restart | `device.host.quit {principal: "runtime:desktop"}` (Windows only): Desktop uses it after registering the identity package, because a running process does not gain identity |
+
 Client rules (`mac-host-client.ts` today; step 7 hardens it):
 
 | Item | Rule |
@@ -108,7 +121,7 @@ Common rules:
 
 - Times are ISO 8601 strings. `from` and `to` must be at most 62 days apart.
 - `limit` is clamped: events and reminders 1-200 (default 100), contacts 1-50 (default 20).
-- Ids are opaque strings (`eventIdentifier`, `calendarItemIdentifier`, `CNContact.identifier` on Apple; the Windows ids are **unverified**, step 17).
+- Ids are opaque strings (`eventIdentifier`, `calendarItemIdentifier`, `CNContact.identifier` on Apple; `Appointment.LocalId` and `Contact.Id` on Windows).
 
 ### 3.1 Parameters and results (all platforms)
 
@@ -131,10 +144,10 @@ The iOS code returns `device.contacts.search` as a bare array under `contacts` (
 | Method | macOS host | iOS app | Windows host | Notes |
 |---|---|---|---|---|
 | `device.describe` | BUILD (step 6) | HAS | BUILD (step 17) | |
-| `device.calendar.list` / `create` / `delete` | BUILD, EventKit | HAS (moves to a provider in step 5) | BUILD, WinRT `AppointmentStore` (needs package identity? **unverified**) | create uses the default calendar for new events |
-| `device.reminders.list` / `create` / `update` | BUILD, EventKit | HAS (provider in step 5) | **No Windows equivalent confirmed.** WinRT has no first-party Reminders store. Windows answers `unknown_method` for these until step 17 says otherwise (**unverified**) | |
-| `device.contacts.search` | BUILD, Contacts framework | HAS (provider in step 5) | BUILD, WinRT `ContactStore` (**unverified**: may need package identity, DECISIONS Q5) | |
-| `device.location.get` | BUILD, CoreLocation | HAS (provider in step 5) | BUILD, WinRT `Geolocator` | |
+| `device.calendar.list` / `create` / `delete` | BUILD, EventKit | HAS (moves to a provider in step 5) | BUILD, WinRT `AppointmentStore` with the sparse package identity. list reads every calendar (`AllCalendarsReadOnly`, capability `appointments`). create writes to an app-owned calendar named "Allternit" (`AppCalendarsReadWrite`), not the default calendar: writing to other calendars needs the restricted `appointmentsSystem` capability, which was not approved. delete removes only events Allternit added; others answer `not_found` | Apple: create uses the default calendar for new events |
+| `device.reminders.list` / `create` / `update` | BUILD, EventKit | HAS (provider in step 5) | N/A: WinRT has no first-party Reminders store (step 17 decided). The host answers `unknown_method`; Desktop refuses before making a hold (`not_supported`) | |
+| `device.contacts.search` | BUILD, Contacts framework | HAS (provider in step 5) | BUILD, WinRT `ContactStore` (`AllContactsReadOnly`, capability `contacts`, sparse package identity, DECISIONS Q5) | |
+| `device.location.get` | BUILD, CoreLocation | HAS (provider in step 5) | BUILD, WinRT `Geolocator` (capability `location`); approximate = two decimals, `accuracy_m` at least 1000 | |
 | `device.shortcuts.run`, `device.home.*`, `device.screen.read` | not on the Mac | HAS (Phone Use, unchanged) | not on Windows | the Mac host answers `unknown_method` |
 | Linux | no host | n/a | n/a | Linux Desktop has the shared Electron tools only (PLAN Surface Matrix). `device.list` has no Linux device. Calls to a Linux serial answer `device_offline` |
 
@@ -178,7 +191,11 @@ The 12-12 finding (SPIKE.md): a launchd-started background host cannot raise a m
 | Name macOS shows | "Allternit". Done without renaming files: Desktop `Info.plist` has `LSHasLocalizedDisplayName = true` and every `<lang>.lproj/InfoPlist.strings` has `CFBundleDisplayName = "Allternit"` (`scripts/mac-display-name.cjs`, afterPack, before signing). Proven on the spike rig: prompt read `Allow "Allternit" to access your calendar?` |
 | File names | the app file stays `Allternit Desktop.app`; bundle id, `CFBundleName` and `productName` unchanged. The nested host is `Contents/Library/LoginItems/Allternit.app` from the first release (`embed-mac-host.cjs` `EMBEDDED_NAME`). **It MUST NEVER be renamed after release.** A renamed login item stops starting (launchd exit 78) until a global background-items reset (SPIKE.md name test) |
 | Background-activity notice | macOS names the outer app. In production that is the Desktop product name; whether the localized display name changes it is **unverified** (check on the first train build) |
-| Spotlight | the intent is eligible (`visibilityFlags 15`); on-screen result **unverified**. Look once on the first train build |
+| Shortcuts, Spotlight, widget | none on the Mac. Dropped 2026-12-13 (Eoj): they repeated what Apple's Calendar, Reminders, Siri and widgets already show, and macOS does not list actions or widgets from a nested login item (indexed, never shown; SPIKE.md 12-13) |
+| Windows identity (step 17) | sparse package `Allternit.DeviceHost` (`native/device-win/package/AppxManifest.xml`, `uap10:AllowExternalContent`, capabilities `appointments`, `contacts`, `location`, `runFullTrust`); the exe's embedded manifest names it. Desktop registers it on the first "This PC" switch-on (`AllternitDeviceHost.exe --register <msix>`, `PackageManager.AddPackageByUriAsync` with `ExternalLocationUri` = `resources\device-win`) |
+| Windows publisher | package `Publisher` = exe `<msix publisher>` = certificate subject. Default `CN=Allternit`, from `build.win.signtoolOptions.publisherName`; **unverified** against the real certificate (Gate G-W, none yet). Override `WIN_DEVICE_PUBLISHER` |
+| Windows unsigned builds | Windows refuses an unsigned package, so `prepare-device-win.cjs` ships the host without the .msix when `WIN_CSC_LINK` is not set. The host runs and `device.describe` works; every capability reports `needs_setup` and turning a switch on answers `unavailable` (`reason: identity_package_missing`). Today's Windows releases are unsigned, so this is the shipped state until Gate G-W |
+| Windows request mode | Desktop runs `AllternitDeviceHost.exe --request <calendar\|contacts\|location>` (foreground child); it prints `{capability, status}` and exits 0/1/2, like the Mac. Whether Windows shows a consent prompt for a mediumIL sparse-package app is **unverified** (needs a signed build on a real PC) |
 
 ## 6. Switch rules (D7, D9)
 
@@ -190,6 +207,7 @@ The 12-12 finding (SPIKE.md): a launchd-started background host cannot raise a m
 | How other surfaces learn it | Desktop sends the Mac's capability states (the `detail.capabilities` and `detail.access` maps from section 1) to cloud-api as device capabilities (step 10). `GET` on the devices list returns the Mac with those states. Shape **proposed**: `{serial: "mac:…", platform: "macos", name, online, capabilities: {calendar: {enabled, available, availability}, …}, updated_at}`. Whether it fits an existing JSON field is MAP (f), **unverified** here |
 | Narrowing from elsewhere | a "turn off" from another surface goes cloud-api to Desktop to the host. If Desktop is off, the state is stored and applied at the next connect (same as the iPhone "narrowing holds" rule in the Native Bridge contract; exact queue **proposed**) |
 | Login item | registered by Desktop with `app.setLoginItemSettings({type: 'loginItemService', serviceName})` (SMAppService) when the first "This Mac" switch goes on. Unregistered when all four are off (D9). Never registered at install. Status shown in Settings. The spike proved registration (`enabled`) and restart by launchd |
+| Windows | the same rules with "This PC": switches in `device-host.json`, written only by the host through `device.access.set` (`runtime:desktop` or no principal; anything else `permission_denied`). Widened only in Desktop Settings > Device Access on that PC (`window.allternit.winHost`). Login item: `app.setLoginItemSettings({path: AllternitDeviceHost.exe, args: ["--serve"], name: "AllternitDeviceHost"})` on the first switch-on, off when all three are off. Cloud report: the same `PUT /api/v1/runtime-devices/me/device-capabilities`, `name: "This PC"`, `platform: "windows"`, `reminders` reported as `unsupported_os`; whether cloud-api (step 10) accepts a `win:` serial is **unverified** |
 | Desktop quit | the host stays running (DECISIONS Q3: Allternit starts hidden at login), but the tool gateway lives in Electron, so bots cannot reach the Mac until Desktop runs. Calls get `device_offline` |
 
 ## 7. Tools (D5)
@@ -235,7 +253,7 @@ Mac writes: `device.calendar.create`, `device.calendar.delete`, `device.reminder
 | One use | the approval is consumed once (`consumed = 1` in the same transaction that claims the call). A second call with the same approval never runs |
 | Result | `ok` with the host result; or `unknown` when the call left and no answer came (never retried; the owner checks Calendar or Reminders and says so, as `resolve-unknown` does for texts, route **proposed**) |
 | iPhone writes | unchanged: Desktop shows its own prompt (`DEVICE_WRITES` in `phone-app-store.ts`). The hold path does not apply to `app:` devices |
-| Windows writes | follow the same hold path with `win:` serials (step 17) |
+| Windows writes | the same hold path and the same `action` and kinds, with `deviceSerial: "win:…"` and `deviceName: "This PC"` (step 17, `device-tools.ts`). `device.reminders.*` never makes a hold on Windows |
 | Review text | the hold push is content-free (no title, no time), as in Native Bridge §6.4 |
 
 ## 9. Principal shim (D4)
@@ -267,7 +285,7 @@ Registry-handled methods need a valid `principal` or answer `permission_denied` 
 
 | Surface | Mark | What | Steps |
 |---|---|---|---|
-| Desktop macOS | BUILD | Native host login item "Allternit"; Calendar, Reminders, Contacts, Location providers; App Intents and Spotlight; widget; Settings > Device Access > This Mac; `device.*` tools | 1-3 (spike, done), 6, 7, 8, 11, 15, 16 |
+| Desktop macOS | BUILD | Native host login item "Allternit"; Calendar, Reminders, Contacts, Location providers; Settings > Device Access > This Mac; `device.*` tools (steps 15-16, Shortcuts actions and widget, dropped 2026-12-13) | 1-3 (spike, done), 6, 7, 8, 11 |
 | Desktop Windows | BUILD | Same contract on WinRT Appointments, Contacts and Geolocator, gated on the package-identity check. Computer use: HAS (cua-driver) | 17 |
 | Desktop Linux | BUILD (tools) / N/A (providers) | the shared Electron `device.*` tools and aliases ship to Linux. N/A for local providers (no cross-desktop calendar, contacts or reminders API; calendars sit in Google or CalDAV, which connectors cover; GeoClue often returns no fix, DECISIONS Q6 accepted) | 8 |
 | ai.allternit.com + phone layout | BUILD | Devices list shows the Mac; reduce-only switches; Mac holds in the inbox | 11 |
@@ -290,6 +308,5 @@ Registry-handled methods need a valid `principal` or answer `permission_denied` 
 - Hold names, the `action` string, `payloadHash` recipe, the `widen_on_mac` code, the unknown-outcome route (sections 6 and 8): step 9.
 - Cloud-api device-capabilities shape and storage (section 6): step 10 and MAP (f).
 - Location entitlement key and `NSLocationWhenInUseUsageDescription` need (section 5): step 2/7.
-- Windows ids, package identity, reminders equivalent (section 3): step 17.
-- Spotlight on-screen result and the widget gallery: first train build and step 16.
+- Windows (step 17 decided ids, identity and no Reminders): still open are the consent prompt for the sparse-package host, the certificate subject (Gate G-W) and cloud-api accepting `win:` serials.
 - Background-activity notice name after the display-name fix: first train build.

@@ -972,6 +972,14 @@ const macHostAPI = {
   turnOff: (capability: 'calendar' | 'reminders' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('macHost:turnOff', capability),
 };
 
+// ─── This PC device access (win-host-service.ts, native-mac step 17) ──
+// Same shape as macHost; Windows has no Reminders. status().supported is false off Windows.
+const winHostAPI = {
+  status: (): Promise<unknown> => ipcRenderer.invoke('winHost:status'),
+  turnOn: (capability: 'calendar' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('winHost:turnOn', capability),
+  turnOff: (capability: 'calendar' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('winHost:turnOff', capability),
+};
+
 const phonesAPI = {
   status: (): Promise<unknown> => ipcRenderer.invoke('phone:status'),
   startQrPairing: (): Promise<{ payload: string }> => ipcRenderer.invoke('phone:pair-qr-start'),
@@ -1616,6 +1624,7 @@ const allternitDesktopAPI = {
   permissionGuide: permissionGuideAPI,
   phones: phonesAPI,
   macHost: macHostAPI,
+  winHost: winHostAPI,
   phoneLink: phoneLinkAPI,
   selfhost: selfhostAPI,
   featureFlags: featureFlagsAPI,

@@ -38,7 +38,7 @@ import {
   type RouteId,
 } from './phone-route.js';
 import { failEnvelope } from './phone-verify.js';
-import { defaultMacHost, deviceToolFromWire, DeviceTools, isDeviceFamilyTool, isMacSerial, type MacHoldApi, type MacHostCaller } from './device-tools.js';
+import { defaultMacHost, defaultWinHost, deviceToolFromWire, DeviceTools, isDeviceFamilyTool, isLocalHostSerial, isMacSerial, type MacHoldApi, type MacHostCaller } from './device-tools.js';
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 
@@ -211,6 +211,11 @@ export interface PhoneToolDeps {
    * out: the real host client on a Mac whose host socket exists. Null = no Mac.
    */
   mac?: () => MacHostCaller | null;
+  /**
+   * This PC's native device host (win-host-client.ts, native-mac step 17).
+   * Left out: the real host client on Windows once the host has run. Null = no PC.
+   */
+  win?: () => MacHostCaller | null;
   /**
    * allternit-api's Mac write holds (device-tools.ts httpMacHoldApi) as the
    * signed-in person. Null or left out: Mac writes are refused (guard_unavailable).
@@ -1148,6 +1153,7 @@ export class PhoneToolRunner {
     this.now = deps.now ?? Date.now;
     this.devices = new DeviceTools({
       mac: () => (deps.mac ? deps.mac() : defaultMacHost()),
+      win: () => (deps.win ? deps.win() : defaultWinHost()),
       holds: () => deps.macHolds?.() ?? null,
       apps: () => deps.apps?.() ?? null,
       phoneCall: (name, args, from) => {
@@ -1185,7 +1191,7 @@ export class PhoneToolRunner {
     this.raws.set(a, raw);
     const result = await this.dispatch(name, a);
     const recorder = this.deps.recorder;
-    if (recorder && !isMessagesTool(name) && !isDeviceFamilyTool(name) && !isMacSerial(a.serial) && name !== 'phone.devices' && name !== 'phone.skills' && name !== 'phone.save_skill' && name !== 'phone.maps') {
+    if (recorder && !isMessagesTool(name) && !isDeviceFamilyTool(name) && !isLocalHostSerial(a.serial) && name !== 'phone.devices' && name !== 'phone.skills' && name !== 'phone.save_skill' && name !== 'phone.maps') {
       const serial = typeof a.serial === 'string' ? a.serial : this.onlyOnline();
       if (serial) recorder.record({ serial, tool: name, args: raw, result: result as Record<string, unknown>, durationMs: this.now() - started });
     }
@@ -1232,12 +1238,12 @@ export class PhoneToolRunner {
       const iphones = usb?.serials() ?? [];
       const linked = links ? await links.linkedDevices() : [];
       const appPhones = apps?.devices() ?? [];
-      // This Mac (contract device-mac §7): listed when its host answers describe; not a phone serial, so not in serials.
-      const mac = await this.devices.macRow();
+      // This Mac / this PC (contract device-mac §7): listed when its host answers describe; not phone serials, so not in serials.
+      const [mac, pc] = await Promise.all([this.devices.macRow(), this.devices.winRow()]);
       return {
         ok: true,
         serials: [...android, ...iphones, ...linked.map((d) => d.serial), ...appPhones.map((d) => d.serial)],
-        devices: [...android.map((serial) => ({ serial, platform: 'android' })), ...iphones.map((serial) => ({ serial, platform: 'ios', via: 'usb-agent' })), ...linked, ...appPhones, ...(mac ? [mac] : [])],
+        devices: [...android.map((serial) => ({ serial, platform: 'android' })), ...iphones.map((serial) => ({ serial, platform: 'ios', via: 'usb-agent' })), ...linked, ...appPhones, ...(mac ? [mac] : []), ...(pc ? [pc] : [])],
       };
     }
     if (isDeviceFamilyTool(name)) return this.devices.call(name, a);
@@ -1251,10 +1257,10 @@ export class PhoneToolRunner {
 
     if (name === 'phone.skills' || name === 'phone.save_skill') return this.skillCall(name, a);
     if (name === 'phone.maps') return this.mapsRead(a);
-    // phone.calendar/reminders/location/contacts given a "mac:" serial go to this Mac (frozen); with no serial they stay on the iPhone.
-    if (isDeviceTool(name) && isMacSerial(a.serial)) {
+    // phone.calendar/reminders/location/contacts given a "mac:" (or "win:") serial go to this Mac (or PC) (frozen); with no serial they stay on the iPhone.
+    if (isDeviceTool(name) && isLocalHostSerial(a.serial)) {
       const { serial: _serial, ...rest } = a;
-      return this.devices.mac(name, a.serial, rest);
+      return isMacSerial(a.serial) ? this.devices.mac(name, a.serial, rest) : this.devices.win(name, a.serial, rest);
     }
 
     const serial = this.resolveSerial(a.serial, usb, links, apps);

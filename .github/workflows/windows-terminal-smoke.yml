@@ -4,6 +4,8 @@ name: Windows terminal smoke
 # installer (no build): the Factory pane engine over its named pipe (ConPTY,
 # default shell and cmd.exe), then allternit-api's /terminal routes.
 # Script: .github/scripts/windows-terminal-smoke.ps1
+# Also the device host (native-mac step 17): device.describe from the installed
+# AllternitDeviceHost.exe, over its pipe. Script: .github/scripts/windows-device-host-smoke.ps1
 
 # Run by hand after a Desktop release:
 #   gh workflow run windows-terminal-smoke.yml -R Allternit/allternit-platform [-f tag=v1.1.16]
@@ -47,3 +49,14 @@ jobs:
       - name: Terminal smoke
         shell: pwsh
         run: ./.github/scripts/windows-terminal-smoke.ps1 -App "${{ github.workspace }}/app"
+
+      - name: Device host smoke (device.describe over the pipe)
+        shell: pwsh
+        run: |
+          $exe = "${{ github.workspace }}/app/resources/device-win/AllternitDeviceHost.exe"
+          if (-not (Test-Path $exe)) {
+            # Releases cut before native-mac step 17 do not ship the host.
+            Write-Host "::warning::$exe not in this release (it predates the Windows device host); skipped"
+            exit 0
+          }
+          ./.github/scripts/windows-device-host-smoke.ps1 -Exe $exe
