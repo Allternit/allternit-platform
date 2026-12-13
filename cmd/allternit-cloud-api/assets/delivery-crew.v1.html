@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery crew</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fill:#f5f5f5;--line:#e5e5e5;--ink:#202020;--muted:#666;--warn:#955212;--bad:#b42318;--ok:#246342;font:14px/1.5 system-ui,-apple-system,sans-serif}html[data-theme=dark]{--bg:#202020;--fill:#2b2b2b;--line:#404040;--ink:#eee;--muted:#aaa;--warn:#f2c078;--bad:#ffaaa1;--ok:#9dd7b5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}button,input,select,textarea{font:inherit;color:inherit}button,input,select,textarea{border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--bg);min-height:44px}button{cursor:pointer}button:hover{background:var(--fill)}button:disabled{opacity:.5;cursor:default}button.primary{background:var(--ink);color:var(--bg)}:focus-visible{outline:3px solid #6a8ac9;outline-offset:2px}header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 22px;border-bottom:1px solid var(--line)}h1{font-size:19px;margin:0}h2{font-size:17px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}nav{display:flex;gap:6px;overflow:auto;padding:12px 22px;border-bottom:1px solid var(--line)}nav button[aria-current=page]{background:var(--fill);font-weight:650}main{padding:22px;max-width:1700px;margin:auto}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.spread{justify-content:space-between}.muted,small{color:var(--muted)}.card{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;background:var(--bg)}.fill{background:var(--fill)}.split{display:grid;grid-template-columns:260px minmax(220px,1fr) minmax(320px,1.2fr);gap:18px}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}label{display:flex;flex-direction:column;gap:4px;font-size:13px}label.check{flex-direction:row;align-items:center}input,select,textarea{width:100%}input[type=checkbox]{width:20px;min-height:20px}textarea{min-height:84px;resize:vertical}.wide{grid-column:1/-1}.badge{display:inline-block;padding:3px 8px;border-radius:6px;background:var(--fill);font-size:12px}.warning{color:var(--warn)}.error{color:var(--bad)}.success{color:var(--ok)}#notice{margin:12px 22px;white-space:pre-wrap}#notice:empty{display:none}.order{width:100%;text-align:left;margin-bottom:8px}.photo{max-width:100%;max-height:650px;object-fit:contain}.drop{border:2px dashed var(--line);padding:32px;text-align:center;border-radius:14px}.grid{display:grid;grid-template-columns:repeat(7,minmax(155px,1fr));gap:8px}.scroll{overflow:auto}.slot{min-height:125px;border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:8px}.slot>button{width:100%;text-align:left;margin-top:6px}.route-map{width:100%;height:350px;border-radius:14px;background:var(--fill)}.stop{border-left:3px solid var(--line);padding:12px 16px}.stop.active{border-color:var(--ok)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}dialog{color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:18px;width:min(720px,95vw);max-height:90dvh;padding:22px}dialog::backdrop{background:#0006}.text-body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--fill);padding:14px;border-radius:10px}.sticky{position:sticky;bottom:0;background:var(--bg);padding:12px 0}progress{width:100%;accent-color:var(--ink)}.empty{padding:34px;text-align:center;color:var(--muted)}details{margin-bottom:12px}summary{cursor:pointer;min-height:44px;font-weight:600}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@media(max-width:1000px){.split{grid-template-columns:220px 1fr}.split>section:last-child{grid-column:1/-1}}@media(max-width:650px){header,nav{padding:12px}main{padding:12px}.split,.two,.fields{display:block}.split>*,.two>*{min-width:0}label{margin-bottom:10px}.grid{grid-template-columns:repeat(7,minmax(245px,1fr))}.route-map{height:250px}dialog{padding:14px}h1{font-size:17px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+</style></head><body><header><h1>Delivery crew</h1><span id="workspace"></span><span class="muted" id="zone"></span><button id="switch">Switch workspace</button><span id="role" class="badge"></span></header><nav id="nav" aria-label="Crew screens"></nav><div id="notice" role="status" aria-live="polite"></div><main id="main"><p role="status">Connecting to your signed-in Allternit host…</p></main><dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<script>
+'use strict';
+(() => {
+    const $ = id => document.getElementById(id), main = $('main'), sheet = $('sheet');
+    const S = { workspace: null, ws: null, role: null, boot: {}, view: 'Inbox', date: '', truck: '', orders: [], today: {}, week: {}, texts: [], selected: null, draft: null, dirty: false, busy: false, epoch: 0, sequence: 0, query: '', filter: '', review: null, photoUrl: null, opted: false, watch: null, locationKey: null };
+    let next = 1;
+    const pending = new Map();
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
+        n.className = cls; if (text != null)
+        n.textContent = String(text); return n; };
+    function append(parent, ...children) { children.flat().filter(Boolean).forEach(c => parent.append(c)); return parent; }
+    function button(text, fn, cls = '') { const b = el('button', cls, text); b.type = 'button'; b.onclick = () => run(fn); return b; }
+    function notice(text, error = false) { $('notice').textContent = text; $('notice').className = error ? 'error' : 'success'; }
+    async function run(fn) { try {
+        await fn();
+    }
+    catch (e) {
+        notice(e.message||String(e),true);if(e.detail?.error==='duplicate_order'&&e.detail.order_id&&staff())$('notice').append(button('Open existing order',()=>selectOrder(e.detail.order_id)));
+    } }
+    function rpc(method, params = {}) { const id = next++; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error('The host did not respond. Sign in or retry.')); }, 30000); pending.set(id, { resolve, reject, timer }); parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*'); }); }
+    async function tool(name, args = {}, scope = S.ws) { const r = await rpc('tools/call', { name, arguments: { ...args, ...(scope ? { workspace_id: scope } : {}) } }); const v = r?.structuredContent ?? JSON.parse(r?.content?.find(c => c.type === 'text')?.text || '{}'); if (r?.isError) {
+        if (['unauthorized', 'invalid_token', 'session_required'].includes(v.error)) {
+            stopGPS();
+            S.opted = false;
+        }
+        const error=new Error([v.error,v.message,v.fields?.join(', ')].filter(Boolean).join(': ')||'Request failed');error.detail=v;throw error;
+    } return v; }
+    const staff = () => S.role === 'owner' || S.role === 'dispatcher';
+    const owner = () => S.role === 'owner';
+    const arr = v => Array.isArray(v) ? v : [];
+    function launch() { const q = new URLSearchParams(location.search), m = document.querySelector('meta[name=delivery-launch]'); let v = {}; try {
+        if (m)
+            v = JSON.parse(m.content);
+    }
+    catch { } for (const key of ['workspace', 'order', 'intake']) {
+        const value = v[key] || q.get(key);
+        v[key] = typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
+    } return v; }
+    function zone() { return S.workspace?.tz || 'America/Chicago'; }
+    function parts(d, tz = zone()) { return Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(p => [p.type, p.value])); }
+    function localDate(d = new Date()) { const p = parts(d); return `${p.year}-${p.month}-${p.day}`; }
+    function weekMonday(date) { if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+        throw Error('Choose a date.'); const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
+    function fmt(t) { if (!t)
+        return 'Not available'; return new Intl.DateTimeFormat(undefined, { timeZone: zone(), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(t)); }
+    // Enumerate possible offsets, then round-trip. Never choose an arbitrary DST fold.
+    function zonedTime(local, tz = zone()) { if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local))
+        throw Error('Choose a local date and time.'); const [y, m, d, h, mi] = local.match(/\d+/g).map(Number), wall = Date.UTC(y, m - 1, d, h, mi), matches = []; for (let offset = -14 * 60; offset <= 14 * 60; offset += 15) {
+        const at = wall - offset * 60000, p = parts(new Date(at), tz);
+        if (`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}` === local)
+            matches.push(at);
+    } if (matches.length !== 1)
+        throw Error(matches.length ? 'This local time is ambiguous at daylight saving. Choose another time.' : 'This local time does not exist. Choose another time.'); return new Date(matches[0]).toISOString(); }
+    function field(parent, label, key, value = '', type = 'text', options) { const l = el('label', '', label), i = el(options ? 'select' : type === 'textarea' ? 'textarea' : 'input'); if (options) {
+        for (const o of options) {
+            const v = typeof o === 'string' ? o : o.value, t = typeof o === 'string' ? o : o.label;
+            const op = el('option', '', t);
+            op.value = v;
+            i.append(op);
+        }
+    }
+    else if (type !== 'textarea')
+        i.type = type; i.name = key; if (type === 'checkbox') {
+        i.checked = !!value;
+        l.className = 'check';
+    }
+    else
+        i.value = value ?? ''; append(l, i); parent.append(l); return i; }
+    function form(title, build, save) { const f = el('form', 'card'), fields = el('div', 'fields'); append(f, el('h2', '', title), fields); const read = build(fields); f.addEventListener('input', () => { S.formDirty = true; }); f.addEventListener('change', () => { S.formDirty = true; }); const submit = el('button', 'primary', 'Save'); submit.type = 'submit'; f.append(submit); f.onsubmit = e => { e.preventDefault(); run(async () => { submit.disabled = true; try {
+        await save(read());
+    }
+    finally {
+        submit.disabled = false;
+    } }); }; return f; }
+    function ask(message) {
+        return new Promise(resolve => {
+            const d=el('dialog'), title=el('h2','','Confirm action'), text=el('p','',message), actions=el('div','row');
+            title.id='confirm-title';d.setAttribute('aria-labelledby','confirm-title');
+            const finish=value=>{d.close();d.remove();resolve(value)};
+            append(actions,button('Cancel',()=>finish(false)),button('Continue',()=>finish(true),'primary'));
+            append(d,title,text,actions);document.body.append(d);d.addEventListener('cancel',e=>{e.preventDefault();finish(false)},{once:true});d.showModal();
+        });
+    }
+    function dialog(title, content) { sheet.replaceChildren(el('h2', '', title)); sheet.firstChild.id = 'sheet-title'; append(sheet, content, button('Close', () => sheet.close())); if (!sheet.open)
+        sheet.showModal(); }
+    function empty(parent, text) { parent.append(el('p', 'empty', text)); }
+    function options(list, label = 'name', key = 'id', blank = true) { return [...(blank ? [{ value: '', label: 'Choose…' }] : []), ...arr(list).map(v => ({ value: v[key], label: v[label] || v[key] }))]; }
+    function orderName(o) { return [o.order_no || 'New draft', o.customer_name].filter(Boolean).join(' · '); }
+    function reset() { stopGPS(); disposeMaps(); S.epoch++; S.sequence++; S.selected = null; S.draft = null; S.dirty = false; S.formDirty = false; S.opted = false; S.review = null; S.members=null;S.workspace=null;S.role=null;S.boot={};S.truck='';$('workspace').textContent='';$('role').textContent='';$('zone').textContent='';mapCameras.clear(); S.orders = []; S.today = {}; S.week = {}; if (S.photoUrl)
+        URL.revokeObjectURL(S.photoUrl); S.photoUrl = null; sheet.close(); }
+    async function bootstrap(ws = null) { reset(); S.ws = ws; const epoch = S.epoch; const b = await tool('delivery_bootstrap', {}, ws); if (epoch !== S.epoch)
+        return; S.boot = b; S.workspace = b.workspace || null; S.role = b.role || null; if (!S.workspace) {
+        chooseWorkspace(b.workspaces);
+        return;
+    } S.ws = S.workspace.id; S.date = localDate(); $('workspace').textContent = S.workspace.name; $('zone').textContent = zone(); $('role').textContent = S.role || ''; await refresh(); const context = launch(), order = context.order || context.intake; if (order && staff())
+        await selectOrder(order); }
+    function chooseWorkspace(list = S.boot.workspaces) { main.replaceChildren(el('h2', '', 'Choose your crew workspace')); for (const w of arr(list))
+        main.append(button(w.name || w.id, () => bootstrap(w.id))); main.append(form('Create workspace', p => { const name = field(p, 'Workspace name', 'name'), brand = field(p, 'Customer-facing brand', 'brand_name'), tz = field(p, 'Timezone', 'tz', 'America/Chicago'); name.required = true; return () => ({ name: name.value, brand_name: brand.value, tz: tz.value }); }, async (data) => { const v = await tool('delivery_bootstrap', { op: 'create_workspace', data }, null); await bootstrap(v.workspace.id); }), form('Accept invitation', p => { const code = field(p, 'Invitation code', 'code'); code.required = true; return () => code.value; }, async (code) => { const v = await tool('delivery_bootstrap', { op: 'accept_invite', code }, null); await bootstrap(v.workspace_id); })); }
+    $('switch').onclick = () => run(async () => { if ((S.dirty || S.formDirty) && !await ask('Discard unsaved edits?'))
+        return; reset(); S.ws = null; S.workspace = null; const b = await tool('delivery_bootstrap', { op: 'workspaces' }, null); chooseWorkspace(b.workspaces); });
+    function chrome() { const tabs = staff() ? ['Inbox', 'Week', 'Today', 'Truck load', 'Texts', 'Settings'] : ['Today', 'Truck load', 'Texts']; if (!tabs.includes(S.view))
+        S.view = tabs[0]; $('nav').replaceChildren(...tabs.map(t => { const b = button(t, async () => { if (S.view !== t && (S.dirty || S.formDirty) && !await ask('Discard unsaved order edits?'))
+        return; S.dirty = false; S.formDirty = false; S.view = t; await refresh(); }); if (S.view === t)
+        b.setAttribute('aria-current', 'page'); return b; })); }
+    async function refresh(poll = false) { if (!S.workspace || document.hidden || S.busy)
+        return; const epoch = S.epoch, seq = ++S.sequence, ws = S.ws; try {
+        const jobs = [tool('delivery_today', { date: S.date }, ws)];
+        if (staff())
+            jobs.push(tool('delivery_orders', { limit: 100, ...(S.query ? { q: S.query } : {}), ...(S.filter ? { status: S.filter } : {}) }, ws), tool('delivery_week', { start: weekMonday(S.date) }, ws));
+        const values = await Promise.all(jobs);
+        if (epoch !== S.epoch || seq !== S.sequence)
+            return;
+        S.today = values[0];
+        S.texts = arr(S.today.pending_texts);
+        if (staff()) {
+            S.orders = arr(values[1].orders);
+            S.cursor = values[1].next_cursor;
+            S.week = values[2];
+        }
+        syncGPS();
+        if (!(poll && (S.dirty || S.formDirty || sheet.open || (main.contains(document.activeElement)&&document.activeElement?.matches('input,textarea,select')))))
+            render();
+    }
+    catch (e) {
+        if (epoch === S.epoch) {
+            stopGPS();
+            S.opted = false;
+            notice(e.message, true);
+        }
+    } }
+    async function mutate(name, args, label = 'Action saved') { if (S.busy)
+        throw Error('Wait for the current action.'); S.busy = true; const epoch = S.epoch; try {
+        const v = await tool(name, args);
+        if (epoch !== S.epoch)
+            return;
+        notice(`${label}. Texts require separate review.`);
+        S.sequence++;
+        S.dirty = false;
+        S.formDirty = false;
+        const holds = arr(v.pending_texts);
+        if (holds.length)
+            review(holds, `${label}. Review pending texts`);
+        return v;
+    }
+    finally {
+        S.busy=false;
+        await refresh(true);
+    } }
+    function render() { disposeMaps(); chrome(); main.replaceChildren(); if (S.view === 'Inbox')
+        inbox(); if (S.view === 'Week')
+        week(); if (S.view === 'Today')
+        today(); if (S.view === 'Truck load')
+        run(loadView); if (S.view === 'Texts')
+        texts(); if (S.view === 'Settings')
+        settings(); }
+    function inbox() { const layout = el('div', 'split'), list = el('aside'), photo = el('section'), editor = el('section'); const search = field(list, 'Search orders', 'q', S.query, 'search'), filter = field(list, 'Status', 'status', S.filter, 'text', ['', 'draft', 'received', 'booked', 'picked_up', 'en_route', 'delivered', 'cancelled']); list.append(button('Search', async () => { S.query = search.value.trim(); S.filter = filter.value; await refresh(); }), button('New manual order', async () => { if(S.dirty&&!(await ask('Discard unsaved order edits?')))return;S.selected = null; S.draft = { type_key: 'delivery', items: [] }; S.dirty = false; render(); })); for (const o of S.orders)
+        list.append(button(`${orderName(o)} · ${o.status}`, () => selectOrder(o.id), 'order')); if (!S.orders.length)
+        empty(list, 'No orders yet. Upload a photo or add an order.'); if (S.cursor)
+        list.append(button('Load more', async () => { const v = await tool('delivery_orders', { cursor: S.cursor, limit: 100, ...(S.query ? { q: S.query } : {}), ...(S.filter ? { status: S.filter } : {}) }); S.orders.push(...arr(v.orders)); S.cursor = v.next_cursor; render(); })); const drop = el('div', 'drop'); append(drop, el('h3', '', 'Drop an order photo'), el('p', 'muted', 'JPEG or PNG. Resize to 2000 px before upload.')); const input = field(drop, 'Choose photo', 'photo', '', 'file'); input.accept = 'image/jpeg,image/png'; input.onchange = () => run(() => intake(input.files[0])); drop.ondragover = e => e.preventDefault(); drop.ondrop = e => { e.preventDefault(); run(() => intake(e.dataTransfer.files[0])); }; photo.append(drop); if (S.photoUrl) {
+        const img = el('img', 'photo');
+        img.src = S.photoUrl;
+        img.alt = 'Order sheet for manual verification';
+        photo.append(img);
+    }
+    else
+        empty(photo, 'The selected order photo appears here.'); if (S.draft)
+        orderEditor(editor);
+    else
+        empty(editor, 'Select an order to review its fields.'); append(layout, list, photo, editor); main.append(layout); }
+    async function selectOrder(id) { if (S.dirty && !await ask('Discard unsaved order edits?'))
+        return; const epoch = S.epoch, seq = S.selection = (S.selection || 0) + 1; const v = await tool('delivery_orders', { id }); if (epoch !== S.epoch || seq !== S.selection)
+        return; const o = { ...(v.order || v), items: v.items || (v.order || v).items || [], type_key: (v.order || v).type_key || (v.order || v).type }; S.selected = o; S.draft = structuredClone(o); S.dirty = false; if (S.photoUrl)
+        URL.revokeObjectURL(S.photoUrl); S.photoUrl = null; if (o.photo_id) {
+        const p = await tool('delivery_photo', { op: 'read', photo_id: o.photo_id });
+        if (epoch !== S.epoch || seq !== S.selection)
+            return;
+        S.photoUrl = `data:${p.mime};base64,${p.data_base64}`;
+    } S.view = 'Inbox'; render(); }
+    async function photoData(file) { if (!file || !['image/jpeg', 'image/png'].includes(file.type))
+        throw Error('Choose a JPEG or PNG photo.'); if (file.size > 30 * 1024 * 1024)
+        throw Error('Choose a photo smaller than 30 MB.'); const image = await createImageBitmap(file); const c = document.createElement('canvas'), scale = Math.min(1, 2000 / Math.max(image.width, image.height)); c.width = Math.round(image.width * scale); c.height = Math.round(image.height * scale); c.getContext('2d').drawImage(image, 0, 0, c.width, c.height); image.close(); const data = c.toDataURL('image/jpeg', .85).split(',')[1]; if (data.length > 11184812)
+        throw Error('Photo is still too large. Choose a smaller photo.'); return { mime: 'image/jpeg', data_base64: data }; }
+    async function upload(file, kind) { const data = await photoData(file); const v = await tool('delivery_photo', { op: 'upload', kind, ...data }); return v.photo_id; }
+    async function intake(file) { if (S.dirty && !await ask('Discard unsaved edits?'))
+        return; notice('Uploading and extracting. The order remains an unconfirmed draft.'); const id = await upload(file, 'intake'); const v = await mutate('delivery_photo', { op: 'intake', photo_id: id }, 'Draft extracted'); const o = v.order || v.draft; if (o)
+        await selectOrder(o.id);
+    else if (v.order_id)
+        await selectOrder(v.order_id);
+    else
+        notice('Photo uploaded. ' + JSON.stringify(v), true); }
+    function orderEditor(p) { const o = S.draft; const f = form(o.id ? 'Review order' : 'New order', fields => { const refs = {}; const defs = [['Order number', 'order_no'], ['Customer', 'customer_name'], ['Phone (E.164)', 'customer_phone'], ['Address', 'address_text'], ['Latitude', 'lat', 'number'], ['Longitude', 'lng', 'number'], ['Pickup location', 'pickup_location'], ['Ready at (RFC3339)', 'ready_at'], ['Price in cents', 'price_cents', 'number'], ['Tax note', 'tax_note'], ['Notes', 'notes', 'textarea']]; for (const [label, k, type] of defs) {
+        refs[k] = field(fields, label, k, o[k] ?? '', type);
+        const confidence = o.confidence?.[k] ?? o.extraction?.confidence?.[k];
+        if (typeof confidence === 'number')
+            refs[k].parentNode.append(el('small', confidence < .85 ? 'warning' : '', `${Math.round(confidence * 100)}% extraction confidence · verify`));
+    } refs.type_key = field(fields, 'Order type', 'type_key', o.type_key || 'delivery', 'text', arr(S.boot.order_types).map(t => ({ value: t.key, label: t.label }))); refs.store_id = field(fields, 'Store', 'store_id', o.store_id, 'text', options(S.boot.stores)); refs.rep_id = field(fields, 'Rep', 'rep_id', o.rep_id, 'text', options(S.boot.reps)); const items = el('section', 'wide'); append(items, el('h3', '', 'Items and removals')); const rows = []; function addItem(item = {}) { const r = el('div', 'card fields'), refs = {}; refs.description = field(r, 'Description', 'description', item.description); refs.sku = field(r, 'SKU', 'sku', item.sku); refs.qty = field(r, 'Quantity', 'qty', item.qty ?? 1, 'number'); refs.qty.min = '1'; refs.qty.step = '1'; refs.size_units = field(r, 'Space per unit (blank = unknown)', 'size_units', item.size_units ?? '', 'number'); refs.size_units.min = '0'; refs.size_units.step = '.01'; refs.is_removal = field(r, 'Removal', 'is_removal', item.is_removal, 'checkbox'); refs.dump_run = field(r, 'Dump run', 'dump_run', item.dump_run, 'checkbox'); refs.removal_text = field(r, 'Removal description', 'removal_text', item.removal_text); const idx = rows.length; for (const [k, i] of Object.entries(refs)) {
+        const c = o.extraction?.items?.[idx]?.[k]?.confidence;
+        if (typeof c === 'number')
+            i.parentNode.append(el('small', c < .7 ? 'warning' : '', `${Math.round(c * 100)}% confidence${k === 'size_units' && c === 0 ? ' · editable default estimate, verify space' : ''}`));
+    } const entry = { r, refs }; rows.push(entry); r.append(button('Remove item', () => { rows.splice(rows.indexOf(entry), 1); r.remove(); S.dirty = true; })); items.append(r); } arr(o.items).forEach(addItem); items.append(button('Add item', () => { addItem(); S.dirty = true; })); fields.append(items); fDirty(fields); return () => { const data = {}; for (const [k, i] of Object.entries(refs)) {
+        if (['lat', 'lng', 'price_cents'].includes(k))
+            data[k] = i.value === '' ? null : Number(i.value);
+        else
+            data[k] = i.value || null;
+    } data.items = rows.map(({ refs }) => { const item = {}; for (const [k, i] of Object.entries(refs)) {
+        if (i.type === 'checkbox')
+            item[k] = i.checked;
+        else if (['qty', 'size_units'].includes(k)) {
+            if (i.value !== '')
+                item[k] = Number(i.value);
+        }
+        else if (i.value)
+            item[k] = i.value;
+    } if (!item.description || !Number.isInteger(item.qty) || item.qty < 1)
+        throw Error('Each item needs a description and positive whole quantity.'); return item; }); if (o.id) {
+        data.id = o.id;
+        data.revision = o.revision;
+    } return data; }; }, async (data) => { const v = await mutate('delivery_order_save', data, 'Draft saved'); await selectOrder((v.order || v).id || o.id); }); p.append(f); if (o.id) {
+        append(p, el('p', 'badge', `${o.status} · revision ${o.revision} · payment ${o.payment_status || 'none'}`), button('Reload saved version', () => { S.dirty = false; return selectOrder(o.id); }));
+        if (o.status === 'draft')
+            p.append(button('Confirm received', () => transition(o, 'received'), 'primary'));
+        if (['received', 'booked'].includes(o.status))
+            p.append(button('Book window', () => booking(o)));
+        if (!['delivered', 'cancelled'].includes(o.status))
+            p.append(button('Cancel order', () => { const f=form('Cancellation reason',p=>{const reason=field(p,'Reason','reason','','textarea');reason.required=true;return()=>reason.value},async reason=>{sheet.close();await transition(o,'cancelled',{reason})});dialog('Cancel '+orderName(o),f) }));
+        if (staff()) {
+            p.append(button('Manual text update', () => manualText(o)));
+            if (owner())
+                p.append(button('Create Square payment link', async () => { if (!await ask('Create a Square payment link for this saved order?'))
+                    return; const v = await mutate('delivery_pay_link', { order_id: o.id }, 'Payment link created'); if (v.payment?.url)
+                    showLink('Payment link', v.payment.url); }));
+        }
+    } }
+    function fDirty(f) { f.addEventListener('input', () => { S.dirty = true; }); f.addEventListener('change', () => { S.dirty = true; }); }
+    async function transition(o, to, extra = {}) { if (S.dirty)
+        throw Error('Save edits before changing status.'); await mutate('delivery_transition', { order_id: o.id, to, revision: o.revision, ...extra }, to === 'booked' ? 'Booking saved' : `Order ${to}`); if (S.view === 'Inbox')
+        await selectOrder(o.id); }
+    function booking(o, day = S.date, start = '', end = '') { const f = form('Book a delivery window', p => { const truck = field(p, 'Truck', 'truck', o.truck_id || S.truck, 'text', options(S.boot.trucks)), date = field(p, 'Workspace date', 'date', day, 'date'), a = field(p, 'Start time', 'start', start || '08:00', 'time'), b = field(p, 'End time', 'end', end || '10:00', 'time'); return () => { if (!truck.value)
+        throw Error('Choose a truck.'); const window_start = zonedTime(`${date.value}T${a.value}`), window_end = zonedTime(`${date.value}T${b.value}`); if (window_end <= window_start)
+        throw Error('End must follow start.'); return { date: date.value, truck_id: truck.value, window_start, window_end }; }; }, async (args) => { sheet.close(); await transition(o, 'booked', args); }); dialog(`Book · ${orderName(o)} · ${zone()}`, f); }
+    function controls(p) { const date = field(p, 'Workspace date', 'date', S.date, 'date'), truck = field(p, 'Truck', 'truck', S.truck, 'text', options(S.boot.trucks)); date.onchange = () => run(async () => { S.date = date.value; await refresh(); }); truck.onchange = () => run(async () => { S.truck = truck.value; await refresh(); }); }
+    function week() { const head = el('div', 'row'); controls(head); main.append(head, el('h2', '', 'Seven-day board')); const scroll = el('div', 'scroll'), grid = el('div', 'grid'); for (const day of arr(S.week.days)) {
+        const col = el('section');
+        col.append(el('h3', '', day.date));
+        for (const load of arr(day.load_by_truck).filter(l => !S.truck || l.truck_id === S.truck)) {
+            const truck = arr(S.week.trucks).find(t => t.id === load.truck_id), bar = el('progress'), used = Number(load.used_units), capacity = Number(load.capacity_units);
+            bar.max = capacity > 0 ? capacity : 1;
+            bar.value = Number.isFinite(used) ? Math.max(0, used) : 0;
+            bar.setAttribute('aria-label', `${truck?.name || load.truck_id}: ${load.load_incomplete ? 'at least ' : ''}${used} booked delivery units of ${capacity}${load.load_incomplete ? ', incomplete sizes' : ''}`);
+            append(col, el('small', '', `${truck?.name || load.truck_id}: ${load.load_incomplete ? 'at least ' : ''}${used} / ${capacity} booked delivery units`), bar, el('small', load.load_incomplete ? 'warning' : 'muted', load.load_incomplete ? 'Unknown item sizes are excluded. Capacity is unknown.' : 'Booked delivery total; route peak is shown in Truck load.'));
+        }
+        for (const slot of arr(day.slots)) {
+            const box = el('div', 'slot');
+            box.append(el('small', '', `${fmt(slot.start)} – ${fmt(slot.end)}`));
+            for (const o of arr(slot.orders).filter(o => !S.truck || o.truck_id === S.truck))
+                box.append(button(orderName(o), () => selectOrder(o.id)));
+            box.append(button('Book here', () => { const choices = el('div'); for (const o of arr(S.week.unscheduled))
+                choices.append(button(orderName(o), () => { const a = parts(new Date(slot.start)), b = parts(new Date(slot.end)); booking(o, day.date, `${a.hour}:${a.minute}`, `${b.hour}:${b.minute}`); })); if (!choices.childNodes.length)
+                empty(choices, 'No unscheduled received orders. Confirm a draft first.'); dialog('Choose an unscheduled order', choices); }));
+            col.append(box);
+        }
+        grid.append(col);
+    } scroll.append(grid); main.append(scroll, el('h2', '', 'Unscheduled')); for (const o of arr(S.week.unscheduled))
+        main.append(button(orderName(o), () => booking(o))); if (!arr(S.week.unscheduled).length)
+        empty(main, 'All received orders are scheduled.'); }
+    function today() { const head = el('div', 'row'); controls(head); if (staff())
+        head.append(button('Optimize selected day', async () => { const v = await mutate('delivery_optimize', { op: 'optimize', date: S.date, ...(S.truck ? { truck_ids: [S.truck] } : {}), keep_locked: true }, 'Route optimized'); if (arr(v.unassigned).length)
+            dialog('Unassigned orders', el('pre', '', JSON.stringify(v.unassigned, null, 2))); })); main.append(head); const routes = arr(S.today.routes).filter(c => !S.truck || c.route.truck_id === S.truck); if (!routes.length)
+        empty(main, 'No routes for this date and truck. Book orders and optimize to create a route.'); for (const card of routes) {
+        const r = card.route, wrap = el('section', 'card');
+        append(wrap, el('h2', '', `${card.truck?.name || 'Truck'} · ${r.status}`), el('p', 'muted', arr(card.drivers).map(d => d.display_name || d.user_id).join(', ') || 'No drivers assigned'));
+        const actions = el('div', 'row');
+        if (staff()) {
+            const driver = el('div', 'row');
+            for (const m of arr(S.members)) {
+                const check = field(driver, m.display_name || m.user_id, m.user_id, arr(r.driver_ids).includes(m.user_id), 'checkbox');
+                check.dataset.driver = m.user_id;
+            }
+            append(actions, driver, button('Save drivers', () => mutate('delivery_optimize', { op: 'reorder', route_id: r.id, driver_ids: [...driver.querySelectorAll('input:checked')].map(i => i.dataset.driver) }, 'Drivers saved')));
+            if (!S.members)
+                actions.append(button('Load members', async () => { S.members = arr((await tool('delivery_bootstrap', { op: 'members' })).members); render(); }));
+        }
+        for (const op of (staff() ? ['publish', 'start', 'finish'] : ['start', 'finish']))
+            actions.append(button(op === 'start' ? 'Start route' : op === 'finish' ? 'Finish route' : 'Publish route', () => mutate('delivery_optimize', { op, route_id: r.id }, `Route ${op} saved`)));
+        wrap.append(actions);
+        const columns = el('div', 'two'), list = el('div'), map = el('section');
+        map.append(routeMap(card));
+        for (const [index, stop] of arr(card.stops).entries()) {
+            const item = el('article', 'stop ' + (stop.status === 'en_route' ? 'active' : ''));
+            append(item, el('h3', '', `${stop.seq}. ${stop.kind} · ${orderName(stop.order || {})}`), el('p', '', stop.order?.address_text || 'No address'), el('p', 'muted', `${stop.status} · ETA ${stop.eta ? fmt(stop.eta) : 'not available'}`));
+            const acts = el('div', 'row');
+            if (staff()) {
+                acts.append(button(stop.locked ? 'Unlock' : 'Lock', () => reorder(card, index, 0, !stop.locked)), button('Move up', () => reorder(card, index, -1)), button('Move down', () => reorder(card, index, 1)));
+            }
+            for (const action of stopActions(stop))
+                acts.append(button(action.replaceAll('_', ' '), () => stopForm(stop, action)));
+            item.append(acts);
+            list.append(item);
+        }
+        const active = arr(card.stops).find(st => st.status === 'en_route');
+        if (active && arr(r.driver_ids).includes(S.boot.user_id)) {
+            const c = field(map, 'Share my location while this stop is en route', 'location', S.opted, 'checkbox');
+            c.onchange = () => { S.opted = c.checked; syncGPS(); };
+            map.append(el('small', '', 'Only assigned drivers can send location. Sharing stops when hidden, signed out, or the stop ends.'));
+        }
+        append(columns, list, map);
+        wrap.append(columns);
+        main.append(wrap);
+    } if (staff()) {
+        main.append(el('h2', '', 'Customer requests'));
+        for (const q of arr(S.today.open_requests)) {
+            const c = el('div', 'card');
+            append(c, el('h3', '', q.kind), el('p', '', q.note || 'No note'), el('p', '', q.preferred_start ? `${fmt(q.preferred_start)} – ${fmt(q.preferred_end)}` : ''), button('Mark handled', () => mutate('delivery_requests', { id: q.id }, 'Request handled')));
+            main.append(c);
+        }
+    } }
+    async function reorder(card, index, delta, locked) { const stops = card.stops.map(s => ({ stop_id: s.id, locked: s.locked })); if (delta) {
+        const to = index + delta;
+        if (to < 0 || to >= stops.length)
+            return;
+        [stops[index], stops[to]] = [stops[to], stops[index]];
+    }
+    else
+        stops[index].locked = locked; await mutate('delivery_optimize', { op: 'reorder', route_id: card.route.id, stops: stops.map((s, i) => ({ ...s, seq: i + 1 })) }, 'Route order saved'); }
+    let mapModule;
+    const liveMaps = new Set(), mapCameras = new Map();
+    function disposeMaps() { for (const m of liveMaps) {
+        try {
+            mapCameras.set(m.__routeId, { center: m.getCenter().toArray(), zoom: m.getZoom() });
+            m.remove();
+        }
+        catch { }
+    } liveMaps.clear(); }
+    function maplibre() { if (!mapModule) {
+        const css = el('link');
+        css.rel = 'stylesheet';
+        css.href = 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.22.0/dist/maplibre-gl.css';
+        document.head.append(css);
+        mapModule = import('https://cdn.jsdelivr.net/npm/maplibre-gl@6.22.0/dist/maplibre-gl.mjs').catch(e => { mapModule = null; throw e; });
+    } return mapModule; }
+    function decodeRoute(encoded) { if (typeof encoded !== 'string' || !encoded || encoded.length > 2000000)
+        return []; const coords = []; let index = 0, lat = 0, lng = 0; function component() { let sum = 0, shift = 0, b; do {
+        if (index >= encoded.length || shift > 30)
+            throw Error('Invalid saved route geometry');
+        b = encoded.charCodeAt(index++) - 63;
+        if (b < 0 || b > 63)
+            throw Error('Invalid saved route geometry');
+        sum |= (b & 31) << shift;
+        shift += 5;
+    } while (b >= 32); return sum & 1 ? ~(sum >> 1) : sum >> 1; } while (index < encoded.length) {
+        lat += component();
+        lng += component();
+        const p = [lng / 1e5, lat / 1e5];
+        if (!validCoord(p))
+            throw Error('Invalid saved route geometry');
+        coords.push(p);
+    } return coords; }
+    function validCoord(p) { return Array.isArray(p) && p.length >= 2 && p[0] != null && p[1] != null && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])) && Math.abs(Number(p[0])) <= 180 && Math.abs(Number(p[1])) <= 90; }
+    function stopCoord(stop, order) { const w = S.workspace; let p; if (stop.kind === 'dump')
+        p = [w.dump_lng, w.dump_lat];
+    else if (stop.kind === 'pickup') {
+        const storePickup = order.pickup_location === 'store' || (order.type === 'transfer' && order.store_id && !order.pickup_location);
+        if (storePickup) {
+            const store = arr(S.boot.stores).find(s => s.id === order.store_id);
+            p = [store?.lng, store?.lat];
+        }
+        else if (!order.pickup_location || order.pickup_location === 'warehouse')
+            p = [w.warehouse_lng, w.warehouse_lat];
+        else
+            return null;
+    }
+    else
+        p = [order.lng, order.lat]; return validCoord(p) ? p.map(Number) : null; }
+    function routeMap(card) {
+        const wrap = el('div'), canvas = el('div', 'route-map'), status = el('p', 'muted', 'Loading route map…');
+        canvas.setAttribute('role', 'region');
+        canvas.setAttribute('aria-label', `Route map for ${card.truck?.name || 'truck'}`);
+        append(wrap, canvas, status);
+        const epoch = S.epoch, route = card.route;
+        run(async () => { let map; try {
+            const ids = [...new Set(arr(card.stops).map(s => s.order_id))];
+            const [lib, ...bundles] = await Promise.all([maplibre(), ...ids.map(id => tool('delivery_orders', { id }))]);
+            if (epoch !== S.epoch || !canvas.isConnected || S.view !== 'Today')
+                return;
+            const orders = new Map(bundles.map((v, i) => [ids[i], v.order || v]));
+            const points = arr(card.stops).map(stop => ({ stop, coord: stopCoord(stop, orders.get(stop.order_id) || stop.order || {}) }));
+            const known = points.filter(p => p.coord);
+            let geometry = [];
+            try {
+                geometry = decodeRoute(route.vroom_solution?.geometry);
+            }
+            catch {
+                status.textContent = 'Saved geometry is invalid. Stop pins are still available.';
+            }
+            if (!known.length && !geometry.length) {
+                status.textContent = 'No saved coordinates for this route. Add warehouse/store/customer/dump pins before using the map.';
+                canvas.hidden = true;
+                return;
+            }
+            const camera = mapCameras.get(route.id);
+            map = new lib.Map({ container: canvas, style: 'https://tiles.openfreemap.org/styles/liberty', center: camera?.center || known[0]?.coord || geometry[0], zoom: camera?.zoom || 11, attributionControl: true });
+            map.__routeId = route.id;
+            liveMaps.add(map);
+            map.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right');
+            let loaded = false;
+            map.on('error', () => { status.textContent = loaded ? 'Some map resources are unavailable. Saved stop details remain in the route list.' : 'Map tiles or WebGL are unavailable. Use the saved stop list and retry.'; status.className = 'warning'; });
+            map.on('load', () => { if (epoch !== S.epoch || !canvas.isConnected)
+                return; loaded = true; if (geometry.length > 1) {
+                map.addSource('saved-route', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: geometry } } });
+                map.addLayer({ id: 'saved-route', type: 'line', source: 'saved-route', paint: { 'line-color': '#3970a8', 'line-width': 5, 'line-opacity': .8 } });
+            } status.textContent = `${known.length} saved stop pins${points.length > known.length ? ` · ${points.length - known.length} missing coordinates` : ''}. ${geometry.length > 1 ? 'Road line is the persisted optimized path; manual reorders may differ.' : 'No persisted road geometry. No road line is inferred.'}`; for (const { stop, coord } of known) {
+                const marker = el('button', 'map-stop', String(stop.seq));
+                marker.type = 'button';
+                marker.style.cssText = `background:${({ pickup: '#6957a6', delivery: '#276693', removal: '#986420', dump: '#67743b' })[stop.kind] || '#555'};color:white;border:2px solid white;border-radius:50%;min-height:34px;min-width:34px;padding:3px`;
+                marker.setAttribute('aria-label', `${stop.seq}. ${stop.kind}: ${orderName(stop.order || {})}`);
+                const content = append(el('section'), el('strong', '', `${stop.seq}. ${stop.kind}`), el('p', '', orderName(stop.order || {})), el('p', '', stop.status), el('p', '', stop.eta ? `Saved ETA ${fmt(stop.eta)}` : 'ETA not available'));
+                new lib.Marker({ element: marker }).setLngLat(coord).setPopup(new lib.Popup({ closeButton: true }).setDOMContent(content)).addTo(map);
+            } const bounds = new lib.LngLatBounds(); for (const p of geometry)
+                bounds.extend(p); for (const p of known)
+                bounds.extend(p.coord); if (!camera)
+                map.fitBounds(bounds, { padding: 45, maxZoom: 14, duration: 0 }); map.resize(); });
+        }
+        catch (e) {
+            if (map) {
+                liveMaps.delete(map);
+                map.remove();
+            }
+            if (epoch === S.epoch && canvas.isConnected) {
+                canvas.hidden = true;
+                status.textContent = 'Map unavailable: ' + (e.message || 'resource loading failed') + '. The route list remains available.';
+                status.className = 'warning';
+                wrap.append(button('Retry map', () => { const replacement = routeMap(card); wrap.replaceWith(replacement); }));
+            }
+        } });
+        return wrap;
+    }
+    function stopActions(stop) { if (['done', 'skipped'].includes(stop.status))
+        return []; const kind = stop.kind, type = stop.order?.type; return kind === 'pickup' ? ['picked_up', 'skip'] : kind === 'dump' ? ['arrived', 'delivered', 'skip'] : [...(type === 'transfer' ? [] : ['start']), 'arrived', 'delivered', ...((kind === 'delivery' || (kind === 'removal' && type === 'removal_only')) ? ['attempt_failed'] : []), 'skip']; }
+    function stopForm(stop, action) { const f = form(action.replaceAll('_', ' '), p => { const note = field(p, 'Crew note', 'note', '', 'textarea'), proof = field(p, 'Proof photo', 'photo', '', 'file'), reason = field(p, 'No-proof reason', 'no_proof_reason'), removals = field(p, 'Removals loaded', 'removals_loaded', false, 'checkbox'); proof.accept = 'image/jpeg,image/png'; const signature = field(p, 'Signature image (optional)', 'signature', '', 'file'); signature.accept = 'image/jpeg,image/png'; let attempt; if (action === 'attempt_failed') {
+        const why = field(p, 'Attempt reason', 'reason', 'no_answer', 'text', ['no_answer', 'not_home', 'refused', 'damaged', 'access', 'wrong_address', 'reschedule_requested', 'other']), outcome = field(p, 'Outcome', 'outcome', 'returned', 'text', ['rescheduled', 'returned', 'cancelled', 'left_safe']), a = field(p, 'New start (workspace time)', 'start', '', 'datetime-local'), b = field(p, 'New end (workspace time)', 'end', '', 'datetime-local'), safe = field(p, 'Safe place', 'safe_place'), calls = field(p, 'Calls made', 'calls_made', 0, 'number');
+        attempt = () => ({ reason: why.value, outcome: outcome.value, calls_made: Number(calls.value), ...(outcome.value === 'rescheduled' ? { rescheduled_for_start: zonedTime(a.value), rescheduled_for_end: zonedTime(b.value) } : {}), ...(safe.value ? { safe_place: safe.value } : {}), ...(note.value ? { notes: note.value } : {}) });
+    } return () => ({ note: note.value, proof: proof.files[0], reason: reason.value, signature: signature.files[0], removals: removals.checked, attempt: attempt?.() }); }, async (data) => { const args = { stop_id: stop.id, action }; if (data.note)
+        args.note = data.note; if (action === 'delivered' && !data.proof && !data.signature && !data.reason.trim())
+        throw Error('Add a proof photo or explain why there is no proof.'); if (data.proof)
+        args.photo_id = await upload(data.proof, 'proof'); if (data.signature)
+        args.signature_photo_id = await upload(data.signature, 'signature'); if (data.reason)
+        args.no_proof_reason = data.reason; if (data.removals)
+        args.removals_loaded = true; if (data.attempt)
+        args.attempt = data.attempt; sheet.close(); await mutate('delivery_stop_action', args, `${action.replaceAll('_', ' ')} saved`); }); dialog(`${action.replaceAll('_', ' ')} · ${orderName(stop.order || {})}`, f); }
+    function loadItems(parent, items) { for (const item of arr(items)) {
+        const line = el('div', 'card fill');
+        append(line, el('strong', '', `${item.qty ?? '?'} × ${item.description || 'Item description missing'}`), el('p', 'muted', `${item.sku ? 'SKU ' + item.sku + ' · ' : ''}${item.size_units == null ? 'Space unknown' : item.size_units + ' units each'}${item.is_removal ? ' · Removal' : ''}${item.dump_run ? ' · Dump run' : ''}`));
+        if (item.removal_text)
+            line.append(el('p', '', item.removal_text));
+        parent.append(line);
+    } if (!arr(items).length)
+        parent.append(el('p', 'muted', 'No item details returned for this stop.')); }
+    async function loadView() { const head = el('div', 'row'); controls(head); main.append(head); const epoch = S.epoch, sequence = S.sequence, truck = S.truck || (staff() ? S.boot.trucks?.[0]?.id : S.today.routes?.[0]?.route?.truck_id); if (!truck) {
+        empty(main, 'Add a truck in Settings to see its load.');
+        return;
+    } const l = await tool('delivery_truck_load', { truck_id: truck, date: S.date }); if (epoch !== S.epoch || sequence !== S.sequence || S.view !== 'Truck load')
+        return; const card = el('section', 'card'); append(card, el('h2', '', l.truck?.name || 'Truck load'), el('p', '', `Physical cargo now: ${l.used_units ?? 'unknown'} units`), el('p', '', `Planned peak: ${l.peak_units ?? 'unknown'} · Capacity: ${l.truck?.capacity_units ?? 'unknown'}`), el('p', l.load_incomplete ? 'warning' : '', l.load_incomplete ? 'Load incomplete: unknown item sizes. Free capacity is not known.' : `Available now: ${l.available_units ?? 'unknown'} units`)); if (l.over_capacity)
+        card.append(el('p', 'error', 'Planned route exceeds capacity.')); for (const row of arr(l.load_timeline))
+        card.append(el('p', '', `${row.seq}. ${row.kind}: ${row.used_units ?? 'unknown'} planned units aboard${row.unknown_size ? ' · unknown size' : ''}`)); main.append(card, el('h2', '', 'Load in this order'), el('p', 'muted', 'Last delivery is loaded first. Removals remain aboard until the dump stop is completed.')); for (const s of arr(l.load_order)) {
+        const c = el('article', 'card');
+        c.append(el('h3', '', `${s.seq}. ${s.kind} · ${s.order_no || s.order_id}`));
+        const detail = arr(l.stops).find(st => st.order_id === s.order_id && st.seq === s.seq);
+        loadItems(c, s.items || detail?.items);
+        main.append(c);
+    } main.append(el('h2', '', 'Physical stops and dump runs')); for (const s of arr(l.stops)) {
+        const c = el('article', 'card');
+        c.append(el('h3', '', `${s.seq}. ${s.kind} · ${s.status} · ${s.order_no || s.order_id}`));
+        loadItems(c, s.items);
+        main.append(c);
+    } }
+    function texts() { main.append(el('h2', '', 'Pending exact-text review'), el('p', 'muted', 'Saving an action does not send a text. Approval queues only the reviewed message and hash.')); main.append(button('Review pending batch', () => review(S.texts, 'Review pending texts'), 'primary')); for (const m of S.texts)
+        main.append(textCard(m)); if (!S.texts.length)
+        empty(main, 'No texts need review.'); if (staff())
+        main.append(button('View delivery states', async () => { const v = await tool('delivery_texts', {}); dialog('Text delivery states', append(el('div'), arr(v.messages).map(m => textCard(m)))); })); }
+    function textCard(m) { const c = el('article', 'card'); append(c, el('h3', '', `${m.kind || 'Text'} · ${m.status || 'held'}`), el('p', '', `To: ${m.recipient_e164 || 'Recipient unavailable — cannot approve'}`), el('div', 'text-body', m.body || 'Body no longer available'), el('p', 'muted', `Expires: ${m.expires_at ? fmt(m.expires_at) : 'unknown'}${m.blocked ? ' · Blocked: ' + m.blocked : (m.sender_notice ? ' · ' + m.sender_notice : '')}`)); if (staff() && m.kind === 'update' && m.status === 'held')
+        c.append(button('Edit pending update', () => { const f = form('Edit held update', p => { const body = field(p, 'Exact new body', 'body', m.body, 'textarea'); return () => body.value; }, async (body) => { const updated = await tool('delivery_texts', { message_id: m.id, body_hash: m.body_hash, body }); review([updated], 'Changed update — review again'); }); dialog('Edit pending update', f); })); return c; }
+    function review(messages, title) { const immutable = arr(messages).map(m => Object.freeze({ ...m })); S.review = immutable; const content = el('div'), checks = []; for (const m of immutable) {
+        const c = textCard(m);
+        const valid = m.status === 'held' && !m.preview && !m.blocked && m.recipient_e164 && m.body && m.body_hash && Date.parse(m.expires_at) > Date.now();
+        const check = field(c, 'Include this exact text', 'include', !!valid, 'checkbox');
+        check.disabled = !valid;
+        checks.push({ m, check });
+        content.append(c);
+    } const results = el('div'); const actions = el('div', 'row sticky'); const approve = button('Approve selected exact texts', async () => { const chosen = checks.filter(x => x.check.checked && !x.check.disabled).map(x => ({ message_id: x.m.id || x.m.message_id, body_hash: x.m.body_hash })); if (!chosen.length)
+        throw Error('Select an eligible held text.'); approve.disabled = true; try {
+        const v = await tool('delivery_approve_texts', { surface: 'delivery_app', approvals: chosen });
+        results.replaceChildren(...arr(v.results).map(r => el('p', r.status === 'queued' ? 'success' : 'error', `${r.message_id}: ${r.status}${r.code ? ' · ' + r.code : ''}`)));
+        for (const { m, check } of checks) {
+            if (arr(v.results).some(r => r.message_id === (m.id || m.message_id) && r.status === 'queued')) {
+                check.checked = false;
+                check.disabled = true;
+            }
+        }
+        notice('Review results shown per message. Queued does not mean sent.');
+        await refresh(true);
+    }
+    finally {
+        approve.disabled = false;
+    } }, 'primary'); actions.append(approve, button('Deny selected', async () => { const message_ids = checks.filter(x => x.check.checked && !x.check.disabled).map(x => x.m.id || x.m.message_id); if (!message_ids.length)
+        return; const v = await tool('delivery_deny_texts', { message_ids }); results.replaceChildren(el('pre', '', JSON.stringify(v, null, 2))); for (const x of checks)
+        if (arr(v.results).some(r => r.message_id === (x.m.id || x.m.message_id) && r.status === 'denied')) {
+            x.check.disabled = true;
+            x.check.checked = false;
+        } await refresh(true); }), button('Later — keep action saved', () => sheet.close())); append(content, results, actions); dialog(title, content); }
+    function manualText(o) { const f = form('Prepare manual update', p => { const body = field(p, 'Exact body (footer is added by the server)', 'body', '', 'textarea'); body.maxLength = 480; body.required = true; return () => body.value; }, async (body) => { if (!await ask('Save this manual update as a pending text for separate review?'))
+        return; sheet.close(); await mutate('delivery_texts', { order_id: o.id, kind: 'update', body }, 'Manual update saved'); }); dialog(orderName(o), f); }
+    function showLink(title, url) { let u; try {
+        u = new URL(url);
+    }
+    catch {
+        throw Error('Invalid link returned');
+    } if (u.protocol !== 'https:')
+        throw Error('Unsafe link refused.'); const b = button('Open secure link', () => rpc('ui/open-link', { url: u.href })); dialog(title, b); }
+    function settings() { main.append(el('h2', '', 'Workspace settings')); if (!staff()) {
+        empty(main, 'Settings require an owner or dispatcher.');
+        return;
+    } const w = S.workspace; main.append(form('Brand, pins and hours', p => { const refs = {}; for (const [name, k, type] of [['Brand name', 'brand_name'], ['Logo HTTPS URL', 'logo_url'], ['Primary color', 'color_primary'], ['Accent color', 'color_accent'], ['Reply phone', 'reply_phone'], ['Timezone', 'tz'], ['Warehouse name', 'warehouse_name'], ['Warehouse address', 'warehouse_address'], ['Warehouse latitude', 'warehouse_lat', 'number'], ['Warehouse longitude', 'warehouse_lng', 'number'], ['Dump address', 'dump_address'], ['Dump latitude', 'dump_lat', 'number'], ['Dump longitude', 'dump_lng', 'number'], ['Day starts (minutes after midnight)', 'day_start_min', 'number'], ['Day ends (minutes after midnight)', 'day_end_min', 'number'], ['Slot minutes', 'slot_minutes', 'number'], ['Quiet hours start (minutes)', 'quiet_start_min', 'number'], ['Quiet hours end (minutes)', 'quiet_end_min', 'number']]) {
+        if (!owner() && ['tz', 'warehouse_name', 'warehouse_address', 'warehouse_lat', 'warehouse_lng', 'dump_address', 'dump_lat', 'dump_lng'].includes(k))
+            continue;
+        refs[k] = field(p, name, k, w[k], type);
+    } if (owner()) {
+        refs.sms_enabled = field(p, 'Enable SMS (every send still needs review)', 'sms_enabled', w.sms_enabled, 'checkbox');
+        for (const k of ['max_texts_per_day', 'token_ttl_days', 'retention_months'])
+            refs[k] = field(p, k.replaceAll('_', ' '), k, w[k], 'number');
+    } return () => Object.fromEntries(Object.entries(refs).map(([k, i]) => [k, i.type === 'checkbox' ? i.checked : i.type === 'number' ? (i.value === '' ? null : Number(i.value)) : i.value])); }, async (data) => { await mutate('delivery_bootstrap', { op: 'workspace_save', data }, 'Settings saved'); await bootstrap(S.ws); })); for (const entity of ['trucks', 'stores', 'reps'])
+        masterData(entity); templates(); if (owner()) {
+        members();
+        square();
+        sender();
+        orderTypes();
+    } }
+    function masterData(entity) { const d = el('details', 'card'), summary = el('summary', '', entity[0].toUpperCase() + entity.slice(1)); d.append(summary); const defs = entity === 'trucks' ? [['Name', 'name'], ['Capacity units', 'capacity_units', 'number'], ['Skills (comma separated)', 'skills'], ['Active', 'active', 'checkbox']] : entity === 'stores' ? [['Name', 'name'], ['Address', 'address'], ['Latitude', 'lat', 'number'], ['Longitude', 'lng', 'number'], ['Notes', 'notes', 'textarea']] : [['Name', 'name'], ['Store ID', 'store_id'], ['Phone', 'phone']]; function editor(row = {}) { return form(row.id ? 'Edit ' + row.name : 'Add ' + entity, p => { const refs = {}; for (const [label, k, type] of defs)
+        refs[k] = field(p, label, k, k === 'skills' ? arr(row[k]).join(', ') : row[k] ?? (k === 'active' ? true : ''), type); return () => Object.fromEntries(Object.entries(refs).filter(([k, i]) => i.value !== '' || i.type === 'checkbox').map(([k, i]) => [k, k === 'skills' ? i.value.split(',').map(x => x.trim()).filter(Boolean) : i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value])); }, async (data) => { await mutate('delivery_bootstrap', { op: entity + (row.id ? '_save' : '_create'), ...(row.id ? { id: row.id } : {}), data }, 'Saved'); sheet.close(); await bootstrap(S.ws); }); } for (const row of arr(S.boot[entity])) {
+        const r = el('div', 'row');
+        append(r, el('span', '', row.name), button('Edit', () => dialog('Edit ' + entity, editor(row))), button('Remove', async () => { if (await ask('Remove ' + row.name + '?')) {
+            await mutate('delivery_bootstrap', { op: entity + '_remove', id: row.id }, 'Removed');
+            await bootstrap(S.ws);
+        } }));
+        d.append(r);
+    } d.append(editor()); main.append(d); }
+    function templates() { const d = el('details', 'card'); d.append(el('summary', '', 'Text templates')); for (const t of arr(S.boot.templates)) {
+        const f = form(`${t.kind} · version ${t.version}`, p => { const body = field(p, 'Template body', 'body', t.body, 'textarea'), enabled = field(p, 'Enabled', 'enabled', t.enabled, 'checkbox'); if (!owner() && ['received', 'booked'].includes(t.kind))
+            enabled.disabled = true; const order = field(p, 'Order ID for preview', 'order_id'); p.append(button('Preview only', async () => { const v = await tool('delivery_template_edit', { op: 'preview', kind: t.kind, order_id: order.value }); dialog('Saved template preview — not sendable', el('pre', '', v.body)); })); return () => ({ body: body.value, ...(!enabled.disabled ? { enabled: enabled.checked } : {}) }); }, async (data) => { if (!await ask('Save this template wording? Sends still require separate review.'))
+            return; await mutate('delivery_template_edit', { op: 'save', kind: t.kind, ...data }, 'Template saved'); await bootstrap(S.ws); });
+        d.append(f);
+    } main.append(d); }
+    function members() { const d = el('details', 'card'); d.append(el('summary', '', 'Members and invitations'), button('Load members', async () => { const v = await tool('delivery_bootstrap', { op: 'members' }); S.members = arr(v.members); render(); })); for (const m of arr(S.members)) {
+        d.append(form(m.display_name || m.user_id, p => { const name = field(p, 'Display name', 'display_name', m.display_name), role = field(p, 'Role', 'role', m.role, 'text', ['owner', 'dispatcher', 'driver']); return () => ({ display_name: name.value, role: role.value }); }, data => mutate('delivery_bootstrap', { op: 'member_save', id: m.user_id, data }, 'Member saved')), button('Remove ' + (m.display_name || m.user_id), async () => { if (await ask('Remove this member?'))
+            await mutate('delivery_bootstrap', { op: 'member_remove', id: m.user_id }, 'Member removed'); }));
+    } d.append(form('Invite member', p => { const email = field(p, 'Email', 'email', '', 'email'), role = field(p, 'Role', 'role', 'driver', 'text', ['owner', 'dispatcher', 'driver']); return () => ({ email: email.value, role: role.value }); }, async (data) => { const v = await tool('delivery_bootstrap', { op: 'invite', data }); dialog('Invitation code — share privately', el('pre', '', v.invite?.code || 'No code returned')); })); main.append(d); }
+    function sender() { const d = el('section', 'card'); append(d, el('h2', '', 'Business SMS sender'), el('p', '', S.boot.sender_phone?.active ? 'An Android business sender is enrolled. This is registration status, not an online or delivery guarantee.' : 'No active business Android sender is connected.'), el('p', 'muted', 'On your Android phone, open the Allternit delivery sender setup. Sign in as the workspace owner, select this workspace and the business SIM, then complete native enrollment. The one-time credential stays in Android Keystore. The web app cannot enroll a sender.'), button('Refresh sender status', async () => { await bootstrap(S.ws); }), button('Remove active sender', async () => { if (await ask('Revoke the active business SMS sender for this workspace?'))
+        return mutate('delivery_bootstrap', { op: 'sender_phone_remove' }, 'Sender revoked'); })); main.append(d); }
+    function square() { const d = el('details', 'card'); d.append(el('summary', '', 'Square connection'), button('Connection status and locations', async () => { const v = await tool('delivery_square', { op: 'status' }); const body = el('div'); body.append(el('pre', '', JSON.stringify(v, null, 2))); for (const l of arr(v.locations))
+        body.append(button('Use ' + (l.name || l.id), () => mutate('delivery_square', { op: 'location', location_id: l.id }, 'Square location saved'))); dialog('Square status', body); }), button('Connect Square', async () => { const v = await tool('delivery_square', { op: 'connect' }); showLink('Connect your Square account', v.connect_url || v.authorize_url || v.auth_url || v.url); }), button('Disconnect Square', async () => { if (await ask('Disconnect Square for this workspace?'))
+        return mutate('delivery_square', { op: 'disconnect' }, 'Square disconnected'); })); main.append(d); }
+    function orderTypes() { const d = el('details', 'card'); d.append(el('summary', '', 'Order type requirements and triggers')); for (const t of arr(S.boot.order_types))
+        d.append(form(t.label || t.key, p => { const label = field(p, 'Label', 'label', t.label), received = field(p, 'Required on received (comma separated)', 'received', arr(t.required?.received).join(', ')), booked = field(p, 'Required on booked (comma separated)', 'booked', arr(t.required?.booked).join(', ')); const checks = arr(t.triggers).map(tr => ({ tr, input: field(p, `${tr.on} → ${tr.text} → ${tr.to}`, 'trigger', tr.enabled, 'checkbox') })); return () => ({ label: label.value, required: { received: received.value.split(',').map(s => s.trim()).filter(Boolean), booked: booked.value.split(',').map(s => s.trim()).filter(Boolean) }, triggers: checks.map(x => ({ ...x.tr, enabled: x.input.checked })) }); }, data => mutate('delivery_bootstrap', { op: 'order_type_save', id: t.id, data }, 'Order type saved'))); main.append(d); }
+    function stopGPS() { if (S.watch != null)
+        navigator.geolocation?.clearWatch(S.watch); S.watch = null; S.locationKey = null; }
+    function syncGPS() { const candidates = arr(S.today.routes).filter(c => arr(c.route.driver_ids).includes(S.boot.user_id)).flatMap(c => arr(c.stops).filter(s => s.status === 'en_route').map(s => ({ r: c.route, s }))); const active = candidates.length === 1 ? candidates[0] : null; const key = active ? `${S.ws}:${active.r.id}:${active.s.id}` : null; if (!S.opted || document.hidden || !active) {
+        stopGPS();
+        return;
+    } if (S.locationKey === key)
+        return; stopGPS(); if (!navigator.geolocation) {
+        notice('Location is unavailable on this host.', true);
+        return;
+    } S.locationKey = key; let last = 0; S.watch = navigator.geolocation.watchPosition(position => { if (document.hidden || !S.opted || S.locationKey !== key)
+        return; const now = Date.now(); if (now - last < 10000)
+        return; last = now; run(async () => { try {
+        await tool('delivery_ping', { route_id: active.r.id, stop_id: active.s.id, pings: [{ lat: position.coords.latitude, lng: position.coords.longitude, accuracy_m: Math.round(position.coords.accuracy), at: new Date(position.timestamp).toISOString() }] });
+    }
+    catch (e) {
+        stopGPS();
+        S.opted = false;
+        throw e;
+    } }); }, e => { stopGPS(); S.opted = false; notice('Location sharing stopped: ' + e.message, true); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }); }
+    window.addEventListener('message', event => { if (event.source !== parent || event.data?.jsonrpc !== '2.0')
+        return; const msg = event.data; if (msg.id != null && !msg.method) {
+        const p = pending.get(msg.id);
+        if (p) {
+            clearTimeout(p.timer);
+            pending.delete(msg.id);
+            msg.error ? p.reject(new Error(msg.error.message || 'Host request failed')) : p.resolve(msg.result);
+        }
+    }
+    else if (msg.method === 'ui/notifications/host-context-changed') {
+        const ctx = msg.params;
+        if (ctx?.theme)
+            document.documentElement.dataset.theme = ctx.theme;
+        if (ctx?.signedIn === false) {
+            stopGPS();
+            S.opted = false;
+            reset();
+            main.replaceChildren(el('p', '', 'Sign in to Allternit to use Delivery crew.'));
+        }
+    }
+    else if (msg.method === 'ui/resource-teardown') {
+        stopGPS();
+        disposeMaps();
+        for (const p of pending.values()) {
+            clearTimeout(p.timer);
+            p.reject(Error('App closed'));
+        }
+        pending.clear();
+        if (msg.id != null)
+            parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+    } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden)
+        stopGPS();
+    else
+        run(() => refresh(true)); });
+    window.addEventListener('pagehide', () => { stopGPS(); disposeMaps(); });
+    window.addEventListener('beforeunload', e => { stopGPS(); if (S.dirty) {
+        e.preventDefault();
+        e.returnValue = '';
+    } });
+    setInterval(() => refresh(true), 10000);
+    document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light';
+    if (window.ResizeObserver)
+        new ResizeObserver(() => parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: document.documentElement.scrollHeight, width: document.documentElement.clientWidth } }, '*')).observe(document.documentElement);
+    run(async () => { const v = await rpc('ui/initialize', { appInfo: { name: 'allternit-delivery', version: '1.0.0' }, appCapabilities: {}, protocolVersion: '2026-01-26' }); if (v.hostContext?.theme)
+        document.documentElement.dataset.theme = v.hostContext.theme; parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*'); await bootstrap(launch().workspace); });
+})();
+
+</script></body></html>

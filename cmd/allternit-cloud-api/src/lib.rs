@@ -69,6 +69,9 @@ pub const DEFAULT_CORS_ORIGINS: &[&str] = &[
 /// Production CORS decision: any configured origin on any route, or a
 /// Freeweights origin on a Freeweights route.
 pub fn cors_origin_allowed(origin: &str, path: &str, configured: &[String]) -> bool {
+    if routes::delivery::public_track::is_public_path(path) {
+        return origin == routes::delivery::public_track::track_origin();
+    }
     configured.iter().any(|allowed| allowed == origin)
         || (routes::freeweights::FREEWEIGHTS_CORS_ORIGINS.contains(&origin)
             && routes::freeweights::is_freeweights_cors_path(path))
@@ -114,6 +117,22 @@ async fn oauth_public_cors(request: axum::extract::Request, next: axum_middlewar
         headers.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("3600"));
     }
     response
+}
+
+// Tracking has its own IP/token/miss buckets at the outer delivery edge. Keep
+// the existing limiter and headers for every other public/crew/webhook route.
+async fn delivery_aware_public_rate_limit(
+    axum::extract::State(limiter): axum::extract::State<Arc<RateLimiter>>,
+    request: axum::extract::Request,
+    next: axum_middleware::Next,
+) -> axum::response::Response {
+    if routes::delivery::public_track::is_public_path(request.uri().path()) {
+        next.run(request).await
+    } else {
+        crate::middleware::rate_limit::rate_limit_middleware(
+            axum::extract::State(limiter), request, next,
+        ).await
+    }
 }
 
 /// API application state
@@ -778,7 +797,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         )))
         .layer(axum_middleware::from_fn_with_state(
             state.public_rate_limiter.clone(),
-            crate::middleware::rate_limit::rate_limit_middleware,
+            delivery_aware_public_rate_limit,
         ))
         .with_state(state.clone());
 
@@ -866,6 +885,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 axum::http::HeaderName::from_static("x-request-id"),
                 axum::http::HeaderName::from_static("x-next-cursor"),
                 axum::http::header::CONTENT_DISPOSITION,
+                axum::http::header::WWW_AUTHENTICATE,
             ])
             .allow_methods([
                 Method::GET,
@@ -893,6 +913,10 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 // Agency API: idempotent creates and SSE resume.
                 header::HeaderName::from_static("idempotency-key"),
                 header::HeaderName::from_static("last-event-id"),
+                // Stateless MCP delivery transport (also used by modern MCP clients).
+                header::HeaderName::from_static("mcp-protocol-version"),
+                header::HeaderName::from_static("mcp-method"),
+                header::HeaderName::from_static("mcp-name"),
                 // Delivery crew: the workspace picker and order revision checks.
                 header::HeaderName::from_static("x-delivery-workspace"),
                 header::IF_MATCH,
@@ -923,6 +947,11 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .layer(cors)
         // Outside the global CORS layer: the OAuth token endpoints answer any origin.
         .layer(axum_middleware::from_fn(oauth_public_cors))
+        // Tracking CORS/privacy also cover global CORS preflights and limiter errors.
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            routes::delivery::public_track::public_edge,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.metrics_state.clone(),
             crate::middleware::metrics::metrics_middleware,

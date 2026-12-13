@@ -1,0 +1,10 @@
+dag: dag_430510
+node: n_6847
+lane: S9
+status: implementation_written_awaiting_train_and_lane_integration
+notes: docs/DELIVERY_S9_NOTES.md
+preserved_integrated_s4_s5_s6: true
+verification_executed: rustfmt_parse_format_and_git_diff_check_only
+tests_written: true
+tests_executed: false
+builds_typechecks_suites_commits_pushes_deploys_agents: none
