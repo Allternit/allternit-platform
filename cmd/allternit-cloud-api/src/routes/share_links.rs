@@ -225,12 +225,12 @@ const VENDOR_WORDS: [&str; 3] = ["meta", "xai", "twitter"];
 const RESERVED_EXACT: [&str; 26] = [
     "admin", "api", "www", "mail", "live", "app", "apps", "auth", "login", "signin", "signup",
     "account", "billing", "support", "help", "status", "docs", "security", "root", "smtp",
-    "cdn", "static", "assets", "dashboard", "track", "xpressmen",
+    "cdn", "static", "assets", "dashboard", "track",
 ];
 
 /// D23: true when a (lower-cased) link name is ours, a vendor's or infrastructure's.
 pub fn reserved_name(label: &str) -> bool {
-    if label.starts_with("crew-") || RESERVED_EXACT.contains(&label) || OWN_BRANDS.iter().any(|b| label.contains(b)) {
+    if label.starts_with("site-") || label.starts_with("crew-") || RESERVED_EXACT.contains(&label) || OWN_BRANDS.iter().any(|b| label.contains(b)) {
         return true;
     }
     let words: Vec<&str> = label.split('-').filter(|w| !w.is_empty()).collect();

@@ -7,6 +7,8 @@ async fn submitted_request_links_private_evidence_and_invalidates_stale_revision
     let mut db = state.db.acquire().await.unwrap();
     for sql in [
  include_str!("../../../migrations_pg/085_artifacts_v2.sql"),
+ include_str!("../../../migrations_pg/109_artifact_library_archive.sql"),
+ include_str!("../../../migrations_pg/161_apps_mcp_2026.sql"),
  "SELECT set_config('search_path',current_schema() || ',public',false)",
  include_str!("../../../migrations_pg/184_delivery.sql"),
  "SELECT set_config('search_path',current_schema(),false)",
@@ -16,6 +18,7 @@ async fn submitted_request_links_private_evidence_and_invalidates_stale_revision
  include_str!("../../../migrations_pg/197_service_media.sql"),
  include_str!("../../../migrations_pg/198_service_brain.sql"),
  include_str!("../../../migrations_pg/199_service_journey.sql"),
+ include_str!("../../../migrations_pg/200_hosted_sites.sql"),
  "INSERT INTO artifacts(id,owner_id,kind,title) VALUES('app','owner','app','Test');
  INSERT INTO dl_workspaces(id,name,brand_name,created_by) VALUES('ws','Test','Test','owner');
  INSERT INTO dl_members(workspace_id,user_id,role) VALUES('ws','owner','owner');

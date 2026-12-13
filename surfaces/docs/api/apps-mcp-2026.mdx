@@ -6,7 +6,7 @@ description: The app package, permission tiers and consent routes, the x-alltern
 This page is the developer reference for apps and the 2026 MCP features. For the user view see [Make it an app](/guides/make-it-an-app). For the page runtime itself (storage, AI, sandbox) see [Page runtime API](/api/artifact-runtime).
 
 <Note>
-Every part is on by default. The flags `apps.shelf`, `apps.install`, `mcp.tasks`, `mcp.skills` and `share.live` stay as off switches only. Routes below are in cloud-api unless the heading says otherwise. Errors have the shape `{error, message}`.
+Public websites and managed services require explicit setup. Other features are on by default. The flags `apps.shelf`, `apps.install`, `mcp.tasks`, `mcp.skills` and `share.live` stay as off switches only. Routes below are in cloud-api unless the heading says otherwise. Errors have the shape `{error, message}`.
 </Note>
 
 ## App package
@@ -216,7 +216,7 @@ Public GET and POST use `/api/v2/public/forms/{handle}`. GET exposes the publish
 
 ## Service-enabled hosted forms
 
-This optional adapter requires migrations 195–199, a published form bound to a delivery workspace and an enabled service configuration. Keep artwork, business policy, service hours, catalog and agreements in app data. Only the public configuration projection is included in the renderer. Standard forms retain their existing submission contract.
+This optional adapter requires migrations 195–200, a published form bound to a delivery workspace and an enabled service configuration. Keep artwork, business policy, service hours, catalog and agreements in app data. Only the public configuration projection is included in the renderer. Standard forms retain their existing submission contract.
 
 Use the hosted origin for intake. The Worker forwards same-origin JSON to `POST /api/v2/public/forms/:handle/service`. Begin with `{"op":"begin","form":"customer"}` or the rep form. Keep the returned secret in the status URL fragment. Supply it as `session` in later bodies. Exclude bodies and fragments from telemetry. Handle conflicts by loading status and reviewing current values before retrying.
 
@@ -228,3 +228,31 @@ Use the hosted origin for intake. The Worker forwards same-origin JSON to `POST 
 - GET `/api/v2/artifacts/:id/google-reviews` reads one private page for the owner. Pass the opaque next token as cursor. Provision a verified location and owner-authorized OAuth grant in svc_google_locations. Store credentials server-side under BUSINESS_GOOGLE_CLIENT_ID, BUSINESS_GOOGLE_CLIENT_SECRET and BUSINESS_GOOGLE_REFRESH_ followed by the grant UUID without hyphens. This reader has no public posting operation.
 
 Configure the token encryption key before enabling service intake. Inspect the schedule and app policy, verify with synthetic data and keep deployment separate from enabling each app. Disable the service and form together to suspend public access. See [service requests](/guides/service-requests).
+
+## Public site runtime
+
+[Publish a website](/guides/public-sites) with migration 200 and the shared app host. A site binding stores a pointer to a published HTML app, a destination and grants. Keep tenant markup and artwork in the artifact or its data. Never embed a site renderer in the Worker or API.
+
+Owner GET and PUT `/api/v2/artifacts/:id/site` return revision, enabled, host, form_handle, capabilities, version and eligible. Use the current revision and published pin to enable. For a standalone site send the following shape.
+
+```json
+{"revision":0,"expected_version":1,"enabled":true,"form_handle":null,"capabilities":[]}
+```
+
+Re-read after 409. Disable with the current revision and enabled false. Publication requires link visibility, browser tier, link install scope, current policy and a compatible capability snapshot. GET `/api/v2/public/sites/:host` resolves the DNS label on every load and returns html, version, form_handle and capabilities. Append `?metadata=1` to omit html. A generated address uses site- followed by the 16-character app slug. Managed aliases use provisioned form records. GET `/api/v2/public/sites/:host/managed` distinguishes a legacy reservation (200), site-only reservation (204) and unreserved name (404). Reserve the alias before use and check DNS, existing links and app slugs. Do not reuse a crew, infrastructure or generated address.
+
+The opaque frame receives window.Allternit with version, route (no leading slash), href (without query), capabilities, has(id), and the public form projection or null. Use navigate('/path') or reload(). Keep private link tokens in fragments. Treat all public HTML as readable. The sandbox cannot access a signed-in session. Use inline code and data images or connected media. Do not rely on cookies, storage or external fetch.
+
+```js
+async function sendAnswers(formKey, answers, stableRequestId) {
+  const api = window.Allternit
+  if (!api?.has('forms')) throw Error('Connect a form first')
+  return api.submit(formKey, answers, stableRequestId)
+}
+```
+
+Use a UUID per submission and reuse it on retry. For service operations use `await Allternit.call(op, args)` for JSON or `await Allternit.request(op, args)` for a Response. Check availability and handle denied, stale and rate-limited requests. An example in the catalog describes the call shape. It cannot supply consent or a private session.
+
+### Adding capabilities
+
+GET `/api/v2/public/site-capabilities` returns capabilities with id, title, description, requires, operations and example. The initial set covers forms, requests, schedule, media, analysis, sign, feedback and showcase. Managed service sites need requests, schedule and media. To add a service operation, implement authorization and limits in the service, register a stable ID with dependencies and a copyable example in hosted_sites, and test direct API access, grants, revocation and older clients. The Worker derives the permitted operation list from this catalog. New connection types or transports need platform support. Site content and integrations that use already supported capabilities can ship as artifact versions alone.

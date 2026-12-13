@@ -259,6 +259,7 @@ internal fun AciAppsShelf() {
                         Text("Dismiss", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.heightIn(min = 44.dp).clickable { model.notice = null }.padding(8.dp))
                     }
                 }
+                com.allternit.feature.artifacts.SiteCapabilitiesButton()
                 ShelfSection("Made by you / your org", model.yours, "Apps you make, or your org shares, show up here.", model, context, ::open)
                 ShelfSection("From a connected server", model.servers, "Connect an MCP server and its apps show up here.", model, context, ::open)
                 LinksSection(model, context) { stopping = it }

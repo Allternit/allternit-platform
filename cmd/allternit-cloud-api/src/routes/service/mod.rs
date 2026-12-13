@@ -1,6 +1,6 @@
 //! App-bound service requests. Session secrets never double as order numbers.
 use super::{
-    artifacts_v2::hosted_forms,
+    artifacts_v2::{hosted_forms, hosted_sites},
     delivery::{self, public_track},
 };
 use crate::{artifacts::error::ArtifactError as Error, ApiState};
@@ -94,6 +94,7 @@ async fn asset(
     Path((handle, asset)): Path<(String, String)>,
 ) -> Result<Response> {
     let (id, _, _) = hosted_forms::service_form(&state, &handle).await?;
+    hosted_sites::authorize_service(&state.db, &handle, &id, None).await?;
     if !matches!(asset.as_str(), "catalog" | "removal") {
         return Err(Error::not_found());
     }
@@ -101,6 +102,7 @@ async fn asset(
     Ok((
         [
             ("content-type", "image/jpeg"),
+            ("cache-control", "private, no-store"),
             ("x-content-type-options", "nosniff"),
         ],
         image,
@@ -125,6 +127,7 @@ async fn public(
         return Err(bad());
     }
     let (artifact_id, spec, destination) = hosted_forms::service_form(&state, &handle).await?;
+    hosted_sites::authorize_service(&state.db, &handle, &artifact_id, Some(op)).await?;
     let (workspace,config):(String,Value)=sqlx::query_as("SELECT workspace_id,config FROM svc_config WHERE artifact_id=$1 AND enabled AND workspace_id=$2").bind(&artifact_id).bind(string(&destination,"workspace")).fetch_optional(&state.db).await?.ok_or_else(Error::not_found)?;
     let mut scope = Scope {
         workspace,

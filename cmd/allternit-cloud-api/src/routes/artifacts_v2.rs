@@ -65,6 +65,8 @@ pub mod app_handoff;
 mod artifact_render;
 #[path = "hosted_forms.rs"]
 pub(crate) mod hosted_forms;
+#[path = "hosted_sites.rs"]
+pub(crate) mod hosted_sites;
 
 pub(crate) type Result<T> = std::result::Result<T, ArtifactError>;
 
@@ -118,6 +120,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .merge(artifact_runtime::routes())
         .merge(artifact_render::routes())
         .merge(hosted_forms::routes())
+        .merge(hosted_sites::routes())
         .merge(app_handoff::routes())
 }
 

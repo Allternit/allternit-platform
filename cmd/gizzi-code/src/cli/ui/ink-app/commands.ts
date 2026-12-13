@@ -64,6 +64,7 @@ import { computers, connections, decisions, pods, pr, projects, routines, sleep 
 import live from './commands/live/index.js'
 import find from './commands/find/index.js'
 import grep from './commands/grep/index.js'
+import appCatalog from './commands/app/index.js'
 import artifact from './commands/artifact/index.js'
 import swarm from './commands/swarm/index.js'
 import mission from './commands/mission/index.js'
@@ -200,6 +201,7 @@ export const INTERNAL_ONLY_COMMANDS = [
 const COMMANDS = memoize((): Command[] => [
   addDir,
   alwaysApprove,
+  appCatalog,
   artifact,
   advisor,
   agents,
