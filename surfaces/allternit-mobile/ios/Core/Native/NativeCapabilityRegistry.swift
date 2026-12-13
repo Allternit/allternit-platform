@@ -9,12 +9,26 @@ import Foundation
 /// `device_access_off`), then the provider re-checks its own grants.
 @MainActor
 final class NativeCapabilityRegistry {
+    #if os(iOS)
+    /// Messages plus the four device providers that moved out of
+    /// `DeviceAccessService` (native-mac PLAN D3). The switch check reads the
+    /// switch alone: OS access is the provider's own check, so a denied OS
+    /// permission still answers `permission_denied`, as before the move.
+    static let shared = NativeCapabilityRegistry(
+        providers: [MessagesProvider.shared, CalendarProvider(), RemindersProvider(),
+                    ContactsProvider(), LocationProvider()],
+        isSwitchOn: { id in
+            guard let kind = DeviceAccessKind(rawValue: id) else { return false }
+            return DeviceAccessStore.shared.enabled[kind] == true
+        })
+    #else
     static let shared = NativeCapabilityRegistry(
         providers: [MessagesProvider.shared],
         isSwitchOn: { id in
             guard let kind = DeviceAccessKind(rawValue: id) else { return false }
             return DeviceAccessStore.shared.isAllowed(kind)
         })
+    #endif
 
     private let providers: [String: NativeCapabilityProvider]
     private let isSwitchOn: @MainActor (String) -> Bool
@@ -45,8 +59,13 @@ final class NativeCapabilityRegistry {
             throw AppPhoneRPCError(code: "permission_denied", message: "This request did not say which agent is asking.")
         }
         if !descriptor.methodsWithoutSwitch.contains(method), !isSwitchOn(descriptor.id) {
+            #if os(iOS)
+            let whereToTurnOn = "in Settings > Device Access on the iPhone"
+            #else
+            let whereToTurnOn = "for this Mac in Allternit Desktop > Settings > Device Access"
+            #endif
             throw AppPhoneRPCError(code: "device_access_off",
-                                   message: "\(descriptor.title) is switched off in Settings > Device Access on the iPhone.")
+                                   message: "\(descriptor.title) is switched off \(whereToTurnOn).")
         }
         return try await provider.invoke(method: method, params: params, caller: caller)
     }

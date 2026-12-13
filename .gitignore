@@ -170,3 +170,7 @@ buildServer.json
 
 # host-probe test fixtures are real files, not logs
 !platform/host-probe/fixtures/**/*.jsonl
+
+# native Mac host spike build output
+.dd-mac/
+surfaces/allternit-desktop/native/mac-host/build/
