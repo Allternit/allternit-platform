@@ -1,9 +1,9 @@
 ---
 title: Device Access
-description: "Let your bots read, add, change and delete calendar events and reminders, search contacts, and see your location, on your iPhone. Each type is off until you turn it on, and bots reach it only while the Allternit app is open."
+description: "Let your bots read, add, change and delete calendar events and reminders, search contacts, and see your location, on your iPhone and your Mac. Each type is off until you turn it on, and bots reach a device only while it is running Allternit."
 ---
 
-Device Access lets your bots use four things on your iPhone: **Calendar**, **Reminders**, **Contacts** and **Location**. It does not include Health. Each one is off until you turn it on, and you can turn it off at any time.
+Device Access lets your bots use four things on your iPhone and on your Mac: **Calendar**, **Reminders**, **Contacts** and **Location**. It does not include Health. Each one is off until you turn it on, and you can turn it off at any time.
 
 ## Turn it on
 
@@ -32,6 +32,59 @@ Adding, changing or deleting an event or a reminder always shows the change on y
 
 The **Location** switch gives bots your location. It is approximate by default (city level). A precise location asks you on the phone each time. A location is never saved to memory.
 
+## Your Mac
+
+Allternit Desktop on a Mac can give bots the same four types: **Calendar**, **Reminders**, **Contacts** and **Location**. Each one is off until you turn it on.
+
+### Turn it on
+
+1. In Allternit Desktop on the Mac, open **Settings → Devices**. Find **This Mac**.
+2. Switch on the types you want. The first time, macOS asks for permission, and the prompt names **Allternit**. Allow it.
+3. If you denied a type before, macOS does not ask again. The switch stays off and shows **Open System Settings**. Allow Allternit there, then switch it on here.
+
+Switches can be turned **on** only in Desktop on that Mac. The web app, the phone layout, the PWA, the iPhone and Android apps and `gizzi` show the Mac's state. A request to turn one on from any of them is refused. The first switch you turn on adds Allternit to your Mac's login items so it can start hidden at login. Turning all four off removes it.
+
+### What bots can do
+
+The tools are the same as for the iPhone, under `device.*` names, with a `device` field that picks the Mac or the phone. `device.list` shows every device a bot can use. If a call has no `device` and exactly one device can answer, it goes there. If two or more can, the bot is told to say which.
+
+Bots reading your Mac's calendar, reminders, contacts or location need no approval. Adding or deleting an event and adding or changing a reminder do.
+
+### Approving a write on the Mac
+
+A Mac write is held until you approve it on a full review screen that shows everything the bot will do: title, time, place, notes, and for a delete the name of the item.
+
+- **iPhone and Android**: the review sheet in the inbox.
+- **Desktop and web**: the inbox.
+- **Gizzi**: `gizzi device approve <id>` (see [gizzi device](/cli/device)).
+
+A notification, widget, Siri or Shortcuts cannot approve it. They can only deny. A hold expires after 30 minutes. After that nothing runs and the bot has to ask again. If the review text changed since you looked, the approval is refused and you review it again. A held write runs once, on the Mac, when Allternit Desktop is running.
+
+iPhone writes still show the prompt in Desktop, as before.
+
+### Turn it off from anywhere
+
+Turning a type **off** works from every surface: Desktop, the web app, the phone layout, the PWA, iPhone, Android and `gizzi device off`. If Desktop is not running, the off state is saved and applied the next time it connects.
+
+### Desktop must be running
+
+Bots reach your Mac through Allternit Desktop, which runs the tool gateway. If Desktop is quit, a bot's call is told the Mac is offline and to ask you to open Allternit Desktop. The Mac's background helper can stay running, but nothing can reach it until Desktop is open.
+
+### Shortcuts, Spotlight and the widget
+
+The Mac app adds three actions to Shortcuts and Spotlight: **Today's Events**, **My Reminders** and **Open Allternit**. A widget, **Allternit Today**, shows your next events and open reminders. Each shows only what its switch allows: with Calendar off there are no events, with Reminders off there are no reminders. {/* names and Spotlight result confirmed at the first train build (steps 15, 16) */}
+
+### Linux
+
+Linux has no local providers: there is no Linux calendar, reminders or contacts store that Allternit can read the same way every time, and location needs a service that is not on every Linux install. Linux Desktop has the shared tools only, and a Linux computer does not appear in `device.list`.
+
+## Windows
+
+{/* TODO step 17: confirm this section against the shipped Windows provider */}
+Windows Desktop reads **Calendar**, **Contacts** and **Location** through Windows. Turn them on in **Settings → Devices → This PC**, the same way as on the Mac. Windows asks for permission the first time. Reminders are not available on Windows, because Windows has no built-in reminders store: a bot that asks gets an "unknown method" answer. {/* TODO step 17: switch location and wording, and the "This PC" name, once the provider ships */}
+
+Writes are held for approval on a full review screen in the same way as on the Mac, and expire after 30 minutes. {/* TODO step 17: Windows hold wiring */} Windows needs Allternit installed with package identity so Windows can show the permission prompt. {/* TODO step 17: sparse MSIX identity */}
+
 ## Android
 
 Android has no device calendar tools. Bots use your account calendars through the calendar connector instead.
@@ -50,3 +103,9 @@ The bot reaches your iPhone through the same private connection as the screen an
 The tools are defined in `surfaces/allternit-desktop/src/main/phone-tools.ts` and handled in `phone-app-store.ts`. They call `POST /api/v1/phones/app/:phoneId/rpc` with `device.calendar.list`, `device.calendar.create`, `device.calendar.delete`, `device.reminders.list`, `device.reminders.create`, `device.reminders.update`, `device.contacts.search` or `device.location.get`. `device.location.get` takes `precision` and defaults to approximate when it is omitted. The route is validated in `cmd/allternit-api/src/phone_app.rs`. That route is Desktop-only and looks the phone up by account and phone id.
 
 The app reports which types are on in its `state` frame as `deviceAccess` (`calendar`, `reminders`, `contacts`, `location`, each true only when the switch is on and iOS allows it). The node refuses a `device.*` call for a type that isn't true with `device_access_off`, and the app checks again, answering `device_access_off` or `permission_denied`. Writes go through the Desktop approval dialog before they are sent. The app side is `Core/Device/` and `Features/Settings/DeviceAccessSettingsView.swift` in `surfaces/allternit-mobile/ios`.
+
+### Mac and Windows
+
+Desktop talks to a local host over a socket. Its code is `surfaces/allternit-desktop/src/main/device-tools.ts` (the `device.*` tools), `mac-host-service.ts` and `mac-host-client.ts`, and the host is `surfaces/allternit-mobile/ios/AllternitMac/` (switch state in `MacSwitchStore.swift`; the providers are shared with the iPhone app under `Core/Native/Device/`). The host is a nested login item, `Allternit.app` inside Desktop, and its name is never changed after release. Only the host's owner, Desktop, writes the switches (`device.access.set`); other surfaces ask cloud-api, which relays a turn-off and refuses a turn-on with 403 `widen_on_mac`.
+
+Mac writes become holds in `gateway_approvals` with action `mac device write` (`cmd/allternit-api/src/device_mac_holds.rs`). Each hold stores the full parameters and a `payloadHash`. The review screen must send the hash it showed, or the approval gets 409 `changed`. A past-expiry hold gets 409 `expired`, and any surface that is not a full review screen gets 409 `review_required`. Device states for the list come from cloud-api (`GET /api/v1/devices/capabilities`, `cmd/allternit-cloud-api/src/routes/device_capabilities.rs`). The settings UI is `src/views/settings/DeviceAccessMacSection.tsx` in allternit-ai. The full contract is `docs/contracts/CONTRACT-device-mac-2026-12-11.md`.

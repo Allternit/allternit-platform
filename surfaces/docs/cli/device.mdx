@@ -1,0 +1,29 @@
+---
+title: "gizzi device"
+description: "See your Macs and phones as bots see them, turn a capability off, and review Mac writes that are waiting for you."
+---
+
+`gizzi device` shows which devices bots can reach and what each one allows. It can turn a capability **off**. It cannot turn one on: that happens in Allternit Desktop on that Mac (see [Device Access](/guides/device-access)).
+
+```bash
+gizzi device list
+gizzi device describe <serial>
+gizzi device off <serial> <capability>
+gizzi device holds
+gizzi device approve <id>
+gizzi device deny <id>
+```
+
+| Command | What it does |
+|---|---|
+| `list` | Each device, whether it is online, and each capability as `on`, `off` or `needs setup`. `--json` prints the raw rows. |
+| `describe <serial>` | One device in full. Takes a serial or a name. |
+| `off <serial> <capability>` | Turns `calendar`, `reminders`, `contacts` or `location` off. Bots lose access at once. |
+| `on` | Prints where to turn it on. It does nothing else. |
+| `holds` | Mac writes (calendar and reminders) that bots want to make and that wait for your OK. |
+| `approve <id>` | Shows the whole request, then asks you to confirm before it approves. |
+| `deny <id>` | Refuses a held write. |
+
+Approving a Mac write needs a full review screen, and `gizzi device approve` is one. The request runs once, on the Mac, when Allternit Desktop is running. A hold expires after 30 minutes. If it expired or was changed after you looked, nothing runs and you review it again.
+
+You need to be signed in (`gizzi login`) and Allternit Desktop or `gizzi serve` must be reachable.

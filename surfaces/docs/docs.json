@@ -548,6 +548,7 @@
               "cli/apps",
               "cli/do",
               "cli/inbox",
+              "cli/device",
               "cli/team",
               "cli/tasks",
               "cli/doctor",

@@ -7409,6 +7409,33 @@
       ]
     },
     {
+      "id": "feature:native-mac-host",
+      "label": "Device access on the Mac and Windows (native host)",
+      "product": "product:allternit-desktop",
+      "status": "building",
+      "description": "Bots reach a person's Mac calendar, reminders, contacts and location through a native host (Allternit.app, a nested login item inside Allternit Desktop). Switches are turned on only in Desktop Settings > Devices > This Mac (macOS names the app Allternit in its prompt); every other surface can only turn one off (403 widen_on_mac). Desktop gateway tools device.list, device.describe, device.calendar.*, device.reminders.*, device.location.get, device.contacts.search take a device serial (mac:, app:, win:). Mac writes become holds (action 'mac device write', 30 minutes, payloadHash) approved only on a full review screen: iPhone and Android sheet, Desktop and web inbox, gizzi device approve. Cloud-api stores device capability states (GET /api/v1/devices/capabilities) for the web, phone, PWA and Gizzi. Mac Shortcuts and Spotlight actions and the Allternit Today widget follow the switches. Windows uses WinRT providers (calendar, contacts, location; no reminders) and may need a sparse MSIX identity. Linux has no local providers. Paths not listed until they merge: native-mac branches for the host (surfaces/allternit-mobile/ios/AllternitMac MacSwitchStore.swift, Core/Native/Device providers, Core/Device/MacDeviceStore.swift, Features/Decisions/Views/DeviceWriteReviewView.swift), Android DevicePages.kt and DeviceWriteReview.kt, allternit-api device_mac_holds.rs, cloud-api routes/device_capabilities.rs and migration 190, gizzi-code cli/commands/device.ts, allternit-ai src/views/settings/DeviceAccessMacSection.tsx and src/components/inbox/DeviceWriteHoldReview.tsx, Windows native/device-win.",
+      "touches": [
+        "allternit/surfaces/allternit-desktop/src/main/device-tools.ts",
+        "allternit/surfaces/allternit-desktop/src/main/mac-host-service.ts",
+        "allternit/surfaces/allternit-desktop/src/main/mac-host-client.ts",
+        "allternit/surfaces/allternit-desktop/scripts/embed-mac-host.cjs",
+        "allternit/surfaces/allternit-mobile/ios/AllternitMac",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/messages_mac.rs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-12",
+          "note": "Eoj: G1 go. Route 1, native host inside Allternit Desktop as a nested login item named Allternit, never renamed after release. Switches widen only in Desktop; Mac writes approved on any full review screen and expire after 30 minutes. Windows may use a sparse MSIX for identity. Linux location N/A. Mac Messages stays out. Unbuilt on a train; docs describe the feature as it will ship."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-device-mac-2026-12-11.md",
+        "allternit/surfaces/docs/guides/device-access.mdx",
+        "allternit/surfaces/docs/cli/device.mdx"
+      ]
+    },
+    {
       "id": "feature:delivery-crew",
       "label": "Delivery crew: orders, routes, tracking and approved texts",
       "product": "product:ai-allternit",
