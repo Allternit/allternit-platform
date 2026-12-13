@@ -619,7 +619,7 @@ mod tests {
             include_str!("../../../migrations_pg/197_service_media.sql"),
             include_str!("../../../migrations_pg/198_service_brain.sql"),
             "INSERT INTO artifacts(id,owner_id,kind,title) VALUES('app','owner','app','Test');
-             INSERT INTO dl_workspaces(id,name,created_by) VALUES('ws','Test','owner');
+             INSERT INTO dl_workspaces(id,name,brand_name,created_by) VALUES('ws','Test','Test','owner');
              INSERT INTO dl_members(workspace_id,user_id,role) VALUES('ws','owner','owner');
              INSERT INTO hosted_forms(artifact_id,handle,spec,enabled) VALUES('app','test','{}',true);
              INSERT INTO svc_config(artifact_id,workspace_id,enabled) VALUES('app','ws',true);

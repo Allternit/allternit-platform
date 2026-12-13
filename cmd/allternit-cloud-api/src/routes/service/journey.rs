@@ -650,11 +650,12 @@ mod tests {
     #[test]
     fn drafts_do_not_copy_private_reports_or_unknown_events() {
         let mut event = json!({"kind":"return_requested","recipient":"rep","id":"service-1",
-            "payload":{"comment":"private"},"actor":"private"});
+            "payload":{"comment":"confidential-report-123"},"actor":"actor-456"});
         let message = draft(&event).unwrap();
         assert_eq!(message["to_role"], "rep");
         assert_eq!(message["requires_approval"], true);
-        assert!(!message.to_string().contains("private"));
+        assert!(!message.to_string().contains("confidential-report-123"));
+        assert!(!message.to_string().contains("actor-456"));
         event["kind"] = json!("review_received");
         assert!(draft(&event).is_none());
     }
