@@ -7407,6 +7407,30 @@
         "allternit/surfaces/docs/guides/iphone-native-bridge.mdx",
         "allternit/surfaces/docs/api/phone-messages.mdx"
       ]
+    },
+    {
+      "id": "feature:delivery-native",
+      "label": "Delivery native business sender and exact review",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Owner-enrolled Android business SIM dispatches individually approved texts through an explicit locked-screen remoteMessaging foreground service; iOS reviews, native photo drafts deep-link to Delivery, Gizzi uses consented MCP OAuth and hands unproved review to the first-party host.",
+      "touches": [
+        "allternit/surfaces/allternit-mobile/android/feature/delivery",
+        "allternit/surfaces/allternit-mobile/ios/Core/Delivery",
+        "allternit/cmd/gizzi-code/src/cli/work/delivery.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-11",
+          "note": "S15 overrides UI-only polling with an owner-started/stoppable foreground business sender independent of route location. No boot restart, uncertain resend or standing SMS approval."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/DELIVERY_S15_TASK.md",
+        "allternit/docs/contracts/CONTRACT-delivery-2026-12-11.md",
+        "allternit/surfaces/docs/api/delivery-native.mdx"
+      ]
     }
   ],
   "journeys": [

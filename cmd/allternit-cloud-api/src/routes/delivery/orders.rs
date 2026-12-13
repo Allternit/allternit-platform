@@ -119,7 +119,7 @@ fn seed_triggers(key: &str) -> Value {
     ];
     if key != "removal_only" {
         t.push(
-            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": false }),
+            json!({ "on": "picked_up", "text": "picked_up", "to": "customer", "enabled": true }),
         );
     }
     if key != "transfer" {
@@ -378,6 +378,7 @@ impl Locked {
 }
 
 pub async fn lock_order(conn: &mut PgConnection, ws: &str, id: &str) -> DlResult<Locked> {
+    texts::lock(conn, ws).await?;
     let row: Option<(Value, Value)> = sqlx::query_as(
         "SELECT to_jsonb(o.*), to_jsonb(t.*) FROM dl_orders o JOIN dl_order_types t ON t.id = o.type_id \
          WHERE o.id = $1 AND o.workspace_id = $2 FOR UPDATE OF o",
@@ -859,9 +860,10 @@ pub async fn order_bundle(conn: &mut PgConnection, ws: &str, id: &str) -> DlResu
            'stops', COALESCE((SELECT jsonb_agg(to_jsonb(st.*) ORDER BY st.seq) FROM dl_stops st WHERE st.order_id = o.id), '[]'::jsonb), \
            'events', COALESCE((SELECT jsonb_agg(to_jsonb(e.*) ORDER BY e.at, e.id) FROM dl_events e WHERE e.order_id = o.id), '[]'::jsonb), \
            'attempts', COALESCE((SELECT jsonb_agg(to_jsonb(a.*) ORDER BY a.at) FROM dl_attempts a WHERE a.order_id = o.id), '[]'::jsonb), \
-           'messages', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'kind', m.kind, 'status', m.status, \
+           'messages', COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', m.id, 'kind', m.kind, 'status', m.status, \
                'to_last4', m.to_last4, 'expires_at', m.expires_at, \
-               'body', CASE WHEN m.status IN ('held', 'queued') THEN m.body END) ORDER BY m.created_at) \
+               'recipient_e164', CASE WHEN m.status IN ('held','queued') THEN m.to_e164 END, \
+               'body', CASE WHEN m.status IN ('held', 'queued') THEN m.body END)) ORDER BY m.created_at) \
                FROM dl_messages m WHERE m.order_id = o.id), '[]'::jsonb), \
            'payment', (SELECT jsonb_build_object('url', p.url, 'amount_cents', p.amount_cents, 'status', p.status) \
                FROM dl_payment_links p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1), \
@@ -884,11 +886,16 @@ async fn fetch(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     ctx.need_some(Cap::OrdersRead)?;
-    let mut conn = state.db.acquire().await?;
+    let mut conn = state.db.begin().await?;
+    texts::lock(&mut conn, &ctx.workspace_id).await?;
+    let swept = texts::sweep(&mut conn, &ctx.workspace_id).await?;
     if !ctx.is_staff() && !driver_sees_order(&mut conn, &ctx.user_id, &id).await? {
         return Err(DlError::forbidden());
     }
-    Ok(Json(order_bundle(&mut conn, &ctx.workspace_id, &id).await?).into_response())
+    let result = order_bundle(&mut conn, &ctx.workspace_id, &id).await?;
+    conn.commit().await?;
+    fire(&state.db, &ctx.workspace_id, swept);
+    Ok(Json(result).into_response())
 }
 
 async fn create(
@@ -1180,6 +1187,7 @@ pub async fn run_transition(
     let order = to_status(&mut tx, ctx, &l, to, dry, None, &mut emits, &mut holds).await?;
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(json!({ "order": order, "pending_texts": holds, "approved": approved }))
 }
@@ -1318,6 +1326,7 @@ pub async fn run_book(
     }
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(
         json!({ "order": l.order, "pending_texts": holds, "approved": approved, "tracking": tracking }),
@@ -1600,6 +1609,7 @@ pub async fn run_stop_action(
         .to_string();
     let dry = flag(b, "dry_run");
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     let row: Option<(Value, Value)> = sqlx::query_as(
         "SELECT to_jsonb(st.*), to_jsonb(r.*) FROM dl_stops st JOIN dl_routes r ON r.id = st.route_id \
          WHERE st.id = $1 AND r.workspace_id = $2 FOR UPDATE OF st",
@@ -1798,6 +1808,7 @@ pub async fn run_stop_action(
     }
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(state, ctx, b).await?;
     Ok(json!({ "stop": stop_now, "order": order, "pending_texts": holds, "approved": approved }))
 }
@@ -1969,7 +1980,7 @@ mod tests {
             .collect();
         assert_eq!(
             enabled,
-            vec!["received", "booked", "on_the_way", "delivered"]
+            vec!["received", "booked", "picked_up", "on_the_way", "delivered"]
         );
         let transfer = types
             .iter()

@@ -67,6 +67,7 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : ComponentActivity() {
     /** Debug "Continue without signing in" (iOS skipAuth): the home without a session. */
+    private var deliveryLink by mutableStateOf<com.allternit.feature.delivery.DeliveryOpenTarget?>(null)
     private var skippedAuth by mutableStateOf(false)
     /** A document opened with Allternit from another app (iOS onOpenURL, LocalDocumentView). */
     private var openedDocument by mutableStateOf<android.net.Uri?>(null)
@@ -110,6 +111,11 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
         // Product activity: flush the queue while the leaving account's token still works, then clear it.
         AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
+        AllternitAuth.addSignOutHook {
+            com.allternit.feature.delivery.DeliverySender.signOut(applicationContext)
+            com.allternit.feature.delivery.DeliveryTracking.stop(applicationContext)
+            com.allternit.feature.delivery.DeliverySession.workspace = null
+        }
         // D2-13g app lock: locked at launch when it is on (once per process, not on rotation).
         AppLock.start(applicationContext)
         enableEdgeToEdge()
@@ -203,6 +209,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     }
+                    if (state is AuthState.SignedIn) deliveryLink?.let { uri ->
+                        com.allternit.feature.chat.DeliveryAppScreen(uri.intake, uri.workspace) { deliveryLink = null }
+                    }
                     openedDocument?.let { uri ->
                         com.allternit.feature.office.LocalDocumentScreen(uri, onClose = { openedDocument = null })
                     }
@@ -257,6 +266,11 @@ class MainActivity : ComponentActivity() {
      */
     private fun readSystemLink(intent: Intent) {
         val uri = intent.data ?: return
+        if (intent.action == Intent.ACTION_VIEW) com.allternit.feature.delivery.DeliveryLinks.parse(uri.toString())?.let {
+            deliveryLink = it
+            intent.data = null
+            return
+        }
         if (readGiftLink(intent, uri)) return
         if (intent.action != Intent.ACTION_VIEW || uri.scheme != com.allternit.feature.system.SystemLinks.SCHEME) return
         val segments = listOfNotNull(uri.host) + uri.pathSegments

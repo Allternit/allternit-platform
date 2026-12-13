@@ -771,6 +771,30 @@
       "label": "Project session membership",
       "kind": "module",
       "path": "allternit/cmd/allternit-api/src/project_session_routes.rs"
+    },
+    {
+      "id": "allternit/surfaces/allternit-mobile/android/feature/delivery",
+      "label": "Delivery Android sender and review",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-mobile/android/feature/delivery"
+    },
+    {
+      "id": "allternit/surfaces/allternit-mobile/ios/Core/Delivery",
+      "label": "Delivery iOS review and location",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-mobile/ios/Core/Delivery"
+    },
+    {
+      "id": "allternit/cmd/gizzi-code/src/cli/work/delivery.ts",
+      "label": "Delivery Gizzi OAuth and review handoff",
+      "kind": "module",
+      "path": "allternit/cmd/gizzi-code/src/cli/work/delivery.ts"
+    },
+    {
+      "id": "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs",
+      "label": "Delivery private sender outbox",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs"
     }
   ],
   "edges": [
@@ -2274,6 +2298,36 @@
         "allternit-ai/src/shell",
         "allternit/surfaces/allternit-desktop/src/preload/index.ts",
         "allternit/surfaces/docs/api/aci.mdx"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android/feature/delivery",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs",
+      "kind": "Delivery workspace-scoped Clerk session; Android private device/sender credential; native exact-review proof, Gizzi OAuth has no SMS approval capability",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/delivery",
+        "allternit/docs/contracts/CONTRACT-delivery-2026-12-11.md",
+        "allternit/surfaces/docs/api/delivery-native.mdx"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios/Core/Delivery",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs",
+      "kind": "Delivery workspace-scoped Clerk session; Android private device/sender credential; native exact-review proof, Gizzi OAuth has no SMS approval capability",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Core/Delivery",
+        "allternit/docs/contracts/CONTRACT-delivery-2026-12-11.md",
+        "allternit/surfaces/docs/api/delivery-native.mdx"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/cli/work/delivery.ts",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/delivery/outbox.rs",
+      "kind": "Delivery workspace-scoped Clerk session; Android private device/sender credential; native exact-review proof, Gizzi OAuth has no SMS approval capability",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/cli/work/delivery.ts",
+        "allternit/docs/contracts/CONTRACT-delivery-2026-12-11.md",
+        "allternit/surfaces/docs/api/delivery-native.mdx"
       ]
     }
   ]

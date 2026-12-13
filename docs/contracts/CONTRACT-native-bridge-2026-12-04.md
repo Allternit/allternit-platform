@@ -304,3 +304,15 @@ Android has no iMessage. The same `phone.messages.*` tools, envelope, error code
 - Events: `phone.messages.*` are in the cloud REGISTRY (C2), but the runtime does not forward them yet (`events_feed::classify` has no kind for them). The activity table holds the same facts.
 - C5: field shapes from the device matrix; mark frozen.
 - UNVERIFIED until Phase 0: every phone result field above, stable message ids, `found_outgoing` evidence, locked and background behaviour.
+
+
+## 13. Delivery send source (added 2026-12-11)
+
+A second send source, `delivery`, is allowed for the Delivery crew product. It does not use the `phone.messages` tools, the `phone_message_send_jobs` table, `phone.sms.send` or `phone.actions.run`, so the phone guard, `NEVER_GRANTED` and D7 are unchanged and agents still cannot send a text.
+
+- **Recipient (D7 amended).** A `delivery` send names an order, never a free number. The recipient is the verified customer number or the rep number stored on that order. `no_prior_thread` does not apply; the number check against the order replaces it.
+- **Jobs (D3 amended).** `delivery` jobs live in cloud table `dl_messages` and are dispatched by the workspace's registered Android phone through the Allternit app, not by the owner's Desktop runtime. The Desktop need not be online.
+- **Rules that still hold, unchanged.** Rule 1: every text needs its own approval, bound to a hash; no standing approval; `SILENT_SEND_PROVEN` stays false. Rule 2: only a full review surface approves, and `delivery_app` (the Delivery app screen that shows the exact text and number) is added to the list for this source only. Rule 3: a hold expires at 30 minutes. Rule 6: `unknown` is never retried. Rule 7: one key per send (`order_id + kind` live-unique). Rule 8: the approval binds to `body_hash` (`delivery.sms/v1`, which also covers the number).
+- **Rules replaced for this source.** Rule 4 (groups) does not apply: only 1:1 numbers on an order. Rule 5 (`no_prior_thread`) is replaced by the order's own number. The per-conversation rate limit (5 per hour) is replaced by one live text per kind per order, 3 `update` texts per order, and a per-workspace daily cap.
+- **Additions.** A workspace kill switch, quiet hours, an opt-out list honoured on inbound STOP, and the first-text footer "Reply STOP to opt out.". S8 conservatively includes that footer on every text, because terminal rows discard recipient PII and mutable order records cannot establish historical recipient identity.
+- **Contract reference.** `docs/contracts/CONTRACT-delivery-2026-12-11.md` §11, including the S8 wire amendments in §11.10. Exact recipient review exposes `recipient_e164` only on authorized held/queued review responses. Registration issues a sender-scoped secret once to the human owner's native setup flow; Android keeps it in secure storage. No model tool, log, event, push or terminal message summary may carry that secret or full recipient.
