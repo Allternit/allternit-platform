@@ -152,9 +152,9 @@ infrastructure/mesh/tsnet-ios/Harness/harness
 
 # Desktop Cloud proof videos — keep markdown notes in git, store videos elsewhere
 # (they are multi-gigabyte screen recordings, not source code)
-docs/desktop-cloud-mvp/*.mp4
-docs/desktop-cloud-mvp/*.webm
-docs/desktop-cloud-mvp/*.mov
+docs/archive/desktop-cloud-mvp/*.mp4
+docs/archive/desktop-cloud-mvp/*.webm
+docs/archive/desktop-cloud-mvp/*.mov
 
 # runtime state — never commit
 .logs/

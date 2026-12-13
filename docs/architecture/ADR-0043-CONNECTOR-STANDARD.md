@@ -8,7 +8,7 @@
 
 Allternit will operate one connector standard: `cmd/allternit-api/src/connector_routes.rs` (catalog, auth, connection state) fronting two backends — the Rust-native path for the curated 3 (github/notion/slack: `local_cli`/`oauth2`/`device_flow`/`api_key`, tokens sealed by `token_crypto.rs`) and the vendored open-connector sidecar (`services/open-connector`, self-hosted, Apache-2.0, no third-party runtime dependency — see `services/open-connector/PROVENANCE.md`) for every other connector.
 
-The catalog is the union of Allternit's legacy 181-entry list and every provider the sidecar supports (1,063 as of this ADR), currently 1,137 entries, 1,064 of them genuinely connectable — not the 181-entry, 3-working state this replaces (see `docs/gap-analysis/OPEN_CONNECTOR_GAP_ANALYSIS.md`).
+The catalog is the union of Allternit's legacy 181-entry list and every provider the sidecar supports (1,063 as of this ADR), currently 1,137 entries, 1,064 of them genuinely connectable — not the 181-entry, 3-working state this replaces (see `docs/archive/gap-analysis/OPEN_CONNECTOR_GAP_ANALYSIS.md`).
 
 Per-user isolation is enforced entirely in the Rust layer: the sidecar is architecturally a local single-user server, so every proxied call passes the Allternit `user_id` as `connectionName`/`x-oo-connector-alias`. The sidecar is the token vault for everything it handles; `connector_connections` (SQLite, `backend` column) is an index only for sidecar-backed rows — real secrets never land in Rust's database for those.
 

@@ -2,14 +2,14 @@
 
 **Agent:** Kimi (k3 model)
 **Worktree:** this repo
-**Deliverable:** `docs/kimi-audit/KIMI_AUDIT.json` and `docs/kimi-audit/KIMI_AUDIT.md`
+**Deliverable:** `docs/archive/kimi-audit/KIMI_AUDIT.json` and `docs/archive/kimi-audit/KIMI_AUDIT.md`
 
 ## Context
 
 We have crawled the Kimi API Platform docs (`platform.moonshot.cn/docs`) and produced a structured capability catalog:
 
-- `docs/kimi-audit/kimi_catalog.json` — 75 pages, ~428 feature headings.
-- `docs/kimi-audit/kimi_summary.md` — category/page summary.
+- `docs/archive/kimi-audit/kimi_catalog.json` — 75 pages, ~428 feature headings.
+- `docs/archive/kimi-audit/kimi_summary.md` — category/page summary.
 
 Allternit is an enterprise agentic operating system. Key docs:
 
@@ -30,7 +30,7 @@ Kimi's docs cover:
 
 ## Instructions
 
-1. Read `docs/kimi-audit/kimi_summary.md` and skim `docs/kimi-audit/kimi_catalog.json`.
+1. Read `docs/archive/kimi-audit/kimi_summary.md` and skim `docs/archive/kimi-audit/kimi_catalog.json`.
 
 2. Explore the Allternit codebase to find existing equivalent capabilities. Look at:
    - `cmd/allternit-api/src/llm_gateway/` — OpenAI-compatible gateway.
@@ -46,7 +46,7 @@ Kimi's docs cover:
    - `gap` — Allternit has nothing equivalent.
    - `not-applicable` — Kimi-specific (e.g., Kimi K3 model itself, Kimi-specific pricing, legal agreements).
 
-4. Produce `docs/kimi-audit/KIMI_AUDIT.json` with this schema:
+4. Produce `docs/archive/kimi-audit/KIMI_AUDIT.json` with this schema:
 
 ```json
 {
@@ -69,7 +69,7 @@ Kimi's docs cover:
 }
 ```
 
-5. Produce a human-readable `docs/kimi-audit/KIMI_AUDIT.md` summarizing the audit, top gaps, and quick wins.
+5. Produce a human-readable `docs/archive/kimi-audit/KIMI_AUDIT.md` summarizing the audit, top gaps, and quick wins.
 
 ## Constraints
 
@@ -80,15 +80,15 @@ Kimi's docs cover:
 
 ## Completion sentinel
 
-When finished, write `docs/kimi-audit/KIMI_AUDIT_NOTES.md` starting with YAML frontmatter:
+When finished, write `docs/archive/kimi-audit/KIMI_AUDIT_NOTES.md` starting with YAML frontmatter:
 
 ```yaml
 ---
 status: done
 files_changed:
-  - docs/kimi-audit/KIMI_AUDIT.json
-  - docs/kimi-audit/KIMI_AUDIT.md
-  - docs/kimi-audit/KIMI_AUDIT_NOTES.md
+  - docs/archive/kimi-audit/KIMI_AUDIT.json
+  - docs/archive/kimi-audit/KIMI_AUDIT.md
+  - docs/archive/kimi-audit/KIMI_AUDIT_NOTES.md
 deviations: []
 remaining: []
 ---

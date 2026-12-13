@@ -2,7 +2,7 @@
 
 **Status:** Architecture research locked for AllternitOS v2  
 **Date:** August 1, 2026  
-**Companion:** `docs/Future_Blueprints/BLUEPRINT-ALLTERNIT_AGENTIC_OS_V2.md`
+**Companion:** `docs/archive/Future_Blueprints/BLUEPRINT-ALLTERNIT_AGENTIC_OS_V2.md`
 
 ## Executive conclusion
 
