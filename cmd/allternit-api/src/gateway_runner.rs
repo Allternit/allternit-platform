@@ -1203,7 +1203,7 @@ pub fn list_approvals(db: &DbHandle, owner: &str, thread_id: &str, state: Option
 /// and the authority kernel resolves the linked `approval_requests` row first (one approve/deny
 /// receipt, plan step 11a), before anything is forwarded or sent.
 ///
-/// A text hold ([`is_text_action`]: a phone text or a Mac iMessage) is never approved here:
+/// A text hold ([`is_text_action`]: a phone text, a Mac iMessage or a Mac device write) is never approved here:
 /// 409 `REVIEW_REQUIRED`, before the kernel is touched. Only the inbox's full review surface
 /// approves one ([`respond_reviewed_text`]). Deny works here for every approval.
 pub async fn respond_approval(
@@ -1274,10 +1274,11 @@ async fn resolve_and_finish(
     finish_respond(db, tx, owner, approval_id, decision, actor, ap).await
 }
 
-/// A held text: a phone text (`phone_messages::ACTION`) or a Mac iMessage
-/// (`messages_mac::ACTION`). Approved only from a full review surface.
+/// A hold approved only from a full review surface: a phone text (`phone_messages::ACTION`), a
+/// Mac iMessage (`messages_mac::ACTION`) or a Mac device write (`device_mac_holds::ACTION`,
+/// CONTRACT-device-mac §8). Every other approve path answers 409 `REVIEW_REQUIRED`.
 pub fn is_text_action(action: &str) -> bool {
-    action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION
+    action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION || action == crate::device_mac_holds::ACTION
 }
 
 /// Is this approval a held text ([`is_text_action`])?
