@@ -2671,6 +2671,15 @@
       "auth": "api_key"
     },
     {
+      "id": "allternit-delivery",
+      "name": "Delivery crew",
+      "category": "Operations",
+      "blurb": "Order photos, booking, routes, truck loads and exact customer text review.",
+      "auth": "session",
+      "interactive": true,
+      "server_url": "https://api.allternit.com/mcp/delivery"
+    },
+    {
       "id": "demodesk",
       "name": "Demodesk",
       "category": "Productivity",

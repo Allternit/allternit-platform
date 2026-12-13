@@ -1,0 +1,3 @@
+data/
+.env
+vroom-conf/*.log

@@ -1128,7 +1128,7 @@ export namespace MCP {
    */
   export async function startAuth(mcpName: string): Promise<{ authorizationUrl: string }> {
     const cfg = await Config.get()
-    const mcpConfig = cfg.mcp?.[mcpName]
+    const mcpConfig = withBundled(cfg.mcp)[mcpName]
 
     if (!mcpConfig) {
       throw new Error(`MCP server not found: ${mcpName}`)
@@ -1333,7 +1333,7 @@ export namespace MCP {
    */
   export async function supportsOAuth(mcpName: string): Promise<boolean> {
     const cfg = await Config.get()
-    const mcpConfig = cfg.mcp?.[mcpName]
+    const mcpConfig = withBundled(cfg.mcp)[mcpName]
     if (!mcpConfig) return false
     if (!isMcpConfigured(mcpConfig)) return false
     return mcpConfig.type === "remote" && mcpConfig.oauth !== false

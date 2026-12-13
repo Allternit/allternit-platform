@@ -1777,6 +1777,14 @@ async fn public_app(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response> {
+    // A registered first-party launch link exposes no workspace or member details.
+    if slug.starts_with("crew-") && slug.len()==37 && slug[5..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dl_app_links l JOIN dl_workspaces w ON w.id=l.workspace_id WHERE l.slug=$1 AND w.deleted_at IS NULL)")
+            .bind(&slug).fetch_one(&state.db).await?;
+        if !active {return Err(ArtifactError::not_found())}
+        return Ok(([(header::CACHE_CONTROL,"private, no-store"),(header::HeaderName::from_static("x-robots-tag"),"noindex")],
+            Json(json!({"slug":slug,"name":"Delivery crew","tier":"app","install":false,"launch":"delivery"}))).into_response());
+    }
     let row = resolve_public_app(&state, &slug).await?;
     let tier = row.app.app_permission_tier.clone().ok_or_else(ArtifactError::not_found)?;
     // Signed in is optional: it only widens `install` for the owner and the org.

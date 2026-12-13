@@ -78,7 +78,10 @@ fn tier_rank(t: &str) -> usize {
 /// Capability names in a snapshot or a grant: the lane 13 object shape or an array of names
 /// (storage, ai, tasks, events, skill, connector:<c>/<t>).
 fn capability_names(snapshot: &Value) -> Vec<String> {
-    crate::routes::artifacts_v2::artifact_runtime::capability_set(snapshot).into_iter().collect()
+    let mut names: Vec<String> = crate::routes::artifacts_v2::artifact_runtime::capability_set(snapshot).into_iter().collect();
+    // Only the reserved first-party resolve branch supplies this object key.
+    if snapshot["location"] == true && !names.iter().any(|n| n == "location") { names.push("location".into()); }
+    names
 }
 
 fn added_capabilities(snapshot: &Value, granted: &Value) -> Vec<String> {
@@ -251,7 +254,7 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
     .bind(org)
     .fetch_all(&state.db)
     .await?;
-    let servers: Vec<Value> = vendors
+    let mut servers: Vec<Value> = vendors
         .iter()
         .map(|v| {
             json!({
@@ -270,6 +273,15 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
         })
         .collect();
 
+    // Reserved first-party app. No vendor row can nominate its connector or location grant.
+    let install: Option<(String, bool)> = sqlx::query_as(
+        "SELECT granted_tier, pinned FROM app_installs WHERE user_id = $1 AND app_kind = 'vendor' AND app_ref = 'delivery'",
+    ).bind(&caller.user_id).fetch_optional(&state.db).await?;
+    servers.insert(0, json!({"kind":"vendor","ref":"delivery","slug":"delivery","name":"Delivery crew",
+        "icon":"↗","provenance":"server","tier":"app","installed":install.is_some(),
+        "granted_tier":install.as_ref().map(|i| &i.0),"pinned":install.as_ref().is_some_and(|i| i.1),
+        "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",
+        "ui_resource":"ui://allternit/delivery","capability_snapshot":{"location":true}}));
     Ok(Json(json!({ "yours": yours, "servers": servers })).into_response())
 }
 
@@ -294,6 +306,10 @@ struct ArtifactTarget {
 }
 
 async fn resolve(state: &ApiState, caller: &Caller, kind: &str, app_ref: &str) -> Result<Option<Target>, ApiError> {
+    if kind == "vendor" && app_ref == "delivery" {
+        return Ok(Some(Target { required_tier: "app".into(), cap_tier: "app".into(),
+            snapshot: json!({"location":true}), pinned_version: None }));
+    }
     if kind == "vendor" {
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT tier FROM vendor_apps WHERE id = $1 \

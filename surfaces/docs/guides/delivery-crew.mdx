@@ -1,0 +1,196 @@
+---
+title: Delivery crew
+description: "Turn order photos into booked 2-hour windows, a route for the day, a truck load list and one-tap customer texts, with a private tracking link for each customer."
+---
+
+Delivery crew is an Allternit app for a small delivery team, such as a furniture store's crew. It helps with the paperwork around a delivery: reading an order sheet, booking a window, planning the day's route, loading the truck, texting the customer and showing the customer where the truck is.
+
+It does not decide anything for you. A person confirms every order, and a person taps approve on every text before it is sent.
+
+## What it does
+
+- Reads an order from a photo and fills in a draft for you to check.
+- Books a 2-hour delivery window and shows the week by day and window.
+- Builds the day's route for each truck and keeps the stops you have locked.
+- Shows what to load on each truck, in the order to load it, and plans dump runs for old items.
+- Drafts customer texts that you review and approve one tap at a time. They go out from your own Android business phone.
+- Gives each customer a private page that shows their delivery status.
+- Makes a Square payment link for an order, if you connect your own Square account.
+
+## Set up a workspace
+
+1. Open the Delivery app from the Apps shelf and choose **Create workspace**. Give it a name and the brand name your customers should see.
+2. Add your **trucks**: a name, how much each can carry, and whether it is active.
+3. Add your **stores** and the sales **reps** you work with, if any.
+4. Add **members**. Each person has one role:
+
+| Role | What they can do |
+| --- | --- |
+| Owner | Everything: workspace settings, quiet hours, the text off switch, Square, members and roles, retention. |
+| Dispatcher | Orders, booking, the week board, routes, trucks, stores, reps, text wording and approving texts. |
+| Driver | Sees only the routes they drive. Can run stop actions, send location, see the load list and approve texts for their own stops. |
+
+### Share your crew workspace
+
+On a server with hosted sharing enabled, the owner opens **Settings → Share crew app → Create crew link**. Copy the link to open the same workspace on another device. Keep using your own Allternit account.
+
+To add someone, enter their verified primary Allternit email, choose their role and select **Create invitation**. Send them the same crew link yourself. No email goes out automatically. They sign in, review the crew name and role, and select **Accept invitation**. Invitations expire after seven days. Creating another invitation for the same address replaces the pending one.
+
+Use **Revoke** for a pending invite. To remove someone who already joined, use **Members and invitations**. Disabling the link stops new launches through that address. It leaves memberships and pending invitations intact. If hosted sharing is unavailable, the owner can share an invitation code privately for entry under **Switch crew**.
+
+On iPhone or Android, open the link in a browser. Gizzi users can run `/delivery open <crew-link>` to open it for review. A crew link is separate from a customer tracking link.
+
+5. As owner, open Delivery on the Android business phone and register it in native sender setup (see [Texts and approval](#texts-and-one-tap-approval)).
+
+If you belong to more than one workspace, the app asks which one to use.
+
+## Connect Square
+
+Square is used only to make **payment links** for an order. You connect your own Square account, so the money goes to your own merchant account.
+
+1. As owner, choose **Connect Square**. You sign in to your own Square account.
+2. Pick the Square location to use.
+3. On an order, choose **Payment link**. The link can be added to the delivered text.
+
+Delivery crew never charges a card and never refunds. It can only create a link and read whether Square says it was paid. Disconnect Square at any time from the same screen.
+
+## Add an order from a photo
+
+Take a photo of the order sheet and send it to Delivery crew. You can start from:
+
+- **iPhone and Android:** the share sheet. Choose Allternit, then the Delivery app.
+- **Web and PWA:** the share option in the Delivery app, or add a photo from the order screen.
+- **Desktop:** drop a photo onto the Delivery app, or choose a file.
+
+The app reads the sheet and makes a **draft** order. It never books or confirms for you. A draft that matches an existing store order number is not created again; you are taken to the existing order.
+
+### Check the highlighted fields
+
+Reading a photo is not exact. Handwriting, a cut-off phone number or a folded page can produce a wrong value. Any field the app is not sure about is highlighted as low confidence. Fields it could not read are left empty. Item quantity can default to 1, and known item descriptions can get an estimated size; these defaults are highlighted for review. Check them before routing.
+
+Before you confirm, check the customer's phone number, address and items. Amber rows show the extraction confidence; choose **Looks right** after checking each flagged value against the original photo. Confirmation stays disabled while any flagged field still needs checking. If you edit a value, choose **Save changes** before confirming. A wrong phone number sends a text to the wrong person.
+
+On a phone, the photo becomes a thumbnail and the review starts with flagged fields. Choose **All fields** to edit the rest, or tap the photo to enlarge it. Item quantities, space units and removal details are under **Edit items, quantities & space**. Choose **Orders** to return to the inbox.
+
+To confirm, an order needs an order number, the customer's name, a valid phone number, an address and at least one item.
+
+## Book a 2-hour window
+
+1. Open the order and choose **Book**.
+2. Pick a date and a 2-hour window, and a truck if you want one. The address must be placed on the map. If the app could not find it, drop a pin.
+3. The booked text appears for review. Approve it, or leave it for later. The order is booked either way.
+
+The **Week board** shows each truck's windows and booked delivery units. Select an unscheduled order, then select an empty window; you can also drag an order into a window on desktop. The booking form opens before anything is saved. On a phone, use the day strip to focus on one day. Truck route peak and physical cargo appear separately in **Truck load**.
+
+## Today's route and locked stops
+
+Open **Today** to see each truck's stops in order.
+
+- **Optimize** asks the routing service for a good order of stops that respects each customer's window and the truck's capacity. Orders that cannot fit are listed with a reason: window, capacity or skill.
+- If the routing service is not available, you can still book orders and put the stops in order by hand.
+- **Locked stops** keep their place when you optimize again. Moving a stop by hand locks it. A stop that is already on the way, arrived or done is locked.
+- Open **Manage route & drivers** to assign drivers or publish the route. Use each stop's **More** menu for secondary actions, locks and manual reordering.
+- **Start route** prepares the day's "on the way" texts for every stop for you to approve in one tap.
+
+On the road, a driver uses stop actions: **picked up**, **start** (on the way), **arrived**, **delivered**, **attempt failed** and **skip**. Delivered needs a proof photo or a signature, or a written reason there is none. A failed attempt records why and whether the delivery is rescheduled or returned.
+
+Only one stop per route is on the way at a time.
+
+## Texts and one-tap approval
+
+Customer texts are drafted by templates you can edit. The default set includes order received, booked, picked up, on the way and delivered. You can turn individual templates off. A text to the store rep can be sent when an order is booked.
+
+**Every text is shown before it sends.** The review screen shows the exact words and who it goes to. One tap approves exactly that text. If the wording changes after you looked at it, the approval is refused and you review it again. There is no standing approval and nothing is sent by an agent or on its own.
+
+- **Where it is sent from.** The approved text is sent by the Allternit Android app on your business phone, which must be registered as the workspace's sender phone. The Android app picks up the approved text and sends it through the phone's own text service. An owner starts the business sender service and selects the business SIM. Its persistent notification includes Stop; it can dispatch already-approved texts with the screen locked, without Desktop staying online. iPhone, web, Desktop and Gizzi can review and approve, but they never send.
+- **If the text may not have sent.** If the phone does not report back, the app says "may or may not have sent". It never retries by itself. If you want to try again, make a new text and approve it again.
+- **Time limit.** A text waiting for approval expires after 30 minutes.
+- **STOP and opt-out.** Customer texts end with "Reply STOP to opt out." If a customer replies STOP (or UNSUBSCRIBE, CANCEL, END or QUIT), that number is blocked in your workspace and no text to it can be approved. Replying START clears it. The phone only reports that a reply was a STOP or START. The reply text is not sent to Allternit.
+- **Quiet hours.** Set them in workspace settings. Inside quiet hours a text cannot be approved. The order still changes status, and you can make the text again afterward.
+- **Daily limit.** The workspace has a daily cap on texts.
+- **Off switch.** The owner can turn texts off for the whole workspace. No new text can then be approved or sent.
+
+A blocked text never blocks the order itself. You can always change an order's status.
+
+## Truck load and dump runs
+
+Choose a truck and a date to see its **load list**: every item for that day, grouped by stop, with the order to load them. Load the last stop first so the first stop is at the door. The list shows if the truck is over its capacity.
+
+Items marked as removal (old furniture to haul away) add a stop at your dump after the customer's stop. Mark **removals loaded** when you have the old items on the truck.
+
+## What the customer sees
+
+When an order is booked, the customer gets a private link by text. It opens a page with your brand name and colors, not Allternit's.
+
+- The page shows the steps (received, booked, on the way, delivered), the delivery window, the items, and the payment link if you made one.
+- It shows the customer's first name only. It does not show the address, phone number or price details.
+- **Location only while on the way.** The truck's position appears on a map only while their delivery is on the way and the position is recent. Before and after, there is no location.
+- The customer can ask to reschedule or ask for a call. Those requests appear in your **Requests** list. The page promises nothing; you answer by phone or text.
+- **The link is private and expires.** It stops working 14 days after delivery, or when you cancel the order. An expired or wrong link shows a plain "not found" page. You can revoke or reissue a link on the order at any time.
+
+## Surfaces
+
+| Surface | How it works |
+| --- | --- |
+| Allternit Desktop | The full Delivery app, including the week board, route map and text review. |
+| ai.allternit.com | The same app in the browser. Location on the web comes from the browser and is asked for only while a stop is on the way. |
+| ai.allternit.com on a phone | The same screens at phone size. |
+| m.allternit.com (PWA) | The same screens at phone size, with the browser share option for photos. |
+| iPhone | Review and approve texts, run the route, add orders from the share sheet. The iPhone sends location while a stop is on the way. It does not send texts. |
+| Android | Everything on the iPhone list, plus it is the only surface that sends the approved texts, from your business phone. Location is shared by a foreground service with a visible notification, only while a stop is on the way. |
+| Gizzi Code | `/delivery today`, `/delivery load`, `/delivery week`, `/delivery add` and `/delivery texts`. Held texts are shown with the exact text and the last 4 digits of the number, and you press y to approve or n to deny. |
+
+Your location as a crew member is shared only while a stop is on the way. It stops when you finish the stop, finish the route or sign out, and the server refuses a location update for any other stop.
+
+## Privacy and retention
+
+Customer names, numbers and addresses are personal data. Delivery crew keeps them only as long as it needs to:
+
+- Customer details on delivered or cancelled orders are scrubbed after 24 months by default. Order numbers, items, prices and status stay for your records. You can change the period.
+- The owner can erase one order's customer details at once.
+- Order photos are deleted 30 days after the order is delivered or cancelled. Proof photos and signatures are kept 12 months.
+- Truck location points are deleted after 48 hours.
+- The text body and the customer's number are removed from Allternit's records once a text is finished.
+
+For the technical details, see the [Delivery crew developer reference](/dev/delivery-crew).
+
+## Crew layout and stop forms
+
+Delivery opens as a full-page app inside Allternit, with one app title and the crew screens beneath it. Workspace settings group brand, locations, delivery hours, customer texts and retention; time fields use the workspace timezone. Midnight as the delivery day end means the end of that day.
+
+Pickup and arrival forms ask for an optional crew note. Completion asks for a proof photo, signature or explanation; failed attempts show the fields for the selected outcome. Failed saves leave the form open. Skipping a stop requires confirmation. Finishing a route asks for confirmation and warns how many unfinished stops will be marked skipped. Saved actions can still open a separate text review; they never approve texts automatically.
+
+## Xpress Men branding and custom wording
+
+The crew app uses the workspace brand name and saved primary color for its identity, current tab and main actions. Settings → Brand includes an **Apply Xpress Men brand** draft (red `#cf2428`, black `#171717`, white surfaces); press Save to apply it to that workspace. The Allternit host retains its own identity. A logo URL is optional.
+
+Open **Texts → Custom text wording** (also available in Settings). Each stage has editable wording, variable insertion buttons and an example preview as you type. Examples use fictional values and cannot be sent. **Use Xpress Men draft** fills the editor without saving. **Save wording** saves a new version after confirmation. **Preview saved wording** uses the selected real order and the saved version, not unsaved edits. Rendered texts, substituted values and the required opt-out footer must fit the server's length limit. Saving a template does not approve existing held messages or send anything.
+
+## Ashley tickets and sales messages
+
+In New orders, choose **Upload ticket** for a JPEG/PNG ticket photo or screenshot, or **Paste sales message** for copied ticket details or a salesperson's message (up to 8,000 characters). A pasted message can include an optional ticket photo. Allternit extracts an unconfirmed draft with confidence flags. The source remains beside the review; missing details and contradictory instructions need a person to resolve them. Relative dates remain notes until a person chooses an exact window. Intake never books or approves a text.
+
+If extraction is unavailable or unreadable, the original still saves with a clearly marked draft for manual review. A saved draft is not evidence that AI read it successfully. Original pasted text is stored with the order's extraction data and follows the same retention and erasure rules.
+
+## Ask Allternit
+
+**Ask Allternit** opens the shared Allternit session beside the crew app. It uses a normal Allternit chat session and the open workspace's authenticated app tools. Ask it to find an order, check today's route or week, prepare a draft, or suggest custom wording. Draft intake is automatic; saving order/template changes and booking require the host confirmation. Customer text approval, payments and location sharing are absent from the delivery assistant's app-tool list. The separate exact-text review remains the place to approve a customer message.
+
+The assistant requires a working Allternit runtime and brain. Extraction through the intake API separately requires the cloud model router; an unavailable provider is shown as a fallback draft, not successful extraction. Closing a running assistant stops its active response. Reopening the assistant restores the latest chat for that workspace. The conversation also remains in Allternit chat history. Usage limits and permission/question prompts use the same composer bars as chat; a different runtime is chosen by the person, never silently substituted.
+
+## Intake workspace and chat layout
+
+On desktop, intake uses three independently scrolling panes: order queue, original source and review fields. The review action stays at the bottom of its pane. Upload ticket and Paste message sit together in the page header. Order actions such as cancellation and payment links sit in an Order actions disclosure. Phone review shows required fields rather than hiding them behind a flagged-only toggle.
+
+Ask Allternit opens the shared Allternit chat-session UI in a docked, resizable pane beside the app. Drag the divider to give either side more room. It uses the same session header, transcript, tool steps, message actions, floating composer, limits, permissions and questions as chat sessions. The crew workspace adapts to its own pane width: its queue becomes a horizontal strip, with source and review beside each other at tablet widths. Neither pane covers the other. Close chat to give the crew app the full workspace. On phone, the docked chat uses a bottom region. No customer data or agent tool permissions change because of this layout.
+
+
+## Open a route in Maps
+
+Choose **Today → Open in Maps**, then Google Maps or Apple Maps. You can export remaining stops or the entire saved route. Stops keep their saved order. Longer routes appear as numbered parts; open each part in order. A stop without a saved pin or address must be corrected before export. Opening a link shares the locations with that map provider; roads and arrival times may change.
+
+## Pickup bed and trailer
+
+Under **Settings → Pickup trucks & trailers**, save the usable inside dimensions for each cargo area separately. Xpress Men’s starting setup is a pickup with a bed believed to be **6 ft 7 in** and a **12 ft trailer**. The bed measurement is unconfirmed; widths and payload ratings stay blank until measured or checked.
+
+Enter packaged item length, width, height, weight and an optional cargo area under the item’s additional details. **Truck load** shows the pickup bed and trailer separately, suggested floor positions, and items still needing measurements or placement review. Suggestions require inside length and width, do not stack furniture, and load later stops deeper. Removals need reserved room. Dispatch capacity units remain a separate planning measure and never establish physical fit. Check clearances, securement, payload and towing ratings before travel.

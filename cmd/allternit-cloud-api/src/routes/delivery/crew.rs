@@ -495,6 +495,11 @@ async fn invite_member(
     let code = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
     let id = new_id("dli_");
     let mut tx = state.db.begin().await?;
+    // Replace previous outstanding roles for this recipient atomically.
+    sqlx::query("SELECT id FROM dl_workspaces WHERE id=$1 FOR UPDATE")
+        .bind(&ctx.workspace_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE dl_invites SET expires_at=now() WHERE workspace_id=$1 AND lower(email)=$2 AND accepted_at IS NULL AND expires_at>now()")
+        .bind(&ctx.workspace_id).bind(&email).execute(&mut *tx).await?;
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO dl_invites (id, workspace_id, email, role, code_hash, expires_at, created_by) \
          VALUES ($1, $2, $3, $4, $5, now() + interval '7 days', $6) RETURNING expires_at",
@@ -577,6 +582,7 @@ async fn patch_member(
         .and_then(Value::as_str)
         .map(|n| n.trim().chars().take(80).collect::<String>());
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("dl_members:{}", ctx.workspace_id))
         .execute(&mut *tx)
@@ -619,6 +625,7 @@ async fn remove_member(
     let ctx = ctx(&state, &headers).await?;
     ctx.need(Cap::OwnerOnly)?;
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("dl_members:{}", ctx.workspace_id))
         .execute(&mut *tx)
@@ -655,16 +662,22 @@ async fn accept_invite(
     Path(code): Path<String>,
 ) -> DlResult<Response> {
     let user = session_user(&state, &headers).await?;
+    let email = super::sharing::verified_email(&user).await?;
     let hash = Sha256::digest(code.trim().as_bytes()).to_vec();
     let mut tx = state.db.begin().await?;
     let invite: Option<(String, String, String)> = sqlx::query_as(
         "SELECT i.id, i.workspace_id, i.role FROM dl_invites i JOIN dl_workspaces w ON w.id = i.workspace_id \
-         WHERE i.code_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now() AND w.deleted_at IS NULL FOR UPDATE OF i",
+         WHERE (i.code_hash = $1 OR i.id = $2) AND lower(i.email) = $3 AND i.accepted_at IS NULL AND i.expires_at > now() AND w.deleted_at IS NULL FOR UPDATE OF i",
     )
     .bind(hash)
+    .bind(&code)
+    .bind(&email)
     .fetch_optional(&mut *tx)
     .await?;
     let (invite_id, ws, role) = invite.ok_or_else(DlError::not_found)?;
+    // Older outstanding invites must not restore a previous role after removal.
+    sqlx::query("UPDATE dl_invites SET expires_at=now() WHERE workspace_id=$1 AND lower(email)=$2 AND id<>$3 AND accepted_at IS NULL AND expires_at>now()")
+        .bind(&ws).bind(&email).bind(&invite_id).execute(&mut *tx).await?;
     let name = display_name(&mut tx, &user).await;
     sqlx::query(
         "INSERT INTO dl_members (workspace_id, user_id, role, display_name) VALUES ($1, $2, $3, $4) \
@@ -720,7 +733,7 @@ static TRUCKS: Master = Master {
     prefix: "dlt_",
     plural: "trucks",
     singular: "truck",
-    fields: &["name", "capacity_units", "skills", "active"],
+    fields: &["name", "capacity_units", "skills", "active", "rig_profile"],
     required: &["name"],
 };
 static STORES: Master = Master {
@@ -791,6 +804,7 @@ async fn check_master(
         }
     }
     if m.table == "dl_trucks" {
+        if let Some(profile) = set.get("rig_profile") { super::equipment::validate_profile(profile)?; }
         if let Some(c) = set.get("capacity_units") {
             if !c.as_f64().is_some_and(|c| (0.0..=999_999.0).contains(&c)) {
                 return Err(DlError::bad("capacity_units is a number from 0."));
@@ -880,6 +894,7 @@ async fn master_patch(
     let b = body_object(&body)?;
     let set = pick(&b, m.fields);
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     check_master(&mut tx, &ctx.workspace_id, m, &set).await?;
     let v = update_row(&mut tx, m.table, &id, &ctx.workspace_id, &set, "")
         .await?
@@ -896,21 +911,25 @@ async fn master_delete(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     ctx.need(Cap::MasterData)?;
+    let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     if m.table == "dl_trucks" {
+        if let Some(profile) = set.get("rig_profile") { super::equipment::validate_profile(profile)?; }
         // A truck with routes keeps its history: it is retired, not deleted.
         let used: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM dl_routes WHERE truck_id = $1 AND workspace_id = $2)",
         )
         .bind(&id)
         .bind(&ctx.workspace_id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
         if used {
             sqlx::query("UPDATE dl_trucks SET active = false WHERE id = $1 AND workspace_id = $2")
                 .bind(&id)
                 .bind(&ctx.workspace_id)
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
     }
@@ -921,12 +940,13 @@ async fn master_delete(
     let n = sqlx::query(&sql)
         .bind(&id)
         .bind(&ctx.workspace_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     if n == 0 {
         return Err(DlError::not_found());
     }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1039,6 +1059,7 @@ async fn patch_order_type(
     let set = pick(&b, &["label", "triggers", "required", "steps"]);
     check_order_type_fields(&set)?;
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     let v = update_row(&mut tx, "dl_order_types", &id, &ctx.workspace_id, &set, "")
         .await?
         .ok_or_else(DlError::not_found)?;
@@ -1113,7 +1134,7 @@ async fn put_template(
         .filter(|v| !TEMPLATE_VARS.contains(&v.as_str()))
         .collect();
     let too_long = text.chars().count() > TEMPLATE_MAX_CHARS;
-    if !unknown.is_empty() || too_long {
+    if !unknown.is_empty() || too_long || !texts::template_syntax_valid(&text) {
         return Err(DlError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "template_invalid",
@@ -1122,6 +1143,7 @@ async fn put_template(
         .with(json!({ "unknown_vars": unknown, "too_long": too_long })));
     }
     let mut tx = state.db.begin().await?;
+    texts::lock(&mut tx, &ctx.workspace_id).await?;
     let current: Option<(i32, bool)> = sqlx::query_as(
         "SELECT version, enabled FROM dl_templates WHERE workspace_id = $1 AND kind = $2 ORDER BY version DESC LIMIT 1 FOR UPDATE",
     )
@@ -1213,8 +1235,8 @@ async fn week(
         .bind(end)
         .fetch_all(&state.db)
         .await?;
-    let loads: Vec<(NaiveDate, String, f64)> = sqlx::query_as(
-        "SELECT o.booked_date, o.truck_id, COALESCE(SUM(i.qty * COALESCE(i.size_units, 0)), 0)::float8 \
+    let loads: Vec<(NaiveDate, String, f64, bool)> = sqlx::query_as(
+        "SELECT o.booked_date, o.truck_id, COALESCE(SUM(i.qty * COALESCE(i.size_units, 0)), 0)::float8, bool_or(i.size_units IS NULL) \
          FROM dl_orders o JOIN dl_items i ON i.order_id = o.id \
          WHERE o.workspace_id = $1 AND o.booked_date BETWEEN $2 AND $3 AND o.status <> 'cancelled' \
          AND o.truck_id IS NOT NULL AND NOT i.is_removal GROUP BY 1, 2",
@@ -1226,7 +1248,7 @@ async fn week(
     .await?;
     let trucks: Value = sqlx::query_scalar(
         "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'capacity_units', capacity_units, \
-         'skills', skills) ORDER BY name), '[]'::jsonb) FROM dl_trucks WHERE workspace_id = $1 AND active",
+         'skills', skills, 'rig_profile', rig_profile) ORDER BY name), '[]'::jsonb) FROM dl_trucks WHERE workspace_id = $1 AND active",
     )
     .bind(&ctx.workspace_id)
     .fetch_one(&state.db)
@@ -1277,7 +1299,7 @@ async fn week(
         let load_by_truck: Vec<Value> = loads
             .iter()
             .filter(|l| l.0 == date)
-            .map(|(_, truck, used)| json!({ "truck_id": truck, "used_units": used, "capacity_units": capacity(truck.as_str()) }))
+            .map(|(_, truck, used, incomplete)| json!({ "truck_id": truck, "used_units": used, "capacity_units": capacity(truck.as_str()), "load_incomplete": incomplete }))
             .collect();
         let slots: Vec<Value> = slots
             .into_iter()
@@ -1308,7 +1330,7 @@ struct DateQuery {
 /// SQL for one route card: route, truck, drivers, stops with their order summary, last crew ping.
 const ROUTE_CARD: &str = "jsonb_build_object( \
     'route', to_jsonb(r.*) - 'vroom_request', \
-    'truck', (SELECT jsonb_build_object('id', tr.id, 'name', tr.name, 'capacity_units', tr.capacity_units) FROM dl_trucks tr WHERE tr.id = r.truck_id), \
+    'truck', (SELECT jsonb_build_object('id', tr.id, 'name', tr.name, 'capacity_units', tr.capacity_units, 'rig_profile', tr.rig_profile) FROM dl_trucks tr WHERE tr.id = r.truck_id), \
     'drivers', COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id', m.user_id, 'display_name', m.display_name)) \
         FROM dl_members m WHERE m.workspace_id = r.workspace_id AND m.user_id = ANY(r.driver_ids)), '[]'::jsonb), \
     'stops', COALESCE((SELECT jsonb_agg(to_jsonb(st.*) || jsonb_build_object('order', ORDER_SUMMARY_SQL) ORDER BY st.seq) \
@@ -1317,21 +1339,8 @@ const ROUTE_CARD: &str = "jsonb_build_object( \
     'crew', (SELECT jsonb_build_object('lat', p.lat, 'lng', p.lng, 'at', p.at) FROM dl_pings p \
         WHERE p.route_id = r.id ORDER BY p.at DESC LIMIT 1))";
 
-fn route_card_sql() -> String {
+pub(super) fn route_card_sql() -> String {
     ROUTE_CARD.replace("ORDER_SUMMARY_SQL", ORDER_SUMMARY)
-}
-
-/// Held texts in the contract 7.3 hold shape. `$1` workspace, `$2` driver (or NULL for staff).
-fn held_texts_sql() -> String {
-    format!(
-        "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', m.id, 'order_id', m.order_id, 'order_no', o.order_no, \
-         'kind', m.kind, 'to_role', m.to_role, 'to_last4', m.to_last4, \
-         'recipient_label', CASE WHEN m.to_role = 'customer' THEN 'Customer' ELSE COALESCE(NULLIF(split_part(rp.name, ' ', 1), ''), 'Rep') END, \
-         'body', m.body, 'body_hash', m.body_hash, 'expires_at', m.expires_at, 'status', m.status) ORDER BY m.created_at), '[]'::jsonb) \
-         FROM dl_messages m JOIN dl_orders o ON o.id = m.order_id LEFT JOIN dl_reps rp ON rp.id = o.rep_id \
-         WHERE m.workspace_id = $1 AND m.status = 'held' AND m.expires_at > now() AND ($2::text IS NULL OR {})",
-        driver_clause(2)
-    )
 }
 
 async fn today(
@@ -1360,11 +1369,7 @@ async fn today(
         .bind(&driver)
         .fetch_one(&state.db)
         .await?;
-    let pending: Value = sqlx::query_scalar(&held_texts_sql())
-        .bind(&ctx.workspace_id)
-        .bind(&driver)
-        .fetch_one(&state.db)
-        .await?;
+    let pending = texts::pending(&state.db, &ctx).await?;
     let requests = if ctx.is_staff() {
         open_requests(&state, &ctx.workspace_id).await?
     } else {
@@ -1381,13 +1386,13 @@ async fn load(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     let date = parse_date(&date)?;
-    let truck: Option<(String, String, f64)> =
-        sqlx::query_as("SELECT id, name, capacity_units::float8 FROM dl_trucks WHERE id = $1 AND workspace_id = $2")
+    let truck: Option<(String, String, f64, Value)> =
+        sqlx::query_as("SELECT id, name, capacity_units::float8, rig_profile FROM dl_trucks WHERE id = $1 AND workspace_id = $2")
             .bind(&truck_id)
             .bind(&ctx.workspace_id)
             .fetch_optional(&state.db)
             .await?;
-    let (truck_id, truck_name, capacity) = truck.ok_or_else(DlError::not_found)?;
+    let (truck_id, truck_name, capacity, rig_profile) = truck.ok_or_else(DlError::not_found)?;
     let route: Option<(String, Vec<String>)> =
         sqlx::query_as("SELECT id, driver_ids FROM dl_routes WHERE workspace_id = $1 AND date = $2 AND truck_id = $3")
             .bind(&ctx.workspace_id)
@@ -1400,50 +1405,81 @@ async fn load(
         let drivers = route.as_ref().map(|r| r.1.clone()).unwrap_or_default();
         ctx.on_route(Cap::StopActions, &drivers)?;
     }
-    let rows: Vec<(i32, String, String, String, Value, f64)> = match &route {
+    let rows: Vec<Value> = match &route {
         None => Vec::new(),
-        Some((route_id, _)) => sqlx::query_as(
-            "SELECT st.seq, st.kind, o.id, o.order_no, \
-             COALESCE((SELECT jsonb_agg(jsonb_build_object('sku', i.sku, 'description', i.description, 'qty', i.qty, \
-                'size_units', i.size_units, 'is_removal', i.is_removal, 'removal_text', i.removal_text) ORDER BY i.position) \
-                FROM dl_items i WHERE i.order_id = o.id AND i.is_removal = (st.kind = 'removal')), '[]'::jsonb), \
-             CASE WHEN st.kind = 'delivery' THEN (SELECT COALESCE(SUM(i.qty * COALESCE(i.size_units, 0)), 0)::float8 \
-                FROM dl_items i WHERE i.order_id = o.id AND NOT i.is_removal) ELSE 0 END \
-             FROM dl_stops st JOIN dl_orders o ON o.id = st.order_id \
-             WHERE st.route_id = $1 AND st.kind IN ('delivery', 'removal') AND st.status <> 'skipped' AND o.status <> 'cancelled' \
-             ORDER BY st.seq",
-        )
-        .bind(route_id)
-        .fetch_all(&state.db)
-        .await?,
+        Some((route_id, _)) => sqlx::query_scalar(
+            "SELECT jsonb_build_object('seq',st.seq,'kind',st.kind,'status',st.status,'order_id',o.id, \
+             'order_no',o.order_no,'order_status',o.status,'type_key',ot.key,'items', \
+             COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',i.sku,'description',i.description,'qty',i.qty, \
+             'size_units',i.size_units,'is_removal',i.is_removal,'removal_text',i.removal_text,'length_in',i.length_in,'width_in',i.width_in,'height_in',i.height_in,'weight_lb',i.weight_lb,'cargo_zone',i.cargo_zone) ORDER BY i.position) \
+             FROM dl_items i WHERE i.order_id=o.id AND (CASE WHEN st.kind IN ('removal','dump') \
+             THEN (i.is_removal OR ot.key='removal_only') ELSE NOT i.is_removal END)), '[]'::jsonb)) \
+             FROM dl_stops st JOIN dl_orders o ON o.id=st.order_id \
+             JOIN dl_order_types ot ON ot.id=o.type_id AND ot.workspace_id=o.workspace_id \
+             WHERE st.route_id=$1 ORDER BY st.seq,st.id",
+        ).bind(route_id).fetch_all(&state.db).await?,
     };
-    let used: f64 = rows.iter().map(|r| r.5).sum();
-    let stops: Vec<Value> = rows
-        .iter()
-        .map(|(seq, kind, order_id, order_no, items, _)| {
-            json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no, "items": items })
-        })
-        .collect();
-    let mut load_order: Vec<Value> = rows
-        .iter()
-        .rev()
-        .filter(|r| r.1 == "delivery")
-        .map(|(seq, kind, order_id, order_no, _, _)| json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no }))
-        .collect();
-    load_order.extend(
-        rows.iter()
-            .filter(|r| r.1 == "removal")
-            .map(|(seq, kind, order_id, order_no, _, _)| json!({ "seq": seq, "kind": kind, "order_id": order_id, "order_no": order_no })),
-    );
+    let progress = load_progress(&rows, capacity);
+    let mut load_order: Vec<Value> = rows.iter().rev()
+        .filter(|r| r["kind"] == "delivery" && r["status"] != "done" && r["status"] != "skipped" && r["order_status"] != "cancelled")
+        .map(|r| json!({"seq":r["seq"],"kind":r["kind"],"order_id":r["order_id"],"order_no":r["order_no"]})).collect();
+    load_order.extend(rows.iter().filter(|r| r["kind"] == "removal" && r["status"] != "done" && r["status"] != "skipped" && r["order_status"] != "cancelled")
+        .map(|r| json!({"seq":r["seq"],"kind":r["kind"],"order_id":r["order_id"],"order_no":r["order_no"]})));
     Ok(Json(json!({
-        "truck": { "id": truck_id, "name": truck_name, "capacity_units": capacity },
+        "truck": { "id": truck_id, "name": truck_name, "capacity_units": capacity, "rig_profile":rig_profile },
+        "physical_plan":super::equipment::load_plan(&rows,&rig_profile),
         "date": date.format("%Y-%m-%d").to_string(),
-        "used_units": used,
-        "over_capacity": used > capacity,
-        "stops": stops,
-        "load_order": load_order
+        "used_units": progress["used_units"], "available_units": progress["available_units"],
+        "peak_units": progress["peak_units"], "load_incomplete": progress["load_incomplete"],
+        "over_capacity": progress["over_capacity"], "stops": rows, "load_order": load_order,
+        "load_timeline": progress["timeline"]
     }))
     .into_response())
+}
+
+/// Current cargo follows completed physical actions; planned peak follows stop
+/// order. Removals remain aboard until the corresponding dump is completed.
+fn load_progress(rows: &[Value], capacity: f64) -> Value {
+    let (mut current, mut planned, mut peak) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut incomplete = false;
+    let mut current_incomplete = false;
+    let mut timeline = Vec::new();
+    for row in rows {
+        if row["status"] == "skipped" {
+            continue;
+        }
+        let kind = row["kind"].as_str().unwrap_or("");
+        let sign = match kind {
+            "pickup" | "removal" => 1.0,
+            "delivery" | "dump" => -1.0,
+            _ => continue,
+        };
+        let mut amount = 0.0;
+        let mut unknown = false;
+        for item in row["items"].as_array().into_iter().flatten() {
+            match (item["qty"].as_f64(), item["size_units"].as_f64()) {
+                (Some(q), Some(size))
+                    if q > 0.0 && size >= 0.0 && q.is_finite() && size.is_finite() =>
+                {
+                    amount += q * size
+                }
+                _ => unknown = true,
+            }
+        }
+        if row["status"] == "done" {
+            current += sign * amount;
+            current_incomplete |= unknown || current < -0.001;
+        }
+        if row["order_status"] != "cancelled" || row["status"] == "done" {
+            planned += sign * amount;
+            incomplete |= unknown || planned < -0.001;
+            peak = peak.max(planned);
+            timeline.push(json!({"seq":row["seq"],"kind":kind,"used_units":planned.max(0.0),"unknown_size":unknown}));
+        }
+    }
+    incomplete |= current_incomplete;
+    json!({"used_units":current.max(0.0),"available_units":if current_incomplete {Value::Null} else {json!((capacity-current).max(0.0))},
+        "peak_units":peak,"load_incomplete":incomplete,"over_capacity":current>capacity || peak>capacity,"timeline":timeline})
 }
 
 // ---------------------------------------------------------------------------
@@ -1465,6 +1501,7 @@ impl RouteRow {
 }
 
 async fn lock_route(conn: &mut PgConnection, ws: &str, id: &str) -> DlResult<RouteRow> {
+    texts::lock(conn, ws).await?;
     let route: Option<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(r.*) FROM dl_routes r WHERE r.id = $1 AND r.workspace_id = $2 FOR UPDATE",
     )
@@ -1577,7 +1614,61 @@ async fn patch_route(
             .execute(&mut *tx)
             .await?;
     }
+    let mut reordered = false;
     if let Some(stops) = b.get("stops") {
+        let existing: Vec<(String, i32, String, String, String)> = sqlx::query_as(
+            "SELECT id,seq,status,order_id,kind FROM dl_stops WHERE route_id=$1 ORDER BY seq,id FOR UPDATE"
+        ).bind(&id).fetch_all(&mut *tx).await?;
+        let proposed = stops
+            .as_array()
+            .ok_or_else(|| DlError::bad("stops is a list."))?;
+        let mut positions: std::collections::HashMap<String, i32> =
+            existing.iter().map(|r| (r.0.clone(), r.1)).collect();
+        let mut seen = std::collections::HashSet::new();
+        for entry in proposed {
+            let stop =
+                s(entry, "stop_id").ok_or_else(|| DlError::bad("Each stop needs stop_id."))?;
+            if !seen.insert(stop) {
+                return Err(DlError::bad("A stop may appear only once."));
+            }
+            let row = existing
+                .iter()
+                .find(|r| r.0 == stop)
+                .ok_or_else(|| DlError::bad("A stop is not on this route."))?;
+            if let Some(value) = entry.get("seq") {
+                let seq = value
+                    .as_i64()
+                    .filter(|n| (1..=10000).contains(n))
+                    .ok_or_else(|| DlError::bad("Stop sequence must be a positive integer."))?
+                    as i32;
+                if seq != row.1 && row.2 != "pending" {
+                    return Err(DlError::bad("An active or completed stop cannot move."));
+                }
+                reordered |= seq != row.1;
+                positions.insert(stop.to_string(), seq);
+            }
+        }
+        let unique: std::collections::HashSet<i32> = positions.values().copied().collect();
+        if unique.len() != positions.len() {
+            return Err(DlError::bad("Every stop needs a unique sequence."));
+        }
+        for row in &existing {
+            let before = match row.4.as_str() {
+                "delivery" => Some("pickup"),
+                "dump" => Some("removal"),
+                "removal" => Some("delivery"),
+                _ => None,
+            };
+            if let Some(kind) = before {
+                if let Some(predecessor) = existing.iter().find(|r| r.3 == row.3 && r.4 == kind) {
+                    if positions[&predecessor.0] >= positions[&row.0] {
+                        return Err(DlError::bad(
+                            "Keep pickups before delivery, and removals before dump stops.",
+                        ));
+                    }
+                }
+            }
+        }
         let list = stops
             .as_array()
             .ok_or_else(|| DlError::bad("stops is a list of {stop_id, seq?, locked?}."))?;
@@ -1605,6 +1696,14 @@ async fn patch_route(
                 return Err(DlError::bad("A stop_id is not on this route."));
             }
         }
+    }
+    if reordered {
+        sqlx::query("INSERT INTO dl_route_revisions(route_id,revision,vroom_solution,created_by) SELECT id,revision,vroom_solution,$2 FROM dl_routes WHERE id=$1 ON CONFLICT DO NOTHING")
+            .bind(&id).bind(ctx.actor()).execute(&mut *tx).await?;
+        sqlx::query("UPDATE dl_routes SET vroom_request=NULL,vroom_solution=NULL,optimized_at=NULL WHERE id=$1")
+            .bind(&id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE dl_stops SET eta=NULL,revision=revision+1 WHERE route_id=$1 AND status IN ('pending','en_route')")
+            .bind(&id).execute(&mut *tx).await?;
     }
     let route: Value = sqlx::query_scalar(
         "UPDATE dl_routes AS r SET revision = r.revision + 1 WHERE r.id = $1 RETURNING to_jsonb(r.*) - 'vroom_request'",
@@ -1718,6 +1817,7 @@ async fn start_route(
     }
     tx.commit().await?;
     fire(&state.db, &ctx.workspace_id, emits);
+    texts::fire_holds(&state.db, &ctx.workspace_id, &holds);
     let approved = approve_inline(&state, &ctx, &b).await?;
     Ok(
         Json(json!({ "route": route, "pending_texts": holds, "approved": approved }))
@@ -1836,7 +1936,7 @@ async fn handle_request(
 }
 
 // ---------------------------------------------------------------------------
-// Photos (JSON upload; contract 7.2)
+// Photos (JSON/base64 or bounded multipart file + kind; contract 7.2)
 // ---------------------------------------------------------------------------
 
 fn looks_like(mime: &str, bytes: &[u8]) -> bool {
@@ -1847,6 +1947,244 @@ fn looks_like(mime: &str, bytes: &[u8]) -> bool {
     }
 }
 
+/// Parse only the two contract fields. Body size is capped by the route before
+/// this runs; binary file bytes are never interpreted as text or logged. This
+/// small parser avoids adding axum's optional multipart dependency in S3's lane.
+fn decode_photo(headers: &HeaderMap, body: &[u8]) -> DlResult<(String, String, Vec<u8>)> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json");
+    let media = content_type.split(';').next().unwrap_or("").trim();
+    let (kind, mime, bytes) = if media.eq_ignore_ascii_case("multipart/form-data") {
+        multipart_photo(content_type, body)?
+    } else if media.eq_ignore_ascii_case("application/json") {
+        let b = body_object(body)?;
+        let kind = b
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let mime = b
+            .get("mime")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let data = b
+            .get("data_base64")
+            .and_then(Value::as_str)
+            .ok_or_else(|| DlError::missing_fields(&["data_base64"]))?;
+        if data.len() > PHOTO_MAX_BYTES / 3 * 4 + 8 {
+            return Err(DlError::payload_too_large());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .map_err(|_| DlError::bad("data_base64 is not base64."))?;
+        (kind, mime, bytes)
+    } else {
+        return Err(DlError::bad("Use application/json or multipart/form-data."));
+    };
+    if !matches!(kind.as_str(), "intake" | "proof" | "signature") {
+        return Err(DlError::bad("kind is intake, proof or signature."));
+    }
+    if !matches!(mime.as_str(), "image/jpeg" | "image/png") {
+        return Err(DlError::bad("mime is image/jpeg or image/png."));
+    }
+    if bytes.len() > PHOTO_MAX_BYTES {
+        return Err(DlError::payload_too_large());
+    }
+    if !looks_like(&mime, &bytes) {
+        return Err(DlError::bad("The data is not that kind of image."));
+    }
+    Ok((kind, mime, bytes))
+}
+
+fn multipart_photo(content_type: &str, body: &[u8]) -> DlResult<(String, String, Vec<u8>)> {
+    fn bad() -> DlError {
+        DlError::bad("Expected multipart file and kind fields.")
+    }
+    fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
+        bytes.windows(needle.len()).position(|w| w == needle)
+    }
+    // Split delimiters only outside quoted strings, then validate and decode
+    // every parameter, including ignored filenames. Never use filename as a
+    // path or let text inside it become a name/boundary parameter.
+    fn params(value: &str) -> DlResult<(&str, Vec<(&str, String)>)> {
+        fn token(s: &str) -> bool {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        }
+        if value.chars().any(char::is_control) {
+            return Err(bad());
+        }
+        let mut parts = Vec::new();
+        let (mut start, mut quoted, mut escaped) = (0, false, false);
+        for (i, ch) in value.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if quoted && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                quoted = !quoted;
+            }
+            if ch == ';' && !quoted {
+                parts.push(&value[start..i]);
+                start = i + 1;
+            }
+        }
+        if quoted || escaped {
+            return Err(bad());
+        }
+        parts.push(&value[start..]);
+        let head = parts[0].trim();
+        if head.is_empty() {
+            return Err(bad());
+        }
+        let mut parsed = Vec::new();
+        for part in parts.into_iter().skip(1) {
+            let (key, raw) = part.trim().split_once('=').ok_or_else(bad)?;
+            let (key, raw) = (key.trim(), raw.trim());
+            if !token(key) {
+                return Err(bad());
+            }
+            let decoded = if let Some(inner) = raw.strip_prefix('"') {
+                let inner = inner.strip_suffix('"').ok_or_else(bad)?;
+                let mut decoded = String::new();
+                let mut chars = inner.chars();
+                while let Some(ch) = chars.next() {
+                    match ch {
+                        '\\' => match chars.next() {
+                            Some(ch @ ('"' | '\\')) => decoded.push(ch),
+                            _ => return Err(bad()),
+                        },
+                        '"' => return Err(bad()),
+                        _ => decoded.push(ch),
+                    }
+                }
+                decoded
+            } else {
+                if !token(raw) {
+                    return Err(bad());
+                }
+                raw.to_owned()
+            };
+            parsed.push((key, decoded));
+        }
+        Ok((head, parsed))
+    }
+    let mut boundary = None;
+    for (key, value) in params(content_type)?.1 {
+        if key.eq_ignore_ascii_case("boundary") {
+            if boundary.is_some() {
+                return Err(bad());
+            }
+            if value.is_empty()
+                || value.len() > 70
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b))
+            {
+                return Err(bad());
+            }
+            boundary = Some(value);
+        }
+    }
+    let boundary = boundary.ok_or_else(bad)?;
+    let first = format!("--{boundary}\r\n");
+    let marker = format!("\r\n--{boundary}");
+    let mut rest = body.strip_prefix(first.as_bytes()).ok_or_else(bad)?;
+    let mut kind = None;
+    let mut file = None;
+    // Exactly two fields, in either order. Reject duplicate/unknown fields,
+    // malformed framing and excess header data, never split on bare boundary text.
+    for _ in 0..2 {
+        let header_end = find(rest, b"\r\n\r\n")
+            .filter(|n| *n <= 8192)
+            .ok_or_else(bad)?;
+        let header_text = std::str::from_utf8(&rest[..header_end]).map_err(|_| bad())?;
+        let mut name = None;
+        let mut mime = None;
+        let mut disposition = false;
+        for line in header_text.split("\r\n") {
+            if line.chars().any(char::is_control) {
+                return Err(bad());
+            }
+            let (key, value) = line.split_once(':').ok_or_else(bad)?;
+            if key.eq_ignore_ascii_case("content-disposition") {
+                if disposition {
+                    return Err(bad());
+                }
+                disposition = true;
+                let (head, parameters) = params(value.trim())?;
+                if !head.eq_ignore_ascii_case("form-data") {
+                    return Err(bad());
+                }
+                for (key, value) in parameters {
+                    if key.eq_ignore_ascii_case("name") {
+                        if name.is_some() {
+                            return Err(bad());
+                        }
+                        name = Some(value);
+                    }
+                    // filename/filename* and other metadata are validated by
+                    // params, then ignored. Only name selects a form field.
+                }
+            } else if key.eq_ignore_ascii_case("content-type") {
+                if mime.is_some() {
+                    return Err(bad());
+                }
+                mime = Some(value.trim().to_ascii_lowercase());
+            } else {
+                return Err(bad());
+            }
+        }
+        rest = &rest[header_end + 4..];
+        // A delimiter is valid only if followed by CRLF or the closing --.
+        let mut offset = 0;
+        let end = loop {
+            let n = find(&rest[offset..], marker.as_bytes()).ok_or_else(bad)? + offset;
+            let suffix = &rest[n + marker.len()..];
+            if suffix.starts_with(b"\r\n") || suffix.starts_with(b"--") {
+                break n;
+            }
+            offset = n + 1;
+        };
+        let value = &rest[..end];
+        match name.as_deref() {
+            Some("kind") if kind.is_none() && value.len() <= 16 => {
+                kind = Some(
+                    std::str::from_utf8(value)
+                        .map_err(|_| bad())?
+                        .trim()
+                        .to_owned(),
+                );
+            }
+            Some("file") if file.is_none() => {
+                if value.len() > PHOTO_MAX_BYTES {
+                    return Err(DlError::payload_too_large());
+                }
+                file = Some((mime.ok_or_else(bad)?, value.to_vec()));
+            }
+            _ => return Err(bad()),
+        }
+        rest = &rest[end + marker.len()..];
+        if let Some(tail) = rest.strip_prefix(b"--") {
+            if !tail.is_empty() && tail != b"\r\n" {
+                return Err(bad());
+            }
+            let (mime, bytes) = file.ok_or_else(bad)?;
+            return Ok((kind.ok_or_else(bad)?, mime, bytes));
+        }
+        rest = rest.strip_prefix(b"\r\n").ok_or_else(bad)?;
+    }
+    Err(bad())
+}
+
 async fn upload_photo(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
@@ -1854,35 +2192,9 @@ async fn upload_photo(
 ) -> DlResult<Response> {
     let ctx = ctx(&state, &headers).await?;
     ctx.need_some(Cap::StopActions)?;
-    let b = body_object(&body)?;
-    let kind = b
-        .get("kind")
-        .and_then(Value::as_str)
-        .filter(|k| matches!(*k, "intake" | "proof" | "signature"))
-        .ok_or_else(|| DlError::bad("kind is intake, proof or signature."))?;
+    let (kind, mime, bytes) = decode_photo(&headers, &body)?;
     if kind == "intake" {
         ctx.need(Cap::OrdersWrite)?;
-    }
-    let mime = b
-        .get("mime")
-        .and_then(Value::as_str)
-        .filter(|m| matches!(*m, "image/jpeg" | "image/png"))
-        .ok_or_else(|| DlError::bad("mime is image/jpeg or image/png."))?;
-    let data = b
-        .get("data_base64")
-        .and_then(Value::as_str)
-        .ok_or_else(|| DlError::missing_fields(&["data_base64"]))?;
-    if data.len() > PHOTO_MAX_BYTES / 3 * 4 + 8 {
-        return Err(DlError::payload_too_large());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.trim())
-        .map_err(|_| DlError::bad("data_base64 is not base64."))?;
-    if bytes.len() > PHOTO_MAX_BYTES {
-        return Err(DlError::payload_too_large());
-    }
-    if !looks_like(mime, &bytes) {
-        return Err(DlError::bad("The data is not that kind of image."));
     }
     let id = new_id("dlp_");
     sqlx::query(
@@ -1926,6 +2238,116 @@ async fn get_photo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truck_load_counts_removals_until_dump_and_tracks_planned_peak() {
+        let item = json!({"qty":1,"size_units":6});
+        let rows = vec![
+            json!({"seq":1,"kind":"pickup","status":"done","items":[item]}),
+            json!({"seq":2,"kind":"delivery","status":"done","items":[item]}),
+            json!({"seq":3,"kind":"removal","status":"done","items":[item]}),
+            json!({"seq":4,"kind":"dump","status":"pending","items":[item]}),
+        ];
+        let load = load_progress(&rows, 10.0);
+        assert_eq!(load["used_units"], 6.0);
+        assert_eq!(load["available_units"], 4.0);
+        assert_eq!(load["peak_units"], 6.0);
+        assert_eq!(load["load_incomplete"], false);
+        let mut dumped = rows;
+        dumped[3]["status"] = json!("done");
+        assert_eq!(load_progress(&dumped, 10.0)["used_units"], 0.0);
+        dumped[2]["items"][0]["size_units"] = Value::Null;
+        let unknown = load_progress(&dumped, 10.0);
+        assert_eq!(unknown["load_incomplete"], true);
+        assert!(unknown["available_units"].is_null());
+    }
+
+    #[test]
+    fn photo_upload_preserves_binary_multipart_and_json() {
+        let bytes = b"\xff\xd8\xffbinary\r\n--BOUNDnot-a-delimiter";
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=\"BOUND\"".parse().unwrap(),
+        );
+        let mut body = b"--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sheet.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND--\r\n");
+        assert_eq!(
+            decode_photo(&headers, &body).unwrap(),
+            ("intake".into(), "image/jpeg".into(), bytes.to_vec())
+        );
+        let mut kind_first = b"--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"web; sample.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        kind_first.extend_from_slice(bytes);
+        kind_first.extend_from_slice(b"\r\n--BOUND--\r\n");
+        assert_eq!(decode_photo(&headers, &kind_first).unwrap().2, bytes);
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        let json = json!({"kind":"intake","mime":"image/jpeg","data_base64":base64::engine::general_purpose::STANDARD.encode(bytes)});
+        assert_eq!(
+            decode_photo(&headers, json.to_string().as_bytes())
+                .unwrap()
+                .2,
+            bytes
+        );
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUND".parse().unwrap(),
+        );
+        assert!(decode_photo(&headers, &body[..body.len() - 5]).is_err());
+        let duplicate = b"--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nproof\r\n--BOUND--";
+        assert!(decode_photo(&headers, duplicate).is_err());
+    }
+
+    #[test]
+    fn multipart_filename_parameters_respect_quotes_and_reject_malformed_values() {
+        let bytes = b"\xff\xd8\xffsynthetic";
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUND".parse().unwrap(),
+        );
+        let body_for = |filename: &str| {
+            // Put name after filename to prove filename text cannot select the
+            // field, even if it contains semicolons and apparent parameters.
+            let mut body = format!("--BOUND\r\nContent-Disposition: form-data; filename={filename}; name=\"file\"\r\nContent-Type: image/jpeg\r\n\r\n").into_bytes();
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n--BOUND\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nintake\r\n--BOUND--\r\n");
+            body
+        };
+        for filename in [
+            r#""sheet;part.jpg""#,
+            r#""sheet\";part.jpg""#,
+            r#""folder\\sheet;part.jpg""#,
+            r#""sheet; name=kind; boundary=WRONG.jpg""#,
+        ] {
+            assert_eq!(
+                decode_photo(&headers, &body_for(filename)).unwrap(),
+                ("intake".into(), "image/jpeg".into(), bytes.to_vec()),
+                "{filename}"
+            );
+        }
+        for filename in [
+            "\"unterminated.jpg",
+            "\"dangling\\",
+            "\"sheet\"junk",
+            "sheet\"part\".jpg",
+            r#""sheet"part".jpg""#,
+            r#""sheet\q.jpg""#,
+            "",
+            "sheet part.jpg",
+            "\"sheet\tpart.jpg\"",
+            "\"sheet\0part.jpg\"",
+            "\"sheet\u{7f}part.jpg\"",
+            "\"sheet\rpart.jpg\"",
+            "\"sheet\npart.jpg\"",
+            "\"sheet\\\tpart.jpg\"",
+        ] {
+            assert!(
+                decode_photo(&headers, &body_for(filename)).is_err(),
+                "accepted malformed filename: {filename:?}"
+            );
+        }
+    }
 
     #[test]
     fn dispatcher_cannot_touch_owner_only_workspace_fields() {

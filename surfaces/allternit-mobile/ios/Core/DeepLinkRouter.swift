@@ -46,6 +46,7 @@ enum DeepLink: Equatable, Sendable {
     case computerRun(computerId: String, runId: String)
     /// Decisions: questions and approvals waiting on you (approval pushes).
     case decisions
+    case delivery(intake: String?, workspace: String?)
     /// The "Needs you" inbox across all bots (`/inbox`, `allternit://inbox`).
     case inbox
     /// The inbox with one item in view (`/inbox/<id>`, a push's `data.inboxId`).
@@ -138,6 +139,11 @@ enum DeepLink: Equatable, Sendable {
             },
             uniquingKeysWith: { first, _ in first }
         )
+        if components.path == "/app/vendor/delivery" || components.path == "/delivery" || components.path.hasPrefix("/delivery/") {
+            let legacy = components.path.split(separator: "/")
+            let intake = query["intake"] ?? query["order"] ?? (legacy.count == 3 && legacy[1] == "order" ? String(legacy[2]) : nil)
+            return .delivery(intake: intake, workspace: query["workspace"])
+        }
         if let thread = query["allternit_thread"], let bot = query["bot"] {
             return .thread(botId: bot, threadId: thread)
         }

@@ -1,0 +1,55 @@
+---
+title: "Delivery native integration"
+description: "Private sender enrollment, recipient filtering, native review proof and dispatch recovery."
+---
+
+Base REST path: `/api/v2/delivery`. General REST routes require a Clerk user session and current workspace membership. Select a workspace with `X-Delivery-Workspace`; multiple memberships must never silently select the first.
+
+## Private owner setup inventory
+
+`GET /sender-phone/devices` requires the owner capability plus Clerk session/workspace. Response:
+
+```json
+{"devices":[{"id":"registered-phone-uuid","label":"Business phone","runtime_linked":true}]}
+```
+
+Only the session owner's `registered_phones` with a non-revoked, same-owner runtime link are returned. No serials, account-wide foreign inventory, tokens or credential hashes are returned. `Cache-Control: private, no-store`. This list supports explicit owner selection of the physical phone; it is not an OS hardware attestation. Initial pairing is the existing Desktop Phone Link flow, not a new native registration with a guessed id.
+
+The owner calls `POST /sender-phone` with `{device_id,label,sim_subscription_id}`. Its one-time `sender_token` is private to native Android enrollment. Native hosts refuse MCP bootstrap sender save/remove operations and direct the user to native setup. No sender credential may pass through an app document, model tool, analytics or ordinary preferences.
+
+## Limited recipient match pages
+
+`GET /outbox/recipients?after=<encoded E.164 cursor>` requires all four headers:
+
+```text
+Authorization: Bearer <Clerk session JWT>
+X-Delivery-Workspace: <workspace id>
+X-Delivery-Device-Id: <registered phone UUID>
+X-Delivery-Sender-Token: <scoped sender credential>
+```
+
+Response: `{recipients:["+16125550100"],next:null}`. Pages contain at most 200 distinct sorted E.164 numbers; `next` is the last returned number when more exist. Cursor queries use keyset pagination, not arbitrary SQL/URLs. Access rechecks active sender, current owner membership, device, credential hash and runtime ownership/revocation on every page. Responses are private/no-store. Only non-anonymized workspace order customers and their reps are included, including opted-out numbers needed for START. There are no names, addresses, bodies or MCP exposure. Android holds complete pages in memory, caps collection at 10,000 numbers, and disables classification on incomplete/stale refresh. Filtering to the exact business SIM and permitted E.164 source happens before posting `/outbox/inbound`; unknown sources never become lookup requests.
+
+## Sender state and recovery
+
+Android nativeapp reaches `feature/delivery` through shell/chat. Old play/TWA and phonelink source sets do not reach this module; no sideload accessibility service is imported. Only a visible owner enable tap starts `DeliveryBusinessSenderService`, with foreground type `remoteMessaging`, `FOREGROUND_SERVICE_REMOTE_MESSAGING`, an ongoing content-free notification and Stop. It is independent of route/location state, supports a locked display, returns `START_NOT_STICKY` and has no boot autostart. Sign-out, revoked registration, membership/required-permission loss and missing SIM stop it.
+
+Polling uses the same workspace/device/token headers. Before CLAIM the executor checks SEND_SMS and current SMS-capable SIM inventory, then atomically persists the job id in an AES-GCM Keystore-backed write-ahead journal under `noBackupFilesDir`. No body/recipient is persisted. CLAIM includes exact device and selected SIM plus current inventory. Immediately before the private SmsManager adapter, it rechecks account/service state, permission, returned SIM, actual subscription, expiry and recipient. This adapter has no model/RPC entry point.
+
+The journal records service submission, definite pre-submit failure or unknown. Claim responses are never retried; HTTP transport connection retries are disabled. Restart reconciliation reports a saved outcome, never repeats SMS. A response lost before native persistence is already reserved in the journal and is reported unknown; backend ten-minute timeout is the final safe fallback. Reconciliation and dispatch share one mutex. Only terminal-acknowledged journal entries may be retired; uncertain entries stay reserved. This is at-most-once submission, not guaranteed delivery.
+
+## Native MCP proof and review
+
+Native delivery hosts bypass the generic computer bridge and call `/mcp/delivery` with a host-owned Clerk session. Connector id `allternit-delivery` plus resource `ui://allternit/delivery` form the first-party allow-list entry. A vendor's arbitrary metadata does not grant trust. Resource/tool/ping/review calls retain workspace selection.
+
+For `delivery_approve_texts`, native reads the current authoritative holds, checks exact id/hash/body/recipient/expiry/block, displays a native full-text confirmation, overwrites the surface to `android_sheet` or `ios_sheet`, and only after the tap attaches `X-Allternit-Human-Proof` with the real Clerk session. Proof never enters iframe arguments. Unproved generic calls to approval fail closed. iOS REST review likewise shows the exact recipient/hash and sends no SMS.
+
+Gizzi uses its existing MCP OAuth SDK, refresh store and interactive callback flow. Device, project, sender and unrelated platform OAuth credentials are refused. The built-in Delivery server requests `openid profile`; configure a named Clerk OAuth client with the existing loopback callback and approve target `delivery`. Trusted-issuer ID-JAG grants can instead target the exact Delivery resource and scopes per the shared contract. Model registration filters app-only tools. The standalone command has no human Clerk-session proof: review opens `https://ai.allternit.com/app/vendor/delivery` with the selected workspace and leaves the hold unapproved. The web/desktop lane must provide that first-party route; no proof is fabricated from an OAuth token.
+
+## Verification handoff
+
+No SMS, build, typecheck or suite ran in S15. Focused source tests cover journal reservation/restart, SIM mismatch, STOP classifier, credential/approval rejection, explicit workspace selection, expiry/exact-recipient refusal and native draft links. Train must run the cloud outbox tests, Android delivery/chat/shell tests and all three flavor compile checks, iOS DeliveryReview/DeepLink tests, Gizzi auth tests and merged delivery MCP tests. Use a fake SMS edge for process-death, claim-response-loss, account/permission/SIM changes, locked-screen service/Stop and inbound privacy acceptance. A real-device send requires separate explicit authorization.
+
+## Location consent
+
+In Delivery, an assigned driver turns on **Share my location** for the current en-route stop. Android and iPhone show a native confirmation and request location permission. The explicit grant belongs to that workspace, route and stop. Native tracking can continue with the screen locked; turning the checkbox off, closing the Delivery view, switching workspace, signing out or ending the stop stops it. Starting another stop never silently starts native sharing. Browser and PWA sharing runs only while the page is visible.

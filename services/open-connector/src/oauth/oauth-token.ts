@@ -109,12 +109,17 @@ async function requestToken(input: TokenRequest): Promise<Extract<ResolvedCreden
   const accessToken = requiredString(payload.access_token ?? payload.token, "access_token", input.createError);
   const tokenType = optionalString(payload.token_type) ?? "Bearer";
   const expiresIn = typeof payload.expires_in === "number" ? payload.expires_in : undefined;
+  // Square returns an ISO expires_at (including refresh responses), rather
+  // than expires_in. Preserve existing relative-expiry precedence.
+  const absoluteExpiry = optionalString(payload.expires_at);
+  const expiresAt = absoluteExpiry && Number.isFinite(Date.parse(absoluteExpiry))
+    ? new Date(absoluteExpiry).toISOString() : undefined;
   return {
     authType: "oauth2",
     accessToken,
     tokenType,
     refreshToken: optionalString(payload.refresh_token),
-    expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined,
+    expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : expiresAt,
     profile: {
       accountId: "oauth2",
       displayName: "OAuth Credential",

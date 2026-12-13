@@ -49,6 +49,20 @@
                 <data android:scheme="allternit" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="allternit" android:host="delivery" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ai.allternit.com" android:pathPrefix="/delivery" />
+                <data android:scheme="https" android:host="ai.allternit.com" android:path="/app/vendor/delivery" />
+                <data android:scheme="https" android:host="m.allternit.com" android:path="/app/vendor/delivery" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>

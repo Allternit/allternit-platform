@@ -9,7 +9,7 @@ internal const val BOARD_CONNECTOR = "allternit-board"
  * The runtime card and the Team board: Allternit's own apps. Their buttons skip the Allow strip (except
  * `runtime_session_respond`) and their `ui/open-link` may use the two in-app links below.
  */
-internal fun AnswerAppRegion.isFirstPartyApp(): Boolean = serverId == RUNTIMES_CONNECTOR || serverId == BOARD_CONNECTOR
+internal fun AnswerAppRegion.isFirstPartyApp(): Boolean = serverId == RUNTIMES_CONNECTOR || serverId == BOARD_CONNECTOR || (serverId == DELIVERY_CONNECTOR && resourceUri == com.allternit.feature.delivery.DeliveryTracking.APP_RESOURCE_URI)
 
 /** The two `allternit://` links a first-party card may open (GAP 2). Both stay inside Allternit. */
 internal sealed interface McpInAppLink {

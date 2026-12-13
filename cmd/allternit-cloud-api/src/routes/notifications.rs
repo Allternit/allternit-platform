@@ -1180,7 +1180,12 @@ pub fn message_for(event: &str, data: &Value) -> Option<PushMessage> {
                 (None, Some(st)) => format!("Delivery: {st}"),
                 (None, None) => "A delivery changed.".into(),
             };
-            msg.url = "/".into();
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            if let Some(workspace) = s(data, &["workspace_id"]) { query.append_pair("workspace", workspace); }
+            if let Some(order) = s(data, &["order_id"]) { query.append_pair("order", order); }
+            let query = query.finish();
+            msg.url = if query.is_empty() { "/app/vendor/delivery".into() }
+                else { format!("/app/vendor/delivery?{query}") };
             let id = s(data, &["order_id", "route_id", "message_id"]).unwrap_or("delivery");
             msg.tag = format!("delivery:{}", clip(id, 40));
         }

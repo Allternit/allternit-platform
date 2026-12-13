@@ -15,6 +15,8 @@ interface Row {
   category: string;
   blurb: string;
   auth: string;
+  interactive?: boolean;
+  server_url?: string;
 }
 
 function blurb(text: string | undefined): string {
@@ -46,6 +48,7 @@ async function build(): Promise<string> {
       auth: c.auth?.provider ?? rows.get(c.id)?.auth ?? "no_auth",
     });
   }
+  rows.set("allternit-delivery", {id:"allternit-delivery", name:"Delivery crew", category:"Operations", blurb:"Order photos, booking, routes, truck loads and exact customer text review.", auth:"session", interactive:true, server_url:"https://api.allternit.com/mcp/delivery"});
   const apps = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const doc = {
     version: 1,
