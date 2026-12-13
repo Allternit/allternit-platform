@@ -1,6 +1,6 @@
 {
   "name": "@allternit/desktop",
-  "version": "1.1.25",
+  "version": "1.1.15",
   "description": "Allternit Desktop: your bots, chats, projects and code, with this computer paired to your Allternit account.",
   "main": "dist/main/unified-main.js",
   "type": "module",
@@ -22,8 +22,7 @@
     "prepare:office-engine": "node scripts/prepare-office-engine.cjs",
     "prepare:api-binary": "node scripts/prepare-api-binary.cjs",
     "prepare:connector-catalog": "node scripts/prepare-connector-catalog.cjs",
-    "build": "npm run build:auth-renderer && npm run build:call-bridge && npm run build:main && npm run build:share-tunnel && npm run build:preload",
-    "build:share-tunnel": "node scripts/build-share-tunnel.cjs",
+    "build": "npm run build:auth-renderer && npm run build:call-bridge && npm run build:main && npm run build:preload",
     "build:call-bridge": "node scripts/build-call-bridge.cjs",
     "build:auth-renderer": "node scripts/build-auth-renderer.cjs",
     "build:main": "tsc -p src/main/tsconfig.json",
@@ -32,19 +31,18 @@
     "prepare:lume": "node scripts/prepare-lume.cjs",
     "prepare:factory": "node scripts/prepare-factory.cjs",
     "prepare:files-mount": "node scripts/prepare-files-mount.cjs",
-    "prepare:host-helper": "node scripts/prepare-host-helper.cjs",
     "prepare:sideload": "node scripts/prepare-sideload.cjs",
     "prepare:mirror": "node scripts/prepare-mirror.cjs",
     "prepare:bthid": "node scripts/prepare-bthid.cjs",
     "config:company": "cd ../.. && pnpm run config:company:write",
-    "build:electron": "npm run config:company && npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run prepare:host-helper && npm run prepare:app-helper && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs --mac",
-    "build:electron:dmg": "npm run config:company && npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run prepare:host-helper && npm run prepare:app-helper && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs --mac dmg",
+    "build:electron": "npm run config:company && npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs --mac",
+    "build:electron:dmg": "npm run config:company && npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs --mac dmg",
     "start": "electron .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p src/main/tsconfig.json && tsc --noEmit -p src/preload/tsconfig.json && tsc -p src/renderer/call-bridge/tsconfig.json",
     "test:e2e": "pnpm run build && playwright test",
-    "pack": "npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run prepare:host-helper && npm run prepare:app-helper && npm run runtime:stamp && npm run verify:packaged-resources && node scripts/build-local.cjs --dir",
-    "dist": "npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run prepare:host-helper && npm run prepare:app-helper && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs",
+    "pack": "npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run runtime:stamp && npm run verify:packaged-resources && node scripts/build-local.cjs --dir",
+    "dist": "npm run prepare:platform-static && npm run prepare:office-addins && npm run prepare:cua-driver && npm run prepare:allternit-driver && npm run prepare:acu-gateway && npm run download:lima && npm run prepare:lume && npm run prepare:factory && npm run prepare:sideload && npm run prepare:mirror && npm run prepare:bthid && npm run prepare:mesh-node && npm run prepare:office-engine && npm run prepare:api-binary && npm run prepare:connector-catalog && npm run prepare:connector-sidecar && npm run prepare:subs-gateway && npm run prepare:system-one && npm run prepare:keychain-addon && npm run prepare:meeting-bot && npm run prepare:file-provider && npm run prepare:files-mount && npm run runtime:stamp && npm run build && npm run verify:packaged-resources && node scripts/build-local.cjs",
     "verify:packaged-resources": "node scripts/verify-packaged-resources.cjs",
     "stage:api-binary": "node scripts/stage-api-binary.cjs",
     "runtime:stamp": "node scripts/runtime-package.cjs stamp",
@@ -56,19 +54,18 @@
     "prepare:system-one": "node scripts/prepare-system-one.cjs",
     "prepare:keychain-addon": "node scripts/prepare-keychain-addon.cjs",
     "prepare:meeting-bot": "node scripts/prepare-meeting-bot.cjs",
-    "prepare:file-provider": "node scripts/prepare-file-provider.cjs",
-    "prepare:app-helper": "bash native/app-helper/build.sh"
+    "prepare:file-provider": "node scripts/prepare-file-provider.cjs"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.30.0",
     "@modelcontextprotocol/client": "catalog:",
     "electron-log": "^5.2.0",
     "electron-store": "^8.2.0",
-    "electron-updater": "6.8.11",
     "fix-path": "^4.0.0",
     "livekit-client": "2.22.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
+    "update-electron-app": "^3.0.0",
     "ws": "^8.18.3",
     "zod": "^3.22.4"
   },
@@ -104,9 +101,6 @@
   },
   "build": {
     "appId": "com.allternit.desktop",
-    "toolsets": {
-      "appimage": "1.0.3"
-    },
     "productName": "Allternit Desktop",
     "asar": true,
     "protocols": [
@@ -385,13 +379,6 @@
           "to": "native/keychain/keychain.node"
         },
         {
-          "from": "native/app-helper/build/",
-          "to": "native/app-helper/",
-          "filter": [
-            "AllternitAppHelper"
-          ]
-        },
-        {
           "from": "resources/lima/darwin/",
           "to": "lima/",
           "filter": [
@@ -484,27 +471,8 @@
     },
     "linux": {
       "target": [
-        {
-          "target": "deb",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "rpm",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
+        "AppImage",
+        "deb"
       ],
       "icon": "build/icon.png",
       "category": "Utility",
@@ -517,8 +485,7 @@
       "desktop": {
         "entry": {
           "Name": "Allternit Desktop",
-          "StartupWMClass": "allternit-desktop",
-          "Comment": "Your bots, chats, projects and code, paired with your Allternit account",
+          "Comment": "Fully offline AI platform with local VM execution",
           "Keywords": "AI;Agents;Chat;Productivity;"
         }
       },
@@ -531,6 +498,17 @@
           ]
         },
         {
+          "from": "resources/lima/linux/",
+          "to": "lima/",
+          "filter": [
+            "limactl"
+          ]
+        },
+        {
+          "from": "resources/lima/README.md",
+          "to": "lima/README.md"
+        },
+        {
           "from": "resources/computer-use/driver/",
           "to": "computer-use/driver/"
         },
@@ -539,7 +517,7 @@
           "to": "decision-runtime/"
         },
         {
-          "from": "resources/computer-use/driver-python/linux-${arch}/",
+          "from": "resources/computer-use/driver-python/linux-x64/",
           "to": "computer-use/driver/python/"
         },
         {
@@ -563,20 +541,17 @@
           "to": "computer-use/acu/"
         },
         {
-          "from": "resources/computer-use/acu-site/linux-${arch}/",
+          "from": "resources/computer-use/acu-site/linux-x64/",
           "to": "computer-use/acu/site-packages/"
         }
       ]
     },
     "appImage": {
-      "artifactName": "Allternit-Desktop-${version}${env.ALLTERNIT_BUILD_SUFFIX}-${arch}.AppImage"
+      "artifactName": "Allternit-${version}${env.ALLTERNIT_BUILD_SUFFIX}.AppImage"
     },
     "deb": {
-      "afterInstall": "build/linux/after-install.sh",
       "depends": [
         "git",
-        "bubblewrap",
-        "lsof",
         "libgtk-3-0",
         "libnotify4",
         "libnss3",
@@ -586,42 +561,11 @@
         "libatspi2.0-0",
         "libuuid1",
         "libsecret-1-0",
-        "libgbm1",
-        "libasound2t64 | libasound2",
-        "python3"
+        "libasound2t64 | libasound2"
       ],
       "packageCategory": "utils",
       "priority": "optional",
-      "compression": "xz",
-      "afterRemove": "build/linux/after-remove.sh"
-    },
-    "rpm": {
-      "packageName": "allternit-desktop",
-      "afterInstall": "build/linux/after-install.sh",
-      "afterRemove": "build/linux/after-remove.sh",
-      "depends": [
-        "git",
-        "bubblewrap",
-        "lsof",
-        "(gtk3 or libgtk-3-0)",
-        "(libnotify or libnotify4)",
-        "(nss or mozilla-nss)",
-        "(libXScrnSaver or libXss1)",
-        "(libXtst or libXtst6)",
-        "xdg-utils",
-        "at-spi2-core",
-        "(libuuid or libuuid1)",
-        "(libsecret or libsecret-1-0)",
-        "(mesa-libgbm or libgbm1)",
-        "(alsa-lib or libasound2)",
-        "python3"
-      ],
-      "packageCategory": "Utility",
-      "compression": "xz",
-      "fpm": [
-        "--rpm-rpmbuild-define",
-        "_build_id_links none"
-      ]
+      "compression": "xz"
     },
     "win": {
       "target": [

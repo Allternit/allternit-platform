@@ -77,7 +77,6 @@
               "guides/link-your-computer",
               "guides/setup-checklist",
               "guides/sidebar-navigation",
-              "guides/empty-states",
               "guides/session-overview",
               "guides/system-drawer",
               "guides/office-view",
@@ -102,7 +101,6 @@
               "guides/usage-dashboard",
               "guides/switch-accounts",
               "guides/phone-settings",
-              "guides/desktop-settings",
               "guides/phone-sms-runtime",
               "guides/project-coordination",
               "guides/project-status",
@@ -112,7 +110,12 @@
               "guides/project-appearance",
               "architecture/project-appearance",
               "guides/bot-templates",
+              "guides/vendor-bots",
+              "guides/how-vendor-bots-connect",
+              "guides/local-vendor-bots",
+              "guides/vendor-bots-use-your-phone",
               "guides/allternit-bot-cli",
+              "guides/keep-vendor-bots-online",
               "guides/bot-avatars",
               "guides/bot-home-screen",
               "guides/allternit-bots-app",
@@ -127,17 +130,17 @@
               "guides/connections",
               "guides/use-your-plan",
               "guides/subscriptions",
+              "guides/connect-vendor-from-chat",
               "guides/open-models",
               "guides/run-a-model-on-your-phone",
               "guides/lane-status",
               "guides/system-status",
               "guides/always-on-bots",
-              "plugins/guides/bot-packs",
+              "plugins/guides/vendor-packs",
               "guides/artifacts",
               "guides/guard",
               "guides/pinned-artifacts",
               "guides/artifact-apps",
-              "guides/make-it-an-app",
               "guides/artifact-editors",
               "guides/pdf-editor",
               "guides/pdf-templates",
@@ -152,15 +155,12 @@
               "guides/code-session-list",
               "guides/code-linked-prs",
               "guides/motion",
-              "guides/image-generation",
               "guides/computers-and-apps",
               "guides/files-drive",
               "guides/files-sharing",
               "guides/files-windows",
               "guides/phone-for-your-bot",
               "guides/phone-skills",
-              "guides/phone-app-maps",
-              "guides/phone-titles-and-intros",
               "guides/phone-approvals",
               "guides/usb-agent",
               "guides/files-inbox",
@@ -181,6 +181,7 @@
               "guides/app-screens",
               "guides/connectors-in-other-apps",
               "guides/managed-authorization",
+              "guides/vendor-bots-on-the-phone",
               "guides/bot-phone",
               "guides/people",
               "guides/your-twin",
@@ -189,10 +190,7 @@
               "guides/bot-page",
               "guides/bot-soul",
               "guides/memory-and-learning",
-              "guides/sleep",
               "guides/needs-you-inbox",
-              "guides/island-bar",
-              "guides/team-map",
               "guides/invite-someone",
               "guides/call-notifications",
               "guides/notifications",
@@ -211,31 +209,9 @@
               "guides/mcp-apps-status",
               "guides/mcp-events",
               "guides/connected-apps",
-              "guides/apps-with-access",
-              "guides/claude-organization",
               "guides/wake-a-bot-from-app-events"
             ],
             "icon": "/icons/window.svg"
-          },
-          {
-            "group": "Runtimes, brains and bots",
-            "pages": [
-              "concepts/agent-model",
-              "concepts/control-layer",
-              "concepts/system-layers",
-              "guides/runtimes",
-              "guides/runtime-views",
-              "guides/brains-and-access",
-              "guides/agent-card",
-              "guides/connected-bots",
-              "guides/how-connected-bots-connect",
-              "guides/local-connected-bots",
-              "guides/connected-bots-use-your-phone",
-              "guides/keep-connected-bots-online",
-              "guides/connected-bots-on-the-phone",
-              "guides/connect-from-chat"
-            ],
-            "icon": "/icons/agent.svg"
           },
           {
             "group": "Code mode",
@@ -254,7 +230,6 @@
               "architecture",
               "architecture/dependency-map",
               "architecture/facility-workspace",
-              "architecture/facility-campus",
               "architecture/first-run-setup",
               "architecture/bot-setup-picker",
               "architecture/group-room-brief",
@@ -277,8 +252,7 @@
               "architecture/verification",
               "architecture/receipts",
               "architecture/replay",
-              "architecture/ui-components",
-              "architecture/animated-icon"
+              "architecture/ui-components"
             ],
             "icon": "/icons/stack.svg"
           },
@@ -315,8 +289,7 @@
             "pages": [
               "architecture/context-memory/overview",
               "architecture/context-memory/projections",
-              "architecture/context-memory/memory",
-              "architecture/context-memory/sleep"
+              "architecture/context-memory/memory"
             ],
             "icon": "/icons/document.svg"
           },
@@ -401,7 +374,6 @@
               "build-on-allternit/policy",
               "build-on-allternit/executor",
               "build-on-allternit/add-a-connection",
-              "build-on-allternit/add-a-runtime",
               "build-on-allternit/conformance-checklist"
             ],
             "icon": "/icons/code.svg"
@@ -418,10 +390,8 @@
               "operations/hosted-driver",
               "operations/brain-runner",
               "operations/compute-providers",
-              "operations/cloud-computer-terminals",
               "operations/cloud-computer-network",
               "operations/upstream-funding",
-              "operations/claude-linked-billing",
               "operations/database-migrations",
               "operations/store-billing",
               "operations/cloud-api-edge",
@@ -440,11 +410,7 @@
               "reference/error-codes",
               "reference/status-enums",
               "reference/glossary",
-              "reference/changelog",
-              "dev/computers-console-contract",
-              "dev/computer-pairing",
-              "dev/aci-image-jobs",
-              "dev/shared-art"
+              "reference/changelog"
             ],
             "icon": "/icons/book.svg"
           },
@@ -487,10 +453,7 @@
               "cli/studio",
               "cli/authentication",
               "cli/connect",
-              "cli/runtime",
-              "cli/bot",
               "cli/headless-execution",
-              "cli/background-runs",
               "cli/output",
               "cli/permission-profiles",
               "cli/skills",
@@ -503,16 +466,12 @@
               "cli/continue-anywhere",
               "cli/work",
               "cli/files",
-              "cli/apps",
-              "cli/do",
-              "cli/team",
               "cli/tasks",
               "cli/doctor",
               "cli/status",
               "cli/context",
               "cli/code-intelligence",
               "cli/usage",
-              "cli/autopilot",
               "cli/keyboard-shortcuts",
               "cli/plan",
               "cli/ci-mode",
@@ -560,15 +519,6 @@
               "tools/build-a-tool",
               "tools/plugin-adapters",
               "tools/sandbox",
-              "tools/untrusted-content",
-              "tools/worktree",
-              "tools/second-opinion",
-              "tools/pr-comments",
-              "tools/status-update",
-              "tools/feedback-note",
-              "tools/user-location",
-              "tools/voice-control",
-              "tools/end-conversation",
               "tools/server-tools",
               "tools/agent-swarm",
               "tools/agent-control",
@@ -632,7 +582,6 @@
               "admin/enterprise-auth",
               "admin/spend-limits",
               "admin/mcp-tunnels",
-              "admin/relay-self-host",
               "admin/analytics",
               "admin/latency-budgets",
               "admin/groundedness-checks",
@@ -688,7 +637,6 @@
             "group": "Surfaces",
             "pages": [
               "surfaces/desktop",
-              "surfaces/desktop-linux",
               "surfaces/context-window",
               "surfaces/sign-in",
               "surfaces/public-embed",
@@ -760,8 +708,6 @@
               "guides/chat-sessions",
               "guides/share-a-thread",
               "guides/interactive-answers",
-              "guides/learning-mode",
-              "guides/autonomy-modes",
               "reference/answer-template-contract",
               "guides/write-in-my-style",
               "guides/share-location",
@@ -834,7 +780,6 @@
                   "api/data-retention",
                   "api/embeddings",
                   "api/images",
-                  "api/generation-progress",
                   "api/realtime-audio",
                   "api/cache",
                   "api/context-caches",
@@ -854,7 +799,6 @@
                   "api/agents-v1",
                   "api/agent-operations",
                   "api/agent-runtimes",
-                  "api/runtimes",
                   "api/agent-workspaces",
                   "api/agent-preferences",
                   "api/subagent-types",
@@ -865,7 +809,6 @@
                   "api/memory-stores",
                   "api/memory",
                   "api/memory-drive",
-                  "api/memory-sleep",
                   "api/bot-hub",
                   "api/page-agents",
                   "api/local-brains",
@@ -911,7 +854,6 @@
                   "api/connectors",
                   "api/tools",
                   "api/office",
-                  "api/floor",
                   "api/office-engine",
                   "api/voice",
                   "api/voice-tickets",
@@ -940,8 +882,6 @@
                   "api/artifacts",
                   "api/artifacts-v2",
                   "api/artifact-runtime",
-                  "api/apps-mcp-2026",
-                  "api/island-bar",
                   "api/artifacts-motion",
                   "api/boards",
                   "api/board-streams",
@@ -965,7 +905,6 @@
                   "api/usage",
                   "api/cloud-billing",
                   "api/account-compute-status",
-                  "api/account-projects",
                   "api/analytics",
                   "api/audit-logs",
                   "api/runtime-backend",
@@ -977,7 +916,6 @@
                   "api/workspaces",
                   "api/har",
                   "api/oauth",
-                  "api/oauth-apps",
                   "api/pricing",
                   "api/backend-install",
                   "api/brain-git",
@@ -1067,7 +1005,7 @@
             "group": "Guides",
             "pages": [
               "plugins/guides/selling",
-              "plugins/guides/bot-packs",
+              "plugins/guides/vendor-packs",
               "plugins/guides/porting",
               "plugins/guides/troubleshooting"
             ],
@@ -1245,40 +1183,12 @@
       "destination": "/factory/migration"
     },
     {
+      "source": "/cli/runtime",
+      "destination": "/factory/agents"
+    },
+    {
       "source": "/api/orchestrator",
       "destination": "/factory/api-reference"
-    },
-    {
-      "source": "/guides/vendor-bots",
-      "destination": "/guides/connected-bots"
-    },
-    {
-      "source": "/guides/how-vendor-bots-connect",
-      "destination": "/guides/how-connected-bots-connect"
-    },
-    {
-      "source": "/guides/local-vendor-bots",
-      "destination": "/guides/local-connected-bots"
-    },
-    {
-      "source": "/guides/keep-vendor-bots-online",
-      "destination": "/guides/keep-connected-bots-online"
-    },
-    {
-      "source": "/guides/vendor-bots-on-the-phone",
-      "destination": "/guides/connected-bots-on-the-phone"
-    },
-    {
-      "source": "/guides/vendor-bots-use-your-phone",
-      "destination": "/guides/connected-bots-use-your-phone"
-    },
-    {
-      "source": "/guides/connect-vendor-from-chat",
-      "destination": "/guides/connect-from-chat"
-    },
-    {
-      "source": "/plugins/guides/vendor-packs",
-      "destination": "/plugins/guides/bot-packs"
     }
   ],
   "footer": {
