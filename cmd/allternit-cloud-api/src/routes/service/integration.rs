@@ -3,6 +3,15 @@ use crate::routes::test_support::{test_state, MockGateway};
 
 #[tokio::test]
 async fn submitted_request_links_private_evidence_and_invalidates_stale_revision() {
+    check_submission(false).await;
+}
+
+#[tokio::test]
+async fn no_trucks_accepts_requested_date_without_creating_a_hold_or_booking() {
+    check_submission(true).await;
+}
+
+async fn check_submission(request_only: bool) {
     let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
     let mut db = state.db.acquire().await.unwrap();
     for sql in [
@@ -41,16 +50,27 @@ async fn submitted_request_links_private_evidence_and_invalidates_stale_revision
         config: json!({"schedule":{},"pricing":{"reference_minutes":20,"reference_cents":100,"threshold_cents":500,"room_low_cents":10,"room_high_cents":20}}),
         ..Default::default()
     };
+    if request_only {
+        sqlx::query("DELETE FROM dl_trucks WHERE workspace_id='ws'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+    }
     let times = slots::call(&state, &scope, &json!({"op":"availability","days":10}))
         .await
         .unwrap();
-    let slot = times["days"]
+    let available = times["days"]
         .as_array()
         .unwrap()
         .iter()
         .flat_map(|d| d["slots"].as_array().unwrap())
-        .find(|x| x["available"] == true)
-        .unwrap();
+        .find(|x| x["available"] == true);
+    let slot = if request_only {
+        assert!(available.is_none());
+        json!({"request_only":true})
+    } else {
+        available.unwrap().clone()
+    };
     let fields: Vec<_> = ["customer_name", "customer_phone", "items", "service"]
         .iter()
         .map(|k| json!({"key":k,"kind":"text","label":k,"required":true}))
@@ -84,11 +104,27 @@ async fn submitted_request_links_private_evidence_and_invalidates_stale_revision
             .len(),
         2
     );
+    if request_only {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM svc_slot_holds")
+                .fetch_one(&state.db)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(call(scope.clone(), json!({"op":"book_slot","revision":4}))
+            .await
+            .is_err());
+    }
     let status = call(scope, json!({"op":"status"})).await.unwrap();
     assert!(status["journey"].get("notification_drafts").is_none());
     assert_eq!(status["media"].as_array().unwrap().len(), 2);
     assert_eq!(status["estimate"]["approved_cents"], 180);
     assert!(status["slot"].get("truck_id").is_none());
+    if request_only {
+        assert_eq!(status["slot"], json!({"request_only":true}));
+        assert_eq!(status["status"], "requested");
+    }
     sqlx::query("UPDATE dl_orders SET anonymized_at=now()")
         .execute(&state.db)
         .await

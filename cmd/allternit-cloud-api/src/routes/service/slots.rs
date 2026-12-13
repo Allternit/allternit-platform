@@ -290,7 +290,23 @@ async fn availability(state: &ApiState, scope: &Scope, input: &Value) -> Result<
 
 /// Caller holds the request lock and persists the result in the submit transaction.
 pub(super) async fn reserve(tx: &mut PgConnection, scope: &Scope, slot: &Value) -> Result<Value> {
-    let s = Schedule::load(tx, scope, true).await?;
+    // Request-only intake creates a draft with no capacity claim. A real
+    // time selection still goes through the normal conflict checks.
+    let schedule = if slot == &json!({"request_only":true}) {
+        sqlx::query(
+            "SELECT 1 FROM dl_workspaces w JOIN svc_config c ON w.id=c.workspace_id
+                     WHERE w.id=$1 AND w.deleted_at IS NULL AND c.artifact_id=$2 AND c.enabled
+                     FOR UPDATE OF w FOR SHARE OF c",
+        )
+        .bind(&scope.workspace)
+        .bind(&scope.artifact_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(ArtifactError::not_found)?;
+        None
+    } else {
+        Some(Schedule::load(tx, scope, true).await?)
+    };
     // The parent locked the request, but its joined order snapshot may
     // precede a crew edit. Lock the existing draft before replacing its hold.
     if !scope.order_id.is_empty() {
@@ -309,6 +325,14 @@ pub(super) async fn reserve(tx: &mut PgConnection, scope: &Scope, slot: &Value) 
             return Err(order_changed());
         }
     }
+    let Some(s) = schedule else {
+        sqlx::query("DELETE FROM svc_slot_holds WHERE request_id=$1 AND workspace_id=$2")
+            .bind(&scope.request_id)
+            .bind(&scope.workspace)
+            .execute(&mut *tx)
+            .await?;
+        return Ok(json!({"request_only":true}));
+    };
     let window @ (start, end) = s.validate(slot)?;
     let truck = s
         .trucks(tx, scope, &[window], Some(&scope.request_id), None)

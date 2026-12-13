@@ -245,6 +245,9 @@ async fn load(conn: &mut PgConnection, s: &mut Scope) -> Result<Value> {
     Ok(row)
 }
 fn safe_slot(slot: &Value) -> Value {
+    if slot["request_only"] == true && slot["start"].is_null() && slot["end"].is_null() {
+        return json!({"request_only":true});
+    }
     json!({"start":slot["start"],"end":slot["end"],"expires_at":slot["expires_at"]})
 }
 async fn dispatch(
