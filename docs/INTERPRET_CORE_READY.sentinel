@@ -1,0 +1,46 @@
+INTERPRET_CORE_IMPLEMENTATION_READY_FOR_TRAIN_REVIEW
+Factory: dag_594708 / n_2857
+Date: 2026-12-09
+Baseline: 75b435f5cbec4d8233ed59c2e840d8b06a324b20
+
+Implementation:
+- cmd/allternit-cloud-api/src/interpret/{mod,types,policy,store,media,providers,worker,routes,transport,tests}.rs
+- cmd/allternit-cloud-api/migrations_pg/183_interpret_managed_contract.sql
+- cmd/allternit-cloud-api/tools/interpret-media-runner.py
+- cmd/allternit-cloud-api/docs/interpret-policy.example.json
+- cmd/allternit-cloud-api/docs/interpret-api-examples.json
+Integration:
+- cmd/allternit-cloud-api/src/lib.rs
+- cmd/allternit-cloud-api/src/main.rs
+- cmd/allternit-cloud-api/src/routes/files.rs
+- cmd/allternit-cloud-api/src/services/r2.rs
+- cmd/allternit-cloud-api/src/services/account_erase.rs
+Handoff and review closures:
+- docs/INTERPRET_CORE_NOTES.md
+
+Frozen public wire preserved, including assist/resolvedOperation.
+All six language codepaths implemented; managed PCM Talk uses stt readiness,
+not provisional-caption liveStt readiness. High-detail image profile, six-frame
+server cap, immutable cached video transcripts, tracked capture/derivative
+uploads, hash-only reconstructed tickets, peer-audit fixes, production CORS,
+and ownerless late-PUT re-deletion metadata are included.
+
+Passed permitted checks:
+- rustfmt source formatting/parsing for new modules
+- Source parsing of modified integration files
+- Python AST parsing of sandbox runner
+- Example/policy JSON parsing
+- git diff --check
+
+NOT executed/claimed:
+- No commits, pushes, PRs, merges, builds, typechecks, test suites,
+  deployments, dev servers, installs, paid provider calls or spawned agents.
+- No production readiness, provider benchmark or physical duplex/latency claim.
+- Root Desktop voice-manager files and Factory AGENTS injection untouched.
+
+Remaining acceptance/enablement gates:
+- Build train compilation, isolated migration and regression execution.
+- Operator configuration/grants/rate ceilings and provider language validation.
+- Surface-owned physical-device/capture/audio/lifecycle verification.
+
+STOP: owned implementation is complete for source/train review. Await root handoff.

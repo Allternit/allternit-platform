@@ -1,0 +1,18 @@
+READY_FOR_ORCHESTRATOR_REVIEW
+DAG: dag_594708
+Node: n_2857
+Baseline: 75b435f5cbec4d8233ed59c2e840d8b06a324b20
+Files:
+- docs/INTERPRET_CONTRACT_V1.md
+- docs/INTERPRET_CONTRACT_V1.ts
+- docs/INTERPRET_CONTRACT_NOTES.md
+Scope: additive architecture and typed wire contract only; six languages, including concrete Addis Oromo ASR/TTS adapters.
+Unresolved architecture approvals before service implementation/enablement:
+- Retention and provider deletion policy approval.
+- Interpret account/plan grants, usage caps, provider rate ceilings and FX policy.
+- Pin and validate model, locale and voice profiles for all six languages.
+- Coordinate PostgreSQL schema/migration number and account-erasure integration.
+- Define separately authorized org-wide console policy/aggregation extension.
+- Validate physical-device duplex, echo control and lifecycle; no latency claim.
+Validation: source and official protocol inspection only; no builds, tests or paid calls.
+Gate: STOP. Await orchestrator contract review and follow-up implementation instructions.

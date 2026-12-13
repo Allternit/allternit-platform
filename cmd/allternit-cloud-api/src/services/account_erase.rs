@@ -33,6 +33,10 @@ const PROJECT: &str = "project_id IN (SELECT id FROM platform_projects WHERE own
 /// Kept after an account is erased, with the reason. Holds no contact details:
 /// see [`SCRUB`]. Only finance, dispute and audit records belong here.
 pub const RETAIN: &[(&str, &str)] = &[
+    ("interpret_provider_jobs", "dispatch outcomes and dedupe; private content scrubbed by Interpret erasure"),
+    ("interpret_reservations", "finance: prepaid holds and refunds"),
+    ("interpret_usage", "finance: aggregate usage without content"),
+    ("interpret_idempotency", "dedupe: hashes and status only after erasure"),
     ("users", "empty tombstone: the id only, see the module comment"),
     ("audit_log", "audit trail, contact fields cleared"),
     ("audit_logs", "audit trail, address cleared"),
@@ -53,6 +57,12 @@ pub const RETAIN: &[(&str, &str)] = &[
 /// `(table, condition)`, run in this order with the user id as `$1`. A table
 /// that another table references without a cascade comes after that table.
 pub const ERASE: &[(&str, &str)] = &[
+    ("interpret_uploads", OWNER_USER),
+    ("interpret_connections", USER),
+    ("interpret_participants", USER),
+    ("interpret_objects", OWNER_USER),
+    ("interpret_turns", "actor_id = $1"),
+    ("interpret_sessions", OWNER_USER),
     // Files drive (migrations 143, 144). Drops before their share; guests and
     // the access log cascade from files_shares.
     // Files keys (migration 146): envelopes and requests before the devices and keys they name.
@@ -401,6 +411,9 @@ pub async fn erase_account(state: &ApiState, user_id: &str) -> Result<(), ApiErr
     let db = &state.db;
     run_all(db, &["UPDATE users SET status = 'inactive' WHERE id = $1"], user_id).await?;
     run_all(db, STOP_CHARGES, user_id).await?;
+    crate::interpret::erase_user(db, user_id).await.map_err(|_| {
+        ApiError::ServiceUnavailable("Interpret erasure is pending.".into())
+    })?;
     run_all(db, REVOKE, user_id).await?;
 
     let mut failures: Vec<String> = Vec::new();
