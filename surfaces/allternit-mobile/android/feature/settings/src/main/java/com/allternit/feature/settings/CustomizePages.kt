@@ -473,6 +473,25 @@ fun CustomizeRoot(host: SettingsHost, onBack: () -> Unit, initialTab: Int = 0) {
                         if (tab == CATALOG_TAB_MORE) CatalogTabHero(tab)
                         else CatalogFeaturedHero(host, tab, load, onOpenEntry = { open = it }, onOpenPlugins = { more = "plugins" })
                     }
+                    if (tab == CATALOG_TAB_ALL && query.isBlank() && category == null && !interactive) {
+                        var browsing by remember { mutableStateOf(false) }
+                        var expanded by remember { mutableStateOf("") }
+                        CCard {
+                            SRow("Browse categories", "catalogBrowse", value = if (browsing) "Hide" else "Show",
+                                chevron = false, onClick = { browsing = !browsing })
+                            if (browsing) catalogBrowse.forEach { (group, entries) ->
+                                SRow(group, "catalogGroup_$group", value = entries.size.toString(),
+                                    onClick = { expanded = if (expanded == group) "" else group })
+                                if (expanded == group) entries.forEach { (label, term) ->
+                                    SRow(label, "catalogBrowse_${group}_$label", onClick = {
+                                        query = term
+                                        searching = true
+                                        pinScope.launch { scroll.scrollTo(0) }
+                                    })
+                                }
+                            }
+                        }
+                    }
                     when (tab) {
                         CATALOG_TAB_SKILLS -> {
                             CatalogCapsSection(host, plugins = false, query, layout, onEdit = { editFile = it }, onManage = { more = "skills" })
