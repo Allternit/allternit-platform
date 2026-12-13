@@ -113,6 +113,7 @@ import * as PrComments from "@/runtime/tools/builtins/pr-comments"
 import * as StatusUpdate from "@/runtime/tools/builtins/status-update"
 import * as FeedbackNote from "@/runtime/tools/builtins/feedback-note"
 import * as UserLocation from "@/runtime/tools/builtins/user-location"
+import * as InterpretMedia from "@/runtime/tools/builtins/interpret-media"
 import * as VoiceControl from "@/runtime/tools/builtins/voice-control"
 import * as EndConversation from "@/runtime/tools/builtins/end-conversation"
 
@@ -144,6 +145,7 @@ export namespace ToolRegistry {
     { module: FeedbackNote, tool: FeedbackNote.FeedbackNoteTool },
     { module: UserLocation, tool: UserLocation.UserLocationTool, appOnly: true },
     { module: VoiceControl, tool: VoiceControl.VoiceControlTool },
+    { module: InterpretMedia, tool: InterpretMedia.InterpretMediaTool },
     { module: EndConversation, tool: EndConversation.EndConversationTool },
   ]
 

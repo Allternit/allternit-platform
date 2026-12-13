@@ -17,6 +17,8 @@ import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
 import { TrashCommand } from "@/cli/commands/trash"
 import { FilesCommand } from "@/cli/commands/files"
+import { SpeechCommand } from "@/cli/commands/speech"
+import { InterpretCommand } from "@/cli/commands/interpret"
 import { MeetingsCommand } from "@/cli/commands/meetings"
 import { SleepCommand } from "@/cli/commands/sleep"
 import { PhoneCommand } from "@/cli/commands/phone"
@@ -147,6 +149,8 @@ export const COMMANDS: RegisteredCommand[] = [
   FilesCommand,
   TrashCommand,
   MeetingsCommand,
+  SpeechCommand,
+  InterpretCommand,
   SleepCommand,
   PhoneCommand,
   TeleportCommand,

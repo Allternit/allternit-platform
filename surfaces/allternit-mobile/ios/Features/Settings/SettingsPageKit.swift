@@ -32,7 +32,7 @@ enum SettingsPageID: String, CaseIterable, Hashable, Identifiable {
         case .setup: return "Setup"
         case .notifications: return "Notifications"
         case .status: return "Status"
-        case .voice: return "Voice"
+        case .voice: return SpeechCatalog.name
         case .memory: return "Memory"
         case .responseStyle: return "Response style"
         case .openModels: return "Open models"
@@ -244,7 +244,7 @@ enum SettingsRoot {
             .page(.profile), .page(.billing), .page(.usage), .page(.notifications), .page(.privacy),
         ]),
         .group(label: "Assistant", rows: [
-            .customize, .page(.memory), .page(.voice, label: "Voice and dictation"),
+            .customize, .page(.memory), .page(.voice, label: "Speech"),
         ]),
         .group(label: "Bots and computers", rows: [
             .page(.subscriptions), .page(.computers, label: "Computers and devices"), .page(.agentRules),

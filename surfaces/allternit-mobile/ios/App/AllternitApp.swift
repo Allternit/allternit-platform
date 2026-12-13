@@ -91,6 +91,7 @@ struct AllternitApp: App {
                 #endif
             }
             .environmentObject(authManager)
+            .modifier(InterpretPresentation())
             // Settings → App → Open links in: one openURL handler for the whole app.
             .openLinksHandler()
             .reviewPrompt()
@@ -114,7 +115,10 @@ struct AllternitApp: App {
             // D2-13f app lock: locked at launch when on; signed out drops it.
             .onAppear { AppLockStore.shared.appeared() }
             .onChange(of: isKnownSignedOut, initial: true) { _, signedOut in
-                if signedOut { AppLockStore.shared.signedOut() }
+                if signedOut {
+                    AppLockStore.shared.signedOut()
+                    InterpretStore.shared.resetAccount()
+                }
             }
             .task { await AgentAskStore.shared.refreshAll() }
             .onChange(of: scenePhase) { _, newPhase in
@@ -133,6 +137,7 @@ struct AllternitApp: App {
                 }
             }
             .onOpenURL { url in
+                if InterpretEntry.handle(url) { return }
                 // A shortcut a bot ran finished (x-callback,
                 // allternit://shortcut-result): answer that run, open nothing.
                 if ShortcutBridge.shared.handle(url: url) { return }
@@ -146,6 +151,7 @@ struct AllternitApp: App {
             }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 if let url = activity.webpageURL {
+                    if InterpretEntry.handle(url) { return }
                     DeepLinkRouter.shared.open(url: url)
                 }
             }

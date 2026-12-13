@@ -26,6 +26,10 @@ export interface VoiceSessionEndpoint {
 class VoiceManager {
   private proc: ChildProcess | null = null;
   private stopping = false;
+  private starting: Promise<string> | null = null;
+  private startupGeneration = 0;
+  private startupError: Error | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private dictationProc: ChildProcess | null = null;
   private restartAttempts = 0;
   private static readonly MAX_RESTARTS = 1;
@@ -37,15 +41,36 @@ class VoiceManager {
   private readonly sessionToken = randomBytes(32).toString('base64url');
 
   async start(): Promise<string> {
-    if (this.proc) return URLS.VOICE;
-    if (await this.isHealthy()) return URLS.VOICE;
+    // All first callers await the same health check, never a merely spawned process.
+    if (this.starting) return this.starting;
+    this.stopping = false;
+    const generation = this.startupGeneration;
+    const pending = this.startService(generation);
+    this.starting = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.starting === pending) this.starting = null;
+    }
+  }
+
+  private async startService(generation: number): Promise<string> {
+    const healthy = await this.isHealthy();
+    if (generation !== this.startupGeneration || this.stopping) {
+      throw new Error('Voice service startup was cancelled.');
+    }
+    if (healthy) return URLS.VOICE;
+    if (this.proc) {
+      await this.waitUntilReady(this.proc, generation);
+      return URLS.VOICE;
+    }
 
     const command = this.resolveCommand();
     if (!command) {
       throw new Error('Bundled voice service not found. Run scripts/build-desktop.sh to stage it.');
     }
 
-    this.stopping = false;
+    this.startupError = null;
     const binDir = path.join(process.resourcesPath ?? '', 'bin');
     const env = {
       ...process.env,
@@ -55,15 +80,25 @@ class VoiceManager {
     };
 
     log.info(`[VoiceManager] Starting voice service: ${command.file} ${command.args.join(' ')}`);
-    this.proc = spawnSidecar(command.file, command.args, {
+    const child = spawnSidecar(command.file, command.args, {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
-    this.proc.stdout?.on('data', (data: Buffer) => log.info('[Voice]', data.toString().trim()));
-    this.proc.stderr?.on('data', (data: Buffer) => log.warn('[Voice]', data.toString().trim()));
-    this.proc.on('exit', (code) => {
+    this.proc = child;
+    child.stdout?.on('data', (data: Buffer) => log.info('[Voice]', data.toString().trim()));
+    child.stderr?.on('data', (data: Buffer) => log.warn('[Voice]', data.toString().trim()));
+    child.on('error', (error: Error) => {
+      // spawn() reports ENOENT/EACCES through this event, which must be consumed.
+      log.error('[VoiceManager] voice service process error:', error);
+      if (this.proc !== child) return;
+      this.startupError = error;
+      this.proc = null;
+      child.kill('SIGTERM');
+    });
+    child.on('exit', (code) => {
       log.warn(`[VoiceManager] exited (code ${code})`);
+      if (this.proc !== child) return;
       this.proc = null;
       if (this.stopping) return;
       if (!app.isPackaged) return;
@@ -72,22 +107,27 @@ class VoiceManager {
         return;
       }
       this.restartAttempts += 1;
-      setTimeout(() => void this.start().catch((error) => log.error('[VoiceManager] restart failed:', error)), 1500);
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        if (this.stopping || generation !== this.startupGeneration || this.proc) return;
+        void this.start().catch((error) => log.error('[VoiceManager] restart failed:', error));
+      }, 1500);
     });
 
-    try {
-      await this.waitUntilReady();
-    } catch (error) {
-      throw error;
-    }
+    await this.waitUntilReady(child, generation);
     log.info(`[VoiceManager] Ready at ${URLS.VOICE}`);
     return URLS.VOICE;
   }
 
   stop(): void {
     this.stopping = true;
-    this.proc?.kill('SIGTERM');
+    this.startupGeneration += 1;
+    this.starting = null;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    const child = this.proc;
     this.proc = null;
+    child?.kill('SIGTERM');
   }
 
   private async isHealthy(): Promise<boolean> {
@@ -99,21 +139,26 @@ class VoiceManager {
     }
   }
 
-  private async waitUntilReady(): Promise<void> {
+  private async waitUntilReady(child: ChildProcess, generation: number): Promise<void> {
     const deadline = Date.now() + HEALTH_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      if (await this.isHealthy()) return;
+      const healthy = await this.isHealthy();
+      if (generation !== this.startupGeneration || this.stopping) {
+        throw new Error('Voice service startup was cancelled.');
+      }
+      if (this.startupError) throw this.startupError;
+      if (this.proc === child && healthy) return;
       // PyInstaller/pyexpat mismatch exits immediately. Don't sit on the 90s
       // health timeout — Voice Mode is optional and the UI already shows
       // "service not running".
-      if (!this.proc) {
+      if (this.proc !== child) {
         throw new Error(
           'Voice service exited before becoming ready (Rust sidecar missing; Voice Mode unavailable)',
         );
       }
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    this.stop();
+    if (generation === this.startupGeneration && this.proc === child) this.stop();
     throw new Error(`Voice service did not start within ${HEALTH_TIMEOUT_MS / 1000}s`);
   }
 

@@ -221,7 +221,7 @@ fn session_router(state: &VoiceServiceState) -> Router {
     let engine = SherpaEngine::new(state.packs(), state.stt(), state.tts())
         .with_custom(crate::custom_voice::CustomVoices::new(state.packs(), checker));
     router_with(
-        SessionRouteState::new(Arc::new(engine), std::env::var(TOKEN_ENV).ok())
+        SessionRouteState::new(Arc::new(crate::session::speech::Speech::new(Arc::new(engine))), std::env::var(TOKEN_ENV).ok())
             .with_cloud_from_env(),
     )
 }
@@ -237,6 +237,7 @@ pub fn create_router(state: VoiceServiceState) -> Router {
         .route("/v1/voices/:id", get(get_voice))
         // STT models
         .route("/v1/stt/models", get(list_stt_models))
+        .route("/v1/speech/catalog", get(speech_catalog))
         // Model packs (download state)
         .route("/v1/models", get(list_packs))
         .route("/v1/models/:pack", post(download_pack))
@@ -908,4 +909,9 @@ mod base64 {
             assert_eq!(super::b64_encode(b"foobar"), "Zm9vYmFy");
         }
     }
+}
+
+/// Static adapter metadata only; /v1/models reports installed pack readiness.
+async fn speech_catalog() -> Json<&'static crate::speech::Catalog> {
+    Json(crate::speech::catalog())
 }
