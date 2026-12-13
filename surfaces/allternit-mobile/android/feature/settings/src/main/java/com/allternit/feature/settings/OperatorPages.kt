@@ -33,7 +33,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -259,9 +259,9 @@ internal fun MeetingsPage(back: () -> Unit) {
         SLabel("Zoom")
         SNote("Zoom lets Gizzi into calls through the account of someone in the call. Connect yours to send Gizzi to Zoom calls.")
         SCard {
-            if (zoomConnected == true) SRow("Zoom", "meetings_zoomDisconnect", value = "Connected", destructive = false, chevron = false, trailing = { Text("Disconnect", color = AllternitTheme.colors.textSecondary, fontSize = 14.sp, modifier = Modifier.clickable {
+            if (zoomConnected == true) com.allternit.core.design.HoldButton("Hold to disconnect Zoom · can't undo", "meetings_zoomDisconnectButton", danger = true) {
                 scope.launch { val r = Net.cloud("DELETE", "api/v1/zoom/connection"); if (r is ApiResult.Ok) zoomConnected = false else error = r.friendly("disconnect Zoom") }
-            }.padding(12.dp).testTag("meetings_zoomDisconnectButton")) })
+            }
             else SRow("Connect Zoom", "meetings_connectZoom", chevron = false, onClick = {
                 scope.launch {
                     val r = Net.cloud("GET", "api/v1/zoom/oauth/start?return_to=" + Uri.encode("allternit://meetings/zoom-connected"))
@@ -275,16 +275,19 @@ internal fun MeetingsPage(back: () -> Unit) {
             onDismissRequest = { removeId = null },
             title = { Text("Disconnect this calendar?") },
             text = { Text("Gizzi stops joining calls from it. Calls already on your list stay.") },
-            confirmButton = { Text("Disconnect", color = AllternitStatic.StatusError, modifier = Modifier.clickable {
-                val id = removeId ?: return@clickable; removeId = null
-                scope.launch { val r = Net.cloud("DELETE", "api/v1/calendar/connections/${LibraryNet.escape(id)}"); if (r is ApiResult.Ok) calsReload() else error = r.friendly("disconnect the calendar") }
-            }.padding(12.dp).testTag("meetings_calRemoveConfirm")) },
+            confirmButton = { com.allternit.core.design.HoldButton("Hold to disconnect calendar · can't undo", "meetings_calRemoveConfirm", danger = true) {
+                val id = removeId
+                if (id != null) {
+                    removeId = null
+                    scope.launch { val r = Net.cloud("DELETE", "api/v1/calendar/connections/${LibraryNet.escape(id)}"); if (r is ApiResult.Ok) calsReload() else error = r.friendly("disconnect the calendar") }
+                }
+            } },
             dismissButton = { Text("Cancel", modifier = Modifier.clickable { removeId = null }.padding(12.dp).testTag("meetings_calRemoveCancel")) },
         )
         if (linkOpen) androidx.compose.material3.AlertDialog(
             onDismissRequest = { linkOpen = false },
             title = { Text("Paste a calendar link") },
-            text = { Column { 
+            text = { Column {
                 Text("Paste a private calendar feed (ICS) link. The server fetches it once to check it. Outlook: Settings, Calendar, Shared calendars, Publish a calendar. iCloud: Calendar app, tap the info button, Public Calendar. Any private address ending in .ics works; the link stays encrypted on our servers.", fontSize = 12.sp)
                 SField("Link", link, "meetings_calendarLink", { link = it }) } },
             confirmButton = { Text("Add calendar", modifier = Modifier.clickable {

@@ -1,0 +1,32 @@
+{
+  "status": "android_source_handoff_incomplete",
+  "task": "docs/PROJECTS_ANDROID_TASK.md",
+  "current_instruction": "docs/PROJECTS_ANDROID_REVIEW.md",
+  "notes": "docs/PROJECTS_ANDROID_NOTES.md",
+  "dag": "dag_631506",
+  "node": "n_5542",
+  "wih": "wih_6355",
+  "bookkeeping_owner": "root",
+  "bookkeeping_changed": false,
+  "integration_acceptance": "not_accepted",
+  "stop_reason": "Coordinator requested current source checkpoint after Eoj asked about the session overrun; Eoj did not cancel the overall task",
+  "android_files": 110,
+  "builds_run": false,
+  "tests_run": false,
+  "typechecks_run": false,
+  "committed": false,
+  "pushed": false,
+  "deployed": false,
+  "live_or_connection_verified": false,
+  "current_fix": "40-line lazy citation preview and full-range validation completed in source; unrun regression added",
+  "pad_source": "exact complete raw fallback echo; account/runtime scoped cache and pinned requests; fresh capability before PUT; unrun regressions",
+  "deferred_delete_source": "single pre-commit ten-second cancellation with owner/runtime/epoch binding; tagged receipt suppresses second window; final caller audit incomplete",
+  "preserved": "Spaces stale-summary/account-bound/canonical placement work and correct /api/v1/trash/space/:id/restore",
+  "remaining": [
+    "Universal recoverable deletion coverage and caller/signature compatibility not fully reviewed",
+    "Deferred async binding and no-second-window regressions not authored/executed",
+    "No compile/typecheck/test/live integration verification",
+    "Picker selected-file OAuth pending; no connection claim"
+  ],
+  "static_whitespace": "git diff --check -- surfaces/allternit-mobile/android passed after final source edits"
+}

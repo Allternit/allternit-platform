@@ -82,7 +82,7 @@ import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.relativeTime
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -92,7 +92,7 @@ data class ProjectFile(val id: String, val name: String)
 
 /** Creates a session tied to a project and returns its id (iOS: the composer's first send does this). */
 internal suspend fun createProjectSession(name: String, surface: String, metadata: Map<String, String>): Result<String> {
-    val r = LibraryNet.send("POST", "agent-sessions", buildJsonObject {
+    val r = ProjectRuntime.send("POST", "agent-sessions", buildJsonObject {
         put("name", name); put("origin_surface", surface); put("session_mode", "regular")
         putJsonObject("metadata") { metadata.forEach { (k, v) -> put(k, v) } }
     })
@@ -189,8 +189,9 @@ fun ProjectDetailScreen(
     val scope = rememberCoroutineScope()
     val project = store.projects.firstOrNull { it.id == initial.id } ?: initial
     val padScope = remember(project.id) { ProjectPadStore.scope(project.mode, project.nativeId) }
-    val pad = remember(project.id) { ProjectPadStore(context, padScope, project.mode) }
+    val pad = remember(project.id, com.allternit.feature.artifacts.WorkspaceRuntime.accountKey, com.allternit.feature.artifacts.WorkspaceRuntime.selection) { ProjectPadStore(context, padScope, project.mode) }
     var tab by remember { mutableStateOf(DetailTab.Overview) }
+    var threadsTab by remember(project.id) { mutableStateOf(false) }
     var pane by remember { mutableStateOf<DetailTab?>(null) }
     var added by remember(project.id) { mutableStateOf(loadAddedViews(context, project.id)) }
     var viewMenu by remember { mutableStateOf(false) }
@@ -219,9 +220,10 @@ fun ProjectDetailScreen(
     var reloadTick by remember { mutableIntStateOf(0) }
     val alWorking = messages.any { it.kind == "working" || it.gap?.working != null }
     var folder by remember(project.id) { mutableStateOf(ProjectDeviceFolder.get(context, project.nativeId)) }
+    var folderRemoving by remember(project.id) { mutableStateOf(false) }
     BackHandler(enabled = pane == null, onBack = onClose)
 
-    LaunchedEffect(project.id) { pad.load() }
+    LaunchedEffect(pad) { pad.load() }
     LaunchedEffect(project.id, reloadTick) {
         if (coordinatorId == null) coordinatorId = CoordinatorClient.existing(project)
         while (true) {
@@ -235,7 +237,7 @@ fun ProjectDetailScreen(
         }
     }
     LaunchedEffect(project.id, filesReload) {
-        when (val r = LibraryNet.get("cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files")) {
+        when (val r = ProjectRuntime.get("cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files")) {
             is ApiResult.Ok -> { files = r.value.listUnder("files").mapNotNull { o -> o.str("id")?.let { ProjectFile(it, o.str("name") ?: "File") } }; filesFailed = false }
             else -> filesFailed = true
         }
@@ -372,7 +374,14 @@ fun ProjectDetailScreen(
                 }
                 error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.clickable { error = null }) }
                 if (tab == DetailTab.Overview) {
-                    ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, threads.firstOrNull { s -> s.id == it }?.originSurface ?: "chat") })
+                    PillRow(listOf("al", "pad", "threads"), if (threadsTab) "threads" else if (pad.pad.view == "al") "al" else "pad",
+                        { if (it == "threads") "Threads · ${serverThreads.count { t -> t.waitingOnYou }}" else if (it == "al") "Al" else "Pad" }, { "projectH2$it" }) { selected ->
+                        threadsTab = selected == "threads"
+                        if (!threadsTab) pad.save(pad.pad.copy(view = if (selected == "pad" && pad.pad.view == "list") "list" else selected), scope)
+                    }
+                    if (!threadsTab && pad.pad.view != "al") ProjectPadCard(project.title, project.mode, pad, color, padData, onEdit = { padEditOpen = true }, onOpenThread = { nav.openSession(it, threads.firstOrNull { s -> s.id == it }?.originSurface ?: "chat") })
+                    if (!threadsTab && pad.pad.view == "al") {
+                    LibraryRowButton("Status · ${status?.stateLabel ?: "Open project status"}", DesignR.drawable.ph_list_checks, "projectAlStatus") { statusOpen = true }
                     if (threads.isEmpty() && messages.isEmpty()) {
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fillNeutral).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Keep goals, decisions, and updates here with your project coordinator. Open a thread alongside this conversation for a specific task.", color = c.textSecondary, fontSize = 14.sp)
@@ -397,6 +406,9 @@ fun ProjectDetailScreen(
                         onConnectGithub = { nav.openConnections?.invoke() ?: run { detailsOpen = true } },
                         onOpenRoutines = { nav.openRoutines?.invoke() ?: run { detailsOpen = true } },
                     ) { t -> t.sessionId?.let { nav.openSession(it, "chat") } }
+                    }
+                    if (threadsTab) {
+                    ProjectThreadsControls(project.canonicalProjectId, threads, serverThreads, files.orEmpty(), nav)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Threads (${threads.size + serverThreads.size})", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         ProjectActivitySparkline(project.canonicalProjectId, Modifier.padding(end = 10.dp))
@@ -406,11 +418,10 @@ fun ProjectDetailScreen(
                         )
                     }
                     if (threads.isEmpty() && serverThreads.isEmpty()) {
-                        FriendlyState(FriendlyStyle.Empty, "No threads yet", "Start one from the composer.", art = EmptyArtKind.Envelope, panel = true, icon = {})
+                        FriendlyState(FriendlyStyle.Empty, "No threads yet", "Start one with New chat.", art = EmptyArtKind.Envelope, panel = true, icon = {})
                     }
                     ProjectMembershipPanel(project.canonicalProjectId, nav)
-                    threads.forEach { s -> ThreadRow(s.name.ifEmpty { "Untitled" }, relativeTime(s.updatedAt), "projectThread${s.id}") { nav.openSession(s.id, s.originSurface) } }
-                    serverThreads.forEach { t -> ThreadRow(t.title, t.statusLine ?: relativeTime(t.at), "projectServerThread${t.id}") { t.sessionId?.let { nav.openSession(it, "chat") } } }
+                    }
                 } else {
                     // Details.
                     val st = status
@@ -442,6 +453,7 @@ fun ProjectDetailScreen(
                     } else {
                         Text(project.instructions?.takeIf { it.isNotBlank() } ?: "No instructions yet.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.clickable { editingInstructions = true })
                     }
+                    com.allternit.feature.artifacts.DriveMountEntry("project", project.canonicalProjectId)
                     Text("Files", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     when {
                         filesFailed -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,9 +467,9 @@ fun ProjectDetailScreen(
                         else -> files!!.forEach { f ->
                             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(f.name, color = c.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                LibraryIconButton(DesignR.drawable.ph_x, "Remove ${f.name}", iconSize = 14) {
+                                com.allternit.core.design.HoldButton("Hold to remove ${f.name}", "projectFileDelete${f.id}", Modifier.weight(1f), danger = true) {
                                     scope.launch {
-                                        val r = LibraryNet.send("DELETE", "cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files/${LibraryNet.escape(f.id)}")
+                                        val r = ProjectRuntime.send("DELETE", "cowork/projects/${LibraryNet.escape(project.canonicalProjectId)}/files/${LibraryNet.escape(f.id)}")
                                         if (r is ApiResult.Ok) filesReload += 1 else error = "Couldn't remove ${f.name}: ${r.friendly("remove it")}"
                                     }
                                 }
@@ -470,16 +482,21 @@ fun ProjectDetailScreen(
                         Text(folder ?: "Add a folder on your computer for Allternit to work in.", color = if (folder != null) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontFamily = if (folder != null) FontFamily.Monospace else FontFamily.Default)
                         Row {
                             TextButton(onClick = { folderOpen = true }, modifier = Modifier.testTag("projectChooseFolder")) { Text("Choose folder") }
-                            if (folder != null) TextButton(onClick = {
-                                folder = null; ProjectDeviceFolder.set(context, project.nativeId, null)
-                                scope.launch { if (coordinatorId != null && !CoordinatorClient.setDirectory(project, null)) error = "Couldn't save the folder: try again." }
+                            if (folder != null) com.allternit.core.design.HoldDeleteButton(enabled = !folderRemoving, localCancellationKey = "${pad.localDeleteScope}:folder:$folder", localTitle = "Remove folder", onClick = {
+                                folderRemoving = true
+                                scope.launch {
+                                    try {
+                                        if (coordinatorId != null && !CoordinatorClient.setDirectory(project, null)) error = "Couldn't save the folder: try again."
+                                        else { folder = null; ProjectDeviceFolder.set(context, project.nativeId, null) }
+                                    } finally { folderRemoving = false }
+                                }
                             }) { Text("Remove folder", color = AllternitStatic.StatusError) }
                         }
                     }
                 }
                 Box(Modifier.heightIn(min = 12.dp))
             }
-            if (tab == DetailTab.Overview) {
+            if (tab == DetailTab.Overview && !threadsTab && pad.pad.view == "al") {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Stays enabled while Al works: only the send call itself holds it (a send without files is batched).
                     CoordinatorComposer(sending) { text, files ->
@@ -522,9 +539,9 @@ fun ProjectDetailScreen(
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete this project?") },
-        text = { Text("Its chats are kept, but they're no longer grouped under a project.") },
+        text = { Text("Supported runtimes keep this project in Recently deleted for 30 days. Undo appears only when the runtime returns a receipt.") },
         confirmButton = {
-            TextButton(onClick = {
+            com.allternit.core.design.HoldDeleteButton(onClick = {
                 confirmDelete = false
                 scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = "Couldn't delete the project: ${it.message}" } }
             }, modifier = Modifier.testTag("projectDeleteConfirm")) { Text("Delete", color = AllternitStatic.StatusError) }
@@ -587,17 +604,18 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
     val scope = rememberCoroutineScope()
     val project = store.projects.firstOrNull { it.id == initial.id } ?: initial
     val context = LocalContext.current
-    val pad = remember(project.id) { ProjectPadStore(context, ProjectPadStore.scope(project.mode, project.nativeId), project.mode) }
+    val pad = remember(project.id, com.allternit.feature.artifacts.WorkspaceRuntime.accountKey, com.allternit.feature.artifacts.WorkspaceRuntime.selection) { ProjectPadStore(context, ProjectPadStore.scope(project.mode, project.nativeId), project.mode) }
     var look by remember(project.id) { mutableStateOf<Appearance?>(null) }
+    var threadsTab by remember(project.id) { mutableStateOf(false) }
     var customize by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(project.id) { pad.load(); look = AppearanceClient.get(project.mode, project.nativeId) }
+    LaunchedEffect(pad) { pad.load(); look = AppearanceClient.get(project.mode, project.nativeId) }
     if (customize) {
         ProjectCustomizeScreen(project, look, pad, store, nav, onSaved = { look = it },
             onDelete = { confirmDelete = true }, onClose = { customize = false })
-        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete project?") }, text = { Text(error ?: "Only delete this project if you no longer need it.") },
-            confirmButton = { TextButton(onClick = { scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = it.message ?: "Could not delete the project. Try again." } } }) { Text("Delete") } },
+        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete project?") }, text = { Text(error ?: "Supported runtimes retain deleted projects for 30 days. Older runtimes may delete permanently.") },
+            confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = it.message ?: "Could not delete the project. Try again." } } }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
         return
     }
@@ -669,10 +687,17 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                     }
                 }
                 TextButton(onClick = { customize = true }) { Text("Customize") }
-                ProjectPadCard(project.title, project.mode, pad, hexColor(look?.color),
+                PillRow(listOf("al", "pad", "threads"), if (threadsTab) "threads" else if (pad.pad.view == "al") "al" else "pad",
+                    { if (it == "threads") "Threads · ${serverThreads.count { t -> t.waitingOnYou }}" else if (it == "al") "Al" else "Pad" }, { "codeProjectH2$it" }) { selected ->
+                    threadsTab = selected == "threads"
+                    if (!threadsTab) pad.save(pad.pad.copy(view = if (selected == "pad" && pad.pad.view == "list") "list" else selected), scope)
+                }
+                com.allternit.feature.artifacts.DriveMountEntry("project", project.canonicalProjectId)
+                if (!threadsTab && pad.pad.view != "al") ProjectPadCard(project.title, project.mode, pad, hexColor(look?.color),
                     PadBoardData(sessions, emptyList(), 0, ProjectBoardData(status, sessions.map { BoardWork(it.id, it.name, "queued", it.updatedAt) }, emptyList()), onOpenStatus = { statusOpen = true }),
                     onEdit = { customize = true }, onOpenThread = { id -> nav.openSession(id, sessions.firstOrNull { it.id == id }?.originSurface ?: "code") })
-                ProjectMembershipPanel(project.canonicalProjectId, nav)
+                if (!threadsTab && pad.pad.view == "al") {
+                LibraryRowButton("Status · ${status?.stateLabel ?: "Open project status"}", DesignR.drawable.ph_list_checks, "codeProjectAlStatus") { statusOpen = true }
                 ProjectConversation(messages, serverThreads) { thread ->
                     thread.sessionId?.let { nav.openSession(it, sessions.firstOrNull { session -> session.id == it }?.originSurface ?: "code") }
                 }
@@ -686,6 +711,10 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                         ok
                     }
                 })
+                }
+                if (threadsTab) {
+                ProjectMembershipPanel(project.canonicalProjectId, nav)
+                ProjectThreadsControls(project.canonicalProjectId, sessions, serverThreads, emptyList(), nav)
                 Text("Sessions", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 val sessionsLoading = sessions.isEmpty() && sessionsError == null && (!ownTried || (canonicalSessions == null && store.loading))
                 if (sessionsLoading) LibrarySpinner("Loading sessions")
@@ -700,14 +729,6 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                     com.allternit.core.design.EmptyArt(com.allternit.core.design.EmptyArtKind.Sheets, size = 72.dp)
                     Text("No sessions yet. Start one to work on this project.", color = c.textSecondary, fontSize = 14.sp)
                 }
-                sessions.forEach { s ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).testTag("codeProjectSession${s.id}").clickable { nav.openSession(s.id, s.originSurface) }.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(s.name.ifEmpty { "Untitled session" }, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(relativeTime(s.updatedAt), color = c.textTertiary, fontSize = 12.sp)
-                    }
                 }
             }
         }

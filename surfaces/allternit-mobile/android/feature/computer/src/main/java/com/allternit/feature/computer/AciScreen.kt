@@ -417,11 +417,10 @@ private fun AciBrowserLanding(onOpen: (String) -> Unit, onRunGoal: (String) -> U
                                 Text(item.label, color = c.textSecondary, fontSize = 12.sp, maxLines = 1)
                             }
                             if (editMode) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(AllternitStatic.StatusError)
-                                        .clickable(onClickLabel = "Remove ${item.label}") { shortcuts.remove(item.id) },
-                                    contentAlignment = Alignment.Center,
-                                ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = Color.White, modifier = Modifier.size(10.dp)) }
+                                Box(Modifier.align(Alignment.TopEnd)) {
+                                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_x, "Remove ${item.label}", "shortcutRemove${item.id}", tint = AllternitStatic.StatusError,
+                                        localCancellationKey = "shortcut:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${item.id}") { shortcuts.remove(item.id) }
+                                }
                             }
                         }
                     }
@@ -611,6 +610,11 @@ internal fun AciWideButton(icon: Int, title: String, testTag: String, onClick: (
 
 @Composable
 internal fun AciPillButton(title: String, testTag: String, label: String? = null, onClick: () -> Unit) {
+    if (title.startsWith("Yes, delete", true)) { com.allternit.core.design.RecordDeleteAction(label ?: title, testTag, onCommit = onClick); return }
+    if (title.startsWith("Yes, remove", true) || title == "Remove") {
+        com.allternit.core.design.HoldButton("Hold to ${label ?: title.lowercase()} · can't undo", testTag, danger = true, onHeld = onClick)
+        return
+    }
     val c = AllternitTheme.colors
     Box(
         Modifier.heightIn(min = 44.dp).widthIn(min = 64.dp).clip(CircleShape).background(c.fillNeutral).border(1.dp, c.borderSubtle, CircleShape)

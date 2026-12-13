@@ -29,7 +29,7 @@ import com.allternit.core.files.FilesKeyRing
 import com.allternit.feature.artifacts.friendly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -358,7 +358,7 @@ internal fun FilesKeysPage(back: () -> Unit) {
             onDismissRequest = { removing = null },
             title = { Text("Remove ${d.deviceName}?") },
             text = { Text("${d.deviceName} loses the Files key. Make a new key afterwards so it can't open new copies.") },
-            confirmButton = { TextButton(onClick = { removing = null; run("remove") { ring.removeDevice(d.deviceId) } }) { Text("Remove", color = Danger) } },
+            confirmButton = { com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { removing = null; run("remove") { ring.removeDevice(d.deviceId) } }) { Text("Remove", color = Danger) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }

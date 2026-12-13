@@ -65,7 +65,7 @@ import com.allternit.feature.chat.sortedForPicker
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
@@ -726,7 +726,7 @@ fun CodeSessionBar(
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Archive") }, onClick = { jumpOpen = false; scope.launch { error = archive() } }, modifier = Modifier.testTag("codeSessionArchive"))
                     }
                     androidx.compose.material3.HorizontalDivider(color = c.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = AllternitStatic.StatusError) }, onClick = { jumpOpen = false; actions.onDelete() }, modifier = Modifier.testTag("codeSessionDelete"))
+                    com.allternit.core.design.HoldButton("Hold to delete chat", "codeSessionDelete", Modifier.widthIn(max = 260.dp), danger = true) { jumpOpen = false; actions.onDelete() }
                 }
             }
         }

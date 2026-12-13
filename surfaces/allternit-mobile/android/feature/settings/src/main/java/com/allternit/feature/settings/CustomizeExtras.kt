@@ -129,10 +129,10 @@ internal fun SourcesPage(onBack: () -> Unit) {
             shown.forEachIndexed { i, s ->
                 if (i > 0) SDivider()
                 SRow(s.label ?: s.value, "source_${s.id}", detail = "${s.type} · ${s.value}", chevron = false,
-                    onClick = { PersonalSources.remove(context, s.id); sources = PersonalSources.load(context) })
+                    trailing = { com.allternit.core.design.LocalDeleteAction("Remove source", "personal-source:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${s.id}") { PersonalSources.remove(context, s.id); sources = PersonalSources.load(context) } })
             }
         }
-        if (sources.isNotEmpty()) SNote("Tap a source to remove it.")
+        if (sources.isNotEmpty()) SNote("Hold Remove to schedule a local removal. You can cancel it for ten seconds.")
         if (adding) {
             SLabel("Add source")
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

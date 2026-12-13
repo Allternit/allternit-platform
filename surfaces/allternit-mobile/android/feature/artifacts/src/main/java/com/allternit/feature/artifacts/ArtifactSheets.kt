@@ -38,6 +38,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -56,7 +58,7 @@ import com.allternit.core.design.R as DesignR
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -80,6 +82,7 @@ fun ArtifactCommentsSheet(a: ArtifactV2, onDismiss: () -> Unit, onOpenCount: (In
     var draft by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<ArtifactComment?>(null) }
     var confirmDelete by remember { mutableStateOf<ArtifactComment?>(null) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
     val access = a.summary.myAccess
     val canComment = access == "comment" || access == "edit" || access == "owner"
     LaunchedEffect(reload) {
@@ -97,6 +100,7 @@ fun ArtifactCommentsSheet(a: ArtifactV2, onDismiss: () -> Unit, onOpenCount: (In
         trailing = if (resolvedCount > 0) LibrarySheetAction(if (showResolved) "Hide resolved" else "Resolved ($resolvedCount)") { showResolved = !showResolved } else null,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(min = 320.dp).imePadding()) {
+            deleteError?.let { Text(it, modifier = Modifier.padding(12.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) }
             Box(Modifier.weight(1f, fill = false)) {
                 when {
                     failed -> FriendlyState(FriendlyStyle.Error, "Couldn't load comments", "Check your connection and try again.", actionTitle = "Retry", onAction = { reload += 1 }) {
@@ -153,7 +157,7 @@ fun ArtifactCommentsSheet(a: ArtifactV2, onDismiss: () -> Unit, onOpenCount: (In
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete this thread?") },
             text = { Text("Its replies are deleted too.") },
-            confirmButton = { TextButton(onClick = { confirmDelete = null; scope.launch { ArtifactsV2Client.deleteComment(a.id, cm.id); reload += 1 } }) { Text("Delete", color = AllternitStatic.StatusError) } },
+            confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { confirmDelete = null; scope.launch { val result = ArtifactsV2Client.deleteComment(a.id, cm.id); if (result is ApiResult.Ok) { deleteError = null; reload += 1 } else deleteError = result.friendly("delete the comment") } }) { Text("Delete", color = AllternitStatic.StatusError) } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
     }

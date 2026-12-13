@@ -101,7 +101,7 @@ internal fun ReplyVoiceSection() {
             chevron = false,
             trailing = ({
                 when (state) {
-                    is VoicePackState.Ready -> TextButton(onClick = { pack.remove(context) }, modifier = Modifier.testTag("voice_kokoroRemove")) { Text("Remove", color = c.textSecondary) }
+                    is VoicePackState.Ready -> com.allternit.core.design.HoldDeleteButton(localCancellationKey = "voice-pack:kokoro", localTitle = "Remove voice download", onClick = { pack.remove(context) }, modifier = Modifier.testTag("voice_kokoroRemove")) { Text("Remove", color = c.textSecondary) }
                     is VoicePackState.Downloading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val pct = (state.progress * 100).toInt()
                         LinearProgressIndicator(progress = { state.progress.toFloat() }, modifier = Modifier.width(64.dp).semantics { contentDescription = "Downloading, $pct percent" })

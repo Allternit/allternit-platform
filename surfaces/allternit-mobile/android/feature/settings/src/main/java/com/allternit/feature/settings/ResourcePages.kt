@@ -18,7 +18,7 @@ import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -161,7 +161,7 @@ private fun ResourceDetail(spec: ResourceSpec, item: JsonObject, onBack: () -> U
             title = { androidx.compose.material3.Text(a.title + "?") },
             text = { androidx.compose.material3.Text(a.confirm ?: "") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(irreversible = a.tag != "cloudInstances_delete", onClick = {
                     confirm = null
                     scope.launch {
                         busy = true; error = null

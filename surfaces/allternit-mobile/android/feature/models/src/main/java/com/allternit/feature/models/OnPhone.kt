@@ -280,7 +280,7 @@ internal fun OnThisPhoneScreen(host: ModelsHost, onBrowse: () -> Unit) {
             onDismissRequest = { confirmRemove = null },
             title = { Text("Remove this model from your phone?") },
             text = { Text("You can download it again from the catalog.") },
-            confirmButton = { TextButton(onClick = { PhoneModels.delete(m.key); confirmRemove = null }) { Text("Remove ${gbText(m.size)}", color = AllternitStatic.StatusError) } },
+            confirmButton = { com.allternit.core.design.HoldDeleteButton(localCancellationKey = "phone-model:${m.key}", localTitle = "Remove ${m.name}", onClick = { if (confirmRemove?.key == m.key) { PhoneModels.delete(m.key); confirmRemove = null } }) { Text("Remove ${gbText(m.size)}", color = AllternitStatic.StatusError) } },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }

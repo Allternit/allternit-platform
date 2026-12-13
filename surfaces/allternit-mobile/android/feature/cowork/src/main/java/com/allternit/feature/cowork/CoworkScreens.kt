@@ -58,7 +58,7 @@ import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.PillRow
 import com.allternit.feature.chat.ChatBackend
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.InlineEmpty
@@ -346,7 +346,7 @@ private fun CoworkTaskDetail(state: CoworkTasksState, task: CoworkTask, onBack: 
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete this task?") },
         text = { Text("This can't be undone.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { val e = state.delete(task.id); if (e == null) onBack() else error = "Couldn't delete the task: $e" } }, modifier = Modifier.testTag("coworkConfirmDelete")) { Text("Delete", color = AllternitStatic.StatusError) } },
+        confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { confirmDelete = false; scope.launch { val e = state.delete(task.id); if (e == null) onBack() else error = "Couldn't delete the task: $e" } }, modifier = Modifier.testTag("coworkConfirmDelete")) { Text("Delete", color = AllternitStatic.StatusError) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
 }

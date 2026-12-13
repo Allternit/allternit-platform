@@ -64,7 +64,7 @@ import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.PillRow
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -297,7 +297,8 @@ fun FolderLookSheet(
                     TextButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.testTag("folderChooseImage")) {
                         Text(if (draft.image != null) "Change image" else "Choose image")
                     }
-                    if (draft.image != null) TextButton(onClick = { draft = Appearance(kotlinx.serialization.json.JsonObject(draft.raw - "image")) }) { Text("Remove image", color = AllternitStatic.StatusError) }
+                    val removingImage = draft.image
+                    if (removingImage != null) com.allternit.core.design.HoldDeleteButton(localCancellationKey = "cover:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:$removingImage", localTitle = "Remove cover image", onClick = { if (draft.image == removingImage) draft = Appearance(kotlinx.serialization.json.JsonObject(draft.raw - "image")) }) { Text("Remove image", color = AllternitStatic.StatusError) }
                 }
             }
             if (draft.art == "image" && draft.image == null) Text("Choose an image to use it as cover art.", color = c.textSecondary, fontSize = 13.sp)

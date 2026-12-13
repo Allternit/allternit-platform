@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -141,7 +144,7 @@ internal object MarkdownParser {
     }
 
     /** Inline spans: `code`, **bold**, *italic* / _italic_, ~~strike~~, [text](url), bare https links. */
-    fun inline(text: String, codeBg: Color, link: Color): AnnotatedString = buildAnnotatedString {
+    fun inline(text: String, codeBg: Color, link: Color, onDriveCitation: ((DriveCitation) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
         var i = 0
         val n = text.length
         val plain = StringBuilder()
@@ -165,7 +168,7 @@ internal object MarkdownParser {
                 val end = text.indexOf(marker, i + 2)
                 if (end > i + 2) {
                     flush()
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(text.substring(i + 2, end), codeBg, link)) }
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(text.substring(i + 2, end), codeBg, link, onDriveCitation)) }
                     i = end + 2
                     continue
                 }
@@ -183,8 +186,20 @@ internal object MarkdownParser {
                 val end = text.indexOf(ch, i + 1)
                 if (end > i + 1 && !text[end - 1].isWhitespace()) {
                     flush()
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline(text.substring(i + 1, end), codeBg, link)) }
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline(text.substring(i + 1, end), codeBg, link, onDriveCitation)) }
                     i = end + 1
+                    continue
+                }
+            }
+            if (text.startsWith("[[cite:file:gdrive:", i)) {
+                val end = text.indexOf("]]", i + 7)
+                if (end >= 0) {
+                    flush()
+                    val ref = DriveCitation.parse(text.substring(i + 7, end))
+                    if (ref != null && onDriveCitation != null) {
+                        withLink(LinkAnnotation.Clickable(ref.target, TextLinkStyles(SpanStyle(color = link, background = codeBg)), linkInteractionListener = { onDriveCitation(ref) })) { append("[Drive · L${ref.firstLine}–${ref.lastLine}]") }
+                    } else append("[Drive citation unavailable]")
+                    i = end + 2
                     continue
                 }
             }
@@ -242,9 +257,21 @@ private fun rememberResponseFont(): FontFamily? {
 
 /** Renders assistant markdown at 15sp (iOS AssistantContent). Selectable, links open in the browser. */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, backend: ChatBackend? = null) {
     val c = AllternitTheme.colors
     val blocks = remember(text) { MarkdownParser.parse(text) }
+    val reader = backend ?: LocalDriveCitationBackend.current
+    var selectedCitation by remember { mutableStateOf<DriveCitation?>(null) }
+    val openCitation: (DriveCitation) -> Unit = { selectedCitation = it }
+    val citations = remember(blocks) { blocks.flatMap { block ->
+        when (block) {
+            is MdBlock.Heading -> DriveCitation.inProse(block.text)
+            is MdBlock.Paragraph -> DriveCitation.inProse(block.text)
+            is MdBlock.Quote -> DriveCitation.inProse(block.text)
+            is MdBlock.Bullet -> block.items.flatMap { DriveCitation.inProse(it) }
+            else -> emptyList()
+        }
+    }.distinct() }
     val codeBg = c.fillNeutral
     val link = c.accentPrimary
     val prose = rememberResponseFont()
@@ -253,14 +280,14 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
             blocks.forEach { block ->
                 when (block) {
                     is MdBlock.Heading -> Text(
-                        MarkdownParser.inline(block.text, codeBg, link),
+                        MarkdownParser.inline(block.text, codeBg, link, openCitation),
                         color = c.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = prose,
                         fontSize = when (block.level) { 1 -> 22.sp; 2 -> 19.sp; 3 -> 17.sp; else -> 15.sp },
                         lineHeight = when (block.level) { 1 -> 28.sp; 2 -> 25.sp; else -> 22.sp },
                     )
-                    is MdBlock.Paragraph -> Text(MarkdownParser.inline(block.text, codeBg, link), color = c.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontFamily = prose)
+                    is MdBlock.Paragraph -> Text(MarkdownParser.inline(block.text, codeBg, link, openCitation), color = c.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontFamily = prose)
                     is MdBlock.Bullet -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         block.items.forEachIndexed { index, item ->
                             Row {
@@ -271,14 +298,14 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
                                     lineHeight = 22.sp,
                                     modifier = Modifier.width(if (block.ordered) 26.dp else 16.dp),
                                 )
-                                Text(MarkdownParser.inline(item, codeBg, link), color = c.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontFamily = prose)
+                                Text(MarkdownParser.inline(item, codeBg, link, openCitation), color = c.textPrimary, fontSize = 15.sp, lineHeight = 22.sp, fontFamily = prose)
                             }
                         }
                     }
                     is MdBlock.Quote -> Row {
                         Box(Modifier.width(3.dp).height(22.dp).background(c.borderStrong))
                         Text(
-                            MarkdownParser.inline(block.text, codeBg, link),
+                            MarkdownParser.inline(block.text, codeBg, link, openCitation),
                             color = c.textSecondary,
                             fontFamily = prose,
                             fontSize = 15.sp,
@@ -299,6 +326,12 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
                     MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
                 }
             }
+            citations.forEachIndexed { index, ref ->
+                androidx.compose.material3.TextButton(onClick = { openCitation(ref) }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open Drive source ${index + 1}, lines ${ref.firstLine} through ${ref.lastLine}" }) {
+                    Text("Drive source ${index + 1} · L${ref.firstLine}–${ref.lastLine}")
+                }
+            }
         }
     }
+    selectedCitation?.let { DriveCitationSheet(it, reader, onClose = { selectedCitation = null }) }
 }

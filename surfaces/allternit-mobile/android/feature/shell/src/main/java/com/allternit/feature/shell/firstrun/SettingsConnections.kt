@@ -72,7 +72,7 @@ import com.allternit.feature.chat.RuntimeRelay
 import com.allternit.feature.settings.SettingsPrefs
 import com.allternit.feature.shell.MenuRow
 import com.allternit.feature.shell.ShellApi
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import com.allternit.core.design.R as DesignR
 
 /** iOS ConnGroup: the order, the title and the one-line blurb of each Settings > Connections group. */
@@ -430,7 +430,7 @@ internal fun ConnectionsSettingsScreen(
             title = { Text("Unlink your Claude organization?") },
             text = { Text("Chats on your Claude organization stop. Allternit stops billing it right away. You can link it again later.") },
             confirmButton = {
-                TextButton(onClick = { confirmUnlink = false; disconnect("claude-org", "Claude organization") }, modifier = Modifier.testTag("claude-org-unlink-confirm")) {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = { confirmUnlink = false; disconnect("claude-org", "Claude organization") }, modifier = Modifier.testTag("claude-org-unlink-confirm")) {
                     Text("Unlink", color = c.errFg)
                 }
             },

@@ -78,6 +78,15 @@ final class ProjectPadStoreTests: XCTestCase {
 
     // MARK: Scope
 
+    func testSyncedAlViewSurvivesPadRoundTrip() throws {
+        var pad = ProjectPad(view: .al)
+        pad.data.notes = "Keep the project notes"
+        let encoded = try JSONEncoder().encode(pad)
+        let decoded = try JSONDecoder().decode(ProjectPad.self, from: encoded)
+        XCTAssertEqual(decoded.view, .al)
+        XCTAssertEqual(decoded.data.notes, "Keep the project notes")
+    }
+
     func testScopeUsesTheWebFormula() {
         XCTAssertEqual(ProjectPadStore.scope(mode: "cowork", id: "abc"), "project:cowork:abc")
         XCTAssertEqual(ProjectPadStore.scope(mode: "bot", id: "b-1"), "project:bot:b-1")

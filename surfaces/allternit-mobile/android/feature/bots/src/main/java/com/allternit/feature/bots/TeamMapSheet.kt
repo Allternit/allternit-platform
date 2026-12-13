@@ -94,7 +94,7 @@ import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.rememberReducedMotion
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -714,7 +714,7 @@ private fun TeamLevelPicker(model: TeamMapViewModel, grant: TeamGrant, canEdit: 
         text = { Text("The bot can't use $app until someone gives it back.", color = c.textSecondary, fontSize = 14.sp) },
         containerColor = c.bgPrimary,
         confirmButton = {
-            TextButton(
+            com.allternit.core.design.HoldDeleteButton(irreversible = true,
                 onClick = {
                     confirmRemove = false
                     saving = "remove"; error = null

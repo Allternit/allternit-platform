@@ -1,0 +1,42 @@
+---
+title: Projects redesign preview
+description: The upcoming project card, thread pane, shared delete controls and Spaces beta, with current availability limits.
+---
+
+<Warning>
+These changes are in development. They have not been released or verified across Desktop, web, iPhone, Android and Gizzi Code. The existing project pad remains available.
+</Warning>
+
+## Project card and threads
+
+The H2 design keeps the folder card, pad, saved layouts and list. Projects with a coordinator add **Al**, **Pad** and **List** tabs inside the card. Al contains the project conversation and its composer. The web phone layout uses **Al**, **Pad** and **Threads**; Pad retains the Pad/List switch.
+
+On wide screens, the Threads pane opens on a first visit. Closing it is remembered. Rows lead with the question or approval that needs attention. The view menu groups by status, date or worker, sorts by update time, creation time or name, and controls resolved threads and the Artifacts strip. Opening a thread can fill the workspace with the thread list at the left.
+
+View preferences, unread marks and New artifact marks are device-local. Al selection can sync only with a runtime that advertises support for that view. Older runtimes keep the Al selection on the device.
+
+See [The project pad](/guides/project-pad) and [Project coordination](/guides/project-coordination) for the existing project features.
+
+## Hold to delete and Undo
+
+The redesign retains holding as the confirmation. Supported items then offer **Undo** for 10 seconds. Server-backed items enter Recently deleted for 30 days; Restore is available until purge. Permanent deletion and Empty require another hold.
+
+Local-only items can instead delay their delete for the Undo window. That does not create a server trash copy or promise 30-day recovery. Closing the page attempts to commit a pending local delete; browsers do not guarantee asynchronous work during shutdown. API keys, account deletion and computer destruction are irreversible actions and do not offer Undo.
+
+If cloud trash is unavailable, the list can show available local items with a warning. Empty stays unavailable until the full list can be loaded. Individual available items can still be restored or deleted.
+
+Recently deleted is planned for Settings and the Library. Availability depends on the item's backend and the client integration; an Undo label alone does not prove retention support.
+
+## Spaces beta
+
+Spaces is planned as an optional beta, off by default. Private remains the default. Team spaces group projects, folders and artifacts for members. Project summaries use the existing sharing rules; placing a project in a space does not grant members access to its private threads or files. Server membership checks apply even when a client hides the beta controls.
+
+## Google Drive sources
+
+The redesign must work without Google setup. No paid security assessment is part of this work.
+
+The local-source proposal reads files already available through Google Drive for desktop on a paired computer. That computer must be reachable, and files must be readable. Google Docs or Sheets shortcut files are not document contents.
+
+The selected-file proposal uses Google's non-sensitive `drive.file` permission, described in [Google’s scope guidance](https://developers.google.com/workspace/drive/api/guides/api-specific-auth). It grants access to files selected for Allternit. Choosing a folder does not imply that every future file inside it becomes available. Selected-file import and automatic folder syncing must be presented separately.
+
+Mounting, indexing, agent search/read tools and selected-file sign-in remain subject to implementation and end-to-end verification. These proposals are not a claim that Drive mounts work in a released app. See [Files drive](/guides/files-drive) for the existing computer-file access.

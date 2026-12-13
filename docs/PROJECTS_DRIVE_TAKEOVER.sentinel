@@ -1,0 +1,8 @@
+source_recovery_complete
+node=n_8384
+wih=wih_2555
+dag=dag_631506
+notes=docs/PROJECTS_DRIVE_TAKEOVER_NOTES.md
+release_acceptance=not_tested
+space_targets=fail_closed_space_unavailable
+picker=configured_false

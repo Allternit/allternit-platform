@@ -125,7 +125,9 @@ enum PadLayout: String, CaseIterable, Codable, Sendable {
     var style: ProjectLayoutKind? { self == .pad ? nil : ProjectLayoutKind(rawValue: rawValue) }
 }
 
-enum PadView: String, Codable, Sendable { case pad, list }
+// Preserve the additive web coordinator selection even before native H2 UI
+// is available, so editing a tile does not silently overwrite that selection.
+enum PadView: String, Codable, Sendable { case al, pad, list }
 
 // MARK: - Records
 
@@ -458,7 +460,7 @@ extension ProjectPad {
         let layout: PadLayout = layoutRaw == "custom" ? .pad : layoutRaw.flatMap(PadLayout.init(rawValue:)) ?? .pad
         let colors = (r["colors"] as? String).flatMap { ProjectColorSet.isValid($0) ? $0 : nil } ?? "quiet"
         let template = (r["template"] as? String).flatMap { !$0.isEmpty && PadJSON.length($0) <= PadLimits.template ? $0 : nil }
-        return ProjectPad(view: (r["view"] as? String) == "list" ? .list : .pad, layout: layout, colors: colors,
+        return ProjectPad(view: PadView(rawValue: r["view"] as? String ?? "pad") ?? .pad, layout: layout, colors: colors,
                           hidden: hidden, template: template, tiles: PadTile.normalize(r["tiles"]),
                           data: PadData.normalize(r["data"]), updatedAt: PadJSON.millis(r["updatedAt"]))
     }

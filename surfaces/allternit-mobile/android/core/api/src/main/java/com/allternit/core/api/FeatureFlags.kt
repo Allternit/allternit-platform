@@ -3,7 +3,7 @@ package com.allternit.core.api
 import android.content.Context
 
 /**
- * Local feature flags, all ON by default (Eoj 2026-11-25: Apps + MCP ship as regular features) (iOS reads UserDefaults `allternit.flag.<name>`;
+ * Local feature flags, ON by default except the explicit OFF_BY_DEFAULT set (Eoj 2026-11-25: Apps + MCP ship as regular features) (iOS reads UserDefaults `allternit.flag.<name>`;
  * this is the same switch on Android). Flags in use: `mcp.tasks` (MCP task card and
  * server question form in chat), `apps.shelf` (apps shelf, share list, home-screen shortcut).
  * Turn one off for a sideloaded debug build by writing
@@ -38,5 +38,7 @@ object FeatureFlags {
     /** Team map sheet (Island bar + Team map, lane 38): bot page, Inbox "Who approves this", Cowork. Off by default. */
     const val TEAM_MAP = "team.map"
 
-    private val OFF_BY_DEFAULT = setOf(BAR_ISLAND, TEAM_MAP)
+    const val SPACES = "spaces"
+
+    private val OFF_BY_DEFAULT = setOf(BAR_ISLAND, TEAM_MAP, SPACES)
 }

@@ -42,7 +42,7 @@ export const BatchTool = Tool.define("batch", async () => {
       const discardedCalls = params.tool_calls.slice(25)
 
       const { ToolRegistry } = await import("./registry")
-      const availableTools = await ToolRegistry.tools({ modelID: "", providerID: "" })
+      const availableTools = await ToolRegistry.tools({ modelID: "", providerID: "" }, undefined, ctx.sessionID)
       const toolMap = new Map(availableTools.map((t) => [t.id, t]))
 
       // Self-hosted: the session's custom tools (a subagent's are its root

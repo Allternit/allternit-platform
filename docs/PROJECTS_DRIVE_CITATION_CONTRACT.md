@@ -1,0 +1,9 @@
+# Mounted Drive file citations — source contract
+
+The approved Drive behavior includes clickable file citations. Existing file:drive:<id> names ordinary Files engine items and MUST NOT be reused for a virtual Google mount file.
+
+Successful authenticated /bot-routing/drive/read and session-bound MCP drive_read now add citation_ref, a server-generated `file:gdrive:<runtime_id-or-local>:<mount_id>:<file_id>:<sha256-of-returned-UTF8-text>` reference. Model uses `[[cite:<citation_ref>#L<start>-<end>]]`, actual1-based lines read. The hash is of the bounded exact returned text (not a later version); it prevents silently showing different content at cited line numbers. No arbitrary URLs, filesystem paths, access tokens or sharing capabilities are embedded. IDs are opaque; do not treat a citation as authority.
+
+Clients adapt existing file citation chips to this prefix. Open the original runtime under existing owner auth/relay, never the newly selected computer or a mutable Files engine item. Read via GET /api/v1/drive/mounts/<encodedmount>/files/<encodedfile>/text, hash returned text and compare before showing cited lines. If changed, say so and offer latest text explicitly; unavailable, wrong owner, removed mount or signed-out source shows an honest error. No automatic broad source grant, account switch, paid wake or network URL from document contents. Local means this Desktop runtime only; a remote phone cannot guess its path. Existing styles and phone presentation apply. Cloud picked-file citations will use a separately documented cloud locator when that source contract exists.
+
+Root added only runtime/engine contract source here. UI/CLI/native renderers still require integration in their active lanes. No build, typecheck, test or live read was performed. Generic metadata notices are not document content and must not support fabricated factual citations.

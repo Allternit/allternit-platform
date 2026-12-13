@@ -7,24 +7,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.allternit.core.api.ApiResult
 import com.allternit.feature.artifacts.*
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.*
 
 /** No metadata PATCH fallback: membership must be atomic and owner-authorized. */
 internal object ProjectMembershipClient {
     private fun route(projectId: String) = "projects/${LibraryNet.escape(projectId)}/sessions"
     suspend fun list(projectId: String): Result<List<ProjectSession>> {
-        val response = LibraryNet.get(route(projectId))
+        val response = ProjectRuntime.get(route(projectId))
         if (response !is ApiResult.Ok) return failure(response)
         return Result.success(response.value.listUnder("sessions").mapNotNull { row ->
             val id = row.str("sessionId") ?: row.str("id") ?: return@mapNotNull null
             val meta = row.child("metadata")
             ProjectSession(id, row.str("name") ?: "Session", parseTime(row.str("updatedAt") ?: row.str("updated_at")),
-                projectId, meta.str("workspaceId"), row.str("originSurface") ?: meta.str("originSurface") ?: "chat", row.str("threadId"))
+                projectId, meta.str("workspaceId"), row.str("originSurface") ?: meta.str("originSurface") ?: "chat", row.str("threadId"), parseTime(row.str("createdAt") ?: row.str("created_at")))
         })
     }
     suspend fun attach(projectId: String, session: ProjectSession): Result<Unit> {
-        val result = LibraryNet.send("POST", "${route(projectId)}/${LibraryNet.escape(session.id)}/attach", buildJsonObject {
+        val result = ProjectRuntime.send("POST", "${route(projectId)}/${LibraryNet.escape(session.id)}/attach", buildJsonObject {
             put("expectedProjectId", session.projectId?.let { JsonPrimitive(it) } ?: JsonNull)
         })
         if (result !is ApiResult.Ok) return failure(result)
@@ -35,7 +35,7 @@ internal object ProjectMembershipClient {
         return Result.success(Unit)
     }
     suspend fun detach(projectId: String, session: ProjectSession): Result<Unit> {
-        val result = LibraryNet.send("DELETE", "${route(projectId)}/${LibraryNet.escape(session.id)}")
+        val result = ProjectRuntime.send("DELETE", "${route(projectId)}/${LibraryNet.escape(session.id)}")
         return if (result is ApiResult.Ok) Result.success(Unit) else failure(result)
     }
     private fun <T> failure(response: ApiResult<*>): Result<T> = Result.failure(IllegalStateException(
@@ -74,7 +74,7 @@ internal fun ProjectMembershipPanel(projectId: String, nav: ProjectsNav) {
         TextButton(enabled = !busy, onClick = {
             scope.launch {
                 busy = true
-                val result = LibraryNet.get("agent-sessions")
+                val result = ProjectRuntime.get("agent-sessions")
                 if (result is ApiResult.Ok) {
                     candidates = result.value.listUnder("sessions").mapNotNull { row ->
                         val id = row.str("id") ?: return@mapNotNull null
@@ -113,7 +113,7 @@ internal fun ProjectMembershipPanel(projectId: String, nav: ProjectsNav) {
     removing?.let { session ->
         AlertDialog(onDismissRequest = { if (!busy) removing = null }, title = { Text("Detach session?") },
             text = { Text("History, files and the session remain available.") },
-            confirmButton = { TextButton(enabled = !busy, onClick = { scope.launch {
+            confirmButton = { com.allternit.core.design.HoldDeleteButton( enabled = !busy, onClick = { scope.launch {
                 busy = true
                 ProjectMembershipClient.detach(projectId, session).onSuccess { refresh() }.onFailure { error = it.message }
                 removing = null; busy = false

@@ -53,7 +53,7 @@ import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 
 // The connect sheets setup opens from a connect-kit row (iOS ConnectSheetView): an API key,
 // a plan sign-in with a code, and the "runs on your computer" note.
@@ -521,6 +521,7 @@ internal fun SetupGhostButton(text: String, modifier: Modifier = Modifier, enabl
 
 @Composable
 internal fun SetupQuietButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (text == "Disconnect") { com.allternit.core.design.HoldButton("Hold to disconnect · can't undo", "setupDisconnectHold", modifier, danger = true, onHeld = onClick); return }
     val c = setupColors
     Box(
         modifier.heightIn(min = 36.dp).background(c.fill2, CircleShape).clickable(onClick = onClick).padding(horizontal = 14.dp),

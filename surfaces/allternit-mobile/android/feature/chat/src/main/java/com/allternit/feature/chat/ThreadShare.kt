@@ -45,7 +45,7 @@ import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -273,7 +273,7 @@ fun ThreadShareSheet(backend: ChatBackend, sessionId: String?, title: String, me
                             title = { Text("Stop sharing this chat?") },
                             text = { Text("The link will stop working for everyone who has it.") },
                             confirmButton = {
-                                TextButton(onClick = {
+                                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                                     confirmStop = false
                                     busy = true
                                     scope.launch {

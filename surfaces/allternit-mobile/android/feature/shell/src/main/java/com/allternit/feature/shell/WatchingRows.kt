@@ -40,7 +40,7 @@ import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.chat.mcpPop
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -208,6 +208,7 @@ private fun PausedRow(sessionId: String, p: PausedWatch, all: List<PausedWatch>,
 
 @Composable
 private fun WatchAction(title: String, icon: Int, enabled: Boolean, onClick: () -> Unit) {
+    if (title == "Stop" || title == "Pause") { com.allternit.core.design.HoldButton("Hold to ${title.lowercase()} watch", "watch$title", Modifier.widthIn(max = 160.dp), danger = true, enabled = enabled, onHeld = onClick); return }
     val c = AllternitTheme.colors
     Row(
         Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),

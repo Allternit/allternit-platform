@@ -180,6 +180,7 @@ internal fun AciConsoleSection(restorePoints: (@Composable (onDone: () -> Unit) 
         title = { Text("This computer isn't in your console") }, text = { Text("It may have been removed, or it belongs to another account.") })
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("aciConsole"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        com.allternit.feature.artifacts.DriveMountEntry("computer", "selected")
         when (val p = phase) {
             ConsolePhase.Loading -> Text("Loading computers…", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp))

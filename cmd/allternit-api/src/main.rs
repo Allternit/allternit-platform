@@ -1074,6 +1074,7 @@ async fn main() {
         // Files drive v2 (`/api/v1/files/v2`, contracts/files-drive). Off unless
         // ALLTERNIT_FILES_DRIVE=1; nothing is created on disk until first use.
         .merge(allternit_api::files_v2::router(&state.data_dir, state.db.clone()))
+        .merge(allternit_api::drive_mounts::router())
         .merge(memory_router())
         // Allternit Sleep (`/memory/sleep/*`, `/memory/disputes*`); every stage off by default.
         .merge(allternit_api::sleep::routes::sleep_router())
@@ -1639,6 +1640,7 @@ async fn main() {
     let combined = combined.nest("/terminal", terminal_router());
     let mut app = combined.with_state(state.clone());
     // Automation Tasks routines with execution_domain = 'local' run here.
+    allternit_api::drive_mounts::spawn(state.clone());
     allternit_api::routine_local_scheduler::spawn(state.clone());
     allternit_api::netops::spawn(state.clone());
     // gizzi enforces bots' spend limits; bring its copy up to date (P8.1).

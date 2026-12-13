@@ -46,7 +46,7 @@ import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -327,7 +327,7 @@ private fun TeachEditor(skill: TeachSkill, client: TeachClient, onSaved: (TeachS
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AciPillButton("Up", "aciTeachUp-$idx", "Move step ${idx + 1} up") { if (idx > 0) { val t = steps[idx]; steps[idx] = steps[idx - 1]; steps[idx - 1] = t } }
                         AciPillButton("Down", "aciTeachDown-$idx", "Move step ${idx + 1} down") { if (idx < steps.lastIndex) { val t = steps[idx]; steps[idx] = steps[idx + 1]; steps[idx + 1] = t } }
-                        AciPillButton("Remove", "aciTeachRemoveStep-$idx", "Remove step ${idx + 1}") { steps.removeAt(idx) }
+                        com.allternit.core.design.LocalDeleteAction("Remove step ${idx + 1}", "teach-step:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${System.identityHashCode(s)}") { val current = steps.indexOfFirst { it === s }; if (current >= 0) steps.removeAt(current) }
                     }
                 }
             }
@@ -345,7 +345,7 @@ private fun TeachEditor(skill: TeachSkill, client: TeachClient, onSaved: (TeachS
                     else AciSearchField(i.example, "Example", { i.example = it }, "aciTeachInputExample-$idx")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AciChip("Required", i.required, "aciTeachInputRequired-$idx") { i.required = !i.required }
-                        AciPillButton("Remove", "aciTeachRemoveInput-$idx", "Remove input ${i.name}") { inputs.removeAt(idx) }
+                        com.allternit.core.design.LocalDeleteAction("Remove input ${i.name}", "teach-input:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${System.identityHashCode(i)}") { val current = inputs.indexOfFirst { it === i }; if (current >= 0) inputs.removeAt(current) }
                     }
                 }
             }

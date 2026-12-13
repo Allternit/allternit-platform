@@ -54,10 +54,14 @@ object LibraryNet {
         val port = if (base.port != HttpUrl.defaultPort(base.scheme)) ":${base.port}" else ""
         val target = (base.scheme + "://" + base.host + port + "/api/v1/account-projects" + path).toHttpUrlOrNull() ?: base
         val request = ApiCall.request(method, target, body?.toString() ?: if (method == "GET" || method == "DELETE") null else "{}")
-        return when (val r = ApiCall.execute(okHttp, ApiJson.default, request, JsonElement.serializer())) {
-            is ApiResult.Decode -> ApiResult.Ok(JsonNull)
-            else -> r
-        }
+        return ApiCall.executeJson(okHttp, request)
+    }
+
+    /** Account-owned routes must use the cloud origin, never the selected runtime. */
+    suspend fun cloud(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> {
+        val target = config.cloudBaseUrl.newBuilder().encodedPath("/api/v1/" + path.trimStart('/')).query(null).build()
+        val request = ApiCall.request(method, target, body?.toString() ?: if (method in setOf("GET", "DELETE")) null else "{}")
+        return ApiCall.executeJson(okHttp, request)
     }
 
     fun escape(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
@@ -68,10 +72,7 @@ object LibraryNet {
     /** POST / PUT / PATCH / DELETE. An empty 2xx body decodes as [JsonNull]. */
     suspend fun send(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> {
         val request = ApiCall.request(method, url(path), body?.toString() ?: if (method == "DELETE") null else "{}")
-        return when (val r = ApiCall.execute(okHttp, ApiJson.default, request, JsonElement.serializer())) {
-            is ApiResult.Decode -> ApiResult.Ok(JsonNull)
-            else -> r
-        }
+        return ApiCall.executeJson(okHttp, request)
     }
 }
 

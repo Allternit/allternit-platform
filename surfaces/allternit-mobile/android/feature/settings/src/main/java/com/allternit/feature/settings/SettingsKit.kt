@@ -311,6 +311,10 @@ internal fun SRow(
     /** Drawn where the icon tile goes (a plugin's Office tile, the Computer Agent mark). */
     leading: (@Composable () -> Unit)? = null,
 ) {
+    if (destructive && onClick != null) {
+        com.allternit.core.design.HoldButton("Hold to ${title.lowercase()}" + (if (title.contains("chat", true)) "" else " · can't undo"), tag, danger = true, enabled = enabled, deferDelete = false, onHeld = onClick)
+        return
+    }
     val c = AllternitTheme.colors
     val view = LocalView.current
     val tint = if (destructive) Danger else c.textPrimary
@@ -395,7 +399,12 @@ internal fun SError(text: String?) {
 
 /** A pill button (iOS SettingsQuietButtonStyle). */
 @Composable
-internal fun SButton(title: String, tag: String? = null, enabled: Boolean = true, destructive: Boolean = false, onClick: () -> Unit) {
+internal fun SButton(title: String, tag: String? = null, enabled: Boolean = true, destructive: Boolean = false, confirmNavigation: Boolean = false, onClick: () -> Unit) {
+    if (destructive) {
+        val permanent = title.lowercase().let { it.contains("disconnect") || it.contains("revoke") || it == "deny" }
+        com.allternit.core.design.HoldButton("Hold to ${title.lowercase()}" + (if (permanent) " · can't undo" else ""), tag ?: "settingsHoldDelete", danger = true, enabled = enabled, deferDelete = !confirmNavigation, onHeld = onClick)
+        return
+    }
     val c = AllternitTheme.colors
     val view = LocalView.current
     Box(

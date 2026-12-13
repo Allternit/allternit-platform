@@ -27,7 +27,8 @@ struct ProjectPadCard: View {
             if let first = data.needsYou.first { return first.title }
             return data.nextAction.isEmpty ? (data.blockers.isEmpty ? (data.stateLabel ?? "Check the status page") : data.blockers) : data.nextAction
         }()
-        let shownView = viewOverride ?? pad.view
+        // This pad-only card displays Pad while preserving a synced Al value.
+        let shownView = viewOverride ?? (pad.view == .al ? .pad : pad.view)
         ProjectTabCard(
             title: title,
             modeLabel: modeLabel,

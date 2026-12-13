@@ -69,6 +69,7 @@ import com.allternit.core.design.R as DesignR
 @Composable
 internal fun PlusSheet(
     showWatch: Boolean = false,
+    driveSessionId: String? = null,
     onWatchEvent: () -> Unit = {},
     noComputer: Boolean,
     webSearch: Boolean,
@@ -89,6 +90,15 @@ internal fun PlusSheet(
     val view = LocalView.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var githubOpen by remember { mutableStateOf(false) }
+    var driveOpen by remember { mutableStateOf(false) }
+    if (driveOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { driveOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxWidth()) {
+            com.allternit.feature.artifacts.DriveMountScreen(targetKind = if (driveSessionId != null) "session" else "library", targetId = driveSessionId ?: "library", onBack = { driveOpen = false }, onAttach = { name, bytes ->
+                onAttach(ComposerAttachment(name, null, "file", bytes = bytes, mediaType = "text/plain"))
+                driveOpen = false; onDismiss()
+            })
+        }
+    }
     var githubUrl by remember { mutableStateOf("") }
     var sketchOpen by remember { mutableStateOf(false) }
     var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
@@ -180,6 +190,7 @@ internal fun PlusSheet(
                 if (page != "menu" && startBackend != null) {
                     StartSubPage(page, startBackend, runtime, onBack = { page = "menu" }, onOpenSection = onOpenSection)
                 } else {
+                PlusRow(DesignR.drawable.ph_folder, "Drive file", chevron = true, testTag = "plusSheetDrive") { driveOpen = true }
                 if (onCreateBot != null) {
                     PlusGroupHeader("BOTS")
                     PlusGroup {

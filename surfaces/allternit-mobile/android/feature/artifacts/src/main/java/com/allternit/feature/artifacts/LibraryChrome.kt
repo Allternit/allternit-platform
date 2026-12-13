@@ -58,7 +58,7 @@ import com.allternit.core.design.barSubtitleAllowed
 import com.allternit.core.design.dockLeadAnchor
 import com.allternit.core.design.dockTrailAnchor
 import androidx.compose.ui.layout.positionInParent
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -582,7 +582,20 @@ fun LibraryTopSearch(visible: Boolean, query: String, placeholder: String, testT
 
 /** A 44dp round icon button (iOS PhoneIconButton). */
 @Composable
-fun LibraryIconButton(icon: Int, label: String, testTag: String? = null, tint: Color? = null, iconSize: Int = 22, enabled: Boolean = true, onClick: () -> Unit) {
+fun LibraryIconButton(icon: Int, label: String, testTag: String? = null, tint: Color? = null, iconSize: Int = 22, enabled: Boolean = true, localCancellationKey: String? = null, onClick: () -> Unit) {
+    if (listOf("Remove", "Delete", "Forget", "Disconnect", "Revoke", "Unpair").any { label.startsWith(it, ignoreCase = true) }) {
+        var armed by remember(label) { mutableStateOf(false) }
+        Box {
+            androidx.compose.material3.IconButton(enabled = enabled, onClick = { armed = true }, modifier = Modifier.then(if (testTag != null) Modifier.testTag(testTag) else Modifier).semantics { contentDescription = label }) {
+                Icon(painterResource(icon), null, tint = tint ?: AllternitTheme.colors.textPrimary, modifier = Modifier.size(iconSize.dp))
+            }
+            androidx.compose.material3.DropdownMenu(expanded = armed, onDismissRequest = { armed = false }) {
+                if (localCancellationKey != null) com.allternit.core.design.LocalDeleteAction(label, localCancellationKey, Modifier.width(260.dp), enabled = enabled && armed) { if (armed) { armed = false; onClick() } }
+                else com.allternit.core.design.HoldButton("Hold to ${label.lowercase()}", "${testTag ?: "iconDelete"}Hold", Modifier.width(260.dp), danger = true, enabled = enabled) { armed = false; onClick() }
+            }
+        }
+        return
+    }
     val c = AllternitTheme.colors
     val view = LocalView.current
     Box(
@@ -808,6 +821,7 @@ fun LibrarySpinner(label: String, modifier: Modifier = Modifier) {
 /** A full-width 52dp row button on a detail screen (iOS List row with an icon). */
 @Composable
 fun LibraryRowButton(title: String, icon: Int, testTag: String, destructive: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+
     val c = AllternitTheme.colors
     val view = LocalView.current
     val tint = if (destructive) com.allternit.core.design.AllternitStatic.StatusError else c.textPrimary

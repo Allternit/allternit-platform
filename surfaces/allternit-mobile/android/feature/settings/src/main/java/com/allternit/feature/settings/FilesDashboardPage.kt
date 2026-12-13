@@ -42,7 +42,7 @@ import com.allternit.feature.artifacts.long
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -320,7 +320,7 @@ internal fun FilesPage(back: () -> Unit, push: (String) -> Unit) {
             title = { Text("Turn off this share?") },
             text = { Text("People with the link lose access on their next request.") },
             confirmButton = {
-                TextButton(onClick = {
+                com.allternit.core.design.HoldDeleteButton(irreversible = true, onClick = {
                     revoking = null
                     scope.launch {
                         try {

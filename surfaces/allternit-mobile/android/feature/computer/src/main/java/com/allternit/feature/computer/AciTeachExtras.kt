@@ -43,7 +43,7 @@ import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -162,7 +162,7 @@ internal fun TeachProfileSheet(client: TeachClient, onDismiss: () -> Unit) {
                         val problem = problems[i]
                         if (problem != null) Text(problem, color = AllternitStatic.StatusError, fontSize = 12.sp)
                         else if (key.isNotEmpty()) Text("Use as {{profile.$key}}", color = c.textTertiary, fontSize = 12.sp)
-                        AciPillButton("Remove", "aciTeachProfileRemove-$i", "Remove ${key.ifEmpty { "row" }}") { rows.removeAt(i) }
+                        com.allternit.core.design.LocalDeleteAction("Remove ${key.ifEmpty { "row" }}", "teach-profile:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:${System.identityHashCode(row)}") { val current = rows.indexOfFirst { it === row }; if (current >= 0) rows.removeAt(current) }
                     }
                 }
             }

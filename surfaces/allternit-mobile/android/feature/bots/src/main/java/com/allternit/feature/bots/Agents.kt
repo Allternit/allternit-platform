@@ -50,7 +50,7 @@ import com.allternit.feature.artifacts.LibrarySpinner
 import com.allternit.feature.artifacts.PillRow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -158,7 +158,7 @@ internal fun AgentHubScreen(host: BotsHost, store: BotModeStore, nav: BotNavigat
         }
     }
     pendingDelete?.let { a ->
-        ConfirmSheet("Delete ${a.displayName}?", "This permanently deletes the agent. This can't be undone.", "Delete", "hubDeleteConfirm", onDismiss = { pendingDelete = null }) {
+        ConfirmSheet("Delete ${a.displayName}?", "Supported runtimes retain the bot for 30 days. Undo appears only with a server receipt; older runtimes may delete permanently.", "Delete", "hubDeleteConfirm", onDismiss = { pendingDelete = null }) {
             pendingDelete = null
             scope.launch {
                 when (val r = BotsApi.deleteAgent(a.id)) {

@@ -68,7 +68,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -325,7 +325,8 @@ internal class AciFileActions(private val context: Context, val device: AciDevic
 
     /** Move to Trash (iOS trash: `permanent: false`, so it stays in the computer's trash), through the provider. */
     fun trash(root: FilesRoot, item: FilesItem) = needingWake("open_file", item.id, item.name) {
-        withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(context.contentResolver, FilesDocs.item(context, device.id, root.id, item.id)) }
+        val removed = withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(context.contentResolver, FilesDocs.item(context, device.id, root.id, item.id)) }
+        check(removed) { "The computer did not confirm removal. Retry from the file's menu." }
         FilesPins.set(context, device.id, item.id, false)
         revision++
         say("${item.name} moved to Trash.")
@@ -462,6 +463,7 @@ internal fun rememberAciFileActions(device: AciDevice): AciFileActions {
 /** Big full-width button from the design's sheets (iOS FilesBigButton). */
 @Composable
 private fun FilesBigButton(title: String, tag: String, primary: Boolean = true, enabled: Boolean = true, destructive: Boolean = false, onClick: () -> Unit) {
+    if (destructive) { com.allternit.core.design.HoldButton("Hold to ${title.lowercase()}", tag, danger = true, enabled = enabled, deferDelete = false, onHeld = onClick); return }
     val c = AllternitTheme.colors
     Box(
         Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp))
@@ -515,9 +517,9 @@ internal fun AciFileSheets(actions: AciFileActions) {
                     AlertDialog(
                         onDismissRequest = { confirmTrash = false },
                         title = { Text("Move ${item.name} to Trash?") },
-                        text = { Text("It stays in the computer's trash, so you can restore it.") },
+                        text = { Text("This removes the file on its owner computer. This app cannot undo this operation; recovery depends on that computer's Files service.") },
                         confirmButton = {
-                            TextButton(onClick = {
+                            com.allternit.core.design.HoldDeleteButton( onClick = {
                                 confirmTrash = false
                                 actions.itemSheet = null
                                 actions.trash(root, item)
