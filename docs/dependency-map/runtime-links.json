@@ -2623,6 +2623,35 @@
         "allternit-ai/src/lib/spaces/client.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/spaces.rs"
       ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/surfaces/allternit-mobile/ios",
+      "kind": "Unix socket JSON lines to the nested login item host Allternit.app: device.describe, device.calendar.*, device.reminders.*, device.contacts.search, device.location.get, device.access.set; Desktop spawns the host with LaunchServices for permission requests",
+      "evidence": [
+        "allternit/surfaces/allternit-desktop/src/main/mac-host-client.ts",
+        "allternit/surfaces/allternit-desktop/src/main/mac-host-service.ts",
+        "allternit/docs/contracts/CONTRACT-device-mac-2026-12-11.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/cmd/allternit-cloud-api",
+      "kind": "HTTP: Desktop reports This Mac capability states and applies queued turn-offs (GET/POST /api/v1/devices/capabilities, .../:serial/capabilities/:capability/set)",
+      "evidence": [
+        "allternit/surfaces/allternit-desktop/src/main/device-tools.ts",
+        "allternit/docs/contracts/CONTRACT-device-mac-2026-12-11.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/cmd/allternit-api",
+      "kind": "HTTP: Mac device write holds (action 'mac device write') created before a write and approved from the inbox",
+      "evidence": [
+        "allternit/surfaces/allternit-desktop/src/main/device-tools.ts",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/docs/contracts/CONTRACT-device-mac-2026-12-11.md"
+      ]
     }
   ]
 }
