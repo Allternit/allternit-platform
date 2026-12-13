@@ -222,7 +222,6 @@ dependencies = [
  "allternit-model-source",
  "allternit-session-manager",
  "allternit-studio-spec",
- "allternit-terminal-service",
  "allternitos-cloud-contracts",
  "anyhow",
  "async-stream",
@@ -244,7 +243,6 @@ dependencies = [
  "hex",
  "hkdf 0.12.4",
  "hmac 0.12.1",
- "host-probe",
  "hostname",
  "http-body-util",
  "image",
@@ -998,7 +996,6 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm 0.29.0",
- "openssl",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1070,7 +1067,6 @@ dependencies = [
  "ctrlc",
  "ed25519-dalek 2.2.0",
  "futures-util",
- "host-probe",
  "interprocess",
  "jsonc-parser",
  "libc",
@@ -1144,7 +1140,6 @@ dependencies = [
  "fuser",
  "futures 0.3.32",
  "libc",
- "openssl",
  "rand 0.8.6",
  "reqwest 0.12.28",
  "serde",
@@ -1614,7 +1609,6 @@ dependencies = [
 name = "allternit-node-daemon"
 version = "0.1.0"
 dependencies = [
- "allternit-terminal-service",
  "anyhow",
  "chrono",
  "clap",
@@ -2385,22 +2379,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "allternit-terminal-service"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "bytes 1.12.0",
- "chrono",
- "futures 0.3.32",
- "libc",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -7128,28 +7106,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "host-probe"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "dirs 5.0.1",
- "futures-util",
- "hex",
- "hmac 0.12.1",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sysinfo",
- "thiserror 1.0.69",
- "tokio",
- "tower 0.5.3",
- "uuid",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

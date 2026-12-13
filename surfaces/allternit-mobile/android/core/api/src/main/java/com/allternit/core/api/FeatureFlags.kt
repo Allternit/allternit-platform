@@ -17,10 +17,17 @@ object FeatureFlags {
         runCatching { context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(name, true) }
             .getOrDefault(true)
 
+    /** A flag that is off until someone turns it on (`team.map`: the Team map and its approval rows). */
+    fun isOn(context: Context, name: String, default: Boolean): Boolean =
+        runCatching { context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(name, default) }
+            .getOrDefault(default)
+
     fun set(context: Context, name: String, on: Boolean) {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(name, on).apply()
     }
 
     const val MCP_TASKS = "mcp.tasks"
     const val APPS_SHELF = "apps.shelf"
+    /** Default OFF (Island bar + Team map program): flag off = today's screens exactly. */
+    const val TEAM_MAP = "team.map"
 }
