@@ -609,6 +609,9 @@ struct ChatContentView: View {
                     Spacer(minLength: 16)
                     ReadySequenceHost(model: readyModel)
                     ChatLaunchGreeting(showsMark: false)
+                    if launchStyle {
+                        InterpretHomeCard().padding(.top, 20)
+                    }
                     Spacer(minLength: 16)
                     composer(deck: .full)
                     // Templates stay hidden until a Docs, Slides, Sites or

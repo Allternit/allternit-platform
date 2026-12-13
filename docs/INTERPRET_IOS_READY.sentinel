@@ -1,0 +1,12 @@
+INTERPRET_IOS_IMPLEMENTATION_READY
+Factory: dag_594708 / n_5154
+Scope: surfaces/allternit-mobile/ios and owned handoff notes only
+Baseline: 75b435f5cbec4d8233ed59c2e840d8b06a324b20
+Notes: docs/INTERPRET_IOS_NOTES.md
+Contract: INTERPRET_CONTRACT_V1 including approved temporary capture/derivative upload tracking
+Upload boundary: session/role headers only on authenticated upload-begin; originals omit; PUT and completion unchanged
+Recording recovery: session exists before upload; retained retry remains bound to its session/language
+Static checks: changed Client/Store swift-format lint clean; git diff --check clean
+Root fixes: previously reported live-audio/compiler fixes preserved
+This lane ran no builds/tests/typechecks/paid calls/agents/commits/pushes/deployments.
+Root owns refreshed current-source Simulator review; train/server and physical verification remain required.

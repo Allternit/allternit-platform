@@ -1,0 +1,631 @@
+import SwiftUI
+import AVFoundation
+
+private enum Palette {
+    static let ink = Color("TextPrimary")
+    static let muted = Color("TextSecondary")
+    static let fill = Color("BgTertiary")
+    static let bg = Color("BgPrimary")
+    static let line = Color("BorderSubtle")
+    static let accent = Color(red: 0.70, green: 0.32, blue: 0.22)
+}
+
+final class SampleSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published var playing = false
+    private let synthesizer = AVSpeechSynthesizer()
+    override init() { super.init(); synthesizer.delegate = self }
+    func play(_ text: String, slow: Bool = false) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.rate = slow ? 0.37 : 0.47
+        playing = true
+        synthesizer.speak(utterance)
+    }
+    func stop() { synthesizer.stopSpeaking(at: .immediate); playing = false }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { DispatchQueue.main.async { self.playing = false } }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { DispatchQueue.main.async { self.playing = false } }
+}
+
+@main struct InterpretPreviewApp: App {
+    var body: some Scene { WindowGroup { InterpretRoot() } }
+}
+
+private enum Screen: String, CaseIterable {
+    case allternit, home, camera, understanding, document, video, conversation, recovery
+    var label: String {
+        switch self {
+        case .allternit: "Allternit Home"
+        case .understanding: "Photo becoming context"
+        case .home: "Voice home"
+        case .camera: "Show a letter"
+        case .document: "Read & understand"
+        case .video: "Understand a video"
+        case .conversation: "Two-person conversation"
+        case .recovery: "Connection recovery"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .allternit: "house"
+        case .understanding: "viewfinder"
+        case .home: "waveform"
+        case .camera: "camera"
+        case .document: "doc.text"
+        case .video: "play.rectangle"
+        case .conversation: "person.2.wave.2"
+        case .recovery: "wifi.exclamationmark"
+        }
+    }
+}
+
+struct InterpretRoot: View {
+    @State private var screen: Screen = .allternit
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Namespace private var motionNamespace
+    @State private var previewReduceMotion = false
+    @State private var previewDark = false
+    @State private var slowSample = false
+    @State private var hasPhoto = false
+    @State private var hasVideo = false
+    @State private var tourCue = ""
+    @State private var tourTask: Task<Void, Never>?
+    @State private var tourRunning = false
+    private var reduced: Bool { systemReduceMotion || previewReduceMotion }
+    private var routeAnimation: Animation { reduced ? .easeOut(duration: 0.10) : .spring(response: 0.38, dampingFraction: 0.90) }
+    @State private var cards = false
+    @State private var showDesigns = false
+    @State private var showLanguages = false
+    @State private var showImport = false
+    @State private var language = "Soomaali"
+    @State private var sampleStarted = false
+    @State private var explanation = true
+    @State private var showSource = false
+    @State private var showReminder = false
+    @State private var reminderReady = false
+    @State private var paused = false
+    @StateObject private var speech = SampleSpeech()
+
+    private let sampleReading = "Community Learning Center. Appointment reminder. Tuesday, December fifteenth, at ten thirty in the morning. Bring your photo ID and this letter. Call the office if you need a different time."
+    private let sampleExplanation = "This letter is reminding you about an appointment at the Community Learning Center. Go on Tuesday, December fifteenth, at ten thirty in the morning. Take your photo ID and this letter with you."
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            HStack(spacing: 5) {
+                Circle().fill(Palette.accent).frame(width: 5, height: 5)
+                Text("DESIGN PREVIEW").tracking(1.5)
+                Text(tourCue.isEmpty ? "·  Sample content" : "·  " + tourCue).foregroundStyle(Palette.muted).lineLimit(1)
+                Spacer()
+                Text(cards ? "B" : "A").fontWeight(.semibold)
+            }
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, 25).padding(.top, 9).padding(.bottom, 8)
+
+            ZStack {
+                Group {
+                switch screen {
+                case .allternit: allternitHome
+                case .understanding: understanding
+                case .home: home
+                case .camera: camera
+                case .document: document
+                case .video: video
+                case .conversation: conversation
+                case .recovery: recovery
+                }
+                }
+                .id(screen)
+                .transition(reduced ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 10)).animation(.easeOut(duration: 0.20)), removal: .opacity.animation(.easeOut(duration: 0.10))))
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .overlayPreferenceValue(StageAnchor.self) { anchors in
+            GeometryReader { proxy in
+                if let anchor = anchors[screen.rawValue] {
+                    let rect = proxy[anchor]
+                    StageGraphic()
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                        .animation(reduced ? nil : routeAnimation, value: screen)
+                        .transition(.opacity.animation(.easeOut(duration: 0.10)))
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .preferredColorScheme(previewDark ? .dark : .light)
+        .background(Palette.bg.ignoresSafeArea())
+        .foregroundStyle(Palette.ink)
+        .sheet(isPresented: $showDesigns) { designSheet }
+        .sheet(isPresented: $showLanguages) { languageSheet }
+        .sheet(isPresented: $showImport) { importSheet }
+        .sheet(isPresented: $showSource) { sourceSheet }
+        .confirmationDialog("Create this sample reminder?", isPresented: $showReminder, titleVisibility: .visible) {
+            Button("Create sample reminder") { reminderReady = true }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("Preview only. Nothing is added to your calendar.") }
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            previewReduceMotion = args.contains("--reduce-motion")
+            previewDark = args.contains("--dark")
+            slowSample = args.contains("--slow-sample")
+            if let arg = args.first(where: { $0.hasPrefix("--preview-screen=") }) {
+                let name = String(arg.dropFirst("--preview-screen=".count))
+                if name == "cards" { cards = true; screen = .home }
+                else if let target = Screen(rawValue: name) { screen = target }
+            }
+            if let arg = args.first(where: { $0.hasPrefix("--tour=") }) {
+                startTour(String(arg.dropFirst("--tour=".count)))
+            }
+        }
+        .onOpenURL { url in
+            speech.stop()
+            if url.host == "cards" { cards = true; screen = .home }
+            else if url.host == "quiet" { cards = false; screen = .home }
+            else if let target = Screen(rawValue: url.host ?? "") { screen = target }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            if screen != .allternit {
+                Button { stopTour(); go(screen == .home ? .allternit : .home) } label: { Image(systemName: "arrow.left").frame(width: 36, height: 36) }
+                    .accessibilityLabel(screen == .home ? "Back to Allternit Home" : "Back to voice home")
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Image("MatrixLogo").resizable().renderingMode(.template).scaledToFit().frame(width: 20, height: 17)
+                    Text("ALLTERNIT").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1.6)
+                }
+                Text(screen == .allternit ? "Home" : "Interpret").font(.system(size: 24, weight: .regular, design: .serif))
+            }
+            Spacer()
+            if screen == .allternit {
+                Button { startTour("full") } label: { Label("Play tour", systemImage: "play.circle").font(.system(size: 12, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 11).background(Palette.fill, in: Capsule()) }
+            } else {
+            Button { showLanguages = true } label: {
+                HStack(spacing: 5) { Image(systemName: "globe"); Text(language); Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
+                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 11)
+                    .background(Palette.fill, in: Capsule())
+            }.accessibilityLabel("Choose spoken language. Current choice: \(language)")
+            }
+            Button { showDesigns = true } label: { Image(systemName: "ellipsis").font(.system(size: 19)).frame(width: 36, height: 44) }.accessibilityLabel("Preview screens and layouts")
+        }.buttonStyle(.plain).padding(.horizontal, 21).padding(.top, 8)
+    }
+
+    private var home: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 12)
+            if cards {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("How can I help?").font(.system(size: 32, weight: .regular, design: .serif)).tracking(-1).fixedSize(horizontal: false, vertical: true)
+                    Text("Speak, or show me something.").font(.system(size: 16)).foregroundStyle(Palette.muted)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 27)
+                mark(size: 80).padding(.vertical, 18)
+                VStack(spacing: 10) {
+                    taskRow("Read something", detail: "A letter, bill, or screenshot", icon: "doc.text.viewfinder", target: .camera)
+                    taskRow("Talk to someone", detail: "Hear each other in your language", icon: "person.2.wave.2", target: .conversation)
+                    taskRow("Understand a video", detail: "Bring a clip into this conversation", icon: "play.rectangle", target: .video)
+                }.padding(.horizontal, 24)
+            } else {
+                mark(size: hasPhoto || hasVideo ? 142 : 174).padding(.bottom, hasPhoto || hasVideo ? 22 : 33)
+                eyebrow(sampleStarted ? "LISTENING · SAMPLE" : "YOUR VOICE. YOUR LANGUAGE.")
+                Text(sampleStarted ? "“Help me understand\nthis letter.”" : "I'm here.\nWhat can I help with?")
+                    .font(.system(size: 34, weight: .regular, design: .serif)).tracking(-0.8)
+                    .multilineTextAlignment(.center).padding(.top, 15).padding(.horizontal, 22)
+                Text(sampleStarted ? "Show me the letter when you're ready." : "Talk to me, or show me something.")
+                    .font(.system(size: 15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.top, 16)
+                Button { go(.conversation) } label: { Label("Talk with another person", systemImage: "person.2").font(.system(size: 12)).padding(12) }.buttonStyle(.plain).foregroundStyle(Palette.muted).padding(.top, 19)
+            }
+            if hasPhoto || hasVideo {
+                Button { go(hasVideo ? .video : .document) } label: {
+                    HStack(spacing: 10) { Image(systemName: hasVideo ? "play.rectangle" : "doc.text"); VStack(alignment: .leading, spacing: 3) { Text(hasVideo ? "Your video is still here" : "Your letter is still here").font(.system(size: 12, weight: .medium)); Text("Keep asking about it").font(.system(size: 10)).foregroundStyle(Palette.muted) }; Spacer(); Image(systemName: "arrow.up.right").font(.system(size: 11)) }.padding(14).background(Palette.fill, in: RoundedRectangle(cornerRadius: 15))
+                }.buttonStyle(.plain).padding(.horizontal, 35).padding(.top, 16)
+            }
+            Spacer(minLength: 16)
+            HStack(spacing: 5) { Image(systemName: "ear.badge.waveform"); Text("Voice cues in your language") }
+                .font(.system(size: 11)).foregroundStyle(Palette.muted).padding(.bottom, 24)
+            HStack(alignment: .top, spacing: 27) {
+                roundControl("Show", icon: "camera", primary: false) { go(.camera) }
+                roundControl(sampleStarted ? "Pause" : "Talk", icon: sampleStarted ? "pause.fill" : "waveform", primary: true) { sampleStarted.toggle() }
+                roundControl("Share", icon: "square.and.arrow.up", primary: false) { showImport = true }
+            }
+            Text("Tap Talk to simulate voice · no microphone is active")
+                .font(.system(size: 9)).foregroundStyle(Palette.muted).padding(.top, 18).padding(.bottom, 13)
+        }
+    }
+
+    private var camera: some View {
+        VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Show me the whole page.").font(.system(size: 29, weight: .regular, design: .serif))
+                Text("I'll help you understand it.").font(.system(size: 15)).foregroundStyle(Palette.muted)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            ZStack {
+                RoundedRectangle(cornerRadius: 28).fill(Palette.fill)
+                SampleLetter().matchedGeometryEffect(id: "source-letter", in: motionNamespace, properties: reduced ? [] : .frame, isSource: true).rotationEffect(.degrees(-4)).padding(30)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [16, 8])).padding(18)
+                VStack { Spacer(); Label("Whole page is visible", systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .medium)).padding(11).background(.regularMaterial, in: Capsule()).padding(.bottom, 12) }
+            }.frame(maxHeight: 435)
+            Label("Voice session stays here · sample camera", systemImage: "waveform").font(.system(size: 10)).foregroundStyle(Palette.muted)
+            Button { hasPhoto = true; go(.understanding) } label: { Label("Use this photo", systemImage: "camera.fill").frame(maxWidth: .infinity) }.buttonStyle(SolidButton())
+            Button { hasPhoto = true; go(.understanding) } label: { Text("Choose a photo instead").font(.system(size: 13)).padding(6) }.buttonStyle(.plain)
+        }.padding(.horizontal, 24).padding(.top, 15).padding(.bottom, 16)
+    }
+
+    private var document: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 11) {
+                sourceThumbnail
+                VStack(alignment: .leading, spacing: 5) { Text("Your appointment letter").font(.system(size: 14, weight: .medium)); Text("Photo · sample document").font(.system(size: 11)).foregroundStyle(Palette.muted) }
+                Spacer()
+                Button { showSource = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 40, height: 44) }.accessibilityLabel("View original letter")
+            }.padding(.horizontal, 24).padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack { modePill("Explain", selected: explanation) { speech.stop(); explanation = true }; modePill("Read contents", selected: !explanation) { speech.stop(); explanation = false } }.padding(.top, 25)
+                    Text(explanation ? "Here's what\nit means." : "Here's what\nit says.").font(.system(size: 34, weight: .regular, design: .serif)).tracking(-0.7)
+                    Text(explanation ? "You have an appointment at the Community Learning Center." : "Community Learning Center\nAppointment reminder")
+                        .font(.system(size: 19)).lineSpacing(5)
+                    HStack(alignment: .top, spacing: 15) {
+                        Image(systemName: "calendar").font(.system(size: 21)).foregroundStyle(Palette.accent)
+                        VStack(alignment: .leading, spacing: 6) { Text("Tuesday, December 15").font(.system(size: 17, weight: .medium)); Text("10:30 in the morning").font(.system(size: 15)).foregroundStyle(Palette.muted) }
+                    }.padding(19).frame(maxWidth: .infinity, alignment: .leading).background(Palette.fill, in: RoundedRectangle(cornerRadius: 18))
+                    Text(explanation ? "Bring your photo ID and this letter. If you need another time, call the office." : "Bring your photo ID and this letter. Call the office if you need a different time.")
+                        .font(.system(size: 17)).lineSpacing(5)
+                    HStack(spacing: 8) {
+                        smallAction(speech.playing ? "Stop" : "Hear sample", icon: speech.playing ? "stop.fill" : "speaker.wave.2") { if speech.playing { speech.stop() } else { speech.play(explanation ? sampleExplanation : sampleReading) } }
+                        smallAction("Slower", icon: "tortoise") { speech.play(explanation ? sampleExplanation : sampleReading, slow: true) }
+                    }
+                    Text("English audio sample. Somali output is not connected.").font(.system(size: 10)).foregroundStyle(Palette.muted)
+                    Button { showReminder = true } label: { Label(reminderReady ? "Sample reminder prepared" : "Would you like a reminder?", systemImage: reminderReady ? "checkmark.circle" : "bell").font(.system(size: 14)).frame(maxWidth: .infinity, alignment: .leading).padding(17).background(Palette.fill, in: RoundedRectangle(cornerRadius: 16)) }.buttonStyle(.plain)
+                }.padding(.horizontal, 26).padding(.bottom, 25)
+            }
+            contextBar("This letter stays in our conversation.")
+        }
+    }
+
+    private var video: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Let's understand\nthis video.").font(.system(size: 32, weight: .regular, design: .serif)).tracking(-0.7)
+            ZStack {
+                RoundedRectangle(cornerRadius: 22).fill(Palette.fill)
+                VStack(spacing: 16) { Image(systemName: "building.2.crop.circle").font(.system(size: 57, weight: .ultraLight)).foregroundStyle(Palette.accent); Text("Community center update").font(.system(size: 16, weight: .medium)); Image(systemName: "play.circle.fill").font(.system(size: 32)) }
+                VStack { HStack { Spacer(); Text("SAMPLE CLIP").font(.system(size: 9, weight: .semibold)).padding(10) }; Spacer(); HStack { Text("00:18"); Capsule().fill(Palette.accent).frame(height: 3); Text("00:42") }.font(.system(size: 10, design: .monospaced)).padding(16) }
+            }.frame(height: 210)
+            Text("The key points").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
+            timelineRow("00:04", "Classes start next Monday.")
+            timelineRow("00:18", "The front entrance is closed.")
+            timelineRow("00:31", "Use the entrance on Cedar Street.")
+            smallAction("Hear the explanation", icon: "speaker.wave.2") { speech.play("This is an English design sample. Classes start next Monday. The front entrance is closed. Use the entrance on Cedar Street.") }
+            Text("Illustrative clip and summary · no video analysis connected").font(.system(size: 10)).foregroundStyle(Palette.muted)
+            Spacer(minLength: 0)
+            contextBar("Ask about any part of the video.")
+        }.padding(.horizontal, 25).padding(.top, 15)
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 12) {
+            Text("Talk together.").font(.system(size: 32, weight: .regular, design: .serif)).tracking(-0.8).fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+            HStack(spacing: 12) { languageTile(language, subtitle: "You", icon: "person.crop.circle"); Image(systemName: "arrow.left.arrow.right").foregroundStyle(Palette.muted); languageTile("English", subtitle: "Other person", icon: "person.crop.circle.fill") }
+            HStack(spacing: 6) { Image(systemName: "headphones"); Text("Each person uses their own phone or headset") }.font(.system(size: 11)).foregroundStyle(Palette.muted).padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("SAMPLE CONVERSATION").font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 6) { Text("OTHER PERSON · ENGLISH").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.muted); Text("How can I help you today?").font(.system(size: 21, weight: .regular, design: .serif)) }
+                Divider()
+                Label("Your language plays in your headphones", systemImage: "ear.badge.waveform").font(.system(size: 13)).foregroundStyle(Palette.accent)
+                Text("Translated captions appear here after language review.").font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }.padding(22).frame(maxWidth: .infinity, alignment: .leading).background(Palette.fill, in: RoundedRectangle(cornerRadius: 22))
+            Spacer(minLength: 0)
+            Text(paused ? "CONVERSATION PAUSED" : "BOTH SIDES CAN SPEAK · DEMO").font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(Palette.muted)
+            HStack(spacing: 25) {
+                roundControl("Invite", icon: "qrcode", primary: false) { showImport = true }
+                roundControl(paused ? "Resume" : "Pause", icon: paused ? "play.fill" : "pause.fill", primary: true) { paused.toggle() }
+                roundControl("Home", icon: "house", primary: false) { go(.home) }
+            }
+            Text("Layout preview · no duplex audio or live invitation").font(.system(size: 9)).foregroundStyle(Palette.muted).padding(.bottom, 15)
+        }.padding(.horizontal, 25)
+    }
+
+    private var recovery: some View {
+        VStack(spacing: 21) {
+            Spacer()
+            Image(systemName: "wifi.exclamationmark").font(.system(size: 49, weight: .ultraLight)).foregroundStyle(Palette.accent).padding(.bottom, 10)
+            Text("Let's reconnect.").font(.system(size: 35, weight: .regular, design: .serif))
+            Text("Your letter is still here.\nWe can pick up where we left off.").font(.system(size: 17)).lineSpacing(6).multilineTextAlignment(.center).foregroundStyle(Palette.muted)
+            HStack(spacing: 13) { Image(systemName: "doc.text"); VStack(alignment: .leading, spacing: 5) { Text("Appointment letter").font(.system(size: 14, weight: .medium)); Text("Kept in this sample session").font(.system(size: 11)).foregroundStyle(Palette.muted) }; Spacer(); Image(systemName: "checkmark.circle").foregroundStyle(Palette.accent) }.padding(18).background(Palette.fill, in: RoundedRectangle(cornerRadius: 17)).padding(.top, 16)
+            Spacer()
+            Button { go(.document) } label: { Label("Try again", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }.buttonStyle(SolidButton())
+            Button { showSource = true } label: { Text("View the original letter").font(.system(size: 14)).padding(12) }.buttonStyle(.plain)
+            Text("Simulated recovery · real failures must preserve context").font(.system(size: 9)).foregroundStyle(Palette.muted).padding(.bottom, 18)
+        }.padding(.horizontal, 28)
+    }
+
+    private var designSheet: some View {
+        NavigationStack {
+            List {
+                Section("Entrance and motion") {
+                    Button { showDesigns = false; stopTour(); go(.allternit) } label: { Label("Start from Allternit Home", systemImage: "house") }
+                    Button { showDesigns = false; startTour("full") } label: { Label("Play the complete journey", systemImage: "play.circle") }
+                    Button { showDesigns = false; startTour("interrupt") } label: { Label("Replay rapid back and reopen", systemImage: "arrow.left.arrow.right") }
+                    Button { showDesigns = false; go(.home); showLanguages = true } label: { Label("First visit: language choices", systemImage: "globe") }
+                    Toggle("Reduce Motion preview", isOn: $previewReduceMotion)
+                    Toggle("Dark appearance preview", isOn: $previewDark)
+                    Toggle("Slow sample processing", isOn: $slowSample)
+                    if tourRunning { Button("Stop walkthrough") { stopTour() } }
+                }
+                Section("Home layout") {
+                    Button { cards = false; showDesigns = false; go(.home) } label: { Label("A · Quiet voice home", systemImage: cards ? "circle" : "checkmark.circle.fill") }
+                    Button { cards = true; showDesigns = false; go(.home) } label: { Label("B · Voice with task shortcuts", systemImage: cards ? "checkmark.circle.fill" : "circle") }
+                }
+                Section("Walk through the experience") {
+                    ForEach(Screen.allCases.filter { $0 != .home }, id: \.rawValue) { target in Button { stopTour(); showDesigns = false; go(target) } label: { Label(target.label, systemImage: target.icon) } }
+                }
+                Section { Text("This is a separate native design preview. No microphone, camera, translation service, video analysis, payment, or calendar integration is connected. Hear sample uses an English device voice.").font(.footnote).foregroundStyle(.secondary) }
+            }.tint(Palette.accent).navigationTitle("Explore the mockups").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showDesigns = false } } }
+        }
+    }
+
+    private var languageSheet: some View {
+        NavigationStack {
+            List {
+                Section { Text("In the product, each choice also has a spoken preview. These labels select the visual prototype only.").font(.footnote).foregroundStyle(.secondary) }
+                ForEach(["Soomaali", "አማርኛ", "Afaan Oromoo", "العربية", "Español", "English"], id: \.self) { name in
+                    Button { language = name; showLanguages = false } label: { HStack { Text(name).font(.title3); Spacer(); Image(systemName: language == name ? "checkmark.circle.fill" : "speaker.wave.2").foregroundStyle(Palette.accent) }.padding(.vertical, 9) }
+                }
+            }.navigationTitle("Your language").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showLanguages = false } } }
+        }
+    }
+
+    private var importSheet: some View {
+        NavigationStack {
+            List {
+                Section("Choose a sample") {
+                    Button { showImport = false; hasPhoto = true; go(.understanding) } label: { Label("Letter or screenshot", systemImage: "photo") }
+                    Button { showImport = false; hasVideo = true; go(.video) } label: { Label("Video clip", systemImage: "play.rectangle") }
+                    Button { showImport = false; go(.conversation) } label: { Label("Two-person conversation", systemImage: "person.2") }
+                }
+                Text("In the product, this sheet accepts the camera, Photos, Files, or a shared item. No files are accessed in this preview.").font(.footnote).foregroundStyle(.secondary)
+            }.navigationTitle("Bring it here").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showImport = false } } }
+        }.presentationDetents([.medium, .large])
+    }
+
+    private var sourceSheet: some View {
+        NavigationStack { ScrollView { SampleLetter().padding(30); Text("Fictional sample for design review.").font(.caption).foregroundStyle(.secondary) }.background(Palette.fill).navigationTitle("Original photo").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSource = false } } } }
+    }
+
+    // Motion contract: entry 380 ms spring; media 320–380 ms; reduced motion 100 ms fade.
+    // User navigation cancels the guided tour. SwiftUI retargets springs from presentation values.
+    private func go(_ target: Screen, fromTour: Bool = false) {
+        if !fromTour { stopTour() }
+        speech.stop()
+        withAnimation(routeAnimation) { screen = target }
+    }
+
+    private func stopTour() {
+        tourTask?.cancel()
+        tourTask = nil
+        tourRunning = false
+        tourCue = ""
+    }
+
+    private func startTour(_ kind: String) {
+        stopTour()
+        cards = false
+        hasPhoto = false
+        hasVideo = false
+        sampleStarted = false
+        tourRunning = true
+        go(.allternit, fromTour: true)
+        tourTask = Task { @MainActor in
+            do {
+                tourCue = "1 · Open from Allternit Home"
+                try await Task.sleep(for: .seconds(1.8))
+                go(.home, fromTour: true)
+                tourCue = "2 · The mark becomes the voice stage"
+                if kind == "interrupt" {
+                    try await Task.sleep(for: .milliseconds(130))
+                    go(.allternit, fromTour: true)
+                    try await Task.sleep(for: .milliseconds(130))
+                    go(.home, fromTour: true)
+                    try await Task.sleep(for: .seconds(2))
+                } else if kind == "entry" {
+                    try await Task.sleep(for: .seconds(2.5))
+                } else {
+                    try await Task.sleep(for: .seconds(2.5))
+                    withAnimation(reduced ? .linear(duration: 0.1) : .easeOut(duration: 0.18)) { sampleStarted = true }
+                    tourCue = "3 · Speak an intent · sample"
+                    try await Task.sleep(for: .seconds(1.8))
+                    go(.camera, fromTour: true)
+                    tourCue = "4 · Show the page"
+                    try await Task.sleep(for: .seconds(2.3))
+                    hasPhoto = true
+                    go(.understanding, fromTour: true)
+                    tourCue = "5 · Photo joins this conversation"
+                    try await Task.sleep(for: .seconds(slowSample ? 4.0 : 1.7))
+                    tourCue = "6 · Read, explain, ask again"
+                    try await Task.sleep(for: .seconds(3))
+                    sampleStarted = false
+                    go(.home, fromTour: true)
+                    tourCue = "7 · The letter stays with you"
+                    try await Task.sleep(for: .seconds(2.2))
+                    showImport = true
+                    tourCue = "8 · Share a video into the same session"
+                    try await Task.sleep(for: .seconds(1.7))
+                    showImport = false
+                    try await Task.sleep(for: .milliseconds(250))
+                    hasVideo = true
+                    go(.video, fromTour: true)
+                    try await Task.sleep(for: .seconds(2.7))
+                    go(.home, fromTour: true)
+                    tourCue = "9 · One conversation, with your context"
+                    try await Task.sleep(for: .seconds(2))
+                }
+                if !Task.isCancelled { tourCue = ""; tourRunning = false }
+            } catch { }
+        }
+    }
+
+    private var allternitHome: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("What would you\nlike help with?")
+                    .font(.system(size: 34, weight: .regular, design: .serif)).tracking(-0.7)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Your conversations, tools, and a little help.")
+                    .font(.system(size: 14)).foregroundStyle(Palette.muted)
+            }.padding(.top, 28).padding(.bottom, 30)
+
+            Button { go(.home) } label: {
+                HStack(spacing: 19) {
+                    mark(size: 68, source: true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Interpret").font(.system(size: 27, weight: .regular, design: .serif))
+                        Text("Speak. Show. Understand.").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                        HStack(spacing: 5) { Image(systemName: "globe"); Text(language); Image(systemName: "arrow.up.right") }
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.accent)
+                    }
+                    Spacer(minLength: 0)
+                }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 24))
+                    .overlay(RoundedRectangle(cornerRadius: 24).stroke(Palette.line, lineWidth: 1))
+            }.buttonStyle(.plain).accessibilityLabel("Open Interpret. Speak, show, and understand in your language.")
+
+            Text("FROM YOUR HOME").font(.system(size: 9, weight: .semibold)).tracking(1.3)
+                .foregroundStyle(Palette.muted).padding(.top, 31).padding(.bottom, 14)
+            HStack(spacing: 12) {
+                homePlaceholder("Conversations", icon: "bubble.left.and.bubble.right")
+                homePlaceholder("Projects", icon: "folder")
+            }
+            Spacer(minLength: 20)
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "arrow.turn.down.right")
+                Text("Returning Interpret users can open directly into their saved voice home.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }.font(.system(size: 12)).lineSpacing(4).foregroundStyle(Palette.muted)
+                .padding(.bottom, 25)
+            HStack {
+                ForEach([("house", "Home"), ("person.2", "Bots"), ("terminal", "Code"), ("display", "ACI")], id: \.1) { item in
+                    VStack(spacing: 7) { Image(systemName: item.0).font(.system(size: 18)); Text(item.1).font(.system(size: 10)) }
+                        .foregroundStyle(item.1 == "Home" ? Palette.ink : Palette.muted).frame(maxWidth: .infinity)
+                }
+            }.padding(.vertical, 15).background(Palette.fill, in: Capsule())
+            Text("Proposed Home entry · other destinations are placeholders")
+                .font(.system(size: 9)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity).padding(.top, 13).padding(.bottom, 14)
+        }.padding(.horizontal, 25)
+    }
+
+    private func homePlaceholder(_ title: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: icon).font(.system(size: 21, weight: .light))
+            Text(title).font(.system(size: 12, weight: .medium))
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(19)
+            .background(Palette.fill.opacity(0.65), in: RoundedRectangle(cornerRadius: 19))
+    }
+
+    private var understanding: some View {
+        VStack(spacing: 20) {
+            HStack(spacing: 13) {
+                sourceThumbnail
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Your photo is here").font(.system(size: 15, weight: .medium))
+                    Text("Attached to this conversation").font(.system(size: 11)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent)
+            }.padding(17).background(Palette.fill.opacity(0.5), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 25).padding(.top, 18)
+            Spacer(minLength: 0)
+            mark(size: 123, slot: "understanding")
+            eyebrow("UNDERSTANDING YOUR PHOTO · SAMPLE")
+            Text("Let's read it\ntogether.").font(.system(size: 34, weight: .regular, design: .serif))
+                .tracking(-0.7).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Text(slowSample ? "Taking a little longer. Your photo is safe here." : "The source stays attached while I explain.")
+                .font(.system(size: 14)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.horizontal, 30)
+            Spacer(minLength: 0)
+            Button { go(.home) } label: { Label("Stop and keep the photo", systemImage: "stop.circle").font(.system(size: 13)).padding(15) }.buttonStyle(.plain)
+            contextBar("Same voice session. Your photo is attached.")
+        }
+        .task {
+            do { try await Task.sleep(for: .seconds(slowSample ? 3.2 : 1.0)) }
+            catch { return }
+            guard !Task.isCancelled, screen == .understanding else { return }
+            go(.document, fromTour: true)
+        }
+    }
+
+    private var sourceThumbnail: some View {
+        SampleLetter().frame(width: 260, height: 360)
+            .scaleEffect(0.18, anchor: .topLeading)
+            .frame(width: 47, height: 65, alignment: .topLeading).clipped()
+            .background(Palette.fill, in: RoundedRectangle(cornerRadius: 4))
+            .matchedGeometryEffect(id: "source-letter", in: motionNamespace, properties: reduced ? [] : .frame, isSource: false)
+            .accessibilityLabel("Attached original letter")
+    }
+
+    private func mark(size: CGFloat, source: Bool = false, slot: String = "home") -> some View {
+        Color.clear.frame(width: size * 1.32, height: size * 1.32)
+            .anchorPreference(key: StageAnchor.self, value: .bounds) { [source ? "allternit" : slot: $0] }
+            .accessibilityHidden(true)
+    }
+    private func eyebrow(_ text: String) -> some View { Text(text).font(.system(size: 10, weight: .medium)).tracking(1.7).foregroundStyle(Palette.muted) }
+    private func roundControl(_ label: String, icon: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 9) {
+            Button(action: action) { Image(systemName: icon).font(.system(size: primary ? 26 : 23, weight: .regular)).frame(width: primary ? 76 : 64, height: primary ? 76 : 64).foregroundStyle(primary ? Palette.bg : Palette.ink).background(primary ? Palette.ink : Palette.fill, in: Circle()) }
+                .buttonStyle(.plain).accessibilityLabel(label)
+            Text(label).font(.system(size: 12, weight: .medium))
+        }
+    }
+    private func taskRow(_ title: String, detail: String, icon: String, target: Screen) -> some View {
+        Button { go(target) } label: { HStack(spacing: 15) { Image(systemName: icon).font(.system(size: 23, weight: .light)).frame(width: 29); VStack(alignment: .leading, spacing: 5) { Text(title).font(.system(size: 16, weight: .medium)); Text(detail).font(.system(size: 11)).foregroundStyle(Palette.muted) }; Spacer(); Image(systemName: "arrow.up.right").font(.system(size: 12)).foregroundStyle(Palette.muted) }.padding(14).background(Palette.fill, in: RoundedRectangle(cornerRadius: 18)) }.buttonStyle(.plain)
+    }
+    private func modePill(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(label).font(.system(size: 13, weight: .medium)).padding(.horizontal, 17).padding(.vertical, 11).background(selected ? Palette.ink : Palette.fill, in: Capsule()).foregroundStyle(selected ? Palette.bg : Palette.ink) }.buttonStyle(.plain)
+    }
+    private func smallAction(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(label, systemImage: icon).font(.system(size: 12, weight: .medium)).padding(.horizontal, 15).padding(.vertical, 12).background(Palette.fill, in: Capsule()) }.buttonStyle(.plain)
+    }
+    private func contextBar(_ line: String) -> some View {
+        HStack(spacing: 12) { Image(systemName: "waveform").font(.system(size: 21)).foregroundStyle(Palette.accent); VStack(alignment: .leading, spacing: 5) { Text("Keep asking.").font(.system(size: 15, weight: .medium)); Text(line).font(.system(size: 10)).foregroundStyle(Palette.muted) }; Spacer(); Button { speech.stop() } label: { Image(systemName: speech.playing ? "stop.fill" : "mic").frame(width: 43, height: 43).background(Palette.fill, in: Circle()) }.accessibilityLabel(speech.playing ? "Stop sample speech" : "Voice input not connected in preview") }.padding(17).background(Palette.bg).overlay(alignment: .top) { Divider() }
+    }
+    private func timelineRow(_ time: String, _ line: String) -> some View { HStack(alignment: .top, spacing: 15) { Text(time).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.accent).padding(.top, 3); Text(line).font(.system(size: 16)).lineSpacing(4); Spacer() } }
+    private func languageTile(_ title: String, subtitle: String, icon: String) -> some View { VStack(spacing: 9) { Image(systemName: icon).font(.system(size: 27, weight: .light)); Text(title).font(.system(size: 17, weight: .medium)); Text(subtitle).font(.system(size: 11)).foregroundStyle(Palette.muted) }.frame(maxWidth: .infinity).padding(.vertical, 18).background(Palette.fill, in: RoundedRectangle(cornerRadius: 22)) }
+}
+
+struct SampleLetter: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack { Image(systemName: "building.2").font(.system(size: 23)); Spacer(); Text("SAMPLE").font(.system(size: 8, weight: .bold)).foregroundStyle(.gray) }
+            Text("Community\nLearning Center").font(.system(size: 21, weight: .semibold, design: .serif)).fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(Color.black.opacity(0.12)).frame(height: 1)
+            Text("APPOINTMENT REMINDER").font(.system(size: 9, weight: .bold)).tracking(1)
+            Text("Tuesday, December 15\n10:30 AM").font(.system(size: 16, weight: .medium)).lineSpacing(7).fixedSize(horizontal: false, vertical: true)
+            Text("Please bring your photo ID and this letter.\n\nCall the office if you need a different time.").font(.system(size: 12)).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Text("Fictional document · design sample").font(.system(size: 8)).foregroundStyle(.gray)
+        }.padding(22).frame(maxWidth: .infinity, minHeight: 340, alignment: .topLeading).foregroundStyle(Color.black.opacity(0.8)).background(Color.white, in: RoundedRectangle(cornerRadius: 3)).shadow(color: .black.opacity(0.06), radius: 12, y: 5)
+    }
+}
+struct SolidButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.font(.system(size: 16, weight: .medium)).padding(.vertical, 19).padding(.horizontal, 22).foregroundStyle(Palette.bg).background(Palette.ink.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule()) }
+}
+
+
+private struct StageAnchor: PreferenceKey {
+    static var defaultValue: [String: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+    }
+}
+
+private struct StageGraphic: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Circle().fill(Palette.fill).padding(geo.size.width * 0.06)
+                Circle().stroke(Palette.line, lineWidth: 1)
+                Image("MatrixLogo").resizable().renderingMode(.template).scaledToFit()
+                    .foregroundStyle(Palette.ink).padding(geo.size.width * 0.27)
+            }
+        }
+    }
+}
