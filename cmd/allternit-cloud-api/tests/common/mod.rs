@@ -191,12 +191,27 @@ impl TestApp {
             .collect();
         entries.sort();
 
+        // Migration 184 uses the database-wide pg_trgm installation. Qualify
+        // just its operator class inside the dynamic CREATE INDEX, keeping
+        // shared tables and enums off the test connection's search path.
+        let trgm_class = sqlx::query_scalar::<_, String>(
+            "SELECT format('%I.gin_trgm_ops', n.nspname)
+             FROM pg_extension e JOIN pg_namespace n ON e.extnamespace=n.oid
+             WHERE e.extname='pg_trgm'",
+        )
+        .fetch_optional(pool)
+        .await
+        .expect("locate pg_trgm")
+        .unwrap_or_else(|| "gin_trgm_ops".to_owned())
+        .replace("'", "''");
+
         for path in entries {
             let sql = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
             let rewritten = sql
                 .replace("n.nspname = 'public'", "n.nspname = current_schema()")
-                .replace("public.", "");
+                .replace("public.", "")
+                .replace("gin_trgm_ops", &trgm_class);
             for statement in split_sql_statements(&rewritten) {
                 sqlx::query(&statement)
                     .execute(pool)
@@ -635,7 +650,7 @@ fn split_sql_statements(script: &str) -> Vec<String> {
                     }
                     if lookahead.peek() == Some(&'$') {
                         tag.push('$');
-                        for _ in 0..tag.len() - 1 {
+                        for _ in tag.chars().skip(1) {
                             chars.next();
                         }
                         current.push_str(&tag);
@@ -688,36 +703,18 @@ fn split_sql_statements(script: &str) -> Vec<String> {
                 _ => {}
             },
             State::DollarQuote(ref tag) => {
+                // A regex end anchor (migration 196) or partial tag must
+                // not consume the following character on a failed match.
                 if c == '$' {
-                    // Candidate closing tag starting at this `$`.
-                    let ident_len = tag.len() - 2; // tag is `$<idents>$`
-                    let mut matches = true;
-                    for (i, tc) in tag[1..tag.len() - 1].chars().enumerate() {
-                        match chars.clone().nth(i) {
-                            Some(nc) if nc == tc => {}
-                            _ => {
-                                matches = false;
-                                break;
-                            }
-                        }
+                    let mut candidate = chars.clone();
+                    if tag.chars().skip(1).all(|expected| candidate.next() == Some(expected)) {
+                        chars = candidate;
+                        current.push_str(tag);
+                        state = State::Normal;
+                        continue;
                     }
-                    if matches {
-                        for _ in 0..ident_len {
-                            chars.next();
-                        }
-                        // Closing `$` still sits in the iterator.
-                        if chars.next() == Some('$') {
-                            current.push_str(tag);
-                            state = State::Normal;
-                            continue;
-                        }
-                        // Not a real closing tag after all; fall through and
-                        // emit the `$` we already consumed.
-                    }
-                    current.push(c);
-                } else {
-                    current.push(c);
                 }
+                current.push(c);
             }
         }
     }
@@ -732,6 +729,17 @@ fn split_sql_statements(script: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::split_sql_statements;
+
+    #[test]
+    fn preserves_regex_end_anchors_and_partial_dollar_tags() {
+        for block in [
+            "DO $$ BEGIN PERFORM '19' ~ '^[0-9]+$'; END $$",
+            "DO $body$ BEGIN PERFORM '$bodyX'; END $body$",
+        ] {
+            let sql = format!("{block}; SELECT 1;");
+            assert_eq!(split_sql_statements(&sql), vec![block, "SELECT 1"]);
+        }
+    }
 
     #[test]
     fn splits_simple_statements() {
