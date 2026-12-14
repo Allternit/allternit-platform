@@ -80,7 +80,7 @@ notebook host; its default is the local sidecar. Optional
 `ALLTERNIT_SPEECH_TOKEN` and `ALLTERNIT_SPEECH_VOICE` configure authorization and
 voice selection. This server-side address is never a browser loopback route.
 
-Legacy `piper`, `coqui`, `openai` and `elevenlabs` choices require explicit
+Legacy `piper`, `coqui` and [external voice providers](/surfaces/voice) require explicit
 `TTS_PROVIDER` configuration. Missing credentials or an unknown adapter fails;
 it does not fall back to a paid provider. Narration over 64,000 characters must
 be split explicitly instead of being silently truncated. Dialogue speaker counts

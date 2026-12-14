@@ -7,7 +7,7 @@ description: "Follow long-running jobs, stop one job, and handle late results."
 This feature is in development. Availability depends on the engine, the chat client and the selected model route.
 </Note>
 
-Allternit manages the job, tracks progress and delivers the result to the conversation. You can use this with a supported local model or a hosted model. The job system itself requires no Anthropic key.
+Allternit manages the job, tracks progress and delivers the result to the conversation. You can use this with a supported local model or a hosted model. The job system itself requires no separate provider key.
 
 A slow tool can return a job ID while work continues. Gizzi can use that time for an independent step. When it needs a result, it waits. You can still send a message during the wait.
 
@@ -45,13 +45,13 @@ Set `asyncTools` globally or override individual settings for an agent.
 }
 ```
 
-Eligible direct Anthropic requests can refresh the prompt cache during a wait. Cache operations can incur charges. Set `prewarm.enabled` to `false` to disable refreshes.
+Eligible direct requests to the [Messages API](/api/platform/messages) can refresh the prompt cache during a wait. Cache operations can incur charges. Set `prewarm.enabled` to `false` to disable refreshes.
 
 ## Integration
 
 Keep the original tool call ID and the background task reference separate. The call ID correlates stream events. The reference identifies the durable job. An initial `tool_running` frame may be followed by several `tool_progress` frames. Only `tool_result` or `tool_error` settles the call. A waiting session reports `session_status` with `phase` set to `waiting` and a `waitingOn` list. An empty list clears the indicator.
 
-On supported Claude API, Vertex and Foundry routes, the engine uses the native wait tool and result statuses. Other routes, including Bedrock Converse, can receive labeled results in ordinary tool messages. When the model route changes, Gizzi formats the stored results for that route without rerunning completed tools. Compatible models can receive inline images and PDFs at completion. These labels and provider-added status text take up context. See [the Messages API](/api/platform/messages) for request ordering.
+On supported direct Messages API, Vertex and Foundry routes, the engine uses the native wait tool and result statuses. Other routes, including Bedrock Converse, can receive labeled results in ordinary tool messages. When the model route changes, Gizzi formats the stored results for that route without rerunning completed tools. Compatible models can receive inline images and PDFs at completion. These labels and provider-added status text take up context. See [the Messages API](/api/platform/messages) for request ordering.
 
 If the provider rejects native async support before returning any output, Gizzi can retry once using ordinary tool messages. A confirmed unsupported-model or account restriction is cached for 24 hours for the same authenticated route and model. A different credential can negotiate independently. A history validation error only affects the current session. Gizzi does not retry partially streamed tool calls through this recovery path.
 
