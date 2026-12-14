@@ -287,6 +287,21 @@ struct ComposerView: View {
 
             // Watching rows (live / webhook / poll) for this chat, when it has any.
             McpWatchStrip(sessionId: sessionId)
+            if let link = linkedThread, link.owner == sessionId, mode == .chat, chatBot == nil {
+                Button {
+                    resumeCodeId = link.id
+                    openCode(previous: ChatRuntimeStore.shared.runtimeId)
+                } label: {
+                    Label(link.title, systemImage: "terminal")
+                        .font(.system(size: 13, design: .monospaced))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Resume the linked Gizzi Code session")
+            }
 
             if let armedPhoneName {
                 HStack {
@@ -533,13 +548,51 @@ struct ComposerView: View {
         }
     }
 
+    @State private var linkedThread: (id: String, title: String, owner: String?)?
+    @State private var resumeCodeId: String?
+    @State private var codePresented = false
+    @State private var priorChatRuntime: String?
+
+    private func openCode(previous: String) {
+        priorChatRuntime = previous
+        keyboardFocused = false
+        codePresented = true
+    }
+
+
     private var chipsGroup: some View {
         Group {
             if let chatBot {
                 ComposerAgentChips(bot: chatBot, iconOnly: !isExpanded)
             } else {
                 // Harness & Bots 2.0: Runtime + Brain in every chat.
-                ComposerChatChips(iconOnly: !isExpanded, hasActiveSession: hasActiveSession) { isModelPickerPresented = true }
+                HStack(spacing: 4) {
+                    if modeStore.activeTab == .chats && mode == .chat {
+                        Button {
+                            openCode(previous: ChatRuntimeStore.shared.runtimeId)
+                        } label: {
+                            Image(systemName: "terminal").frame(width: 32, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open Gizzi Code")
+                        .accessibilityIdentifier("chat.openCode")
+                        .fullScreenCover(isPresented: $codePresented, onDismiss: {
+                            if let priorChatRuntime { ChatRuntimeStore.shared.runtimeId = priorChatRuntime }
+                            resumeCodeId = nil
+                            priorChatRuntime = nil
+                        }) {
+                            ChatCodeCover(resumeId: resumeCodeId) { id, title in
+                                linkedThread = (id, title, sessionId)
+                            }
+                        }
+                    }
+                    ComposerChatChips(
+                        iconOnly: !isExpanded,
+                        hasActiveSession: hasActiveSession,
+                        onCodePick: modeStore.activeTab == .chats && mode == .chat ? openCode(previous:) : nil,
+                        onBrain: { isModelPickerPresented = true }
+                    )
+                }
             }
         }
     }
@@ -2362,5 +2415,28 @@ struct RuntimeTargetChip: View {
         .background(Color("FillNeutral"), in: Capsule())
         .overlay(Capsule().stroke(Color("BorderSubtle")))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Present over the current conversation so its draft and scroll position survive.
+private struct ChatCodeCover: View {
+    let resumeId: String?
+    let link: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var codeMode = AppModeStore(embeddedMode: .code)
+    @State private var sessionId: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button { dismiss() } label: {
+                Label("Chat", systemImage: "chevron.left").frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            CodeModeView(isSidebarOpen: Binding(get: { false }, set: { if $0 { dismiss() } }),
+                         selectedSessionId: $sessionId, onChatLink: link)
+                .environmentObject(codeMode)
+                .onAppear { sessionId = resumeId }
+        }
     }
 }

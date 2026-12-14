@@ -223,6 +223,8 @@ internal fun ShellHome(
     menuButton: @Composable () -> Unit,
     onNewChat: (ComposerDraft) -> Unit,
     onOpenSection: (RailRow) -> Unit,
+    onOpenCode: (() -> Unit)? = null,
+    linkedCode: Pair<String, () -> Unit>? = null,
     /** Wave F1: Code mode's home (folder, tools, recent threads) replaces the placeholder and the composer starts a thread. */
     codeHome: (@Composable () -> Unit)? = null,
     /** Code mode's header button: the Code sessions view (iOS CodeSessionsButton → CodeOverview). */
@@ -314,6 +316,8 @@ internal fun ShellHome(
                 onClearPhone = { phoneArmed = false },
                 onSend = onNewChat,
                 onOpenSection = onOpenSection,
+                onOpenCode = onOpenCode,
+                linkedCode = linkedCode,
                 onVoiceMode = if (mode == ShellMode.Home) onVoiceMode else null,
                 onStartArtifact = if (mode == ShellMode.Home) onStartArtifact else null,
                 onPickPdf = if (mode == ShellMode.Home) onPickPdf else null,

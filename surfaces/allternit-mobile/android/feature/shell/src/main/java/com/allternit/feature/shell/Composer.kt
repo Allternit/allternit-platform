@@ -292,6 +292,8 @@ internal fun Composer(
     onClearPhone: () -> Unit,
     onSend: (ComposerDraft) -> Unit,
     onOpenSection: (RailRow) -> Unit,
+    onOpenCode: (() -> Unit)? = null,
+    linkedCode: Pair<String, () -> Unit>? = null,
     /** A reply is streaming: Stop replaces Send (iOS ComposerView sendButton). */
     isStreaming: Boolean = false,
     /** The first send's session create is in flight: no double send. */
@@ -704,6 +706,12 @@ internal fun Composer(
             .imePadding()
             .padding(start = ComposerPlacement.side, end = ComposerPlacement.side, top = ComposerPlacement.top, bottom = ComposerPlacement.bottom),
     ) {
+        linkedCode?.let { (title, resume) ->
+            Text("❯ $title", fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.textPrimary,
+                modifier = Modifier.fillMaxWidth().background(c.bgPanel, RoundedCornerShape(14.dp))
+                    .clickable(onClickLabel = "Resume Gizzi Code", onClick = resume).padding(14.dp))
+        }
         if (phoneArmed) {
             Row(Modifier.padding(bottom = 6.dp)) { PhoneArmedChip(onClear = onClearPhone) }
         }
@@ -779,6 +787,7 @@ internal fun Composer(
                     Box(Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (agentChips != null) agentChips(false) else {
+                                onOpenCode?.let { ControlGlyph(DesignR.drawable.ph_terminal, "Open Gizzi Code", "chatOpenCode", onClick = it) }
                                 if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
                                 ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                             }
@@ -885,6 +894,7 @@ internal fun Composer(
                 // Rest has no hanging controls: icon chips and Tools share the input line.
                 if (rest) {
                     if (agentChips != null) agentChips(true) else {
+                        onOpenCode?.let { ControlGlyph(DesignR.drawable.ph_terminal, "Open Gizzi Code", "chatOpenCode", onClick = it) }
                         if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
                         ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                     }

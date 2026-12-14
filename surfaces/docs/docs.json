@@ -265,6 +265,7 @@
           {
             "group": "Code mode",
             "pages": [
+              "code/from-chat",
               "code/session-panel",
               "code/terminal-and-prompt",
               "code/on-a-phone",
