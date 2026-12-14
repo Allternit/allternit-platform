@@ -68,7 +68,7 @@ internal sealed class PipeServer
 
     private async Task Serve(NamedPipeServerStream pipe)
     {
-        using var _ = pipe;
+        using var pipeLifetime = pipe;
         var writeLock = new SemaphoreSlim(1, 1);
         var line = new MemoryStream();
         var buf = new byte[16 * 1024];
