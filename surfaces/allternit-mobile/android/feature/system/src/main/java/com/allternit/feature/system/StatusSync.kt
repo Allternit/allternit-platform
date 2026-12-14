@@ -139,6 +139,7 @@ object StatusSync {
         "com.allternit.feature.system.NeedsMeTile",
         "com.allternit.feature.system.RunRoutineTile",
         "com.allternit.feature.system.PauseBotsTile",
+        "com.allternit.feature.system.InterpretTile",
     ).map { Class.forName(it) }
 }
 
@@ -150,6 +151,7 @@ object SystemLinks {
     const val HAND_OFF = "allternit://handoff"
     const val INBOX = "allternit://inbox"
     const val ROUTINES = "allternit://routines"
+    const val INTERPRET = "allternit://interpret"
 
     fun botChat(botId: String) = "allternit://bot/${Uri.encode(botId)}/chat"
 

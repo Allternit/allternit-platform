@@ -64,7 +64,48 @@ const APP_ERRORS: Record<string, { error: ToolErrorCode; message: string }> = {
   device_access_off: { error: 'device_access_off', message: 'The person has not turned this on. Ask them to open the Allternit app on the iPhone, go to Settings > Device Access and switch it on. Do not retry until they say so.' },
   permission_denied: { error: 'device_access_off', message: 'iOS access is denied for the Allternit app. Ask the person to allow it in the iPhone Settings app (Allternit), then switch it on in Settings > Device Access.' },
   device_failed: { error: 'phone_failed', message: 'The iPhone could not complete that.' },
+  // Device contract (CONTRACT-device-mac-2026-12-11 §4): the same codes on every device.
+  needs_setup: { error: 'device_access_off', message: 'The person has not been asked for this access yet. Ask them to open the Allternit app on the iPhone, go to Settings > Device Access, switch it on and allow it. Do not retry until they say so.' },
+  device_offline: { error: 'app_not_open', message: APP_NOT_OPEN_MESSAGE },
+  unknown_outcome: { error: 'uncertain', message: 'The change was sent but no answer came, so it may or may not have happened. Do not retry: ask the person to check.' },
+  not_found: { error: 'not_found', message: 'No event or reminder has that id. List them again and use an id from the list.' },
 };
+
+/** The same codes from this Mac's device host (mac-host-client.ts), worded for the Mac. */
+const MAC_ERRORS: Record<string, { error: ToolErrorCode; message: string }> = {
+  device_access_off: { error: 'device_access_off', message: 'The person has not turned this on for this Mac. Ask them to open Allternit Desktop, go to Settings > Device Access and switch it on. Do not retry until they say so.' },
+  permission_denied: { error: 'device_access_off', message: 'macOS access is denied for Allternit. Ask the person to allow it in System Settings > Privacy & Security, then switch it on in Allternit Desktop Settings > Device Access.' },
+  needs_setup: { error: 'device_access_off', message: 'This Mac has not been asked for this access yet. Ask the person to turn it on and allow it in Allternit Desktop Settings > Device Access. Do not retry until they say so.' },
+  device_offline: { error: 'device_offline', message: 'The Allternit device host on this Mac is not running. Ask the person to open Allternit Desktop and check Settings > Device Access.' },
+  bad_params: { error: 'invalid_args', message: 'This Mac refused the arguments.' },
+  unknown_method: { error: 'not_supported', message: 'This Mac cannot do this (not available on a Mac, or the Allternit device host is older). Update Allternit Desktop.' },
+  device_failed: { error: 'phone_failed', message: 'This Mac could not complete that.' },
+  bad_request: { error: 'phone_failed', message: 'The Allternit device host on this Mac did not understand the request. Update Allternit Desktop.' },
+  internal: { error: 'phone_failed', message: 'The Allternit device host on this Mac hit an error. Try again.' },
+  ETIMEDOUT: { error: 'timeout', message: 'This Mac did not answer in time. Try again.' },
+};
+
+/** The same codes from this PC's device host (win-host-client.ts, native-mac step 17), worded for Windows. */
+const WIN_ERRORS: Record<string, { error: ToolErrorCode; message: string }> = {
+  device_access_off: { error: 'device_access_off', message: 'The person has not turned this on for this PC. Ask them to open Allternit Desktop, go to Settings > Device Access and switch it on. Do not retry until they say so.' },
+  permission_denied: { error: 'device_access_off', message: 'Windows access is denied for Allternit. Ask the person to allow it in Windows Settings > Privacy & security, then switch it on in Allternit Desktop Settings > Device Access.' },
+  needs_setup: { error: 'device_access_off', message: 'This PC has not been set up for this access yet. Ask the person to turn it on in Allternit Desktop Settings > Device Access. Do not retry until they say so.' },
+  device_offline: { error: 'device_offline', message: 'The Allternit device host on this PC is not running. Ask the person to open Allternit Desktop and check Settings > Device Access.' },
+  bad_params: { error: 'invalid_args', message: 'This PC refused the arguments.' },
+  unknown_method: { error: 'not_supported', message: 'This PC cannot do this (Windows has no Reminders, or the Allternit device host is older). Update Allternit Desktop.' },
+  device_failed: { error: 'phone_failed', message: 'This PC could not complete that.' },
+  not_found: { error: 'not_found', message: 'No such item on this PC. On Windows, Allternit can delete only events it added.' },
+  bad_request: { error: 'phone_failed', message: 'The Allternit device host on this PC did not understand the request. Update Allternit Desktop.' },
+  internal: { error: 'phone_failed', message: 'The Allternit device host on this PC hit an error. Try again.' },
+  ETIMEDOUT: { error: 'timeout', message: 'This PC did not answer in time. Try again.' },
+};
+
+/** A device error code (contract §4) as the tool error a bot gets, worded for the iPhone, this Mac or this PC. */
+export function deviceError(code: string, detail: string, on: 'iphone' | 'mac' | 'windows'): ToolResult {
+  const known = (on === 'mac' ? MAC_ERRORS[code] : on === 'windows' ? WIN_ERRORS[code] : undefined) ?? APP_ERRORS[code];
+  if (!known) return fail('phone_failed', detail || `The device answered ${code || 'an error'}.`);
+  return fail(known.error, code === 'bad_params' && detail ? `${known.message} ${detail}` : known.message);
+}
 
 /** How long a viewer waits for the first CONFIG packet before giving up. */
 export const APP_START_TIMEOUT_MS = 20_000;

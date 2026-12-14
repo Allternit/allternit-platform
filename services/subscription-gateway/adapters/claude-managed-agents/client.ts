@@ -7,8 +7,18 @@ import Anthropic from "@anthropic-ai/sdk";
 export interface MaEvent { id: string; type: string; processed_at?: string | null; [k: string]: unknown }
 export interface MaSession {
   id: string; status: string; archived_at?: string | null; agent?: { id?: string }; title?: string | null;
-  created_at?: string; metadata?: Record<string, string>; [k: string]: unknown;
+  created_at?: string; metadata?: Record<string, string>;
+  /**
+   * Async tools setting, fixed at create (managed-agents async-tools-run.md). `{type:"enabled"|"disabled"}` today; a type
+   * or field this code does not know is tolerated (read with `asyncToolsMode`). Absent on sessions from older servers.
+   */
+  async_tools?: { type?: string; [k: string]: unknown } | null;
+  /** Session budget (budgets.md): `{type:"limit", max_list_cost:{amount:"<whole US cents>", currency:"USD"}}`. */
+  budget?: unknown;
+  [k: string]: unknown;
 }
+/** A session thread (session-threads.md). The primary thread has no parent. */
+export interface MaThread { id: string; parent_thread_id?: string | null; status?: string; archived_at?: string | null; [k: string]: unknown }
 export interface MaAgent { id: string; name?: string; model?: unknown; archived_at?: string | null; [k: string]: unknown }
 export interface MaEnvironment { id: string; name?: string; archived_at?: string | null; [k: string]: unknown }
 export type MaTextBlock = { type: "text"; text: string };
@@ -41,6 +51,14 @@ export interface MaClient {
         list(sessionId: string, params?: MaEventListParams): AsyncIterable<MaEvent>;
         stream(sessionId: string): Promise<MaEventStream>;
         send(sessionId: string, params: { events: MaSendEvent[] }): Promise<{ data?: MaEvent[] }>;
+      };
+      /**
+       * Session threads (SDK 0.95 `client.beta.sessions.threads`). Optional so an older client or a fake without threads
+       * still works: reconnect then reads the session's own event list only.
+       */
+      threads?: {
+        list(sessionId: string, params?: { limit?: number }): AsyncIterable<MaThread>;
+        events: { list(threadId: string, params: { session_id: string; limit?: number }): AsyncIterable<MaEvent> };
       };
     };
     files: { list(params: { scope_id: string; betas?: string[] }): Promise<{ data: Array<{ id: string; filename: string }> }> };

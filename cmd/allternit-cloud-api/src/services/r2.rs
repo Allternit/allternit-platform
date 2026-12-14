@@ -155,6 +155,49 @@ impl R2Client {
     }
 
     /// Object size in bytes; `None` when it does not exist.
+    /// Bounded private-object read; rejects oversized headers and streamed bodies.
+    pub async fn get_bounded(
+        &self,
+        bucket: &str,
+        key: &str,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>, R2Error> {
+        use futures_util::StreamExt;
+        let path = Self::object_path(bucket, key);
+        let signed = self.sign_request(
+            "GET",
+            &path,
+            "",
+            &hex::encode(Sha256::digest(b"")),
+            &[],
+            Utc::now(),
+        );
+        let resp = self
+            .send(self.http.get(format!("{}{path}", self.endpoint)), signed)
+            .await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        ok_status(resp.status().as_u16())?;
+        if resp
+            .content_length()
+            .map(|n| n > limit as u64)
+            .unwrap_or(false)
+        {
+            return Err(R2Error::Parse);
+        }
+        let mut result = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| R2Error::Http(e.to_string()))?;
+            if result.len().saturating_add(chunk.len()) > limit {
+                return Err(R2Error::Parse);
+            }
+            result.extend_from_slice(&chunk);
+        }
+        Ok(Some(result))
+    }
+
     pub async fn head(&self, bucket: &str, key: &str) -> Result<Option<u64>, R2Error> {
         let path = Self::object_path(bucket, key);
         let signed = self.sign_request("HEAD", &path, "", &hex::encode(Sha256::digest(b"")), &[], Utc::now());

@@ -110,7 +110,7 @@ enum VoiceKeyMerge {
     }
 }
 
-/// The voice keys on this phone, for Settings › Voice, plus account sync.
+/// The voice keys on this phone, for Settings › Speech, plus account sync.
 @MainActor
 final class VoiceKeySync: ObservableObject {
     static let shared = VoiceKeySync()

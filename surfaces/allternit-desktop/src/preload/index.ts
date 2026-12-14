@@ -964,6 +964,22 @@ const voiceKeysAPI = {
   readClipboard: (): Promise<string | null> => ipcRenderer.invoke('voiceKeys:readClipboard'),
 };
 
+// ─── This Mac device access (mac-host-service.ts, native-mac contract section 6) ──
+// Switches widen only here, on the Mac itself; turnOn asks macOS in the foreground.
+const macHostAPI = {
+  status: (): Promise<unknown> => ipcRenderer.invoke('macHost:status'),
+  turnOn: (capability: 'calendar' | 'reminders' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('macHost:turnOn', capability),
+  turnOff: (capability: 'calendar' | 'reminders' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('macHost:turnOff', capability),
+};
+
+// ─── This PC device access (win-host-service.ts, native-mac step 17) ──
+// Same shape as macHost; Windows has no Reminders. status().supported is false off Windows.
+const winHostAPI = {
+  status: (): Promise<unknown> => ipcRenderer.invoke('winHost:status'),
+  turnOn: (capability: 'calendar' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('winHost:turnOn', capability),
+  turnOff: (capability: 'calendar' | 'contacts' | 'location'): Promise<unknown> => ipcRenderer.invoke('winHost:turnOff', capability),
+};
+
 const phonesAPI = {
   status: (): Promise<unknown> => ipcRenderer.invoke('phone:status'),
   startQrPairing: (): Promise<{ payload: string }> => ipcRenderer.invoke('phone:pair-qr-start'),
@@ -1607,6 +1623,8 @@ const allternitDesktopAPI = {
   tunnel: tunnelAPI,
   permissionGuide: permissionGuideAPI,
   phones: phonesAPI,
+  macHost: macHostAPI,
+  winHost: winHostAPI,
   phoneLink: phoneLinkAPI,
   selfhost: selfhostAPI,
   featureFlags: featureFlagsAPI,

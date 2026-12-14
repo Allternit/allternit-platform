@@ -60,10 +60,11 @@ import status from './commands/status/index.js'
 import tasks from './commands/tasks/index.js'
 import goal from './commands/goal.js'
 import loops from './commands/loops.js'
-import { computers, connections, decisions, pods, pr, projects, routines, sleep } from './commands/work/index.js'
+import { computers, connections, decisions, pods, pr, projects, routines, sleep, spaces } from './commands/work/index.js'
 import live from './commands/live/index.js'
 import find from './commands/find/index.js'
 import grep from './commands/grep/index.js'
+import appCatalog from './commands/app/index.js'
 import artifact from './commands/artifact/index.js'
 import swarm from './commands/swarm/index.js'
 import mission from './commands/mission/index.js'
@@ -200,6 +201,7 @@ export const INTERNAL_ONLY_COMMANDS = [
 const COMMANDS = memoize((): Command[] => [
   addDir,
   alwaysApprove,
+  appCatalog,
   artifact,
   advisor,
   agents,
@@ -264,6 +266,7 @@ const COMMANDS = memoize((): Command[] => [
   decisions,
   pr,
   projects,
+  spaces,
   live,
   installGitHubApp,
   mcp,

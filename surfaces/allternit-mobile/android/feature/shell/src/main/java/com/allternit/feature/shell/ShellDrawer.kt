@@ -110,6 +110,7 @@ internal fun ShellDrawer(
     onPickMode: (ShellMode) -> Unit,
     /** Wordmark tap: the current mode's home, then close the drawer (Shell IA 12-04 A-home). */
     onHome: () -> Unit = {},
+    onWorkspaceProjects: () -> Unit = {},
     /** Bots' waiting count on the mode orb (iOS drawer orb badge). */
     botsWaiting: Int = 0,
     onOpenSession: (AgentSession) -> Unit,
@@ -273,6 +274,7 @@ internal fun ShellDrawer(
                 onCreateBot = if (mode == ShellMode.Bots) onCreateBot else null,
                 onSearch = onSearch, pullArmed = armed,
             )
+            com.allternit.feature.projects.WorkspaceSpaceSwitcher(onProjects = onWorkspaceProjects)
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {

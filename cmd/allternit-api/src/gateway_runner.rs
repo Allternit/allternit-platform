@@ -662,6 +662,21 @@ async fn open_remote(db: &DbHandle, tx: &dyn AaiTransport, cx: &Cx, existing: Op
     if let Some(a) = cx.exec["externalAgentId"].as_str() {
         input["externalAgentId"] = json!(a);
     }
+    if cx.exec["adapterId"] == "claude-managed-agents" {
+        let setting: Option<String> = conn.query_row(
+            "SELECT json_extract(config, '$.asyncTools') FROM agents WHERE id = ?1 AND user_id = ?2 AND json_valid(config)",
+            params![cx.bot_id, cx.owner], |row| row.get::<_, Option<String>>(0),
+        ).optional()?.flatten();
+        if let Some(raw) = setting {
+            let jobs: Value = serde_json::from_str(&raw)
+                .map_err(|_| RunErr::new(400, "BAD_REQUEST", "Invalid async tools configuration"))?;
+            if jobs["enabled"] == true {
+                let cents = jobs["budgetCents"].as_u64().filter(|n| *n > 0 && *n <= 9_007_199_254_740_991)
+                    .ok_or_else(|| RunErr::new(400, "BAD_REQUEST", "Async tools require a session budget in US cents"))?;
+                input["asyncTools"] = json!({ "enabled": true, "budgetCents": cents });
+            }
+        }
+    }
     match vcall(db, tx, &cx.owner, "agent.context.open", &cx.exec, input).await {
         Ok(v) => {
             let ctx = v["contextId"].as_str().unwrap_or_default().to_string();
@@ -1067,6 +1082,31 @@ pub async fn answer_tool_call(db: &DbHandle, tx: &dyn AaiTransport, owner: &str,
     let remote = remote_for(db, &cx.thread_id, cx.generation)?
         .filter(|r| s(r, "state") == "ACTIVE")
         .ok_or_else(|| RunErr::new(409, "CONTEXT_LOST", "the vendor conversation for this thread is not open"))?;
+    if cx.exec["adapterId"] == "claude-managed-agents" {
+        // bridge_event has already recorded the vendor call. Never send a
+        // result for a call the vendor closed while the operator was working.
+        let closed: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_events WHERE bot_id=?1 AND thread_id=?2
+             AND json_extract(payload, '$.envelope.remoteContextId')=?3
+             AND json_extract(payload, '$.data.kind')='tool_call_closed'
+             AND json_extract(payload, '$.data.toolUseId')=?4)",
+            params![cx.bot_id, thread_id, s(&remote, "externalContextId"), tool_use_id], |row| row.get(0),
+        )?;
+        if closed {
+            return Err(RunErr::new(409, "CALL_CLOSED", "The provider already closed this call"));
+        }
+        let key = format!("gwr:tool-result:{}:{tool_use_id}", s(&remote, "id"));
+        let payload = json!({ "toolUseId": tool_use_id, "result": result, "isError": is_error });
+        if !led(db, &cx.bot_id, thread_id, Some(&sid), "gateway.tool.result_prepared", ("user", owner), payload.clone(), Some(key.clone())) {
+            let prior: Option<String> = conn.query_row(
+                "SELECT payload FROM bot_events WHERE bot_id=?1 AND idempotency_key=?2",
+                params![cx.bot_id, key], |row| row.get(0),
+            ).optional()?;
+            if prior.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()) != Some(payload) {
+                return Err(RunErr::new(409, "RESULT_CONFLICT", "Could not record this tool result"));
+            }
+        }
+    }
     let input = json!({
         "contextId": s(&remote, "externalContextId"),
         "correlationId": format!("tool-{tool_use_id}"),
@@ -1163,7 +1203,7 @@ pub fn list_approvals(db: &DbHandle, owner: &str, thread_id: &str, state: Option
 /// and the authority kernel resolves the linked `approval_requests` row first (one approve/deny
 /// receipt, plan step 11a), before anything is forwarded or sent.
 ///
-/// A text hold ([`is_text_action`]: a phone text or a Mac iMessage) is never approved here:
+/// A text hold ([`is_text_action`]: a phone text, a Mac iMessage or a Mac device write) is never approved here:
 /// 409 `REVIEW_REQUIRED`, before the kernel is touched. Only the inbox's full review surface
 /// approves one ([`respond_reviewed_text`]). Deny works here for every approval.
 pub async fn respond_approval(
@@ -1234,10 +1274,11 @@ async fn resolve_and_finish(
     finish_respond(db, tx, owner, approval_id, decision, actor, ap).await
 }
 
-/// A held text: a phone text (`phone_messages::ACTION`) or a Mac iMessage
-/// (`messages_mac::ACTION`). Approved only from a full review surface.
+/// A hold approved only from a full review surface: a phone text (`phone_messages::ACTION`), a
+/// Mac iMessage (`messages_mac::ACTION`) or a Mac device write (`device_mac_holds::ACTION`,
+/// CONTRACT-device-mac §8). Every other approve path answers 409 `REVIEW_REQUIRED`.
 pub fn is_text_action(action: &str) -> bool {
-    action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION
+    action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION || action == crate::device_mac_holds::ACTION
 }
 
 /// Is this approval a held text ([`is_text_action`])?

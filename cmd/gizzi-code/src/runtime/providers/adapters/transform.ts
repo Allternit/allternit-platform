@@ -6,6 +6,7 @@ import type { ModelsDev } from "@/runtime/providers/adapters/models"
 import { iife } from "@/shared/util/iife"
 import { ModelThinking } from "@/runtime/providers/discovery/model-thinking"
 import { Flag } from "@/runtime/context/flag/flag"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
 import {
   DEFAULT_OUTPUT_TOKEN_MAX,
   OUTPUT_TOKEN_CAPS,
@@ -101,6 +102,291 @@ export namespace ProviderTransform {
     }
     if (xhigh) json.output_config = { ...json.output_config, effort: "xhigh" }
     return { body: JSON.stringify(json), betas }
+  }
+
+  /** SDK packages that write the Anthropic Messages body, where the async rewrite applies (DD3). */
+  export const CLAUDE_ASYNC_WIRE_NPM: ReadonlySet<string> = new Set([
+    "@ai-sdk/anthropic",
+    "@ai-sdk/google-vertex/anthropic",
+    "@allternit/foundry-anthropic",
+  ])
+
+  /** Content of a `failed` result whose own content had no text (the API rejects an empty one). */
+  export const ASYNC_FAILED_EMPTY_CONTENT = "The tool call failed."
+
+  /**
+   * Async tools on the Claude wire (DD3, C3). The bundled @ai-sdk/anthropic
+   * (2.0.65) writes no `status` and has no wait tool, so LLM.stream sends the
+   * C3 header and this rewrites the JSON body:
+   * - the function tool `wait` becomes
+   *   `{"type":"wait_20261101","name":"wait","max_wait_seconds":N}` (its
+   *   `cache_control` kept) when the header declares the wait tool;
+   * - each `tool_result` block named in the header by (tool_use_id, ordinal)
+   *   gets its `status` and loses `is_error`. `completed` is written as no
+   *   `status` (the spec's own form: "A block with neither status nor
+   *   is_error means the same"). A `failed` block's content is made non-empty
+   *   text. A block never carries both `status` and `is_error`.
+   * Returns undefined when the body isn't JSON (sent as is).
+   */
+  export function claudeAsyncWire(body: string, header: AsyncToolsContract.Header): string | undefined {
+    let json: Record<string, any>
+    try {
+      json = JSON.parse(body)
+    } catch {
+      return undefined
+    }
+    // The runtime owns history, model failover and compaction for this
+    // protocol. Never silently discard a caller's server-side instructions.
+    if (!json || typeof json !== "object" || Array.isArray(json)) return undefined
+    if (header.wait || header.results.length) {
+      for (const field of ["thread", "fallbacks", "compaction"]) {
+        if (Object.hasOwn(json, field)) throw new Error("Async tools cannot send the " + field + " parameter")
+      }
+    }
+    if (header.wait && Array.isArray(json.tools)) {
+      const max = asyncMaxWaitSeconds(header.wait.maxWaitSeconds)
+      json.tools = json.tools.map((entry: any) => {
+        if (!entry || entry.name !== AsyncToolsContract.WAIT_TOOL_NAME) return entry
+        if (entry.type !== undefined && entry.type !== "custom") return entry
+        return {
+          type: AsyncToolsContract.WAIT_TOOL_TYPE,
+          name: AsyncToolsContract.WAIT_TOOL_NAME,
+          ...(max !== undefined ? { max_wait_seconds: max } : {}),
+          ...(entry.cache_control !== undefined ? { cache_control: entry.cache_control } : {}),
+        }
+      })
+    }
+    if (header.results.length && Array.isArray(json.messages)) {
+      const wanted = new Map<string, AsyncToolsContract.ResultStatus>()
+      for (const [id, ordinal, status] of header.results) wanted.set(`${id}\u0000${ordinal}`, status)
+      const seen = new Map<string, number>()
+      for (const message of json.messages) {
+        if (message?.role !== "user" || !Array.isArray(message.content)) continue
+        for (const block of message.content) {
+          if (block?.type !== "tool_result" || typeof block.tool_use_id !== "string") continue
+          const ordinal = seen.get(block.tool_use_id) ?? 0
+          seen.set(block.tool_use_id, ordinal + 1)
+          const status = wanted.get(`${block.tool_use_id}\u0000${ordinal}`)
+          if (!status) continue
+          delete block.is_error
+          delete block.status
+          if (status === "completed") continue
+          if (status === "failed") block.content = failedContent(block.content)
+          block.status = status
+        }
+      }
+    }
+    return JSON.stringify(json)
+  }
+
+  /** `max_wait_seconds` on the wire: an integer from 1 to 86400, or left out (no limit sent). */
+  function asyncMaxWaitSeconds(value: number | undefined): number | undefined {
+    if (value === undefined || !Number.isFinite(value)) return undefined
+    return Math.min(
+      AsyncToolsContract.MAX_WAIT_SECONDS_MAX,
+      Math.max(AsyncToolsContract.MAX_WAIT_SECONDS_MIN, Math.round(value)),
+    )
+  }
+
+  /** `failed` content must be text and can't be empty (make-tool-calls-async, "The values of status"). */
+  function failedContent(content: unknown): unknown {
+    if (typeof content === "string") return content.trim() ? content : ASYNC_FAILED_EMPTY_CONTENT
+    if (!Array.isArray(content)) return ASYNC_FAILED_EMPTY_CONTENT
+    const texts = content.filter((b: any) => b?.type === "text" && typeof b.text === "string")
+    const joined = texts.map((b: any) => b.text).join("\n")
+    if (!joined.trim()) return ASYNC_FAILED_EMPTY_CONTENT
+    return texts.length === content.length ? content : joined
+  }
+
+  /**
+   * C3 header for a request (DD3), built from the C2 tags on its tool-result
+   * parts. Takes the prompt as the provider gets it (after
+   * `ProviderTransform.message`, so ids are the sanitized ones the body
+   * carries). Each tagged result is named by (toolCallId, ordinal), where the
+   * ordinal counts every tool-result part of that call in prompt order, tagged
+   * or not: the order the Anthropic body writes its `tool_result` blocks in.
+   * Returns undefined when there is nothing to send.
+   */
+  export function asyncWireHeader(
+    prompt: ReadonlyArray<{ role: string; content: unknown }>,
+    opts: { wait?: { maxWaitSeconds?: number } },
+  ): AsyncToolsContract.Header | undefined {
+    const results: AsyncToolsContract.HeaderResult[] = []
+    const seen = new Map<string, number>()
+    for (const message of prompt) {
+      if (message.role !== "tool" || !Array.isArray(message.content)) continue
+      for (const part of message.content as Array<{ type?: string; toolCallId?: unknown; providerOptions?: unknown }>) {
+        if (part?.type !== "tool-result" || typeof part.toolCallId !== "string") continue
+        const ordinal = seen.get(part.toolCallId) ?? 0
+        seen.set(part.toolCallId, ordinal + 1)
+        const tag = AsyncToolsContract.readTag(part.providerOptions)
+        if (tag) results.push([part.toolCallId, ordinal, tag.status])
+      }
+    }
+    if (!opts.wait && !results.length) return undefined
+    const max = asyncMaxWaitSeconds(opts.wait?.maxWaitSeconds)
+    return {
+      v: 1,
+      ...(opts.wait ? { wait: max !== undefined ? { maxWaitSeconds: max } : {} } : {}),
+      results,
+    }
+  }
+
+  /**
+   * The fetch wrapper's async step (Provider.getSDK): reads the C3 header,
+   * always strips it (it never reaches the network, whatever the SDK), and on
+   * a Claude-wire SDK rewrites the POST body with `claudeAsyncWire`.
+   * Mutates and returns `init`; `headers` becomes a Headers object only when
+   * the C3 header was present.
+   */
+  export function applyAsyncWire<T extends { method?: string; headers?: unknown; body?: unknown }>(
+    npm: string,
+    init: T,
+  ): { init: T; present: boolean; header?: AsyncToolsContract.Header; rewritten: boolean } {
+    if (!init.headers) return { init, present: false, rewritten: false }
+    const headers = new Headers(init.headers as HeadersInit)
+    const value = headers.get(AsyncToolsContract.HEADER)
+    if (value === null) return { init, present: false, rewritten: false }
+    headers.delete(AsyncToolsContract.HEADER)
+    ;(init as { headers?: unknown }).headers = headers
+    const header = AsyncToolsContract.decodeHeader(value)
+    if (!header || !CLAUDE_ASYNC_WIRE_NPM.has(npm)) return { init, present: true, header, rewritten: false }
+    if (init.method !== "POST" || typeof init.body !== "string") return { init, present: true, header, rewritten: false }
+    const body = claudeAsyncWire(init.body, header)
+    if (body === undefined) return { init, present: true, header, rewritten: false }
+    ;(init as { body?: unknown }).body = body
+    return { init, present: true, header, rewritten: true }
+  }
+
+  /**
+   * Async tools availability (spec/async-tools.md "Availability", copied
+   * 2026-12-10). Model keys are bare Claude ids as `asyncToolsModelKey` makes
+   * them. Routes Gizzi can't send natively are still listed, so the table
+   * matches the spec; `ASYNC_TOOLS_NATIVE_ROUTES` decides what runs native.
+   */
+  const ASYNC_TOOLS_CLAUDE_API = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-fable-5",
+    "claude-mythos-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5",
+    "claude-haiku-5-5",
+    "claude-opus-4-8",
+  ] as const
+  export const ASYNC_TOOLS_AVAILABILITY: Record<AsyncToolsRoute, readonly string[]> = {
+    // Claude API.
+    anthropic: ASYNC_TOOLS_CLAUDE_API,
+    // Claude Models on Google Cloud (Anthropic managed and Google managed).
+    vertex: ASYNC_TOOLS_CLAUDE_API,
+    // Microsoft Foundry: hosted on Anthropic has the full Claude API list,
+    // hosted on Azure only this one. Gizzi can't tell them apart, so it uses
+    // the smaller list, which works on both.
+    foundry: [
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5",
+      "claude-haiku-5-5",
+      "claude-opus-4-8",
+    ],
+    // Claude Platform on AWS. No Gizzi provider routes here yet.
+    "claude-platform-aws": [
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-fable-5",
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5",
+      "claude-haiku-5-5",
+      "claude-opus-4-8",
+    ],
+    // Amazon Bedrock: InvokeModel only, never Converse. @ai-sdk/amazon-bedrock
+    // sends Converse and E-3 (a native InvokeModel transport) is not picked,
+    // so Bedrock runs emulated (see ASYNC_TOOLS_NATIVE_ROUTES).
+    bedrock: [
+      "claude-fable-5-2",
+      "claude-mythos-5-2",
+      "claude-fable-5-1",
+      "claude-mythos-5-1",
+      "claude-fable-5",
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5",
+      "claude-haiku-5-5",
+      "claude-opus-4-8",
+    ],
+    other: [],
+  }
+  /** Routes where Gizzi sends async tools natively (DD7, DD13). */
+  export const ASYNC_TOOLS_NATIVE_ROUTES: ReadonlySet<AsyncToolsRoute> = new Set<AsyncToolsRoute>([
+    "anthropic",
+    "vertex",
+    "foundry",
+    "claude-platform-aws",
+  ])
+
+  export type AsyncToolsRoute = "anthropic" | "vertex" | "foundry" | "claude-platform-aws" | "bedrock" | "other"
+
+  /**
+   * The platform a model's requests go to, for the async tools table.
+   * `gateway` (self-hosted proxies) and Allternit Cloud are "other": a proxy
+   * may drop the fields, and the Cloud routes models itself (DD7, DD15).
+   */
+  export function asyncToolsRoute(model: Pick<Provider.Model, "providerID" | "api">): AsyncToolsRoute {
+    if (model.providerID === "gateway") return "other"
+    switch (model.api.npm) {
+      case "@ai-sdk/anthropic":
+        return model.providerID === "anthropic" ? "anthropic" : "other"
+      case "@ai-sdk/google-vertex/anthropic":
+        return "vertex"
+      case "@allternit/foundry-anthropic":
+        return "foundry"
+      case "@ai-sdk/amazon-bedrock":
+        return "bedrock"
+    }
+    return "other"
+  }
+
+  /**
+   * Bare Claude family id (`claude-opus-5-5`, `claude-opus-5`) from any
+   * provider id: `anthropic.claude-opus-5-5-v1:0`, `claude-opus-5@20261101`,
+   * `claude-opus-5-20261001`. A dated snapshot is not read as a minor version.
+   */
+  export function asyncToolsModelKey(modelID: string): string | undefined {
+    const id = claudeID(modelID)
+    if (!id) return undefined
+    const m = /claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?=$|[-@:_])/.exec(id)
+    if (!m) return undefined
+    return m[3] ? `claude-${m[1]}-${m[2]}-${m[3]}` : `claude-${m[1]}-${m[2]}`
+  }
+
+  /**
+   * Async tools engine mode for a model (DD7, DD13):
+   * - `native`: a listed model on a native route (Claude API, Google Cloud,
+   *   Foundry, Claude Platform on AWS); results carry `status` and the wait
+   *   tool is `wait_20261101`.
+   * - `emulated`: everything else (non-Claude, unlisted Claude, Bedrock
+   *   Converse, gateways, Allternit Cloud), or a route that returned "does not
+   *   support async tools" (`opts.emulated`, DD12).
+   * - `off`: only when config disables async tools (`opts.enabled === false`).
+   */
+  export function asyncToolsMode(
+    model: Pick<Provider.Model, "providerID" | "api">,
+    opts?: { enabled?: boolean; emulated?: boolean },
+  ): AsyncToolsContract.Mode {
+    if (opts?.enabled === false) return "off"
+    if (opts?.emulated) return "emulated"
+    const route = asyncToolsRoute(model)
+    if (!ASYNC_TOOLS_NATIVE_ROUTES.has(route)) return "emulated"
+    const key = asyncToolsModelKey(model.api.id)
+    return key && ASYNC_TOOLS_AVAILABILITY[route].includes(key) ? "native" : "emulated"
   }
 
   // Maps npm package to the key the AI SDK expects for providerOptions
@@ -294,6 +580,19 @@ export namespace ProviderTransform {
         const result = { ...opts }
         result[key] = result[model.providerID]
         delete result[model.providerID]
+        // A provider whose id is `gizzi` shares the key of the async tools C2
+        // tag (providerOptions.gizzi.async): the tag stays under `gizzi`.
+        const moved = result[key]
+        if (
+          model.providerID === AsyncToolsContract.PROVIDER_OPTIONS_KEY &&
+          moved &&
+          typeof moved === "object" &&
+          "async" in moved
+        ) {
+          const { async, ...rest } = moved as Record<string, unknown>
+          result[key] = rest
+          result[AsyncToolsContract.PROVIDER_OPTIONS_KEY] = { async }
+        }
         return result
       }
 

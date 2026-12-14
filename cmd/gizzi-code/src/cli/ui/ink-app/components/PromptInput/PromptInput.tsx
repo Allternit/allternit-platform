@@ -1093,13 +1093,21 @@ function PromptInput({
       return;
     }
 
+    // Require Enter so the shortcut never steals the first letter of a prompt.
+    if (inputParam === 'j' && !isSubmittingSlashCommand && !Object.keys(pastedContents).length &&
+        Object.values(state.tasks).some(task => task.status === 'running')) {
+      trackAndSetInput('')
+      setCursorOffset(0)
+      setShowBashesDialog(true)
+      return
+    }
     // Normal leader submission
     await onSubmitProp(inputParam, {
       setCursorOffset,
       clearBuffer,
       resetHistory
     }, undefined, options);
-  }, [promptSuggestionState, speculation, speculationSessionTimeSavedMs, teamContext, store, footerItems, suggestionsState.suggestions, onSubmitProp, onAgentSubmit, clearBuffer, resetHistory, logOutcomeAtSubmission, setAppState, markAccepted, pastedContents, removeNotification]);
+  }, [promptSuggestionState, speculation, speculationSessionTimeSavedMs, teamContext, store, footerItems, suggestionsState.suggestions, onSubmitProp, onAgentSubmit, trackAndSetInput, setShowBashesDialog, setCursorOffset, clearBuffer, resetHistory, logOutcomeAtSubmission, setAppState, markAccepted, pastedContents, removeNotification]);
   const {
     suggestions,
     selectedSuggestion,

@@ -1,0 +1,17 @@
+{
+  "version": "operator-review-required-v1",
+  "accounts": {},
+  "plans": {},
+  "textInputPerMillion": 10000000,
+  "textOutputPerMillion": 30000000,
+  "imagePerFrame": 100000,
+  "azureSttPerMinute": 100000,
+  "azureTtsPerMillionChars": 30000000,
+  "addisAsrPerChar": 1000,
+  "addisTtsPerMinute": 1000000,
+  "maxAsrCharsPerUtterance": 1000,
+  "validation": {},
+  "azureVoices": {},
+  "browserOrigins": ["https://ai.allternit.com", "https://m.allternit.com", "https://platform.allternit.com"],
+  "addisDownloadHosts": []
+}

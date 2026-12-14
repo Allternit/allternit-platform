@@ -330,11 +330,23 @@ export function planSwarm(opts: StartOptions, id = newSwarmId()): StartPlan {
       bot,
       address: `${bot}@${id}`,
       branch: `swarm/${id}/${bot}`,
-      workdir: `${root}-${id}-${bot}`,
+      workdir: path.join(worktreesHome(root), `${path.basename(root)}-${id}-${bot}`),
       task: tasks[i],
     }
   })
   return { id, root, baseBranch, harness, model, workers }
+}
+
+/** Where new worktrees of `root` go: `<repo parent>/worktrees` when that folder exists
+ * (Eoj 2026-12-13: keep the workspace root free of worktrees), else the repo's parent.
+ * Same rule as the engine's Agent Trees (`worktrees_home`). */
+export function worktreesHome(root: string): string {
+  const parent = path.dirname(root)
+  const home = path.join(parent, "worktrees")
+  try {
+    if (fs.statSync(home).isDirectory()) return home
+  } catch {}
+  return parent
 }
 
 function teamYaml(id: string, harness: string, model: string | null, bots: string[]): string {

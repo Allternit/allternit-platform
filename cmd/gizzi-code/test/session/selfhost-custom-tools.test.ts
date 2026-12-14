@@ -59,6 +59,8 @@ mock.module("../../src/runtime/session/llm", () => ({
   },
 }))
 
+// A real CLI provider routes through the external harness before our mocked
+// LLM.stream. Keep these session tests on the in-process fixture.
 function fakeModel(providerID: string, modelID: string) {
   return {
     id: modelID,
@@ -82,7 +84,7 @@ mock.module("../../src/runtime/providers/provider", () => ({
     ...real.Provider,
     getModel: async (providerID: string, modelID: string) => fakeModel(providerID, modelID),
     getSmallModel: async () => undefined,
-    defaultModel: async () => ({ providerID: "claude-cli", modelID: "claude-sonnet" }),
+    defaultModel: async () => ({ providerID: "fixture-provider", modelID: "fixture-model" }),
     list: async () => ({}),
     resolveAuto: async (m: any) => m,
     prepareAuth: async () => undefined,
@@ -128,7 +130,7 @@ async function send(sessionID: string, customTools: unknown[]) {
   return SessionPrompt.prompt({
     sessionID,
     agent: "build",
-    model: { providerID: "claude-cli", modelID: "claude-sonnet" },
+    model: { providerID: "fixture-provider", modelID: "fixture-model" },
     parts: [{ id: Identifier.ascending("part"), type: "text", text: "Where is order 42?" }],
     metadata: { selfhost: { session_id: "sesn_1", agent_id: "agent_1", custom_tools: customTools } },
   })
@@ -302,7 +304,7 @@ async function subagentTurn(sessionID: string, agent = "builder") {
     messageID: Identifier.ascending("message"),
     sessionID,
     agent,
-    model: { providerID: "claude-cli", modelID: "claude-sonnet" },
+    model: { providerID: "fixture-provider", modelID: "fixture-model" },
     tools: { todowrite: false, todoread: false, task: false },
     parts: [{ id: Identifier.ascending("part"), type: "text", text: "Check order 42." }],
   })
@@ -430,7 +432,7 @@ describe("custom tool check route", () => {
 
       // The message route's own body (loop.rs message_body), sent as is.
       const mcp = await check(s.id, {
-        model: { providerID: "claude-cli", modelID: "claude-sonnet" },
+        model: { providerID: "fixture-provider", modelID: "fixture-model" },
         agent: "build",
         parts: [{ type: "text", text: "hi" }],
         metadata: { selfhost: { session_id: "sesn_1", agent_id: "agent_1", custom_tools: [LOOKUP, { ...LOOKUP, name: "MCP__modern__echo" }] } },
@@ -520,4 +522,21 @@ describe("RemoteToolHost custom tool parsing", () => {
     RemoteToolHost.registerCustomTools("ses_a", [], [])
     expect(RemoteToolHost.isCustomTool("ses_a", "two")).toBe(false)
   })
+})
+
+test("a results-only wake keeps tool limits and worker definitions without claiming another user action", () => {
+  const metadata = SessionPrompt.resultToolMetadata({
+    selfhost: { custom_tools: [{ ...LOOKUP, private_field: "drop" }], private_field: "drop" },
+    tools: { toolAccess: "none", disabledConnectors: ["github"], private_field: "drop" },
+    subscription: { action_id: "human-only" },
+    provider_routing_credentials: "drop",
+  })
+  expect(metadata).toEqual({
+    tools: { toolAccess: "none", disabledConnectors: ["github"] },
+    selfhost: { custom_tools: [{
+      name: LOOKUP.name, description: LOOKUP.description, input_schema: LOOKUP.input_schema,
+    }] },
+  })
+  expect(RemoteToolHost.customToolsFrom(metadata)[0].name).toBe(LOOKUP.name)
+  expect(SessionPrompt.resultToolMetadata({ subscription: { action_id: "human-only" } })).toBeUndefined()
 })

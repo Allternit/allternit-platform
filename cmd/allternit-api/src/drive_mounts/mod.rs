@@ -77,7 +77,11 @@ pub const TARGET_KINDS: &[&str] = &["project", "bot", "computer", "library", "sp
 
 // ─── shared state ─────────────────────────────────────────────────────────────
 
-static INDEX: OnceLock<Arc<Index>> = OnceLock::new();
+/// One open index per data dir. Production has a single data dir; keying by path
+/// keeps an index from outliving the directory it was opened in (tests each use
+/// their own temp dir: a process-wide single index wrote to a deleted dir and failed
+/// with "attempt to write a readonly database", train 20261213-0919).
+static INDEX: OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<Index>>>> = OnceLock::new();
 static WAKE: OnceLock<Arc<Notify>> = OnceLock::new();
 
 // One lifetime lease per mount; never hold two mount leases at once, and
@@ -124,11 +128,14 @@ fn index_path(data_dir: &FsPath) -> PathBuf {
 }
 
 fn index(data_dir: &FsPath) -> Result<Arc<Index>, ApiErr> {
-    if let Some(i) = INDEX.get() {
+    let path = index_path(data_dir);
+    let mut open = INDEX.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = open.get(&path) {
         return Ok(i.clone());
     }
-    let opened = Index::open(&index_path(data_dir)).map_err(|e| ApiErr::internal(e.to_string()))?;
-    Ok(INDEX.get_or_init(|| Arc::new(opened)).clone())
+    let opened = Arc::new(Index::open(&path).map_err(|e| ApiErr::internal(e.to_string()))?);
+    open.insert(path, opened.clone());
+    Ok(opened)
 }
 
 fn wake() -> Arc<Notify> {

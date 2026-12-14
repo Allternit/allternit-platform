@@ -1,0 +1,28 @@
+---
+title: "Publish a website from an app"
+description: "Edit an HTML site in Composer, choose its connections and update one public address."
+---
+
+When Public website is available, the website owner can publish a standalone HTML artifact. Anyone with the address can read the published HTML. Keep private tools, access codes, records, API keys and credentials in a separate private app or backend. A public site starts off.
+
+## Publish a first version
+
+1. Create a separate HTML artifact in Composer. Start with a single file containing the page, inline styles and scripts. Ask Composer to use the Allternit public site SDK for actions. Remote scripts and arbitrary network requests are blocked.
+2. Check the source and sharing policy before choosing link visibility. Open **Make app**, use **View only** with link access and save the app.
+3. Open **Public website**. Check the published version and preview. The preview disables scripts, navigation and submissions. A page that renders with JavaScript may look incomplete.
+4. Start without a connection, choose an enabled public form you own, or enter a provisioned service handle. Review the capabilities, prerequisites and examples. Copy an example into Composer to add an action. Saving a grant alone does not add controls to the page.
+5. Review the public version and access, confirm, then open the site link in a signed-out window. Test with synthetic data before sharing. Keep the internal workspace link separate.
+
+A form receives answers without granting inbox access. Managed services require an operator to connect the workspace, schedule and policy first. The website owner must own that destination and workspace. Configuring analysis, signatures or public media also requires the corresponding service permissions. See [service requests](/guides/service-requests).
+
+## Update, restore or stop
+
+Edit in Composer and publish the new version from Make app. The next page load at the same address reads that release. No API or site host rebuild is needed. A page already open keeps its current content until reload. Changing the connection to a managed address can change the URL.
+
+Automatic publishing is optional. Turn it on at the latest saved release. Compatible owner saves advance it. Assistant or collaborator edits, permission changes and incompatible versions need review. Restore a known version from release history and check the same address. Restoration leaves stored records intact. Reload after a conflict before confirming again.
+
+Disable the website from its settings to stop serving the page. Separately revoke link sharing, published forms and other links if needed. A managed service that required this site stays blocked when its binding is disabled.
+
+## Find capabilities
+
+On desktop, web and the web app on your phone, use **Make app → Public website**. On iOS and Android open **Public site capabilities** from Your apps or the Apps shelf, then follow the library link to edit on the web. In Gizzi Code use `gizzi app capabilities`, `gizzi app capabilities forms --copy` or `/app capabilities` in the terminal interface. The [developer reference](/api/apps-mcp-2026#public-site-runtime) covers the SDK.

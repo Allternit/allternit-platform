@@ -20,6 +20,7 @@ import { RunRegistry } from "@/runtime/session/run-registry"
 import { SessionSummary } from "@/runtime/session/summary"
 import { Todo } from "@/runtime/session/todo"
 import { BackgroundTask } from "@/runtime/session/background-task"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 import { SessionTasks } from "@/runtime/session/session-tasks"
 import { AgentControl } from "@/runtime/primitives/agent-control"
 import { Agent } from "@/runtime/loop/agent"
@@ -369,6 +370,68 @@ export const SessionRoutes = lazy(() =>
           SessionPrompt.cancel(task.childSessionID)
         }
         return c.json(await BackgroundTask.cancel(taskID))
+      },
+    )
+    .get(
+      "/:sessionID/tool-calls",
+      describeRoute({
+        summary: "List session tool calls",
+        description:
+          "Return the session's async tool calls as tool parts. Pass `status=running` for the calls still running (the Stop list).",
+        operationId: "session.toolCalls.list",
+        responses: { 200: { description: "Tool call parts", content: { "application/json": { schema: resolver(z.any().array()) } } }, ...errors(404) },
+      }),
+      validator("param", z.object({ sessionID: z.string() })),
+      validator("query", z.object({ status: z.literal("running").optional() })),
+      async (c) => {
+        const { sessionID } = c.req.valid("param")
+        const { status } = c.req.valid("query")
+        await Session.get(sessionID)
+        return c.json(await AsyncCalls.list(sessionID, status ? { status } : undefined))
+      },
+    )
+    .post(
+      "/:sessionID/tool-calls/cancel-all",
+      describeRoute({
+        summary: "Cancel all running tool calls",
+        description: "Stop every running async tool call of the session. Returns the updated tool parts.",
+        operationId: "session.toolCalls.cancelAll",
+        responses: { 200: { description: "Cancelled tool call parts", content: { "application/json": { schema: resolver(z.any().array()) } } }, ...errors(404) },
+      }),
+      validator("param", z.object({ sessionID: z.string() })),
+      async (c) => {
+        const { sessionID } = c.req.valid("param")
+        const body = z
+          .object({ reason: z.string().max(500).optional() })
+          .safeParse(await c.req.json().catch(() => ({}))).data
+        await Session.get(sessionID)
+        return c.json(await AsyncCalls.cancelAll(sessionID, body?.reason))
+      },
+    )
+    .post(
+      "/:sessionID/tool-calls/:callID/cancel",
+      describeRoute({
+        summary: "Cancel a running tool call",
+        description:
+          "Stop one running async tool call. 200 returns the updated tool part, 404 means the call is unknown, 409 means it is no longer running.",
+        operationId: "session.toolCalls.cancel",
+        responses: {
+          200: { description: "The updated tool part", content: { "application/json": { schema: resolver(z.any()) } } },
+          ...errors(404),
+          409: { description: "Tool call is no longer running", content: { "application/json": { schema: resolver(z.any()) } } },
+        },
+      }),
+      validator("param", z.object({ sessionID: z.string(), callID: z.string() })),
+      async (c) => {
+        const { sessionID, callID } = c.req.valid("param")
+        const body = z
+          .object({ reason: z.string().max(500).optional() })
+          .safeParse(await c.req.json().catch(() => ({}))).data
+        await Session.get(sessionID)
+        const r = await AsyncCalls.cancel(sessionID, callID, body?.reason)
+        if (r.ok === true) return c.json(r.part)
+        if (r.error === "unknown_call") return c.json({ error: "unknown_call", message: "Tool call not found" }, 404)
+        return c.json({ error: "not_running", message: "Tool call is no longer running", part: r.part }, 409)
       },
     )
     .post(

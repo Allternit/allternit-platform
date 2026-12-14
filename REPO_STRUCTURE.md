@@ -49,7 +49,7 @@ allternit/
 │   ├── platform.allternit.com/ # Cloud console
 │   └── docs/                 # Docs surface
 ├── vendor/                   # Vendored third-party code (harnessrouter-ce, session-migrate)
-├── docs/                     # Documentation hub (archive/, gap-analysis/, learnings/, programs/, reports/, research/, specs/)
+├── docs/                     # Documentation hub (learnings/, programs/, research/, specs/; archive/ = retired docs)
 ├── spec/                     # Contract schemas ONLY (Contracts/ — read from disk by validate_law.py, context-pack-builder, and the gateway service; the rest of the old spec/ moved to docs/specs/ 2026-09-18)
 ├── scripts/                  # Repo automation (A://Labs Canvas pipeline, builds; adhoc/ for one-offs)
 ├── bin/                      # Executable helpers (dev-up, ci-gate, ...)
@@ -61,7 +61,7 @@ allternit/
 ├── patches/                  # pnpm patchedDependencies
 ├── templates/                # System templates (system/ VM YAML: base-desktop, node-dev)
 ├── tmp/                      # Scratch evidence dirs + test scripts (tracked, session-scoped)
-├── archive/                  # Retired material: card plugins, orphan crates, card-templates, alabs-curator
+├── archive/                  # Retired CODE: card plugins, orphan crates, card-templates, alabs-curator (retired docs go to docs/archive/)
 ├── agent-ledger/             # Signed session record (LEDGER.md + summaries/) — stays at root by design
 ├── alabs-generated-courses/  # A://Labs courseware source of truth (+ demos/)
 ├── alabs-module-template/    # Shared HTML shell for course modules
@@ -78,22 +78,21 @@ Inside `docs/`:
 ```
 docs/
 ├── ...                       # Existing documentation hub
+├── archive/                  # Retired docs: finished or stale folders, one README row each (2026-12-13 tidy moved learning/, marketing/, reports/, parity-reports/, Future_Blueprints/ and more here)
 ├── audit/                    # Platform audit reports
 ├── design/                   # Design system + reference data (DESIGN.md at this level; ui-ux-pro-max/ was .shared/)
 ├── learnings/                # One-off docs with no program prefix (S7)
-├── marketing/                # Brand/marketing templates and README
-├── parity-reports/           # Competitive parity reports (was .parity-reports/)
-├── parity-reports-archive/   # Archived parity scraper scripts (was .parity-reports-archive/)
 ├── pipeline/                 # Pipeline program docs and helper scripts (was .pipeline/)
 ├── programs/                 # Phase-organized program docs by filename prefix (S7: swarm/, rails/, gizzi/, ios/, cloud-agents/, ao/, acu/, media-plugins/)
 ├── research/                 # Active research & planning docs (+ adr/) — moved from repo root 2026-09-18
-├── reports/                  # Dated reports — moved from repo root 2026-09-18
 ├── specs/                    # Specs (incl. provider-routing/, design/, python-heavy-agents/ — moved from repo root spec/ 2026-09-18)
 ├── upstream/                 # Upstream fork provenance (sources.yaml)
-├── learning/
-│   └── remix-content/        # Remix pipeline course content + plans/
 └── projects/                 # Ephemeral project trackers (allternit-cloud/ holds MASTER_TRACKING.md + handoffs/; remote-control-gap-fix)
 ```
+
+### Where docs go
+
+Published developer docs go in `surfaces/docs` (the Mintlify site). Contracts and schemas go in `docs/contracts` and `spec/`. Live program, spec and research notes go in their own `docs/<area>` folder (`docs/programs/`, `docs/specs/`, `docs/research/`, `docs/pipeline/`, …). Finished or stale folders move to `docs/archive/<name>` with a row in `docs/archive/README.md`. Root `archive/` is for retired code only. Never put new notes at the repo root.
 
 ### Runtime-state directories that must stay at root
 
@@ -105,11 +104,13 @@ The following dot-directories are hardcoded into live code or required by `AGENT
 | `.gizzi/` | gizzi-code runtime state and brand files. Referenced by `cmd/gizzi-code/src/runtime/context/config/config.ts` and tests. |
 | `.steering/` | Steering checkpoint + hook system. Required by `AGENTS.md`. |
 
-> Reorganized 2026-07-22: removed `plugins/` (empty; card plugins live in `archive/plugins/`, runtime in `platform/plugins/`), root `src/`, `data/`, `public/`, `proof/`, `output/`, `dispatch-screenshots/`, `Desktop/` (accidental commit), and merged `analysis/` → `docs/gap-analysis/`, `reports/` → `docs/reports/`, `alabs-demos/` → `alabs-generated-courses/demos/`, `remix-plans/` → `remix-content/plans/`, `agent/`/`templates/`/`alabs-curator/` → `archive/`.
+> Reorganized 2026-07-22: removed `plugins/` (empty; card plugins live in `archive/plugins/`, runtime in `platform/plugins/`), root `src/`, `data/`, `public/`, `proof/`, `output/`, `dispatch-screenshots/`, `Desktop/` (accidental commit), and merged `analysis/` → `docs/archive/gap-analysis/`, `reports/` → `docs/archive/reports/` (both archived 2026-12-13), `alabs-demos/` → `alabs-generated-courses/demos/`, `remix-plans/` → `remix-content/plans/`, `agent/`/`templates/`/`alabs-curator/` → `archive/`.
 >
 > Reorganized 2026-08-27: removed improperly-linked nested worktrees (`allternit-session-grok-bot-0-18-integration`, `allternit-session-multica-runtime-align`) and scratch `.tmp-*` entries from the index; deleted `.beads/`; moved `marketing/`, `upstream/`, `remix-content/`, `.pipeline/`, `.parity-reports/`, `.parity-reports-archive/`, and `.shared/` into `docs/`; moved ad-hoc root scripts into `scripts/audit/`.
 >
-> Reorganized 2026-09-18 (S6/S7): root `reports/`, `research/`, and most of `spec/` moved into `docs/reports/`, `docs/research/`, and `docs/specs/`; root `MASTER_TRACKING.md` and the `ALLTERNIT_CLOUD_*HANDOFF*.md` pair moved to `docs/projects/allternit-cloud/` (+ `handoffs/`); `DESIGN.md` → `docs/design/`, `AGENT_CREATION_CHECKLIST.md` → `docs/`, `ANTHROPIC_TO_ALABS_MAPPING.md` → `docs/learnings/`; loose `docs/` depth-1 program docs filed into `docs/programs/<program>/` (S7). Deliberate root exceptions, kept because live code reads them from repo root: `spec/Contracts/` (validate_law.py, context-pack-builder, gateway service), `GIZZI.md` (workspace-instruction file loaded by allternit-api/gizzi-code from cwd), `THIRD-PARTY-NOTICES.md` (electron-builder extraFiles in the desktop release).
+> Reorganized 2026-09-18 (S6/S7): root `reports/`, `research/`, and most of `spec/` moved into `docs/archive/reports/` (archived 2026-12-13), `docs/research/`, and `docs/specs/`; root `MASTER_TRACKING.md` and the `ALLTERNIT_CLOUD_*HANDOFF*.md` pair moved to `docs/projects/allternit-cloud/` (+ `handoffs/`); `DESIGN.md` → `docs/design/`, `AGENT_CREATION_CHECKLIST.md` → `docs/`, `ANTHROPIC_TO_ALABS_MAPPING.md` → `docs/learnings/`; loose `docs/` depth-1 program docs filed into `docs/programs/<program>/` (S7). Deliberate root exceptions, kept because live code reads them from repo root: `spec/Contracts/` (validate_law.py, context-pack-builder, gateway service), `GIZZI.md` (workspace-instruction file loaded by allternit-api/gizzi-code from cwd), `THIRD-PARTY-NOTICES.md` (electron-builder extraFiles in the desktop release).
+>
+> Docs tidy 2026-12-13: stale `docs/` folders and `.steering/plans` moved into `docs/archive/` (old → new table in `docs/archive/README.md`); empty root `cfg.err` removed.
 >
 > Dissolved roots (2026-09-18 reorg): `api/` → `services/` (S2, PR #595); `packages/@allternit/*` → `platform/packages/*` (S3, PR #597, 39 packages); `platform/sdk` → `platform/rust-sdk` (S4, PR #584).
 

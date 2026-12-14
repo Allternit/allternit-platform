@@ -1,20 +1,21 @@
 """
-Text-to-Speech Service — supports open-source and premium providers.
+Speech narration — shared local synthesis by default, explicit legacy adapters.
 
-Providers (in priority order):
-1. ElevenLabs (premium, best quality)
-2. OpenAI TTS (good quality, simple API)
-3. Coqui TTS (open source, local, free)
-4. Piper TTS (ultra-lightweight, local, works on CPU)
+The default adapter is the shared local Speech synthesizer. Legacy Piper, Coqui,
+OpenAI and ElevenLabs adapters run only when selected explicitly. They are not
+an automatic fallback chain.
 
 Configuration via environment variables:
-- TTS_PROVIDER: "elevenlabs" | "openai" | "coqui" | "piper"
+- TTS_PROVIDER: "speech" (default) | "elevenlabs" | "openai" | "coqui" | "piper"
+- ALLTERNIT_SPEECH_URL / ALLTERNIT_SPEECH_TOKEN / ALLTERNIT_SPEECH_VOICE
 - ELEVENLABS_API_KEY
 - OPENAI_API_KEY (reused from Allternit pipeline)
 - PIPER_MODEL_PATH
 """
 
 import os
+import io
+import wave
 import uuid
 import asyncio
 import subprocess
@@ -27,21 +28,59 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 class TTSService:
     def __init__(self):
-        self.provider = os.getenv("TTS_PROVIDER", "piper").lower()
+        self.provider = os.getenv("TTS_PROVIDER", "speech").lower()
+        self.speech_url = os.getenv("ALLTERNIT_SPEECH_URL", "http://127.0.0.1:8001").rstrip("/")
         self.elevenlabs_key = os.getenv("ELEVENLABS_API_KEY")
         self.openai_key = os.getenv("OPENAI_API_KEY")
         self.piper_model = os.getenv("PIPER_MODEL_PATH", "")
 
     async def generate(self, text: str, speakers: int = 2, style: str = "conversational") -> str:
         """Generate audio from text. Returns file URL/path."""
-        if self.provider == "elevenlabs" and self.elevenlabs_key:
+        if self.provider == "speech":
+            return await self._generate_speech(text)
+        if self.provider == "elevenlabs":
+            if not self.elevenlabs_key:
+                raise RuntimeError("The explicitly selected ElevenLabs provider needs its key.")
             return await self._generate_elevenlabs(text)
-        elif self.provider == "openai" and self.openai_key:
+        if self.provider == "openai":
+            if not self.openai_key:
+                raise RuntimeError("The explicitly selected OpenAI provider needs its key.")
             return await self._generate_openai(text)
-        elif self.provider == "coqui":
+        if self.provider == "coqui":
             return await self._generate_coqui(text)
-        else:
+        if self.provider == "piper":
             return await self._generate_piper(text)
+        raise ValueError("Unknown Speech synthesis adapter. Choose speech, piper, coqui, openai or elevenlabs.")
+
+    async def _generate_speech(self, text: str) -> str:
+        """Narration through the same local Speech synthesizer as conversation.
+
+        Legacy providers remain explicit opt-ins. No paid fallback is attempted.
+        ALLTERNIT_SPEECH_URL is operator configuration on the notebook host,
+        never a browser loopback assumption or a user-supplied request URL.
+        """
+        if not text.strip() or len(text) > 64000:
+            raise ValueError("Speech narration needs between 1 and 64,000 characters; split longer material.")
+        token = os.getenv("ALLTERNIT_SPEECH_TOKEN")
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        audio = bytearray()
+        async with httpx.AsyncClient(timeout=300.0, follow_redirects=False) as client:
+            async with client.stream(
+                "POST", f"{self.speech_url}/v1/tts", headers=headers,
+                json={"text": text, "voice": os.getenv("ALLTERNIT_SPEECH_VOICE", "af_heart"), "format": "wav"},
+            ) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    if len(audio) + len(chunk) > 128 * 1024 * 1024:
+                        raise ValueError("Speech narration exceeded the audio size limit.")
+                    audio.extend(chunk)
+        with wave.open(io.BytesIO(audio), "rb") as wav:
+            if wav.getnframes() == 0 or wav.getsampwidth() != 2:
+                raise ValueError("Speech returned empty or unsupported audio.")
+        output_path = os.path.join(DATA_DIR, f"podcast_{uuid.uuid4().hex}.wav")
+        with open(output_path, "wb") as output:
+            output.write(audio)
+        return f"/data/{os.path.basename(output_path)}"
 
     async def _generate_elevenlabs(self, text: str) -> str:
         """ElevenLabs multilingual v2."""
@@ -151,7 +190,8 @@ class TTSService:
 
     def get_available_providers(self) -> list:
         """Return list of available TTS providers based on config."""
-        providers = []
+        # Supported/configured adapters, not a live health check.
+        providers = ["speech"]
         if self.elevenlabs_key:
             providers.append("elevenlabs")
         if self.openai_key:

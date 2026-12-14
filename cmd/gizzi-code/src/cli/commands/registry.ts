@@ -15,11 +15,16 @@ import { ComputersCommand } from "@/cli/commands/computers"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
+import { SpacesCommand } from "@/cli/commands/spaces"
 import { TrashCommand } from "@/cli/commands/trash"
+import { DeliveryCommand } from "@/cli/commands/delivery"
 import { FilesCommand } from "@/cli/commands/files"
+import { SpeechCommand } from "@/cli/commands/speech"
+import { InterpretCommand } from "@/cli/commands/interpret"
 import { MeetingsCommand } from "@/cli/commands/meetings"
 import { SleepCommand } from "@/cli/commands/sleep"
 import { PhoneCommand } from "@/cli/commands/phone"
+import { DeviceCommand } from "@/cli/commands/device"
 import { TeleportCommand } from "@/cli/commands/teleport"
 import { DebugCommand } from "@/cli/commands/debug"
 import { StatsCommand } from "@/cli/commands/stats"
@@ -145,10 +150,15 @@ export const COMMANDS: RegisteredCommand[] = [
   SpawnCommand,
   // Files drive: your computers' files (ls, put, share, mount …), contracts/files-drive.
   FilesCommand,
+  DeliveryCommand,
   TrashCommand,
+  SpacesCommand,
   MeetingsCommand,
+  SpeechCommand,
+  InterpretCommand,
   SleepCommand,
   PhoneCommand,
+  DeviceCommand,
   TeleportCommand,
   LoginCommand,
   WebCommand,

@@ -1,5 +1,8 @@
 package com.allternit.feature.shell
 
+import com.allternit.feature.shell.interpret.setup.GuestInvite
+import com.allternit.feature.shell.interpret.setup.GuestJoin
+import com.allternit.feature.shell.interpret.setup.parseGuestInvite
 import android.content.Intent
 import android.provider.Settings
 import android.graphics.Color
@@ -66,6 +69,18 @@ import kotlinx.coroutines.launch
  * `open-continue-cli`. Release builds compile the checks out (BuildConfig.DEBUG is a constant).
  */
 class MainActivity : ComponentActivity() {
+    private var guestInvite by mutableStateOf<GuestInvite?>(null)
+
+    private fun consumeGuest(intent: Intent): Boolean {
+        val uri = intent.data ?: return false
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" ||
+            uri.host !in setOf("ai.allternit.com", "m.allternit.com") || uri.path != "/interpret/guest") return false
+        intent.data = null
+        guestInvite = parseGuestInvite(uri)
+        if (guestInvite == null) android.widget.Toast.makeText(this, "Invalid guest link. Ask for a new one.", android.widget.Toast.LENGTH_LONG).show()
+        return true
+    }
+
     /** Debug "Continue without signing in" (iOS skipAuth): the home without a session. */
     private var deliveryLink by mutableStateOf<com.allternit.feature.delivery.DeliveryOpenTarget?>(null)
     private var skippedAuth by mutableStateOf(false)
@@ -120,6 +135,7 @@ class MainActivity : ComponentActivity() {
         AppLock.start(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        consumeGuest(intent)
         setContent {
             val state by AllternitAuth.state.collectAsState()
             val signedIn = state is AuthState.SignedIn || skippedAuth
@@ -174,7 +190,13 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.Center,
                 ) {
                     CompositionLocalProvider(LocalSetupHandoff provides handoffHost) {
-                    when (val s = state) {
+                    val guest = guestInvite
+                    if (guest != null) {
+                        if (!signedIn || !lockShown) androidx.compose.runtime.key(guest) {
+                            androidx.activity.compose.BackHandler { guestInvite = null }
+                            GuestJoin(guest, java.util.Locale.getDefault().language) { guestInvite = null }
+                        }
+                    } else when (val s = state) {
                         is AuthState.SignedIn -> when {
                             !firstRun.loaded -> Unit
                             !firstRun.isComplete -> FirstRunGate(firstRun, s.account.firstName, onDone = ::openSetupFix)
@@ -377,6 +399,7 @@ class MainActivity : ComponentActivity() {
 
     /** An ACTION_VIEW on a content or file Uri (a PDF, text, Word or Excel file) opens in the local document viewer. */
     private fun readOpenedDocument(intent: Intent) {
+        if (com.allternit.feature.shell.interpret.InterpretInbox.accept(intent)) return
         val uri = intent.data
         if (intent.action == Intent.ACTION_VIEW && uri != null && (uri.scheme == "content" || uri.scheme == "file")) openedDocument = uri
     }
@@ -399,6 +422,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (consumeGuest(intent)) return
         handleDebugTicket(intent)
         readOpenedDocument(intent)
         readPushTap(intent)

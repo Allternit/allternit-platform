@@ -57,3 +57,8 @@ The agent record keeps `model` (the brain) and `provider` at the top level and s
 ## How this relates to the Agency Kernel
 
 BYOC is where the Allternit API data plane and Gizzi runtime run on hardware you control. The [Agency Kernel](/architecture) contracts are served through the Cloud API. Nothing on this page changes them.
+
+
+## Async tool jobs
+
+The separate Claude Managed Agents adapter supports an opt-in setting for new sessions. Enable Async tools on the agent and supply a positive session budget in whole US cents. This setting is off by default and applies only to that adapter. See [Async tools](/tools/async-tools) for availability and limits.

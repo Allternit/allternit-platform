@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { AsyncToolsRules } from '@/shared/async-tools/rules';
+import { zodToJsonSchema } from '../utils/zodToJsonSchema.js';
 import { sessionGuidance, beginInkGuidance } from '../utils/guidanceClient';
 import { isCliBrainModel } from '../services/api/cliBrain';
 // TODO(types): compiler-artifact decompile kept nocheck — latent ant-drift type issues (TS2367 external-vs-ant comparisons / TS2614 progress-type import drift / TS2339 untyped props), not a conversion regression.
@@ -313,6 +315,7 @@ import { useIDEIntegration } from '../hooks/useIDEIntegration';
 import exit from '../commands/exit/index';
 import { ExitFlow } from '../components/ExitFlow';
 import { getCurrentWorktreeSession } from '../utils/worktree';
+import { jobWatch, rememberAutoJob } from '../tools/WaitTool/jobs.js';
 import { popAllEditable, enqueue, type SetAppState, getCommandQueue, getCommandQueueLength, removeByFilter } from '../utils/messageQueueManager';
 import { approachingFor, cloudOfferFor, limitInTurn, providerOfModel, quotaLandingFor, suggestionFor } from '../utils/limitPause';
 import { useLimitPauseResume } from '../hooks/useLimitPauseResume';
@@ -3060,6 +3063,7 @@ export function REPL({
       const harnessInstance = await getHarness();
       if (harnessInstance) {
         // Harness tool-loop: stream → collect tool calls → execute → repeat
+        const autoJobs = new Set<string>();
         let currentMessages = messagesIncludingNewMessages;
         let turnComplete = false;
         let harnessFailed = false;
@@ -3078,15 +3082,22 @@ export function REPL({
                     'system' as const,
               content: typeof m.message?.content === 'string' ? m.message.content :
                        Array.isArray(m.message?.content) ?
-                         m.message.content.filter(c => c.type === 'text').map(c => c.text).join(' ') :
+                         m.message.content.map(c => {
+                           if (c.type === 'tool_use') return JSON.stringify({ call: c.name, id: c.id, input: c.input });
+                           if (c.type === 'tool_result') {
+                             const text = typeof c.content === 'string' ? c.content : JSON.stringify(c.content ?? '');
+                             return AsyncToolsRules.labelThirdParty('tool ' + c.tool_use_id, text);
+                           }
+                           return c.type === 'text' ? c.text : '';
+                         }).filter(Boolean).join('\n') :
                          ''
             })),
             systemPrompt,
-            tools: freshTools.map(t => ({
+            tools: await Promise.all(freshTools.map(async t => ({
               name: t.name,
-              description: t.description || '',
-              parameters: t.inputSchema || { type: 'object', properties: {} }
-            })),
+              description: t.name === 'wait' ? await t.description() : typeof t.description === 'string' ? t.description : '',
+              parameters: t.inputJSONSchema ?? (t.inputSchema ? zodToJsonSchema(t.inputSchema) : { type: 'object', properties: {} })
+            }))),
             signal: abortController.signal,
           };
 
@@ -3156,6 +3167,21 @@ export function REPL({
             break;
           }
 
+          // A queued job result is tool output. Keep it out of the human prompt
+          // and consume it only once, on the main thread.
+          if (!toolCalls.length && !abortController.signal.aborted &&
+              await jobWatch(toolUseContext, autoJobs).wait(Infinity)) {
+            const notices = removeByFilter(cmd => cmd.mode === 'task-notification' && !cmd.agentId && typeof cmd.value === 'string');
+            if (notices.length) {
+              const late = createUserMessage({
+                isMeta: true,
+                content: notices.map(n => AsyncToolsRules.labelThirdParty('background job', String(n.value))).join('\n'),
+              });
+              onQueryEvent(late);
+              currentMessages = [...currentMessages, late];
+              continue;
+            }
+          }
           // No tool calls → turn complete
           if (toolCalls.length === 0) {
             turnComplete = true;
@@ -3186,6 +3212,7 @@ export function REPL({
             if (update.message) {
               onQueryEvent(update.message);
               if (update.message.type === 'user') {
+                rememberAutoJob(autoJobs, update.message.toolUseResult);
                 currentMessages = [...currentMessages, update.message];
               }
             }

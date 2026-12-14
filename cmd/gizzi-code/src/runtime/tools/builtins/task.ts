@@ -21,6 +21,7 @@ import {
   needsSubagentSummaryContinuation,
   throwIfSubagentMessageFailed,
 } from "@/runtime/agents/subagent-run-contract"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 import { BackgroundTask } from "@/runtime/session/background-task"
 import { HookDispatcher } from "@/runtime/hooks/dispatcher"
 import { DELEGATION_HINT, FOLDED_TYPES } from "@/runtime/agents/builtin-catalog"
@@ -296,6 +297,40 @@ export const TaskTool = Tool.define<typeof parameters, TaskMetadata>("task", asy
             sessionId: ctx.sessionID,
             payload: { agent: agent.name, childSessionID: session.id },
           })
+        }
+      }
+
+      const asyncHandle = params.run_in_background
+        ? AsyncCalls.detach(ctx.sessionID, ctx.callID, {
+            policy: "explicit",
+            childSessionID: session.id,
+            settle: "handle",
+            kill: () => SessionPrompt.cancel(session.id),
+            firstText: (ref) =>
+              `Started ${ref}. The subagent (task_id: ${session.id}) is still running; its result will arrive later. Use task_output to check it and task_stop to stop it.`,
+          })
+        : undefined
+      if (asyncHandle) {
+        void runTask().then(
+          (text) =>
+            asyncHandle.complete({
+              title: params.description,
+              metadata: { sessionId: session.id, model, ...identity },
+              output: [
+                `task_id: ${session.id}`,
+                ...(path ? [`name: ${path}`] : []),
+                "",
+                "<task_result>",
+                text,
+                "</task_result>",
+              ].join("\n"),
+            }),
+          (error) => asyncHandle.fail(error),
+        )
+        return {
+          title: params.description,
+          metadata: { sessionId: session.id, model, background: true, backgroundTaskID: asyncHandle.ref, ...identity },
+          output: `Started ${asyncHandle.ref}. The subagent (task_id: ${session.id}) is still running; its result will arrive later.`,
         }
       }
 

@@ -7045,6 +7045,93 @@ export type SessionBackgroundTasksCancelResponses = {
     200: unknown;
 };
 
+export type SessionToolCallsListData = {
+    body?: never;
+    path: {
+        sessionID: string;
+    };
+    query?: {
+        status?: 'running';
+    };
+    url: '/session/{sessionID}/tool-calls';
+};
+
+export type SessionToolCallsListErrors = {
+    404: {
+        message: string;
+    };
+};
+
+export type SessionToolCallsListResponses = {
+    /**
+     * Tool call parts
+     */
+    200: Array<{ [key: string]: unknown }>;
+};
+
+export type SessionToolCallsCancelAllData = {
+    body?: {
+        reason?: string;
+    };
+    path: {
+        sessionID: string;
+    };
+    query?: never;
+    url: '/session/{sessionID}/tool-calls/cancel-all';
+};
+
+export type SessionToolCallsCancelAllErrors = {
+    404: {
+        message: string;
+    };
+};
+
+export type SessionToolCallsCancelAllResponses = {
+    /**
+     * Cancelled tool call parts
+     */
+    200: Array<{ [key: string]: unknown }>;
+};
+
+export type SessionToolCallsCancelData = {
+    body?: {
+        reason?: string;
+    };
+    path: {
+        sessionID: string;
+        callID: string;
+    };
+    query?: never;
+    url: '/session/{sessionID}/tool-calls/{callID}/cancel';
+};
+
+export type SessionToolCallsCancelErrors = {
+    /**
+     * Unknown tool call
+     */
+    404: {
+        error: string;
+        message: string;
+    };
+    /**
+     * Tool call is no longer running
+     */
+    409: {
+        error: string;
+        message: string;
+        part?: { [key: string]: unknown };
+    };
+};
+
+export type SessionToolCallsCancelError = SessionToolCallsCancelErrors[keyof SessionToolCallsCancelErrors];
+
+export type SessionToolCallsCancelResponses = {
+    /**
+     * The updated tool part
+     */
+    200: { [key: string]: unknown };
+};
+
 export type LinkedPr = {
     url: string;
     owner: string;

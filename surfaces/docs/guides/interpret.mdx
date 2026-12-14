@@ -1,0 +1,109 @@
+---
+title: "Translation in Speech"
+description: "Read, translate and explain shared material in your preferred language"
+---
+
+Translation is a mode of [Speech](/guides/speech). Existing Interpret API paths, invitations and stored conversations remain compatible.
+
+
+**Development preview.** The app shows which languages and features are available for your account. Availability and speech quality can differ by language and device.
+
+## Open from voice controls
+
+Open the waveform in the composer and choose **Translation**. Choose **Conversation** to talk to your bot. When you return to a translation session, it keeps the attached sources and language preferences.
+
+Use **Show** for a photo or screenshot, **Talk** for your question, and **Share** for supported media. You can say “read this” or “explain the appointment” without setting a mode. If your intent is unclear, Speech asks a short question in your preferred language. You do not need to explain why you want something read or translated.
+
+**Read** preserves the original wording, order, names, numbers and dates. When translating, the source and translated text stay separate. **Explain** gives the meaning in plain language with references to the source. Explicit Read and Explain controls keep those choices. Ask another question about the same material without attaching it again; selected sources stay attached across Show, Talk, Share, navigation and reconnection until they expire or are deleted.
+
+## Languages and speech
+
+The requested languages are Somali (`so`), English (`en`), Amharic (`am`), Oromo (`om`), Arabic (`ar`) and Spanish (`es`). Each language has separate availability for text, images, speech recognition, spoken output and provisional captions. Provisional captions are words shown while you speak; they may change before the final transcript. Missing provisional captions does not by itself prevent listening. Check both listening and spoken-output availability for your chosen language.
+
+If a feature is not ready, the app shows why it is unavailable. It never silently changes your target to English. Text or image answers can remain available when speech is unavailable. If speech fails after an answer is complete, the text remains and the stage must say that speech is unavailable. Listen again uses saved speech when it is still retained.
+
+When live listening is available, the app chooses the audio connection automatically and separates your speech into bounded phrases. You do not choose HTTP or WebSocket, or tap again for each phrase while listening stays enabled. Use **Stop** to end listening. Some speech services return words only after a phrase ends. Continuous listening does not promise immediate translation.
+
+## Photos, screenshots and video
+
+- Use a clear JPEG, PNG or WebP photo or screenshot, up to 10 MiB. Images are normalized to a maximum 2048-pixel long edge. PDF sources are bounded to 20 MiB and four pages. UTF-8 text sources are bounded to 8,000 bytes. The original stays attached; PDF answers can cite page numbers. The server needs its isolated PDF renderer configured.
+- Share an MP4 or WebM clip up to 100 MiB and two minutes. Pick a shorter clip if necessary. The current service uses at most six sampled frames and, when available, the clip's audio transcript as one attached source.
+- Without usable audio, coverage is **sampled frames**. Speech cannot establish what happened between frames. References use source-relative frame or audio times. Word timing appears only when it was actually provided.
+- Each spoken phrase is at most 30 seconds; live listening segments phrases automatically. A separately uploaded WAV recording is at most 4 MiB/30 seconds and is processed as one utterance.
+
+If names, numbers or dates are unclear, Speech shows uncertainty or asks for a better source. Uncertainty is not a measured confidence score. If the app says the media is not ready, wait or try another source.
+
+## What this version does not include
+
+The preview includes agency controls, a review desk, human corrections and guest invitations. Access depends on the participating agency and your account. Guest access and interpreter handoff still need live verification. No trial or new translation price has been approved.
+
+## Two people
+
+Two-person sessions have independent A and B directions. The owner explicitly invites one signed-in person into the B seat and pays for both tracks. The one-use invitation expires after five minutes. The invited person can see this session's attached sources and turns, but cannot browse the owner's other files or account usage. The owner can remove the person; the invited person can leave.
+
+Use two devices with headsets when two-person mode is available. Each person hears the other person translated into their own language. For example, when A speaks Somali and B speaks English, A hears B in Somali and B hears A in English. Your listening/interface language is separate from the language your outgoing speech is translated into. Stopping incoming playback on your device does not stop the other person’s microphone. Follow the app's audio status: some arrangements require taking turns. Translation speed varies by language, connection and device. A configured participating agency can receive a request. A request is not confirmation that an interpreter is available. Current source includes a consented staff desk and human audio; no agency is currently confirmed as a pilot partner.
+
+## Permissions and recovery
+
+Allow the microphone for Talk and camera access for taking a photo. You can use text or pick a file when capture is unavailable. If access is blocked, change the app or browser permission and retry deliberately. Headset changes, phone calls, screen locks, background suspension and reconnects may interrupt capture or playback; return to the stage and check the turn status before repeating.
+
+Interrupting an answer stops its local playback; the other direction continues. Accepted provider work can still incur usage after mute, disconnect or interruption. A reconnect retrieves saved state; it must not automatically send a recording again as a new paid request.
+
+| Message or state | Next step |
+| --- | --- |
+| Sign-in required or access removed | Sign in with the correct Allternit account, or stop using the removed session. |
+| Unconfigured, unverified or device capability required | Check the status shown in the app or contact support. Personal provider keys do not enable managed translation. |
+| Media too large, invalid or not ready | Shorten the clip, use a supported clear image, or wait for verified processing. |
+| Credits required, exhausted or usage cap reached | Check account usage and billing; a positive balance alone does not grant translation access. |
+| Operation in progress or outcome unknown | Refresh the saved result and check whether it finished before repeating. |
+| Track in use | Return to the active device, or explicitly take over the track. |
+| Context or replay expired | Reload the session and turns; attach an available source again if needed. |
+| Provider rate limited or unavailable | Wait for the shown retry time, then use the app's recovery option. |
+
+## Accounts and costs
+
+Translation is a managed Allternit service. Sign in with your Allternit account; no model setup or provider keys are required. You do not need to run an agent or connect a computer.
+
+Existing [device and BYOK voice](/guides/voice) remains a separate choice. Its free-device behavior, provider charges and legacy cloud-minute rates do not set translation pricing. No new translation subscription price is established here. Your account status shows access and remaining input/output time, turns and spend allowance across your sessions, devices and both people. Speech does not automatically top up your balance or bill overages.
+
+## Privacy and deletion
+
+Managed translation sends selected material to Allternit's service and configured language providers. This differs from device-local voice. Photos, video frames, transcripts and generated speech can contain private information; attach only material you intend to share with the service and anyone you invite.
+
+The proposed retention is 30 days for session, context and transcript history, and 24 hours for captured/generated audio, subject to operator approval before enablement. Returned expiry times and earlier deletion of the original file bound availability. Deleting a translation session revokes access and invitations immediately and queues derived content for purge within 24 hours. Temporary recordings and extracted video frames/audio belong to the translation session’s retention and deletion process. A separately uploaded original photo/video keeps its own Files lifecycle; remove that through Files too. See [account deletion](/guides/delete-account) for deleting your account. Language providers can have their own retention periods; deleting a session does not promise immediate deletion from a provider.
+
+Showing a document or sharing a clip does not approve actions described in it. Any external action needs a separate approval.
+
+## Accessibility
+
+Use text questions, answers and transcripts when you cannot use speech. Enlarge text with your device settings and use its keyboard, screen reader or reduced-motion options. If a control or transcript is difficult to use, contact support with your app version and device. Avoid including private source material in your report.
+
+For service configuration and validation requirements, see the [developer contract](/api/interpret) and [operator guide](/operations/interpret).
+
+
+## Request human help
+
+The source candidate includes Human interpreter in Translation. Choose a configured agency. Sharing the transcript and sources is optional and off by default. Without that permission, staff cannot inspect historical content. A matching staff member must accept the request. Both people choose when to connect to live audio; AI capture and playback pause during human mode. Leaving audio does not complete the request. End or cancel it to close the room; AI stays paused while room cleanup is pending.
+
+Human corrections appear as separate records beside the original AI translation. They do not rewrite speech that someone already heard. Agency staff use `/interpret/desk` in the shared web application. Native iOS source connects through the existing audio SDK. Android source pauses native AI audio and opens the same-account browser experience; this is explicitly a browser handoff, not verified native human audio.
+
+The public `/interpret` entry preserves the chosen language through account sign-in. `/interpret/start` opens the focused workspace. Existing account billing handles subscriptions and payment problems; interpretation still requires a configured allowance and direction-specific validation. A paid plan alone does not establish interpretation readiness. These routes are source work until the shared app is deployed.
+
+
+## Set up a conversation in the preview
+
+Choose your languages and check the microphone before speaking. A saved device preference cannot grant microphone access. If you see **Unreviewed demo**, use sample phrases and ask a fluent speaker to check the translation.
+
+For two people sharing a device, select face-to-face mode and switch speakers when the other person takes a turn. For separate desktop audio inputs, select the devices for each side and start capture explicitly. Use headphones to prevent translated audio from feeding back into the microphone.
+
+## Invite a guest in the web preview
+
+This flow is still under review. On the interpreter desk, select your organization and open **Agency setup**. A manager can enable the desk, set a monthly budget, and save a positive per-guest limit with guests enabled. Review the saved settings before inviting anyone.
+
+In a new conversation, open **Two people**, select the agency funding option, and choose **Invite a guest**. Share the QR code or link privately. The link works once within five minutes. The guest chooses a language, reviews consent and checks the microphone. Use the language configured for the second speaker. Guests receive live captions from connection time. Earlier captions do not replay.
+
+Choose **Cancel link** before someone joins or **Remove guest** after they join. Access lasts up to 30 minutes or 20 turns and may end sooner if the spending limit is reached.
+
+On a phone with a linked preview app, open the invitation directly. If the link opens in a browser, complete the consent and microphone check there. Keep the link private and stay in the foreground while speaking. If you leave after joining, ask the host for a fresh invitation.
+
+Organization admins can invite staff from agency setup. Verify the email address and role before confirming. An admin invitation gives organization-wide privileges. Check pending invitations before retrying if the result is unclear.

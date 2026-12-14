@@ -35,6 +35,10 @@ class AppShortcutActivity : ComponentActivity() {
         val link = intent.getStringExtra(EXTRA_LINK)
         val slug = intent.getStringExtra(EXTRA_SLUG).orEmpty()
         val vendor = intent.getBooleanExtra(EXTRA_VENDOR, false)
+        if (vendor && slug == "delivery" && openDeliveryEntry(this)) {
+            finish()
+            return
+        }
         val name = intent.getStringExtra(EXTRA_NAME) ?: "Allternit app"
         title = name
         setContent {
@@ -56,6 +60,15 @@ class AppShortcutActivity : ComponentActivity() {
         const val EXTRA_NAME = "allternit.app.name"
         const val EXTRA_VENDOR = "allternit.app.vendor"
     }
+}
+
+/** Reuse MainActivity's signed-in Delivery entry. Never dispatch a custom scheme to another app. */
+internal fun openDeliveryEntry(context: Context): Boolean = try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("allternit://delivery"))
+        .setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    true
+} catch (_: android.content.ActivityNotFoundException) {
+    false
 }
 
 /** "Add to home screen" for an installed app (ShortcutManagerCompat.requestPinShortcut). */

@@ -1,6 +1,6 @@
 # Agent Activity — iOS Phase 1 Task
 
-Read `docs/learnings/AGENT_ACTIVITY_IOS_MAP.md` first — full grounded backend contract and iOS conventions. Also skim `docs/agent-activity-design/mockup-v3.html` for the visual/interaction intent (status colors, typed review cards, reservation/guard treatment) — translate the *design intent* into native SwiftUI idiom, don't port the HTML/CSS.
+Read `docs/learnings/AGENT_ACTIVITY_IOS_MAP.md` first — full grounded backend contract and iOS conventions. Also skim `docs/archive/agent-activity-design/mockup-v3.html` for the visual/interaction intent (status colors, typed review cards, reservation/guard treatment) — translate the *design intent* into native SwiftUI idiom, don't port the HTML/CSS.
 
 ## Confirmed base-URL pattern (verified, not guessed)
 

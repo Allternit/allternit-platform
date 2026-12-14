@@ -6,7 +6,7 @@ description: The app package, permission tiers and consent routes, the x-alltern
 This page is the developer reference for apps and the 2026 MCP features. For the user view see [Make it an app](/guides/make-it-an-app). For the page runtime itself (storage, AI, sandbox) see [Page runtime API](/api/artifact-runtime).
 
 <Note>
-Every part is on by default. The flags `apps.shelf`, `apps.install`, `mcp.tasks`, `mcp.skills` and `share.live` stay as off switches only. Routes below are in cloud-api unless the heading says otherwise. Errors have the shape `{error, message}`.
+Public websites and managed services require explicit setup. Other features are on by default. The flags `apps.shelf`, `apps.install`, `mcp.tasks`, `mcp.skills` and `share.live` stay as off switches only. Routes below are in cloud-api unless the heading says otherwise. Errors have the shape `{error, message}`.
 </Note>
 
 ## App package
@@ -213,3 +213,48 @@ Migration 192 records version changes and automatic publishing settings in `host
 Migration 194 adds opt-in hosted forms. A signed-in owner reads settings and recent responses with `GET /api/v2/artifacts/{id}/forms`. Use PUT with `enabled`, `revision` (zero for creation), and `spec`. The spec has a title, intro and up to eight forms. Each form has a key, label and 1–30 fields. Fields have a key, label, required flag, kind and optional choices. Kinds include text, textarea, date, email, tel and select. DELETE on the receipt suffix removes the answer payload. The owner endpoints cannot set managed destinations.
 
 Public GET and POST use `/api/v2/public/forms/{handle}`. GET exposes the published schema and media flags only. POST requires the form key in `form`, UUID in `request_id`, published `revision` and a string map in `answers`. Retry the identical body with the same UUID after transport failures. Success returns only a receipt. A changed replay or stale version returns 409. GET does not list responses. Disabled forms, sharing restrictions and killed links prevent public access. The host uses the app origin at `/forms` and `/forms/{key}`. Publication does not change artifact visibility.
+
+## Service-enabled hosted forms
+
+This optional adapter requires migrations 195–200, a published form bound to a delivery workspace and an enabled service configuration. Keep artwork, business policy, service hours, catalog and agreements in app data. Only the public configuration projection is included in the renderer. Standard forms retain their existing submission contract.
+
+For a quote without reserving capacity, send `"slot":{"request_only":true}` with the estimate and keep the preferred date in the form answers. Submit returns a requested draft with no hold, even with an empty fleet. Explicitly switching a draft to this mode releases its existing hold on submission. Booking requires a valid held window. Never silently substitute a draft for a conflicting reservation.
+
+Use the hosted origin for intake. The Worker forwards same-origin JSON to `POST /api/v2/public/forms/:handle/service`. Begin with `{"op":"begin","form":"customer"}` or the rep form. Keep the returned secret in the status URL fragment. Supply it as `session` in later bodies. Exclude bodies and fragments from telemetry. Handle conflicts by loading status and reviewing current values before retrying.
+
+- Query availability with an ISO local date and a day count. Use the returned UTC start and end. The server checks capacity again on submission and booking.
+- Use media_begin, media_chunk and media_finish. Preserve upload ID and committed byte offset. Chunks are base64, up to 512 KiB decoded. Per-file limits are 8 MiB for JPEG, PNG or WebP, 16 MiB for ticket and agreement PDFs and 64 MiB for crew MP4 or MOV. Storage is bounded PostgreSQL storage. Validate and scan private originals before external use.
+- Call estimate with answers, details, slot and revision. Supply any access code separately. Pass the returned revision to submit. Re-estimating a submitted job creates pending changes. Submit replaces the draft and clears prior price and rep approvals. Customer and verified rep booking requires current crew approval. Reviewed agreements use a versioned snapshot and typed or drawn guest consent. Guest signing is distinct from authenticated Office signing.
+- Dispatch calls the app-only delivery_service tool or POSTs to `/api/v2/delivery/service` with workspace authentication. Inspect service_summary, approve_quote, links and verify_rep. A link grants access until expiry. Media publication and review publication require separate review. Never expose the crew tool as an anonymous proxy.
+- GET and PUT `/api/v2/artifacts/:id/brain` manage owner authorization and quotas. Analysis requires consent. Treat suggestions as untrusted, reviewable data. Do not let a browser choose a payer. Disabled or unsupported analysis falls back to manual input.
+- GET `/api/v2/artifacts/:id/google-reviews` reads one private page for the owner. Pass the opaque next token as cursor. Provision a verified location and owner-authorized OAuth grant in svc_google_locations. Store credentials server-side under BUSINESS_GOOGLE_CLIENT_ID, BUSINESS_GOOGLE_CLIENT_SECRET and BUSINESS_GOOGLE_REFRESH_ followed by the grant UUID without hyphens. This reader has no public posting operation.
+
+Configure the token encryption key before enabling service intake. Inspect the schedule and app policy, verify with synthetic data and keep deployment separate from enabling each app. Disable the service and form together to suspend public access. See [service requests](/guides/service-requests).
+
+## Public site runtime
+
+[Publish a website](/guides/public-sites) with migration 200 and the shared app host. A site binding stores a pointer to a published HTML app, a destination and grants. Keep tenant markup and artwork in the artifact or its data. Never embed a site renderer in the Worker or API.
+
+Owner GET and PUT `/api/v2/artifacts/:id/site` return revision, enabled, host, form_handle, capabilities, version and eligible. Use the current revision and published pin to enable. For a standalone site send the following shape.
+
+```json
+{"revision":0,"expected_version":1,"enabled":true,"form_handle":null,"capabilities":[]}
+```
+
+Re-read after 409. Disable with the current revision and enabled false. Publication requires link visibility, browser tier, link install scope, current policy and a compatible capability snapshot. GET `/api/v2/public/sites/:host` resolves the DNS label on every load and returns html, version, form_handle and capabilities. Append `?metadata=1` to omit html. A generated address uses site- followed by the 16-character app slug. Managed aliases use provisioned form records. GET `/api/v2/public/sites/:host/managed` distinguishes a legacy reservation (200), site-only reservation (204) and unreserved name (404). Reserve the alias before use and check DNS, existing links and app slugs. Do not reuse a crew, infrastructure or generated address.
+
+The opaque frame receives window.Allternit with version, route (no leading slash), href (without query), capabilities, has(id), and the public form projection or null. Use navigate('/path') or reload(). Keep private link tokens in fragments. Treat all public HTML as readable. The sandbox cannot access a signed-in session. Use inline code and data images or connected media. Do not rely on cookies, storage or external fetch.
+
+```js
+async function sendAnswers(formKey, answers, stableRequestId) {
+  const api = window.Allternit
+  if (!api?.has('forms')) throw Error('Connect a form first')
+  return api.submit(formKey, answers, stableRequestId)
+}
+```
+
+Use a UUID per submission and reuse it on retry. For service operations use `await Allternit.call(op, args)` for JSON or `await Allternit.request(op, args)` for a Response. Check availability and handle denied, stale and rate-limited requests. An example in the catalog describes the call shape. It cannot supply consent or a private session.
+
+### Adding capabilities
+
+GET `/api/v2/public/site-capabilities` returns capabilities with id, title, description, requires, operations and example. The initial set covers forms, requests, schedule, media, analysis, sign, feedback and showcase. Managed service sites need requests, schedule and media. To add a service operation, implement authorization and limits in the service, register a stable ID with dependencies and a copyable example in hosted_sites, and test direct API access, grants, revocation and older clients. The Worker derives the permitted operation list from this catalog. New connection types or transports need platform support. Site content and integrations that use already supported capabilities can ship as artifact versions alone.

@@ -3,6 +3,7 @@ import { Bus } from "@/shared/bus"
 import { Instance } from "@/runtime/context/project/instance"
 import z from "zod/v4"
 import { SleepTriggers } from "@/runtime/memory/sleep/triggers"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
 
 export namespace SessionStatus {
   export const Info = z
@@ -18,9 +19,15 @@ export namespace SessionStatus {
       }),
       z.object({
         type: z.literal("busy"),
-        /** Set by the status_update tool: short phase label and one-line note. */
+        /**
+         * Set by the status_update tool: short phase label and one-line note.
+         * `"waiting"` (AsyncToolsContract.WAITING_PHASE) = the turn is held
+         * open after end_turn while async tool calls run (DD6, C5).
+         */
         phase: z.string().optional(),
         note: z.string().optional(),
+        /** C5: the async calls the held turn waits on, when phase is "waiting". */
+        waitingOn: AsyncToolsContract.WaitingOn.array().optional(),
       }),
     ])
     
@@ -68,7 +75,8 @@ export namespace SessionStatus {
     // Plain busy re-sets keep the phase the agent last reported.
     if (status.type === "busy" && status.phase === undefined) {
       const prev = state()[sessionID]
-      if (prev?.type === "busy" && prev.phase) status = { ...status, phase: prev.phase, note: prev.note }
+      if (prev?.type === "busy" && prev.phase)
+        status = { ...status, phase: prev.phase, note: prev.note, waitingOn: prev.waitingOn }
     }
     Bus.publish(Event.Status, {
       sessionID,

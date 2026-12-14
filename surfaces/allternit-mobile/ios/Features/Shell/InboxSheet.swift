@@ -175,6 +175,7 @@ struct InboxSheet: View {
     @State private var kernelDetail: KernelApproval?
     /// A text hold open on its full review sheet (Native Bridge; Send only there).
     @State private var textReview: InboxItem?
+    @State private var deviceReview: InboxItem?
     /// An outside app's Messages access request, answered on this iPhone.
     @State private var accessRequest: MessageAccessRequest?
     @State private var accessNote: String?
@@ -205,6 +206,7 @@ struct InboxSheet: View {
         .sheet(item: $kernelDetail) { KernelApprovalSheet(approval: $0) }
         .sheet(item: $reviewing) { PhoneHoldReviewSheet(item: $0) }
         .sheet(item: $textReview) { TextSendReviewSheet(item: $0) }
+        .sheet(item: $deviceReview) { DeviceWriteReviewSheet(item: $0) }
         .sheet(item: $accessRequest) { MessagesAccessRequestSheet(request: $0) }
         .alert("Messages access", isPresented: Binding(get: { accessNote != nil }, set: { if !$0 { accessNote = nil } })) {
             Button("OK", role: .cancel) {}
@@ -364,6 +366,8 @@ struct InboxSheet: View {
     private func review(_ item: InboxItem) {
         if item.isTextSend {
             textReview = item
+        } else if item.isDeviceWrite {
+            deviceReview = item
         } else if item.isMessagesAccess {
             let model = MessagesSettingsModel.shared
             model.reload()
@@ -515,6 +519,7 @@ private struct InboxRow: View {
         case "suggestion": return "Not now"
         default:
             if item.isTextSend { return "Don't Send" }
+            if item.isDeviceWrite { return "Deny" }
             if item.isMessagesAccess { return "Don't Allow" }
             return item.isPeerHeld ? "Refuse" : "Deny"
         }

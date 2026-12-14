@@ -29,6 +29,7 @@ import { AutomationTool } from './tools/AutomationTool/AutomationTool.js'
 import { AskUserLaterTool } from './tools/AskUserLaterTool/AskUserLaterTool.js'
 import { RequestSignatureTool } from './tools/RequestSignatureTool/RequestSignatureTool.js'
 // Primitives Wave B (agent control + context): same tool ids as the runtime builtins.
+import { WaitTool } from './tools/WaitTool/WaitTool.js'
 import { WaitAgentsTool } from './tools/WaitAgentsTool/WaitAgentsTool.js'
 import { AgentControlTool } from './tools/AgentControlTool/AgentControlTool.js'
 import { GetContextRemainingTool } from './tools/GetContextRemainingTool/GetContextRemainingTool.js'
@@ -230,6 +231,7 @@ export function getAllBaseTools(): Tools {
     AskUserLaterTool,
     RequestSignatureTool,
     WaitAgentsTool,
+    WaitTool,
     AgentControlTool,
     GetContextRemainingTool,
     HistoryRecallTool,

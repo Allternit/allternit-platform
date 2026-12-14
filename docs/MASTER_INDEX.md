@@ -3,7 +3,7 @@
 **Last Updated:** September 18, 2026 (refreshed after the docs/ consolidation — loose depth-1 program docs filed into `programs/<program>/` and `learnings/` (S7); root `reports/`, `research/`, and `spec/` folded into `docs/` (S6))
 **Status:** Unified, Bridge-Mapped, and Surgically Sorted
 
-> **Taxonomy:** stable capitalized dir families (`Core_System/`, `Operations/`, `Future_Blueprints/`) and stable lower-case dirs (`architecture/`, `audit/`, `design/`, `marketing/`, `pipeline/`, `projects/`, `public/`, `research/`, `specs/`, `reports/`, `upstream/`, `archive/`, …) do not move. Loose program docs live under `programs/<program>/`; one-off orphans live under `learnings/`. See [README.md](./README.md) for the full rules.
+> **Taxonomy:** stable capitalized dir families (`Core_System/`, `Operations/`) and stable lower-case dirs (`architecture/`, `audit/`, `design/`, `pipeline/`, `projects/`, `public/`, `research/`, `specs/`, `upstream/`, `archive/`, …) do not move. Stale folders were moved into `archive/` on 2026-12-13 (see [archive/README.md](./archive/README.md)). Loose program docs live under `programs/<program>/`; one-off orphans live under `learnings/`. See [README.md](./README.md) for the full rules.
 
 ---
 
@@ -55,15 +55,16 @@
 ---
 
 ## 🚀 2. Future Blueprints
-*Advanced research and visionary proposals (The "Good Ideas").*
-- [BLUEPRINT-Allternit_Embodiment_RoboticsControlPlane_FullSpec.md](./Future_Blueprints/BLUEPRINT-Allternit_Embodiment_RoboticsControlPlane_FullSpec.md) | [BLUEPRINT-RLM_Integration_Plan.md](./Future_Blueprints/BLUEPRINT-RLM_Integration_Plan.md) | [BLUEPRINT-ALLTERNIT_BLUEPRINTS_ROADMAP.md](./Future_Blueprints/BLUEPRINT-ALLTERNIT_BLUEPRINTS_ROADMAP.md) | [BLUEPRINT-Intent-Compiler.md](./Future_Blueprints/BLUEPRINT-Intent-Compiler.md) | [BLUEPRINT-Vision-Always-On.md](./Future_Blueprints/BLUEPRINT-Vision-Always-On.md) | [BLUEPRINT-Vision-Code-Mode.md](./Future_Blueprints/BLUEPRINT-Vision-Code-Mode.md) | [BLUEPRINT-Ecosystem-Parity-Mobile.md](./Future_Blueprints/BLUEPRINT-Ecosystem-Parity-Mobile.md)
+*Advanced research and visionary proposals (The "Good Ideas"). Archived 2026-12-13 to `archive/Future_Blueprints/`.*
+- [BLUEPRINT-Allternit_Embodiment_RoboticsControlPlane_FullSpec.md](./archive/Future_Blueprints/BLUEPRINT-Allternit_Embodiment_RoboticsControlPlane_FullSpec.md) | [BLUEPRINT-RLM_Integration_Plan.md](./archive/Future_Blueprints/BLUEPRINT-RLM_Integration_Plan.md) | [BLUEPRINT-ALLTERNIT_BLUEPRINTS_ROADMAP.md](./archive/Future_Blueprints/BLUEPRINT-ALLTERNIT_BLUEPRINTS_ROADMAP.md) | [BLUEPRINT-Intent-Compiler.md](./archive/Future_Blueprints/BLUEPRINT-Intent-Compiler.md) | [BLUEPRINT-Vision-Always-On.md](./archive/Future_Blueprints/BLUEPRINT-Vision-Always-On.md) | [BLUEPRINT-Vision-Code-Mode.md](./archive/Future_Blueprints/BLUEPRINT-Vision-Code-Mode.md) | [BLUEPRINT-Ecosystem-Parity-Mobile.md](./archive/Future_Blueprints/BLUEPRINT-Ecosystem-Parity-Mobile.md)
 
 ---
 
 ## 💼 3. Business, Product & Content
-- **Business:** [ALLTERNIT_MANUFACTURING_STRATEGY_2026-04-07.md](./Business_Strategy/ALLTERNIT_MANUFACTURING_STRATEGY_2026-04-07.md) | [ALLTERNIT_BRAND_AUTHORITY.md](./Business_Strategy/ALLTERNIT_BRAND_AUTHORITY.md)
-- **Product:** [ALABS-COURSE-CATALOG.md](./Product_and_Content/ALABS-COURSE-CATALOG.md)
-- **Skills & Templates:** [Allternit_Identity_SKILL.md](./Product_and_Content/Skills_and_Templates/Allternit_Identity_SKILL.md) | [UNIT.template.md](./Product_and_Content/Skills_and_Templates/UNIT.template.md)
+*Archived 2026-12-13 to `archive/Business_Strategy/` and `archive/Product_and_Content/`.*
+- **Business:** [ALLTERNIT_MANUFACTURING_STRATEGY_2026-04-07.md](./archive/Business_Strategy/ALLTERNIT_MANUFACTURING_STRATEGY_2026-04-07.md) | [ALLTERNIT_BRAND_AUTHORITY.md](./archive/Business_Strategy/ALLTERNIT_BRAND_AUTHORITY.md)
+- **Product:** [ALABS-COURSE-CATALOG.md](./archive/Product_and_Content/ALABS-COURSE-CATALOG.md)
+- **Skills & Templates:** [Allternit_Identity_SKILL.md](./archive/Product_and_Content/Skills_and_Templates/Allternit_Identity_SKILL.md) | [UNIT.template.md](./archive/Product_and_Content/Skills_and_Templates/UNIT.template.md)
 
 ---
 
@@ -100,10 +101,10 @@ Kept at depth 1 deliberately: [NATIVE_SESSIONS.md](./NATIVE_SESSIONS.md) and [AG
 ## 🗂️ 7. Stable Taxonomy Dirs
 *Do not reorganize without an explicit decision (see [README.md](./README.md)).*
 
-- **Specs & research:** [specs/](./specs/) (7) | [research/](./research/) (23) | [reports/](./reports/) (6) | [Audits_and_Research/](./Audits_and_Research/) (9) | [audit/](./audit/) (1) | [kimi-audit/](./kimi-audit/) (8) | [openai-audit/](./openai-audit/) (12) | [parity-reports/](./parity-reports/) (72) | [parity-reports-archive/](./parity-reports-archive/) (9) | [gap-analysis/](./gap-analysis/) (11)
-- **Design & product:** [design/](./design/) (30) | [architecture/](./architecture/) (18) | [marketing/](./marketing/) (8) | [demos/](./demos/) (2) | [assets/](./assets/) (1)
-- **Agent systems:** [a-protocol/](./a-protocol/) (2) | [agent-activity-design/](./agent-activity-design/) (5) | [agent-tasks/](./agent-tasks/) (46) | [bots/](./bots/) (2) | [desktop-cloud-mvp/](./desktop-cloud-mvp/) (48)
-- **Pipeline & planning:** [pipeline/](./pipeline/) (44) | [plans/](./plans/) (1) | [development/](./development/) (1) | [infra/](./infra/) (1) | [jobs/](./jobs/) (1) | [learning/](./learning/) (67)
+- **Specs & research:** [specs/](./specs/) (7) | [research/](./research/) (23) | [archive/reports/](./archive/reports/) (6) | [Audits_and_Research/](./Audits_and_Research/) (9) | [audit/](./audit/) (1) | [archive/kimi-audit/](./archive/kimi-audit/) (8) | [archive/openai-audit/](./archive/openai-audit/) (12) | [archive/parity-reports/](./archive/parity-reports/) (72) | [archive/parity-reports/older/](./archive/parity-reports/older/) (9) | [archive/gap-analysis/](./archive/gap-analysis/) (11)
+- **Design & product:** [design/](./design/) (30) | [architecture/](./architecture/) (18) | [archive/marketing/](./archive/marketing/) (8) | [demos/](./demos/) (2) | [assets/](./assets/) (1)
+- **Agent systems:** [archive/a-protocol/](./archive/a-protocol/) (2) | [archive/agent-activity-design/](./archive/agent-activity-design/) (5) | [agent-tasks/](./agent-tasks/) (46) | [archive/bots/](./archive/bots/) (2) | [archive/desktop-cloud-mvp/](./archive/desktop-cloud-mvp/) (48)
+- **Pipeline & planning:** [pipeline/](./pipeline/) (44) | [archive/plans/](./archive/plans/) (1) | [development/](./development/) (1) | [archive/infra/](./archive/infra/) (1) | [jobs/](./jobs/) (1) | [archive/learning/](./archive/learning/) (67)
 - **Upstream & public:** [upstream/](./upstream/) (10) | [public/](./public/) (119)
 - **Projects & archive:** [projects/](./projects/) (allternit-cloud/ with MASTER_TRACKING.md + handoffs/, remote-control-gap-fix, porting-proven-patterns) | [archive/](./archive/) (708)
 

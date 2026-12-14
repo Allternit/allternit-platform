@@ -866,3 +866,33 @@ describe('phone.maps, phone.explore_app, phone.task vision', () => {
     expect(task).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('device.* tools with an iPhone and this Mac online', () => {
+  it('a phone.* alias with no serial stays on the iPhone; device.calendar.list with no device asks which one', async () => {
+    const IPHONE = 'app:iphone-1';
+    const MAC = 'mac:5f0c2b1e-0000-4000-8000-000000000001';
+    const range = { from: '2026-12-12T00:00:00Z', to: '2026-12-13T00:00:00Z' };
+    const apps: AppPhoneLane = {
+      has: (s) => s === IPHONE,
+      serials: () => [IPHONE],
+      call: async (name) => (name === 'phone.calendar.list' ? { ok: true, events: [{ id: 'e1', title: 'On the iPhone' }] } : { ok: false, error: 'not_supported', message: 'no' }),
+      refresh: async () => {},
+      devices: () => [{ serial: IPHONE, platform: 'ios', via: 'allternit-app', route: 'iphone-app-store', name: 'iPhone', canTap: false, screen: true, note: '' }] as never,
+    };
+    // The socket edge: what this Mac's host answers.
+    const mac = {
+      call: async (method: string) =>
+        method === 'device.describe'
+          ? { ok: true, detail: { device: 'mac', serial: MAC, access: { calendar: true }, capabilities: { calendar: { methods: ['device.calendar.list'], available: true } } } }
+          : { events: [{ id: 'm1', title: 'On the Mac' }] },
+    };
+    const r = new PhoneToolRunner({ adb: makeAdb().adb, gate: { request: async () => 'approved' }, rates: memoryRates(), artemis: () => null, onlineSerials: () => [], apps: () => apps, mac: () => mac });
+
+    expect(await r.call('phone.calendar.list', range)).toEqual({ ok: true, events: [{ id: 'e1', title: 'On the iPhone' }] });
+    const res = await r.call('device.calendar.list', range);
+    expect(res).toMatchObject({ ok: false, error: 'invalid_args' });
+    expect((res as { message: string }).message).toContain(IPHONE);
+    expect((res as { message: string }).message).toContain(MAC);
+    expect(await r.call('device_calendar_list', { ...range, device: MAC })).toEqual({ ok: true, events: [{ id: 'm1', title: 'On the Mac' }] });
+  });
+});

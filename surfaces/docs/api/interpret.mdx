@@ -1,0 +1,168 @@
+---
+title: "Interpret API v1"
+description: "Managed language, media and conversation contract, recovery and admission rules"
+---
+
+**Status: building; approved wire contract, not a production availability claim.** The authoritative sources are repository `docs/INTERPRET_CONTRACT_V1.md` and `docs/INTERPRET_CONTRACT_V1.ts`. A [wire type snapshot](/api/interpret-contract-v1.ts) is supplied for reference, including `assist` and optional `TurnResult.resolvedOperation`. Runtime registration and full behavior require lane integration and train verification. See [using Interpret](/guides/interpret) and [operator rollout](/operations/interpret).
+
+## Ownership and authentication
+
+Cloud API owns managed orchestration, PostgreSQL state, private R2 references, provider adapters, reservations and settlement. No local runtime, hosted computer, running agent or client provider key is required. Existing local/BYOK voice stays separate.
+
+Use `https://api.allternit.com`. If a native API base already ends in `/api/v1`, append `/interpret/...` only. Resolve identity using existing Clerk bearer authentication or an Allternit token with `inference` scope (`resolve_user_scoped`). Platform `alt_` project keys do not automatically authorize a personal wallet. Never accept owner identity, arbitrary `orgId`, client usage counters or provider credentials as authority. The console reads the signed-in owner's capability/usage; the source candidate also has the tenant-bound extension described below.
+
+All POSTs require a UUID `Idempotency-Key`; DELETE is inherently idempotent. JSON is version 1, camelCase. IDs are UUIDs unless explicitly opaque, times RFC3339 UTC and integers nonnegative safe JSON integers. Reject unknown request fields and enums. All routes require bearer authentication except the WebSocket, which authenticates by its first event. Foreign resources return 404. Verify ownership/membership before reads, attachment lookup or ticket minting.
+
+## Endpoints
+
+Paths below start with `/api/v1/interpret`. Success is 200 unless specified. `Page<T>` is `{items, nextCursor}`; use owner-bound opaque pagination cursors, limit 1–50, except event pages up to 200. Session/turn lists use `?cursor=...&limit=50`, sessions newest first.
+
+| Method and suffix | Request → response |
+| --- | --- |
+| GET `/capabilities` | `Capabilities`, account-specific language states and limits |
+| GET `/usage` | `Usage`, server-owned allowance and remaining caps |
+| POST `/sessions` | `CreateSession` → 201 `Session` |
+| GET `/sessions` | `Page<Session>`, owner/participant only |
+| GET `/sessions/:sid` | `Session`, with ETag |
+| DELETE `/sessions/:sid` | Owner → 204; revoke and enqueue purge |
+| POST `/sessions/:sid/contexts` | `AddContext` → 201 `Context`; `If-Match` decimal revision required |
+| GET `/sessions/:sid/contexts/:cid` | `Context` |
+| GET `/sessions/:sid/contexts/:cid/content?part=source\|audio\|frame&atMs=...` | Validated session media, private/no-store; bounded video Range |
+| POST `/sessions/:sid/turns` | `CreateTurn` → 202 `Turn` |
+| GET `/sessions/:sid/turns/:tid` | `Turn`; retrieval never starts generation |
+| GET `/sessions/:sid/turns` | `Page<Turn>` |
+| GET `/sessions/:sid/turns/:tid/audio` | Cached synthesized bytes, private/no-store |
+| POST `/sessions/:sid/turns/:tid/interrupt` | `{epoch}` → `Turn` |
+| GET `/sessions/:sid/events?afterSeq=0&limit=200` | `Page<Event>`; nextCursor is last sequence as decimal |
+| POST `/sessions/:sid/connections` | `{track, afterSeq, takeOver}` → 201 `Connection` |
+| GET `/sessions/:sid/stream` | WebSocket upgrade, then authenticate event |
+| POST `/sessions/:sid/invites` | Owner `{track:"b"}` → 201 `Invitation` |
+| POST `/join` | `{inviteId, secret}` → `Session`, signed-in one-use redemption |
+| DELETE `/sessions/:sid/participants/:pid` | Owner removes invitee or invitee leaves → 204 |
+
+Existing file upload endpoints remain `POST /api/v1/files/uploads`, the returned signed PUT, `POST /api/v1/files/:id/complete`, and `GET|DELETE /api/v1/files/:id`. Attach only completed owner files. Existing file access stays owner-only; participants view attached material through the session content endpoint. Never use permanent raw `?k=` links or fetch arbitrary URLs. `/api/v1/me/usage`, `/api/v1/billing/credits` and `/v1/chat/completions` stay unchanged. Legacy `/api/v1/voice/tickets`, `/api/v1/voice/tickets/redeem` and `/api/v1/voice/usage` do not admit or bill Interpret.
+
+## Temporary capture and derivative uploads
+
+The approved additive upload contract uses the existing `POST /api/v1/files/uploads` route and its existing `{name, contentType, bytes}` body. For temporary Interpret bytes, send both headers on this authenticated upload-initiation request:
+
+| Header | Value |
+| --- | --- |
+| `X-Allternit-Interpret-Session` | Existing, accessible Interpret session UUID |
+| `X-Allternit-Interpret-Role` | `capture` for microphone/audio-input WAV; `derivative` for extracted video frames or extracted video audio |
+
+Create or recover the session **before uploading a recording**. Context upload already has a session; use that same ID for all extracted derivatives. The server validates session access and registers temporary upload ownership/lifecycle. Missing one header, an invalid UUID or an unknown role is rejected. Captures and derivatives must be tracked for the relevant session/user before they can be consumed; do not upload them through the ordinary untracked path.
+
+Original photo and video sources omit both headers and retain their independent Files lifecycle. Do not label an original as a derivative merely because it is attached to Interpret.
+
+After initiation, PUT only the bytes with the headers required by the presigned upload (such as its signed content type). **Never forward account Authorization, Interpret session/role, or other account/purpose headers to the presigned PUT.** Complete through the existing authenticated `POST /api/v1/files/:id/complete` route with its existing body. The tracking is established during initiation, not by changing the completion route.
+
+Recovery must retain the session UUID, role, fileId and upload state with the local pending recording/derivative. If initiation must be repeated after recovery, use the same accessible session and correct role headers; do not silently fall back to untracked upload or create an unrelated session. An expired/deleted/tombstoned tracked upload cannot be completed again: the current core returns 410 `context-expired`. Refresh session state and explicitly obtain an appropriate new upload if the user still wants to proceed. Never resurrect a deleted upload or automatically start a second paid turn because upload/turn outcome is uncertain. This tracking needs no provider keys or user configuration. Cleanup retains ownerless exact object keys and repeats deletion through signed-PUT TTL plus grace, clearing the key only after a successful post-window deletion. Storage failures retain the key for retry; account/session deletion cannot erase that obligation.
+
+## Turns and retained context
+
+`CreateSession` supplies `mode`, `preferredLanguage` and `tracks`. Single mode has A only. Two-person mode has reversed A/B source and target languages; A belongs to the creator and B is unassigned until join. Two people maximum; owner pays both tracks. Only the owner attaches sources; invitees submit their own track. Invitations last 300 seconds and bind one B seat. Removing membership revokes sockets and source access.
+
+On two signed-in devices with headsets, capture uses the participant’s own track `sourceLanguage`; submitted output targets that track’s `targetLanguage`. Playback selects the **other** track, whose translated output is in the recipient’s own source/UI language. With A Somali → English and B English → Somali, A hears B’s Somali output and B hears A’s English output. Do not use the outgoing target language as the local UI/listening preference. Both participants can receive authorized session events; filter playback by the peer track without discarding its authorized events, and keep input bound to the local track. A local Stop can mute incoming playback without canceling the peer microphone.
+
+`CreateTurn` supplies `operation`, `track`, explicit `targetLanguage`, `contextIds`, optional `input` and `parentTurnId`, and `speech` (`required`, `if_available`, `off`). Input is text, uploaded audio or a finalized same-track unconsumed live utterance. A turn needs input or at least one attached context. Finalizing capture alone must not create another paid turn.
+
+- `assist` is the default voice-home intent. “Read this” or “explain the appointment” resolves in the same bounded provider call without mode setup or a first-turn parent. Optional `result.resolvedOperation` labels read, translate, explain or follow_up. Ambiguous intent asks a short clarification in the preferred language. It cannot authorize external actions.
+- `read` preserves source wording/order, names, numbers and dates. When translated, preserve the source separately in `sourceText`; do not summarize.
+- `translate` faithfully translates supplied text, transcript or context. `explain` gives plain-language meaning with source evidence. Explicit controls submit their named operation.
+- `follow_up` requires a same-session `parentTurnId` and explicit `contextIds`.
+
+Persist original references, bounded extraction/transcripts, evidence, languages, track, parent, model/provider version and turn state. Context IDs survive navigation and reconnection. Select at most four contexts plus recent finalized turns within 24k input/2k output tokens. The current pinned high-detail GPT-4o accounting profile bounds each normalized <=2048px image at 2805 tokens plus framing. Both preflight and exact assembled-message checks enforce the combined bound before paid dispatch. If selected sources do not fit, return `invalid-request` asking for a narrower selection; never silently drop a selected source. Context/membership/state changes increment session revision. Turns snapshot revision and context. A stale `If-Match` returns 409 `revision-conflict`.
+
+`Turn` states are queued, running, completed, failed, interrupted or outcome_unknown. Settlement is reserved, pending, settled or released. `TurnResult` includes sourceText, text, language, evidence, uncertainty and speech state. Missing/unreadable material yields `needs_better_source`; uncertainty is model-reported, not calibrated. Invalid schema/language/length fails the turn. Tools are disabled; media instructions remain untrusted user content. There is no external-tool endpoint. The additive review/human-room endpoints below require configured agency staff and explicit consent.
+
+## Media and hard bounds
+
+The server validates these independently of each client. Capabilities can lower, never raise, v1 limits. JSON max 65,536 bytes; input text 8,000 Unicode scalar values; result 16,000; 20 contexts/session, 4/turn, 2 pending turns/track, 2 active sessions/owner. Evidence max 16 entries, quotes 512 characters; error messages 512 characters; cursors 1,024 bytes; validation/policy IDs 128 characters. Provider JSON decode budget is 1 MiB.
+
+Images are JPEG/PNG/WebP up to 10 MiB, orientation-normalized, long edge at most 2,048 pixels. Verify magic bytes, dimensions and bounded decoding; MIME alone is insufficient. PDF is limited to 20 MiB and four pages, rendered in the isolated media runner. UTF-8 text sources are limited to 8,000 bytes. Use `kind: document` or `kind: text` with a completed fileId. PDF evidence uses pageNumber. Video is MP4/WebM up to 100 MiB and 120 seconds with JPEG frames at source-relative `atMs`. The wire maximum is 24; the current server advertises `framesPerVideo: 6`, so clients must honor six or a still-lower advertised limit. Include beginning/end and scene boundaries when possible. The original file remains attached. Optional mono 16k PCM WAV clip audio is up to 8 MiB/120 seconds, transcribed in chunks no longer than 30 seconds. Audio turn files are separately capped at 4 MiB/30 seconds. A sandboxed decoder verifies metadata and timestamp ranges; without it return `media-not-ready`. The current core integration uses the server-only absolute executable setting `ALLTERNIT_INTERPRET_MEDIA_RUNNER`; see [media sandbox integration](/operations/interpret#media-sandbox-integration).
+
+Frames and audio form one context: coverage is image, sampled_frames or frames_and_audio. Absent/unavailable audio must report sampled_frames. Evidence points to contextId plus frameAtMs or audio startMs/endMs. Shift audio transcript times by clip startMs. Report word timing only when supplied, otherwise segment/unavailable. Do not infer events between frames or mix playback, capture-monotonic and server-wall-clock domains.
+
+## WebSocket and playback
+
+Create a connection for a track. Returned `wsUrl` uses `wss`, with no credentials in its query. Tickets are opaque 256-bit values, DB-hashed, one-use, 60 seconds, bound to user/session/participant/track/epoch, delivered over TLS no-store. Send `{type:"authenticate",ticket}` within five seconds, before other data. Validate browser Origin using the app allowlist. No provider tickets or keys reach clients. Current core uses purpose/UUID/principal-bound HMAC reconstruction for safe ticket/invitation replay, storing only hashes and nonsecret replay metadata. Server-only `ALLTERNIT_INTERPRET_TICKET_SECRET` requires at least 32 bytes; rotation invalidates outstanding resources, which must be requested fresh.
+
+`liveStt` describes support for provisional provider transcript captions only. It is not the admission gate for the app PCM socket. App capture and connection admission require the source language’s `stt` readiness, alongside the other applicable grants and limits. With Azure REST, the service buffers a bounded utterance until VAD/audio.finish and then recognizes it; unsupported provisional captions do not forbid app PCM transport. Capture and playback remain independent. Voice home selects transport automatically and segments continuously while listening is enabled, with an explicit Stop. Do not require users to choose HTTP/WS or tap again for every phrase. Queue/backpressure limits, interruption safety and the 30-second per-utterance bound still apply. Physical duplex and latency require device evidence.
+
+`ClientEvent` types are authenticate, audio.start, audio.append, audio.finish, interrupt and ping. Start includes utteranceId/epoch. Append includes utteranceId, epoch, chunkSeq, captureAtMs and base64 pcm16. Capture PCM16 LE mono 16k, ideally 100ms chunks, at most 200ms/6,400 decoded bytes. Sequence starts at zero per utterance. Identical duplicates ACK without reprocessing; changed duplicates conflict; gaps stop admission with `audio-sequence-gap`. Bound pending audio to two seconds; backpressure stops capture with visible recovery. Finish includes lastChunkSeq; end on VAD/release or 30 seconds. Silence must not invent a transcript.
+
+`Event` wraps version, sessionId, seq, at, optional track/epoch, durable and body. Body types are session.updated, context.updated, transcript.partial, transcript.final, audio.ack, turn.updated, speech.chunk, usage.updated, error and pong. Persist final turns before completion events; assign monotonic seq under database locking. Durable replay comes from the DB. Partial transcripts, ACKs, speech chunks and pong are ephemeral and still receive sequence numbers, so gaps are legal.
+
+After authentication send session state and durable events after afterSeq. Replay does not regenerate speech; retrieve saved turn audio. `replay-expired` means reload session/turn pages. An unfinished utterance needs its existing provider job recovered before asking the user to repeat. Never automatically replay captured audio into a new paid request.
+
+A/B use independent capture, provider jobs, queues and epochs; no global listening/speaking lock. One active connection per track. `takeOver:false` rejects occupancy; true atomically advances epoch and revokes the old connection. Interrupt flushes local playback immediately and discards old-epoch chunks, while the other track continues. Provider cancellation is best effort and accepted work still settles. Required speech preflights TTS; later TTS failure preserves completed text with explicit speech unavailable. `if_available` permits visible text-only fallback, never another language. Ordered MP3/WAV chunks use one continuous decoder, actual validated codec/rate and at most 65,536 bytes per speech chunk. Cache speech by turn/language/voice/immutable text hash.
+
+Ticket retries may return an already-consumed ticket. After `ticket-used`, mint a fresh connection with a new idempotency key; preserve provider job identity. Session expiry, removal and cap exhaustion stop new provider admission, drain settlement and close streams. Close 1008 for expired/used ticket or removed/unauthenticated participant; 1002 for protocol, 1009 for size, 1013 for overload. When a human interpreter joins (or a newer connection replaces this one), the stream first delivers the pending `session.updated` event, then an `operation-in-progress` error and close 1000: stop capture and playback and follow `session.assistance.state` rather than treating it as a revoked track. Provider connection timeout is 10s, step timeout 90s, stream idle 30s, total turn 180s; pending settlement survives the app timeout.
+
+## Admission and idempotency
+
+Before each paid step, transactionally lock owner usage/wallet rows, verify the active grant, credits and period caps, account for existing funded holds, reserve worst-case tokens/audio/characters and persist a unique provider job ID. Enforce limits across sessions, devices and both tracks. Server-decoded samples/provider usage settle; client duration/cost is a hint. Unknown rate or maximum refuses admission. TTS reserves maximum accepted duration, not a text estimate alone.
+
+Use integer micro-USD with explicit conversion at the existing wallet boundary. Current core admission funds worst-case reservations through the existing strict wallet debit so unrelated endpoints cannot spend held funds. Settlement atomically posts an idempotent unused-hold refund, aggregate usage and terminal job receipt. Prepared/rejected work releases its hold; accepted unknown work remains held for reconciliation. Interpret is the sole settlement owner; do not double-charge through the model router. Settlement storage failure blocks new admission and leaves accepted jobs for reconciliation. No wallet auto-top-up, Stripe writes or overage billing. An upstream bound violation stops admission and records a discrepancy; it cannot debit beyond reservation/caps. These are internal funding details; public Usage/Turn shapes are unchanged.
+
+Idempotency identity is `(ownerUserId, route+resource, Idempotency-Key)`. Hash canonical payload/media hashes and retain the originally admitted epoch/policy snapshot. Same key/payload returns the existing resource; changed payload returns 409. In-progress returns the existing operationId. Preserve content-lifetime records and longer-lived financial dedupe receipts. A timeout with uncertain upstream outcome requires reconciliation before retry: Azure/OpenRouter do not promise dedupe; a crash after dispatch cannot automatically reissue them. Addis recovers with persisted stable IDs. Disconnect is not proof that accepted work was free.
+
+## Errors
+
+Errors are top-level `Failure`: code, message, requestId, retryable, optional retryAfterMs, operationId and billingUrl. Do not wrap it or substitute invented success. Introspection remains callable with feature disabled or policy missing; return zero allowance and coded unavailable states.
+
+| HTTP | Codes and recovery |
+| --- | --- |
+| 400/422 | invalid-request, language-unsupported, media-invalid: correct input |
+| 401/403/404 | unauthorized, forbidden, not-found: sign in or stop |
+| 402 | credits_required, credits_exhausted, usage-cap-reached: show usage/billing |
+| 409 | revision-conflict, idempotency-conflict, operation-in-progress, outcome-unknown, track-in-use, audio-sequence-gap, media-not-ready: recover current resource/job |
+| 410 | context-expired, replay-expired: refresh source/session |
+| 413 | media-too-large: reduce source |
+| 429 | provider-rate-limited: honor Retry-After/retryAfterMs and preserve job ID |
+| 503 | provider-unconfigured, capability-unverified, provider-unavailable, policy-unconfigured, storage-unavailable, device-capability-required: actionable setup/retry state |
+| 502 | provider-protocol-error: preserve result/job; no blind replay |
+
+WebSocket ticket-expired/ticket-used errors precede close 1008. Log only sanitized codes and request/job IDs, never keys, tickets, media, transcripts or signed URLs. See [configuration, provider protocols and rollout](/operations/interpret).
+
+
+## Agency and human review extension — source candidate
+
+These endpoints are not deployed or runtime verified. `/api/v1/orgs/:org/interpret` requires the caller's verified active Clerk organization, not an org ID supplied as billing authority. API keys cannot assert organization membership. The sponsor pays for agency sessions but cannot read them: transcripts and sources reach agency staff only through a review the controller requested with `shareSources: true`. A session bound to an agency can only request review from that agency. An org admin creates the agency with If-Match 0; its existing wallet sponsor remains server-bound. Staff changes and settings require current manager authority, Idempotency-Key and If-Match. Staff declare language directions; declarations do not certify fluency.
+
+| Route | Behavior |
+|---|---|
+| GET /api/v1/interpret/agencies | Configured public agency directory; no seeded prospects |
+| GET, PUT /api/v1/orgs/:org/interpret | Policy, bounded budget, retention, vocabulary |
+| GET /api/v1/orgs/:org/interpret/staff | Manager staff list |
+| PUT /api/v1/orgs/:org/interpret/staff/:user | Manager role, active state and languagePairs |
+| POST /api/v1/orgs/:org/interpret/presence | Available boolean, 60-second visibility lease |
+| GET, POST /api/v1/orgs/:org/interpret/sessions | Tenant-bound sessions; sponsor is derived on server. Each member may have two active agency sessions; the agency's spend is bounded by its monthly cap, not by the sponsor's personal session limit |
+| GET /api/v1/orgs/:org/interpret/usage | Reserved and settled agency spend; manager only |
+| POST, GET /api/v1/interpret/sessions/:sid/reviews | Explicit consented request and participant status |
+| GET /api/v1/orgs/:org/interpret/reviews | Authorized queue |
+| GET /api/v1/orgs/:org/interpret/reviews/:job | Assigned reviewer or manager; historical content requires shareSources |
+| POST /api/v1/orgs/:org/interpret/reviews/:job/assign | Claim/assignment with current revision and matching declared directions |
+| POST /api/v1/orgs/:org/interpret/reviews/:job/corrections | Append immutable target-language correction |
+| GET /api/v1/orgs/:org/interpret/reviews/:job/contexts/:cid/content | Same consent and assignment checks; bounded original/page media |
+| POST /api/v1/interpret/sessions/:sid/human-room | Explicit consentToAudio, assigned request, private short-lived room credentials |
+| POST /api/v1/orgs/:org/interpret/reviews/:job/complete | Complete assigned review; delete any live human room |
+| POST /api/v1/interpret/sessions/:sid/reviews/:job/cancel | Controller cancels sharing and handoff |
+
+Reviews expire after 30 minutes. Room credentials last 60 seconds for joining; this alone does not disconnect an ongoing room. End, revocation and expiry schedule physical room deletion. Failed cleanup leaves AI paused and retries during maintenance. No credential is persisted in events. Session.assistance reports ai, requested, human or ending. Human entry advances track epochs and revokes old capture connections. Turn.corrections preserves human provenance separately from the original result and saved speech.
+
+### Agency guests (source candidate)
+
+Personal invitations still require accounts. For an agency-funded two-person session, the controller can call `POST /api/v1/interpret/sessions/:sid/guest-invites` with guests enabled and budget available. Keep the link fragment private. The public `POST /api/v1/interpret/guest/join` exchanges the invite ID, secret, client nonce, consent version and language for an in-memory guest bearer. Use that bearer for the session snapshot, track B connection, turns and self-removal only. Live speech arrives over the ticketed socket. Guests cannot replay earlier conversation history or attach saved material.
+
+The controller can call `DELETE /api/v1/interpret/sessions/:sid/guests/:gid` with an invite ID before or after join, or a joined guest or participant ID. The guest limit is 20 turns in 30 minutes. Live recognition and the subsequent translation of that utterance consume one turn together. The service can return `guest-turns-exhausted` or `budget-exhausted` before the time limit.
+
+`GET /api/v1/orgs/:org/interpret/setup-status` returns checklist items for members of the active organization. Agency settings accept `languages` and `guestMaxSpendMicrousd`. A zero limit prevents admission. An absent limit uses remaining monthly headroom.
+
+## Setup and local conversation preview
+
+- `GET` and `PUT /api/v1/interpret/profile` read and replace the caller’s languages, consentVersion, consentAt, onboardedAt and deviceProfile. Provide the consent version and timestamp together. Device preferences confer no access.
+- `POST /api/v1/orgs/:org/interpret/staff-invites` requires an organization admin and an idempotency key. Send email and role (`staff` or `admin`). Success returns 204. After an uncertain response check pending organization invitations before submitting another request.
+- For two-person sessions, setting `conversationMode` to `face_to_face`, `two_headset` or `call` reserves both tracks for the controller. Omit it for a remote guest. A second participant cannot take an occupied track.
+- Display an unreviewed warning for `demoUnreviewed` sessions. A demo grant does not establish language validation.

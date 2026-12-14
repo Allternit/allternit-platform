@@ -22,6 +22,7 @@ import { Log } from "@/shared/util/log"
 import { Session } from "@/runtime/session"
 import { SessionPrompt } from "@/runtime/session/prompt"
 import { SessionStatus } from "@/runtime/session/status"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 import { BackgroundTask } from "@/runtime/session/background-task"
 import { SessionTasks } from "@/runtime/session/session-tasks"
 import { MessageV2 } from "@/runtime/session/message-v2"
@@ -52,6 +53,8 @@ export namespace AgentControl {
     /** The calling session (the parent). */
     sessionID: string
     abort: AbortSignal
+    /** The tool call making this request, when there is one (async tools: a run started from a call returns its result late). */
+    callID?: string
   }
 
   /** How long a settled agent's summary may be in a wait_agents result. */
@@ -407,23 +410,38 @@ export namespace AgentControl {
     parentSessionID: string
     child: Session.Info
     text: string
-  }): Promise<BackgroundTask.Info> {
+    /** The tool call that starts this run. Async calls get the result late; other runs notify the parent. */
+    callID?: string
+  }): Promise<Pick<BackgroundTask.Info, "id">> {
     const previous = await BackgroundTask.latestForChild(input.child.id).catch(() => undefined)
     const description = previous?.description ?? SessionTasks.parseChildTitle(input.child.title).description
     const agent = SessionTasks.parseChildTitle(input.child.title).agent ?? input.child.agentID ?? null
-    const id = Identifier.ascending("task")
-    const row = await BackgroundTask.create({
-      id,
-      parentSessionID: input.parentSessionID,
-      childSessionID: input.child.id,
-      kind: "subagent",
-      description,
-    })
     const childID = input.child.id
-    BackgroundTask.onCancel(id, () => runner.cancel(childID))
+    const handle = AsyncCalls.detach(input.parentSessionID, input.callID, {
+      policy: "explicit",
+      childSessionID: childID,
+      settle: "handle",
+      kill: () => runner.cancel(childID),
+      firstText: (ref) =>
+        `Started ${ref}. The agent run (task_id: ${childID}) is still running; its result will arrive later.`,
+    })
+    const id = handle?.ref ?? Identifier.ascending("task")
+    // With a handle, AsyncCalls owns the BackgroundTask row (kind "tool") and the late result.
+    const row = handle
+      ? { id }
+      : await BackgroundTask.create({
+          id,
+          parentSessionID: input.parentSessionID,
+          childSessionID: input.child.id,
+          kind: "subagent",
+          description,
+        })
+    if (!handle) BackgroundTask.onCancel(id, () => runner.cancel(childID))
 
     const notify = async (status: "completed" | "failed", output: string) =>
-      runner
+      handle
+        ? undefined
+        : runner
         .notifyParent({
           parentSessionID: input.parentSessionID,
           payload: { background_task_id: id, task_id: childID, description, status, output },
@@ -440,11 +458,22 @@ export namespace AgentControl {
       try {
         const text = await runner.turn({ sessionID: childID, text: input.text })
         // An interrupted or cancelled run returns its row unchanged: the parent is not told it finished.
-        const settled = await BackgroundTask.complete(id, text)
-        if (settled.status === "completed") await notify("completed", text)
+        if (handle) {
+          handle.complete({
+            title: description,
+            output: [`task_id: ${childID}`, "", "<task_result>", text, "</task_result>"].join("\n"),
+            metadata: { sessionId: childID },
+          })
+        } else {
+          const settled = await BackgroundTask.complete(id, text)
+          if (settled.status === "completed") await notify("completed", text)
+        }
       } catch (error) {
-        const settled = await BackgroundTask.fail(id, error)
-        if (settled.status === "failed") await notify("failed", settled.error ?? String(error))
+        if (handle) handle.fail(error)
+        else {
+          const settled = await BackgroundTask.fail(id, error)
+          if (settled.status === "failed") await notify("failed", settled.error ?? String(error))
+        }
       } finally {
         await HookDispatcher.emit({
           name: "SubagentStop",
@@ -517,7 +546,7 @@ export namespace AgentControl {
         const state = await SessionTasks.childState(child.id)
         if (isRunning(state.status)) return { action: "resume", target, outcome: "already_running" }
         const text = input.message?.trim() ? `${RESUME_TEXT}\n\n${FOLLOWUP_PREFIX}${input.message}` : RESUME_TEXT
-        const row = await startRun({ parentSessionID: parentID, child, text: `${text}\n${RESULT_INSTRUCTION}` })
+        const row = await startRun({ parentSessionID: parentID, child, callID: input.callID, text: `${text}\n${RESULT_INSTRUCTION}` })
         return { action: "resume", target, outcome: "resumed", run_id: row.id }
       }
       case "followup": {
@@ -531,6 +560,7 @@ export namespace AgentControl {
         const row = await startRun({
           parentSessionID: parentID,
           child,
+          callID: input.callID,
           text: `${FOLLOWUP_PREFIX}${input.message}\n${RESULT_INSTRUCTION}`,
         })
         return { action: "followup", target, outcome: "started", run_id: row.id }

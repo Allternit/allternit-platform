@@ -21,6 +21,11 @@ export interface ToolCallReplyItem {
     state: ToolCallState;
     input?: unknown;
     progressLines: string[];
+    /** Async tool handle (C7). */
+    ref?: string;
+    /** Accumulated progress output of an async tool. */
+    progressOutput?: unknown[];
+    reason?: "cancelled" | "deadline" | "interrupted";
     output?: unknown;
     outputPreview?: unknown;
     error?: string;
@@ -126,6 +131,13 @@ export interface Reply {
     startedAt: number;
     completedAt?: number;
     items: ReplyItem[];
+    /** Async tool calls the run is waiting on; empty/undefined = not waiting. */
+    waitingOn?: Array<{
+      toolCallId: string;
+      toolName: string;
+      ref: string;
+      since: number;
+    }>;
 }
 export type ReplyEvent = {
     type: "reply.started";
@@ -166,12 +178,25 @@ export type ReplyEvent = {
     title?: string;
     ts: number;
 } | {
+    type: "tool_call.running";
+    replyId: string;
+    runId: string;
+    itemId: string;
+    toolCallId: string;
+    ref: string;
+    statusText: string;
+    ts: number;
+} | {
     type: "tool_call.progress";
     replyId: string;
     runId: string;
     itemId: string;
     toolCallId: string;
     statusText: string;
+    /** Async tool still running (C7). */
+    status?: "running";
+    output?: unknown;
+    ref?: string;
     ts: number;
 } | {
     type: "tool_call.completed";
@@ -189,6 +214,14 @@ export type ReplyEvent = {
     itemId: string;
     toolCallId: string;
     error: string;
+    reason?: "cancelled" | "deadline" | "interrupted";
+    ts: number;
+} | {
+    type: "run.waiting";
+    replyId: string;
+    runId: string;
+    /** Empty list = waiting is over. */
+    waitingOn: Array<{ toolCallId: string; toolName: string; ref: string; since: number }>;
     ts: number;
 } | {
     type: "artifact.created";

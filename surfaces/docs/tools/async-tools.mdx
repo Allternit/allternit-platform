@@ -1,0 +1,58 @@
+---
+title: "Async tools"
+description: "Follow long-running jobs, stop one job, and handle late results."
+---
+
+<Note>
+This feature is in development. Availability depends on the engine, the chat client and the selected model route.
+</Note>
+
+Allternit manages the job, tracks progress and delivers the result to the conversation. You can use this with a supported local model or a hosted model. The job system itself requires no Anthropic key.
+
+A slow tool can return a job ID while work continues. Gizzi can use that time for an independent step. When it needs a result, it waits. You can still send a message during the wait.
+
+## Follow or stop a job
+
+Look above the chat composer for the current jobs. The latest update appears on the row. Open **Earlier updates** to read previous tool output. When the assistant sends progress notes, the latest appears above the jobs. Open **Earlier notes** to read the rest. On mobile, open **Jobs** from the tool list. In the terminal, enter `j` while background tasks are running to open the task list.
+
+**Stop** on the composer ends the reply. It leaves detached jobs running. Use **Stop** on a job to cancel that job. **Stop all** in the chat jobs list requests cancellation for each running job. A job may finish before cancellation arrives. Stopping work cannot undo changes a tool already made.
+
+If a job fails or is interrupted, check the last output and any files it changed before starting another run. A stopped remote job may have an unknown outcome.
+
+## Terminal jobs
+
+In interactive Gizzi Code sessions with the wait tool available, eligible shell commands move to the background after 15 seconds. Gizzi can do other work and wait for their results before ending the turn. Commands you explicitly send to the background can outlive the turn. The terminal task list lets you stop a job. Entering a new prompt can interrupt a wait.
+
+## Self-hosted workers
+
+Custom worker tools use the same job manager as built-in tools. A result can resume the turn with its original tool restrictions and custom tool definitions. A result alone cannot authorize another action. Stopping a remote call ends the local wait. Check the worker before retrying if its outcome is unknown.
+
+## Engine settings
+
+Eligible calls detach after 15 seconds by default. A tool can also request background execution immediately. Approval prompts, structured output and wait calls stay in the foreground. A wait expires after 600 seconds by default. That ends one wait, while the job has its own two-hour deadline.
+
+Set `asyncTools` globally or override individual settings for an agent.
+
+```json
+{
+  "asyncTools": {
+    "enabled": true,
+    "autoAfterSeconds": 15,
+    "maxWaitSeconds": 600,
+    "maxCallMinutes": 120,
+    "prewarm": { "enabled": true, "maxMinutes": 60 }
+  }
+}
+```
+
+Eligible direct Anthropic requests can refresh the prompt cache during a wait. Cache operations can incur charges. Set `prewarm.enabled` to `false` to disable refreshes.
+
+## Integration
+
+Keep the original tool call ID and the background task reference separate. The call ID correlates stream events. The reference identifies the durable job. An initial `tool_running` frame may be followed by several `tool_progress` frames. Only `tool_result` or `tool_error` settles the call. A waiting session reports `session_status` with `phase` set to `waiting` and a `waitingOn` list. An empty list clears the indicator.
+
+On supported Claude API, Vertex and Foundry routes, the engine uses the native wait tool and result statuses. Other routes, including Bedrock Converse, can receive labeled results in ordinary tool messages. When the model route changes, Gizzi formats the stored results for that route without rerunning completed tools. Compatible models can receive inline images and PDFs at completion. These labels and provider-added status text take up context. See [the Messages API](/api/platform/messages) for request ordering.
+
+If the provider rejects native async support before returning any output, Gizzi can retry once using ordinary tool messages. A confirmed unsupported-model or account restriction is cached for 24 hours for the same authenticated route and model. A different credential can negotiate independently. A history validation error only affects the current session. Gizzi does not retry partially streamed tool calls through this recovery path.
+
+Check the data policy for the selected route before sending regulated content. A zero data retention setting on a provider does not remove local session history. Do not assume native async tools are available on a HIPAA-configured account.

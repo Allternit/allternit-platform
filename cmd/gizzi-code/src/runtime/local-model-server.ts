@@ -19,24 +19,26 @@
  * - First request for a managed model spawns the server and waits for it.
  * - Switching to a different managed model on the same provider kills the
  *   previous server before starting the new one.
- * - Clean exit (SIGINT/SIGTERM/close) reaps everything via ProcessRegistry.
+ * - Clean exit reaps live children and identity-verified adopted processes.
  * - Abrupt termination (SIGKILL, power loss): the child survives the parent,
  *   so a state file under GlobalPaths.state records what we started. The
  *   next ensure() either adopts the orphan (same model — avoids a long
- *   reload) or kills it (different model), and tracks it in ProcessRegistry
- *   so this session still reaps it on exit. A server on the provider's port
- *   that we did not start is adopted only if it provably serves the requested
- *   model AND its pid can be identified — otherwise ensure() fails rather
- *   than risk killing a foreign process.
+ *   reload) or kills it (different model), only with recorded OS start identity
+ *   and command proof. A server on the provider's port
+ *   that we did not start is never adopted or killed. Persisted ownership
+ *   requires unchanged process identity at every cleanup boundary; adoption
+ *   additionally requires a matching listener and exact served model.
  */
 
 import { spawn, execFileSync, type ChildProcess } from "node:child_process"
-import { openSync, rm as fsRm } from "node:fs"
+import { openSync, closeSync, readFileSync, rm as fsRm } from "node:fs"
 import path from "node:path"
 import { Log } from "@/shared/util/log"
 import { Filesystem } from "@/shared/util/filesystem"
 import { GlobalPaths } from "@/runtime/context/global/paths"
-import { killProcessTree, ProcessRegistry } from "@/runtime/process-registry"
+import { createHash } from "node:crypto"
+import { registerCleanup } from "@/shared/utils/cleanupRegistry"
+import { killProcessTree } from "@/runtime/process-registry"
 
 const log = Log.create({ service: "local-model-server" })
 
@@ -55,6 +57,8 @@ type ServerState = {
   port: number
   log: string
   startedAt: number
+  /** OS start identity and command digest; absent in older state files. */
+  processIdentity?: string
 }
 
 /** Optional per-model overrides (model `options` in gizzi.json). */
@@ -74,7 +78,7 @@ export type ManagedProviderConfig = {
 
 type Spawned = {
   pid: number
-  exit: Promise<{ code: number | null }>
+  exit: Promise<{ code: number | null; error?: string }>
   kill: (signal?: NodeJS.Signals) => void
 }
 
@@ -93,27 +97,33 @@ export type LocalModelServerDeps = {
   defaultStartupTimeoutMs: number
   /** Best-effort pid of the process listening on a port (undefined = unknown). */
   listenerPid: (port: number) => number | undefined
+  /** OS start identity + command digest, undefined when it cannot be proven. */
+  processIdentity: (pid: number) => string | undefined
 }
 
-function spawnToLog(argv: string[], logFile: string): Spawned {
-  // stdio goes straight to the log file — NOT through a parent-held pipe.
-  // A pipe breaks when gizzi is SIGKILLed; the next server write would take
-  // SIGPIPE and wedge the orphan. A file descriptor keeps the daemon
-  // serving so the next session can adopt it.
-  const fd = openSync(logFile, "a")
-  const child: ChildProcess = spawn(argv[0], argv.slice(1), {
-    detached: process.platform !== "win32",
-    stdio: ["ignore", fd, fd],
+export function spawnToLog(argv: string[], logFile: string): Spawned {
+  const fd = openSync(logFile, "a", 0o600)
+  let child: ChildProcess
+  try {
+    child = spawn(argv[0], argv.slice(1), {
+      detached: process.platform !== "win32",
+      stdio: ["ignore", fd, fd],
+    })
+  } finally {
+    // The child owns its duplicated descriptors; the parent never retains one.
+    closeSync(fd)
+  }
+  const exit = new Promise<{ code: number | null; error?: string }>((resolve) => {
+    child.once("error", () => resolve({ code: null, error: "could not launch server binary" }))
+    child.once("exit", (code) => resolve({ code }))
   })
   return {
     pid: child.pid ?? 0,
-    exit: new Promise((resolve) => child.once("exit", (code) => resolve({ code }))),
-    kill: (signal) => {
-      try {
-        child.kill(signal)
-      } catch {
-        // already gone
-      }
+    exit,
+    kill: () => {
+      // A live ChildProcess handle stops authorizing cleanup once it exits.
+      if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+      killProcessTree(child.pid, process.platform !== "win32")
     },
   }
 }
@@ -150,6 +160,37 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+function processIdentity(pid: number): string | undefined {
+  try {
+    let identity: string
+    if (process.platform === "linux") {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      // comm can contain spaces/parentheses; fields after its closing ')' begin at field 3.
+      const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]
+      const command = readFileSync(`/proc/${pid}/cmdline`)
+      if (!startTicks || !command.length) return undefined
+      identity = `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${startTicks}:${command.toString("base64")}`
+    } else if (process.platform === "darwin") {
+      identity = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], {
+        encoding: "utf8", timeout: 2000, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"],
+      }).trim()
+      if (!identity) return undefined
+    } else return undefined
+    return createHash("sha256").update(identity).digest("hex")
+  } catch { return undefined }
+}
+
+const managerCleanups = new Set<() => void>()
+let cleanupInstalled = false
+function registerManagerCleanup(cleanup: () => void): void {
+  managerCleanups.add(cleanup)
+  if (cleanupInstalled) return
+  cleanupInstalled = true
+  const run = () => { for (const fn of managerCleanups) { try { fn() } catch {} } }
+  process.once("exit", run)
+  registerCleanup(async () => run())
+}
+
 const realDeps: LocalModelServerDeps = {
   stateDir: path.join(GlobalPaths.state, "local-model-server"),
   fetchImpl: fetch,
@@ -161,6 +202,7 @@ const realDeps: LocalModelServerDeps = {
   kill: (pid) => killProcessTree(pid, process.platform !== "win32"),
   defaultStartupTimeoutMs: 300_000,
   listenerPid: lsofListenerPid,
+  processIdentity,
 }
 
 function safeName(providerID: string): string {
@@ -174,7 +216,7 @@ function stateFile(deps: LocalModelServerDeps, providerID: string): string {
 async function readState(deps: LocalModelServerDeps, providerID: string): Promise<ServerState | undefined> {
   try {
     const raw = await Filesystem.readJson<ServerState>(stateFile(deps, providerID))
-    if (typeof raw?.pid === "number" && typeof raw?.modelPath === "string" && typeof raw?.port === "number") {
+    if (Number.isSafeInteger(raw?.pid) && raw.pid > 0 && raw.pid !== process.pid && typeof raw?.modelPath === "string" && Number.isSafeInteger(raw?.port) && raw.port > 0 && raw.port <= 65535) {
       return raw
     }
   } catch {
@@ -216,31 +258,50 @@ async function probeModels(deps: LocalModelServerDeps, baseURL: string): Promise
   }
 }
 
-/** The served id matches when it is, or ends with, the configured path —
- * mlx_lm.server reports the absolute --model path it was started with. */
+/** Absolute paths must match in full. A repository id must match in full too;
+ * equal basenames across different directories do not establish identity. */
 export function servedModelMatches(served: string[], modelPath: string): boolean {
-  const normalized = modelPath.replace(/\/$/, "")
-  return served.some(
-    (id) => id === normalized || id.endsWith(normalized) || id.endsWith("/" + path.basename(normalized)),
-  )
+  const normalize = (value: string) => value.replace(/\/+$/, "")
+  const expected = normalize(modelPath)
+  return expected.length > 0 && served.some((id) => normalize(id) === expected)
 }
 
 export function createLocalModelServerManager(deps: LocalModelServerDeps) {
   // Serialize ensure() per provider — concurrent first requests must not
   // double-spawn.
   const locks = new Map<string, Promise<void>>()
+  const live = new Map<string, { child: Spawned; state: ServerState; exited: boolean }>()
+  const adopted = new Map<string, ServerState>()
+
+  function identityMatches(state: ServerState): boolean {
+    return typeof state.processIdentity === "string" && state.processIdentity.length > 0 && deps.processIdentity(state.pid) === state.processIdentity
+  }
+
+  /** Synchronous, bounded shutdown: revalidate orphan identity immediately before signaling. */
+  function cleanup(): void {
+    for (const entry of live.values()) {
+      if (!entry.exited && (!entry.state.processIdentity || identityMatches(entry.state))) entry.child.kill("SIGKILL")
+    }
+    for (const state of adopted.values()) {
+      if (identityMatches(state)) deps.kill(state.pid)
+    }
+    live.clear()
+    adopted.clear()
+    managerCleanups.delete(cleanup)
+  }
 
   async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = locks.get(key) ?? Promise.resolve()
     let release!: () => void
     const next = new Promise<void>((r) => (release = r))
-    locks.set(key, prev.then(() => next))
+    const chained = prev.then(() => next)
+    locks.set(key, chained)
     await prev
     try {
       return await fn()
     } finally {
       release()
-      if (locks.get(key) === next) locks.delete(key)
+      if (locks.get(key) === chained) locks.delete(key)
     }
   }
 
@@ -255,14 +316,23 @@ export function createLocalModelServerManager(deps: LocalModelServerDeps) {
     return ["python3", "-m", "mlx_lm.server"]
   }
 
-  function trackOwnership(providerID: string, pid: number): void {
-    ProcessRegistry.install()
-    ProcessRegistry.track({ pid }, { label: `local-model-server:${providerID}`, group: false })
-  }
-
-  async function killAndClear(providerID: string, pid: number, reason: string): Promise<void> {
-    log.info("killing local model server", { providerID, pid, reason })
-    deps.kill(pid)
+  async function killAndClear(providerID: string, state: ServerState, reason: string): Promise<void> {
+    const entry = live.get(providerID)
+    if (entry && entry.child.pid === state.pid && !entry.exited &&
+        (!entry.state.processIdentity || identityMatches(entry.state))) {
+      // Same-session cleanup uses our retained child handle, never a stale file PID.
+      entry.child.kill("SIGKILL")
+      live.delete(providerID)
+    } else if (identityMatches(state)) {
+      // Recheck the OS start identity/command at the actual kill boundary.
+      deps.kill(state.pid)
+    } else {
+      adopted.delete(providerID)
+      await clearState(deps, providerID)
+      throw new Error(`${providerID}: saved process ownership cannot be verified; refusing to kill it`)
+    }
+    adopted.delete(providerID)
+    log.info("stopped owned local model server", { providerID, pid: state.pid, reason })
     await clearState(deps, providerID)
   }
 
@@ -284,22 +354,30 @@ export function createLocalModelServerManager(deps: LocalModelServerDeps) {
     const child = deps.spawnImpl([...argv, "--model", modelPath, "--port", String(port)], { logFile })
     if (!child.pid) throw new Error(`${providerID}/${modelID}: server failed to start (no pid)`)
 
-    ProcessRegistry.install()
-    ProcessRegistry.track(
-      { pid: child.pid, kill: (s) => child.kill(s as NodeJS.Signals) },
-      { label: `local-model-server:${providerID}`, group: process.platform !== "win32" },
-    )
-
     const startedAt = deps.now()
-    await writeState(deps, providerID, { pid: child.pid, modelPath, port, log: logFile, startedAt })
+    const state: ServerState = { pid: child.pid, modelPath, port, log: logFile, startedAt, processIdentity: deps.processIdentity(child.pid) }
+    const entry = { child, state, exited: false }
+    live.set(providerID, entry)
+    registerManagerCleanup(cleanup)
+    void child.exit.then(() => {
+      entry.exited = true
+      if (live.get(providerID) === entry) live.delete(providerID)
+    })
+    try {
+      await writeState(deps, providerID, state)
+    } catch (error) {
+      if (!entry.exited) child.kill("SIGKILL")
+      live.delete(providerID)
+      throw error
+    }
 
     const timeoutMs = opts.startupTimeoutMs ?? deps.defaultStartupTimeoutMs
     const deadline = startedAt + timeoutMs
-    const exited = child.exit.then(({ code }) => `exited with code ${code ?? "null"}`)
+    const exited = child.exit.then(({ code, error }) => error ?? `exited with code ${code ?? "null"}`)
 
     while (deps.now() < deadline) {
       const models = await probeModels(deps, baseURL)
-      if (models) {
+      if (!entry.exited && models && servedModelMatches(models, modelPath)) {
         log.info("local model server ready", { providerID, modelID, pid: child.pid })
         return child.pid
       }
@@ -310,7 +388,7 @@ export function createLocalModelServerManager(deps: LocalModelServerDeps) {
       }
     }
 
-    await killAndClear(providerID, child.pid, "startup-timeout")
+    await killAndClear(providerID, state, "startup-timeout")
     throw new Error(`${providerID}/${modelID}: server not ready within ${Math.round(timeoutMs / 1000)}s (log: ${logFile})`)
   }
 
@@ -334,45 +412,45 @@ export function createLocalModelServerManager(deps: LocalModelServerDeps) {
       // 1. Reconcile our own state file (covers abrupt-termination orphans).
       const state = await readState(deps, ref.providerID)
       if (state) {
+        const entry = live.get(ref.providerID)
+        const hasLiveHandle = entry?.child.pid === state.pid && !entry.exited &&
+          (!entry.state.processIdentity || identityMatches(entry.state))
         if (deps.isAlive(state.pid)) {
-          if (state.modelPath === modelPath) {
+          // Legacy state without a start identity cannot authorize adoption or a kill.
+          if (!hasLiveHandle && !identityMatches(state)) {
+            adopted.delete(ref.providerID)
+            await clearState(deps, ref.providerID)
+            throw new Error(`${ref.providerID}: saved process ownership cannot be verified; refusing to kill it`)
+          }
+          if (state.modelPath === modelPath && state.port === port) {
             const models = await probeModels(deps, baseURL)
-            if (models) {
-              // Orphan from a killed session, same model — adopt so this
-              // session's exit cleanup reaps it too.
-              log.info("adopting orphaned local model server", { providerID: ref.providerID, pid: state.pid })
-              trackOwnership(ref.providerID, state.pid)
+            if (models && servedModelMatches(models, modelPath) &&
+                (hasLiveHandle
+                  ? !entry.exited && (!entry.state.processIdentity || identityMatches(entry.state))
+                  : deps.listenerPid(port) === state.pid && identityMatches(state))) {
+              if (!hasLiveHandle) {
+                adopted.set(ref.providerID, state)
+                registerManagerCleanup(cleanup)
+              }
               return { managed: true, reused: true, pid: state.pid }
             }
-            // Alive but wedged — kill and restart below.
-            await killAndClear(ref.providerID, state.pid, "unhealthy")
+            await killAndClear(ref.providerID, state, "unhealthy")
           } else {
-            // Model switch — cleanup on switching.
-            await killAndClear(ref.providerID, state.pid, "model-switch")
+            await killAndClear(ref.providerID, state, "model-switch")
           }
         } else {
+          adopted.delete(ref.providerID)
           await clearState(deps, ref.providerID)
         }
       }
 
-      // 2. Port already answering without our state — adopt only if it
-      // provably serves the requested model AND its pid is identifiable;
-      // otherwise refuse rather than risk touching a foreign process.
+      // 2. A listener without proven recorded ownership is always foreign.
       const models = await probeModels(deps, baseURL)
       if (models) {
         if (servedModelMatches(models, modelPath)) {
           const pid = deps.listenerPid(port)
-          if (pid !== undefined && pid !== process.pid) {
-            log.info("adopting existing local model server", { providerID: ref.providerID, pid, modelPath })
-            trackOwnership(ref.providerID, pid)
-            await writeState(deps, ref.providerID, {
-              pid,
-              modelPath,
-              port,
-              log: path.join(deps.stateDir, `${safeName(ref.providerID)}.log`),
-              startedAt: deps.now(),
-            })
-            return { managed: true, reused: true, pid }
+          if (pid !== undefined) {
+            throw new Error(`${ref.providerID}/${ref.modelID}: matching model is served by an unowned process; stop it yourself or select another port`)
           }
           throw new Error(
             `${ref.providerID}/${ref.modelID}: port ${port} serves this model but its process is unknown — ` +
@@ -391,7 +469,7 @@ export function createLocalModelServerManager(deps: LocalModelServerDeps) {
     })
   }
 
-  return { ensure }
+  return { ensure, cleanup }
 }
 
 export const LocalModelServer = createLocalModelServerManager(realDeps)

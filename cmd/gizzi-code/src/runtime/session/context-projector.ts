@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
 
 export type ProjectionAnomaly =
   | { kind: "tool_result_reordered"; toolCallId: string }
@@ -14,12 +15,12 @@ export namespace ContextProjector {
   export function project(input: readonly ModelMessage[]): { messages: ModelMessage[]; anomalies: ProjectionAnomaly[] } {
     const anomalies: ProjectionAnomaly[] = []
     const cleaned = cleanAndMerge(input, anomalies)
-    const resultParts = collectToolResults(cleaned, anomalies)
+    const { results: resultParts, late } = collectToolResults(cleaned, anomalies)
     const emittedResults = new Set<string>()
     const seenCalls = new Set<string>()
     const output: ModelMessage[] = []
 
-    for (const message of cleaned) {
+    for (const [index, message] of cleaned.entries()) {
       if (message.role === "tool") continue
       if (message.role !== "assistant" || !Array.isArray(message.content)) {
         output.push(message)
@@ -37,7 +38,8 @@ export namespace ContextProjector {
       if (content.length) output.push({ ...message, content } as ModelMessage)
 
       const calls = content.filter((part: any) => part.type === "tool-call") as any[]
-      if (!calls.length) continue
+      const lateContent = lateAfter(late.get(index) ?? [], calls, seenCalls, anomalies)
+      if (!calls.length && !lateContent.length) continue
       const toolContent = calls.map((call) => {
         const found = resultParts.get(call.toolCallId)
         if (found) {
@@ -55,7 +57,7 @@ export namespace ContextProjector {
           output: { type: "text", value: "[Tool execution was interrupted before a result was recorded]" },
         }
       })
-      output.push({ role: "tool", content: toolContent } as ModelMessage)
+      output.push({ role: "tool", content: [...toolContent, ...lateContent] } as ModelMessage)
     }
 
     for (const [toolCallId] of resultParts) {
@@ -94,12 +96,49 @@ export namespace ContextProjector {
     })
   }
 
+  /**
+   * Late results of async calls (C2 tag kind "late", PLAN.md S3b) for one
+   * anchor: kept after the anchor's own results. A call gets at most one
+   * result per message, and only after the call itself was sent.
+   */
+  function lateAfter(parts: any[], calls: any[], seenCalls: Set<string>, anomalies: ProjectionAnomaly[]) {
+    const taken = new Set<string>(calls.map((call) => call.toolCallId))
+    return parts.filter((part) => {
+      if (!seenCalls.has(part.toolCallId)) {
+        anomalies.push({ kind: "orphan_tool_result_dropped", toolCallId: part.toolCallId })
+        return false
+      }
+      if (taken.has(part.toolCallId)) {
+        anomalies.push({ kind: "duplicate_tool_result_dropped", toolCallId: part.toolCallId })
+        return false
+      }
+      taken.add(part.toolCallId)
+      return true
+    })
+  }
+
   function collectToolResults(messages: readonly ModelMessage[], anomalies: ProjectionAnomaly[]) {
     const results = new Map<string, { part: unknown; index: number }>()
+    /** Index of the assistant message a late result follows -> its late results (append-only, DD2). */
+    const late = new Map<number, any[]>()
+    let anchor = -1
     messages.forEach((message, index) => {
+      if (message.role === "assistant") anchor = index
       if (message.role !== "tool" || !Array.isArray(message.content)) return
       for (const part of message.content as any[]) {
         if (part.type !== "tool-result" || typeof part.toolCallId !== "string") continue
+        // A late result is a second result for its call: not a duplicate, and
+        // it stays right after the response it was first sent after.
+        if (AsyncToolsContract.readTag(part.providerOptions)?.kind === "late") {
+          if (anchor < 0) {
+            anomalies.push({ kind: "orphan_tool_result_dropped", toolCallId: part.toolCallId })
+            continue
+          }
+          const list = late.get(anchor) ?? []
+          list.push(part)
+          late.set(anchor, list)
+          continue
+        }
         if (results.has(part.toolCallId)) {
           anomalies.push({ kind: "duplicate_tool_result_dropped", toolCallId: part.toolCallId })
           continue
@@ -107,7 +146,7 @@ export namespace ContextProjector {
         results.set(part.toolCallId, { part, index })
       }
     })
-    return results
+    return { results, late }
   }
 
   function cleanAndMerge(input: readonly ModelMessage[], anomalies: ProjectionAnomaly[]) {

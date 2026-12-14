@@ -29,6 +29,7 @@ import { Plugin } from "@/runtime/integrations/plugin"
 import { SessionSandbox } from "@/runtime/context/sandbox/session-sandbox"
 import { Sandbox } from "@/runtime/integrations/shell/sandbox"
 import { VmSession } from "@/runtime/context/vm/vm-session"
+import { AsyncCalls } from "@/runtime/session/async/calls"
 import { BackgroundTask } from "@/runtime/session/background-task"
 import { Identifier } from "@/shared/id/id"
 import { EnvironmentRuntime } from "@/runtime/session/environment/runtime-state"
@@ -132,7 +133,6 @@ export const BashTool = Tool.define("bash", async () => {
       ctx.abort.throwIfAborted()
       const remaining = typeof ctx.extra?.remainingMs === "function" ? ctx.extra.remainingMs() : Infinity
       const timeout = ctx.extra?.guidanceCapabilityToken ? boundedCommandTimeout(params.timeout, remaining) : params.timeout ?? DEFAULT_TIMEOUT
-      if (params.run_in_background && remaining !== Infinity) throw new Error("Background execution cannot outlive this turn's bounded deadline")
       const tree = await parser().then((p) => p.parse(params.command))
       if (!tree) {
         throw new Error("Failed to parse command")
@@ -458,6 +458,7 @@ export const BashTool = Tool.define("bash", async () => {
       if (params.run_in_background) {
         return runInBackground(proc, {
           sessionID: ctx.sessionID,
+          callID: ctx.callID,
           command: params.command,
           description: params.description || params.command,
           redact: (text) => redactor.text(text),
@@ -602,15 +603,50 @@ async function approveEnvSecrets(ctx: Tool.Context, names: string[]): Promise<st
 // task_stop / the cancel route kill its process tree.
 export async function runInBackground(
   proc: ReturnType<typeof spawn>,
-  input: { sessionID: string; command: string; description: string; redact?: (text: string) => string },
+  input: { sessionID: string; callID?: string; command: string; description: string; redact?: (text: string) => string },
 ): Promise<BashResult> {
-  const taskID = Identifier.ascending("task")
   const header = `$ ${input.command}\n`
   let body = ""
   let exited = false
   let cancelled = false
   let pending: ReturnType<typeof setTimeout> | undefined
 
+  // Async tools: the call answers at once with a running result and the shell's
+  // exit is the late result (AsyncCalls owns the BackgroundTask row, kind "tool").
+  const handle = AsyncCalls.detach(input.sessionID, input.callID, {
+    policy: "explicit",
+    settle: "handle",
+    kill: async () => {
+      cancelled = true
+      await Shell.killTree(proc, { exited: () => exited })
+    },
+    firstText: (ref) =>
+      `Started ${ref}. The command is still running; its result will arrive later. Use task_output to read its output and task_stop to stop it.`,
+  })
+  if (handle) {
+    const redactText = input.redact ?? ((text: string) => text)
+    const out = (chunk: Buffer) => handle.progress(redactText(chunk.toString()), "append")
+    proc.stdout?.on("data", out)
+    proc.stderr?.on("data", out)
+    const finish = (error?: string) => {
+      exited = true
+      if (cancelled) return
+      if (error) handle.fail(new Error(error))
+      else handle.complete({ title: input.description, output: "Exited with code 0", metadata: { description: input.description, background: true } })
+    }
+    proc.once("exit", (code, signal) => {
+      if (code === 0) finish()
+      else finish(signal ? `Terminated by ${signal}` : `Exited with code ${code}`)
+    })
+    proc.once("error", (error) => finish(error.message))
+    return {
+      title: input.description,
+      metadata: { output: "", description: input.description, background: true, backgroundTaskID: handle.ref },
+      output: `Started ${handle.ref}. The command is still running; its result will arrive later.`,
+    }
+  }
+
+  const taskID = Identifier.ascending("task")
   await BackgroundTask.create({
     id: taskID,
     parentSessionID: input.sessionID,

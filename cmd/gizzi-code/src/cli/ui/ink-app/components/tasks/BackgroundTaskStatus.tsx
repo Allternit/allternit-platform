@@ -107,7 +107,7 @@ export function BackgroundTaskStatus({
 
   const t9 = <SummaryPill selected={tasksSelected} onClick={onOpenDialog}>{t8}</SummaryPill>;
 
-  const t10 = pillNeedsCta(runningTasks) && <Text dimColor={true}> · {figures.arrowDown} to view</Text>;
+  const t10 = pillNeedsCta(runningTasks) && <Text dimColor={true}> · j ↵ jobs</Text>;
 
   const t11 = <>{t9}{t10}</>;
 

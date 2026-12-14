@@ -62,6 +62,7 @@ pub const BASE: &str = "/api/v2/delivery";
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
         .merge(crew::routes())
+        .merge(crate::routes::service::routes())
         .merge(navigation::routes())
         .merge(sharing::routes())
         .merge(orders::routes())

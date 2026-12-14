@@ -2,8 +2,24 @@ package com.allternit.feature.projects
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.allternit.core.api.ApiResult
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 
 class SpacesBoundaryTest {
+    @Test fun successfulCreateDoesNotBecomeRetryableWhenShelfRefreshFails() = runBlocking {
+        val state = ProjectSpacesState("owner", currentAccount = { "owner" }, request = { method, _, _, _ ->
+            if (method == "POST") ApiResult.Ok(buildJsonObject { put("id", "saved-space") })
+            else ApiResult.HttpError(503, "unavailable", "Retry refresh")
+        })
+        assertTrue(state.change("POST", "spaces", buildJsonObject { put("name", "Studio") }))
+        assertEquals("saved-space", state.selected)
+        assertFalse(state.ready)
+        assertNotNull(state.error)
+        state.load()
+        assertEquals("saved-space", state.selected)
+        assertNotNull(state.error)
+    }
     @Test fun refreshOrRevocationRejectsTheOldShelfResponse() {
         val boundary = SpaceLoadBoundary("owner")
         val before = boundary.ticket()

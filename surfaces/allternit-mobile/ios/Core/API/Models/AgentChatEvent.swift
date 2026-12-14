@@ -129,6 +129,7 @@ enum AgentChatEvent: Decodable, Sendable {
     /// (string-valued fields only — enough to describe the step and join a
     /// subagent call to its task), its title, error and timing.
     struct ToolDetail: Sendable, Equatable {
+        var jobRef: String? = nil
         var input: [String: String] = [:]
         var title: String? = nil
         var error: String? = nil
@@ -269,7 +270,7 @@ enum AgentChatEvent: Decodable, Sendable {
         // content_block_start
         case contentBlock = "content_block"
         // tool_result / tool_error / error
-        case toolCallId, toolName, error
+        case toolCallId, toolName, error, ref, statusText
         // error: the machine code and the usage-limit reset time
         case errorCode = "code"
         case resetAt = "reset_at"
@@ -469,7 +470,17 @@ enum AgentChatEvent: Decodable, Sendable {
                 self = .streamError(message)
             }
 
-        case "tool_progress":
+        case "tool_running", "tool_progress":
+            if let ref = try? container.decode(String.self, forKey: .ref), !ref.isEmpty,
+               let id = try? container.decode(String.self, forKey: .toolCallId) {
+                var detail = ToolDetail()
+                detail.jobRef = ref
+                detail.title = (try? container.decode(String.self, forKey: .output))
+                    ?? (try? container.decode(String.self, forKey: .statusText))
+                self = .toolCall(ToolCall(toolCallId: id,
+                    toolName: (try? container.decode(String.self, forKey: .toolName)) ?? "Tool", detail: detail))
+                return
+            }
             // A running tool's live report: `{toolCallId, toolName, metadata}`.
             // media_generate carries `progress` + `progress_detail` there; the
             // call stays running and keeps the newest metadata.

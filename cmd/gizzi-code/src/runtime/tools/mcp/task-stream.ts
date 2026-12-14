@@ -228,6 +228,18 @@ export namespace McpTaskStream {
     return part
   }
 
+  /** One status line for the model's progress result: status, message, and done/total. */
+  export function progressText(update: McpTaskUpdate): string {
+    const parts: string[] = [`Task ${update.taskId} ${update.status}`]
+    if (update.progress) {
+      const { done, total, label } = update.progress
+      parts.push(total !== undefined ? `${done}/${total}` : String(done))
+      if (label && label !== update.statusMessage) parts.push(label)
+    }
+    if (update.statusMessage) parts.push(update.statusMessage)
+    return parts.join(" - ")
+  }
+
   /** Register a running task so the cancel route can stop it. */
   export function track(taskId: string, controller: AbortController) {
     running.set(taskId, controller)

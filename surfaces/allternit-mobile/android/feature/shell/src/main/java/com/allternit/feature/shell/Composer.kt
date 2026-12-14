@@ -637,6 +637,7 @@ internal fun Composer(
             else -> dictateWithPermission()
         }
     }
+    var voiceOptionsOpen by remember { mutableStateOf(false) }
     // Voice mode: the microphone priming sheet first when the system dialog is still pending (iOS voiceModeTapped).
     val startVoice = com.allternit.feature.chat.voice.rememberPrimedPermission(com.allternit.feature.chat.voice.AppPermission.Microphone) { onVoiceMode?.invoke() }
 
@@ -951,7 +952,7 @@ internal fun Composer(
                             .testTag("composerVoice")
                             .clickable(role = Role.Button, onClickLabel = "Live") {
                                 Haptics.perform(view, Haptics.Kind.Tap)
-                                startVoice()
+                                voiceOptionsOpen = true
                             }
                             .semantics { contentDescription = "Live" },
                         contentAlignment = Alignment.Center,
@@ -983,7 +984,7 @@ internal fun Composer(
                             .testTag("composerVoice")
                             .clickable(enabled = onVoiceMode != null, role = Role.Button, onClickLabel = "Start a call") {
                                 Haptics.perform(view, Haptics.Kind.Tap)
-                                startVoice()
+                                voiceOptionsOpen = true
                             }
                             .semantics { contentDescription = "Start a call" },
                         contentAlignment = Alignment.Center,
@@ -1024,6 +1025,22 @@ internal fun Composer(
             dictateWithPermission()
         }
     }
+
+    // Enter language assistance from voice, without starting another pipeline.
+    if (voiceOptionsOpen) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { voiceOptionsOpen = false },
+        title = { Text(com.allternit.feature.chat.voice.SpeechCatalog.name) },
+        text = { Text("Talk to Allternit or get help across languages.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                voiceOptionsOpen = false
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("allternit://interpret")).setPackage(context.packageName))
+            }) { Text(com.allternit.feature.chat.voice.SpeechCatalog.modes.getValue("translation")) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { voiceOptionsOpen = false; startVoice() }) { Text(com.allternit.feature.chat.voice.SpeechCatalog.modes.getValue("conversation")) }
+        },
+    )
 
     if (watchSheet) WatchEventSheet(watchSessionId, onDismiss = { watchSheet = false })
     if (usageSheet) com.allternit.feature.settings.UsageHybridSheet(onDismiss = { usageSheet = false })

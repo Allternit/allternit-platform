@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sparse package (package with external location) that gives AllternitDeviceHost.exe
+  package identity. Approved by Eoj 2026-12-11 (DECISIONS Q5). It holds only this
+  manifest and the logos; the exe stays in the Desktop install folder
+  (resources/device-win), which is the ExternalLocation given at registration.
+  Capabilities: appointments, contacts (general-use), location (device), runFullTrust
+  (required for a mediumIL win32 app). No restricted calendar capability: writes go
+  to an app-owned "Allternit" calendar (AppCalendarsReadWrite).
+  Publisher MUST equal the signing certificate subject; prepare-device-win.cjs sets it.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+  <Identity Name="Allternit.DeviceHost" Publisher="CN=Allternit" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Allternit</DisplayName>
+    <PublisherDisplayName>Allternit</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <uap:Capability Name="appointments"/>
+    <uap:Capability Name="contacts"/>
+    <DeviceCapability Name="location"/>
+  </Capabilities>
+  <Applications>
+    <Application Id="DeviceHost" Executable="AllternitDeviceHost.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Allternit" Description="Allternit device access"
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"
+                          AppListEntry="none"/>
+    </Application>
+  </Applications>
+</Package>

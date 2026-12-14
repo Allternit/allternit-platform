@@ -10,8 +10,8 @@ import type { Command } from '../../commands.js'
 const delivery = {
   type: 'local-jsx',
   name: 'delivery',
-  description: 'Delivery crew: today, load [truck], week, add <photo>, texts, open <crew-link>, login, workspace <id>',
-  argumentHint: 'today | load [truck] | week | add <photo path> | texts | open <crew-link> | login | workspace <id>',
+  description: 'Delivery crew: service_summary <order>, links <order>, app [order], today, load [truck], week, add <photo>, texts, open <crew-link>, login, workspace <id>',
+  argumentHint: 'service_summary <order> | links <order> | app [order] | today | load [truck] | week | add <photo path> | texts | open <crew-link> | login | workspace <id>',
   load: () => import('./delivery.js'),
 } satisfies Command
 

@@ -31,6 +31,8 @@ enum ReplyEventType: String, Codable, Sendable {
     case replyTextDelta = "reply.text.delta"
     case replyReasoningDelta = "reply.reasoning.delta"
     case toolCallStarted = "tool_call.started"
+    case toolCallRunning = "tool_call.running"
+    case runWaiting = "run.waiting"
     case toolCallProgress = "tool_call.progress"
     case toolCallCompleted = "tool_call.completed"
     case toolCallFailed = "tool_call.failed"
@@ -92,12 +94,27 @@ struct ToolCallStartedEvent: Decodable, Sendable {
     let ts: Double
 }
 
+struct RunWaitingEvent: Decodable, Sendable {
+    struct Job: Decodable, Sendable {
+        let toolCallId: String
+        let toolName: String
+        let ref: String
+        let since: Double
+    }
+    let replyId: String
+    let runId: String
+    let waitingOn: [Job]
+    let ts: Double
+}
+
 struct ToolCallProgressEvent: Decodable, Sendable {
     let replyId: String
     let runId: String
     let itemId: String
     let toolCallId: String
     let statusText: String
+    let ref: String?
+    let status: String?
     let ts: Double
 }
 
@@ -116,6 +133,7 @@ struct ToolCallFailedEvent: Decodable, Sendable {
     let itemId: String
     let toolCallId: String
     let error: String
+    let reason: String?
     let ts: Double
 }
 
@@ -263,7 +281,10 @@ enum ReplyEvent: Decodable, Sendable {
     case replyTextDelta(ReplyTextDeltaEvent)
     case replyReasoningDelta(ReplyReasoningDeltaEvent)
     case toolCallStarted(ToolCallStartedEvent)
+    case runWaiting(RunWaitingEvent)
+    case toolCallRunning(ToolCallProgressEvent)
     case toolCallProgress(ToolCallProgressEvent)
+    case unknown(String)
     case toolCallCompleted(ToolCallCompletedEvent)
     case toolCallFailed(ToolCallFailedEvent)
     case artifactCreated(ArtifactCreatedEvent)
@@ -296,11 +317,8 @@ enum ReplyEvent: Decodable, Sendable {
         let container = try decoder.container(keyedBy: DiscriminatorKey.self)
         let rawType = try container.decode(String.self, forKey: .type)
         guard let type = ReplyEventType(rawValue: rawType) else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .type,
-                in: container,
-                debugDescription: "Unknown ReplyEvent type '\(rawType)'"
-            )
+            self = .unknown(rawType)
+            return
         }
 
         switch type {
@@ -314,6 +332,10 @@ enum ReplyEvent: Decodable, Sendable {
             self = .replyReasoningDelta(try ReplyReasoningDeltaEvent(from: decoder))
         case .toolCallStarted:
             self = .toolCallStarted(try ToolCallStartedEvent(from: decoder))
+        case .runWaiting:
+            self = .runWaiting(try RunWaitingEvent(from: decoder))
+        case .toolCallRunning:
+            self = .toolCallRunning(try ToolCallProgressEvent(from: decoder))
         case .toolCallProgress:
             self = .toolCallProgress(try ToolCallProgressEvent(from: decoder))
         case .toolCallCompleted:

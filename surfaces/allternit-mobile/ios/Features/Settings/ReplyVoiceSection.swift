@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Voice › Reply voice: the on-device Kokoro voice bots answer
+/// Settings › Speech › Reply voice: the on-device Kokoro voice bots answer
 /// in (iOS 18+ devices). Download/remove the ~190 MB pack and pick the voice
 /// used when a bot has no voice of its own.
 struct ReplyVoiceSection: View {

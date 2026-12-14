@@ -1,6 +1,6 @@
 # Agent Activity — Web Phase 1 Task
 
-Read `docs/learnings/AGENT_ACTIVITY_WEB_MAP.md` first, and open `docs/agent-activity-design/mockup-v3.html` in a browser (or read its source) for the full visual/interaction design — status colors, keyboard shortcuts (`j`/`k`/`Enter`/`1`/`2`/`a`/`Esc`), the typed review-card logic (code-diff vs. plain decision), reservation/guard visibility treatment, accessibility details (`prefers-reduced-motion`, `sr-only` status labels, focus rings). That mockup is the design spec — translate its visual/interaction intent into this app's real component conventions (see below), don't rebuild it as a standalone styled page.
+Read `docs/learnings/AGENT_ACTIVITY_WEB_MAP.md` first, and open `docs/archive/agent-activity-design/mockup-v3.html` in a browser (or read its source) for the full visual/interaction design — status colors, keyboard shortcuts (`j`/`k`/`Enter`/`1`/`2`/`a`/`Esc`), the typed review-card logic (code-diff vs. plain decision), reservation/guard visibility treatment, accessibility details (`prefers-reduced-motion`, `sr-only` status labels, focus rings). That mockup is the design spec — translate its visual/interaction intent into this app's real component conventions (see below), don't rebuild it as a standalone styled page.
 
 **Framing constraint from the product owner, non-negotiable**: the full thread view must be a real routed page, not content living inside the quick-access panel/modal. This was explicit, corrective feedback on the previous design pass.
 

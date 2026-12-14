@@ -89,6 +89,7 @@ fun ArtifactAppsRow(
         loadAppShelf().onSuccess { rows = it; failed = false; onRows(it) }.onFailure { failed = true }
     }
     Column(Modifier.fillMaxWidth().testTag("artifactsYourApps"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SiteCapabilitiesButton()
         Text("Your apps", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).semantics { contentDescription = "Your apps" })
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 14.dp)) {
             item(key = "make") {

@@ -140,6 +140,8 @@ pub mod runtime_events;
 pub mod status_snapshot;
 pub mod bots_pause;
 pub mod messages_mac;
+/// Holds for Mac device writes (native Mac host contract §8).
+pub mod device_mac_holds;
 pub mod runtime_viewer;
 pub mod voice_calls;
 pub mod platform_agents;

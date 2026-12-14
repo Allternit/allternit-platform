@@ -1,6 +1,6 @@
 # Agent Activity — Web Phase 1 Map
 
-Source: product owner directive ("all surfaces will need to build out mail monitor/rails mail into a real tool instead of dev"), refined through two design mockups (`docs/agent-activity-design/mockup-v2.html`, `mockup-v3.html`, audit in `AUDIT_NOTES.md`) and one piece of explicit feedback on v3: **"I don't like how the drill-down is in the modal."** This map exists to fix that specifically — full-thread detail must be a real page, not content trapped inside the quick-access slide-over panel.
+Source: product owner directive ("all surfaces will need to build out mail monitor/rails mail into a real tool instead of dev"), refined through two design mockups (`docs/archive/agent-activity-design/mockup-v2.html`, `mockup-v3.html`, audit in `AUDIT_NOTES.md`) and one piece of explicit feedback on v3: **"I don't like how the drill-down is in the modal."** This map exists to fix that specifically — full-thread detail must be a real page, not content trapped inside the quick-access slide-over panel.
 
 ## What already exists (don't rebuild from scratch)
 

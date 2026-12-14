@@ -892,6 +892,16 @@ jobs:
         run: node scripts/prepare-system-one.cjs
         working-directory: surfaces/allternit-desktop
 
+      - name: Build Windows device host (native-mac step 17)
+        # native/device-win -> resources/device-win (win extraResources). The sparse
+        # identity package (.msix) is packed and signed only when WIN_CSC_LINK is set
+        # (Gate G-W); without it the host ships alone and reports needs_setup.
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/prepare-device-win.cjs
+        working-directory: surfaces/allternit-desktop
+
       - name: Install desktop dependencies
         # Deps are already installed by the earlier workspace-wide pnpm
         # install. Use pnpm (not npm): npm reifies over pnpm's symlinked

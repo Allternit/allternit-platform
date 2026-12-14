@@ -3729,17 +3729,29 @@ components:
             properties:
               role: { type: string, enum: [user, assistant] }
               content:
-                description: A string or blocks of type text, image, tool_use or tool_result.
+                description: |
+                  A string or blocks of type text, image, tool_use or tool_result.
+                  For async custom tools, send tool_result blocks first, one per
+                  tool_use_id per message. Set status to running, completed or
+                  failed. Omit is_error when sending status. Include the wait
+                  tool in the initial tools list for running or late results.
                 oneOf: [{ type: string }, { type: array, items: { type: object, additionalProperties: true } }]
         tools:
           type: array
           items:
             type: object
-            required: [name, input_schema]
-            properties:
-              name: { type: string }
-              description: { type: string }
-              input_schema: { type: object, additionalProperties: true }
+            oneOf:
+              - required: [name, input_schema]
+                properties:
+                  type: { type: string, const: custom }
+                  name: { type: string }
+                  description: { type: string }
+                  input_schema: { type: object, additionalProperties: true }
+              - required: [type, name]
+                properties:
+                  type: { type: string, const: wait_20261101 }
+                  name: { type: string, const: wait }
+                  max_wait_seconds: { type: integer, minimum: 1, maximum: 86400 }
         tool_choice: { type: object, additionalProperties: true }
         max_tokens: { type: integer, minimum: 1 }
         temperature: { type: number }

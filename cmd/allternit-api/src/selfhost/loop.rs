@@ -523,6 +523,45 @@ impl TurnRunner for GizziTurnRunner {
         Ok(())
     }
 
+    async fn tool_call(
+        &self,
+        st: &SelfHostState,
+        session: &SessionRecord,
+        call_id: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), ApiError> {
+        let gizzi = st
+            .store
+            .get_session(&session.id)
+            .await
+            .ok()
+            .and_then(|s| s.gizzi_session_id)
+            .or_else(|| session.gizzi_session_id.clone());
+        let Some(g) = gizzi else {
+            return Ok(match call_id {
+                Some(_) => (404, json!({ "error": "unknown_call" })),
+                None => (200, json!([])),
+            });
+        };
+        let g = urlencoding::encode(&g);
+        let (method, path, body) = match call_id {
+            Some(c) => (
+                "POST",
+                format!("/v1/session/{g}/tool-calls/{}/cancel", urlencoding::encode(c)),
+                Some(body.unwrap_or_else(|| json!({}))),
+            ),
+            None => ("GET", format!("/v1/session/{g}/tool-calls?status=running"), None),
+        };
+        let dir = self.inner.session_dir(&session.id);
+        match self.inner.call(method, &path, Some(&dir), body.as_ref(), Some(Duration::from_secs(10))).await {
+            Ok(v) => Ok((200, if v.is_null() && call_id.is_none() { json!([]) } else { v })),
+            Err(GizziError::Http(code, text)) => {
+                Ok((code, serde_json::from_str(&text).unwrap_or_else(|_| json!({ "error": text }))))
+            }
+            Err(e) => Err(ApiError::unavailable("agent_loop_unavailable", e.to_string())),
+        }
+    }
+
     fn running_turns(&self) -> usize {
         self.inner.turns.lock().unwrap_or_else(|e| e.into_inner()).len()
     }

@@ -20,7 +20,8 @@ struct ProjectsListView: View {
 
     @StateObject private var projectStore = ProjectStore.shared
     @AppStorage("allternit.spaces.beta") private var spacesEnabled = false
-    @State private var spaceSelection = "private"
+    @ObservedObject private var workspaceContext = NativeWorkspaceContext.shared
+    private var spaceSelection: String { workspaceContext.activeSelection }
     @State private var teamProjectIds: Set<String> = []
     @State private var barHidden = false
     @StateObject private var library = ProjectsLibraryStore.shared
@@ -416,7 +417,7 @@ struct ProjectsListView: View {
     private var pageContent: some View {
         let projects = filteredProjects
         if spacesEnabled {
-            NativeSpacesShelf(projects: allProjects, selection: $spaceSelection, teamProjectIds: $teamProjectIds)
+            NativeSpacesShelf(projects: allProjects, selection: Binding(get: { workspaceContext.activeSelection }, set: { workspaceContext.select($0) }), teamProjectIds: $teamProjectIds)
                 .padding(.bottom, 12)
         }
         if !spacesEnabled || spaceSelection == "private" {

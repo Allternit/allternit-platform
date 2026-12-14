@@ -72,20 +72,21 @@ impl SherpaEngine {
         self
     }
 
-    fn stt_model(opts: &SttOptions) -> SttModel {
-        match opts.model.as_str() {
-            "accurate" => SttModel::Parakeet,
-            _ => SttModel::Moonshine,
-        }
+    fn stt_model(opts: &SttOptions) -> Result<SttModel, EngineError> {
+        // Session core validates the profile before constructing an engine.
+        crate::speech::local_stt_model(&opts.model)
+            .and_then(|id| SttModel::parse(Some(id)).ok())
+            .ok_or_else(|| EngineError::unavailable("Unknown Speech recognition profile"))
     }
-
 }
 
 impl EngineFactory for SherpaEngine {
     fn info(&self, stt: &SttOptions) -> EngineInfo {
         EngineInfo {
             kind: self.kind,
-            stt_model: Self::stt_model(stt).id().to_string(),
+            stt_model: Self::stt_model(stt)
+                .map(|m| m.id().to_string())
+                .unwrap_or_else(|_| stt.model.clone()),
             tts_model: KOKORO_DIR.into(),
             vad_model: "silero-vad".into(),
             turn_model: SMART_TURN_MODEL_ID.into(),
@@ -95,12 +96,15 @@ impl EngineFactory for SherpaEngine {
     }
 
     fn stt(&self, opts: &SttOptions) -> Result<Box<dyn StreamingStt>, EngineError> {
-        let model = Self::stt_model(opts);
+        let model = Self::stt_model(opts)?;
         self.stt.prepare(model).map_err(EngineError::unavailable)?;
         Ok(Box::new(SherpaStt {
             engine: self.stt.clone(),
             model,
-            stream: self.stt.segment_stream(model).map_err(EngineError::unavailable)?,
+            stream: self
+                .stt
+                .segment_stream(model)
+                .map_err(EngineError::unavailable)?,
             decoded_at: 0,
             last_interim: None,
         }))
@@ -255,8 +259,11 @@ struct SherpaTts {
 impl SherpaTts {
     /// The custom voice `voice`, with consent confirmed within `RECHECK_AFTER`.
     fn custom_voice(&mut self, voice: &str) -> Result<&OpenVoice, EngineError> {
-        let id = voice.strip_prefix(crate::custom_voice::CUSTOM_PREFIX).unwrap_or(voice);
-        let fresh = matches!(&self.open, Some((o, at)) if o.id == id && at.elapsed() < RECHECK_AFTER);
+        let id = voice
+            .strip_prefix(crate::custom_voice::CUSTOM_PREFIX)
+            .unwrap_or(voice);
+        let fresh =
+            matches!(&self.open, Some((o, at)) if o.id == id && at.elapsed() < RECHECK_AFTER);
         if !fresh {
             let still = match self.custom.authorize(self.owner.as_deref(), voice) {
                 Ok(g) => g,

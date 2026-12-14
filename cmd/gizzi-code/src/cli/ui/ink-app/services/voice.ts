@@ -191,8 +191,8 @@ export async function checkVoiceDependencies(): Promise<{
   installCommand: string | null
 }> {
   // Native audio module (cpal) handles everything on macOS, Linux, and Windows
-  const napi = await loadAudioNapi()
-  if (napi.isNativeAudioAvailable()) {
+  const napi = await loadAudioNapi().catch(() => null)
+  if (napi?.isNativeAudioAvailable()) {
     return { available: true, missing: [], installCommand: null }
   }
 
@@ -237,8 +237,8 @@ export type RecordingAvailability = {
 // result over the TCC status API, which can be unreliable for ad-hoc
 // signed or cross-architecture binaries (e.g., x64-on-arm64).
 export async function requestMicrophonePermission(): Promise<boolean> {
-  const napi = await loadAudioNapi()
-  if (!napi.isNativeAudioAvailable()) {
+  const napi = await loadAudioNapi().catch(() => null)
+  if (!napi?.isNativeAudioAvailable()) {
     return true // non-native platforms skip this check
   }
 
@@ -265,8 +265,8 @@ export async function checkRecordingAvailability(): Promise<RecordingAvailabilit
   }
 
   // Native audio module (cpal) handles everything on macOS, Linux, and Windows
-  const napi = await loadAudioNapi()
-  if (napi.isNativeAudioAvailable()) {
+  const napi = await loadAudioNapi().catch(() => null)
+  if (napi?.isNativeAudioAvailable()) {
     return { available: true, reason: null }
   }
 
@@ -338,12 +338,12 @@ export async function startRecording(
   logForDebugging(`[voice] startRecording called, platform=${process.platform}`)
 
   // Try native audio module first (macOS, Linux, Windows via cpal)
-  const napi = await loadAudioNapi()
+  const napi = await loadAudioNapi().catch(() => null)
   const nativeAvailable =
-    napi.isNativeAudioAvailable() &&
+    napi?.isNativeAudioAvailable() &&
     (process.platform !== 'linux' || (await linuxHasAlsaCards()))
   const useSilenceDetection = options?.silenceDetection !== false
-  if (nativeAvailable) {
+  if (nativeAvailable && napi) {
     // Ensure any previous recording is fully stopped
     if (nativeRecordingActive || napi.isNativeRecordingActive()) {
       napi.stopNativeRecording()

@@ -87,6 +87,8 @@ export function AgentFormPage(): React.ReactNode {
   const [systemPrompt, setSystemPrompt] = useState("");
   const [temperature, setTemperature] = useState("0.7");
   const [maxIterations, setMaxIterations] = useState("10");
+  const [asyncEnabled, setAsyncEnabled] = useState(false);
+  const [budget, setBudget] = useState("");
   const [rawJson, setRawJson] = useState("");
   const [models, setModels] = useState<ConsoleModel[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -110,11 +112,12 @@ export function AgentFormPage(): React.ReactNode {
         existing.agentView && typeof existing.agentView === "object" ? (existing.agentView as Record<string, unknown>) : null;
       return {
         ...existing,
+        asyncTools: asyncEnabled ? { enabled: true, budgetCents: Number(budget) } : { enabled: false },
         botBrain: { ...prevBrain, runtime: runtimeId, access, modelRef: brain },
         agentView: prevView ?? { view: "allternit", look: "terminal" },
       };
     },
-    [agent, runtimeId, access]
+    [agent, runtimeId, access, asyncEnabled, budget]
   );
 
   // Tools section.
@@ -175,6 +178,9 @@ export function AgentFormPage(): React.ReactNode {
         ]);
         if (!active) return;
         setAgent(loaded);
+        const jobs = loaded.config?.asyncTools as { enabled?: boolean; budgetCents?: number } | undefined;
+        setAsyncEnabled(jobs?.enabled === true);
+        setBudget(String(jobs?.budgetCents ?? ""));
         setName(loaded.name);
         setModel(loaded.model);
         // allternit-api keeps runtime/access in config.botBrain, like bots.
@@ -330,6 +336,7 @@ export function AgentFormPage(): React.ReactNode {
           } catch (err) {
             throw new SyntaxError(`Config JSON is invalid: ${(err as Error).message}`);
           }
+          validateAsyncBudget(payload.config);
           const { tool_permissions, mcp_connector_ids, ...agentBody } = payload;
           if (isEdit && agentId) {
             await patchAgent(agentId, agentBody);
@@ -344,6 +351,7 @@ export function AgentFormPage(): React.ReactNode {
             });
           }
         } else {
+          validateAsyncBudget(buildConfig(model));
           if (!name.trim()) throw new Error("Name is required.");
           // A blank brain saves the Cloud default (`default: true` row, else FALLBACK_MODEL_ID).
           const brain = model.trim() || defaultModelId;
@@ -537,6 +545,17 @@ export function AgentFormPage(): React.ReactNode {
                   className={cn(INPUT_CLASS, "resize-y font-mono text-[12px]")}
                 />
               </div>
+              <fieldset className="space-y-3 rounded-xl border border-[var(--border)] p-4">
+                <legend className="px-1 text-sm font-semibold">Async tools</legend>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" role="switch" checked={asyncEnabled} onChange={e => setAsyncEnabled(e.target.checked)} />
+                  Keep working while tools run
+                </label>
+                <p className="text-xs text-[var(--text-secondary)]">Applies to new Claude Managed Agents sessions. Anthropic bills your linked account.</p>
+                {asyncEnabled && <label className="block text-sm">Session budget in US cents
+                  <input className={INPUT_CLASS} type="number" min={1} step={1} required value={budget} onChange={e => setBudget(e.target.value)} />
+                </label>}
+              </fieldset>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <label htmlFor="agent-temperature" className="text-[12px] font-semibold text-[var(--text-secondary)]">
@@ -804,3 +823,10 @@ export function AgentFormPage(): React.ReactNode {
 }
 
 export default AgentFormPage;
+
+function validateAsyncBudget(config: unknown) {
+  const jobs = (config as { asyncTools?: { enabled?: boolean; budgetCents?: number } } | undefined)?.asyncTools;
+  if (jobs?.enabled && (!Number.isSafeInteger(jobs.budgetCents) || (jobs.budgetCents ?? 0) < 1)) {
+    throw new Error("Enter a positive whole number of US cents for the session budget.");
+  }
+}

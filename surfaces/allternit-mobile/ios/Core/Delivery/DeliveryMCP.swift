@@ -59,3 +59,43 @@ enum DeliveryMCP {
         return text.joined(separator: "\n\n")
     }
 }
+
+/// Only navigation IDs may cross into Safari. Dispatch retrieves private links there.
+enum DeliveryService {
+    static func appURL(workspace: String, order: String?) -> URL? {
+        guard workspace.wholeMatch(of: /dlw_[A-Za-z0-9_-]{1,124}/) != nil,
+              var url = URLComponents(string: "https://ai.allternit.com/app/vendor/delivery") else { return nil }
+        var items = [URLQueryItem(name: "workspace", value: workspace)]
+        if let order {
+            guard order.wholeMatch(of: /dlo_[A-Za-z0-9_-]{1,124}/) != nil else { return nil }
+            items.append(URLQueryItem(name: "order", value: order))
+        }
+        url.queryItems = items
+        return url.url
+    }
+
+    static func summary(workspace: String, order: String) async throws -> String {
+        let unavailable = DeliveryError(status: 403, code: "unavailable", message: "Service summary unavailable.")
+        guard appURL(workspace: workspace, order: order) != nil,
+              OutboxStore.deliveryWorkspaceId == workspace else { throw unavailable }
+        let reply = try await DeliveryMCP.call(method: "tools/call", params: .object([
+            "name": .string("delivery_service"),
+            "arguments": .object(["op": .string("service_summary"), "workspace_id": .string(workspace), "order_id": .string(order)])
+        ]))
+        guard OutboxStore.deliveryWorkspaceId == workspace, reply.at("isError") != .bool(true),
+              let data = reply.at("structuredContent"),
+              let status = data.at("status")?.jString,
+              status.wholeMatch(of: /[A-Za-z][A-Za-z0-9_-]{0,47}/) != nil else { throw unavailable }
+        var lines = [status.replacingOccurrences(of: "_", with: " ").capitalized]
+        func price(_ key: String) -> String? {
+            guard case .number(let cents)? = data.at("estimate")?.at(key),
+                  cents.isFinite, cents >= 0, cents.rounded() == cents else { return nil }
+            return (cents / 100).formatted(.currency(code: "USD"))
+        }
+        if let approved = price("approved_cents") { lines.append("Approved quote · \(approved)") }
+        else if let low = price("low_cents"), let high = price("high_cents") { lines.append("Estimate · \(low)–\(high)") }
+        else { lines.append("Quote pending review") }
+        if let files = data.at("media")?.jArray { lines.append("Files · \(files.count)") }
+        return lines.joined(separator: "\n")
+    }
+}

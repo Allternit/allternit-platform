@@ -16,7 +16,7 @@ gizzi swarm "add type hints to calc.py" --workers 2 --brain claude-cli/claude-so
 
 Run it from inside the git repo the workers should change. For each worker Gizzi:
 
-1. makes a worktree next to the repo (`<repo>-<swarm>-w1`) on branch `swarm/<swarm>/w1`, from the commit you're on;
+1. makes a worktree in the `worktrees/` folder next to the repo when there is one, otherwise next to the repo (`<repo>-<swarm>-w1`), on branch `swarm/<swarm>/w1`, from the commit you're on;
 2. adds the worker to the team file `.allternit/teams/<swarm>/team.yaml` and runs `agents up` with that worktree as its workdir;
 3. waits for its pane to be ready, then sends it the task with a note saying which worker it is and which branch to commit to.
 

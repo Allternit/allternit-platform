@@ -14,6 +14,7 @@ struct ToolCallRecord: Identifiable, Equatable, Sendable {
     let id: String
     var toolName: String
     var state: State
+    var jobRef: String? = nil
     /// String-valued input fields (description, subagent_type, path, …).
     var input: [String: String] = [:]
     var title: String? = nil
@@ -126,9 +127,10 @@ extension ToolCallRecord {
             default: state = .done
             }
             return ToolCallRecord(
-                id: part.id ?? "\(name)-\(index)",
+                id: part.callID ?? part.id ?? "\(name)-\(index)",
                 toolName: name,
                 state: state,
+                jobRef: part.jobRef,
                 input: part.state?.input ?? [:],
                 title: part.state?.title,
                 error: part.state?.error,
@@ -156,6 +158,7 @@ extension MessageRecord {
             call.toolName = name.isEmpty ? call.toolName : name
             call.state = state
             if let detail {
+                call.jobRef = detail.jobRef ?? call.jobRef
                 if let out = detail.output { call.output = out }
                 if !detail.input.isEmpty { call.input = detail.input }
                 call.title = detail.title ?? call.title
@@ -176,6 +179,7 @@ extension MessageRecord {
                 id: id,
                 toolName: name,
                 state: state,
+                jobRef: detail?.jobRef,
                 input: detail?.input ?? [:],
                 title: detail?.title,
                 error: detail?.error,
