@@ -2,7 +2,7 @@
 import type { IngestPayload, ProbeResult, Status } from "../contract/types";
 import { handleAdmin } from "./admin";
 import { type Mailer, bindingMailer, composeEmail, planAlerts } from "./alerts";
-import { type Fetcher, probeAll } from "./check";
+import { type BoundService, type Fetcher, boundFetcher, probeAll } from "./check";
 import { renderFeed } from "./feed";
 import { renderPage } from "./page";
 import { type ComponentRecord, step } from "./state";
@@ -35,6 +35,7 @@ export interface Env {
   ALERT_TO?: string;
   ALERT_FROM?: string;
   SITE_URL?: string;
+  SERVICES_HOOKS?: BoundService;
   [k: string]: unknown;
 }
 
@@ -59,7 +60,10 @@ export async function runTick(env: Env, now: Date, deps: TickDeps = {}): Promise
   const db = env.DB;
   const ctx = await loadTickContext(db, now);
   const targets = cloudflareTargets(TARGETS);
-  const results = await probeAll(targets, deps.fetcher ?? fetch);
+  const fetcher =
+    deps.fetcher ??
+    boundFetcher({ "allternit-services-hooks.allternitpbc.workers.dev": env.SERVICES_HOOKS });
+  const results = await probeAll(targets, fetcher);
 
   const prev = new Map<string, ComponentRecord>();
   for (const [id, c] of ctx.components) prev.set(id, { status: c.status, last_change: c.last_change, machine: c.machine });
