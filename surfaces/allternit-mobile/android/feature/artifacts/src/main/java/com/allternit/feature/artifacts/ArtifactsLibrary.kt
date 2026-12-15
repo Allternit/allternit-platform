@@ -547,6 +547,7 @@ fun ArtifactsLibraryScreen(
                 chip == ShowChip.Pages -> item(key = "pages", span = full) {
                     PagesList()
                 }
+                chip == ShowChip.Apps && shown.isEmpty() && appRows.isNotEmpty() -> Unit
                 chip == ShowChip.Apps && store.loaded && shown.isEmpty() -> item(key = "noapps", span = full) {
                     FriendlyState(FriendlyStyle.Empty, "No apps yet", "Make an artifact into an app from its menu, or start one with Make an app.", actionTitle = "Make an app", onAction = { makeAppPage = true }) {
                         Icon(painterResource(DesignR.drawable.deck_page), null, tint = c.textSecondary)

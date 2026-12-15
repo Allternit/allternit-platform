@@ -21,7 +21,7 @@ struct ArtifactAppsRow: View {
         // loads even while it is hidden (no apps yet).
         VStack(alignment: .leading, spacing: 0) {
             SiteCapabilitiesButton()
-            if !model.loaded || model.failure != nil || !model.yours.isEmpty { shelf }
+            if !model.loaded || model.failure != nil || !model.artifactShelf.isEmpty { shelf }
         }
         .task { await model.refresh() }
     }
@@ -39,10 +39,10 @@ struct ArtifactAppsRow: View {
                             .frame(width: Self.cardWidth, height: 64)
                             .accessibilityLabel("Loading your apps")
                     }
-                    ForEach(model.yours) { row in appCard(row) }
+                    ForEach(model.artifactShelf) { row in appCard(row) }
                 }
             }
-            if let failure = model.failure, model.yours.isEmpty {
+            if let failure = model.failure, model.artifactShelf.isEmpty {
                 HStack(spacing: 6) {
                     Text("Couldn’t load your apps.")
                         .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))

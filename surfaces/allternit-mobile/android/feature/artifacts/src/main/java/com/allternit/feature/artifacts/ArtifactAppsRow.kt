@@ -42,7 +42,7 @@ import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 
-/** One row of `GET apps` `yours` (the same shelf the ACI Apps page reads, feature/computer AciAppsShelf). */
+/** One row of the combined Artifacts shelf (the same shelf the ACI Apps page reads, feature/computer AciAppsShelf). */
 data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean) {
     /** An artifact app's slug is the artifact id. */
     val artifactId: String? get() = slug.takeIf { kind == "artifact" && it.isNotBlank() }
@@ -57,7 +57,13 @@ data class AppShelfRow(val kind: String, val slug: String, val name: String, val
 
 /** Loads the person's own apps for the Artifacts page. `null` = not loaded yet, failure keeps the last rows. */
 suspend fun loadAppShelf(): Result<List<AppShelfRow>> = when (val r = LibraryNet.get("apps")) {
-    is ApiResult.Ok -> Result.success(r.value.obj.list("yours").map(AppShelfRow::from))
+    is ApiResult.Ok -> {
+        val yours = r.value.obj.list("yours").map(AppShelfRow::from)
+        val installed = r.value.obj.list("servers").map(AppShelfRow::from)
+            .filter { it.installed && it.kind == "vendor" && it.slug.matches(Regex("[A-Za-z0-9_-]+")) }
+            .map { it.copy(link = "/app/vendor/" + it.slug) }
+        Result.success((yours + installed).distinctBy { it.kind to it.slug })
+    }
     else -> Result.failure(IllegalStateException(r.friendly("load your apps")))
 }
 

@@ -1867,6 +1867,10 @@
       ],
       "decisions": [
         {
+          "on": "2026-12-15",
+          "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name."
+        },
+        {
           "on": "2026-12-03",
           "note": "Answer pages in Artifacts (Eoj): pages the answer-me-with-html tool builds show under a Pages chip. artifacts.allternit.com keeps no public index (pages are unlisted); the list is read on the user's computer by allternit-api GET /api/v1/answer-pages and /answer-pages/:id/html from ~/.answer-me-with-html (artifacts-manifest.json + published/ + pages/). Cards preview the real page in a sandboxed iframe. Docs: guides/artifacts, api/answer-pages."
         },

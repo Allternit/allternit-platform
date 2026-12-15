@@ -224,3 +224,10 @@ async fn install_writes_granted_capabilities_as_an_array_of_names() {
     let (_, again) = call(&state, "POST", &path, json!({ "granted_tier": "app" })).await;
     assert_eq!(again["needs_consent"], false, "{again}");
 }
+
+#[test]
+fn crew_name_requires_one_unambiguous_active_workspace() {
+    assert_eq!(crew_shelf_name(&["  North Depot ".into()]), "North Depot");
+    assert_eq!(crew_shelf_name(&[" ".into()]), "Delivery crew");
+    assert_eq!(crew_shelf_name(&["North".into(), "South".into()]), "Delivery crew");
+}
