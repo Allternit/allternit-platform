@@ -574,6 +574,36 @@ struct ComposerView: View {
     }
 
 
+    /// Code opens from Chat only in the Chats tab, in chat mode.
+    private var canOpenCode: Bool { modeStore.activeTab == .chats && mode == .chat }
+
+    private var codePick: ((String) -> Void)? {
+        guard canOpenCode else { return nil }
+        return { previous in openCode(previous: previous) }
+    }
+
+    private func linkCodeThread(id: String, title: String) {
+        linkedThread = (id: id, title: title, owner: sessionId)
+    }
+
+    private var openCodeButton: some View {
+        Button {
+            openCode(previous: ChatRuntimeStore.shared.runtimeId)
+        } label: {
+            Image(systemName: "terminal").frame(width: 32, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open Gizzi Code")
+        .accessibilityIdentifier("chat.openCode")
+        .fullScreenCover(isPresented: $codePresented, onDismiss: {
+            if let priorChatRuntime { ChatRuntimeStore.shared.runtimeId = priorChatRuntime }
+            resumeCodeId = nil
+            priorChatRuntime = nil
+        }) {
+            ChatCodeCover(resumeId: resumeCodeId, link: linkCodeThread(id:title:))
+        }
+    }
+
     private var chipsGroup: some View {
         Group {
             if let chatBot {
@@ -581,29 +611,11 @@ struct ComposerView: View {
             } else {
                 // Harness & Bots 2.0: Runtime + Brain in every chat.
                 HStack(spacing: 4) {
-                    if modeStore.activeTab == .chats && mode == .chat {
-                        Button {
-                            openCode(previous: ChatRuntimeStore.shared.runtimeId)
-                        } label: {
-                            Image(systemName: "terminal").frame(width: 32, height: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open Gizzi Code")
-                        .accessibilityIdentifier("chat.openCode")
-                        .fullScreenCover(isPresented: $codePresented, onDismiss: {
-                            if let priorChatRuntime { ChatRuntimeStore.shared.runtimeId = priorChatRuntime }
-                            resumeCodeId = nil
-                            priorChatRuntime = nil
-                        }) {
-                            ChatCodeCover(resumeId: resumeCodeId) { id, title in
-                                linkedThread = (id, title, sessionId)
-                            }
-                        }
-                    }
+                    if canOpenCode { openCodeButton }
                     ComposerChatChips(
                         iconOnly: !isExpanded,
                         hasActiveSession: hasActiveSession,
-                        onCodePick: modeStore.activeTab == .chats && mode == .chat ? openCode(previous:) : nil,
+                        onCodePick: codePick,
                         onBrain: { isModelPickerPresented = true }
                     )
                 }

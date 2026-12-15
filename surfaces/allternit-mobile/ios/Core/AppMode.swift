@@ -191,8 +191,12 @@ final class AppModeStore: ObservableObject {
     @Published var automationKind: AutomationKind = .overview
 
     // An embedded Code screen starts in Code without changing the saved shell mode.
+    // Its own defaults suite, so mode changes inside the embedded screen never
+    // overwrite the saved shell mode the app opens with.
     init(embeddedMode: ShellMode) {
-        self.shellMode = embeddedMode
+        self.defaults = UserDefaults(suiteName: "com.allternit.embedded-shell") ?? UserDefaults()
+        self.pickedMode = embeddedMode == .bots ? .home : embeddedMode
+        self.botsRail = embeddedMode == .bots
         self.mode = embeddedMode.appMode
         self.activeTab = embeddedMode.rootTab
     }
