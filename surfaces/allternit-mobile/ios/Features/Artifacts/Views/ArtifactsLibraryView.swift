@@ -650,7 +650,7 @@ struct ArtifactsLibraryView: View {
                 ArtifactAppsRow(model: appsModel, meta: appMeta, onOpen: openApp)
                     .padding(.vertical, 4)
             }
-            if show != .plans && show != .pages { sectionLabel(show == .apps ? "Apps" : show == .shared ? "Shared with you" : "Your artifacts").padding(.bottom, -4) }
+            if show != .plans && show != .pages && !(show == .apps && items.isEmpty) { sectionLabel(show == .apps ? "Apps" : show == .shared ? "Shared with you" : "Your artifacts").padding(.bottom, -4) }
             if show != .plans && show != .pages, let tile = selectedTile { newRow(tile) }
             if show != .plans && show != .pages && !store.archived && !filtered {
                 ForEach(launcher.editorSessions) { session in
@@ -664,6 +664,8 @@ struct ArtifactsLibraryView: View {
                 }
             } else if show == .pages {
                 PagesListView()
+            } else if show == .apps && !store.archived && items.isEmpty && !appsModel.artifactShelf.isEmpty {
+                EmptyView() // Installed apps are already visible in the shelf above.
             } else if !(items.isEmpty && store.phase == .loaded && !filtered && !store.archived && !launcher.editorSessions.isEmpty) {
                 libraryBody
             }

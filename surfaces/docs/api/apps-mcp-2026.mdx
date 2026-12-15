@@ -44,7 +44,7 @@ Capability names in `granted_capabilities` and the snapshot are `storage`, `ai`,
 | `PUT /api/v2/artifacts/{id}/app` | Owner only. Body `{name, icon?, tier, install_scope?, tools?, skill_ref?, pinned_version?, export_mcp?}`. Unknown fields are refused. `422 invalid_install_scope`. |
 | `PATCH /api/v2/artifacts/{id}/app` | Owner only. Send `{version, expected_version, auto_publish}`. A stale publication, incompatible format or changed capability snapshot returns 409. No change to the slug, access list, tools or install tier. |
 | `GET /api/v2/public/apps/{slug}` | Public app record. `404` for private apps; `410` when killed; `install` and `install_reason` (`tier_too_high`, `org_only`); `no-store`. |
-| `GET /api/v1/apps` | The shelf: `{yours, servers}`. Rows are `{kind, provenance, tier, installed, pinned, link, slug}` with provenance `you`, `org` or `shared`. |
+| `GET /api/v1/apps` | Returns `yours` and `servers`. Artifacts includes all `yours` rows and installed `servers` rows. Deduplicate by kind and reference. The catalog retains uninstalled servers. A single active delivery membership uses the workspace name. Multiple matches keep the generic crew label. Opening a card uses the existing grant and launch route. |
 | `POST /api/v1/apps/{kind}/{ref}/install` | Body `{granted_tier, pinned?, consent?}`. Returns `{install, needs_consent, requested_tier?, added_capabilities?}`. `403 tier_not_allowed` above the cap. |
 | `DELETE /api/v1/apps/{kind}/{ref}/install` | `204`. |
 | `POST /api/v1/apps/{kind}/{ref}/pin`, `PATCH .../install` | Body `{pinned}`. |
