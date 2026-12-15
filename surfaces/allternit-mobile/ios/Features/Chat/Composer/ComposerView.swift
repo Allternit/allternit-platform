@@ -23,6 +23,8 @@ enum ComposerDeckVariant: Equatable {
 /// the Desktop deck: "◆ Agent mode ⌃ · details | ⊞ Templates ⌃" in the tray
 /// under the card and, in a bot session, the tabs tray above it (item 64).
 struct ComposerView: View {
+    @StateObject private var subscriptions = ThreadSubscriptions()
+    @Environment(\.scenePhase) private var subscriptionPhase
     @Binding var inputText: String
     /// The text after a typed "@" (nil = no @ at the caret): drives the @ picker.
     @State private var mentionQuery: String? = nil
@@ -284,9 +286,31 @@ struct ComposerView: View {
                 inputText = "/\(skill.id) "
             }
             limitStrip
+            if showSubscriptions {
+                subscriptionNotice
+                if isTerminal { subscriptionChip }
+            }
+            if let error = subscriptions.error, subscriptions.id == sessionId {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
 
             // Watching rows (live / webhook / poll) for this chat, when it has any.
             McpWatchStrip(sessionId: sessionId)
+            if let link = linkedThread, link.owner == sessionId, mode == .chat, chatBot == nil {
+                Button {
+                    resumeCodeId = link.id
+                    openCode(previous: ChatRuntimeStore.shared.runtimeId)
+                } label: {
+                    Label(link.title, systemImage: "terminal")
+                        .font(.system(size: 13, design: .monospaced))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Resume the linked Gizzi Code session")
+            }
 
             if let armedPhoneName {
                 HStack {
@@ -441,6 +465,11 @@ struct ComposerView: View {
         .sheet(isPresented: $isModelPickerPresented) {
             ModelPickerSheet(modelStore: modelStore)
         }
+        .task(id: "\(sessionId ?? "")|\(isStreaming)|\(subscriptionPhase)") {
+            if subscriptionPhase == .active {
+                await subscriptions.load(isStreaming ? nil : sessionId)
+            }
+        }
         .sheet(isPresented: $isMicPrimingPresented) {
             PermissionPrimingSheet(permission: .microphone) { onVoiceMode() }
         }
@@ -533,13 +562,63 @@ struct ComposerView: View {
         }
     }
 
+    @State private var linkedThread: (id: String, title: String, owner: String?)?
+    @State private var resumeCodeId: String?
+    @State private var codePresented = false
+    @State private var priorChatRuntime: String?
+
+    private func openCode(previous: String) {
+        priorChatRuntime = previous
+        keyboardFocused = false
+        codePresented = true
+    }
+
+
+    /// Code opens from Chat only in the Chats tab, in chat mode.
+    private var canOpenCode: Bool { modeStore.activeTab == .chats && mode == .chat }
+
+    private var codePick: ((String) -> Void)? {
+        guard canOpenCode else { return nil }
+        return { previous in openCode(previous: previous) }
+    }
+
+    private func linkCodeThread(id: String, title: String) {
+        linkedThread = (id: id, title: title, owner: sessionId)
+    }
+
+    private var openCodeButton: some View {
+        Button {
+            openCode(previous: ChatRuntimeStore.shared.runtimeId)
+        } label: {
+            Image(systemName: "terminal").frame(width: 32, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open Gizzi Code")
+        .accessibilityIdentifier("chat.openCode")
+        .fullScreenCover(isPresented: $codePresented, onDismiss: {
+            if let priorChatRuntime { ChatRuntimeStore.shared.runtimeId = priorChatRuntime }
+            resumeCodeId = nil
+            priorChatRuntime = nil
+        }) {
+            ChatCodeCover(resumeId: resumeCodeId, link: linkCodeThread(id:title:))
+        }
+    }
+
     private var chipsGroup: some View {
         Group {
             if let chatBot {
                 ComposerAgentChips(bot: chatBot, iconOnly: !isExpanded)
             } else {
                 // Harness & Bots 2.0: Runtime + Brain in every chat.
-                ComposerChatChips(iconOnly: !isExpanded, hasActiveSession: hasActiveSession) { isModelPickerPresented = true }
+                HStack(spacing: 4) {
+                    if canOpenCode { openCodeButton }
+                    ComposerChatChips(
+                        iconOnly: !isExpanded,
+                        hasActiveSession: hasActiveSession,
+                        onCodePick: codePick,
+                        onBrain: { isModelPickerPresented = true }
+                    )
+                }
             }
         }
     }
@@ -636,7 +715,10 @@ struct ComposerView: View {
         .overlay(alignment: .topTrailing) {
             Group {
                 if !isTerminal {
-                    chipsGroup
+                    HStack(spacing: 4) {
+                        chipsGroup
+                        if showSubscriptions { subscriptionChip }
+                    }
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
                 }
             }
@@ -2367,5 +2449,128 @@ struct RuntimeTargetChip: View {
         .background(Color("FillNeutral"), in: Capsule())
         .overlay(Capsule().stroke(Color("BorderSubtle")))
         .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor
+private final class ThreadSubscriptions: ObservableObject {
+    struct Choices: Decodable {
+        let accounts: [String]
+        let tool, current, revision: String?
+        let paused, approaching: Bool?
+        let resetAt: Double?
+    }
+    struct Pick: Encodable {
+        let name: String
+        let revision: String
+        let shareRecentText = true
+    }
+    @Published var view: Choices?
+    @Published var saving = false
+    @Published var error: String?
+    @Published var id: String?
+    private var generation = 0
+    var alternatives: [String] { view?.accounts.filter { $0 != view?.current } ?? [] }
+
+    func load(_ target: String?) async {
+        generation += 1
+        let request = generation
+        if id != target { error = nil; view = nil; id = target }
+        guard let target, target.hasPrefix("ses_") else { return }
+        let data: Choices? = try? await APIClient.shared.get(path: "agent-sessions/\(target)/subscriptions")
+        if request == generation && !Task.isCancelled { view = data }
+    }
+
+    func choose(_ name: String) {
+        guard !saving, let id, let revision = view?.revision, alternatives.contains(name) else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await APIClient.shared.post(path: "agent-sessions/\(id)/subscriptions", body: Pick(name: name, revision: revision))
+            } catch {
+                if id == self.id { self.error = "Could not switch. Check the login and try again." }
+            }
+            if id == self.id { await load(id) }
+        }
+    }
+}
+
+private extension ComposerView {
+    var showSubscriptions: Bool {
+        !isStreaming && subscriptions.id == sessionId && !subscriptions.alternatives.isEmpty
+    }
+
+    var subscriptionChip: some View {
+        subscriptionMenu(label: subscriptions.view?.current ?? "Account")
+    }
+
+    func subscriptionMenu(label: String) -> some View {
+        Menu {
+            Section("This thread · Shares recent text and project access") {
+                ForEach(subscriptions.view?.accounts ?? [], id: \.self) { name in
+                    Button { subscriptions.choose(name) } label: {
+                        if name == subscriptions.view?.current { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
+                    }.disabled(name == subscriptions.view?.current)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Circle().fill(subscriptions.view?.paused == true || subscriptions.view?.approaching == true ? Theme.statusWarning : Color.green).frame(width: 6, height: 6)
+                Text(subscriptions.saving ? "Switching…" : label).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9))
+            }
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(Color("TextPrimary"))
+            .padding(.horizontal, 8).frame(height: 26).background(Color("FillNeutral"), in: Capsule())
+            .frame(maxWidth: 124).fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
+        }.disabled(subscriptions.saving)
+    }
+
+    @ViewBuilder var subscriptionNotice: some View {
+        if let view = subscriptions.view, view.paused == true || view.approaching == true {
+            HStack(spacing: 8) {
+                Image(systemName: "hourglass").foregroundStyle(Theme.statusWarning)
+                VStack(alignment: .leading) {
+                    Text(view.paused == true ? "Usage limit reached" : "Nearing usage limit")
+                    if let time = view.resetAt {
+                        Text("Resets at \(Date(timeIntervalSince1970: time / 1000), style: .time)").foregroundStyle(.secondary)
+                    }
+                }.font(.caption)
+                Spacer(minLength: 0)
+                if view.paused == true, subscriptions.alternatives.count == 1, let name = subscriptions.alternatives.first {
+                    Button("Continue with \(name)") { subscriptions.choose(name) }
+                        .font(.caption.weight(.medium)).buttonStyle(.borderedProminent)
+                        .tint(Color("TextPrimary")).foregroundStyle(Color(uiColor: .systemBackground))
+                        .disabled(subscriptions.saving)
+                } else { subscriptionMenu(label: "Switch account") }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// Present over the current conversation so its draft and scroll position survive.
+private struct ChatCodeCover: View {
+    let resumeId: String?
+    let link: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var codeMode = AppModeStore(embeddedMode: .code)
+    @State private var sessionId: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button { dismiss() } label: {
+                Label("Chat", systemImage: "chevron.left").frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            CodeModeView(isSidebarOpen: Binding(get: { false }, set: { if $0 { dismiss() } }),
+                         selectedSessionId: $sessionId, onChatLink: link)
+                .environmentObject(codeMode)
+                .onAppear { sessionId = resumeId }
+        }
     }
 }

@@ -97,10 +97,13 @@ and capability set aren't.
   manually or the dev server serves a permanent PostCSS error overlay (HTTP
   200 on the shell, but the page never actually renders — easy to
   misdiagnose as a backend problem).
-- **iOS builds need `Frameworks/Mesh.xcframework`**, which is
-  gitignored/not checked in — copy it from a working checkout
-  (`surfaces/allternit-mobile/ios/Frameworks/`) before building in a fresh
-  worktree.
+- **iOS builds need four prebuilt XCFrameworks** that are gitignored:
+  `Frameworks/{Mesh,libgit2,SherpaOnnxC}.xcframework` and
+  `Packages/OnDeviceLLM/Frameworks/llama.xcframework`. A fresh worktree fails
+  with "There is no XCFramework found". Clone them in with `cp -c -R` from
+  `~/.allternit/state/train/ios-frameworks/` (the train's copies), or rebuild
+  them with the `fetch-*.sh` scripts beside each folder. Mesh is also built at
+  `infrastructure/mesh/tsnet-ios/Mesh.xcframework`.
 - **iOS defaults to "Allternit Cloud" pairing mode**, not local — pass
   `ALLTERNIT_API_BASE_URL=http://127.0.0.1:8013/api/v1` at `xcodebuild`
   time (build-time, not a launch arg) to point a simulator build at a local

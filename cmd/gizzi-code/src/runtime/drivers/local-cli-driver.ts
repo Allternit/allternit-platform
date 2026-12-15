@@ -49,6 +49,7 @@ import os from "node:os"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
 import { CliBackgroundTasks } from "@/runtime/session/cli-background-tasks"
+import { isolate } from "./subscriptions"
 import { CliAccounts } from "@/runtime/drivers/cli-accounts"
 import { ProcessRegistry } from "@/runtime/process-registry"
 import { acpGateDecision } from "@/runtime/drivers/acp-gate"
@@ -2844,6 +2845,9 @@ function mergeEnv(base: NodeJS.ProcessEnv, extra?: Record<string, string>): Node
   if (extra) {
     for (const [key, value] of Object.entries(extra)) {
       env[key] = value
+    }
+    for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) {
+      if (extra[key] !== undefined) isolate(env, key, extra[key])
     }
   }
   return env

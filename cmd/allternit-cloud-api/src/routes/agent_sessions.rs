@@ -26,7 +26,7 @@
 use axum::{
     extract::{DefaultBodyLimit, Path, RawQuery, State},
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Router,
 };
@@ -58,6 +58,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
             "/api/v1/agent-sessions/:id/messages",
             get(list_messages).post(send_message),
         )
+        .route("/api/v1/agent-sessions/:id/subscriptions", get(thread_subscriptions).post(thread_subscriptions))
         .route("/api/v1/agent-sessions/:id/abort", post(abort_session))
         // The background-tasks pane: what a session delegated, one task,
         // and stopping it.
@@ -320,6 +321,19 @@ async fn sync_sessions(
     .await
 }
 
+async fn thread_subscriptions(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    method: axum::http::Method,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Ok(axum::http::StatusCode::BAD_REQUEST.into_response());
+    }
+    relay_agent_sessions_request(&state, &headers, method.as_str(), format!("/api/v1/agent-sessions/{id}/subscriptions"), &body).await
+}
+
 async fn abort_session(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
@@ -521,6 +535,8 @@ mod tests {
             ("GET", "/api/v1/agent-sessions/sess_1/messages"),
             ("POST", "/api/v1/agent-sessions/sess_1/messages"),
             ("GET", "/api/v1/agent-sessions/sync"),
+            ("GET", "/api/v1/agent-sessions/sess_1/subscriptions"),
+            ("POST", "/api/v1/agent-sessions/sess_1/subscriptions"),
             ("POST", "/api/v1/agent-sessions/sess_1/abort"),
             ("GET", "/api/v1/agent-sessions/sess_1/tasks"),
             ("GET", "/api/v1/agent-sessions/sess_1/background-tasks/tsk_1"),

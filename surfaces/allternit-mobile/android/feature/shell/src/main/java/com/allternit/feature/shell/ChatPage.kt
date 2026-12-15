@@ -84,6 +84,8 @@ internal fun ChatPage(
     onNewChat: () -> Unit,
     onDeleted: () -> Unit,
     onOpenSection: (RailRow) -> Unit,
+    onOpenCode: (() -> Unit)? = null,
+    linkedCode: Pair<String, () -> Unit>? = null,
     onOpenSettings: () -> Unit,
     /** Settings › Connections (the Claude organization row), from a refusal card. */
     onOpenConnections: () -> Unit = onOpenSettings,
@@ -261,6 +263,7 @@ internal fun ChatPage(
             com.allternit.feature.chat.GuidanceControl(chat)
             com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
         } else ChatScreen(
+            subscriptionInComposer = true,
             viewModel = chat,
             backend = backend,
             callbacks = callbacks,
@@ -282,6 +285,8 @@ internal fun ChatPage(
                 com.allternit.feature.chat.voice.VoiceBarSlot(voiceHost, onEnd = endVoice)
                 Composer(
                     watchSessionId = chat.currentSessionId,
+                    onOpenCode = onOpenCode,
+                    linkedCode = linkedCode,
                     terminalSwitch = terminalSwitch,
                     models = models,
                     noComputer = store.noComputer,

@@ -143,6 +143,7 @@ struct ComposerChatChips: View {
     var iconOnly = false
     /// The chat already has a session (a runtime pick then opens a fresh chat).
     let hasActiveSession: Bool
+    var onCodePick: ((String) -> Void)? = nil
     /// Kept for the composer hosts' signature. The model sheet now opens from
     /// the picker's "Model options, effort and limits" row.
     let onBrain: () -> Void
@@ -233,7 +234,9 @@ struct ComposerChatChips: View {
         // drop the brain text instead of overflowing.
         .fixedSize(horizontal: computer == nil, vertical: true)
         .sheet(isPresented: $isPickerPresented, onDismiss: {
-            if hasActiveSession, store.runtimeId != runtimeAtOpen {
+            if store.runtimeId != runtimeAtOpen, runtime?.category == "coding", let onCodePick {
+                onCodePick(runtimeAtOpen)
+            } else if hasActiveSession, store.runtimeId != runtimeAtOpen {
                 NotificationCenter.default.post(name: .shellNewChat, object: nil)
             }
         }) {

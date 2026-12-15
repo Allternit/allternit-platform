@@ -14,6 +14,20 @@ OUT="$HERE/build/Allternit Native.app"
 ENTITLEMENTS="$IOS/AllternitMac/AllternitMac.entitlements"
 
 CONFIGURATION="${CONFIGURATION:-Release}"
+
+# The AllternitMac packages need Swift tools 6.2 (Xcode 26; markdownview 3.0.0).
+# The Desktop release job stays on the macos-15 runner, whose default is Xcode
+# 16.4 (Zig can't link against the macOS 26 SDK), so use the newest Xcode 26
+# install for this build only. A Mac with just Xcode.app, or an explicit
+# DEVELOPER_DIR, is left alone. Run 49278431228 failed without this.
+if [ -z "${DEVELOPER_DIR:-}" ]; then
+  XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
+  if [ -n "$XCODE26" ]; then
+    export DEVELOPER_DIR="$XCODE26/Contents/Developer"
+    echo "Using $XCODE26 for the Mac host build."
+  fi
+fi
+
 xcodebuild -project "$IOS/Allternit.xcodeproj" -scheme AllternitMac -configuration "$CONFIGURATION" \
   -derivedDataPath "$DD" build
 
