@@ -5,7 +5,13 @@ description: 'The open-weights catalog Allternit apps read, and how a downloaded
 
 ## Overview
 
-[Freeweights](https://freeweights.allternit.com) is a public catalog of open-weights models. Each entry has a signed manifest that lists the files, their sizes and their sha256 hashes at a pinned commit. Allternit apps read this catalog to show models, and the Local Engine checks every file it downloads against it.
+[Freeweights](https://freeweights.allternit.com) is a public catalog of open-weights models. Signed entries include file sizes and SHA-256 hashes at a pinned commit. Link-only entries direct you to the publisher for terms and files. Allternit apps read this catalog to show models. The Local Engine checks signed downloads against the manifest.
+
+### When a release appears
+
+Freeweights checks Hugging Face for new models and changes to older repositories. A new commit can change documentation alone. The importer compares available weight hashes and queues revisions separately from additions. Format, license, content, quality and inclusion rules apply before publication.
+
+Until a reviewed catalog release ships, clients keep reading the previous pin. Compare the commit on the model page with the publisher’s revision if you need a particular release. See [what gets listed](https://freeweights.allternit.com/docs/inclusion/).
 
 Freeweights is separate from the apps. Its repository is [github.com/Allternit/freeweights](https://github.com/Allternit/freeweights). Its command line tool, `fw`, installs with `brew install allternit/tap/fw` or `pip install allternit-freeweights`.
 
