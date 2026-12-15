@@ -783,6 +783,7 @@ internal fun Composer(
                                 if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = false, terminalSwitch = terminalSwitch)
                                 ModelChip(models = models, open = pickerOpen, iconOnly = false, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                             }
+                            com.allternit.feature.chat.SubscriptionChip()
                         }
                     }
                 }
@@ -889,6 +890,7 @@ internal fun Composer(
                         if (runtimeTarget == null) PlainChatRuntimeChip(models, iconOnly = true, terminalSwitch = terminalSwitch)
                         ModelChip(models = models, open = pickerOpen, iconOnly = true, runtimeName = runtimeTarget?.second, runtimeId = runtimeTarget?.first) { pickerOpen = true }
                     }
+                    com.allternit.feature.chat.SubscriptionChip()
                     if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                         "Show tools", "composerTools") { setDeckFolded(false) }
                 }

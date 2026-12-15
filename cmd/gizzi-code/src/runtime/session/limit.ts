@@ -1,5 +1,6 @@
 import { Session } from "@/runtime/session"
 import { Config } from "@/runtime/context/config/config"
+import { selection } from "../drivers/subscriptions"
 import { ProviderQuotas, type QuotaWindow } from "@/runtime/providers/quota"
 import { Log } from "@/shared/util/log"
 
@@ -148,6 +149,9 @@ export namespace SessionLimit {
     providerID: string,
     modelID?: string,
   ): Promise<(QuotaWindow & { resetAt: string; source: string }) | undefined> {
+    // Provider-wide readings describe the stock login only. Actual turn limits still apply.
+    const profile = await selection(session.id, providerID)
+    if (profile && profile.name !== "main") return
     const result = await ProviderQuotas.get(providerID).catch(() => undefined)
     if (result?.status !== "ok") return
     const t = await thresholds()

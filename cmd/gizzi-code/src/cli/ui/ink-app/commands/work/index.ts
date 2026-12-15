@@ -68,6 +68,14 @@ export const connections = {
   load: () => import('./connections.js'),
 } satisfies Command
 
+export const subs = {
+  type: 'local-jsx',
+  name: 'subs',
+  description: 'Choose a subscription for this Allternit chat',
+  argumentHint: '[session-id]',
+  load: () => import('./subs.js'),
+} satisfies Command
+
 export const spaces = {
   type: 'local-jsx', name: 'spaces',
   description: 'Beta workspaces: select a named Space; sessions and personal tools stay account-wide',

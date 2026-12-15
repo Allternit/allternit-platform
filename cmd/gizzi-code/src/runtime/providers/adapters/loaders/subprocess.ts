@@ -19,6 +19,7 @@ import { CliBridge } from "@/runtime/integrations/cli-bridge"
 import { extractSystemText } from "@/runtime/providers/adapters/loaders/system-text"
 import { imageAttachmentNote } from "@/runtime/providers/adapters/loaders/cli-image-attachments"
 import { Server } from "@/runtime/server/server"
+import { recentText, selection, signedIn, subscriptionEnv } from "@/runtime/drivers/subscriptions"
 import { VendorSession } from "@/runtime/session/vendor-session"
 import { ContextBreakdown } from "@/runtime/session/context-breakdown"
 import { ContextBreakdownStore } from "@/runtime/session/context-breakdown-store"
@@ -127,9 +128,10 @@ async function recordBrainContext(input: {
   conversation: unknown[]
 }) {
   const { sessionID, providerID, modelID, context } = input
-  const previous = ContextBreakdown.get(sessionID)
+  const switched = await selection(sessionID, providerID)
+  const previous = switched ? undefined : ContextBreakdown.get(sessionID)
   // A brain whose own record holds its full context: read that.
-  if (BrainContextReaders.has(providerID)) {
+  if (!switched && BrainContextReaders.has(providerID)) {
     const vendorSessionId = await VendorSession.get(sessionID, providerID)
     const size = context?.size || previous?.contextWindow || (await modelWindow(providerID, modelID))
     const own = vendorSessionId && size > 0
@@ -218,14 +220,21 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
     if (!lastText) {
       return emptyStream(options.prompt)
     }
-    const message = lastText + (await imageAttachmentNote(options.prompt ?? []).catch((err) => {
+    let message = lastText + (await imageAttachmentNote(options.prompt ?? []).catch((err) => {
       log.warn("could not save image attachments for the CLI", { err })
       return ""
     }))
 
     const { runtime, driver } = await RuntimeDriverFactory.resolveCli(this.providerID)
     const sessionID = resolveTaskSessionID(options?.headers)
-    const vendorSessionId = sessionID ? await VendorSession.get(sessionID, this.providerID) : undefined
+    const profile = sessionID ? await selection(sessionID, this.providerID) : undefined
+    const vendorKey = profile ? this.providerID + "-" + profile.generation : this.providerID
+    const vendorSessionId = sessionID ? await VendorSession.get(sessionID, vendorKey) : undefined
+    if (profile) {
+      if (runtime.transport !== "local") throw new Error("Choose a subscription on the computer running this CLI.")
+      if (!await signedIn(this.providerID, profile.name)) throw new Error("Subscription unavailable. Reconnect in subs or pick another account.")
+      if (!vendorSessionId) message = recentText(options.prompt ?? []) + message
+    }
     // A plan turn (bots never plan): the CLI runs read-only and hands the plan over through the bridge.
     const marked = BotTurn.get(sessionID)
     // The account's blocked tools pushed for the session (and the bot
@@ -279,7 +288,8 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
       mcp: sessionID && !toolsOff ? bridgeConfig(sessionID) : undefined,
       toolsOff,
       subagents,
-      cliAccountId,
+      cliAccountId: profile ? "default" : cliAccountId,
+      ...(profile ? { env: subscriptionEnv(this.providerID, profile.name) } : {}),
       effort,
       serviceTier,
       // A bot turn: the CLI runs isolated from the user's own settings, with
@@ -371,7 +381,7 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
 
             if (event.type === "vendor_session") {
               if (sessionID && event.id !== vendorSessionId) {
-                await VendorSession.set(sessionID, this.providerID, event.id)
+                await VendorSession.set(sessionID, vendorKey, event.id)
               }
               continue
             }

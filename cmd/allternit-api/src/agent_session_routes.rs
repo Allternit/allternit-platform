@@ -163,6 +163,7 @@ pub fn agent_session_router() -> Router<Arc<AppState>> {
         .route("/agent-sessions/:id/revert", post(revert_session))
         .route("/agent-sessions/:id/unrevert", post(unrevert_session))
         .route("/agent-sessions/:id/compact", post(compact_session))
+        .route("/agent-sessions/:id/subscriptions", get(thread_subscriptions).post(thread_subscriptions))
         .route("/agent-sessions/:id/resume", post(resume_session))
         .route("/agent-sessions/:id/handoff", post(handoff_session))
         .route("/agent-sessions/:id/lineage", get(lineage_session))
@@ -3103,6 +3104,46 @@ async fn resume_background_task(
     let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
     match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &path, Some(payload)).await {
         Ok(result) => Json(result).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// These profiles live on one personal computer. Never enumerate them on a shared gateway.
+async fn thread_subscriptions(
+    State(state): State<Arc<AppState>>,
+    Path(session_id): Path<String>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
+    relay: Option<Extension<crate::auth::VerifiedDataPlane>>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    body: Option<Json<serde_json::Value>>,
+) -> Response {
+    let secret = crate::relay_auth::process_secret();
+    let owner = secret.paired_owner();
+    let person = (human.is_some() || relay.is_some()) && owner.as_deref().is_some_and(|id| {
+        crate::auth::get_user(&headers).is_some_and(|user| user.user_id == id)
+    });
+    let local_device = crate::connector_routes::device_token_from_headers(&headers)
+        .is_some_and(|token| secret.device_token().is_some_and(|expected|
+            !expected.is_empty() && crate::auth::constant_time_eq(token, &expected)));
+    if !crate::cli_catalog::custom_tools_allowed(&state)
+        || !(person || local_device || crate::auth::verify_desktop_access_token(&headers, &state.config))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !session_id.starts_with("ses_") || !session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        || session_trashed(&state.db, &session_id)
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let write = method == axum::http::Method::POST;
+    let _lease = if write {
+        Some(crate::project_session_routes::turn_lease(&state.db, &session_id).await)
+    } else { None };
+    let path = format!("/v1/session/{session_id}/subscriptions");
+    let verb = if write { reqwest::Method::POST } else { reqwest::Method::GET };
+    match gizzi_json::<serde_json::Value>(&gizzi_client(&headers), verb, &path, body.map(|Json(v)| v)).await {
+        Ok(value) => ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response(),
         Err(response) => response,
     }
 }
