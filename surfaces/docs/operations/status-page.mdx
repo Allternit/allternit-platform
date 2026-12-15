@@ -12,6 +12,7 @@ Public view: [System status](/guides/system-status). Contract: `services/status/
 - **One Cloudflare Worker** serves the page, the JSON endpoints, the Atom feed, the admin API and the cron. It runs at `status.allternit.com`.
 - **Cron, every minute.** Each tick probes the targets assigned to the `cloudflare` vantage (at most 30 probes) and writes one D1 batch. At 00:05 UTC the same handler rolls the day up.
 - **Standby vantage.** A systemd timer on the `allternit-standby` host probes the targets assigned to it each minute and posts the results to `POST /api/v1/ingest`, signed with `X-Allternit-Signature: sha256=<hex>` over the raw body (HMAC, shared secret `INGEST_HMAC_SECRET`; the Worker rejects a `ts` more than 5 minutes off). The standby also watches the Worker: if `last_checked_at` is more than 5 minutes old on 3 runs, it emails the alert address directly through local Postfix, so a dead Worker still alerts.
+- **Deploys.** The `Deploy status page Worker` GitHub workflow (`.github/workflows/deploy-status-worker.yml`) runs on every push to main that touches `services/status`: typecheck, `wrangler d1 migrations apply allternit-status --remote`, then `wrangler deploy`. The build train waits on it like the other deploy workflows. It needs the repo secrets `CLOUDFLARE_API_TOKEN` (Workers, D1 and the `allternit.com` zone's Workers routes) and `CLOUDFLARE_ACCOUNT_ID`.
 - **D1 database `allternit-status`.** Tables: `ticks` (per vantage per minute, JSON results, kept 14 days), `daily` (per component per day, 400 days), `component_state`, `incidents`, `incident_updates` (kept forever).
 
 ## Targets
@@ -22,9 +23,11 @@ To add a target:
 
 1. Add a component if needed (`id`, `name`, `group`, `critical`; non-critical components may set `max_status: degraded`).
 2. Add a target with `component_id`, `url`, `expect_status`, an optional `body_marker`, `role` (`page`, `proxy`, `live`, `ready`), `vantages` and `timeout_ms`.
-3. Check it validates against `status.schema.json` and deploy the Worker; the standby picks the table up on its next run.
+3. Check it validates against `status.schema.json` and merge it. The `Deploy status page Worker` workflow deploys the Worker on merge; the standby picks the table up on its next run.
 
 Use a body marker that a broken proxy page would not contain.
+
+A target on the `*.workers.dev` address of a Worker in this Cloudflare account can't be fetched from the `cloudflare` vantage: since 2026-12-15 that fetch returns a 404 in a few milliseconds, while the same URL answers from outside. Probe such a Worker through a service binding instead: add a `[[services]]` entry to `services/status/wrangler.toml`, add the binding to `Env`, and map the host to it in the `boundFetcher` call in `runTick` (`src/app.ts`). The booking intake Worker (`SERVICES_HOOKS`) is set up this way. The standby still uses the public URL.
 
 ## State rules
 
@@ -73,7 +76,7 @@ The standby emails the alert address after 3 stale runs. Then:
 
 1. `curl -i https://status.allternit.com/api/health`. A 503 `stale` means cron stopped; no response means the Worker or route is down.
 2. Check the Worker in the Cloudflare dashboard (Workers, Logs) and the cron trigger.
-3. Redeploy the last good version with Wrangler. Deploys need approval.
+3. Re-run the `Deploy status page Worker` workflow on main (GitHub Actions, workflow_dispatch), or roll back to the last good version in the Cloudflare dashboard (Workers, Deployments). Deploys need approval.
 4. Until it is back, the standby email and `gizzi status --services` (which will report unreachable) are the signals.
 
 A full Cloudflare outage also takes the page down; the standby email still fires.

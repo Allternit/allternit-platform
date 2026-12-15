@@ -1,0 +1,68 @@
+name: Deploy status page Worker
+
+# status.allternit.com (services/status). Before this workflow the Worker was deployed by hand,
+# so a merged fix could sit undeployed while the old Worker kept alerting (2026-12-15: PR #3899
+# merged, the "Services and booking" false alarm kept emailing hourly). The build train waits on
+# this run like every other deploy/publish workflow on the merge commit.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/status/**'
+      - '.github/workflows/deploy-status-worker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    name: Deploy Cloudflare Worker
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: services/status
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        working-directory: services/status
+        run: pnpm run typecheck
+
+      # Schema before code: migrations are additive, so the old Worker keeps running on the new schema.
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: services/status
+          command: d1 migrations apply allternit-status --remote
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: services/status
+          command: deploy

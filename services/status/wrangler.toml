@@ -1,10 +1,9 @@
 # status.allternit.com — one Worker: page, JSON API, cron probes, ingest, admin.
-# Nothing here is deployed yet. Gates (Eoj):
-#   G2  wrangler d1 create allternit-status   -> paste the id into database_id below
-#       wrangler d1 migrations apply allternit-status --remote
-#       wrangler deploy --dry-run, then wrangler deploy (custom domain below)
-#   G3  wrangler secret put ADMIN_TOKEN         (bearer token for /api/admin/*)
-#       wrangler secret put INGEST_HMAC_SECRET  (same value as /etc/allternit-status/ingest.key on allternit-standby)
+# Deployed by .github/workflows/deploy-status-worker.yml on every main push that touches
+# services/status (D1 migrations first, then wrangler deploy); the build train waits on that run.
+# One-time setup (done 2026-11): D1 database below, custom domain, and the secrets:
+#   wrangler secret put ADMIN_TOKEN         (bearer token for /api/admin/*)
+#   wrangler secret put INGEST_HMAC_SECRET  (same value as /etc/allternit-status/ingest.key on allternit-standby)
 #   Email: allternit.com must have Email Routing on, and ALERT_TO must be a
 #   verified destination address in Email Routing (Cloudflare dashboard).
 name = "allternit-status"
