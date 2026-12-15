@@ -5,6 +5,15 @@ import org.junit.Test
 import org.json.JSONObject
 
 class DeliverySenderTest {
+    @Test fun serviceHandoffPreservesOnlyCrewScope() {
+        val url = requireNotNull(DeliveryLinks.appUrl("dlw_a", "dlo_42"))
+        assertEquals("https://ai.allternit.com/app/vendor/delivery?workspace=dlw_a&order=dlo_42", url)
+        assertEquals(DeliveryOpenTarget("dlo_42", "dlw_a"), DeliveryLinks.parse(url))
+        assertNull(DeliveryLinks.appUrl("dlw_a", "dlo_42#fragment"))
+        assertNull(DeliveryLinks.appUrl("dlw_a&role=owner", null))
+        assertNull(DeliveryLinks.parse("allternit://delivery?order=dlo_42&workspace=dlw_a%26x"))
+    }
+
     @Test fun onlyExactOptoutKeywordsClassifyWithoutUploadingContent() {
         listOf("STOP", " stopall\n", "Unsubscribe", "cancel", "END", "quit").forEach { assertEquals("stop", classifyDeliveryReply(it)) }
         listOf("START", " unstop ").forEach { assertEquals("start", classifyDeliveryReply(it)) }

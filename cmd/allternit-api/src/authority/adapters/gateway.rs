@@ -234,7 +234,7 @@ pub fn unlink(db: &DbHandle, id: &str, reason: &str) {
     super::withdraw(db, request_id(db, id).as_deref(), reason);
 }
 
-/// A held text (phone text or Mac iMessage, `gateway_runner::is_text_action`) behind this kernel
+/// A held text or Mac device write (`gateway_runner::is_text_action`) behind this kernel
 /// request. The kernel inbox never approves one (it does not show the exact recipient and text):
 /// `authority::routes::resolve` answers 409 `review_required` before deciding. Deny is allowed.
 pub fn text_hold(db: &DbHandle, request_id: &str) -> bool {

@@ -552,6 +552,48 @@ impl OutputFold {
         Ok(out)
     }
 
+    /// A runtime `tool.running` / `tool.progress`: an async hosted tool call is
+    /// still running (it answered with a running result, or sent progress
+    /// output). Emits `response.tool_call.in_progress` `{item_id, output_index,
+    /// name, call_id?, status:"running", output?, ref?}` and keeps the item
+    /// open; `tool.completed` / `tool.failed` still end it. A call the fold has
+    /// not seen start opens its item here (async-tools plan C10).
+    async fn tool_progress(&mut self, sink: &mut dyn ItemSink, e: &Value) -> Result<Vec<Ev>, PlatformError> {
+        let mut out = Vec::new();
+        let call_id = e["toolCallId"].as_str().filter(|c| !c.is_empty());
+        let index = match call_id.and_then(|id| self.tools.get(id).copied()) {
+            Some(i) => i,
+            None => {
+                out.extend(self.close_text(sink, &End::Completed).await?);
+                let name = e["name"].as_str().unwrap_or("tool");
+                let (i, added) = self.open(sink, NewItem::tool_call(name, cut(&e["input"]), Value::Null, "in_progress", None).with_call_id(call_id)).await?;
+                out.extend(added);
+                if let Some(id) = call_id {
+                    self.tools.insert(id.to_string(), i);
+                }
+                i
+            }
+        };
+        // `tool.running` carries the first result as `statusText`; progress as `output`.
+        let output = [&e["output"], &e["statusText"]].into_iter().find(|v| !v.is_null()).map(cut);
+        if let Some(o) = &output {
+            self.output[index].content["output"] = o.clone();
+        }
+        let it = &self.output[index];
+        let mut data = json!({ "item_id": it.id, "output_index": index, "name": it.content["name"], "status": "running" });
+        if !it.content["call_id"].is_null() {
+            data["call_id"] = it.content["call_id"].clone();
+        }
+        if let Some(o) = output {
+            data["output"] = o;
+        }
+        if let Some(r) = e["ref"].as_str() {
+            data["ref"] = json!(r);
+        }
+        out.push(ev("response.tool_call.in_progress", data));
+        Ok(out)
+    }
+
     /// A runtime `tool.completed` / `tool.failed`.
     async fn tool_ended(&mut self, sink: &mut dyn ItemSink, e: &Value, failed: bool) -> Result<Vec<Ev>, PlatformError> {
         let mut out = Vec::new();
@@ -781,6 +823,7 @@ async fn drive_agent(
             let step = match e["type"].as_str() {
                 Some("text.delta") => fold.text(&mut sink, e["text"].as_str().unwrap_or("")).await,
                 Some("tool.started") => fold.tool_started(&mut sink, &e).await,
+                Some("tool.running" | "tool.progress") => fold.tool_progress(&mut sink, &e).await,
                 Some("tool.completed") => fold.tool_ended(&mut sink, &e, false).await,
                 Some("tool.failed") => fold.tool_ended(&mut sink, &e, true).await,
                 Some("done") => {
@@ -1264,6 +1307,34 @@ mod tests {
 
     fn names(evs: &[Ev]) -> Vec<&str> {
         evs.iter().map(|(n, _)| n.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn async_hosted_tool_reports_in_progress_until_it_ends() {
+        let (mut fold, mut sink, mut evs) = (OutputFold::default(), mem(), Vec::new());
+        evs.extend(fold.tool_started(&mut sink, &json!({ "type": "tool.started", "toolCallId": "c1", "name": "bash", "input": { "command": "make test" } })).await.unwrap());
+        evs.extend(fold.tool_progress(&mut sink, &json!({ "type": "tool.running", "toolCallId": "c1", "name": "bash", "ref": "Job 1", "statusText": "Started job 1." })).await.unwrap());
+        evs.extend(fold.tool_progress(&mut sink, &json!({ "type": "tool.progress", "toolCallId": "c1", "name": "bash", "status": "running", "output": "12 passed" })).await.unwrap());
+        evs.extend(fold.tool_ended(&mut sink, &json!({ "type": "tool.completed", "toolCallId": "c1", "name": "bash", "output": "227 passed" }), false).await.unwrap());
+        assert_eq!(names(&evs), [
+            "response.output_item.added", "response.tool_call.started",
+            "response.tool_call.in_progress", "response.tool_call.in_progress",
+            "response.tool_call.completed", "response.output_item.done",
+        ]);
+        assert_eq!(
+            (evs[2].1["status"].as_str(), evs[2].1["ref"].as_str(), evs[2].1["output"].as_str(), evs[2].1["call_id"].as_str()),
+            (Some("running"), Some("Job 1"), Some("Started job 1."), Some("c1"))
+        );
+        assert_eq!(evs[3].1["output"], "12 passed");
+        assert_eq!(evs[3].1["item_id"], evs[1].1["item_id"], "progress names the started item");
+        let out = fold.output_json();
+        assert_eq!((out[0]["status"].as_str(), out[0]["output"].as_str()), (Some("completed"), Some("227 passed")));
+
+        // Progress for a call the fold never saw start opens its item.
+        let (mut fold, mut sink) = (OutputFold::default(), mem());
+        let evs = fold.tool_progress(&mut sink, &json!({ "type": "tool.progress", "toolCallId": "c9", "name": "fetch", "output": "half" })).await.unwrap();
+        assert_eq!(names(&evs), ["response.output_item.added", "response.tool_call.in_progress"]);
+        assert_eq!(fold.output_json()[0]["status"], "in_progress");
     }
 
     #[tokio::test]

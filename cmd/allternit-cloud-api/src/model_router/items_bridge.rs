@@ -33,6 +33,22 @@
 //! * `function_call_output` → `{role:"tool", tool_call_id, content}`;
 //! * hosted `tool_call` and `approval_request` items (agent mode) are not sent.
 //!
+//! **Async tool calls, emulated** (`/v1/messages` with the `wait_20261101`
+//! tool; async-tools plan DD7/DD15). Chat models have no `status` on a tool
+//! result, so a `function_call_output` whose content has `status: "running"` is
+//! sent as a plain tool message (the first result). Later outputs of that call
+//! ("late results") can't be tool messages of their own (a tool message must
+//! answer the assistant message right before it), so they ride inside a tool
+//! result, each as `Result of the {tool} call {call_id} (status: {status}):\n{output}`:
+//! * appended to the answer of the model's own `wait` call in the same user
+//!   turn, when there is one;
+//! * else in a synthetic `wait` call (`call_wait_late_{n}`, numbered in
+//!   transcript order so a replay is byte-identical) and its answer,
+//!   `A result arrived.` followed by the results.
+//!
+//! Outputs of a call whose first result was not running keep the old
+//! behaviour (one tool message each), so `/v1/responses` is unchanged.
+//!
 //! Open-lane (`-open`) models and the user's personal BYOK keys are not used on
 //! Platform keys: open models need the account-level terms gate, and a project
 //! must not spend a member's personal provider key.
@@ -113,7 +129,11 @@ pub fn items_to_messages(instructions: Option<&str>, items: &[ItemView<'_>]) -> 
     // Whether the last pushed message may take more tool calls (it is the assistant
     // message right before, or one already holding this run of calls).
     let mut open_assistant = false;
+    let mut late = LateResults::default();
     for it in items {
+        if it.kind != "function_call_output" && late.flush(&mut out, open_assistant) {
+            open_assistant = false;
+        }
         match it.kind {
             "message" => {
                 if matches!(it.status, "failed" | "incomplete") {
@@ -129,6 +149,7 @@ pub fn items_to_messages(instructions: Option<&str>, items: &[ItemView<'_>]) -> 
             }
             "function_call" => {
                 let c = it.content;
+                late.name_call(c);
                 let call = json!({
                     "id": c["call_id"],
                     "type": "function",
@@ -154,20 +175,109 @@ pub fn items_to_messages(instructions: Option<&str>, items: &[ItemView<'_>]) -> 
             }
             "function_call_output" => {
                 let c = it.content;
-                let mut extra = Map::new();
-                extra.insert("tool_call_id".into(), c["call_id"].clone());
                 let content = match &c["output"] {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 };
+                if late.take(c, &content) {
+                    continue;
+                }
+                let mut extra = Map::new();
+                extra.insert("tool_call_id".into(), c["call_id"].clone());
                 out.push(message("tool", Value::String(content), extra));
+                late.answered(c, out.len() - 1);
                 open_assistant = false;
             }
             // Hosted tool steps and approvals belong to agent turns; never sent to a model.
             _ => {}
         }
     }
+    late.flush(&mut out, open_assistant);
     out
+}
+
+/// Emulated async tool calls in [`items_to_messages`] (see the module docs).
+#[derive(Default)]
+struct LateResults {
+    /// Tool name by `call_id`.
+    names: std::collections::HashMap<String, String>,
+    /// Calls that have a first result: whether it was `running` (an async call).
+    first: std::collections::HashMap<String, bool>,
+    /// Late results of the current user turn, as text.
+    buffered: Vec<String>,
+    /// The tool message answering the model's own `wait` call in this user turn.
+    wait_answer: Option<usize>,
+    /// Synthetic `wait` pairs written so far.
+    synthetic: usize,
+}
+
+impl LateResults {
+    fn name_call(&mut self, c: &Value) {
+        if let (Some(id), Some(name)) = (c["call_id"].as_str(), c["name"].as_str()) {
+            self.names.insert(id.to_string(), name.to_string());
+        }
+    }
+
+    /// A late result of an async call: buffer it and return true. Else false.
+    fn take(&mut self, c: &Value, content: &str) -> bool {
+        let Some(id) = c["call_id"].as_str() else { return false };
+        if self.first.get(id) != Some(&true) {
+            return false;
+        }
+        let tool = self.names.get(id).map(String::as_str).unwrap_or("tool");
+        let status = c["status"].as_str().unwrap_or("completed");
+        self.buffered.push(format!("Result of the {tool} call {id} (status: {status}):\n{content}"));
+        true
+    }
+
+    /// A first result went out as tool message `index`.
+    fn answered(&mut self, c: &Value, index: usize) {
+        let Some(id) = c["call_id"].as_str() else { return };
+        self.first.entry(id.to_string()).or_insert(c["status"].as_str() == Some("running"));
+        if self.names.get(id).map(String::as_str) == Some("wait") {
+            self.wait_answer = Some(index);
+        }
+    }
+
+    /// End of a user turn's results: put the buffered late results in a tool
+    /// result. The synthetic `wait` call joins the assistant message right
+    /// before when it is still open (a reply that ended the turn). Returns true
+    /// when it wrote a synthetic pair (the assistant message is then closed).
+    fn flush(&mut self, out: &mut Vec<Message>, open_assistant: bool) -> bool {
+        let wait_answer = self.wait_answer.take();
+        if self.buffered.is_empty() {
+            return false;
+        }
+        let results = std::mem::take(&mut self.buffered).join("\n\n");
+        if let Some(m) = wait_answer.and_then(|i| out.get_mut(i)) {
+            let answer = m.content.as_str().unwrap_or("").to_string();
+            m.content = Value::String(if answer.is_empty() { results } else { format!("{answer}\n\n{results}") });
+            return false;
+        }
+        self.synthetic += 1;
+        let id = format!("call_wait_late_{}", self.synthetic);
+        let call = json!({ "id": id, "type": "function", "function": { "name": "wait", "arguments": "{}" } });
+        match out.last_mut().filter(|m| open_assistant && m.role == "assistant") {
+            Some(m) => {
+                let calls = m.extra.entry("tool_calls").or_insert_with(|| json!([]));
+                if let Some(a) = calls.as_array_mut() {
+                    a.push(call);
+                }
+                if m.content.as_str() == Some("") {
+                    m.content = Value::Null;
+                }
+            }
+            None => {
+                let mut extra = Map::new();
+                extra.insert("tool_calls".into(), json!([call]));
+                out.push(message("assistant", Value::Null, extra));
+            }
+        }
+        let mut answer = Map::new();
+        answer.insert("tool_call_id".into(), json!(id));
+        out.push(message("tool", Value::String(format!("A result arrived.\n\n{results}")), answer));
+        true
+    }
 }
 
 /// `call_id`s of `function_call` items with no `function_call_output` anywhere
@@ -607,6 +717,48 @@ mod tests {
 
     fn views(items: &[NewItem]) -> Vec<ItemView<'_>> {
         items.iter().map(ItemView::from).collect()
+    }
+
+    fn with_status(mut it: NewItem, status: &str) -> NewItem {
+        it.content["status"] = json!(status);
+        it
+    }
+
+    /// DD7: a running first result is a plain tool message; late results ride in
+    /// the answer to the model's own `wait`, else in a synthetic wait pair.
+    #[test]
+    fn async_late_results_ride_in_a_wait_tool_result() {
+        let items = vec![
+            NewItem::user_text("Run the tests."),
+            NewItem::function_call("toolu_01", "run_tests", "{}"),
+            with_status(NewItem::function_call_output("toolu_01", "Started job 12."), "running"),
+            NewItem::function_call("toolu_02", "wait", "{}"),
+            NewItem::function_call_output("toolu_02", "A result arrived."),
+            with_status(NewItem::function_call_output("toolu_01", "12 passed so far"), "running"),
+            NewItem::assistant_text("Still running."),
+            NewItem::function_call_output("toolu_01", "227 passed"),
+            NewItem::user_text("Thanks"),
+        ];
+        let m = items_to_messages(None, &views(&items));
+        let roles: Vec<&str> = m.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "assistant", "tool", "assistant", "tool", "user"]);
+        assert_eq!(m[2].content, json!("Started job 12."), "the first result is plain text");
+        assert_eq!(m[4].content, json!("A result arrived.\n\nResult of the run_tests call toolu_01 (status: running):\n12 passed so far"));
+        // After a reply that ended the turn: a synthetic wait call joins that reply.
+        assert_eq!(m[5].content, json!("Still running."));
+        assert_eq!(m[5].extra["tool_calls"][0]["function"]["name"], "wait");
+        assert_eq!(m[6].extra["tool_call_id"], m[5].extra["tool_calls"][0]["id"]);
+        assert_eq!(m[6].content, json!("A result arrived.\n\nResult of the run_tests call toolu_01 (status: completed):\n227 passed"));
+        assert_eq!(m[5].extra["tool_calls"][0]["id"], "call_wait_late_1", "stable id: a replay is byte-identical");
+
+        // A second output of an ordinary (non-async) call keeps the old behaviour.
+        let plain = vec![
+            NewItem::function_call("c1", "f", "{}"),
+            NewItem::function_call_output("c1", "a"),
+            NewItem::function_call_output("c1", "b"),
+        ];
+        let roles: Vec<String> = items_to_messages(None, &views(&plain)).into_iter().map(|m| m.role).collect();
+        assert_eq!(roles, ["assistant", "tool", "tool"]);
     }
 
     #[test]

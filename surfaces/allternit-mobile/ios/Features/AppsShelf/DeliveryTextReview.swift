@@ -1,4 +1,5 @@
 import SwiftUI
+import SafariServices
 
 /// Delivery texts waiting for a crew tap, shown inside the Apps screen (no rail tab).
 /// Contract §11: the person approves the exact text. The sheet shows the full body and the
@@ -221,7 +222,12 @@ struct DeliveryNativeAppView: View {
                     }
                 }
                 if loaded && (selected != nil || workspaces.isEmpty) {
-                    DeliveryNativeDocument(intake: intake, workspace: selected).id(selected)
+                    let scopedOrder = requestedWorkspace == nil || requestedWorkspace == selected ? intake : nil
+                    if let selected {
+                        DeliveryServicePanel(workspace: selected, initialOrder: scopedOrder)
+                            .id([selected, scopedOrder ?? ""])
+                    }
+                    DeliveryNativeDocument(intake: scopedOrder, workspace: selected).id([selected, scopedOrder])
                 }
                 Text("Shared photos need a selected workspace. iPhone reviews texts; the enrolled Android business phone submits them.")
                     .font(.footnote).foregroundColor(Color("TextSecondary"))
@@ -230,6 +236,10 @@ struct DeliveryNativeAppView: View {
         .task {
             do {
                 workspaces = try await DeliveryClient.shared.workspaces()
+                if let requestedWorkspace, !workspaces.contains(where: { $0.id == requestedWorkspace }) {
+                    error = "This Delivery workspace is unavailable for your account."
+                    return
+                }
                 let preferred = requestedWorkspace ?? OutboxStore.deliveryWorkspaceId
                 selected = workspaces.first(where: { $0.id == preferred })?.id ?? (workspaces.count == 1 ? workspaces.first?.id : nil)
                 OutboxStore.deliveryWorkspaceId = selected
@@ -259,4 +269,55 @@ private struct DeliveryNativeDocument: View {
             AnswerCardFoot(state: state)
         }
     }
+}
+
+private struct DeliveryServicePanel: View {
+    let workspace: String
+    @State private var order: String
+    @State private var loading = false
+    @State private var result: String?
+    @State private var browser = false
+
+    init(workspace: String, initialOrder: String?) {
+        self.workspace = workspace
+        _order = State(initialValue: initialOrder ?? "")
+    }
+
+    var body: some View {
+        let url = DeliveryService.appURL(workspace: workspace, order: order.isEmpty ? nil : order)
+        DisclosureGroup("Service summary and links") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Order ID (dlo_…)", text: $order)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder).disabled(loading)
+                    .onChange(of: order) { _, _ in result = nil }
+                if url == nil { Text("Enter a valid Delivery order ID.") }
+                Button("Load summary") { loading = true }
+                    .disabled(loading || order.isEmpty || url == nil)
+                if loading { ProgressView() }
+                if let result { Text(result) }
+                Button(order.isEmpty ? "Open signed-in Delivery" : "Open order and links") { browser = true }
+                    .disabled(url == nil)
+                Text("Sign in as owner or dispatcher to manage customer and rep links.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 8)
+        }
+        .sheet(isPresented: $browser) {
+            if let url { DeliveryBrowser(url: url) }
+        }
+        .task(id: loading) {
+            guard loading else { return }
+            defer { loading = false }
+            result = nil
+            do { result = try await DeliveryService.summary(workspace: workspace, order: order) }
+            catch { result = "Summary unavailable. Check service setup, order ID and workspace access." }
+        }
+    }
+}
+
+private struct DeliveryBrowser: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }

@@ -98,3 +98,15 @@ jobs:
           cargo test --manifest-path surfaces/allternit-desktop/native/files-win/Cargo.toml --lib --bins
           cargo build --release --target x86_64-pc-windows-msvc --manifest-path surfaces/allternit-desktop/native/files-win/Cargo.toml
           test -f target/x86_64-pc-windows-msvc/release/allternit-files-win.exe
+
+      - name: Device host (native-mac step 17; .NET 8, self-contained single file)
+        # Self-contained single file, not framework-dependent: Windows has no .NET 8
+        # runtime by default and the NSIS installer installs none. The runner image has
+        # the .NET 8 SDK. No WIN_CSC_LINK here, so the sparse identity package is not
+        # packed (release-desktop.yml packs and signs it when a certificate exists).
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          node surfaces/allternit-desktop/scripts/prepare-device-win.cjs
+          if ($LASTEXITCODE -ne 0) { throw "prepare-device-win failed ($LASTEXITCODE)" }
+          ./.github/scripts/windows-device-host-smoke.ps1 -Exe surfaces/allternit-desktop/resources/device-win/AllternitDeviceHost.exe

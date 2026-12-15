@@ -88,6 +88,7 @@ struct MessageRow: View {
                     ToolCallsRail(
                         calls: message.toolCalls,
                         isStreaming: message.isStreaming,
+                        sessionId: sessionId,
                         permissions: rowPermissions,
                         onOpenRunTree: { showsRunTree = true },
                         onRetry: isLastAssistant && !message.isStreaming ? onRegenerate : nil

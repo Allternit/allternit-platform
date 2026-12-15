@@ -28,6 +28,7 @@ import {
 } from './services/analytics/index.ts'
 import { ImageSizeError } from './utils/imageValidation.js'
 import { ImageResizeError } from './utils/imageResizer.js'
+import { jobWatch, rememberAutoJob } from './tools/WaitTool/jobs.js'
 import { findToolByName, type ToolUseContext } from './Tool.js'
 import { asSystemPrompt, type SystemPrompt } from './utils/systemPromptType.js'
 import type {
@@ -369,6 +370,8 @@ async function* queryLoop(
     state.toolUseContext,
   )
 
+  const autoJobs = new Set<string>()
+  let foregroundCallsSeen = false
   // eslint-disable-next-line no-constant-condition
   while (true) {
     // Destructure state at the top of each iteration. toolUseContext alone
@@ -1320,9 +1323,15 @@ async function* queryLoop(
           }
         }
       }
-      return { reason: 'completed' }
+      // Fall through to the normal attachment drain so these notifications
+      // undergo the same filtering, lifecycle and transcript handling as tools.
+      if (!querySource.startsWith('repl_main_thread') || !foregroundCallsSeen ||
+          !await jobWatch(toolUseContext, autoJobs).wait(Infinity)) {
+        return { reason: 'completed' }
+      }
     }
 
+    foregroundCallsSeen ||= toolUseBlocks.length > 0
     let shouldPreventContinuation = false
     let updatedToolUseContext = toolUseContext
 
@@ -1349,6 +1358,7 @@ async function* queryLoop(
 
     for await (const update of toolUpdates) {
       if (update.message) {
+        if (update.message.type === 'user') rememberAutoJob(autoJobs, update.message.toolUseResult)
         yield update.message
 
         if (
@@ -1517,12 +1527,14 @@ async function* queryLoop(
     // only; subagents never see the prompt stream.
     // eslint-disable-next-line custom-rules/require-tool-match-name -- ToolUseBlock.name has no aliases
     const sleepRan = toolUseBlocks.some(b => b.name === SLEEP_TOOL_NAME)
+    const drainJobs = !needsFollowUp || toolUseBlocks.some(b => b.name === 'wait')
     const isMainThread =
       querySource.startsWith('repl_main_thread') || querySource === 'sdk'
     const currentAgentId = toolUseContext.agentId
     const queuedCommandsSnapshot = getCommandsByMaxPriority(
-      sleepRan ? 'later' : 'next',
+      sleepRan || drainJobs ? 'later' : 'next',
     ).filter(cmd => {
+      if (!sleepRan && cmd.priority === 'later' && cmd.mode !== 'task-notification') return false
       if (isSlashCommand(cmd)) return false
       // A prompt the user queued for after the turn (tab) is not a steer:
       // useQueueProcessor runs it once this turn ends.

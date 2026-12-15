@@ -143,6 +143,10 @@ export namespace Guardrails {
       })
     }
 
+    excludeHold(ms: number) {
+      this.startedAt += Math.max(0, ms)
+    }
+
     remainingWallClockMs() {
       return Math.max(0, this.startedAt + this.limits.turnWallClockMs - this.now())
     }

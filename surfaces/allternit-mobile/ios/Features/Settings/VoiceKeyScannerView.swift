@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Settings › Voice › Scan from my computer: the camera reads QR 1, shows
+/// Settings › Speech › Scan from my computer: the camera reads QR 1, shows
 /// the 6-digit code, then reads QR 2 and saves the key on this phone
 /// (`VoiceKeyHandoffSession`).
 struct VoiceKeyHandoffSheet: View {
@@ -59,7 +59,7 @@ struct VoiceKeyHandoffSheet: View {
         case .confirm:
             return "Check the code matches, then press Codes match on your computer. The key arrives here by itself."
         default:
-            return "On your computer, open Settings › Voice in Allternit and click Send to my phone. Then point this camera at the QR code."
+            return "On your computer, open Settings › Speech in Allternit and click Send to my phone. Then point this camera at the QR code."
         }
     }
 

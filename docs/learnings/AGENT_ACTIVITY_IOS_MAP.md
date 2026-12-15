@@ -1,6 +1,6 @@
 # Agent Activity — iOS Phase 1 Map
 
-Third and final planned phase's first step (web → **iOS** → gizzi-code CLI) of the same initiative as `docs/learnings/AGENT_ACTIVITY_WEB_MAP.md` / `docs/learnings/AGENT_ACTIVITY_WEB_PHASE_1_NOTES.md` (merged, PR #17). Read both — the web phase is the reference design (`docs/agent-activity-design/mockup-v3.html`) and, importantly, documents real backend gaps already found so this phase doesn't have to rediscover them.
+Third and final planned phase's first step (web → **iOS** → gizzi-code CLI) of the same initiative as `docs/learnings/AGENT_ACTIVITY_WEB_MAP.md` / `docs/learnings/AGENT_ACTIVITY_WEB_PHASE_1_NOTES.md` (merged, PR #17). Read both — the web phase is the reference design (`docs/archive/agent-activity-design/mockup-v3.html`) and, importantly, documents real backend gaps already found so this phase doesn't have to rediscover them.
 
 ## Backend: same `allternit-api` Rails Mail system, verified directly (not copied from web's own workaround)
 

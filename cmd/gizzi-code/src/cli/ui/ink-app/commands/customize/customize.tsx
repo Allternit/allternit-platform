@@ -8,10 +8,9 @@ import { Box, Text, useInput } from '../../ink';
 import { addMcpConfig } from '../../services/mcp/config.js';
 import type { LocalJSXCommandCall } from '../../types/command.js';
 import { addedIds, addsWhat, type CatalogItem, mcpEntry, SECTIONS, tuiMcpConfig, writeGizziCommand, writeGizziMcp } from './catalog';
+import { categories, catalogRows, groups, type Row } from './browse-search';
 
 const WINDOW = 14;
-
-type Row = { kind: 'shelf'; title: string } | { kind: 'item'; item: CatalogItem };
 
 async function platform() {
   return import('@/runtime/bots/platform-api');
@@ -81,7 +80,10 @@ function Customize({ onDone }: { onDone: (result?: string) => void }): React.Rea
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const section = SECTIONS[sectionIdx]!;
-  const rows = useMemo<Row[]>(() => section.shelves.flatMap(s => [{ kind: 'shelf' as const, title: s.title }, ...s.items.map(item => ({ kind: 'item' as const, item }))]), [section]);
+  const [browsing, setBrowsing] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [filter, setFilter] = useState<typeof categories[number] | null>(null);
+  const rows = useMemo(() => catalogRows(section, filter), [section, filter]);
   const items = rows.filter((r): r is Extract<Row, { kind: 'item' }> => r.kind === 'item');
   const focused = items[Math.min(focus, items.length - 1)]?.item;
 
@@ -115,10 +117,29 @@ function Customize({ onDone }: { onDone: (result?: string) => void }): React.Rea
       else if (input === 'a') add(page);
       return;
     }
+    if (browsing) {
+      if (key.escape || input === 'q') setBrowsing(false);
+      else if (key.upArrow) setCursor(i => Math.max(0, i - 1));
+      else if (key.downArrow) setCursor(i => Math.min(categories.length - 1, i + 1));
+      else if (key.tab) {
+        const index = groups.indexOf(categories[cursor]!.group);
+        const next = groups[(index + (key.shift ? -1 : 1) + groups.length) % groups.length];
+        setCursor(categories.findIndex(row => row.group === next));
+      } else if (key.return) {
+        setFilter(categories[cursor]!);
+        setStatus(null);
+        setFocus(0);
+        setBrowsing(false);
+      }
+      return;
+    }
+    if (input === 'c' && categories.length) { setBrowsing(true); return; }
+    if (filter && key.escape) { setFilter(null); setFocus(0); return; }
     if (key.escape || input === 'q') return onDone(undefined);
     if (key.upArrow) setFocus(f => Math.max(0, f - 1));
-    else if (key.downArrow) setFocus(f => Math.min(items.length - 1, f + 1));
+    else if (key.downArrow && items.length) setFocus(f => Math.min(items.length - 1, f + 1));
     else if (key.tab || key.rightArrow || key.leftArrow) {
+      setFilter(null);
       const dir = key.leftArrow || key.shift ? -1 : 1;
       setSectionIdx(i => (i + dir + SECTIONS.length) % SECTIONS.length);
       setFocus(0);
@@ -149,13 +170,26 @@ function Customize({ onDone }: { onDone: (result?: string) => void }): React.Rea
       </Pane>;
   }
 
+  if (browsing) {
+    const first = Math.max(0, Math.min(cursor - Math.floor(WINDOW / 2), categories.length - WINDOW));
+    return <Pane color="permission"><Box flexDirection="column">
+      <BlockTitle title="CATALOG CATEGORIES" />
+      {categories.slice(first, first + WINDOW).map(({ group, label, count }, i) =>
+        <Text key={group + label} bold={first + i === cursor} wrap="truncate-end">
+          {first + i === cursor ? figures.pointer : ' '} {group} · {label} ({count})
+        </Text>)}
+      <Text dimColor>↑/↓ move · Tab group · Enter search · Esc back</Text>
+    </Box></Pane>;
+  }
+
   const focusRow = rows.findIndex(r => r.kind === 'item' && r.item === focused);
   const start = Math.max(0, Math.min(focusRow - Math.floor(WINDOW / 2), rows.length - WINDOW));
   return <Pane color="permission">
       <Box flexDirection="column">
         <BlockTitle title="CUSTOMIZE" />
         <Text dimColor>What your chats and bots can use. Same catalog and Add as Allternit Desktop.</Text>
-        <Box marginY={1}>{tabs}</Box>
+        <Box marginY={1}>{filter ? <Text>{filter.group} · {filter.label} (search: {filter.term}) · Esc clears</Text> : tabs}</Box>
+        {!rows.length && <Text>No matches. Press c to choose another category.</Text>}
         {rows.slice(start, start + WINDOW).map((row, i) => {
           if (row.kind === 'shelf') return <Text key={`s-${start + i}`} bold dimColor>{row.title}</Text>;
           const isFocused = row.item === focused;
@@ -167,7 +201,7 @@ function Customize({ onDone }: { onDone: (result?: string) => void }): React.Rea
         })}
         <Box marginTop={1} flexDirection="column">
           {statusLine}
-          <Text dimColor>↑/↓ move · Tab section · Enter item page · a add · Esc close</Text>
+          <Text dimColor>c categories · ↑/↓ move · Tab section · Enter item page · a add · Esc close</Text>
         </Box>
       </Box>
     </Pane>;

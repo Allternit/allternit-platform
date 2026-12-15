@@ -61,6 +61,8 @@ mock.module("../../src/runtime/session/llm", () => ({
   },
 }))
 
+// A real CLI provider routes through the external harness before our mocked
+// LLM.stream. Keep these session tests on the in-process fixture.
 function fakeModel(providerID: string, modelID: string) {
   return {
     id: modelID,
@@ -84,7 +86,7 @@ mock.module("../../src/runtime/providers/provider", () => ({
     ...real.Provider,
     getModel: async (providerID: string, modelID: string) => fakeModel(providerID, modelID),
     getSmallModel: async () => undefined,
-    defaultModel: async () => ({ providerID: "claude-cli", modelID: "claude-sonnet" }),
+    defaultModel: async () => ({ providerID: "fixture-provider", modelID: "fixture-model" }),
     list: async () => ({}),
     resolveAuto: async (m: any) => m,
     prepareAuth: async () => undefined,
@@ -121,7 +123,7 @@ async function send(sessionID: string) {
   return SessionPrompt.prompt({
     sessionID,
     agent: "build",
-    model: { providerID: "claude-cli", modelID: "claude-sonnet" },
+    model: { providerID: "fixture-provider", modelID: "fixture-model" },
     parts: [{ id: Identifier.ascending("part"), type: "text", text: "Walk me through it" }],
   })
 }
@@ -146,7 +148,7 @@ describe("open-lane refusal handoff", () => {
       const s = await Session.create({ title: "Handoff" })
       await send(s.id)
 
-      expect(calls.map((c) => c.model)).toEqual(["claude-cli/claude-sonnet", "allternit/deepseek-v4.1-flash-open"])
+      expect(calls.map((c) => c.model)).toEqual(["fixture-provider/fixture-model", "allternit/deepseek-v4.1-flash-open"])
       // The open model does not see the refusal.
       expect(calls[1].messages).not.toContain("I can't help with that")
 
@@ -154,7 +156,7 @@ describe("open-lane refusal handoff", () => {
       expect(list).toHaveLength(2)
       expect(list[0].info.handoff).toBeUndefined()
       expect(list[1].info.handoff).toEqual({
-        from: "claude-cli/claude-sonnet",
+        from: "fixture-provider/fixture-model",
         to: "allternit/deepseek-v4.1-flash-open",
       })
     })
@@ -165,7 +167,7 @@ describe("open-lane refusal handoff", () => {
       replies = [REFUSAL]
       const s = await Session.create({ title: "No handoff" })
       await send(s.id)
-      expect(calls.map((c) => c.model)).toEqual(["claude-cli/claude-sonnet"])
+      expect(calls.map((c) => c.model)).toEqual(["fixture-provider/fixture-model"])
     })
   })
 

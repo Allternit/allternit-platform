@@ -18,6 +18,11 @@ import { type SystemError } from "bun"
 import type { Provider } from "@/runtime/providers/provider"
 import { Log } from "@/shared/util/log"
 import { BotTurnInfo } from "@/runtime/bots/bot-turn"
+import { AsyncToolsText } from "@/shared/async-tools/text"
+import { AsyncToolsRules } from "@/shared/async-tools/rules"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
+import { AsyncPlacement } from "@/runtime/session/async/placement"
+import { createHash } from "node:crypto"
 
 const log = Log.create({ service: "message-v2" })
 
@@ -290,12 +295,52 @@ export namespace MessageV2 {
     .discriminatedUnion("status", [ToolStatePending, ToolStateRunning, ToolStateCompleted, ToolStateError])
     
 
+  /**
+   * C1 (async tools, PLAN.md §3). One result of an async call after its first
+   * one. Append-only: `sent` is set when the result first goes to the model
+   * (`after` = id of the assistant message it follows, DD2) and never moves.
+   */
+  export const ToolAsyncResult = z.object({
+    seq: z.number().int(),
+    status: AsyncToolsContract.ResultStatus,
+    output: z.string(),
+    at: z.number(),
+    sent: z
+      .object({
+        after: z.string(),
+        at: z.number(),
+        /** seqs of unsent progress results joined into this one when it was sent. */
+        merged: z.number().int().array().optional(),
+      })
+      .optional(),
+  })
+  export type ToolAsyncResult = z.infer<typeof ToolAsyncResult>
+
+  /**
+   * C1. Present on a tool call that runs async (DD1). `state.status` keeps its
+   * four values: it stays `running` while `phase` is `running`, then becomes
+   * `completed` / `error` with the full output for the UI.
+   */
+  export const ToolAsync = z.object({
+    /** Work id shown to the model and the user (= BackgroundTask id). */
+    ref: z.string(),
+    policy: AsyncToolsContract.Policy,
+    phase: AsyncToolsContract.Phase,
+    ended: AsyncToolsContract.Ended.optional(),
+    /** The running first result, as sent. */
+    first: z.object({ output: z.string(), at: z.number() }),
+    results: ToolAsyncResult.array(),
+    deadline: z.number(),
+  })
+  export type ToolAsync = z.infer<typeof ToolAsync>
+
   export const ToolPart = PartBase.extend({
     type: z.literal("tool"),
     callID: z.string(),
     tool: z.string(),
     state: ToolState,
     metadata: z.record(z.string(), z.any()).optional(),
+    async: ToolAsync.optional(),
   })
   export type ToolPart = z.infer<typeof ToolPart>
 
@@ -345,6 +390,12 @@ export namespace MessageV2 {
     // allternit-api). Bot turns use the bot's identity and never load the
     // user's personal instruction files or skills (runtime/bots/bot-turn.ts).
     bot: BotTurnInfo.optional(),
+    // C1 (async tools): a synthetic results-only message carrying late
+    // results. Never a person turn: no text, not shown as a user bubble.
+    async: z.object({ kind: z.literal("results") }).optional(),
+    // C1 / DD14 (Haiku 5.5): the id of the assistant message (the
+    // results-only response) this queued user message must follow.
+    placeAfter: z.string().optional(),
   })
   export type User = z.infer<typeof User>
 
@@ -502,6 +553,8 @@ export namespace MessageV2 {
         partID: z.string(),
       }),
     ),
+    /** C5: an async tool call's phase changed or it got a new result. */
+    ToolAsyncUpdated: BusEvent.define(AsyncToolsContract.TOOL_ASYNC_UPDATED, AsyncToolsContract.ToolAsyncUpdated),
   }
 
   export const WithParts = z.object({
@@ -608,9 +661,47 @@ export namespace MessageV2 {
     return UNTRUSTED_TOOL_SOURCE[toolName]
   }
 
-  export function toModelMessages(input: WithParts[], model: Provider.Model): ModelMessage[] {
+  /** Options for `toModelMessages`. */
+  export type ToModelMessagesOptions = {
+    /**
+     * Async tool placement (PLAN.md S3b). `mode` defaults to
+     * `ProviderTransform.asyncToolsMode(model)`; `pending` defaults to "stage"
+     * (unsent results go after the last response). The request loop persists
+     * anchors with `AsyncPlacement.stage` + `applySent` and renders with
+     * `pending: "omit"`; `carried` comes from `AsyncPlacement.carriedCalls`.
+     */
+    flattenAsync?: boolean
+    async?: Partial<AsyncPlacement.Options>
+  }
+
+  /**
+   * A fence nonce derived from the fenced text, so a replayed result is
+   * byte-identical in every request (prompt cache; preserved thinking, DD2).
+   * Text can't carry its own hash, and marker-looking text is neutralized.
+   */
+  function stableNonce(source: FenceSource, text: string): string {
+    return createHash("sha256").update(`gizzi-fence\0${source}\0${text}`).digest("hex").slice(0, 16)
+  }
+
+  export function toModelMessages(
+    input: WithParts[],
+    model: Provider.Model,
+    options: ToModelMessagesOptions = {},
+  ): ModelMessage[] {
     const result: UIMessage[] = []
     const toolNames = new Set<string>()
+    // Async tool calls (S3b): first results, late results at their anchors,
+    // placeAfter, results-only messages, carry-forward, emulated wait pairs.
+    const placement = AsyncPlacement.plan(input, {
+      mode: options.async?.mode ?? ProviderTransform.asyncToolsMode(model),
+      pending: options.async?.pending,
+      carried: options.async?.carried,
+      now: options.async?.now,
+    })
+    const native = placement.mode === "native"
+    const flatten = options.flattenAsync || placement.mode === "off"
+    /** Assistant UI message -> id of the stored message it came from (anchor for late results). */
+    const anchorOf = new Map<UIMessage, string>()
     // Track media from tool results that need to be injected as user messages
     // for providers that don't support media in tool results.
     //
@@ -633,7 +724,9 @@ export namespace MessageV2 {
     // Results whose text someone other than the person wrote are fenced here,
     // on the model-facing copy only; stored parts and the UI keep the raw text.
     const fence = (text: string, source: FenceSource | undefined) =>
-      source && text && text !== CLEARED_TOOL_RESULT ? fenceUntrusted(text, source) : text
+      source && text && text !== CLEARED_TOOL_RESULT
+        ? fenceUntrusted(text, source, { nonce: stableNonce(source, text) })
+        : text
 
     const toModelOutput = (output: unknown, source?: FenceSource) => {
       if (typeof output === "string") {
@@ -668,8 +761,11 @@ export namespace MessageV2 {
       return { type: "json", value: output as never }
     }
 
-    for (const msg of input) {
+    for (const msg of placement.messages) {
       if (msg.parts.length === 0) continue
+      // A results-only message (C1 User.async) carries no person text: its
+      // late results are placed after the response they follow.
+      if (msg.info.role === "user" && msg.info.async) continue
 
       if (msg.info.role === "user") {
         const userMessage: UIMessage = {
@@ -752,7 +848,30 @@ export namespace MessageV2 {
               type: "step-start",
             })
           if (part.type === "tool") {
+            if (flatten && part.tool === "wait" && placement.asyncCalls.size) continue
             toolNames.add(part.tool)
+            // An async call's first result is its running result (C1 first),
+            // whatever the call's state is now; its later results go after
+            // their anchors. The output is set after conversion.
+            if (part.async && placement.asyncCalls.get(part.callID) === part) {
+              const results = part.async.results
+              const final = results.find(r => r.status !== "running")
+              const text = flatten
+                ? [...results.map(r => r.output), ...(!final ? [AsyncToolsText.stoppedUnknownOutcome] : [])].filter(Boolean).join("\n")
+                : part.async.first.output
+              const common = {
+                type: ("tool-" + part.tool) as `tool-${string}`,
+                toolCallId: part.callID,
+                input: part.state.input,
+                ...(differentModel ? {} : { callProviderMetadata: part.metadata }),
+              }
+              if (flatten && final?.status !== "completed") {
+                assistantMessage.parts.push({ ...common, state: "output-error", errorText: fenced(part.tool, text) })
+              } else {
+                assistantMessage.parts.push({ ...common, state: "output-available", output: text })
+              }
+              continue
+            }
             if (part.state.status === "completed") {
               const outputText = part.state.time.compacted ? CLEARED_TOOL_RESULT : part.state.output
               const attachments = part.state.time.compacted ? [] : (part.state.attachments ?? [])
@@ -838,6 +957,28 @@ export namespace MessageV2 {
               })
           }
           result.push(assistantMessage)
+          anchorOf.set(assistantMessage, msg.info.id)
+          // Attach only at the anchor that delivers completion. Sending the
+          // file on the original running call would leak it into earlier turns.
+          const completed = new Set<string>()
+          for (const part of msg.parts) {
+            if (part.type !== "tool" || !part.async) continue
+            if (flatten || placement.firsts.get(part.callID)?.status === "completed") completed.add(part.callID)
+          }
+          if (!flatten) {
+            for (const item of placement.late.get(msg.info.id) ?? []) {
+              if (item.status === "completed") completed.add(item.callID)
+            }
+          }
+          for (const id of completed) {
+            const state = placement.asyncCalls.get(id)?.state
+            if (state?.status !== "completed" || state.time.compacted) continue
+            for (const file of state.attachments ?? []) {
+              if (!file.url.startsWith("data:") || !file.url.includes(",")) continue
+              if ((file.mime.startsWith("image/") && model.capabilities.input.image) ||
+                  (file.mime === "application/pdf" && model.capabilities.input.pdf)) media.push(file)
+            }
+          }
           // Inject pending media as a user message for providers that don't support
           // media (images, PDFs) in tool results
           if (media.length > 0) {
@@ -868,13 +1009,125 @@ export namespace MessageV2 {
       }),
     )
 
-    return convertToModelMessages(
-      result.filter((msg) => msg.parts.some((part) => part.type !== "step-start")),
-      {
+    // One UI message at a time (convertToModelMessages keeps no state across
+    // messages), so late results can go right after their anchor's messages.
+    const output: ModelMessage[] = []
+    for (const ui of result.filter((msg) => msg.parts.some((part) => part.type !== "step-start"))) {
+      const chunk = convertToModelMessages([ui], {
         //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
         tools,
-      },
-    )
+      })
+      const anchor = anchorOf.get(ui)
+      if (!flatten && anchor !== undefined && placement.asyncCalls.size > 0) {
+        asyncFirstResults(chunk)
+        placeLate(chunk, anchor)
+      }
+      output.push(...chunk)
+    }
+    return output
+
+    function fenced(tool: string, text: string): string {
+      const source = untrustedSourceOf(tool)
+      return source ? fence(AsyncToolsRules.escapeAngleBrackets(text), source) : text
+    }
+
+    /** Text output for a result; `failed` is an error result (is_error, then `status` on the Claude wire). */
+    function resultOutput(status: AsyncPlacement.Status, value: string) {
+      return status === "failed" ? { type: "error-text" as const, value } : { type: "text" as const, value }
+    }
+
+    function withTag(providerOptions: unknown, kind: "first" | "late", status: AsyncPlacement.Status) {
+      const base = (providerOptions ?? {}) as Record<string, Record<string, unknown> | undefined>
+      const key = AsyncToolsContract.PROVIDER_OPTIONS_KEY
+      const tag = AsyncPlacement.tag(kind, status)[key]
+      return { ...base, [key]: { ...(base[key] ?? {}), ...tag } }
+    }
+
+    /** Sets each async call's first result (running, or the final that replaced it) and its C2 tag. */
+    function asyncFirstResults(chunk: ModelMessage[]) {
+      for (const message of chunk) {
+        if (message.role !== "tool") continue
+        message.content = message.content.map((part) => {
+          if (part.type !== "tool-result") return part
+          const call = placement.asyncCalls.get(part.toolCallId)
+          if (!call?.async) return part
+          const replaced = placement.firsts.get(part.toolCallId)
+          const status = replaced?.status ?? "running"
+          // The running first result is Gizzi's own text; a final that
+          // replaced it is tool output.
+          const value = replaced ? fenced(call.tool, replaced.content) : call.async.first.output
+          const next = { ...part, output: resultOutput(status, value) }
+          if (native) next.providerOptions = withTag(part.providerOptions, "first", status) as typeof part.providerOptions
+          return next
+        })
+      }
+    }
+
+    /** Puts the late results anchored at `anchor` right after its messages. */
+    function placeLate(chunk: ModelMessage[], anchor: string) {
+      const items = placement.late.get(anchor)
+      if (!items?.length) return
+      const last = chunk[chunk.length - 1]
+      if (native) {
+        const parts = items.map((item) => ({
+          type: "tool-result" as const,
+          toolCallId: item.callID,
+          toolName: item.tool,
+          output: resultOutput(item.status, fenced(item.tool, item.content)),
+          providerOptions: withTag(undefined, "late", item.status),
+        }))
+        if (last?.role === "tool") last.content = [...last.content, ...parts] as typeof last.content
+        else chunk.push({ role: "tool", content: parts } as ModelMessage)
+        return
+      }
+      // Emulated (DD7): late results ride in the answer to the model's own
+      // wait call, or in a synthetic wait call/result pair.
+      const texts = items.map((item) => AsyncPlacement.emulatedItem(item, fenced(item.tool, item.content)))
+      if (last?.role === "tool") {
+        const index = last.content.findIndex(
+          (part) =>
+            part.type === "tool-result" &&
+            part.toolName === AsyncToolsContract.WAIT_TOOL_NAME &&
+            !placement.asyncCalls.has(part.toolCallId) &&
+            (part.output.type === "text" || part.output.type === "content"),
+        )
+        if (index >= 0) {
+          const answer = last.content[index]!
+          if (answer.type === "tool-result") {
+            const extra = texts.join("\n\n")
+            const outputValue =
+              answer.output.type === "text"
+                ? { type: "text" as const, value: `${answer.output.value}\n\n${extra}` }
+                : answer.output.type === "content"
+                  ? { type: "content" as const, value: [...answer.output.value, { type: "text" as const, text: extra }] }
+                  : answer.output
+            last.content = last.content.map((part, i) =>
+              i === index ? { ...answer, output: outputValue } : part,
+            ) as typeof last.content
+            return
+          }
+        }
+      }
+      const id = AsyncPlacement.syntheticWaitID(anchor)
+      const call = { type: "tool-call" as const, toolCallId: id, toolName: AsyncToolsContract.WAIT_TOOL_NAME, input: {} }
+      // After a response with no calls the wait call joins that response
+      // (two assistant messages in a row would be merged anyway).
+      if (last?.role === "assistant" && Array.isArray(last.content)) last.content = [...last.content, call]
+      else chunk.push({ role: "assistant", content: [call] })
+      chunk.push(
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: id,
+              toolName: AsyncToolsContract.WAIT_TOOL_NAME,
+              output: { type: "text", value: AsyncPlacement.emulatedWaitAnswer(texts) },
+            },
+          ],
+        },
+      )
+    }
   }
 
   export const stream = fn(Identifier.schema("session"), async function* (sessionID) {

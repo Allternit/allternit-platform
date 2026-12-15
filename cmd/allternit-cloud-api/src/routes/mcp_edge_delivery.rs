@@ -790,6 +790,7 @@ fn tools() -> Vec<Value> {
         tool("delivery_add_order_from_photo",json!({"photo":photo(),"store_id":id_schema()}),&["photo"],false,&format!("Create a draft from a photo, never book. A person must approve any text in the app. {OUTSIDE}")),
         tool("delivery_book",json!({"order_id":id_schema(),"date":date(),"window_start":string(),"window_end":string(),"truck_id":id_schema()}),&["order_id","date","window_start","window_end"],false,"Confirm and book a valid order. Returns held texts only. A person must approve any text in the app."),
         tool("delivery_bootstrap",json!({}),&[],true,"Load workspace configuration; list/select/create workspaces and manage members, trucks, stores and reps using explicit op and data."),
+        tool("delivery_service",json!({"op":string(),"order_id":id_schema(),"revision":integer(),"amount_cents":integer(),"name":string(),"mime":string(),"size":integer(),"kind":string(),"item":{},"angle":string(),"batch":string(),"upload_id":string(),"offset":{"type":"integer","minimum":0},"data_base64":{"type":"string","maxLength":1400000},"id":string(),"consent":boolean(),"approved":boolean(),"ids":array(string()),"purpose":string(),"job_id":string(),"caption":string(),"comment":string(),"removals_loaded":boolean(),"proof_ids":array(string()),"settings":{"type":"object"}}),&["op"],true,"Manage scoped service requests and private media."),
         tool("delivery_orders",json!({"id":id_schema(),"status":en(&delivery::orders::STATUSES),"date":date(),"truck_id":id_schema(),"store_id":id_schema(),"q":string(),"cursor":string(),"limit":{"type":"integer","minimum":1,"maximum":100}}),&[],true,"Read an order or list orders."),
         tool("delivery_order_save",{let mut p=order_fields();p["id"]=id_schema();p},&[],true,"Create a draft; id selects update and requires revision. No inline text approval."),
         tool("delivery_transition",json!({"order_id":id_schema(),"to":en(&delivery::orders::STATUSES),"revision":integer(),"date":date(),"window_start":string(),"window_end":string(),"truck_id":id_schema(),"reason":string(),"dry_run":boolean()}),&["order_id","to","revision"],true,"Transition an order; texts stay held. Approve separately after review."),
@@ -815,6 +816,7 @@ fn tools() -> Vec<Value> {
 }
 fn is_write(name: &str, args: &Value) -> bool {
     match name {
+        "delivery_service" if args["op"]=="service_summary" => false,
         "delivery_today"
         | "delivery_week"
         | "delivery_truck_load"
@@ -1102,6 +1104,12 @@ async fn call(
             send("POST", format!("/orders/{id}/book"), b).await
         }
         "delivery_bootstrap" => setup(state, caller, headers, args).await,
+        "delivery_service" => {
+            let mut body=args.clone();
+            // dispatch has already selected the authenticated workspace via headers.
+            if let Some(fields)=body.as_object_mut(){ fields.remove("workspace_id"); }
+            send("POST","/service".into(),body).await
+        },
         "delivery_orders" => {
             let path = if args.get("id").is_some() {
                 format!("/orders/{}", path_id(args, "id")?)
@@ -1541,9 +1549,25 @@ mod tests {
         assert!(valid(&setup, &json!({"op":"sender_phone_remove"})));
     }
     #[test]
+    fn delivery_service_media_offsets_start_at_zero() {
+        let service = schema("delivery_service");
+        for mut args in [
+            json!({"op":"media_chunk","upload_id":"upload","data_base64":"AA==","offset":0}),
+            json!({"op":"media_read","id":"photo","offset":0}),
+        ] {
+            assert!(valid(&service, &args), "{args}");
+            args["offset"] = json!(-1);
+            assert!(!valid(&service, &args), "{args}");
+        }
+    }
+
+    #[test]
     fn catalog_has_exact_visibility_closed_schemas_and_ui_binding() {
         let tools = tools();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 25);
+        let service = tools.iter().find(|t| t["name"] == "delivery_service").unwrap();
+        assert_eq!(service["_meta"]["ui"]["visibility"], json!(["app"]));
+        assert_eq!(service["_meta"]["ui"]["resourceUri"], URI);
         assert_eq!(
             tools
                 .iter()
@@ -1557,7 +1581,7 @@ mod tests {
                 .iter()
                 .filter(|t| t["_meta"]["ui"]["visibility"] == json!(["app"]))
                 .count(),
-            16
+            17
         );
         for t in &tools {
             assert_eq!(t["inputSchema"]["additionalProperties"], false);

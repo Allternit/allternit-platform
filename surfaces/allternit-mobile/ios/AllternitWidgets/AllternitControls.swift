@@ -67,6 +67,19 @@ struct NeedsMeControl: ControlWidget {
     }
 }
 
+@available(iOS 18.0, *)
+struct InterpretControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "\(controlRoot).interpret") {
+            ControlWidgetButton(action: StartInterpretIntent()) {
+                Label("Translate", systemImage: "character.bubble.fill")
+            }
+        }
+        .displayName("Translate")
+        .description("Opens Allternit Speech for live two-way interpretation. Works on the Action Button.")
+    }
+}
+
 // MARK: Run favourite routine (configurable)
 
 @available(iOS 18.0, *)

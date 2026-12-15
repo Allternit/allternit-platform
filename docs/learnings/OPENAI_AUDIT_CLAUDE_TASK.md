@@ -2,15 +2,15 @@
 
 **Agent:** Claude Code
 **Worktree:** this repo
-**Deliverable:** `docs/openai-audit/CLAUDE_AUDIT.json` and `docs/openai-audit/CLAUDE_AUDIT.md`
+**Deliverable:** `docs/archive/openai-audit/CLAUDE_AUDIT.json` and `docs/archive/openai-audit/CLAUDE_AUDIT.md`
 
 ## Context
 
 We have crawled the full OpenAI developer documentation (API, Ads, Plugins, Workspace Agents, Codex, ChatGPT, Cookbook, Learn) and produced a structured capability catalog:
 
-- `docs/openai-audit/openai_capability_areas.md` — condensed capability headings grouped by product area.
-- `docs/openai-audit/openai_summary.md` — category/page summary.
-- `docs/openai-audit/openai_catalog.json` — full structured catalog (8.7 MB, use only if you need details).
+- `docs/archive/openai-audit/openai_capability_areas.md` — condensed capability headings grouped by product area.
+- `docs/archive/openai-audit/openai_summary.md` — category/page summary.
+- `docs/archive/openai-audit/openai_catalog.json` — full structured catalog (8.7 MB, use only if you need details).
 
 Allternit is an enterprise agentic operating system that now passes hosting infrastructure to users (self-host / BYOC) but may also package agents as a service. Key docs:
 
@@ -30,7 +30,7 @@ Your job is to **audit Allternit's user-facing surfaces and agent packaging** an
 
 ## Instructions
 
-1. Read `docs/openai-audit/openai_capability_areas.md`. Focus especially on these OpenAI areas:
+1. Read `docs/archive/openai-audit/openai_capability_areas.md`. Focus especially on these OpenAI areas:
    - `chatgpt-codex` — ChatGPT Work, Codex CLI, Codex IDE extension, Codex cloud, desktop app, commands, settings, automations, browser, computer use, voice, customization, memories, skills, subagents, AGENTS.md, rules, speed, sandboxing, agent approvals & security, enterprise controls.
    - `plugins` — ChatGPT plugins / Apps SDK: MCP servers, tools, UI components, authentication, metadata, testing, deployment, review, submission, monetization.
    - `workspace-agents` — trigger published workspace agents, inspect runs.
@@ -45,7 +45,7 @@ Your job is to **audit Allternit's user-facing surfaces and agent packaging** an
    - `gap` — Allternit has nothing equivalent.
    - `not-applicable` — OpenAI-specific (e.g., OpenAI's own app store, ChatGPT.com consumer product).
 
-4. Produce `docs/openai-audit/CLAUDE_AUDIT.json` with this schema:
+4. Produce `docs/archive/openai-audit/CLAUDE_AUDIT.json` with this schema:
 
 ```json
 {
@@ -68,7 +68,7 @@ Your job is to **audit Allternit's user-facing surfaces and agent packaging** an
 }
 ```
 
-5. Produce a human-readable `docs/openai-audit/CLAUDE_AUDIT.md` summarizing the audit, top gaps, and quick wins.
+5. Produce a human-readable `docs/archive/openai-audit/CLAUDE_AUDIT.md` summarizing the audit, top gaps, and quick wins.
 
 ## Important product context
 
@@ -84,15 +84,15 @@ Allternit's direction has shifted: it is **not** a host of agents; it passes hos
 
 ## Completion sentinel
 
-When finished, write `docs/openai-audit/CLAUDE_AUDIT_NOTES.md` starting with YAML frontmatter:
+When finished, write `docs/archive/openai-audit/CLAUDE_AUDIT_NOTES.md` starting with YAML frontmatter:
 
 ```yaml
 ---
 status: done
 files_changed:
-  - docs/openai-audit/CLAUDE_AUDIT.json
-  - docs/openai-audit/CLAUDE_AUDIT.md
-  - docs/openai-audit/CLAUDE_AUDIT_NOTES.md
+  - docs/archive/openai-audit/CLAUDE_AUDIT.json
+  - docs/archive/openai-audit/CLAUDE_AUDIT.md
+  - docs/archive/openai-audit/CLAUDE_AUDIT_NOTES.md
 deviations: []
 remaining: []
 ---

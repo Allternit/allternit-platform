@@ -1,0 +1,31 @@
+---
+title: Spaces API
+description: Account-owned Space identity, membership and project/artifact shelves.
+---
+
+<Note>
+Identity version 1, personal identity editing and the runtime management bridge are unreleased source changes. Apply the additive migration and deploy the services before releasing the new clients.
+</Note>
+
+Cloud routes use `/api/v1/spaces`. Authenticate with the signed-in account session, or a paired runtime's signed request. An API key alone does not grant Space membership. Responses are `private, no-store`. A nonmember receives 404 for a team Space; a member who attempts an owner-only edit receives 403.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/api/v1/spaces` | `{spaces: [Space]}`, personal first |
+| POST | `/api/v1/spaces` | Create a team Space with `{name, color?, logo?}` |
+| GET | `/api/v1/spaces/:id` | Read identity and members |
+| PATCH | `/api/v1/spaces/:id` | Owner updates `{name?, color?, logo?}` |
+| GET | `/api/v1/spaces/:id/items` | Projects, folders and artifacts visible to the caller |
+| POST | `/api/v1/spaces/:id/members` | Owner adds an existing account with `{email, role?}` |
+| DELETE | `/api/v1/spaces/:id/members/:user_id` | Owner removes a member |
+| DELETE | `/api/v1/spaces/:id` | Owner soft-deletes a team Space |
+
+`Space` adds `identity_version: 1` and nullable `logo` to `id`, `name`, `color`, `kind`, `role`, `members` and `created_at`. New clients check `identity_version` before identity writes so an older service cannot silently discard a logo.
+
+`logo` is a base64 `data:image/png;base64,...` or `data:image/jpeg;base64,...` string. Its total length is at most 65,536 bytes, with valid format signatures and frame dimensions between 1 and 1024 pixels. `null` or an empty string removes it. An omitted field preserves the saved logo. SVG and remote URLs are rejected. Names hold up to 80 characters; colors use `#rrggbb`.
+
+`private` is an implicit, account-owned ID. PATCH edits only the authenticated person's private identity; it cannot change membership or delete Private. The additive `187_space_identity.sql` migration adds `spaces.logo` and `space_private_profiles`. Account erasure removes the profile. Old clients can ignore the added fields.
+
+The paired runtime exposes GET/POST `/api/v1/spaces` and GET/PATCH `/api/v1/spaces/:id` and GET `/api/v1/spaces/:id/items` for CLI management. The bridge verifies that the authenticated runtime caller is its paired owner, validates the path, caps request size and uses `SignedAccountCloud`. It does not accept arbitrary cloud paths or delegate a different user's identity.
+
+Selection is a client/device preference, never an authorization header or permission grant. The API remains the authority for membership and item access. For project placement, see [Spaces as workspaces](/guides/spaces-workspaces).

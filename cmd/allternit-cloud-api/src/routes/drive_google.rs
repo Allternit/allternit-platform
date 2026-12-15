@@ -475,11 +475,14 @@ mod tests {
     async fn private_file_identity_never_crosses_owner_or_tenant_and_bounds_fail_before_provider() {
         let state = context().await;
         let app = routes().with_state(state.clone());
+        // The advisory lease is database-wide even when fixtures use separate
+        // schemas. Do not contend with the disconnect test's deliberate lock.
+        let owner = Uuid::new_v4().to_string();
         let source = Uuid::new_v4();
         let generation = Uuid::new_v4();
-        sqlx::query("INSERT INTO drive_google_connections(user_id,tenant,source_id,generation) VALUES('owner','org',$1,$2)").bind(source).bind(generation).execute(&state.db).await.unwrap();
-        sqlx::query("INSERT INTO drive_google_files(id,user_id,tenant,generation,google_id,name,text_body) VALUES($1,'owner','org',$2,'explicit','private','secret')").bind(Uuid::new_v4()).bind(generation).execute(&state.db).await.unwrap();
-        for (user, tenant) in [("other", "org"), ("owner", "other")] {
+        sqlx::query("INSERT INTO drive_google_connections(user_id,tenant,source_id,generation) VALUES($3,'org',$1,$2)").bind(source).bind(generation).bind(&owner).execute(&state.db).await.unwrap();
+        sqlx::query("INSERT INTO drive_google_files(id,user_id,tenant,generation,google_id,name,text_body) VALUES($1,$3,'org',$2,'explicit','private','secret')").bind(Uuid::new_v4()).bind(generation).bind(&owner).execute(&state.db).await.unwrap();
+        for (user, tenant) in [("other", "org"), (owner.as_str(), "other")] {
             let response = app
                 .clone()
                 .oneshot(request(
@@ -501,7 +504,7 @@ mod tests {
                 "POST",
                 "/api/v1/drive/google/picked",
                 json!({"file_ids":["a".repeat(20_000)]}),
-                "owner",
+                &owner,
                 "org",
             ))
             .await
@@ -519,7 +522,7 @@ mod tests {
                     "POST",
                     "/api/v1/drive/google/picked",
                     json!({"file_ids":ids}),
-                    "owner",
+                    &owner,
                     "org",
                 ))
                 .await

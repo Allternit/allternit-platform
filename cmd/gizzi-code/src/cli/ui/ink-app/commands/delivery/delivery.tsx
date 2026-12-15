@@ -4,11 +4,11 @@ import path from 'node:path'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
 import {
-  approveHold, callDeliveryTool, denyHold, formatDraft, formatLoad, formatToday, formatWeek, holdId, loginDelivery, selectDeliveryWorkspace, openDeliveryReview, openCrewLink,
+  deliveryService, approveHold, callDeliveryTool, denyHold, formatDraft, formatLoad, formatToday, formatWeek, holdId, loginDelivery, selectDeliveryWorkspace, openDeliveryReview, openCrewLink,
   DeliveryError, type Hold,
 } from '@/cli/work/delivery'
 
-const USAGE = 'Usage: /delivery today | load [truck] | week | add <photo path> | texts | open <crew-link> | login | workspace <dlw_id>'
+const USAGE = 'Usage: /delivery service_summary <order> | links <order> | app [order] | today | load [truck] | week | add <photo path> | texts | open <crew-link> | login | workspace <dlw_id>'
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' }
 const MAX_PHOTO = 8 * 1024 * 1024
 
@@ -70,6 +70,11 @@ export const call: LocalJSXCommandCall = async (onDone, context, args) => {
     let holds: Hold[] = []
     let text: string
     switch (sub) {
+      case 'service_summary':
+      case 'summary':
+      case 'links':
+      case 'app':
+        return say(await deliveryService(sub, tail || undefined, interactive))
       case 'open':
         if (!interactive) return say('Open crew invitations in an interactive terminal.')
         return say(await openCrewLink(tail))

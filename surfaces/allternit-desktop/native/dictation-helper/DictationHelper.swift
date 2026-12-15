@@ -119,9 +119,17 @@ final class DictationSession: NSObject, SFSpeechRecognizerDelegate {
         }
         recognitionRequest.shouldReportPartialResults = true
         if #available(macOS 13.0, *) {
-            // Allow server-side recognition for better accuracy. Set to true for
-            // strict on-device-only operation when network access is unavailable.
-            recognitionRequest.requiresOnDeviceRecognition = false
+            // Speech's local dictation route must not silently send audio away.
+            guard speechRecognizer?.supportsOnDeviceRecognition == true else {
+                printJSON(ErrorMessage(type: "error", error: "On-device dictation is unavailable. Use Speech on this device."))
+                stop()
+                return
+            }
+            recognitionRequest.requiresOnDeviceRecognition = true
+        } else {
+            printJSON(ErrorMessage(type: "error", error: "This system cannot guarantee on-device dictation."))
+            stop()
+            return
         }
 
         recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest) { [weak self] result, error in

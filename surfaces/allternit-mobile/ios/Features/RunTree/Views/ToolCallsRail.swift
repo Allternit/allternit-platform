@@ -13,6 +13,9 @@ import SwiftUI
 struct ToolCallsRail: View {
     let calls: [ToolCallRecord]
     let isStreaming: Bool
+    var sessionId: String? = nil
+    @State private var stopping: Set<String> = []
+    @State private var stopFailed = false
     /// Pending permissions for this chat; one whose `toolCallId` matches a
     /// row draws its buttons on that row.
     var permissions: [AgentPermissionAsk] = []
@@ -33,7 +36,7 @@ struct ToolCallsRail: View {
         calls.filter { !$0.isTodo }.map { call in
             // A finished reply can't still be running a tool: it lost its
             // final update, so it settles instead of spinning forever.
-            guard !isStreaming, call.state == .running else { return call }
+            guard !isStreaming, call.jobRef == nil, call.state == .running else { return call }
             var settled = call
             settled.state = .done
             return settled
@@ -46,6 +49,29 @@ struct ToolCallsRail: View {
         let computerCalls = all.filter(\.isComputerSubagent)
         let shown = all.filter { !$0.isComputerSubagent }
         VStack(alignment: .leading, spacing: 6) {
+            let jobs = all.filter { $0.jobRef != nil && $0.state == .running }
+            if !jobs.isEmpty {
+                Button("Jobs (\(jobs.count))", action: onOpenRunTree)
+                ForEach(jobs) { job in
+                    HStack {
+                        Text(job.title ?? job.toolName).lineLimit(2)
+                        Spacer()
+                        if let sessionId, let ref = job.jobRef {
+                            Button("Stop") {
+                                stopping.insert(ref)
+                                stopFailed = false
+                                Task {
+                                    defer { stopping.remove(ref) }
+                                    do { try await SessionTasksClient.shared.cancel(sessionId: sessionId, taskId: ref) }
+                                    catch { stopFailed = true }
+                                }
+                            }.disabled(stopping.contains(ref))
+                            .accessibilityLabel("Stop \(job.toolName)")
+                        }
+                    }
+                }
+                if stopFailed { Text("Couldn’t stop the job. Try again.").foregroundStyle(.red) }
+            }
             railBody(shown)
             ForEach(computerCalls) { ACIComputerSubagentLine(call: $0, isStreaming: isStreaming) }
         }

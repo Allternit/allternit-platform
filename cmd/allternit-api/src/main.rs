@@ -1076,6 +1076,8 @@ async fn main() {
         .merge(inbox_router())
         .merge(allternit_api::bots_pause::router())
         .merge(allternit_api::messages_mac::router())
+        // Mac device write holds (`/api/v1/device-mac/holds*`, CONTRACT-device-mac §8).
+        .merge(allternit_api::device_mac_holds::router())
         // Native Bridge (`/api/v1/phone-messages/*`): 404 `not_enabled` unless
         // ALLTERNIT_NATIVE_BRIDGE_ENABLED / _USER_IDS lets the owner in.
         .merge(allternit_api::phone_messages::router())

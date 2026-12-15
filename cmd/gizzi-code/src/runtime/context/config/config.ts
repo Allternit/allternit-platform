@@ -3,6 +3,7 @@ import path from "path"
 import { pathToFileURL } from "url"
 import os from "os"
 import z from "zod/v4"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
 import { Filesystem } from "@/shared/util/filesystem"
 import { ModelsDev } from "@/runtime/providers/adapters/models"
 import { mergeDeep, pipe, unique } from "remeda"
@@ -945,6 +946,9 @@ export namespace Config {
         })
         .optional()
         .describe("Per-agent AI routing harness (BYOK / cloud / local / subprocess)"),
+      asyncTools: AsyncToolsContract.ConfigSchema.optional().describe(
+        "Per-agent override of the top-level asyncTools settings",
+      ),
     })
     .catchall(z.any())
     .transform((agent, ctx) => {
@@ -971,6 +975,7 @@ export namespace Config {
         "disable",
         "tools",
         "harness",
+        "asyncTools",
       ])
 
       // Extract unknown properties into options
@@ -1573,6 +1578,7 @@ export namespace Config {
           url: z.string().optional().describe("Enterprise URL"),
         })
         .optional(),
+      asyncTools: AsyncToolsContract.ConfigSchema.optional(),
       compaction: z
         .object({
           auto: z.boolean().optional().describe("Enable automatic compaction when context is full (default: true)"),

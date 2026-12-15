@@ -1,11 +1,13 @@
 /**
  * `gizzi app …`: apps made from artifacts (Apps + MCP 2026).
  *
+ *   gizzi app capabilities [id] [--copy | --json]
  *   gizzi app list
  *   gizzi app open <slug>
  *   gizzi app install <slug> [--level browser|app|full]
  *   gizzi app export <slug> --mcp on|off
  */
+import { showCapabilities, siteCapabilities } from "@/cli/apps/site-capabilities"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import {
@@ -32,6 +34,21 @@ const List = cmd({
     try {
       const apps = await shelf()
       process.stdout.write((args.json ? JSON.stringify(apps, null, 2) : formatApps(apps)) + "\n")
+    } catch (e) {
+      fail(e)
+    }
+  },
+})
+
+const Capabilities = cmd({
+  command: "capabilities [id]",
+  describe: "browse public site capabilities and copy SDK examples",
+  builder: (y: Argv) => y.positional("id", { type: "string", describe: "capability ID" })
+    .option("copy", { type: "boolean", describe: "copy this example" })
+    .option("json", { type: "boolean", describe: "print JSON" }).conflicts("copy", "json"),
+  handler: async (args: { id?: string; copy?: boolean; json?: boolean }) => {
+    try {
+      process.stdout.write(await showCapabilities(await siteCapabilities(), args.id, args.copy, args.json) + "\n")
     } catch (e) {
       fail(e)
     }
@@ -115,7 +132,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

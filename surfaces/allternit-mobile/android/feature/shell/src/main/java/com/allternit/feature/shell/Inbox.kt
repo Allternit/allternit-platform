@@ -146,6 +146,8 @@ internal data class InboxItem(
     val expiresAt: String? = null,
     /** An outside app asking for Messages (`messages_access`, `detail.messagesAccess`). */
     val messagesAccess: MessagesAccess? = null,
+    /** A held Mac calendar/reminders write (`subkind` device_write, `detail.deviceWrite`): method and every param. */
+    val deviceWrite: DeviceWrite? = null,
 ) {
     /** In the Ready sequence and at the top of the Inbox. */
     val isReady: Boolean get() = kind == "ready_action" || ready
@@ -169,12 +171,17 @@ internal data class InboxItem(
     /** "Grant messages access": an outside app asks to read your iPhone Messages. Only the iPhone allows it (D4). */
     val isMessagesAccess: Boolean get() = subkind == "messages_access" || kind == "messages_access"
     /** A phone approval hold (a task step, a held text, a messages-access ask): Review only, never approved from the row. */
-    val isPhoneAction: Boolean get() = subkind == "phone_action" || isTextSend || isMessagesAccess
+    val isPhoneAction: Boolean get() = subkind == "phone_action" || isTextSend || isMessagesAccess || isDeviceWrite
+    /** A held write to the Mac's calendar or reminders (contract device-mac, section 8). */
+    val isDeviceWrite: Boolean get() = subkind == "device_write"
     /** The hold id behind an `approval:<id>` item. */
     val holdId: String get() = if (id.startsWith("approval:")) id.removePrefix("approval:") else id
 
     /** The kernel approval behind a `resolve` Ready card. */
     data class ReadyKernel(val requestId: String, val actionSummary: String?, val actionClass: String?, val humanOnly: Boolean, val trustHost: String? = null)
+
+    /** `detail.deviceWrite`: the method (`device.calendar.create` ...) and the full params. Never logged. */
+    data class DeviceWrite(val method: String?, val params: JsonObject, val payloadHash: String?, val expiresAt: String?)
 
     /** `detail.textSend` of a held text (contract section 5.1). Nothing here is ever logged. */
     data class TextSend(
@@ -234,6 +241,14 @@ internal data class InboxItem(
                     expiresAt = t.s("expiresAt"),
                 )
             }
+            val deviceWrite = ((o["detail"] as? JsonObject)?.get("deviceWrite") as? JsonObject)?.let { d ->
+                DeviceWrite(
+                    method = d.s("method"),
+                    params = (d["params"] as? JsonObject) ?: JsonObject(emptyMap()),
+                    payloadHash = d.s("payloadHash"),
+                    expiresAt = d.s("expiresAt"),
+                )
+            }
             val access = ((o["detail"] as? JsonObject)?.get("messagesAccess") as? JsonObject)?.let { m ->
                 MessagesAccess(
                     client = m.s("client"),
@@ -273,9 +288,10 @@ internal data class InboxItem(
                 card = o["card"] as? JsonObject,
                 approveInline = (o["approveInline"] as? JsonPrimitive)?.booleanOrNull,
                 textSend = textSend,
-                payloadHash = o.s("payloadHash") ?: textSend?.payloadHash,
-                expiresAt = o.s("expiresAt") ?: textSend?.expiresAt ?: access?.expiresAt,
+                payloadHash = o.s("payloadHash") ?: textSend?.payloadHash ?: deviceWrite?.payloadHash,
+                expiresAt = o.s("expiresAt") ?: textSend?.expiresAt ?: deviceWrite?.expiresAt ?: access?.expiresAt,
                 messagesAccess = access,
+                deviceWrite = deviceWrite,
             )
         }
     }
@@ -902,6 +918,7 @@ internal fun InboxSheet(
 
     reviewing?.let { item ->
         if (item.isMessagesAccess) MessagesAccessSheet(item = item, store = store, onClose = { reviewing = null })
+        else if (item.isDeviceWrite) DeviceWriteReviewSheet(item = item, store = store, onClose = { reviewing = null })
         else if (item.isTextSend) TextHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
         else PhoneHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
     }
@@ -956,11 +973,12 @@ private fun InboxRow(
     val label = when {
         item.isPeerHeld -> "Other agent"
         item.isTextSend -> "Approval · Text"
+        item.isDeviceWrite -> "Approval · Mac"
         item.isMessagesAccess -> "Messages access"
         item.isPhoneAction -> "Approval · Phone"
         else -> kindWords[item.kind] ?: item.kind
     }.uppercase() + if (item.isCritical) " · URGENT" else ""
-    val denyLabel = if (item.isTextSend) "Don't send" else when (item.kind) {
+    val denyLabel = if (item.isTextSend) "Don't send" else if (item.isDeviceWrite) "Deny" else when (item.kind) {
         "email_draft" -> "Don't send"
         "suggestion" -> "Not now"
         else -> if (item.isPeerHeld) "Refuse" else "Deny"

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Allternit device host for Windows (native-mac contract, step 17).
+    Calendar (AppointmentStore), Contacts (ContactStore) and Location (Geolocator)
+    over a per-user named pipe, newline-delimited JSON. See README.md.
+
+    Published self-contained, single file: Windows machines do not have the .NET 8
+    Desktop Runtime by default and the NSIS installer does not install one.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AllternitDeviceHost</AssemblyName>
+    <RootNamespace>Allternit.DeviceHost</RootNamespace>
+    <!-- The embedded manifest names the sparse package identity (msix element). -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- CsWinRT projections are not trim-safe in .NET 8 without extra setup. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+</Project>

@@ -33,7 +33,13 @@ POST /api/v1/files/{fileId}/complete
 { "name": "report.pdf", "contentType": "application/pdf", "bytes": 482113 }
 ```
 
-The server checks the stored size and only then records the file (`201`). A file that never completes leaves no record and uses no quota.
+The server checks the stored size and only then records the file (`201`). An ordinary file that never completes leaves no completed Files record and uses no quota. Temporary Interpret uploads additionally have session lifecycle tracking, including before completion.
+
+### Temporary Interpret uploads
+
+For microphone/audio-input WAV and extracted video frames/audio, the upload-initiation POST additionally requires `X-Allternit-Interpret-Session` with an existing accessible session UUID and `X-Allternit-Interpret-Role` with `capture` (recording/input WAV) or `derivative` (extracted frame/audio). Create or recover the session before uploading a recording. Original photos/videos omit these headers and keep the ordinary Files lifecycle.
+
+These headers go only to the authenticated initiation POST. Never send account Authorization or Interpret session/role/purpose headers to `putUrl`. Completion remains the existing authenticated `/api/v1/files/{fileId}/complete` request. The server rejects completion of expired/deleted tracked uploads with 410 `context-expired`. See [Interpret upload tracking and recovery](/api/interpret#temporary-capture-and-derivative-uploads).
 
 ## Download and delete
 

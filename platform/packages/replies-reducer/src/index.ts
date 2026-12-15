@@ -74,10 +74,33 @@ export function reduceReplyEvent(
             }
           : item,
       );
+    case "tool_call.running":
+      return updateItem(state, event.replyId, event.itemId, (item) =>
+        item.kind === "tool_call" && item.state !== "done" && item.state !== "error"
+          ? {
+              ...item,
+              toolCallId: event.toolCallId,
+              state: "running",
+              ref: event.ref,
+              progressLines: [...item.progressLines, event.statusText],
+              startedAt: item.startedAt ?? event.ts,
+              isOpen: true,
+            }
+          : item,
+      );
     case "tool_call.progress":
       return updateItem(state, event.replyId, event.itemId, (item) =>
-        item.kind === "tool_call"
-          ? { ...item, state: "running", progressLines: [...item.progressLines, event.statusText] }
+        item.kind === "tool_call" && item.state !== "done" && item.state !== "error"
+          ? {
+              ...item,
+              state: "running",
+              ref: event.ref ?? item.ref,
+              progressLines: [...item.progressLines, event.statusText],
+              progressOutput:
+                event.output === undefined
+                  ? item.progressOutput
+                  : [...(item.progressOutput ?? []), event.output],
+            }
           : item,
       );
     case "tool_call.completed":
@@ -96,9 +119,21 @@ export function reduceReplyEvent(
     case "tool_call.failed":
       return updateItem(state, event.replyId, event.itemId, (item) =>
         item.kind === "tool_call"
-          ? { ...item, state: "error", error: event.error, endedAt: event.ts, isOpen: true }
+          ? {
+              ...item,
+              state: "error",
+              error: event.error,
+              reason: event.reason ?? item.reason,
+              endedAt: event.ts,
+              isOpen: true,
+            }
           : item,
       );
+    case "run.waiting":
+      return updateReply(state, event.replyId, (reply) => ({
+        ...reply,
+        waitingOn: event.waitingOn.length > 0 ? event.waitingOn : undefined,
+      }));
     case "artifact.created": {
       const withItem = ensureItem(
         state,

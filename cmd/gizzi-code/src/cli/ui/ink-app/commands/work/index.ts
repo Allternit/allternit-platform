@@ -75,3 +75,9 @@ export const subs = {
   argumentHint: '[session-id]',
   load: () => import('./subs.js'),
 } satisfies Command
+
+export const spaces = {
+  type: 'local-jsx', name: 'spaces',
+  description: 'Beta workspaces: select a named Space; sessions and personal tools stay account-wide',
+  load: () => import('./spaces.js'),
+} satisfies Command

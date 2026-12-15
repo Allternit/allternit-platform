@@ -7,6 +7,10 @@
 // answered ONLY for a human actor via `user.tool_confirmation`. Custom tool calls (`agent.custom_tool_use`) are answered
 // with context.message({ toolResult }) -> `user.custom_tool_result`; until then the context reports needs_attention.
 // The user's API key arrives per call (credential.ts); one SDK client per binding, dropped on auth failure.
+// Async tools (handoffs/async-tools-2026-12-10/spec/async-tools-*.md): opt-in per context at create with a required
+// budget (E-4); `async_tools` is always sent, never null. In an async session each call is answered from its own event,
+// repeated idle listings are ignored, results the server writes are marked as not ours, sends do not wait for earlier
+// turns, and every (re)connect re-reads the session's threads from the start to find the calls still waiting on us.
 import { randomUUID } from "node:crypto";
 import {
   APIConnectionError, APIError, AuthenticationError, BadRequestError, InternalServerError, NotFoundError, PermissionDeniedError, RateLimitError,
@@ -21,8 +25,21 @@ import { ADAPTER_ID, DEFAULT_MAX_PARALLEL, VENDOR, buildCapabilities } from "./m
 import { callScopeCredentialResolver, currentBinding, fingerprint, redact, type BindingRef, type ResolveCredential } from "./credential.js";
 import {
   sdkClientFactory, type ClientFactory, type MaClient, type MaEnvironment, type MaEvent, type MaEventListParams, type MaEventStream, type MaSendEvent, type MaSession,
+  type MaThread,
 } from "./client.js";
-import { isPaused, isTurnEnd, needsApproval, normalize, waitingOn } from "./normalize.js";
+import {
+  asyncToolsMode, isPaused, isTurnEnd, needsApproval, normalize, openCallsFromThreads, resultCallId, stopType, waitingOn, waitsOnUs,
+  type ResultAuthor, type ToolsMode,
+} from "./normalize.js";
+
+/**
+ * context.open input this adapter reads beyond the AAI fields (allternit-api passes the per-agent console setting).
+ * E-4: async tools are off unless `asyncTools.enabled`; turning them on needs `budgetCents`, a whole number of US cents
+ * above zero, sent as the session budget in the same create request (it can't be added later).
+ */
+export interface ManagedOpenContextInput extends OpenContextInput {
+  asyncTools?: { enabled: boolean; budgetCents?: number | string };
+}
 
 export interface ClaudeManagedAgentsOptions {
   /** Injected. Default reads the per-call credential allternit-api attaches to /aai/call. Never reads env globals. */
@@ -46,6 +63,8 @@ export interface ClaudeManagedAgentsOptions {
   maxReconnects?: number;
   /** Backfill reads history from (last seen processed_at - overlap); overlap absorbs created_at/processed_at skew. */
   backfillOverlapMs?: number;
+  /** Sends of one custom tool result on a network error, 429 or 5xx (a repeated result has no effect on the call). */
+  maxResultSends?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -53,7 +72,15 @@ export interface ClaudeManagedAgentsOptions {
 type WaitResult = { endIdx: number } | { error: unknown };
 /** A client-sent event (message, tool confirmation, custom tool result) whose turn we are following. */
 interface Waiter { id?: string; anchor?: number; settle: (r: WaitResult) => void; done: Promise<WaitResult> }
-interface CustomCall { name: string; input: unknown; sessionThreadId?: string | null; state: "pending" | "answered" | "cancelled" }
+interface CustomCall {
+  name: string; input: unknown; sessionThreadId?: string | null;
+  /** closed = the server (or a script) wrote the result: stop the work, our result has no effect */
+  state: "pending" | "answered" | "cancelled" | "closed";
+  /** our result send is in flight / done: a result event seen then is attributed to us */
+  sending?: boolean; sent?: boolean;
+  /** the result as we were asked to send it, kept before the send so a failed send can be repeated */
+  result?: { text: string; isError: boolean };
+}
 
 interface Ctx {
   id: string; agentId: string; bindingId: string; threadId: string;
@@ -73,12 +100,24 @@ interface Ctx {
   pumpToken?: object; stream?: MaEventStream; reconnects: number;
   /** the pump's current connect + backfill step (reads wait for it so they never see a log older than the stream) */
   ready?: Promise<void>;
+  /** async tools mode, fixed at create; read from the session when adopted */
+  mode: ToolsMode;
+  /** call ids with a result already seen (a subagent call's error copy can come before the call's own event) */
+  settled: Set<string>;
+  /** async: calls already handed to the caller as needing attention (each is announced once) */
+  announced: Set<string>;
+  /** stop reason of the latest session idle */
+  lastStop?: string;
+  /** true while adoption replays history: result authorship is unknown then */
+  replaying?: boolean;
 }
 interface StoredApproval { approval: Approval; sessionId: string; bindingId: string; toolUseId: string; actorId?: string }
 
 export interface ManagedSessionInfo {
   contextId: string; agentId?: string; status: string; title: string | null; threadId: string | null;
   createdAt: string | null; archived: boolean; adopted: boolean;
+  /** "async" when the session was created with async tools (read from the session, so it covers sessions we did not create) */
+  toolsMode: ToolsMode;
 }
 
 const ANTHROPIC_KEY_HINT = "Connect your Anthropic API key to use Claude Managed Agents. Allternit does not supply one.";
@@ -87,6 +126,15 @@ const DEFAULT_BINDING = "default";
 /** Stream failures worth a reconnect: network drops, 5xx, and anything that is not a typed 4xx API error. */
 const isTransient = (e: unknown): boolean =>
   e instanceof APIConnectionError || e instanceof InternalServerError || !(e instanceof APIError) || (typeof e.status === "number" ? e.status >= 500 : true);
+/** Worth sending a tool result again (async-tools-run.md "Handle failures"): network error, 429 or 5xx. */
+const isResendable = (e: unknown): boolean => e instanceof RateLimitError || e instanceof APIConnectionError || (e instanceof APIError && typeof e.status === "number" && e.status >= 500);
+const errText = (e: unknown): string => { const x = e as { message?: unknown; error?: unknown }; return `${String(x?.message ?? "")} ${JSON.stringify(x?.error ?? "")}`; };
+
+/** Whole US cents above zero, as the API wants it: a string with no leading zeros. undefined = invalid. */
+export function budgetAmount(cents: number | string | undefined): string | undefined {
+  const t = typeof cents === "number" ? (Number.isSafeInteger(cents) ? String(cents) : "") : String(cents ?? "").trim();
+  return /^[1-9][0-9]*$/.test(t) ? t : undefined;
+}
 
 export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
   readonly adapterId = ADAPTER_ID;
@@ -94,13 +142,13 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
   private approvalsStore = new Map<string, StoredApproval>();
   private clients = new Map<string, { fp: string; client: MaClient; apiKey: string }>(); // per binding, never shared
   private authed = new Set<string>();
-  private o: Required<Pick<ClaudeManagedAgentsOptions, "resolveCredential" | "clientFactory" | "maxParallel" | "archiveOnClose" | "pollMs" | "replyTimeoutMs" | "reconnectBaseMs" | "maxReconnects" | "backfillOverlapMs" | "now" | "sleep">> & ClaudeManagedAgentsOptions;
+  private o: Required<Pick<ClaudeManagedAgentsOptions, "resolveCredential" | "clientFactory" | "maxParallel" | "archiveOnClose" | "pollMs" | "replyTimeoutMs" | "reconnectBaseMs" | "maxReconnects" | "backfillOverlapMs" | "maxResultSends" | "now" | "sleep">> & ClaudeManagedAgentsOptions;
 
   constructor(opts: ClaudeManagedAgentsOptions = {}) {
     super();
     this.o = {
       resolveCredential: callScopeCredentialResolver, clientFactory: sdkClientFactory, maxParallel: DEFAULT_MAX_PARALLEL, archiveOnClose: true,
-      pollMs: 500, replyTimeoutMs: 120_000, reconnectBaseMs: 250, maxReconnects: 5, backfillOverlapMs: 60_000, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...opts,
+      pollMs: 500, replyTimeoutMs: 120_000, reconnectBaseMs: 250, maxReconnects: 5, backfillOverlapMs: 60_000, maxResultSends: 4, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...opts,
     };
   }
 
@@ -108,8 +156,8 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
   private bindingId(): string { return currentBinding()?.id ?? DEFAULT_BINDING; }
 
   /** Register a session the gateway already bound (restart / restored binding) so its pending approvals and events are visible. */
-  watchSession(sessionId: string, agentId: string, threadId?: string, bindingId: string = DEFAULT_BINDING): void {
-    if (!this.ctxs.has(sessionId)) this.ctxs.set(sessionId, this.newCtx(sessionId, agentId, bindingId, threadId, true));
+  watchSession(sessionId: string, agentId: string, threadId?: string, bindingId: string = DEFAULT_BINDING, mode: ToolsMode = "sync"): void {
+    if (!this.ctxs.has(sessionId)) this.ctxs.set(sessionId, this.newCtx(sessionId, agentId, bindingId, threadId, true, mode));
   }
 
   // ---------- credential + client + errors ----------
@@ -187,10 +235,10 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
   }
 
   // ---------- context ----------
-  private newCtx(id: string, agentId: string, bindingId: string, threadId: string | undefined, watchOnly = false): Ctx {
+  private newCtx(id: string, agentId: string, bindingId: string, threadId: string | undefined, watchOnly = false, mode: ToolsMode = "sync"): Ctx {
     return { id, agentId, bindingId, threadId: threadId ?? id, closed: false, watchOnly, events: [], seq: 0, seen: new Set(), raw: [], queued: new Set(),
       corrByEventId: new Map(), pendingCorrs: [], corrOf: new Map(), toolCorr: new Map(), gen: 0, lock: Promise.resolve(), sendChain: Promise.resolve(),
-      done: new Map(), waiters: [], custom: new Map(), reconnects: 0 };
+      done: new Map(), waiters: [], custom: new Map(), reconnects: 0, mode, settled: new Set(), announced: new Set() };
   }
   /** Context must be open AND belong to the calling binding (keys/bindings never see each other's sessions). */
   private live(id: string): AaiResult<Ctx> {
@@ -208,7 +256,7 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
       at: at ?? new Date(this.o.now()).toISOString(), payload } });
   }
 
-  async contextOpen(input: OpenContextInput): Promise<AaiResult<OpenContextResult>> {
+  async contextOpen(input: ManagedOpenContextInput): Promise<AaiResult<OpenContextResult>> {
     const bid = this.bindingId();
     const declared = this.caps();
     const reply = (id: string, resumed: boolean) => ok({ contextId: id, isolation: declared.context.isolation, guarantee: declared.guarantee, resumed });
@@ -224,14 +272,19 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
         // once, and resume streaming if the session is still working.
         const s = await c.beta.sessions.retrieve(input.adoptContextId);
         if (s.archived_at || (s.agent?.id && s.agent.id !== input.agentId)) return fail("CONTEXT_NOT_FOUND", "That Claude session is archived or belongs to another agent.");
-        const ctx = this.newCtx(s.id, input.agentId, bid, input.threadId ?? s.metadata?.allternit_thread_id);
+        // A session we did not create: its async_tools setting decides how calls are answered (async-tools-run.md, Rules).
+        const mode = asyncToolsMode(s);
+        const ctx = this.newCtx(s.id, input.agentId, bid, input.threadId ?? s.metadata?.allternit_thread_id, false, mode);
         this.ctxs.set(s.id, ctx);
-        this.push(ctx, "agent.context.opened", "allternit", `${s.id}:opened`, { resumed: true, status: s.status }, undefined, s.id);
-        await this.backfill(c, ctx);
-        if (s.status === "running" || s.status === "rescheduling") this.ensurePump(c, ctx);
+        this.push(ctx, "agent.context.opened", "allternit", `${s.id}:opened`, { resumed: true, status: s.status, toolsMode: mode, asyncTools: s.async_tools ?? null }, undefined, s.id);
+        ctx.replaying = true;
+        try { await this.backfill(c, ctx, mode === "async"); } finally { ctx.replaying = false; }
+        if (s.status === "running" || s.status === "rescheduling" || (mode === "async" && !this.quiet(ctx))) this.ensurePump(c, ctx);
         return reply(s.id, true);
       }
       if (!this.o.environmentId) return fail("UNKNOWN", "No Managed Agents environment is configured for this adapter (SUBS_GATEWAY_CLAUDE_MA_ENVIRONMENT_ID).");
+      const asyncFields = this.asyncCreateFields(input);
+      if (!asyncFields.ok) return asyncFields;
       const resources = (this.o.memoryStoreIds ?? []).map((id) => ({ type: "memory_store", memory_store_id: id }));
       let s: MaSession;
       try {
@@ -239,16 +292,56 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
           agent: { type: "agent", id: input.agentId }, environment_id: this.o.environmentId,
           ...(input.title ? { title: input.title } : {}), ...(input.threadId ? { metadata: { allternit_thread_id: input.threadId } } : {}),
           ...(resources.length ? { resources } : {}), ...(this.o.vaultIds?.length ? { vault_ids: this.o.vaultIds } : {}),
+          ...asyncFields.value.fields,
         });
       } catch (e) {
+        if (e instanceof BadRequestError) { const asyncErr = this.asyncCreateError(e); if (asyncErr) return asyncErr; }
         if (e instanceof NotFoundError || e instanceof BadRequestError) { const envErr = await this.checkEnvironment(c); if (envErr) return envErr; }
         throw e;
       }
-      const ctx = this.newCtx(s.id, input.agentId, bid, input.threadId);
+      // The response echoes the setting; fall back to what we asked for if this server version leaves it out.
+      const mode = s.async_tools !== undefined ? asyncToolsMode(s) : asyncFields.value.mode;
+      const ctx = this.newCtx(s.id, input.agentId, bid, input.threadId, false, mode);
       this.ctxs.set(s.id, ctx);
-      this.push(ctx, "agent.context.opened", "allternit", `${s.id}:opened`, { title: input.title ?? null, resumed: false }, undefined, s.id);
+      this.push(ctx, "agent.context.opened", "allternit", `${s.id}:opened`, { title: input.title ?? null, resumed: false, toolsMode: mode }, undefined, s.id);
       return reply(s.id, false);
     });
+  }
+
+  /**
+   * The create fields for async tools (E-4 + managed-agents-async-tools.md). Always sends `async_tools` as
+   * `{type:"enabled"|"disabled"}`, never null (the API rejects null). Enabled needs a budget, sent in the same request
+   * because a budget can't be added to a session later.
+   */
+  private asyncCreateFields(input: ManagedOpenContextInput): AaiResult<{ fields: Record<string, unknown>; mode: ToolsMode }> {
+    const want = input.asyncTools;
+    const enabled = want?.enabled === true;
+    const fields: Record<string, unknown> = { async_tools: { type: enabled ? "enabled" : "disabled" } };
+    if (want?.budgetCents !== undefined && want.budgetCents !== null && want.budgetCents !== "") {
+      const amount = budgetAmount(want.budgetCents);
+      if (!amount) return fail("POLICY_DENIED", "The session budget must be a whole number of US cents above zero.", { retryable: false });
+      fields.budget = { type: "limit", max_list_cost: { amount, currency: "USD" } };
+    } else if (enabled) {
+      return fail("POLICY_DENIED", "Async tools need a session budget. Set a budget for this agent, or turn async tools off.", { retryable: false });
+    }
+    return ok({ fields, mode: enabled ? "async" : "sync" });
+  }
+
+  /** 400s at create that are about async tools or the budget (async-tools-errors.md "While you create a session", budgets.md). */
+  private asyncCreateError(e: BadRequestError): AaiResult<never> | undefined {
+    const t = errText(e);
+    if (/does not support async tools/i.test(t)) return fail("UNSUPPORTED",
+      "This agent's model, or the model of a predefined agent it lists for subagents or workflows, does not support async tools. " +
+      "Choose a supported model, or turn async tools off for this agent.", { retryable: false, vendorCode: "async_tools_unsupported" });
+    if (/not available for this session|async_tools_unsupported/i.test(t)) return fail("UNSUPPORTED",
+      "Anthropic does not offer async tools for this account or session setup. Turn async tools off for this agent, or contact Anthropic support.",
+      { retryable: false, vendorCode: "async_tools_unsupported" });
+    if (/no list price/i.test(t)) return fail("POLICY_DENIED",
+      "A session budget needs models with a public list price, and this agent (or one of its subagents or its advisor) uses one without.",
+      { retryable: false, vendorCode: "budget" });
+    if (/\bbudget\b|max_list_cost/i.test(t)) return fail("POLICY_DENIED", `Anthropic rejected the session budget: ${redact(String(e.message)).slice(0, 200)}`,
+      { retryable: false, vendorCode: "budget" });
+    return undefined;
   }
 
   /** After a failed create: is the configured environment the problem? Lists environments to say so plainly. */
@@ -275,7 +368,7 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
       for await (const s of c.beta.sessions.list({ ...(input.agentId ? { agent_id: input.agentId } : {}), include_archived: input.includeArchived ?? false, limit: Math.min(max, 100) })) {
         const ctx = this.ctxs.get(s.id);
         out.push({ contextId: s.id, agentId: s.agent?.id, status: s.status, title: s.title ?? null, threadId: s.metadata?.allternit_thread_id ?? null,
-          createdAt: s.created_at ?? null, archived: Boolean(s.archived_at), adopted: Boolean(ctx && !ctx.closed && ctx.bindingId === bid) });
+          createdAt: s.created_at ?? null, archived: Boolean(s.archived_at), adopted: Boolean(ctx && !ctx.closed && ctx.bindingId === bid), toolsMode: asyncToolsMode(s) });
         if (out.length >= max) break;
       }
       return ok(out);
@@ -294,13 +387,97 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
     return run;
   }
 
-  /** History from the cursor (newest processed_at minus an overlap), deduped by event id. Never a full re-read once a cursor exists. */
-  private backfill(client: MaClient, c: Ctx): Promise<void> {
+  /**
+   * History from the cursor (newest processed_at minus an overlap), deduped by event id. `full` (async sessions, on every
+   * stream connect and on adoption) reads from the start instead and then reconciles the calls from every thread: an
+   * event can become readable later than one after it, and a call can wait on us while the latest idle doesn't list it.
+   */
+  private backfill(client: MaClient, c: Ctx, full = false): Promise<void> {
     return this.locked(c, async () => {
       const params: MaEventListParams = { order: "asc" };
-      if (c.lastAt) params["created_at[gte]"] = new Date(Date.parse(c.lastAt) - this.o.backfillOverlapMs).toISOString();
+      if (c.lastAt && !full) params["created_at[gte]"] = new Date(Date.parse(c.lastAt) - this.o.backfillOverlapMs).toISOString();
       for await (const ev of client.beta.sessions.events.list(c.id, params)) this.ingest(c, ev, false);
+      if (full) await this.reconcileThreads(client, c);
     });
+  }
+
+  /**
+   * Reconnect, async-tools-manage.md "Reconnect to a session" steps 1-5 and 7: list the threads, read each from the
+   * start, keep one entry per call, drop calls with a result (or, for built-in/MCP, a confirmation), calls of terminated
+   * threads and of threads idle with retries_exhausted. Calls we still held open that this drops were closed somewhere
+   * we don't stream (a subagent's thread): say so. The open calls not yet handed to the caller are announced once.
+   * Step 6 (don't start a call again that you already started; send its result, or an unknown-outcome error) belongs to
+   * the caller's durable record. Other threads' events update call state only; they never enter this context's log.
+   */
+  private async reconcileThreads(client: MaClient, c: Ctx): Promise<void> {
+    const api = client.beta.sessions.threads;
+    const threads: MaThread[] = [];
+    const byThread = new Map<string, MaEvent[]>();
+    let primary = c.id;
+    if (api) {
+      for await (const t of api.list(c.id)) threads.push(t);
+      primary = threads.find((t) => !t.parent_thread_id)?.id ?? c.id;
+      for (const t of threads) {
+        const evs: MaEvent[] = [];
+        for await (const e of api.events.list(t.id, { session_id: c.id })) evs.push(e);
+        byThread.set(t.id, evs);
+      }
+    }
+    byThread.set(primary, [...(byThread.get(primary) ?? []), ...c.raw]);
+    for (const [tid, evs] of byThread) {
+      if (tid === primary) continue;
+      for (const e of evs) {
+        const rid = resultCallId(e);
+        if (rid) this.applyResult(c, e, rid);
+        if (e.type === "user.tool_confirmation") this.applyConfirmation(String(e.tool_use_id), e.result === "allow" ? "approved" : "denied");
+      }
+    }
+    const open = openCallsFromThreads(primary, threads, byThread);
+    const openIds = new Set(open.map((x) => x.toolUseId));
+    for (const [id, cc] of c.custom) {
+      if (cc.state !== "pending" || openIds.has(id)) continue;
+      cc.state = "closed";
+      this.push(c, "agent.task.updated", "vendor", `${id}:closed:reconnect`, { kind: "tool_call_closed", toolUseId: id, custom: true, reason: "closed_while_away", stopWork: true });
+    }
+    for (const a of this.approvalsStore.values()) {
+      if (a.sessionId === c.id && a.approval.state === "pending" && !openIds.has(a.toolUseId)) a.approval = { ...a.approval, state: "cancelled" };
+    }
+    for (const call of open) {
+      if (call.custom && !c.custom.has(call.toolUseId)) c.custom.set(call.toolUseId, { name: call.name, input: call.input, sessionThreadId: call.sessionThreadId, state: "pending" });
+      if (call.needsConfirmation && !this.approvalsStore.has(call.toolUseId)) {
+        this.registerApproval(c, { id: call.toolUseId, type: call.type, name: call.name, input: call.input });
+      }
+    }
+    const fresh = open.map((x) => x.toolUseId).filter((id) => !c.announced.has(id) && this.stillWaiting(c, id));
+    if (fresh.length) this.announce(c, fresh, `${c.id}:reconnect:${c.reconnects}:${c.seq}`, "open_calls_after_reconnect");
+  }
+
+  /** Still waits on us: a custom call without a result, or a call whose confirmation is still pending. */
+  private stillWaiting(c: Ctx, id: string): boolean {
+    return c.custom.get(id)?.state === "pending" || (this.approvalsStore.get(id)?.sessionId === c.id && this.approvalsStore.get(id)?.approval.state === "pending");
+  }
+  private paused(c: Ctx, e: MaEvent): boolean { return isPaused(e, c.mode, (id) => this.stillWaiting(c, id)); }
+  /** A point where whoever follows the turn gets control back. Async adds a new call that waits on us (its own event). */
+  private stopsWaiter(c: Ctx, e: MaEvent): boolean {
+    return isTurnEnd(e) || this.paused(c, e) || (c.mode === "async" && waitsOnUs(e) && this.stillWaiting(c, e.id));
+  }
+
+  /**
+   * A result event for call `rid`. Matched by id, never by position (other events come between a call and its result).
+   * Any pending confirmation of the call is over. For a custom call: ours if our send was in flight or done; otherwise
+   * the server (or a script) wrote it, which closes the call: our result would have no effect, so the caller must stop
+   * the work. Returns who wrote a custom result.
+   */
+  private applyResult(c: Ctx, ev: MaEvent, rid: string): ResultAuthor | undefined {
+    c.settled.add(rid);
+    const ap = this.approvalsStore.get(rid);
+    if (ap && ap.sessionId === c.id && ap.approval.state === "pending") ap.approval = { ...ap.approval, state: "cancelled" };
+    if (ev.type !== "user.custom_tool_result") return undefined;
+    const cc = c.custom.get(rid);
+    const ours = !!cc && Boolean(cc.sending || cc.sent);
+    const author: ResultAuthor = ours ? "allternit" : c.replaying ? "unknown" : "server";
+    if (cc && cc.state === "pending") cc.state = ours ? "answered" : c.replaying ? "answered" : "closed";
+    return author;
   }
 
   private noteAt(c: Ctx, at: string) { if (!c.lastAt || Date.parse(at) > Date.parse(c.lastAt)) c.lastAt = at; }
@@ -334,25 +511,38 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
     }
     if (!queued) this.anchor(c, ev.id, idx + 1);
     if (ev.type === "agent.custom_tool_use" && !c.custom.has(ev.id)) {
-      c.custom.set(ev.id, { name: String(ev.name ?? ""), input: ev.input, sessionThreadId: (ev.session_thread_id as string | null | undefined) ?? null, state: "pending" });
+      // A subagent call's error copy can come before the call's event: such a call is already closed, don't start it.
+      c.custom.set(ev.id, { name: String(ev.name ?? ""), input: ev.input, sessionThreadId: (ev.session_thread_id as string | null | undefined) ?? null,
+        state: c.settled.has(ev.id) ? "closed" : "pending" });
     }
-    if (ev.type === "user.custom_tool_result") {
-      const tid = String(ev.custom_tool_use_id);
-      const cc = c.custom.get(tid); if (cc) cc.state = "answered";
-      const k = c.toolCorr.get(tid); if (k) c.currentCorr = k;
-    }
-    if (needsApproval(ev)) this.registerApproval(c, ev);
+    const rid = resultCallId(ev);
+    const author = rid ? this.applyResult(c, ev, rid) : undefined;
+    if (ev.type === "user.custom_tool_result") { const k = c.toolCorr.get(rid); if (k) c.currentCorr = k; }
+    if (needsApproval(ev) && !c.settled.has(ev.id)) this.registerApproval(c, ev);
     if (ev.type === "user.tool_confirmation") this.applyConfirmation(String(ev.tool_use_id), ev.result === "allow" ? "approved" : "denied");
+    if (ev.type === "session.status_idle") c.lastStop = stopType(ev);
     if (ev.type === "session.status_terminated") {
       this.cancelPending(c.id);
       for (const cc of c.custom.values()) if (cc.state === "pending") cc.state = "cancelled";
     }
-    for (const d of normalize(ev, { live })) {
+    for (const d of normalize(ev, { live, mode: c.mode, resultAuthor: author })) {
       const payload = d.type === "agent.approval.resolved" ? { ...d.payload, actorId: this.approvalsStore.get(String(ev.tool_use_id))?.actorId } : d.payload;
       this.push(c, d.type, d.source, `${ev.id}:${d.suffix}`, payload, ev.processed_at ?? undefined, corr);
     }
-    if (isPaused(ev)) this.flagAttention(c, ev);
-    if (isTurnEnd(ev) || isPaused(ev)) this.settle(c, idx);
+    if (author === "server") {
+      // async-tools-errors.md "A call has an error result that you didn't send": stop the call's work in our own code.
+      this.push(c, "agent.task.updated", "vendor", `${ev.id}:closed`, { kind: "tool_call_closed", toolUseId: rid, custom: true, isError: Boolean(ev.is_error),
+        reason: "closed_by_server", stopWork: true }, ev.processed_at ?? undefined);
+    }
+    if (c.mode === "async" && !c.replaying && waitsOnUs(ev) && this.stillWaiting(c, ev.id)) {
+      // Answer each call from its own event, not the idle: the session can stay running, so an idle may never come.
+      this.announce(c, [ev.id], `${ev.id}:attention`, "call");
+      this.settle(c, idx);
+      return;
+    }
+    const paused = this.paused(c, ev);
+    if (paused) this.flagAttention(c, ev);
+    if (isTurnEnd(ev) || paused) this.settle(c, idx);
   }
 
   /**
@@ -361,6 +551,12 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
    * documented self-hosted worker failure, which also needs a person.
    */
   private flagAttention(c: Ctx, ev: MaEvent) {
+    if (c.mode === "async") {
+      // Several idle events can list the same call: hand each call over once (the caller runs each call only once).
+      const fresh = waitingOn(ev).filter((id) => this.stillWaiting(c, id) && !c.announced.has(id));
+      if (fresh.length && !c.replaying) this.announce(c, fresh, `${ev.id}:attention`, "idle", ev.processed_at ?? undefined);
+      return;
+    }
     const ids = waitingOn(ev);
     const customToolCalls = ids.filter((id) => c.custom.get(id)?.state === "pending")
       .map((id) => ({ toolUseId: id, name: c.custom.get(id)!.name, input: c.custom.get(id)!.input }));
@@ -368,6 +564,21 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
     const reason = customToolCalls.length ? "custom_tool_result_required" : approvalIds.length ? "approval_required" : "requires_action_without_pending_call";
     this.push(c, "agent.task.updated", "vendor", `${ev.id}:attention`, {
       kind: "needs_attention", status: "requires_action", reason, customToolCalls, approvalIds, waitingOn: ids }, ev.processed_at ?? undefined);
+  }
+
+  /** async: tell the caller once which calls wait on it. A custom call that needs confirmation needs it before its result. */
+  private announce(c: Ctx, ids: string[], remoteEventId: string, trigger: "call" | "idle" | "open_calls_after_reconnect", at?: string) {
+    const customToolCalls = ids.filter((id) => c.custom.get(id)?.state === "pending").map((id) => {
+      const cc = c.custom.get(id)!;
+      return { toolUseId: id, name: cc.name, input: cc.input, sessionThreadId: cc.sessionThreadId ?? null,
+        needsConfirmation: this.approvalsStore.get(id)?.approval.state === "pending" };
+    });
+    const approvalIds = ids.filter((id) => this.approvalsStore.get(id)?.approval.state === "pending");
+    for (const id of ids) c.announced.add(id);
+    const reason = approvalIds.length ? "approval_required" : customToolCalls.length ? "custom_tool_result_required" : "requires_action_without_pending_call";
+    this.push(c, "agent.task.updated", "vendor", remoteEventId, {
+      kind: "needs_attention", status: c.mode === "async" ? "waiting_on_allternit" : "requires_action", reason, trigger, async: c.mode === "async",
+      customToolCalls, approvalIds, waitingOn: ids }, at);
   }
 
   private registerApproval(c: Ctx, ev: MaEvent) {
@@ -406,7 +617,7 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
     if (!id) w.anchor = c.raw.length;
     else if (c.seen.has(id) && !c.queued.has(id)) w.anchor = c.raw.findIndex((e) => e.id === id) + 1;
     if (w.anchor === undefined) return;
-    const end = c.raw.findIndex((e, i) => i >= w.anchor! && (isTurnEnd(e) || isPaused(e)));
+    const end = c.raw.findIndex((e, i) => i >= w.anchor! && this.stopsWaiter(c, e));
     if (end >= 0) { this.removeWaiter(c, w); w.settle({ endIdx: end }); }
   }
   private async waitFor(w: Waiter, ms: number): Promise<WaitResult | undefined> {
@@ -416,12 +627,16 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
   }
 
   // ---------- the SSE pump ----------
-  /** Nothing to follow: no waiter outstanding and the latest status event is a turn end or a pause. */
+  /**
+   * Nothing to follow: no waiter outstanding and the latest status event is a turn end or a pause. In an async session a
+   * pause counts only if it lists a call still waiting on us: an idle that only repeats answered calls means the session
+   * goes on by itself (async-tools-rules.md "When the session goes idle").
+   */
   private quiet(c: Ctx): boolean {
     if (c.waiters.length) return false;
     for (let i = c.raw.length - 1; i >= 0; i--) {
       const e = c.raw[i];
-      if (e.type.startsWith("session.status_")) return isTurnEnd(e) || isPaused(e);
+      if (e.type.startsWith("session.status_")) return isTurnEnd(e) || this.paused(c, e);
     }
     return true;
   }
@@ -453,19 +668,23 @@ export class ClaudeManagedAgentsProvider extends BaseAaiProvider {
             stream = await client.beta.sessions.events.stream(c.id);
             if (!this.pumping(c, token)) { stream.controller?.abort(); return; }
             c.stream = stream;
-            await this.backfill(client, c);
+            await this.backfill(client, c, c.mode === "async");
           })();
           c.ready = connect.catch(() => undefined);
           await connect;
           if (!stream || !this.pumping(c, token)) return;
           if (this.quiet(c)) { this.release(c, token); return; }
+          const since = this.o.now();
           for await (const ev of stream as MaEventStream) {
             if (!this.pumping(c, token)) return;
             failures = 0;
             this.ingest(c, ev, true);
-            if ((isTurnEnd(ev) || isPaused(ev)) && this.quiet(c)) { this.release(c, token); return; }
+            if (ev.type.startsWith("session.status_") && this.quiet(c)) { this.release(c, token); return; }
           }
           lastErr = new APIConnectionError({ message: "Claude event stream ended" });
+          // The server ends a stream with no error after minutes without an event (async-tools-run.md): reconnect,
+          // and don't count that toward giving up.
+          if (this.o.now() - since >= 30_000) failures = 0;
         } catch (e) {
           if (!this.pumping(c, token)) return;
           if (!isTransient(e)) throw e;

@@ -951,7 +951,16 @@ async fn hosted_owner_release_updates_and_restores_without_changing_slug_or_publ
 #[tokio::test]
 async fn hosted_forms_private_app_public_write_only_owner_inbox() {
     let (router, db) = setup().await;
-    sqlx::raw_sql(include_str!("../../migrations_pg/194_hosted_app_forms.sql")).execute(&db).await.unwrap();
+    // Hosted intake checks for an enabled service before accepting a plain form.
+    for sql in [
+        "SELECT set_config('search_path',current_schema() || ',public',false)",
+        include_str!("../../migrations_pg/184_delivery.sql"),
+        "SELECT set_config('search_path',current_schema(),false)",
+        include_str!("../../migrations_pg/194_hosted_app_forms.sql"),
+        include_str!("../../migrations_pg/195_service_requests.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(&db).await.unwrap();
+    }
     let alice = who("form_owner", None, None);
     let bob = who("other_owner", None, None);
     let id=create(&router,&alice,"page","Private inventory").await;

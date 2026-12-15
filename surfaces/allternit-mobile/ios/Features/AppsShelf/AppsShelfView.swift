@@ -91,6 +91,7 @@ struct AppsShelfView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 24) {
+                if show != .servers && query.isEmpty { SiteCapabilitiesButton() }
                 if let notice = model.notice {
                     HStack(spacing: 12) {
                         Text(notice).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
@@ -185,7 +186,7 @@ struct AppsShelfView: View {
 
     private func open(_ row: AppsShelfRow) {
         if row.slug == "delivery" {
-            DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: OutboxStore.deliveryWorkspaceId))
+            DeepLinkRouter.shared.enqueue(.delivery(intake: nil, workspace: nil))
             return
         }
         Task {

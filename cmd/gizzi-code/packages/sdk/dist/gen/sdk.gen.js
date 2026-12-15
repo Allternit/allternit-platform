@@ -1569,6 +1569,24 @@ export const sessionBackgroundTasksGet = (options) => (options.client ?? client)
  */
 export const sessionBackgroundTasksCancel = (options) => (options.client ?? client).post({ url: '/session/{sessionID}/background-tasks/{taskID}/cancel', ...options });
 /**
+ * List session tool calls
+ *
+ * Async tool calls of the session; `status=running` for the Stop list.
+ */
+export const sessionToolCallsList = (options) => (options.client ?? client).get({ url: '/session/{sessionID}/tool-calls', ...options });
+/**
+ * Cancel all running tool calls
+ *
+ * Stop every running async tool call of the session.
+ */
+export const sessionToolCallsCancelAll = (options) => (options.client ?? client).post({ url: '/session/{sessionID}/tool-calls/cancel-all', ...options });
+/**
+ * Cancel a running tool call
+ *
+ * 200 updated part, 404 unknown call, 409 not running.
+ */
+export const sessionToolCallsCancel = (options) => (options.client ?? client).post({ url: '/session/{sessionID}/tool-calls/{callID}/cancel', ...options });
+/**
  * List linked PRs for many sessions
  *
  * Linked GitHub pull requests per session; omit `ids` for every session with linked PRs.

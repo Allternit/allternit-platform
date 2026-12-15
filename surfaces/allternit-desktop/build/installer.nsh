@@ -67,5 +67,15 @@
       nsExec::Exec '"$INSTDIR\resources\files-win\allternit-files-win.exe" unregister-all'
       Pop $0
     ${EndIf}
+    ; Device Access host (native/device-win): stop it, remove its sparse
+    ; identity package and its Run-at-login entry. Its state file
+    ; (%LOCALAPPDATA%\Allternit\device-host.json) stays, like other settings.
+    ${If} ${FileExists} "$INSTDIR\resources\device-win\AllternitDeviceHost.exe"
+      nsExec::Exec 'taskkill /F /IM AllternitDeviceHost.exe'
+      Pop $0
+      nsExec::Exec '"$INSTDIR\resources\device-win\AllternitDeviceHost.exe" --unregister'
+      Pop $0
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AllternitDeviceHost" ; = LOGIN_ITEM_NAME in win-host-service.ts
+    ${EndIf}
   ${endIf}
 !macroend

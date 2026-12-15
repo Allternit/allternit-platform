@@ -160,6 +160,7 @@ pub mod computer_machines;
 pub mod computer_file_roots;
 pub mod computers_cloud;
 pub mod phone_live;
+pub mod device_capabilities;
 pub mod registered_phones;
 pub mod app_phones;
 pub mod mirror;
@@ -199,3 +200,4 @@ pub mod open_lane;
 pub mod drive_google;
 /// Delivery crew (migration 184, docs/contracts/CONTRACT-delivery-2026-12-11.md): /api/v2/delivery/*.
 pub mod delivery;
+pub mod service;

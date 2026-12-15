@@ -20,6 +20,7 @@ struct ArtifactAppsRow: View {
         // A real container (an empty Group never runs .task), so the shelf
         // loads even while it is hidden (no apps yet).
         VStack(alignment: .leading, spacing: 0) {
+            SiteCapabilitiesButton()
             if !model.loaded || model.failure != nil || !model.yours.isEmpty { shelf }
         }
         .task { await model.refresh() }
@@ -95,5 +96,101 @@ struct ArtifactAppsRow: View {
             return "\(when) · \(visibilityLabel(m.visibility))"
         }
         return [row.provenanceLabel, row.appTier.label].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+struct SiteCapabilityCatalog: Decodable {
+    struct Entry: Decodable, Identifiable {
+        let id, title, description, example: String
+        let requires, operations: [String]
+    }
+    let capabilities: [Entry]
+
+    static func decode(_ data: Data) throws -> [Entry] {
+        let rows = try JSONDecoder().decode(Self.self, from: data).capabilities
+        guard Set(rows.map(\.id)).count == rows.count,
+              rows.allSatisfy({ row in
+                  let fields = [row.id, row.title, row.description, row.example] + row.requires + row.operations
+                  return fields.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+              }) else { throw URLError(.cannotParseResponse) }
+        return rows
+    }
+
+    static func load() async throws -> [Entry] {
+        let url = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v2/public/site-capabilities")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 20))
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try decode(data)
+    }
+}
+
+struct SiteCapabilitiesButton: View {
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Label("Public site capabilities", systemImage: "chevron.left.forwardslash.chevron.right")
+                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("siteCapabilities")
+        .sheet(isPresented: $showing) { SiteCapabilitiesSheet() }
+    }
+}
+
+private struct SiteCapabilitiesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [SiteCapabilityCatalog.Entry]?
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var copied: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Copy an example into your HTML. Access stays off until the owner connects and enables the capability in Make App.")
+                    Link("Open Artifacts in the workspace", destination: ArtifactLiveWebView.webOrigin.appending(queryItems: [URLQueryItem(name: "view", value: "library")]))
+                    Text("Sign in and open your HTML artifact in Artifacts → Make App.")
+                }
+                if failed {
+                    Text("Couldn’t load the catalog. Check your connection.")
+                    Button("Try again") { attempt += 1 }
+                } else if let rows {
+                    if rows.isEmpty { Text("No public site capabilities are available.") }
+                    ForEach(rows) { row in
+                        Section {
+                            Text(verbatim: row.description)
+                            Text("Requires: \(row.requires.isEmpty ? "none listed" : row.requires.joined(separator: ", "))")
+                            Text("Service operations: \(row.operations.isEmpty ? "none" : row.operations.joined(separator: ", "))")
+                            Text(verbatim: row.example).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                            Button(copied == row.id ? "Copied" : "Copy example") {
+                                UIPasteboard.general.string = row.example
+                                copied = row.id
+                            }
+                        } header: {
+                            Text("\(row.title) · \(row.id)").textCase(nil)
+                        }
+                    }
+                } else {
+                    ProgressView("Loading capabilities…")
+                }
+            }
+            .navigationTitle("Site capabilities")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+            .task(id: attempt) {
+                failed = false
+                do {
+                    let loaded = try await SiteCapabilityCatalog.load()
+                    if !Task.isCancelled { rows = loaded }
+                } catch {
+                    if !Task.isCancelled { failed = true }
+                }
+            }
+        }
     }
 }

@@ -33,3 +33,22 @@ final class ArtifactTileFilterTests: XCTestCase {
         XCTAssertNil(ArtifactTileFilter.kind(fromArgument: "nope"))
     }
 }
+
+final class SiteCapabilityCatalogTests: XCTestCase {
+    private let entry = #"{"id":"new","title":"New","description":"From server","requires":["forms"],"operations":[],"example":"  window.Allternit.submit(key, answers)\n"}"#
+
+    func testPreservesExampleAndEmptyOperations() throws {
+        let data = Data("{\"capabilities\":[\(entry)]}".utf8)
+        let row = try XCTUnwrap(SiteCapabilityCatalog.decode(data).first)
+        XCTAssertEqual(row.requires, ["forms"])
+        XCTAssertEqual(row.operations, [])
+        XCTAssertEqual(row.example, "  window.Allternit.submit(key, answers)\n")
+    }
+
+    func testRejectsAmbiguousIDsAndMissingRequirements() {
+        let bad = entry.replacingOccurrences(of: "\"requires\"", with: "\"unknown\"")
+        for rows in ["\(entry),\(entry)", bad] {
+            XCTAssertThrowsError(try SiteCapabilityCatalog.decode(Data("{\"capabilities\":[\(rows)]}".utf8)))
+        }
+    }
+}

@@ -924,11 +924,9 @@ mod tests {
         .await
         .unwrap();
 
-        let service = ContaboRuntimeService::new(
-            db.clone(),
-            None,
-            "https://api.allternit.com".to_string(),
-        );
+        // Exercise real Docker provisioning up to the unpaired, starting state.
+        // Never send this disposable database's bootstrap token to a live API.
+        let service = ContaboRuntimeService::new(db.clone(), None, String::new());
 
         let runtime = service
             .provision("user_test", "test-workload", 512)

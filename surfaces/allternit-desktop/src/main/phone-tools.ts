@@ -15,7 +15,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import type { PhoneLinkHealth } from './phone-link-health.js';
-import type { AppOfficialState, AppPhoneDevice, AppRpcResult } from './phone-app-store.js';
+import { isDeviceTool, type AppOfficialState, type AppPhoneDevice, type AppRpcResult } from './phone-app-store.js';
 import { appHints, catalogApp, catalogAppByName } from './phone-app-catalog.js';
 import { elementAt, parseUiText, PhoneApiUnavailable, type PhoneApi, type PhoneRunRecorder, type UiLine } from './phone-runs.js';
 import type { GuardAnswer, GuardCheckBody, GuardCtx, GuardElement, PhoneHoldClient } from './phone-hold-client.js';
@@ -38,6 +38,7 @@ import {
   type RouteId,
 } from './phone-route.js';
 import { failEnvelope } from './phone-verify.js';
+import { defaultMacHost, defaultWinHost, deviceToolFromWire, DeviceTools, isDeviceFamilyTool, isLocalHostSerial, isMacSerial, type MacHoldApi, type MacHostCaller } from './device-tools.js';
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 
@@ -205,6 +206,21 @@ export interface PhoneToolDeps {
   phoneLocked?: (serial: string) => Promise<boolean | null>;
   /** The iCTRL helper's removal date (ISO), once set (plan decision D2). Until then no retirement notice. */
   helperRetiresAt?: () => string | null;
+  /**
+   * This Mac's native device host (device-tools.ts, mac-host-client.ts). Left
+   * out: the real host client on a Mac whose host socket exists. Null = no Mac.
+   */
+  mac?: () => MacHostCaller | null;
+  /**
+   * This PC's native device host (win-host-client.ts, native-mac step 17).
+   * Left out: the real host client on Windows once the host has run. Null = no PC.
+   */
+  win?: () => MacHostCaller | null;
+  /**
+   * allternit-api's Mac write holds (device-tools.ts httpMacHoldApi) as the
+   * signed-in person. Null or left out: Mac writes are refused (guard_unavailable).
+   */
+  macHolds?: () => MacHoldApi | null;
 }
 
 // ── Result shapes ───────────────────────────────────────────────────────────
@@ -1130,9 +1146,27 @@ export class PhoneToolRunner {
   private readonly webEls = new Map<string, Array<Record<string, unknown>>>();
   /** Phone Use: one router over every route to an iPhone (phone-route.ts). */
   private readonly router: PhoneRouter;
+  /** device.* tools (contract device-mac §7) and phone.* device aliases given a "mac:" serial. */
+  readonly devices: DeviceTools;
 
   constructor(private readonly deps: PhoneToolDeps) {
     this.now = deps.now ?? Date.now;
+    this.devices = new DeviceTools({
+      mac: () => (deps.mac ? deps.mac() : defaultMacHost()),
+      win: () => (deps.win ? deps.win() : defaultWinHost()),
+      holds: () => deps.macHolds?.() ?? null,
+      apps: () => deps.apps?.() ?? null,
+      phoneCall: (name, args, from) => {
+        // Keep the call's `_hold` / `_pass` / `_source` for the guard, as if the phone.* tool had been called.
+        const raw = this.raws.get(from);
+        if (raw) this.raws.set(args, { ...raw, ...args });
+        const source = this.sources.get(from);
+        if (source) this.sources.set(args, source);
+        return this.dispatch(name, args);
+      },
+      now: deps.now,
+      sleep: deps.sleep,
+    });
     this.router = new PhoneRouter({
       lanes: {
         official: officialLane(() => deps.apps?.() ?? null, deps.now, { readImage: () => deps.readImage?.() ?? null, sleep: deps.sleep }),
@@ -1147,6 +1181,8 @@ export class PhoneToolRunner {
   }
 
   async call(name: string, args: unknown): Promise<ToolResult> {
+    // Wire aliases for model providers that reject dots: device_calendar_list → device.calendar.list.
+    name = deviceToolFromWire(name) ?? name;
     const raw = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     // `_run_id` / `_source` (set by allternit-api's replay and task loops) are for the run history only.
     const a = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')));
@@ -1155,7 +1191,7 @@ export class PhoneToolRunner {
     this.raws.set(a, raw);
     const result = await this.dispatch(name, a);
     const recorder = this.deps.recorder;
-    if (recorder && !isMessagesTool(name) && name !== 'phone.devices' && name !== 'phone.skills' && name !== 'phone.save_skill' && name !== 'phone.maps') {
+    if (recorder && !isMessagesTool(name) && !isDeviceFamilyTool(name) && !isLocalHostSerial(a.serial) && name !== 'phone.devices' && name !== 'phone.skills' && name !== 'phone.save_skill' && name !== 'phone.maps') {
       const serial = typeof a.serial === 'string' ? a.serial : this.onlyOnline();
       if (serial) recorder.record({ serial, tool: name, args: raw, result: result as Record<string, unknown>, durationMs: this.now() - started });
     }
@@ -1202,12 +1238,15 @@ export class PhoneToolRunner {
       const iphones = usb?.serials() ?? [];
       const linked = links ? await links.linkedDevices() : [];
       const appPhones = apps?.devices() ?? [];
+      // This Mac / this PC (contract device-mac §7): listed when its host answers describe; not phone serials, so not in serials.
+      const [mac, pc] = await Promise.all([this.devices.macRow(), this.devices.winRow()]);
       return {
         ok: true,
         serials: [...android, ...iphones, ...linked.map((d) => d.serial), ...appPhones.map((d) => d.serial)],
-        devices: [...android.map((serial) => ({ serial, platform: 'android' })), ...iphones.map((serial) => ({ serial, platform: 'ios', via: 'usb-agent' })), ...linked, ...appPhones],
+        devices: [...android.map((serial) => ({ serial, platform: 'android' })), ...iphones.map((serial) => ({ serial, platform: 'ios', via: 'usb-agent' })), ...linked, ...appPhones, ...(mac ? [mac] : []), ...(pc ? [pc] : [])],
       };
     }
+    if (isDeviceFamilyTool(name)) return this.devices.call(name, a);
 
     const known = PHONE_TOOLS.some((t) => t.name === name) || MESSAGE_TOOL_NAMES.has(name);
     if (!known) return fail('unknown_tool', `No phone tool named ${name}.`);
@@ -1218,6 +1257,11 @@ export class PhoneToolRunner {
 
     if (name === 'phone.skills' || name === 'phone.save_skill') return this.skillCall(name, a);
     if (name === 'phone.maps') return this.mapsRead(a);
+    // phone.calendar/reminders/location/contacts given a "mac:" (or "win:") serial go to this Mac (or PC) (frozen); with no serial they stay on the iPhone.
+    if (isDeviceTool(name) && isLocalHostSerial(a.serial)) {
+      const { serial: _serial, ...rest } = a;
+      return isMacSerial(a.serial) ? this.devices.mac(name, a.serial, rest) : this.devices.win(name, a.serial, rest);
+    }
 
     const serial = this.resolveSerial(a.serial, usb, links, apps);
     if (typeof serial !== 'string') return serial;

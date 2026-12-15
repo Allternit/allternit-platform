@@ -7,6 +7,10 @@ The Catalog's plugins live in one folder in the platform repo, `catalog/`. Deskt
 
 For what people see in the app, see [Catalog](/guides/catalog). The full rules are in `catalog/README.md`. The schema is in `catalog/schema.json`.
 
+## Browse shortcuts
+
+`catalog/browse.json` maps group and label to a lowercase search term. It contains no listings or install permissions. With both repositories side by side, run `python3 scripts/sync_catalog_browse.py` from the platform root after edits. Pass `--check` to detect stale web, mobile and terminal copies. The clients use existing Catalog text search. Gizzi Code matches name, description and category in its local shelves. Exact category filters still use the original listing metadata.
+
 ## Folder shape
 
 ```

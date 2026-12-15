@@ -47,12 +47,17 @@ export async function refreshMembership(): Promise<boolean> {
 }
 export async function callDeliveryTool<T = any>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   if (!MODEL_TOOLS.has(name) || "approve" in args || "surface" in args) throw new DeliveryError("Open Delivery for this action. Model tools cannot approve texts.")
+  return requestDelivery<T>(name, args)
+}
+
+async function requestDelivery<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  const selected = workspace
   const credentials = await McpAuth.getForUrl(DELIVERY_SERVER_KEY, deliveryMcpUrl())
   if (!credentials?.tokens || !supportedDeliveryCredential(credentials.tokens.accessToken)) throw new DeliveryError("Delivery needs interactive OAuth. Run /delivery login. Device/API keys cannot sign in to Delivery.")
   const { MCP } = await import("@/runtime/tools/mcp")
   const client = (await MCP.clients())[DELIVERY_SERVER_KEY]
   if (!client) throw new DeliveryError("Delivery isn't connected. Run /delivery login and approve target delivery for the named client.")
-  const result = await client.callTool({ name, arguments: { ...args, ...(workspace ? { workspace_id: workspace } : {}) } })
+  const result = await client.callTool({ name, arguments: { ...args, ...(selected ? { workspace_id: selected } : {}) } })
   const out = result?.structuredContent as any
   if (result?.isError) throw new DeliveryError(errorText(out?.error))
   return out as T
@@ -66,10 +71,19 @@ export async function openCrewLink(link: string): Promise<string> {
 }
 
 export async function openDeliveryReview(): Promise<string> {
+  const url = deliveryAppUrl()
+  await open(url)
+  return "Opened Delivery for exact recipient/text review. No text was approved by Gizzi."
+}
+
+export function deliveryAppUrl(order?: string): string {
   const url = new URL("https://ai.allternit.com/app/vendor/delivery")
   if (workspace) url.searchParams.set("workspace", workspace)
-  await open(url.toString())
-  return "Opened Delivery for exact recipient/text review. No text was approved by Gizzi."
+  if (order !== undefined) {
+    if (!/^dlo_[A-Za-z0-9_-]{1,124}$/.test(order)) throw new DeliveryError("Use the Delivery order ID (dlo_…).")
+    url.searchParams.set("order", order)
+  }
+  return url.toString()
 }
 
 const ERRORS: Record<string, string> = {
@@ -174,3 +188,44 @@ export function formatDraft(r: any): string {
 /** No human Clerk session is present in the standalone CLI OAuth flow. App-only review stays in the trusted host. */
 export async function approveHold(_h: Hold): Promise<string> { return openDeliveryReview() }
 export async function denyHold(_h: Hold): Promise<string> { return openDeliveryReview() }
+
+// Role URLs are bearer capabilities. Only the signed-in crew UI requests them.
+// Keep service operations outside the general model tool dispatcher.
+export async function deliveryService(action: string, order: string | undefined, interactive: boolean): Promise<string> {
+  if (action !== "app" && !order) throw new DeliveryError("Give the Delivery order ID (dlo_…).")
+  const url = deliveryAppUrl(order)
+  if (action === "links" || action === "app") {
+    if (!interactive) throw new DeliveryError("Open Delivery in an interactive terminal.")
+    try { await open(url) } catch { throw new DeliveryError("Couldn't open the browser. Open Delivery from Apps.") }
+    return action === "links"
+      ? "Opened the order in Delivery. Sign in as owner or dispatcher to manage customer and rep links."
+      : "Opened Delivery in your browser. Sign in if prompted."
+  }
+  if (action !== "service_summary" && action !== "summary") throw new DeliveryError("Unknown Delivery action.")
+  try {
+    const data = await requestDelivery<Record<string, unknown>>("delivery_service", { op: "service_summary", order_id: order })
+    return formatServiceSummary(data)
+  } catch {
+    throw new DeliveryError("Service summary unavailable. Check Delivery sign-in, workspace and order access. Use the app command to open the order.")
+  }
+}
+
+// Project only typed fields. Never echo raw errors, media, notes, access codes or journey URLs.
+export function formatServiceSummary(data: Record<string, unknown>): string {
+  const status = data?.status
+  if (typeof status !== "string" || !/^[a-z][a-z0-9_-]{0,47}$/i.test(status)) throw new DeliveryError("Invalid service status.")
+  const lines = [`Service · ${status.replaceAll("_", " ")}`]
+  const estimate = data.estimate as Record<string, unknown> | undefined
+  const money = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? "$" + (v / 100).toFixed(2) : null
+  const approved = money(estimate?.approved_cents)
+  const low = money(estimate?.low_cents)
+  const high = money(estimate?.high_cents)
+  lines.push(approved ? `Approved quote · ${approved}` : low && high ? `Estimate · ${low}–${high}` : "Quote pending review")
+  const slot = data.slot as Record<string, unknown> | undefined
+  const instant = (v: unknown) => typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null
+  const start = instant(slot?.start)
+  const end = instant(slot?.end)
+  if (start && end) lines.push(`Window · ${start} – ${end}`)
+  if (Array.isArray(data.media)) lines.push(`Files · ${data.media.length}`)
+  return lines.join("\n")
+}

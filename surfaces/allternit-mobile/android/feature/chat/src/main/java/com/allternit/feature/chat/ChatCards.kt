@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -419,6 +420,10 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
     var treeOpen by remember { mutableStateOf(false) }
     val treeSession = LocalRunTreeSession.current
     if (treeOpen) AgentRunTreeSheet(calls, treeSession, streaming, backend, onDismiss = { treeOpen = false })
+    val jobs = calls.filter { it.jobRef != null && it.state == ToolState.Running }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var stopping by remember(treeSession) { mutableStateOf(emptySet<String>()) }
+    var stopFailed by remember(treeSession) { mutableStateOf(false) }
     val failed = calls.count { it.state == ToolState.Failed }
     val n = calls.size
     val noun = if (n == 1) "tool" else "tools"
@@ -437,6 +442,25 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
         if (failed > 0) append(" · $failed failed")
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (jobs.isNotEmpty()) {
+            androidx.compose.material3.TextButton(onClick = { treeOpen = true }) { Text("Jobs (${jobs.size})") }
+            jobs.forEach { job ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(job.title ?: job.toolName, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val ref = job.jobRef
+                    if (backend != null && treeSession != null && ref != null) {
+                        androidx.compose.material3.TextButton(enabled = ref !in stopping, onClick = {
+                            stopping = stopping + ref
+                            scope.launch {
+                                try { stopFailed = backend.backgroundTask(treeSession, ref, "cancel") !is com.allternit.core.api.ApiResult.Ok }
+                                finally { stopping = stopping - ref }
+                            }
+                        }) { Text("Stop") }
+                    }
+                }
+            }
+            if (stopFailed) Text("Couldn’t stop the job. Try again.")
+        }
         Row(
             Modifier.clickable(role = Role.Button) { open = !open },
             verticalAlignment = Alignment.CenterVertically,

@@ -1,0 +1,962 @@
+{
+  "firstRun.welcome": {
+    "en": {
+      "text": "Welcome. This app helps you talk with other people in your language.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Soo dhawoow. Appkan wuxuu kaa caawinayaa inaad la hadasho dadka luqaddaada.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "እንኳን ደህና መጡ። ይህ መተግበሪያ በቋንቋዎ ከሌሎች ሰዎች ጋር እንዲነጋገሩ ይረዳዎታል።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Baga nagaan dhuftan. Appiin kun afaan keessaniin namoota biroo waliin akka haasa'an isin gargaara.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "أهلاً بك. يساعدك هذا التطبيق على التحدث مع الآخرين بلغتك.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Bienvenido. Esta aplicación te ayuda a hablar con otras personas en tu idioma.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.pickYourLanguage": {
+    "en": {
+      "text": "Tap the language you speak. Look for the speaker icon.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Taabo luqadda aad hadasho. Raadi astaanta dhawaaqa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "የሚናገሩትን ቋንቋ ይንኩ። የድምጽ ማጉያውን ምልክት ይፈልጉ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Afaan isin dubbattan tuqaa. Mallattoo ibsaa sagalee barbaadaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "المس اللغة التي تتحدثها. ابحث عن رمز مكبر الصوت.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Toca el idioma que hablas. Busca el icono del altavoz.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.pickOtherLanguage": {
+    "en": {
+      "text": "Now tap the language of the other person.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Hadda taabo luqadda qofka kale.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አሁን የሌላውን ሰው ቋንቋ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Amma afaan nama kaanii tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "الآن المس لغة الشخص الآخر.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Ahora toca el idioma de la otra persona.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.micTestStart": {
+    "en": {
+      "text": "Tap the blue microphone button. Then say your name.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Taabo badhanka buluuga ah ee makarafoonka. Kadibna dheh magacaaga.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ሰማያዊውን የማይክሮፎን ቁልፍ ይንኩ። ከዚያ ስምዎን ይናገሩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Qabduu maayikiroofoonii cirrachaa tuqaa. Achiis maqaa keessan jedhaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "المس زر الميكروفون الأزرق. ثم قل اسمك.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Toca el botón azul del micrófono. Luego di tu nombre.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.micHeard": {
+    "en": {
+      "text": "Good. I heard you.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Waan fiicnaa. Waan ku maqlay.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ጥሩ ነው። ሰምቼዎታለሁ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Gaarii dha. Isin dhaga'eera.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "جيد. لقد سمعتك.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Muy bien. Te escuché.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.micNotHeard": {
+    "en": {
+      "text": "I did not hear you. Move closer and try again.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Kuma maqlin. Soo dhawaw oo mar kale isku day.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አልሰማሁዎትም። ጠጋ ብለው እንደገና ይሞክሩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Isin hin dhaga'in. Dhiyaadhaatii deebisaa yaalaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "لم أسمعك. اقترب وحاول مرة أخرى.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "No te escuché. Acércate e inténtalo otra vez.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.headsetCheck": {
+    "en": {
+      "text": "Do you have a headset? Tap the green button for yes.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Ma haysaa dhegaysi? Taabo badhanka cagaaran haddii haa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ጆሮ ማዳመጫ አለዎት? አዎ ከሆነ አረንጓዴውን ቁልፍ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Qabduu gurra ittiin dhaga'an qabduu? Eeyyee yoo ta'e button magariisa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "هل لديك سماعة رأس؟ المس الزر الأخضر لتقول نعم.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "¿Tienes auriculares? Toca el botón verde para decir sí.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.consentExplain": {
+    "en": {
+      "text": "We record your voice to translate it. We keep it only if you allow.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Codkaaga ayaan duubnaa si aan u turjunno. Waan kaydinaa haddii aad oggolaato oo keliya.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ለመተርጎም ድምጽዎን እንቀዳለን። ከፈቀዱ ብቻ እናስቀምጠዋለን።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Sagalee keessan hiikuuf waraabna. Yoo hayyamtan qofa kuufna.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "نسجل صوتك لنترجمه. نحتفظ به فقط إذا سمحت.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Grabamos tu voz para traducirla. La guardamos solo si lo permites.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.consentQuestion": {
+    "en": {
+      "text": "Is this okay? Tap green for yes. Tap red for no.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Taasi ma sax tahay? Cagaar taabo haddii haa. Casaan taabo haddii maya.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ይህ ደህና ነው? አዎ ለማለት አረንጓዴ ይንኩ። አይ ለማለት ቀይ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Kun sirrii dhaa? Eeyyee yoo ta'e magariisa tuqaa. Lakkii yoo ta'e diimaa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "هل هذا مناسب؟ المس الأخضر لنعم. المس الأحمر للا.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "¿Está bien? Toca verde para sí. Toca rojo para no.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.consentDeclined": {
+    "en": {
+      "text": "Okay. We will not keep your voice.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Hagaag. Codkaaga ma kaydin doono.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "እሺ። ድምጽዎን አናስቀምጥም።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Tole. Sagalee keessan hin kuunnu.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "حسناً. لن نحتفظ بصوتك.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "De acuerdo. No guardaremos tu voz.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.practiceIntro": {
+    "en": {
+      "text": "Let us practice once. Tap the microphone and say hello.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Aan mar tababarro. Taabo makarafoonka oo dheh salaan.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አንድ ጊዜ እንለማመድ። ማይክሮፎኑን ይንኩ እና ሰላም ይበሉ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Al tokko haa shaakalnu. Maayikiroofoonii tuqaa akkam jedhaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "لنتدرب مرة واحدة. المس الميكروفون وقل مرحباً.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Practiquemos una vez. Toca el micrófono y di hola.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "firstRun.done": {
+    "en": {
+      "text": "All done. You are ready to talk.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Dhammaaday. Waad diyaar tahay inaad hadasho.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ሁሉም ተጠናቅቋል። ለመነጋገር ዝግጁ ነዎት።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Hundi xumurameera. Haasa'uuf qophaa'aniirtu.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "انتهينا. أنت جاهز للتحدث.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Todo listo. Ya puedes hablar.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.speakerTone": {
+    "en": {
+      "text": "I will play a short sound. Turn the volume up.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Waxaan ciyaari doonaa codka gaaban. Kor u qaad volume-ka.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አጭር ድምጽ አጫውታለሁ። ድምጹን ከፍ ያድርጉ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Sagalee gabaabaa taphachiisa. Sagaleen ol kaasaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "سأشغل صوتاً قصيراً. ارفع مستوى الصوت.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Voy a poner un sonido corto. Sube el volumen.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.didYouHear": {
+    "en": {
+      "text": "Did you hear the sound? Tap green for yes, red for no.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Ma maqashay codka? Cagaar taabo haddii haa, casaan haddii maya.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ድምጹን ሰሙ? አዎ ከሆነ አረንጓዴ፣ አይ ከሆነ ቀይ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Sagalee sana dhaga'aniirtuu? Eeyyee yoo ta'e magariisa, lakkii yoo ta'e diimaa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "هل سمعت الصوت؟ المس الأخضر لنعم، والأحمر للا.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "¿Oíste el sonido? Toca verde para sí, rojo para no.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.echoTest": {
+    "en": {
+      "text": "Now say a few words. I will listen for an echo.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Hadda dheh erayo yar. Waxaan dhegaysan doonaa dhawaaq soo noqnoqda.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አሁን ጥቂት ቃላት ይናገሩ። አስተጋባ እንዳለ አዳምጣለሁ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Amma jecha muraasa jedhaa. Ejjitaa ni dhaggeeffadha.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "الآن قل بضع كلمات. سأستمع إلى صدى.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Ahora di unas palabras. Voy a escuchar si hay eco.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.echoFound": {
+    "en": {
+      "text": "I hear an echo. Your speaker is too loud.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Waxaan maqlayaa dhawaaq soo noqnoqda. Sameecaddu aad bay u sarreysaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "አስተጋባ እሰማለሁ። ድምጽ ማጉያዎ በጣም ጮኸ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Ejjitaa dhaga'a jira. Sagaleen ol dhaabbateera.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "أسمع صدى. صوت السماعة مرتفع جداً.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Escucho eco. Tu altavoz está muy fuerte.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.useHeadset": {
+    "en": {
+      "text": "Please plug in a headset. Then tap the green button.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Fadlan geli dhegaysi. Kadibna taabo badhanka cagaaran.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "እባክዎ ጆሮ ማዳመጫ ይሰኩ። ከዚያ አረንጓዴውን ቁልፍ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Maaloo gurra ittiin dhaga'an kaa'aa. Achiis button magariisa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "من فضلك وصّل سماعة رأس. ثم المس الزر الأخضر.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Conecta unos auriculares, por favor. Luego toca el botón verde.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.halfDuplex": {
+    "en": {
+      "text": "No headset? We will take turns. Only one person talks at a time.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Dhegaysi ma jirto? Mid mid ayaan u hadli doonnaa. Hal qof ayaa hadlaya mar kasta.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ጆሮ ማዳመጫ የለም? በተራ እንነጋገራለን። በአንድ ጊዜ አንድ ሰው ብቻ ይናገራል።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Gurra ittiin dhaga'an hin qabduu? Gara gara haasa'a. Yeroo tokko nama tokkicha dubbata.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "لا توجد سماعة؟ سنتحدث بالتناوب. يتحدث شخص واحد فقط في كل مرة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "¿Sin auriculares? Hablaremos por turnos. Solo una persona habla a la vez.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "deviceCheck.allGood": {
+    "en": {
+      "text": "Your sound works well. You are ready.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Codkaagu si fiican ayuu u shaqaynayaa. Waad diyaar tahay.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ድምጽዎ በደንብ ይሰራል። ዝግጁ ነዎት።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Sagaleen keessan gaariitti hojjata. Qophaa'aniirtu.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "الصوت يعمل جيداً. أنت جاهز.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Tu sonido funciona bien. Estás listo.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.staff": {
+    "en": {
+      "text": "Add your staff. Tap the plus icon and type a name.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Ku dar shaqaalahaaga. Taabo astaanta soo-gelinta oo qor magac.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ሰራተኞችዎን ያክሉ። የመደመር ምልክቱን ይንኩ እና ስም ይጻፉ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Hojjettoota keessan itti dabalaa. Mallattoo dabalaa tuqaa maqaa barreessaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "أضف موظفيك. المس رمز الزائد واكتب اسماً.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Agrega a tu personal. Toca el icono de más y escribe un nombre.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.languages": {
+    "en": {
+      "text": "Pick the languages your agency serves. Tap each one.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Dooro luqadaha hay'addaadu u adeegto. Taabo mid kasta.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ድርጅትዎ የሚያገለግላቸውን ቋንቋዎች ይምረጡ። እያንዳንዱን ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Afaan dhaabbanni keessan tajaajilu filadhaa. Tokkoon tokkoon tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "اختر اللغات التي تخدمها وكالتك. المس كل لغة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Elige los idiomas que atiende tu agencia. Toca cada uno.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.vocabulary": {
+    "en": {
+      "text": "Add words your work needs. Tap the book icon.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Ku dar erayada shaqadaadu u baahan tahay. Taabo astaanta buugga.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ስራዎ የሚፈልጋቸውን ቃላት ያክሉ። የመጽሐፉን ምልክት ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Jecha hojiin keessan barbaadu itti dabalaa. Mallattoo kitaabaa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "أضف الكلمات التي يحتاجها عملك. المس رمز الكتاب.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Agrega las palabras que tu trabajo necesita. Toca el icono del libro.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.budget": {
+    "en": {
+      "text": "Set how much time you can use each month. Tap the clock icon.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Dooro waqtiga aad bishiiba isticmaali karto. Taabo astaanta saacadda.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "በየወሩ ምን ያህል ጊዜ መጠቀም እንደሚችሉ ያዘጋጁ። የሰዓቱን ምልክት ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Ji hundaa yeroo hammam itti fayyadamuu dandeessan murteessaa. Mallattoo sa'aatii tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "حدد الوقت الذي يمكنك استخدامه كل شهر. المس رمز الساعة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Define cuánto tiempo puedes usar cada mes. Toca el icono del reloj.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.desk": {
+    "en": {
+      "text": "Choose a desk for walk-in visitors. Tap the screen icon.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Dooro miis loogu talagalay marti soo galaya. Taabo astaanta shaashadda.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ለሚመጡ እንግዶች ጠረጴዛ ይምረጡ። የማያ ገጹን ምልክት ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Keessummoota dhufaniif minjaala filadhaa. Mallattoo iskiriinii tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "اختر مكتباً للزوار القادمين. المس رمز الشاشة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Elige un escritorio para las visitas sin cita. Toca el icono de la pantalla.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "agencySetup.guests": {
+    "en": {
+      "text": "Invite guests with a link. Tap the share icon.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Ku casuun martida xiriir. Taabo astaanta wadaagista.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "እንግዶችን በአገናኝ ይጋብዙ። የማጋራት ምልክቱን ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Keessummoota liinkiidhaan affeeraa. Mallattoo qoodaa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "ادعُ الضيوف برابط. المس رمز المشاركة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Invita a los invitados con un enlace. Toca el icono de compartir.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "guestJoin.welcome": {
+    "en": {
+      "text": "Welcome. You are invited to a talk with translation.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Soo dhawoow. Waxaa laguu casuumay hadal turjumaad leh.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "እንኳን ደህና መጡ። ትርጉም ያለው ውይይት ላይ ተጋብዘዋል።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Baga nagaan dhuftan. Haasaa hiikaa qabu irratti affeeramtaniirtu.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "أهلاً بك. أنت مدعو إلى محادثة مع ترجمة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Bienvenido. Te invitaron a una conversación con traducción.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "guestJoin.language": {
+    "en": {
+      "text": "Tap the language you speak.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Taabo luqadda aad hadasho.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "የሚናገሩትን ቋንቋ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Afaan isin dubbattan tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "المس اللغة التي تتحدثها.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Toca el idioma que hablas.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "guestJoin.consent": {
+    "en": {
+      "text": "We record your voice to translate it. Is this okay? Tap green or red.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Codkaaga ayaan duubnaa si aan u turjunno. Ma sax baa? Taabo cagaar ama casaan.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ለመተርጎም ድምጽዎን እንቀዳለን። ደህና ነው? አረንጓዴ ወይም ቀይ ይንኩ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Sagalee keessan hiikuuf waraabna. Sirrii dhaa? Magariisa yookaan diimaa tuqaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "نسجل صوتك لنترجمه. هل هذا مناسب؟ المس الأخضر أو الأحمر.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Grabamos tu voz para traducirla. ¿Está bien? Toca verde o rojo.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "guestJoin.timeLeft": {
+    "en": {
+      "text": "You have a few minutes left. Look at the clock.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Waxaa kuu hadhay daqiiqado yar. Fiiri saacadda.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ጥቂት ደቂቃዎች ቀርተውዎታል። ሰዓቱን ይመልከቱ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Daqiiqaa muraasatu isinii hafe. Sa'aatii ilaalaa.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "تبقى لك بضع دقائق. انظر إلى الساعة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "Te quedan pocos minutos. Mira el reloj.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  },
+  "guestJoin.ended": {
+    "en": {
+      "text": "The talk has ended. Thank you. You can close this page.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "so": {
+      "text": "Hadalku wuu dhammaaday. Mahadsanid. Waad xidhi kartaa bogga.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "am": {
+      "text": "ውይይቱ አብቅቷል። አመሰግናለሁ። ይህን ገጽ መዝጋት ይችላሉ።",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "om": {
+      "text": "Haasaan xumurameera. Galatoomaa. Fuula kana cufuu dandeessu.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "ar": {
+      "text": "انتهت المحادثة. شكراً لك. يمكنك إغلاق هذه الصفحة.",
+      "audio": null,
+      "review": "unreviewed"
+    },
+    "es": {
+      "text": "La conversación terminó. Gracias. Puedes cerrar esta página.",
+      "audio": null,
+      "review": "unreviewed"
+    }
+  }
+}

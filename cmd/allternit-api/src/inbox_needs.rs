@@ -63,6 +63,13 @@
 //! any surface (`finish_denied`). A row in state `expired`, or still `pending` past its
 //! `expires_at`, is not listed; approving or denying it answers 409 `expired`.
 //!
+//! A held Mac device write (`device_mac_holds::ACTION`) is an `approval` with `subkind:
+//! "device_write"`, `payloadHash`, `expiresAt`, `approveFrom` and `detail.deviceWrite` (method and
+//! full params). Never inline; approve runs `device_mac_holds::approve_gate` (409 `expired`,
+//! `review_required` off a full review surface, `changed` for another `payloadHash`), then
+//! `respond_reviewed_text`. Deny works from any surface. Desktop then claims it once
+//! (`POST /device-mac/holds/:id/claim`).
+//!
 //! A held Mac iMessage (`held_send`, `messages_mac::ACTION`) is never approved inline either
 //! (`approveInline: false`): approve needs a full review surface, `app` or no surface, else 409
 //! `review_required`, then `respond_reviewed_text`. Every other approve path for a text
@@ -264,6 +271,33 @@ fn text_send_item(id: &str, bot: &str, bot_name: &str, detail: &Value, at: &str)
     it
 }
 
+/// A held Mac device write (`device_mac_holds::ACTION`, subkind `device_write`): never inline,
+/// approved only on a full review screen with its `payloadHash`. The summary names no title or
+/// time (the push is content-free); `detail.deviceWrite` carries the full params for review.
+fn device_write_item(id: &str, bot: &str, bot_name: &str, detail: &Value, at: &str) -> Value {
+    let who = if bot_name.is_empty() { "An agent".to_string() } else { bot_name.to_string() };
+    let device = detail["deviceName"].as_str().filter(|s| !s.is_empty()).unwrap_or("your Mac");
+    let mut it = item(format!("approval:{id}"), "approval", "device", bot, bot_name, None, None, format!("{who} wants to change something on {device}. Open it to review."), at, ("approve", "Review"), true);
+    with_provenance(&mut it, detail);
+    let payload = detail["payloadHash"].as_str().unwrap_or("");
+    it["subkind"] = json!(crate::device_mac_holds::SUBKIND);
+    it["contentHash"] = json!(content_hash(crate::device_mac_holds::SUBKIND, &[id, payload]));
+    it["payloadHash"] = json!(payload);
+    it["expiresAt"] = detail["expiresAt"].clone();
+    it["approveFrom"] = detail["approveFrom"].clone();
+    it["approveInline"] = json!(false);
+    it["private"] = json!(true);
+    it["senderKind"] = json!("bot");
+    if let Some(t) = it["provenance"]["trust"].as_str().map(str::to_string) {
+        it["trust"] = json!(t);
+    }
+    it["detail"] = json!({ "deviceWrite": {
+        "kind": detail["kind"], "deviceSerial": detail["deviceSerial"], "deviceName": detail["deviceName"], "principal": detail["principal"],
+        "method": detail["method"], "params": detail["params"], "summary": detail["summary"], "payloadHash": payload, "expiresAt": detail["expiresAt"],
+    } });
+    it
+}
+
 /// "Grant messages access": an outside app asks for Messages on the phone. Only the iPhone
 /// widens access (D4), so it is never approved here; the card opens the app on the phone.
 pub const MESSAGES_ACCESS_KIND: &str = "messages_access";
@@ -427,6 +461,8 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         let held = authority == "allternit" && action.starts_with("post to ") && detail["text"].is_string();
         if authority == "allternit" && action == crate::phone_messages::ACTION && detail["kind"] == "text_send" {
             out.push(text_send_item(&id, &bot, &bot_name, &detail, &at));
+        } else if authority == "allternit" && action == crate::device_mac_holds::ACTION && detail["subkind"] == crate::device_mac_holds::SUBKIND {
+            out.push(device_write_item(&id, &bot, &bot_name, &detail, &at));
         } else if authority == "allternit" && action == crate::messages_mac::ACTION && detail["text"].is_string() {
             // A held iMessage from Messages on the Mac: the full recipient and text, sent only on approve.
             let (to, text) = (detail["to"].as_str().unwrap_or(""), detail["text"].as_str().unwrap_or(""));
@@ -958,6 +994,21 @@ async fn approve(
             Ok(v) => {
                 changed_from(&state, &it, "approve", b.surface.as_deref());
                 Json(json!({ "id": id, "result": v })).into_response()
+            }
+            Err(r) => r,
+        };
+    }
+    // A held Mac device write: the gate (deadline, full review surface, the payloadHash shown),
+    // then the reviewed decide. Deny works from any surface and takes the shared path below.
+    if approve && it["subkind"] == crate::device_mac_holds::SUBKIND {
+        let aid = id.trim_start_matches("approval:");
+        if let Err((s, v)) = crate::device_mac_holds::approve_gate(&state.db, &user.user_id, aid, b.surface.as_deref(), b.payload_hash.as_deref()) {
+            return (s, Json(v)).into_response();
+        }
+        return match decide_reviewed_text(&state, &headers, &user, credential.is_some(), aid).await {
+            Ok(v) => {
+                changed_from(&state, &it, "approve", b.surface.as_deref());
+                Json(json!({ "id": id, "result": { "state": "approved", "approval": v } })).into_response()
             }
             Err(r) => r,
         };

@@ -54,7 +54,7 @@ const EOL = '\n';
 
 // Progress display constants
 const PROGRESS_THRESHOLD_MS = 2000; // Show progress after 2 seconds
-// In assistant mode, blocking bash auto-backgrounds after this many ms in the main agent
+// Foreground budget for eligible main-thread commands.
 const ASSISTANT_BLOCKING_BUDGET_MS = 15_000;
 
 // Search commands for collapsible display (grep, find, etc.)
@@ -598,7 +598,7 @@ export const BashTool = buildTool({
     if (backgroundTaskId) {
       const outputPath = getTaskOutputPath(backgroundTaskId);
       if (assistantAutoBackgrounded) {
-        backgroundInfo = `Command exceeded the assistant-mode blocking budget (${ASSISTANT_BLOCKING_BUDGET_MS / 1000}s) and was moved to the background with ID: ${backgroundTaskId}. It is still running — you will be notified when it completes. Output is being written to: ${outputPath}. In assistant mode, delegate long-running work to a subagent or use run_in_background to keep this conversation responsive.`;
+        backgroundInfo = `Command exceeded the foreground time limit (${ASSISTANT_BLOCKING_BUDGET_MS / 1000}s) and was moved to the background with ID: ${backgroundTaskId}. It is still running — you will be notified when it completes. Output is being written to: ${outputPath}.`;
       } else if (backgroundedByUser) {
         backgroundInfo = `Command was manually backgrounded by user with ID: ${backgroundTaskId}. Output is being written to: ${outputPath}`;
       } else {
@@ -636,6 +636,7 @@ export const BashTool = buildTool({
       // Use the new async generator version of runShellCommand
       const commandGenerator = runShellCommand({
         input,
+        asyncJobs: !toolUseContext.options.isNonInteractiveSession && toolUseContext.options.tools.some(tool => tool.name === 'wait'),
         disableBackgrounding: toolUseContext.options.guidanceProfile === 'lean',
         guidanceShellEnvironment: toolUseContext.guidanceShellEnvironment,
         abortController,
@@ -821,6 +822,7 @@ export const BashTool = buildTool({
 async function* runShellCommand({
   input,
   disableBackgrounding = false,
+  asyncJobs = false,
   guidanceShellEnvironment,
   abortController,
   setAppState,
@@ -832,6 +834,7 @@ async function* runShellCommand({
 }: {
   input: BashToolInput;
   disableBackgrounding?: boolean;
+  asyncJobs?: boolean;
   guidanceShellEnvironment?: ToolUseContext['guidanceShellEnvironment'];
   abortController: AbortController;
   setAppState: (f: (prev: AppState) => AppState) => void;
@@ -931,6 +934,9 @@ async function* runShellCommand({
         return;
       }
       backgroundShellId = foregroundTaskId;
+      // A silent command may have no new output to wake the progress loop.
+      resolveProgress?.();
+      resolveProgress = null;
       logEvent(eventName, {
         command_type: getCommandTypeForLogging(command)
       });
@@ -970,10 +976,8 @@ async function* runShellCommand({
     });
   }
 
-  // In assistant mode, the main agent should stay responsive. Auto-background
-  // blocking commands after ASSISTANT_BLOCKING_BUDGET_MS so the agent can keep
-  // coordinating instead of waiting. The command keeps running — no state loss.
-  if (feature('KAIROS') && getKairosActive() && isMainThread && !disableBackgrounding && !isBackgroundTasksDisabled && run_in_background !== true) {
+  // Keep the same command and task ID when the main turn can wait for jobs.
+  if ((asyncJobs || (feature('KAIROS') && getKairosActive())) && isMainThread && shouldAutoBackground && run_in_background !== true) {
     setTimeout(() => {
       if (shellCommand.status === 'running' && backgroundShellId === undefined) {
         assistantAutoBackgrounded = true;

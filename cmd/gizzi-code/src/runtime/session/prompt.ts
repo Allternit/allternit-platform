@@ -1,3 +1,7 @@
+import { AsyncRepair } from "./async/repair"
+import { AsyncHold } from "./async/hold"
+import { AsyncPlacement } from "./async/placement"
+import { AsyncToolsRules } from "@/shared/async-tools/rules"
 import { Token } from "@/shared/util/token"
 import { McpScriptShared } from "@/runtime/tools/builtins/mcp-script-shared"
 import { SessionTrace } from "./trace"
@@ -110,6 +114,8 @@ import * as TurnRouter from "@/runtime/routing/turn-router"
 import { SleepTriggers } from "@/runtime/memory/sleep/triggers"
 import { SleepReminders } from "@/runtime/memory/sleep/reminders"
 import { PROMPT_CACHE_TTL_S } from "@/shared/util/cache-countdown"
+import { AsyncCalls } from "@/runtime/session/async/calls"
+import { AsyncToolsContract } from "@/shared/async-tools/contract"
 
 // @ts-ignore — suppress ai-sdk stdout warnings (see server.ts for details)
 globalThis.AI_SDK_LOG_WARNINGS = false
@@ -797,6 +803,19 @@ const message = await createUserMessage(input)
     return Instance.withWorkdir(dir, () => runLoop(input))
   })
 
+  // A job wake continues the same turn. Keep the tool restrictions and
+  // worker definitions, never a human action ID, approval or credential.
+  export function resultToolMetadata(metadata?: Record<string, unknown>) {
+    const tools = parseMobileToolOptions(metadata)
+    const custom = RemoteToolHost.customToolsFrom(metadata).map(({ name, description, inputSchema }) =>
+      ({ name, description, input_schema: inputSchema }))
+    if (!tools && !custom.length) return undefined
+    return {
+      ...(tools ? { tools } : {}),
+      ...(custom.length ? { selfhost: { custom_tools: custom } } : {}),
+    }
+  }
+
   async function runLoop(input: z.infer<typeof LoopInput>) {
     const { sessionID, resume_existing } = input
 
@@ -819,6 +838,7 @@ const message = await createUserMessage(input)
     using _ = defer(() => cancel(sessionID))
     using _guidanceScope = defer(() => GuidanceShell.revoke(sessionID))
     SessionStatus.set(sessionID, { type: "busy" })
+    await AsyncCalls.recover(sessionID)
     let lean = false
     let guidancePinned = false
     const guidanceStartedAt = Date.now()
@@ -845,6 +865,19 @@ const message = await createUserMessage(input)
         state()[sessionID]?.abort.abort()
       }, g.remainingWallClockMs())
     }
+    const beginWait = () => {
+      const started = Date.now()
+      clearTimeout(wallClockTimer)
+      SessionStatus.set(sessionID, { type: "busy", phase: "waiting", waitingOn: AsyncCalls.running(sessionID) })
+      return () => {
+        if (abort.aborted) return
+        if (guard) {
+          guard.excludeHold(Date.now() - started)
+          armWallClock(guard)
+        }
+        SessionStatus.set(sessionID, { type: "busy", phase: "working", waitingOn: [] })
+      }
+    }
     let turnModel: { providerID: string; modelID: string } | undefined
     // Open-lane handoff (providers/handoff.ts): once a step is refused, the
     // rest of the turn runs on the open model, without the refused message.
@@ -863,7 +896,11 @@ const message = await createUserMessage(input)
       SessionStatus.set(sessionID, { type: "busy" })
       log.info("loop", { step, sessionID })
       if (abort.aborted) break
-      let msgs = await MessageV2.filterCompacted(MessageV2.stream(sessionID))
+      await AsyncCalls.flush(sessionID)
+      // Prompts are durable before they signal. Acknowledge only the signals
+      // present before the read. New arrivals still interrupt this step.
+      const queuedAtRead = state()[sessionID]?.queuedTurns ?? 0
+      let msgs = AsyncPlacement.order(await MessageV2.filterCompacted(MessageV2.stream(sessionID)))
       if (refusalHandoff) {
         const refusedID = refusalHandoff.refusedID
         msgs = msgs.filter((m) => m.info.id !== refusedID)
@@ -887,6 +924,8 @@ const message = await createUserMessage(input)
       }
 
       if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
+      const runningTurn = state()[sessionID]
+      if (runningTurn) runningTurn.queuedTurns = Math.max(0, runningTurn.queuedTurns - queuedAtRead)
       // A synthetic hook/goal continuation cannot replace the person's output contract.
       const policySource = msgs.findLast(m => m.info.role === 'user' && m.parts.some(p => p.type === 'text' && !p.synthetic && !p.ignored))
         ?? (!answerGuard ? msgs.findLast(m => m.info.role === 'user') : undefined);
@@ -930,6 +969,11 @@ const message = await createUserMessage(input)
         lastAssistant?.finish &&
         !["tool-calls", "unknown"].includes(lastAssistant.finish) &&
         lastUser.id < lastAssistant.id &&
+        lastAssistant.parentID === lastUser.id &&
+        !queuedAtRead && !state()[sessionID]?.queuedTurns &&
+        !AsyncCalls.hasRunning(sessionID) &&
+        lastUser.placeAfter !== lastAssistant.id &&
+        !AsyncHold.pending(sessionID) &&
         !answerGuard.needsRepair
       ) {
         log.info("exiting loop", { sessionID })
@@ -1273,9 +1317,10 @@ const message = await createUserMessage(input)
 
       if (!lean) await insertPastChats(msgs, sessionID)
 
+      const assistantID = Identifier.ascending("message")
       const processor = SessionProcessor.create({
         assistantMessage: (await Session.updateMessage({
-          id: Identifier.ascending("message"),
+          id: assistantID,
           parentID: lastUser.id,
           role: "assistant",
           mode: agent.name,
@@ -1330,12 +1375,12 @@ const message = await createUserMessage(input)
           // Keep user/project policy and explicit persona; skip preset workflow/context decoration.
           const userSystem = lastUser.system?.startsWith("+") ? lastUser.system.slice(1) : lastUser.system
           return [userSystem, agent.prompt,
-            await BotChat.botChatSystemPrompt(sessionID, { preamble: input.botPreamble }),
+            await BotChat.botChatSystemPrompt(sessionID, { preamble: lastUser.async ? undefined : input.botPreamble }),
             ...(await InstructionPrompt.system()),
             await WorkspaceContext.getWorkspaceSystemPrompt(session.directory)].filter((x): x is string => Boolean(x))
         }
         const [botSystemPrompt, scratchpadSystemPrompt] = await Promise.all([
-          timedPrep("botChat", BotChat.botChatSystemPrompt(sessionID, { preamble: input.botPreamble })).catch((error) => {
+          timedPrep("botChat", BotChat.botChatSystemPrompt(sessionID, { preamble: lastUser.async ? undefined : input.botPreamble })).catch((error) => {
             log.warn("failed to build bot persona prompt", { sessionID, error })
             return undefined
           }),
@@ -1537,6 +1582,56 @@ const message = await createUserMessage(input)
           budgetTokens: model.limit?.context ?? 0,
         })
 
+      const requestHistory = answerGuard.required ? answerGuard.context(msgs) : msgs
+      const settings = await Config.get()
+      const modeFor = (target: Provider.Model, auth?: Provider.AuthPlan) => ProviderTransform.asyncToolsMode(target, {
+        emulated: AsyncRepair.emulated(sessionID, target, auth),
+        enabled: AsyncToolsContract.resolveConfig(settings.asyncTools,
+          (settings.agent as Record<string, { asyncTools?: AsyncToolsContract.ConfigInput } | undefined> | undefined)?.[agent.name]?.asyncTools,
+        ).enabled,
+      })
+      await AsyncCalls.flush(sessionID)
+      const historyParts = AsyncCalls.history(sessionID)
+      const carried = AsyncPlacement.carriedParts(historyParts, requestHistory)
+      // Keep the reminders and other in-memory edits on this request. Only
+      // replace the registry-owned parts, including calls across compaction.
+      const refresh = (part: MessageV2.ToolPart) => {
+        for (const msg of requestHistory) {
+          const i = msg.parts.findIndex(p => p.id === part.id)
+          if (i !== -1) msg.parts[i] = part
+        }
+        const i = carried.findIndex(p => p.id === part.id)
+        if (i !== -1) carried[i] = part
+      }
+      for (const part of historyParts) refresh(part)
+      if (modeFor(model, plan) === "native") await AsyncRepair.restore(model, plan)
+      const mode = modeFor(model, plan)
+      const staged = AsyncPlacement.stage(requestHistory, { mode, carried })
+      for (const id of new Set(staged.map(s => s.partID))) {
+        const part = await AsyncCalls.mutatePart(id, current => AsyncPlacement.applySent(current, staged))
+        if (part) refresh(part)
+      }
+      const splitUser = !lastUser.async && !lastUser.placeAfter && AsyncToolsRules.shouldSplitUserText({
+        modelId: model.api.id,
+        hasLateResult: staged.length > 0,
+        hasUserText: requestHistory.some(m => m.info.id === lastUser!.id && m.parts.some(p => p.type === "text" && !p.synthetic && !p.ignored)),
+      })
+      if (splitUser) {
+        lastUser.placeAfter = assistantID
+        await Session.updateMessage(lastUser)
+      }
+
+      const historyFor = (target: Provider.Model, auth?: Provider.AuthPlan) => {
+        const route = modeFor(target, auth)
+        const messages = MessageV2.toModelMessages(requestHistory, target, {
+          async: { mode: route, carried, pending: "omit" },
+        })
+        if (isLastStep && !claudeRoute) {
+          messages.push({ role: target.api.id.toLowerCase().includes("claude") ? "user" : "assistant", content: MAX_STEPS })
+        }
+        return { messages, native: route === "native" }
+      }
+
       const activeGoalForDeadline = GoalEngine.getCurrentGoal(sessionID)
       const deadlineMs = activeGoalForDeadline?.state === "in_progress"
         ? GoalEngine.remainingWallClockMs(activeGoalForDeadline.id)
@@ -1554,23 +1649,17 @@ const message = await createUserMessage(input)
       // Drop a handoff marker left by an earlier request in this session.
       consumeHandoff(sessionID)
       const result = await processor.process({
-        user: lastUser,
+        user: splitUser ? { ...lastUser, async: { kind: "results" }, metadata: resultToolMetadata(lastUser.metadata) } : lastUser,
+        beginWait,
+        hasQueuedTurn: () => Boolean(state()[sessionID]?.queuedTurns),
         agent,
         abort,
         sessionID,
         system,
         tail,
-        messages: [
-          ...MessageV2.toModelMessages(answerGuard.required ? answerGuard.context(msgs) : msgs, model),
-          ...(isLastStep && !claudeRoute
-            ? [
-                {
-                  role: "assistant" as const,
-                  content: MAX_STEPS,
-                },
-              ]
-            : []),
-        ],
+        historyFor,
+        nativeHistory: mode === "native",
+        messages: historyFor(model, plan).messages,
         tools,
         model,
         // MAX_STEPS tells the model tools are off on the last step, so turn them off.
@@ -1592,6 +1681,42 @@ const message = await createUserMessage(input)
 
       if (answerGuard.required && (abort.aborted || processor.message.error || guard.trip)) {
         await answerGuard.interrupted(processor.message, abort.aborted ? 'Turn cancelled before answer validation.' : guard.trip ? 'A runtime limit ended the turn before answer validation.' : 'The provider failed before answer validation.');
+      }
+
+      // A result may have arrived while the provider was streaming. Check
+      // durable unsent output even when the last live call just disappeared.
+      const finished = processor.message.finish && !["tool-calls", "unknown"].includes(processor.message.finish)
+      if (!abort.aborted && !processor.message.error && !guard.trip) {
+        if (lastUser.placeAfter === assistantID) {
+          structuredOutput = undefined
+          continue
+        }
+        if (AsyncCalls.hasRunning(sessionID) || AsyncHold.pending(sessionID)) {
+          const shouldHold = finished || structuredOutput !== undefined
+          structuredOutput = undefined
+          if (shouldHold) {
+            if (BackgroundTask.getPrintPolicy(sessionID) === "exit") {
+              await AsyncCalls.cancelAll(sessionID, "Print session ended")
+              break
+            }
+            if (!state()[sessionID]?.queuedTurns && !AsyncHold.pending(sessionID)) {
+              const resumeClock = beginWait()
+              await AsyncHold.hold(sessionID, abort).finally(resumeClock)
+            }
+            if (abort.aborted) break
+            const active = state()[sessionID]
+            if (!active?.queuedTurns && AsyncHold.pending(sessionID)) {
+              await Session.updateMessage({
+                id: Identifier.ascending("message"), role: "user", sessionID,
+                time: { created: Date.now() }, async: { kind: "results" },
+                metadata: resultToolMetadata(lastUser.metadata),
+                agent: lastUser.agent, model: lastUser.model, variant: lastUser.variant,
+                format: lastUser.format, tools: lastUser.tools, bot: lastUser.bot, system: lastUser.system,
+              } satisfies MessageV2.User)
+            }
+            continue
+          }
+        }
       }
 
       // If structured output was captured, save it and exit immediately
@@ -1805,7 +1930,6 @@ const message = await createUserMessage(input)
           // A user steer or background completion arrived while this turn was
           // active. The message is already durable; drive another turn before
           // resolving the queued callers and releasing the session.
-          running.queuedTurns = 0
           continue
         }
         break
@@ -1889,6 +2013,46 @@ const message = await createUserMessage(input)
     const mobileOptions = parseMobileToolOptions(input.metadata)
     const permissionModeOverride = mobileToolAccessMode(mobileOptions?.toolAccess)
 
+    // Async tools (S5; DD5, C9): the agent's settings and whether this model
+    // runs calls async at all (native or emulated; `off` only by config).
+    const asyncSettings = await Config.get().catch(() => undefined)
+    const asyncConfig = AsyncToolsContract.resolveConfig(
+      asyncSettings?.asyncTools,
+      (asyncSettings?.agent as Record<string, { asyncTools?: AsyncToolsContract.ConfigInput } | undefined> | undefined)?.[
+        input.agent.name
+      ]?.asyncTools,
+    )
+    const asyncEnabled = ProviderTransform.asyncToolsMode(input.model, { enabled: asyncConfig.enabled }) !== "off"
+    // Calls the store says are running but no process runs any more (restart)
+    // get their failed result before this turn's request is built.
+    await AsyncCalls.recover(input.session.id).catch((error) =>
+      log.warn("async call recovery failed", { sessionID: input.session.id, error }),
+    )
+    /**
+     * Wraps one model tool call with the async policies (AsyncCalls.run). The
+     * tool runs on the call's own signal, so Stop ends the turn but not a call
+     * that went async (E-1). Calls made from a script run as they are.
+     */
+    const runAsync = <T extends AsyncCalls.Output>(
+      tool: string,
+      args: Record<string, unknown>,
+      options: ToolCallOptions,
+      body: (options: ToolCallOptions) => Promise<T>,
+    ): Promise<T> => {
+      if (AsyncCalls.isInner(options)) return body(options)
+      return AsyncCalls.run<T>({
+        sessionID: input.session.id,
+        messageID: input.processor.message.id,
+        callID: options.toolCallId,
+        tool,
+        args,
+        turnAbort: options.abortSignal,
+        config: asyncConfig,
+        enabled: asyncEnabled,
+        execute: (signal) => body(signal === options.abortSignal ? options : { ...options, abortSignal: signal }),
+      })
+    }
+
     const context = (args: Record<string, unknown>, options: ToolCallOptions): Tool.Context => ({
       sessionID: input.session.id,
       abort: options.abortSignal!,
@@ -1898,6 +2062,8 @@ const message = await createUserMessage(input)
       agent: input.agent.name,
       messages: input.messages,
       metadata: async (val: { title?: string; metadata?: any }) => {
+        // After the call went async, updates are its progress (AsyncCalls owns the part).
+        if (AsyncCalls.observe(input.session.id, options.toolCallId, val)) return
         const match = input.processor.partFromToolCall(options.toolCallId)
         if (match && match.state.status === "running") {
           await Session.updatePart({
@@ -1914,7 +2080,9 @@ const message = await createUserMessage(input)
           })
         }
       },
-      async ask(req) {
+      ask: (req) =>
+        // A call waiting on the user is not slow: the auto timer pauses while it asks.
+        AsyncCalls.whileAsking(input.session.id, options.toolCallId, async () => {
         options.abortSignal?.throwIfAborted()
         // Generated programs can make several child calls in one shell step.
         // A permission revoked between those calls must take effect now.
@@ -1932,7 +2100,7 @@ const message = await createUserMessage(input)
         })
         options.abortSignal?.throwIfAborted()
         return reply
-      },
+      }),
     })
 
     for (const item of await ToolRegistry.tools(
@@ -1946,7 +2114,7 @@ const message = await createUserMessage(input)
         id: item.id as any,
         description: item.description,
         inputSchema: jsonSchema(schema as any),
-        async execute(args, options) {
+        execute: (args, callOptions) => runAsync(item.id, args, callOptions, async (options) => {
           const ctx = context(args, options)
           await Plugin.trigger(
             "tool.execute.before",
@@ -2001,7 +2169,7 @@ const message = await createUserMessage(input)
             output,
           )
           return output
-        },
+        }),
       })
     }
 
@@ -2026,7 +2194,7 @@ const message = await createUserMessage(input)
       const transformed = ProviderTransform.schema(input.model, jsonSchemaValue.jsonSchema)
       item.inputSchema = jsonSchema(transformed)
       // Wrap execute to add plugin hooks and format output
-      item.execute = async (args: Record<string, unknown>, opts: ToolCallOptions) => {
+      item.execute = (args: Record<string, unknown>, callOptions: ToolCallOptions) => runAsync(key, args, callOptions, async (opts) => {
         const ctx = context(args, opts)
 
         await Plugin.trigger(
@@ -2173,7 +2341,7 @@ const message = await createUserMessage(input)
           // metadata.outputPath.
           content: SecretRedactor.deep(Truncate.modelContent(result.content as Truncate.ModelContentItem[], truncated)),
         }
-      }
+      })
       tools[key] = item
       // A Code Mode call takes this same wrapped execute, so every gate above
       // (connector/bot off, ctx.ask, the proxy's approval) applies to it.
@@ -2187,7 +2355,8 @@ const message = await createUserMessage(input)
         outputSchema: descriptor?.outputSchema,
         call: async (args, ctx) => {
           // ctx.callID is this call's own `<mcp_script call id>:<n>` (McpScript.nestedCallID).
-          const opts = McpScript.callOptions(ctx)
+          // A script's call is never async (DD5): it runs inside the script's own call.
+          const opts = AsyncCalls.markInner(McpScript.callOptions(ctx))
           await wrapped(args, opts)
           return McpScript.takeRaw(opts)
         },
@@ -2196,7 +2365,7 @@ const message = await createUserMessage(input)
     McpScript.attach(tools, input.session.id, scriptEntries)
 
     // Self-hosted Agents Server: the agent's custom tools (metadata.selfhost.custom_tools).
-    await addSelfhostCustomTools(tools, { ...input, context, mcpCatalog })
+    await addSelfhostCustomTools(tools, { ...input, context, mcpCatalog, runAsync })
 
     // Per-message mobile composer gating (metadata.tools) — applied last so it
     // wins over agent/config tool assembly for this turn only.
@@ -2283,7 +2452,7 @@ const message = await createUserMessage(input)
         const execute = item.execute as (a: Record<string, unknown>, o: ToolCallOptions) => Promise<unknown>
         entries.push({ key, server: "runtime", tool: key, description: item.description,
           inputSchema: schema.jsonSchema, validateInput: McpScriptShared.validator(schema.jsonSchema),
-          call: (args, ctx) => execute(args, McpScript.callOptions(ctx)),
+          call: (args, ctx) => execute(args, AsyncCalls.markInner(McpScript.callOptions(ctx))),
         })
       }
       const frontend = GuidanceShell.register(input.session.id, entries, Boolean(input.session.environment))
@@ -2391,6 +2560,10 @@ const message = await createUserMessage(input)
       agent: Agent.Info
       metadata?: Record<string, unknown>
       context: (args: Record<string, unknown>, options: ToolCallOptions) => Tool.Context
+      runAsync: <T extends AsyncCalls.Output>(
+        tool: string, args: Record<string, unknown>, options: ToolCallOptions,
+        execute: (options: ToolCallOptions) => Promise<T>,
+      ) => Promise<T>
       /** The session's MCP catalog when the caller already read it (resolveTools). */
       mcpCatalog?: McpCatalog
     },
@@ -2425,42 +2598,43 @@ const message = await createUserMessage(input)
         id: def.name as any,
         description: def.description,
         inputSchema: jsonSchema(ProviderTransform.schema(input.model, def.inputSchema as any) as any),
-        async execute(args: Record<string, unknown>, options: ToolCallOptions) {
-          const ctx = input.context(args, options)
-          await Plugin.trigger(
-            "tool.execute.before",
-            { tool: def.name, sessionID: ctx.sessionID, callID: ctx.callID },
-            { args },
-          )
-          const result = await ToolDedupe.execute({
-            sessionID: ctx.sessionID,
-            messageID: ctx.messageID,
-            tool: def.name,
-            args,
-            // The dispatcher forwards it too (RemoteToolHost.handles); it never runs here.
-            run: () =>
-              ToolDispatcher.executeInitialized(def.name, args, ctx, (nextArgs, nextCtx) =>
-                RemoteToolHost.execute(def.name, nextArgs, nextCtx),
-              ),
-          })
-          const truncated = await Truncate.output(SecretRedactor.text(result.output), {}, input.agent)
-          const output = {
-            title: result.title,
-            metadata: {
-              ...SecretRedactor.deep(result.metadata),
-              custom: true,
-              truncated: truncated.truncated,
-              ...(truncated.truncated && { outputPath: truncated.outputPath }),
-            },
-            output: truncated.content,
-          }
-          await Plugin.trigger(
-            "tool.execute.after",
-            { tool: def.name, sessionID: ctx.sessionID, callID: ctx.callID, args },
-            output,
-          )
-          return output
-        },
+        execute: (args: Record<string, unknown>, callOptions: ToolCallOptions) =>
+          input.runAsync(def.name, args, callOptions, async (options) => {
+            const ctx = input.context(args, options)
+            await Plugin.trigger(
+              "tool.execute.before",
+              { tool: def.name, sessionID: ctx.sessionID, callID: ctx.callID },
+              { args },
+            )
+            const result = await ToolDedupe.execute({
+              sessionID: ctx.sessionID,
+              messageID: ctx.messageID,
+              tool: def.name,
+              args,
+              // The dispatcher forwards it too (RemoteToolHost.handles); it never runs here.
+              run: () =>
+                ToolDispatcher.executeInitialized(def.name, args, ctx, (nextArgs, nextCtx) =>
+                  RemoteToolHost.execute(def.name, nextArgs, nextCtx),
+                ),
+            })
+            const truncated = await Truncate.output(SecretRedactor.text(result.output), {}, input.agent)
+            const output = {
+              title: result.title,
+              metadata: {
+                ...SecretRedactor.deep(result.metadata),
+                custom: true,
+                truncated: truncated.truncated,
+                ...(truncated.truncated && { outputPath: truncated.outputPath }),
+              },
+              output: truncated.content,
+            }
+            await Plugin.trigger(
+              "tool.execute.after",
+              { tool: def.name, sessionID: ctx.sessionID, callID: ctx.callID, args },
+              output,
+            )
+            return output
+          }),
       })
     }
   }
