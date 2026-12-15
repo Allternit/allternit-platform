@@ -21,6 +21,9 @@ struct ArtifactAppsRow: View {
         // loads even while it is hidden (no apps yet).
         VStack(alignment: .leading, spacing: 0) {
             SiteCapabilitiesButton()
+            if let notice = model.notice {
+                Text(notice).font(.footnote).onTapGesture { model.notice = nil }
+            }
             if !model.loaded || model.failure != nil || !model.artifactShelf.isEmpty { shelf }
         }
         .task { await model.refresh() }
@@ -68,6 +71,7 @@ struct ArtifactAppsRow: View {
                     Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if row.navigationPinned { Image(systemName: "pin.fill").foregroundColor(Color("TextSecondary")) }
             }
             .padding(.horizontal, 12)
             .frame(width: Self.cardWidth, height: 64)
@@ -78,6 +82,14 @@ struct ArtifactAppsRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open \(row.name)")
+        .contextMenu {
+            if row.installed || row.provenance == "you" {
+                Button { Task { await model.toggleNavigation(row) } } label: {
+                    Label(row.navigationPinned ? "Unpin from navigation" : "Pin to navigation",
+                          systemImage: row.navigationPinned ? "pin.slash" : "pin")
+                }.disabled(model.busy.contains(row.id))
+            }
+        }
     }
 
     static func visibilityLabel(_ visibility: String) -> String {
@@ -91,7 +103,7 @@ struct ArtifactAppsRow: View {
 
     /// "Updated 2 days ago · shared with a link"; vendor rows (or an app not yet in the list) keep their provenance.
     static func subtitle(_ row: AppsShelfRow, meta: [String: (updated: Date?, visibility: String)]) -> String {
-        if row.kind == "artifact", let m = meta[row.slug] {
+        if row.kind == "artifact", let m = meta[row.ref] {
             let when = m.updated.map { "Updated \($0.formatted(.relative(presentation: .named)))" } ?? "Updated"
             return "\(when) · \(visibilityLabel(m.visibility))"
         }

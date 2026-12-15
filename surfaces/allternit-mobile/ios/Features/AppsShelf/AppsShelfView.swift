@@ -225,7 +225,7 @@ private struct AppsShelfRowView: View {
             HStack(spacing: 8) {
                 if row.installed {
                     pill("Open", filled: true, action: onOpen)
-                    pill(row.pinned ? "Unpin" : "Pin", filled: false, action: onPin)
+                    if row.kind == "artifact" { pill(row.pinned ? "Unlock version" : "Lock version", filled: false, action: onPin) }
                     pill("Remove", filled: false, action: onRemove)
                 } else {
                     pill("Install", filled: true, action: onInstall)

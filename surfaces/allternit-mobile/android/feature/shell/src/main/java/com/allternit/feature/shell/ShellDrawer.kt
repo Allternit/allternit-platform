@@ -293,6 +293,11 @@ internal fun ShellDrawer(
                     }
                 }
               }
+              if (mode == ShellMode.Home || mode == ShellMode.Aci) {
+                  item(key = "pinned-shelf-apps") {
+                      com.allternit.feature.artifacts.NavigationAppShortcuts(account?.userId, settledOpen)
+                  }
+              }
               if (rail != null) rail() else {
                 if (mode == ShellMode.Aci) aciRailViews(
                     views = aciViews,

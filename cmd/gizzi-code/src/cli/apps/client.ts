@@ -21,6 +21,7 @@ export type ShelfApp = {
   tier: string
   installed: boolean
   pinned?: boolean
+  navigation_pinned?: boolean
   link?: string
 }
 
@@ -113,8 +114,8 @@ export function pad(rows: string[][]): string {
 export function formatApps(apps: ShelfApp[]): string {
   if (apps.length === 0) return "No apps yet. Make an artifact an app in Allternit, then run `gizzi app list`."
   return pad([
-    ["NAME", "SLUG", "PROVENANCE", "LEVEL", "INSTALLED"],
-    ...apps.map(a => [a.name, slugOf(a) ?? "-", a.provenance, a.tier, a.installed ? "yes" : "no"]),
+    ["NAME", "SLUG", "PROVENANCE", "LEVEL", "INSTALLED", "NAV"],
+    ...apps.map(a => [a.name, slugOf(a) ?? a.ref, a.provenance, a.tier, a.installed ? "yes" : "no", a.navigation_pinned ? "yes" : "no"]),
   ])
 }
 
