@@ -29,46 +29,51 @@ internal val LocalThreadSubscriptions = compositionLocalOf<SubscriptionState?> {
 @Composable
 internal fun rememberSubscriptions(backend: ChatBackend, id: String?, busy: Boolean): SubscriptionState? {
     if (id == null || !id.startsWith("ses_") || busy) return null
-    return key(backend, id) {
-        var view by remember { mutableStateOf<JsonObject?>(null) }
-        var error by remember { mutableStateOf(false) }
-        var saving by remember { mutableStateOf(false) }
-        val scope = rememberCoroutineScope()
-        val url = backend.v1("agent-sessions", id, "subscriptions")
-        suspend fun load() {
-            val result = ApiCall.execute(backend.authedHttp, backend.mcpJson,
-                ApiCall.request("GET", url, null), JsonObject.serializer())
-            view = (result as? ApiResult.Ok)?.value
-        }
-        LaunchedEffect(url) { load() }
-        val data = view ?: return@key null
-        val revision = data["revision"]?.jsonPrimitive?.contentOrNull ?: return@key null
-        val tool = data["tool"]?.jsonPrimitive?.contentOrNull ?: return@key null
-        val current = data["current"]?.jsonPrimitive?.contentOrNull ?: "Account"
-        val paused = data["paused"]?.jsonPrimitive?.booleanOrNull == true
-        val approaching = data["approaching"]?.jsonPrimitive?.booleanOrNull == true
-        val reset = data["resetAt"]?.jsonPrimitive?.longOrNull?.let {
-            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it))
-        }
-        val names = data["accounts"]?.jsonArray?.map { it.jsonPrimitive.content }?.filter { it != current }.orEmpty()
-        if (names.isEmpty()) return@key null
-        SubscriptionState(tool, current, names, paused, approaching, reset, saving, error) { name ->
-            if (!saving && name in names) {
-                saving = true
-                error = false
-                scope.launch {
-                    try {
-                        val body = buildJsonObject {
-                            put("name", name)
-                            put("revision", revision)
-                            put("shareRecentText", true)
-                        }
-                        val result = ApiCall.execute(backend.authedHttp, backend.mcpJson,
-                            ApiCall.request("POST", url, body.toString()), JsonObject.serializer())
-                        error = result !is ApiResult.Ok
-                        if (!error) load()
-                    } finally { saving = false }
-                }
+    // The body lives in its own function: a labelled return out of the inline
+    // key {} with a local suspend fun produced a class D8 can't dex (train 2053).
+    return key(backend, id) { threadSubscriptions(backend, id) }
+}
+
+@Composable
+private fun threadSubscriptions(backend: ChatBackend, id: String): SubscriptionState? {
+    var view by remember { mutableStateOf<JsonObject?>(null) }
+    var error by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val url = backend.v1("agent-sessions", id, "subscriptions")
+    suspend fun load() {
+        val result = ApiCall.execute(backend.authedHttp, backend.mcpJson,
+            ApiCall.request("GET", url, null), JsonObject.serializer())
+        view = (result as? ApiResult.Ok)?.value
+    }
+    LaunchedEffect(url) { load() }
+    val data = view ?: return null
+    val revision = data["revision"]?.jsonPrimitive?.contentOrNull ?: return null
+    val tool = data["tool"]?.jsonPrimitive?.contentOrNull ?: return null
+    val current = data["current"]?.jsonPrimitive?.contentOrNull ?: "Account"
+    val paused = data["paused"]?.jsonPrimitive?.booleanOrNull == true
+    val approaching = data["approaching"]?.jsonPrimitive?.booleanOrNull == true
+    val reset = data["resetAt"]?.jsonPrimitive?.longOrNull?.let {
+        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it))
+    }
+    val names = data["accounts"]?.jsonArray?.map { it.jsonPrimitive.content }?.filter { it != current }.orEmpty()
+    if (names.isEmpty()) return null
+    return SubscriptionState(tool, current, names, paused, approaching, reset, saving, error) { name ->
+        if (!saving && name in names) {
+            saving = true
+            error = false
+            scope.launch {
+                try {
+                    val body = buildJsonObject {
+                        put("name", name)
+                        put("revision", revision)
+                        put("shareRecentText", true)
+                    }
+                    val result = ApiCall.execute(backend.authedHttp, backend.mcpJson,
+                        ApiCall.request("POST", url, body.toString()), JsonObject.serializer())
+                    error = result !is ApiResult.Ok
+                    if (!error) load()
+                } finally { saving = false }
             }
         }
     }
