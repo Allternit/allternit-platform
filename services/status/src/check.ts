@@ -52,6 +52,21 @@ export async function probe(t: Target, fetcher: Fetcher = fetch, clock: () => nu
   }
 }
 
+// A Worker's fetch to another Worker on the same account by its *.workers.dev
+// address now returns 404 from inside Cloudflare (seen 2026-12-15, ~10:47 UTC),
+// while the same URL answers 200 from outside. Targets on such hosts are called
+// through a service binding instead; every other target keeps the plain fetch.
+export interface BoundService {
+  fetch(input: string, init?: RequestInit): Promise<Response>;
+}
+
+export function boundFetcher(bindings: Record<string, BoundService | undefined>, base: Fetcher = fetch): Fetcher {
+  return (input, init) => {
+    const svc = bindings[new URL(input).hostname];
+    return svc ? svc.fetch(input, init) : base(input, init);
+  };
+}
+
 export function probeAll(targets: Target[], fetcher: Fetcher = fetch): Promise<ProbeResult[]> {
   return Promise.all(targets.map((t) => probe(t, fetcher)));
 }

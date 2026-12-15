@@ -26,6 +26,12 @@ database_name = "allternit-status"
 database_id = "a2f65199-4af7-4895-a11d-ef7ac18adf36"
 migrations_dir = "migrations"
 
+# The booking intake Worker is probed through this binding: a fetch to its
+# workers.dev URL from inside Cloudflare returns 404 (see src/check.ts).
+[[services]]
+binding = "SERVICES_HOOKS"
+service = "allternit-services-hooks"
+
 # public/admin.html and public/status.css. /admin serves admin.html.
 [assets]
 directory = "./public"
