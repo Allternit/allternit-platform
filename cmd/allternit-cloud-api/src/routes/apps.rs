@@ -197,6 +197,13 @@ struct ShelfVendor {
     granted_tier: Option<String>,
 }
 
+fn crew_shelf_name(crews: &[String]) -> &str {
+    match crews {
+        [name] if !name.trim().is_empty() => name.trim(),
+        _ => "Delivery crew",
+    }
+}
+
 async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let caller = signed_in_caller(&state, &headers).await?;
     let org = caller.organization_id.as_deref();
@@ -273,12 +280,22 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
         })
         .collect();
 
-    if super::hosted_delivery::visible(&state,&caller.user_id).await? {
+    // Only expose a workspace name when the same membership scope as the
+    // launch route resolves to a single active crew.
+    let crews: Vec<String> = sqlx::query_scalar(
+        "SELECT w.name FROM dl_active_apps a JOIN dl_members m USING(workspace_id) \
+         JOIN dl_workspaces w ON w.id = a.workspace_id WHERE m.user_id = $1 LIMIT 2",
+    )
+    .bind(&caller.user_id)
+    .fetch_all(&state.db)
+    .await?;
+    if !crews.is_empty() {
+        let display_name = crew_shelf_name(&crews);
         // Reserved first-party app. No vendor row can nominate its connector or location grant.
         let install: Option<(String, bool)> = sqlx::query_as(
             "SELECT granted_tier, pinned FROM app_installs WHERE user_id = $1 AND app_kind = 'vendor' AND app_ref = 'delivery'",
         ).bind(&caller.user_id).fetch_optional(&state.db).await?;
-        servers.insert(0, json!({"kind":"vendor","ref":"delivery","slug":"delivery","name":"Delivery crew",
+        servers.insert(0, json!({"kind":"vendor","ref":"delivery","slug":"delivery","name":display_name,
             "icon":"↗","provenance":"server","tier":"app","installed":install.is_some(),
             "granted_tier":install.as_ref().map(|i| &i.0),"pinned":install.as_ref().is_some_and(|i| i.1),
             "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",

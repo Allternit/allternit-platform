@@ -260,6 +260,11 @@ final class AppsShelfClient: @unchecked Sendable {
 final class AppsShelfModel: ObservableObject {
     @Published private(set) var yours: [AppsShelfRow] = []
     @Published private(set) var servers: [AppsShelfRow] = []
+
+    var artifactShelf: [AppsShelfRow] {
+        var seen = Set<String>()
+        return (yours + servers.filter(\.installed)).filter { seen.insert($0.id).inserted }
+    }
     @Published private(set) var links: [AppsShareLink] = []
     @Published private(set) var loaded = false
     @Published private(set) var failure: String?
