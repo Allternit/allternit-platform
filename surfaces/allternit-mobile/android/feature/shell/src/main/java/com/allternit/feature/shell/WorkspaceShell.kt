@@ -202,11 +202,21 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // One chat for the shell (iOS keeps one ChatViewModel): a running reply survives a trip
     // to the home and back. It shares the shell's OkHttp client and API.
     val chatBackend = remember { ChatBackends.create(context, ShellApi.okHttp, ShellApi.api).also { com.allternit.feature.chat.ServerSkillsRepository.attach(it) } }
-    val chat = remember(account?.userId) { ChatViewModel(chatBackend, context.contentResolver).also { it.attachBrowserImages(context, account?.userId ?: "signed-out") } }
+    var returnToChat by remember(account?.userId) { mutableStateOf<ShellPage?>(null) }
+    val chatStates = androidx.compose.runtime.key(account?.userId) { androidx.compose.runtime.saveable.rememberSaveableStateHolder() }
+    val runtime = com.allternit.feature.bots.runtimes.ChatRuntime
+    var priorChatRuntime by remember(account?.userId) { mutableStateOf<String?>(null) }
+    val mainChat = remember(account?.userId) { ChatViewModel(chatBackend, context.contentResolver).also { it.attachBrowserImages(context, account?.userId ?: "signed-out") } }
+    // Keep the conversation alive while Code owns the phone screen.
+    val paneChat = remember(account?.userId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
+    val chat = if (returnToChat == null) mainChat else paneChat.value
     val homeUploads by chat.attachmentUploads.collectAsState()
     // An Allternit Cloud model the computer's catalog doesn't list goes straight to cloud-api (iOS routesDirect).
     chat.computerListsModel = { id -> models.models.any { it.id == id } }
-    DisposableEffect(chat) { onDispose { chat.dispose() } }
+    DisposableEffect(mainChat) { onDispose {
+        mainChat.dispose()
+        if (paneChat.isInitialized()) paneChat.value.dispose()
+    } }
     com.allternit.feature.chat.BrowserImageHost(chat)
     var hubOpen by remember { mutableStateOf(false) }
     val drawer = remember { AnchoredDraggableState(if (launch.sidebar) DrawerValue.Open else DrawerValue.Closed) }
@@ -467,7 +477,44 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
      * screen, an ACI page) is cleared, and the mode's home shows. Picking a mode leaves the Bots rail; a legacy
      * Bots pick (the composer's @bot gate) opens the Bots rail over the picked mode.
      */
+    var linkedThread by remember(account?.userId) { mutableStateOf<Pair<String?, String>?>(null) }
+    val openChatCode: (() -> Unit)? = if (mode == ShellMode.Home) ({
+        priorChatRuntime = runtime.runtimeId
+        returnToChat = page
+        shell.pick(ShellMode.Code)
+        page = ShellPage.Home
+        codeRoute = null
+    }) else null
+    fun restoreChatRuntime() {
+        priorChatRuntime?.let { runtime.runtimeId = it }
+        priorChatRuntime = null
+    }
+    LaunchedEffect(returnToChat, chat.currentSessionId) {
+        val saved = returnToChat ?: return@LaunchedEffect
+        val owner = if (saved is ShellPage.Chat) mainChat.currentSessionId else null
+        chat.currentSessionId?.let { linkedThread = owner to it }
+    }
+    fun backToChat() {
+        val saved = returnToChat ?: return
+        codeRoute = null
+        restoreChatRuntime()
+        page = saved
+        shell.pick(ShellMode.Home)
+        returnToChat = null
+    }
+
+    val linkedCode: Pair<String, () -> Unit>? = linkedThread?.let { (owner, id) ->
+        if (openChatCode == null || owner != (if (page is ShellPage.Chat) mainChat.currentSessionId else null)) return@let null
+        val title = store.of(ShellMode.Code).firstOrNull { it.id == id }?.title ?: return@let null
+        title to {
+            openChatCode()
+            if (paneChat.value.currentSessionId != id) paneChat.value.loadSession(id)
+            page = ShellPage.Chat(session = store.of(ShellMode.Code).firstOrNull { it.id == id }, draft = ComposerDraft())
+        }
+    }
     fun pickMode(m: ShellMode) {
+        if (returnToChat != null) restoreChatRuntime()
+        returnToChat = null
         shell.pick(m)
         if (page is ShellPage.Chat) chat.startNewSession()
         codeRoute = null
@@ -834,7 +881,13 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
 
     remember { com.allternit.feature.office.OfficeFeature.install() }
     // Harness & Bots 2.0: the plain chat's Runtime chip and Connections > Runtimes start chats here.
-    com.allternit.feature.bots.runtimes.ChatRuntime.onStart = { _ -> openSession(null) }
+    val previousRuntime = runtime.runtimeId
+    runtime.onStart = { entry ->
+        if (entry.category == "coding" && openChatCode != null && (page is ShellPage.Chat || page == ShellPage.Home)) {
+            openChatCode()
+            priorChatRuntime = previousRuntime
+        } else openSession(null)
+    }
     com.allternit.feature.bots.runtimes.ChatRuntime.onOpenCard = { r -> chat.openRuntimeCard(r.id, r.name) }
     com.allternit.feature.bots.runtimes.ChatRuntime.onPair = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) }
     com.allternit.feature.bots.runtimes.ChatRuntime.check = { r -> runtimeCheck(chatBackend, r) }
@@ -949,10 +1002,12 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     }
 
     val drawerOpen = drawer.settledValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open
-    BackHandler(enabled = hubOpen || drawerOpen || page != ShellPage.Home) {
+    BackHandler(enabled = hubOpen || drawerOpen || page != ShellPage.Home || returnToChat != null) {
         when {
             hubOpen -> hubOpen = false
             drawerOpen -> setDrawer(false)
+            returnToChat != null && codeRoute != null -> codeRoute = null
+            returnToChat != null && page == ShellPage.Home -> backToChat()
             else -> {
                 val fromSetUp = (page as? ShellPage.Section)?.row?.id == "connectors" && codeReturnRoute != null
                 page = ShellPage.Home
@@ -1051,6 +1106,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     com.allternit.feature.chat.LocalDriveCitationBackend provides chatBackend,
                 ) {
                 Box(Modifier.fillMaxSize().then(if (drawerOpen || hubOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    chatStates.SaveableStateProvider(if (returnToChat == null) "workspace" else "chat-code") {
                     when (val current = page) {
                         ShellPage.Home -> if (interpretOpen && mode == ShellMode.Home) {
                             com.allternit.feature.shell.interpret.InterpretScreen(interpretState) {
@@ -1067,11 +1123,14 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             // Wave F3: ACI mode (iOS ACITabView); Shell IA 12-04 A5: ACI home first, then the browser, a run, Computers.
                             com.allternit.feature.computer.AciRoot(aciHost.copy(home = aciHomeHost), showHome = true)
                         } else ShellHome(
+                            onOpenCode = openChatCode,
+                            linkedCode = linkedCode,
                             mode = mode,
                             store = store,
                             models = models,
                             menuButton = {
-                                ShellMenuButton(
+                                if (returnToChat != null) PhoneIconButton(DesignR.drawable.ph_caret_left, "Back to chat", "codeBackToChat") { backToChat() }
+                                else ShellMenuButton(
                                     mode = mode,
                                     onOpen = { setDrawer(true) },
                                 )
@@ -1118,6 +1177,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                             ) else null,
                         )
                         is ShellPage.Chat -> ChatPage(
+                            onOpenCode = openChatCode,
+                            linkedCode = linkedCode,
                             chat = chat,
                             backend = chatBackend,
                             store = store,
@@ -1440,6 +1501,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 page = ShellPage.Home
                             },
                         )
+                    }
                     }
                     // Wave F1: the Code tools over a Code thread, and the full-screen Code tool screens.
                     if (mode == ShellMode.Code && page is ShellPage.Chat) {

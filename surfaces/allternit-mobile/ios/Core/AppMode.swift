@@ -190,6 +190,13 @@ final class AppModeStore: ObservableObject {
     /// reachable from the same tab rather than needing a separate nav item.
     @Published var automationKind: AutomationKind = .overview
 
+    // An embedded Code screen starts in Code without changing the saved shell mode.
+    init(embeddedMode: ShellMode) {
+        self.shellMode = embeddedMode
+        self.mode = embeddedMode.appMode
+        self.activeTab = embeddedMode.rootTab
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let picked: ShellMode

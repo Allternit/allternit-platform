@@ -54,6 +54,15 @@
       "status": "live",
       "description": "The main conversation view: send a message, watch the reply stream in, with attachments and artifacts beside it. Longer agent work runs here too: approval picker, studio panes for docs/slides/websites, computer button, session panel and Quick task; the Tasks board sits on Home.",
       "touches": [
+        "allternit-ai/src/shell/ChatViewWrapper.tsx",
+        "allternit-ai/src/views/chat/ChatCodeHost.tsx",
+        "allternit-ai/src/views/chat/ChatCodePane.tsx",
+        "allternit-ai/src/views/chat/CodeSessionPreview.tsx",
+        "allternit-ai/src/views/code/code-pane-context.ts",
+        "allternit-ai/src/views/code/ThreadsView.tsx",
+        "allternit-ai/src/components/agent-card/PlainChatChips.tsx",
+        "allternit-ai/src/lib/runtimes/start-runtime-chat.ts",
+        "allternit/surfaces/docs/code/from-chat.mdx",
         "allternit-ai/src/views/chat",
         "allternit-ai/src/components/chat",
         "allternit-ai/src/lib/chat",
@@ -117,6 +126,10 @@
         {
           "on": "2026-11-23",
           "note": "Approved composer cleanup: remove Output; filled plus; keyboard-only focus; one-line rest with icon Runtime/Brain chips and labeled chips top right when open; Tools behind sliders. Shelves hub via mode orb replaces phone hamburger hold/fan. New orb above session composers, with Quick task; overview and drawer New remain. Native iOS and Android adapt the same contract. Implementation awaiting build train."
+        },
+        {
+          "on": "2026-12-13",
+          "note": "Chat hosts Gizzi Code in a pane. Keep the composer chip inline and reuse the Sessions toolbar, List, Grid and Deck. Expansion keeps the app rail. A separate Desktop window uses the existing session launcher."
         }
       ],
       "evidence": [

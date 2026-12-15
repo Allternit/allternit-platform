@@ -28,6 +28,7 @@ import UIKit
 struct CodeModeView: View {
     @Binding var isSidebarOpen: Bool
     @Binding var selectedSessionId: String?
+    var onChatLink: ((String, String) -> Void)? = nil
 
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
@@ -253,6 +254,9 @@ struct CodeModeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .codeOpenShell)) { _ in
             // "Open shell" on a computer row in the environment sheet.
             shellOpen = true
+        }
+        .onChange(of: activeSessionId) { _, id in
+            if let id { onChatLink?(id, threadTitle) }
         }
         .onChange(of: selectedSessionId) { _, id in
             // A code session picked in the drawer opens here.
