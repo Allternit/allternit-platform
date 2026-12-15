@@ -6,6 +6,11 @@
 - Source: `surfaces/allternit-mobile/ios/AllternitMac/` plus the shared
   `Core/Native/NativeCapability{Provider,Registry}.swift`, `Core/Native/Device/*.swift` and
   `SystemSurfaces/AppGroup.swift`, target `AllternitMac` in `Allternit.xcodeproj`.
+- Xcode: needs Xcode 26 (Swift tools 6.2; the `markdownview` 3.0.0 package
+  requires it). When `DEVELOPER_DIR` is unset and `/Applications/Xcode_26*.app`
+  exists, `build.sh` uses the newest one for this build only. That is how the
+  Desktop release job on the macos-15 runner (default Xcode 16.4, kept for Zig)
+  builds it. A Mac whose `Xcode.app` is 26 needs nothing.
 - Output: `build/Allternit Native.app` (gitignored). Derived data goes to
   `<repo>/.dd-mac` (gitignored; delete it after a build).
 - Signing: Developer ID Application if the keychain has one, hardened runtime,
