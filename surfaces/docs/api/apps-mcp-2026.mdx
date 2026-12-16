@@ -86,13 +86,15 @@ Caps for live links are 3 active links and 20 GB a month per account. Hosted lin
 
 ## The x-allternit v2 bridge
 
-MCP Apps is the one host protocol: `ui/initialize`, `tools/list`, `tools/call`, `resources/*`, `prompts/list`, `ui/open-link` and `ui/download-file`. Allternit adds an extension under `x-allternit`, announced in `ui/initialize` (`ALLTERNIT_EXT_VERSION` is `2`). Which methods are advertised depends on the app's tier; a call below the tier fails with the MCP error `tier_too_low` in `error.data`.
+MCP Apps is the one host protocol: `ui/initialize`, `tools/list`, `tools/call`, `resources/*`, `prompts/list`, `ui/open-link` and `ui/download-file`. Allternit adds an extension under `x-allternit`, announced in `ui/initialize` (`ALLTERNIT_EXT_VERSION` is `4`). Which methods are advertised depends on the app's tier; a call below the tier fails with the MCP error `tier_too_low` in `error.data`.
 
 | Extension method | Needs tier |
 | --- | --- |
 | `x-allternit/storage.get`, `.set`, `.delete`, `.list` | `app` |
 | `x-allternit/ai.complete` | `app` |
-| Connector calls | `full`, and they arrive as ordinary `tools/call` |
+| `x-allternit/connectors.call` | `full` with the viewer’s exact connector and tool grant |
+
+Feature-detect the method before sending `{connector, tool, arguments}`. The installed host checks current runtime access, declared tools, individual consent and the connected service’s approval policy. The result contains only `content`, `structuredContent` and `isError`. Handle refusal and unavailable connections locally. This call has no mirrored edge tool. Standard `tools/call` stays scoped to the app’s own server.
 
 Runtime errors travel in the MCP error `data` as `{code}`.
 
