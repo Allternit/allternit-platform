@@ -204,6 +204,14 @@ Allternit's connect screen reads other servers' cards the same way: **Add** on a
 - [Relay self-host runbook](/admin/relay-self-host)
 
 
+## Private workspace launch
+
+For a signed-in workspace launch at `/app/<slug>`, resolve the app metadata and authenticated `GET /api/v2/public/apps/{slug}/content` response first. Use its `artifact_id` for the install and consent check. The slug is a routing name. Never substitute a slug, vendor installation or user-supplied identifier for a missing authenticated reference. A missing reference, denied request or network failure must terminate loading with an appropriate error. Keep app sessions on separate hosted origins scoped to their own artifact.
+
+The workspace and mobile frame policies must allow the exact configured `VITE_MCP_SANDBOX_ORIGIN` in `frame-src`. The proxy validates the parent origin and loads the app with an opaque origin. Keep the inner network restrictions intact. Use forms without an action and handle the local submit event in JavaScript. The sandbox does not grant native form submission. Use the personal app storage bridge for saved records. Request execution services only for operations that need them.
+
+To follow the owner's published version, install with `pinned: false` and pin the navigation shortcut separately at `POST /api/v1/apps/artifact/{ref}/navigation` with `{"pinned":true}`. A version lock and a navigation pin are independent.
+
 ## Hosted release lifecycle
 
 Migration 192 records version changes and automatic publishing settings in `hosted_app_history`. Set automatic publishing only on the latest saved version. The save transaction advances the published version when the author is the owner, the previous version was live and format and capabilities still match. Assistant and collaborator edits pause it. PUT replaces app configuration and clears automatic publishing. Restoring a version keeps stored user data. Signed-in pinned installations use the installed version through the hosted content and MCP resource readers. App publishing and the original artifact’s sharing settings are separate.
