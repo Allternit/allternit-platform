@@ -1856,6 +1856,9 @@
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/artifacts",
         "allternit/cmd/allternit-cloud-api/src/routes/artifacts_*",
+        "allternit-ai/src/app-host",
+        "allternit-ai/fabric-session-pwa-functions/_site-headers.js",
+        "allternit-ai/src/lib/ai/mcp/sandbox-proxy.ts",
         "allternit-ai/src/components/artifacts",
         "allternit-ai/src/lib/artifacts",
         "allternit-ai/src/components/settings",
@@ -1866,6 +1869,10 @@
         "allternit/cmd/allternit-api/src/answer_pages.rs"
       ],
       "decisions": [
+        {
+          "on": "2026-12-15",
+          "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
+        },
         {
           "on": "2026-12-15",
           "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name. Account navigation pins sort the shelf and add Home and ACI shortcuts independently of install version locks."
