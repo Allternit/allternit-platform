@@ -36,6 +36,8 @@ export const FLAG_DEFINITIONS: Record<string, FlagDefinition> = {
   'share.live':            { type: 'boolean', default: true  },
   // Island bar global hotkey + window (island-hotkey.ts). Off until the train proves it (PLAN D19); matches ai `bar.island`.
   'bar.island':            { type: 'boolean', default: false },
+  // Tray left click opens the Control popover (Control plan B6a, D9). Off until ai serves /tray/control (lane B5); off = left click is the HUD, as before.
+  'control.tray':          { type: 'boolean', default: false },
 };
 
 type ChangeHandler = (key: string, value: FlagValue) => void;
