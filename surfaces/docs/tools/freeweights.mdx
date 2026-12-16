@@ -9,6 +9,10 @@ description: 'The open-weights catalog Allternit apps read, and how a downloaded
 
 ### When a release appears
 
+**New from publishers** shows recent releases from watchlisted labs between catalog builds. These links open the exact file revision on Hugging Face. The publisher declares the license. Check its terms before using the files. Freeweights has not signed these downloads.
+
+Automatic listings require a public model card, a supported task, a recognized permissive license and Safetensors weight hashes. Releases that need a content or license review follow the regular catalog process. Publisher links can disappear when the source changes or becomes unavailable. Apps and the CLI keep using reviewed catalog entries.
+
 Freeweights checks Hugging Face for new models and changes to older repositories. A new commit can change documentation alone. The importer compares available weight hashes and queues revisions separately from additions. Format, license, content, quality and inclusion rules apply before publication.
 
 Until a reviewed catalog release ships, clients keep reading the previous pin. Compare the commit on the model page with the publisher’s revision if you need a particular release. See [what gets listed](https://freeweights.allternit.com/docs/inclusion/).
