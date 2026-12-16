@@ -727,17 +727,7 @@ fun ArtifactsLibraryScreen(
 
     // An app opens inside Allternit, never in Chrome (Artifacts redesign 6.8).
     appPage?.let { (link, name) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { appPage = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Column(Modifier.fillMaxSize().background(c.bgPrimary).testTag("artifactAppPage")) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text("Done", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.heightIn(min = 48.dp).clickable { appPage = null }.padding(8.dp).testTag("artifactAppPageDone"))
-                }
-                val pageUrl = if (link.startsWith("/")) ArtifactWeb.ORIGIN + link else link
-                ArtifactPageWebView(PageSource.Url(pageUrl), Modifier.fillMaxSize(), appHost = android.net.Uri.parse(pageUrl).host)
-            }
-        }
+        ShelfAppDialog(link, name) { appPage = null }
     }
 
     installFor?.let { req ->
@@ -895,6 +885,22 @@ private fun DashedEmpty(title: String, message: String, modifier: Modifier = Mod
         if (actionTitle != null && onAction != null) {
             Text(actionTitle, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(top = 4.dp).clip(CircleShape).background(Color.White).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+    }
+}
+
+@Composable
+internal fun ShelfAppDialog(link: String, name: String, onClose: () -> Unit) {
+    val c = AllternitTheme.colors
+    androidx.compose.ui.window.Dialog(onDismissRequest = { onClose() }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(c.bgPrimary).testTag("artifactAppPage")) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("Done", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.heightIn(min = 48.dp).clickable { onClose() }.padding(8.dp).testTag("artifactAppPageDone"))
+            }
+            val pageUrl = if (link.startsWith("/")) ArtifactWeb.ORIGIN + link else link
+            ArtifactPageWebView(PageSource.Url(pageUrl), Modifier.fillMaxSize(), appHost = android.net.Uri.parse(pageUrl).host)
         }
     }
 }

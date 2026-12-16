@@ -1,5 +1,9 @@
 package com.allternit.feature.artifacts
 
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,26 +47,26 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 
 /** One row of the combined Artifacts shelf (the same shelf the ACI Apps page reads, feature/computer AciAppsShelf). */
-data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean) {
-    /** An artifact app's slug is the artifact id. */
-    val artifactId: String? get() = slug.takeIf { kind == "artifact" && it.isNotBlank() }
+data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean, val ref: String = slug, val navigationPinned: Boolean = false, val owned: Boolean = false) {
+    /** The API ref identifies the record. The slug identifies its launch URL. */
+    val artifactId: String? get() = ref.takeIf { kind == "artifact" && it.isNotBlank() }
 
     companion object {
         fun from(o: kotlinx.serialization.json.JsonObject): AppShelfRow {
             val slug = o.str("slug").orEmpty()
-            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false)
+            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false, o.str("ref") ?: slug, o.bool("navigation_pinned") ?: false, o.str("provenance") == "you")
         }
     }
 }
 
 /** Loads the person's own apps for the Artifacts page. `null` = not loaded yet, failure keeps the last rows. */
-suspend fun loadAppShelf(): Result<List<AppShelfRow>> = when (val r = LibraryNet.get("apps")) {
+suspend fun loadAppShelf(): Result<List<AppShelfRow>> = when (val r = LibraryNet.cloud("GET", "apps")) {
     is ApiResult.Ok -> {
         val yours = r.value.obj.list("yours").map(AppShelfRow::from)
         val installed = r.value.obj.list("servers").map(AppShelfRow::from)
             .filter { it.installed && it.kind == "vendor" && it.slug.matches(Regex("[A-Za-z0-9_-]+")) }
             .map { it.copy(link = "/app/vendor/" + it.slug) }
-        Result.success((yours + installed).distinctBy { it.kind to it.slug })
+        Result.success((yours + installed).distinctBy { it.kind to it.ref }.sortedByDescending { it.navigationPinned })
     }
     else -> Result.failure(IllegalStateException(r.friendly("load your apps")))
 }
@@ -91,11 +95,15 @@ fun ArtifactAppsRow(
     var rows by remember { mutableStateOf<List<AppShelfRow>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt, reloadKey) {
         loadAppShelf().onSuccess { rows = it; failed = false; onRows(it) }.onFailure { failed = true }
     }
     Column(Modifier.fillMaxWidth().testTag("artifactsYourApps"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SiteCapabilitiesButton()
+        notice?.let { Text(it, color = c.textSecondary) }
         Text("Your apps", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).semantics { contentDescription = "Your apps" })
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 14.dp)) {
             item(key = "make") {
@@ -132,6 +140,21 @@ fun ArtifactAppsRow(
                     Column(Modifier.weight(1f)) {
                         Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (app.installed || app.owned) {
+                        val label = if (app.navigationPinned) "Unpin" else "Pin"
+                        Text(label, color = c.textPrimary, fontSize = 13.sp, modifier = Modifier
+                            .clickable(enabled = !saving, onClickLabel = "$label ${app.name} in navigation") {
+                                saving = true
+                                notice = null
+                                scope.launch {
+                                    try {
+                                        val path = "apps/${LibraryNet.escape(app.kind)}/${LibraryNet.escape(app.ref)}/navigation"
+                                        val result = LibraryNet.cloud("POST", path, buildJsonObject { put("pinned", !app.navigationPinned) })
+                                        if (result is ApiResult.Ok) attempt++ else notice = result.friendly("save this shortcut")
+                                    } finally { saving = false }
+                                }
+                            }.padding(horizontal = 10.dp, vertical = 15.dp))
                     }
                 }
             }
@@ -194,5 +217,28 @@ fun InstallConsent(request: InstallRequest, onTier: (InstallTier) -> Unit, onCan
                 Text(if (request.raised) "Allow" else "Install", color = c.onAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+}
+
+@Composable
+fun NavigationAppShortcuts(accountId: String?, open: Boolean) {
+    if (accountId == null) return
+    var shortcuts by remember(accountId) { mutableStateOf(emptyList<AppShelfRow>()) }
+    var selected by remember(accountId) { mutableStateOf<AppShelfRow?>(null) }
+    LaunchedEffect(accountId, open) {
+        if (open) shortcuts = loadAppShelf().getOrDefault(emptyList()).filter {
+            it.navigationPinned && it.slug.matches(Regex("[A-Za-z0-9_-]+"))
+        }
+    }
+    if (shortcuts.isNotEmpty()) Column {
+        Text("Pinned apps", color = AllternitTheme.colors.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        shortcuts.forEach { app ->
+            Text(app.name, color = AllternitTheme.colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable { selected = app }.padding(16.dp))
+        }
+    }
+    selected?.let { app ->
+        val prefix = if (app.kind == "vendor") "/app/vendor/" else "/app/"
+        ShelfAppDialog(prefix + app.slug, app.name) { selected = null }
     }
 }

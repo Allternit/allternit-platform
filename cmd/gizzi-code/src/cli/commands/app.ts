@@ -20,6 +20,7 @@ import {
   findApp,
   formatApps,
   shelf,
+  slugOf,
   validSlug,
   type Level,
 } from "@/cli/apps/client"
@@ -104,6 +105,23 @@ const Install = cmd({
   },
 })
 
+const Pin = cmd({
+  command: "pin <slug>",
+  describe: "pin an app to Artifacts and navigation by slug or server ref",
+  builder: (y: Argv) => slugArg(y).option("off", { type: "boolean", describe: "remove the shortcut" }),
+  handler: async (args: { slug: string; off?: boolean }) => {
+    try {
+      const matches = (await shelf()).filter(a => (slugOf(a) ?? a.ref) === args.slug)
+      if (matches.length !== 1) fail(new Error("Choose a unique app from gizzi app list."))
+      const app = matches[0]!
+      await cloud("POST", `/api/v1/apps/${app.kind}/${encodeURIComponent(app.ref)}/navigation`, { pinned: !args.off })
+      process.stdout.write(`${args.off ? "Unpinned" : "Pinned"} ${app.name}\n`)
+    } catch (e) {
+      fail(e)
+    }
+  },
+})
+
 const Export = cmd({
   command: "export <slug>",
   describe: "turn the app's MCP export on or off",
@@ -132,7 +150,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, pin, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

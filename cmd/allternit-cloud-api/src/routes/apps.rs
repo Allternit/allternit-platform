@@ -52,6 +52,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
             post(install).delete(uninstall).patch(patch_install),
         )
         .route("/api/v1/apps/:kind/:app_ref/pin", post(patch_install))
+        .route("/api/v1/apps/:kind/:app_ref/navigation", post(pin_navigation))
         .route("/api/v1/vendor-apps", get(list_vendor_apps).post(create_vendor_app))
 }
 
@@ -223,7 +224,7 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
     .bind(org)
     .fetch_all(&state.db)
     .await?;
-    let yours: Vec<Value> = artifacts
+    let mut yours: Vec<Value> = artifacts
         .iter()
         .map(|a| {
             let provenance = if a.owner_id == caller.user_id {
@@ -300,6 +301,14 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
             "granted_tier":install.as_ref().map(|i| &i.0),"pinned":install.as_ref().is_some_and(|i| i.1),
             "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",
             "ui_resource":"ui://allternit/delivery","capability_snapshot":{"location":true}}));
+    }
+    let shortcuts: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-nav:%' AND value='true'::jsonb",
+    ).bind(&caller.user_id).fetch_all(&state.db).await?;
+    let shortcuts: std::collections::HashSet<_> = shortcuts.into_iter().collect();
+    for row in yours.iter_mut().chain(servers.iter_mut()) {
+        let key = navigation_key(row["kind"].as_str().unwrap_or_default(), row["ref"].as_str().unwrap_or_default());
+        row["navigation_pinned"] = json!(shortcuts.contains(&key));
     }
     Ok(Json(json!({ "yours": yours, "servers": servers })).into_response())
 }
@@ -485,10 +494,11 @@ async fn uninstall(
     if !valid_kind(&kind) {
         return Ok(not_found());
     }
-    sqlx::query("DELETE FROM app_installs WHERE user_id = $1 AND app_kind = $2 AND app_ref = $3")
+    sqlx::query("WITH cleared AS (DELETE FROM account_prefs WHERE user_id=$1 AND key=$4) DELETE FROM app_installs WHERE user_id = $1 AND app_kind = $2 AND app_ref = $3")
         .bind(&caller.user_id)
         .bind(&kind)
         .bind(&app_ref)
+        .bind(navigation_key(&kind, &app_ref))
         .execute(&state.db)
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -498,6 +508,47 @@ async fn uninstall(
 #[serde(deny_unknown_fields)]
 struct PinRequest {
     pinned: bool,
+}
+
+fn navigation_key(kind: &str, app_ref: &str) -> String {
+    format!("app-nav:{kind}:{app_ref}")
+}
+
+// Navigation preferences do not change installation grants or freeze releases.
+async fn pin_navigation(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path((kind, app_ref)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let caller = signed_in_caller(&state, &headers).await?;
+    if !valid_kind(&kind) || app_ref.len() > 160 {
+        return Ok(not_found());
+    }
+    let Ok(req) = serde_json::from_slice::<PinRequest>(&body) else {
+        return Ok(bad("invalid_body", "Send a boolean pinned field."));
+    };
+    let key = navigation_key(&kind, &app_ref);
+    if req.pinned {
+        if resolve(&state, &caller, &kind, &app_ref).await?.is_none() {
+            return Ok(not_found());
+        }
+        let installed = load_install(&state, &caller.user_id, &kind, &app_ref).await?.is_some();
+        if !installed {
+            let owned = kind == "artifact" && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id=$1 AND owner_id=$2 AND app_slug IS NOT NULL)"
+            ).bind(&app_ref).bind(&caller.user_id).fetch_one(&state.db).await?;
+            if !owned {
+                return Ok(fail(StatusCode::NOT_FOUND, "not_installed", "Install this app before pinning it."));
+            }
+        }
+        sqlx::query("INSERT INTO account_prefs (user_id,key,value) VALUES ($1,$2,'true'::jsonb) ON CONFLICT (user_id,key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()")
+            .bind(&caller.user_id).bind(key).execute(&state.db).await?;
+    } else {
+        sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key=$2")
+            .bind(&caller.user_id).bind(key).execute(&state.db).await?;
+    }
+    Ok(Json(json!({"navigation_pinned": req.pinned})).into_response())
 }
 
 async fn patch_install(

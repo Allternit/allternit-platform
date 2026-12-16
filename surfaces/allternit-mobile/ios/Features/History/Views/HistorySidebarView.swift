@@ -216,6 +216,9 @@ struct HistorySidebarView: View {
 
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var authManager: AuthManager
+    @State private var appShortcuts: [AppsShelfRow] = []
+    @State private var shortcutOwner: String?
+    @State private var openShortcut: AppsShelfView.OpenedApp?
     @StateObject private var pinsStore = RailPinsStore.shared
     /// The user's own sections and the Recents count (Shell IA I3).
     @ObservedObject private var railSections = RailSectionsStore.shared
@@ -340,6 +343,16 @@ struct HistorySidebarView: View {
         // The layout stays safe-area-respecting so header and footer clear
         // the island and home indicator; MainWorkspaceView paints the
         // panel (rounded trailing corners) edge to edge behind it.
+        .task(id: isSidebarOpen ? authManager.currentUserId : nil) {
+            guard isSidebarOpen, let owner = authManager.currentUserId else { return }
+            let shelf = try? await AppsShelfClient.shared.shelf()
+            guard !Task.isCancelled, owner == authManager.currentUserId else { return }
+            shortcutOwner = owner
+            appShortcuts = ((shelf?.yours ?? []) + (shelf?.servers.filter(\.installed) ?? [])).filter(\.navigationPinned)
+        }
+        .fullScreenCover(item: $openShortcut) { app in
+            AppsOpenedView(app: app) { openShortcut = nil }
+        }
         .sheet(isPresented: $isSettingsPresented) {
             SettingsView()
                 // Passed in, not inherited: Sign in closes this sheet and opens the
@@ -619,6 +632,23 @@ struct HistorySidebarView: View {
             .listRowBackground(Color.clear)
             .accessibilityHidden(true)
 
+            if let owner = shortcutOwner, owner == authManager.currentUserId, !appShortcuts.isEmpty,
+               modeStore.shellMode == .home || modeStore.shellMode == .aci {
+                sectionLabel("Pinned apps")
+                ForEach(appShortcuts) { row in
+                    Button {
+                        Task {
+                            let link = await AppsShelfClient.shared.openLink(for: row)
+                            guard owner == authManager.currentUserId else { return }
+                            if let url = AppsShelfLinks.openURL(for: link) {
+                                openShortcut = AppsShelfView.OpenedApp(url: url, name: row.name)
+                            } else { actionError = "Couldn’t open this app." }
+                        }
+                    } label: {
+                        Label(row.name, systemImage: "app").lineLimit(1).frame(minHeight: 44)
+                    }.buttonStyle(DrawerRowPressStyle()).drawerRow()
+                }
+            }
             if modeStore.shellMode == .aci {
                 // ACI has no sessions: one ordered tab list, then the selected widgets.
                 ACIDrawerViewList(onOpen: openSectionView, onEdit: { isAciEditPresented = true })
