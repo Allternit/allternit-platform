@@ -102,6 +102,34 @@ CREATE TABLE IF NOT EXISTS control_role_schedules (
     tz        TEXT NOT NULL DEFAULT 'UTC'
 );
 
+-- One person's own rights (PUT /control/people/{user_id}/rights, step A2).
+-- They override the person's role rights at the same level (device, place,
+-- all places). place_id NULL = all places of the org. Device rights for a
+-- person live in control_device_rights (subject_kind 'user').
+CREATE TABLE IF NOT EXISTS control_person_rights (
+    id          TEXT PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    place_id    TEXT REFERENCES computer_groups(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    level       TEXT NOT NULL CHECK (level IN ('view', 'full', 'custom')),
+    custom_json TEXT,
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_control_person_rights_unique
+    ON control_person_rights (org_id, user_id, IFNULL(place_id, ''), kind);
+
+-- When one person's own rights apply (same shape as control_role_schedules).
+CREATE TABLE IF NOT EXISTS control_person_schedules (
+    org_id    TEXT NOT NULL,
+    user_id   TEXT NOT NULL,
+    days      TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+    start_min INTEGER NOT NULL DEFAULT 0,
+    end_min   INTEGER NOT NULL DEFAULT 1440,
+    tz        TEXT NOT NULL DEFAULT 'UTC',
+    PRIMARY KEY (org_id, user_id)
+);
+
 -- LAN facts reported by heartbeat while a computer is online (Wake-on-LAN
 -- picks a host with the same subnet and public IP).
 ALTER TABLE computers ADD COLUMN lan_mac TEXT;

@@ -229,6 +229,10 @@ pub mod computer_routes;
 pub mod factory_peer_proxy;
 pub mod cloud_computer_peer;
 pub mod computer_groups;
+/// Control rights: resolve(user, item, kind, action) -> Allow | Ask | Deny (Control A2).
+pub mod control_rights;
+/// Control places, role and people rights, saved views, standing permissions, pairing codes (Control A2).
+pub mod control_routes;
 pub mod computer_idle;
 pub mod computer_screens;
 pub mod computer_audit;
