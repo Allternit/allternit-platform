@@ -482,6 +482,7 @@
               "reference/changelog",
               "dev/delivery-crew",
               "dev/computers-console-contract",
+              "dev/control-contract",
               "dev/agents-wall-contract",
               "dev/computer-pairing",
               "dev/aci-image-jobs",

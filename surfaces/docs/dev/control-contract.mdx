@@ -1,0 +1,43 @@
+---
+title: "Control contract"
+description: "Endpoints, rights resolution and grant rules behind Control: consent grants, places, rights, overview and wake."
+---
+
+This is the developer contract for Control. The source of truth for shapes is `cmd/allternit-api/openapi/app-v1.yaml`. Status: contract only. The handlers and the migration (V346, planned) do not exist yet, and every operation names `planned (control contract, step 0.1)` as its handler.
+
+All routes live under `/api/v1`. Every mutating route writes to computer history (audit). Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+
+## Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /computers/{id}/control/request` | Ask for control. Adds `reason` (required), `duration_secs` (900, 1800, 3600 or 7200), `scopes` (input, terminal, files) and `shared`. `note` and `to` stay for compatibility. |
+| `POST /computers/{id}/control/handoffs/{hid}/accept` and `decline` | Accept creates a grant plus a lease. The response carries `grant` with `ends_at`. |
+| `POST /computers/{id}/control/grants/{gid}/stop` | Owner or grantee. Revokes the grant and releases the lease. |
+| `GET /control/requests` | Pending control asks, pairing asks and agent approvals. |
+| `GET /control/overview` | Places with per-kind counts, a 48-slot health series and `needs_attention`. Filters: org, place, status, last_seen. |
+| `GET /control/tools` | Connectors, MCP servers, secrets (names only), SSH hosts and the extension. `last_used_at` is null when unknown. |
+| `GET`, `POST /control/places` and `PATCH`, `DELETE /control/places/{id}` | Places are computer groups plus place items. |
+| `GET`, `PUT /control/roles/{id}/rights` and `PUT /control/people/{user_id}/rights` | Per-place levels (view, full, custom), device rights and a schedule. |
+| `GET /computers/{id}/session` | Lease holder, active grant, viewers, agent version, os, uptime and resolution. |
+| `POST /computers/{id}/wake` | Wake on LAN through an online computer in the same place and subnet. |
+| `GET`, `POST /control/wake-targets` | Wake targets for devices with no agent. |
+| `PUT /computers/{id}/standing-permissions` | Menu-bar switches `remote_control_open` and `agents_may_use`. Owner only. |
+| `GET`, `POST /control/saved-views` and `DELETE /control/saved-views/{id}` | Saved views. |
+
+## Grant shape
+
+A grant is `{id, computer_id, grantee_kind, grantee_id, grantee_label, granted_by, reason, scopes, shared, starts_at, ends_at}`. `grantee_kind` is user or agent. A grant is separate from the lease: the lease is a 120 second renewable lock, the grant is consent with a hard end.
+
+## Rights resolution
+
+`resolve(user, item, kind, action)` returns Allow, Ask or Deny, in this order:
+
+1. The owner always gets Allow.
+2. Device rights override place rights, and place rights override the all-places rights (`place_id` null).
+3. A schedule outside its window (`days`, `start_min`, `end_min`, `tz`) downgrades the result to View.
+4. For control, anyone who is not the owner gets Ask unless a live grant covers the action's scope.
+
+Scopes map from actions: mouse and keyboard to `input`, shell to `terminal`, upload and download to `files`. Lease renewal is capped at `grant.ends_at`, so the time limit is enforced on the server.
+
+`agents_may_use` is on by default. While it is on, the owner's own agents keep the legacy rule that no live lease means input is allowed. Other agents ask like people, with the run's goal as the reason.
