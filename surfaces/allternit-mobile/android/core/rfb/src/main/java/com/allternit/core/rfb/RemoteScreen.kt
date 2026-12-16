@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -226,6 +228,97 @@ fun RemoteScreenCanvas(
         }
         RfbStateOverlay(session)
     }
+}
+
+/**
+ * The session bar for a computer you control (desktop.jsx session toolbar, phone layout): special keys (Ctrl+Alt+Del,
+ * Cmd+Tab, Esc, arrows), Type text as keystrokes, send this phone's clipboard to the computer, and End. Drawn over the
+ * canvas bottom (RemoteScreenCanvas `bottomOverlay`). No audio, microphone or serial console: those have no buttons.
+ */
+@Composable
+fun RemoteSessionBar(session: RfbSession, onEnd: () -> Unit, modifier: Modifier = Modifier, ending: Boolean = false) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var keysOpen by remember { mutableStateOf(false) }
+    var typeOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier.clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag("rfbSessionBar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box {
+            // A word, not an icon: the top bar's keyboard icon already shows the phone keyboard.
+            Box(
+                Modifier.height(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = "Special keys") { keysOpen = true }
+                    .padding(horizontal = 12.dp).testTag("rfbSpecialKeys"),
+                contentAlignment = Alignment.Center,
+            ) { Text("Keys", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            androidx.compose.material3.DropdownMenu(expanded = keysOpen, onDismissRequest = { keysOpen = false }) {
+                listOf(
+                    "Ctrl+Alt+Del" to longArrayOf(RfbKeysym.CONTROL_LEFT, RfbKeysym.ALT_LEFT, RfbKeysym.DELETE),
+                    "Cmd+Tab" to longArrayOf(RfbKeysym.SUPER_LEFT, RfbKeysym.TAB),
+                    "Esc" to longArrayOf(RfbKeysym.ESCAPE),
+                    "Tab" to longArrayOf(RfbKeysym.TAB),
+                    "← Left" to longArrayOf(RfbKeysym.LEFT),
+                    "↑ Up" to longArrayOf(RfbKeysym.UP),
+                    "→ Right" to longArrayOf(RfbKeysym.RIGHT),
+                    "↓ Down" to longArrayOf(RfbKeysym.DOWN),
+                ).forEach { (label, keys) ->
+                    // Arrows keep the menu open so they can be pressed again; the combos close it.
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = { session.pressCombo(*keys); if (keys.size > 1 || keys[0] == RfbKeysym.ESCAPE) keysOpen = false },
+                        modifier = Modifier.testTag("rfbKey" + label.filter { it.isLetter() }),
+                    )
+                }
+            }
+        }
+        SessionBarButton(com.allternit.core.design.R.drawable.ph_pencil_simple, "Type text", "rfbTypeText") { typeOpen = true }
+        SessionBarButton(com.allternit.core.design.R.drawable.ph_copy, "Send this phone's clipboard to the computer", "rfbClipboard") {
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            if (text.isEmpty()) {
+                android.widget.Toast.makeText(context, "Your phone's clipboard is empty.", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                session.sendClipboard(text)
+                android.widget.Toast.makeText(context, "Sent to the computer's clipboard. Paste it there.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        Box(
+            Modifier.padding(start = 4.dp).height(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(AllternitStatic.StatusError)
+                .clickable(enabled = !ending, onClickLabel = "End the session") { onEnd() }.padding(horizontal = 14.dp).testTag("rfbEnd"),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (ending) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            else Text("End", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    if (typeOpen) {
+        var text by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { typeOpen = false },
+            title = { Text("Type text") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("It is typed on the computer as keystrokes, where the cursor is.", fontSize = 13.sp)
+                    OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("rfbTypeField"))
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { session.typeText(text); typeOpen = false }, enabled = text.isNotEmpty(),
+                    modifier = Modifier.testTag("rfbTypeSend")) { Text("Type") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { typeOpen = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun SessionBarButton(icon: Int, label: String, tag: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = label) { onClick() }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(painterResource(icon), label, tint = Color.White, modifier = Modifier.size(20.dp)) }
 }
 
 /** Blocks the canvas until frames flow; after a failure it owns Retry; asks for a sign-in. */

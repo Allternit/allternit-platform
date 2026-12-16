@@ -98,7 +98,8 @@ object ComputersApi {
 
     sealed interface Result<out T> {
         data class Ok<T>(val value: T) : Result<T>
-        data class Failed(val message: String) : Result<Nothing>
+        /** [code] is the server's error code (`ask_required` when the owner has to allow control first). */
+        data class Failed(val message: String, val code: String? = null) : Result<Nothing>
     }
 
     /** A stable per-install id for the lease holder (iOS `allternit-bot-mode-device-id`). */
@@ -175,6 +176,14 @@ object ComputersApi {
 
     suspend fun release(id: String): Result<Unit> = call("POST", "computers/${esc(id)}/control/release", "{}") { }
 
+    /** The consent grant the computer runs on now (`GET computers/:id/session` `grant.id`), or null (none, or no such route yet). */
+    suspend fun activeGrantId(id: String): String? =
+        (call("GET", "computers/${esc(id)}/session") { j -> ((j as? JsonObject)?.get("grant") as? JsonObject)?.s("id") } as? Result.Ok)?.value
+
+    /** `POST computers/:id/control/grants/:gid/stop`: revokes the grant and releases the lease (owner or grantee). */
+    suspend fun stopGrant(id: String, grantId: String): Result<Unit> =
+        call("POST", "computers/${esc(id)}/control/grants/${esc(grantId)}/stop", "{}") { }
+
     /** A short-lived VNC token; full control only for the lease holder (server-enforced). */
     suspend fun vncToken(id: String, readOnly: Boolean): Result<String> {
         val body = buildJsonObject { put("purpose", "vnc"); put("read_only", readOnly) }.toString()
@@ -197,12 +206,17 @@ object ComputersApi {
             is ApiResult.Ok -> Result.Ok(map(r.value))
             is ApiResult.Decode -> Result.Ok(map(kotlinx.serialization.json.JsonNull))
             is ApiResult.HttpError -> Result.Failed(
-                when (r.status) {
-                    401, 403 -> "Sign in again to use this computer."
-                    404 -> "This computer is gone. It may have been removed on another device."
-                    502, 503, 504 -> "This computer isn't responding."
-                    else -> r.message?.takeIf { it.isNotBlank() } ?: "Couldn't reach this computer. Try again."
+                when {
+                    r.status == 403 && r.code == "ask_required" -> "Ask the owner to let you control this computer."
+                    r.status == 403 && r.code == "forbidden" -> "You don't have the rights to control this computer."
+                    else -> when (r.status) {
+                        401, 403 -> "Sign in again to use this computer."
+                        404 -> "This computer is gone. It may have been removed on another device."
+                        502, 503, 504 -> "This computer isn't responding."
+                        else -> r.message?.takeIf { it.isNotBlank() } ?: "Couldn't reach this computer. Try again."
+                    }
                 },
+                r.code,
             )
             is ApiResult.Network -> Result.Failed("You're offline. Check your connection and try again.")
         }
@@ -218,7 +232,13 @@ object ComputersApi {
  * 5 s that reconnects when control moves, and a full-screen view.
  */
 @Composable
-fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () -> Unit) {
+fun ComputerDriveScreen(
+    computer: ComputerRecord,
+    backTitle: String,
+    onBack: () -> Unit,
+    /** Take control answered 403 `ask_required` (Control contract): the caller opens its Ask sheet. Null shows the message. */
+    onAskToControl: ((ComputerRecord) -> Unit)? = null,
+) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -231,6 +251,7 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
     var fullScreen by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf(false) }
     val holdsControl = holder?.let { it.kind == "user" && it.deviceId == myDevice } == true
+    var ending by remember { mutableStateOf(false) }
 
     suspend fun connect(refreshLease: Boolean = true) {
         if (!running) return
@@ -265,6 +286,23 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
                 is ComputersApi.Result.Ok -> { running = true; busy = false; connect() }
                 is ComputersApi.Result.Failed -> { bootFailure = r.message; busy = false }
             }
+        }
+    }
+
+    /**
+     * End (session bar): stops the consent grant this session runs on, if any (`POST control/grants/:gid/stop`, Control
+     * contract), then hands the lease back. The screen stays open, view only. A server without grants answers 404: fine.
+     */
+    fun endSession() {
+        if (ending) return
+        ending = true
+        scope.launch {
+            ComputersApi.activeGrantId(computer.id)?.let { ComputersApi.stopGrant(computer.id, it) }
+            ComputersApi.release(computer.id)
+            keyboard = false
+            fullScreen = false
+            connect()
+            ending = false
         }
     }
 
@@ -317,7 +355,12 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
                                     ComputersApi.release(computer.id)
                                     keyboard = false
                                 } else {
-                                    (ComputersApi.take(context, computer.id) as? ComputersApi.Result.Failed)?.let { error = it.message }
+                                    val failed = ComputersApi.take(context, computer.id) as? ComputersApi.Result.Failed
+                                    if (failed != null) {
+                                        // Control contract: a non-owner is asked first; the caller opens its Ask sheet.
+                                        if (failed.code == "ask_required" && onAskToControl != null) onAskToControl(computer)
+                                        else error = failed.message
+                                    }
                                 }
                                 connect()
                                 busy = false
@@ -340,7 +383,7 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
                     onAction = { startBoot() },
                     modifier = Modifier.testTag("computerOff"),
                 ) { Icon(painterResource(com.allternit.core.design.R.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(28.dp)) }
-                path != null && !fullScreen -> key(path) { ScreenFor(path, holdsControl, keyboard) }
+                path != null && !fullScreen -> key(path) { ScreenFor(path, holdsControl, keyboard, ending) { endSession() } }
                 error != null -> FriendlyState(
                     style = FriendlyStyle.Error,
                     title = "Couldn't connect",
@@ -357,7 +400,7 @@ fun ComputerDriveScreen(computer: ComputerRecord, backTitle: String, onBack: () 
         Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.fillMaxSize().background(Color.Black)) {
                 DriveTopBar(backTitle = "Close", title = computer.name, onBack = { fullScreen = false }, dark = true)
-                Box(Modifier.weight(1f)) { key(fullPath) { ScreenFor(fullPath, holdsControl, keyboard) } }
+                Box(Modifier.weight(1f)) { key(fullPath) { ScreenFor(fullPath, holdsControl, keyboard, ending) { endSession() } } }
             }
         }
     }
@@ -393,16 +436,18 @@ fun ComputerBootView(phase: String, lines: List<String>, failure: String?, onRet
     }
 }
 
-/** One RFB session per ws path, input allowed only while this device holds the lease. */
+/** One RFB session per ws path, input allowed only while this device holds the lease; the session bar while it does. */
 @Composable
-private fun ScreenFor(wsPath: String, controls: Boolean, keyboard: Boolean) {
+private fun ScreenFor(wsPath: String, controls: Boolean, keyboard: Boolean, ending: Boolean, onEnd: () -> Unit) {
     val session = remember(wsPath) { RfbSession(wsPath, controls) }
     session.allowsInput = controls
     DisposableEffect(session) {
         session.start()
         onDispose { session.dispose() }
     }
-    RemoteScreenCanvas(session, keyboardVisible = keyboard)
+    RemoteScreenCanvas(session, keyboardVisible = keyboard, bottomOverlay = {
+        if (controls) RemoteSessionBar(session, onEnd = onEnd, ending = ending)
+    })
 }
 
 /** The "‹ Back · title · actions" bar the screen viewers share. */

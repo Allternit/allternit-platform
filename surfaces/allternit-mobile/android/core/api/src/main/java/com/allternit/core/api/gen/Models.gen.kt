@@ -90,6 +90,211 @@ data class AttachmentRef(
     @SerialName("name") val name: String? = null,
 )
 
+@Serializable
+data class ComputerSession(
+    @SerialName("lease") val lease: ControlLease? = null,
+    @SerialName("grant") val grant: ControlGrant? = null,
+    @SerialName("viewers") val viewers: List<ControlViewer>,
+    @SerialName("agent_version") val agentVersion: String? = null,
+    @SerialName("os") val os: String? = null,
+    @SerialName("uptime_secs") val uptimeSecs: Long? = null,
+    @SerialName("resolution") val resolution: String? = null,
+)
+
+@Serializable
+data class ControlAttention(
+    @SerialName("kind") val kind: String,
+    @SerialName("ref") val ref: String,
+    @SerialName("title") val title: String,
+    @SerialName("detail") val detail: String,
+    @SerialName("action") val action: String,
+)
+
+@Serializable
+data class ControlGrant(
+    @SerialName("id") val id: String,
+    @SerialName("computer_id") val computerId: String,
+    @SerialName("grantee_kind") val granteeKind: String,
+    @SerialName("grantee_id") val granteeId: String,
+    @SerialName("grantee_label") val granteeLabel: String? = null,
+    @SerialName("granted_by") val grantedBy: String,
+    @SerialName("reason") val reason: String,
+    @SerialName("scopes") val scopes: List<ControlScope>,
+    @SerialName("shared") val shared: Boolean,
+    @SerialName("starts_at") val startsAt: String,
+    /** Lease renewal is capped here. */
+    @SerialName("ends_at") val endsAt: String,
+)
+
+@Serializable
+data class ControlHandoff(
+    @SerialName("id") val id: String,
+    @SerialName("computer_id") val computerId: String,
+    @SerialName("reason") val reason: String? = null,
+    @SerialName("duration_secs") val durationSecs: Long? = null,
+    @SerialName("scopes") val scopes: List<ControlScope>? = null,
+    @SerialName("to_role") val toRole: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+)
+
+@Serializable
+data class ControlHandoffResult(
+    @SerialName("handoff") val handoff: ControlHandoff,
+    @SerialName("grant") val grant: ControlGrant? = null,
+    @SerialName("control") val control: ControlLease? = null,
+)
+
+@Serializable
+data class ControlHolder(
+    @SerialName("kind") val kind: String,
+    @SerialName("id") val id: String,
+    @SerialName("label") val label: String? = null,
+    @SerialName("device_id") val deviceId: String? = null,
+)
+
+@Serializable(with = ControlItemKind.Serializer::class)
+enum class ControlItemKind(val wire: String) {
+    Computer("computer"),
+    Bot("bot"),
+    AgentRun("agent_run"),
+    Person("person"),
+    Sub("sub"),
+    Phone("phone"),
+    Tool("tool"),
+    /** A value this build does not know yet. */
+    Unknown("");
+
+    companion object {
+        fun fromWire(value: String): ControlItemKind = entries.firstOrNull { it != Unknown && it.wire == value } ?: Unknown
+    }
+
+    object Serializer : KSerializer<ControlItemKind> {
+        override val descriptor: SerialDescriptor =
+            PrimitiveSerialDescriptor("com.allternit.core.api.gen.ControlItemKind", PrimitiveKind.STRING)
+        override fun serialize(encoder: Encoder, value: ControlItemKind) = encoder.encodeString(value.wire)
+        override fun deserialize(decoder: Decoder): ControlItemKind = fromWire(decoder.decodeString())
+    }
+}
+
+@Serializable
+data class ControlLease(
+    @SerialName("computer_id") val computerId: String,
+    @SerialName("holder") val holder: ControlHolder,
+    @SerialName("acquired_at") val acquiredAt: String,
+    @SerialName("expires_at") val expiresAt: String,
+)
+
+@Serializable
+data class ControlOverview(
+    @SerialName("places") val places: List<ControlPlace>,
+    /** 48 health buckets. */
+    @SerialName("health") val health: List<Double>,
+    @SerialName("needs_attention") val needsAttention: List<ControlAttention>,
+)
+
+@Serializable
+data class ControlPlace(
+    /** The computer_groups id. */
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String,
+    /** Per item kind. */
+    @SerialName("counts") val counts: Map<String, Long>,
+    @SerialName("items") val items: List<ControlPlaceItem>? = null,
+)
+
+@Serializable
+data class ControlPlaceItem(
+    @SerialName("item_kind") val itemKind: ControlItemKind,
+    @SerialName("item_id") val itemId: String,
+)
+
+@Serializable
+data class ControlRequestBody(
+    /** Required for people and agents. */
+    @SerialName("reason") val reason: String,
+    @SerialName("duration_secs") val durationSecs: Long? = null,
+    @SerialName("scopes") val scopes: List<ControlScope>? = null,
+    /** The owner's own remote devices keep API input alongside the grantee. The physical keyboard always works. */
+    @SerialName("shared") val shared: Boolean? = null,
+    /** Kept for compatibility. */
+    @SerialName("note") val note: String? = null,
+    /** Kept for compatibility. */
+    @SerialName("to") val to: String? = null,
+)
+
+@Serializable
+data class ControlRequestItem(
+    @SerialName("kind") val kind: String,
+    @SerialName("id") val id: String,
+    @SerialName("computer_id") val computerId: String? = null,
+    @SerialName("requester_name") val requesterName: String? = null,
+    @SerialName("requester_role") val requesterRole: String? = null,
+    @SerialName("place") val place: String? = null,
+    @SerialName("reason") val reason: String? = null,
+    @SerialName("duration_secs") val durationSecs: Long? = null,
+    @SerialName("scopes") val scopes: List<ControlScope>? = null,
+    @SerialName("asked_at") val askedAt: String,
+)
+
+@Serializable
+data class ControlRequestList(
+    @SerialName("requests") val requests: List<ControlRequestItem>,
+)
+
+@Serializable(with = ControlScope.Serializer::class)
+enum class ControlScope(val wire: String) {
+    Input("input"),
+    Terminal("terminal"),
+    Files("files"),
+    /** A value this build does not know yet. */
+    Unknown("");
+
+    companion object {
+        fun fromWire(value: String): ControlScope = entries.firstOrNull { it != Unknown && it.wire == value } ?: Unknown
+    }
+
+    object Serializer : KSerializer<ControlScope> {
+        override val descriptor: SerialDescriptor =
+            PrimitiveSerialDescriptor("com.allternit.core.api.gen.ControlScope", PrimitiveKind.STRING)
+        override fun serialize(encoder: Encoder, value: ControlScope) = encoder.encodeString(value.wire)
+        override fun deserialize(decoder: Decoder): ControlScope = fromWire(decoder.decodeString())
+    }
+}
+
+@Serializable
+data class ControlTool(
+    @SerialName("kind") val kind: String,
+    /** Secrets are names only. */
+    @SerialName("name") val name: String,
+    @SerialName("status") val status: String,
+    @SerialName("used_by") val usedBy: List<String>,
+    @SerialName("last_used_at") val lastUsedAt: String? = null,
+)
+
+@Serializable
+data class ControlToolList(
+    @SerialName("tools") val tools: List<ControlTool>,
+)
+
+@Serializable
+data class ControlViewer(
+    @SerialName("id") val id: String? = null,
+    @SerialName("label") val label: String? = null,
+    @SerialName("kind") val kind: String? = null,
+)
+
+@Serializable
+data class ControlWakeBody(
+    @SerialName("via_host_id") val viaHostId: String? = null,
+)
+
+@Serializable
+data class ControlWakeResult(
+    @SerialName("sent") val sent: Boolean,
+    @SerialName("via_host_id") val viaHostId: String? = null,
+)
+
 /** agent_session_routes.rs `CreateSessionBody`. Every field is optional on the server. */
 @Serializable
 data class CreateAgentSessionRequest(
