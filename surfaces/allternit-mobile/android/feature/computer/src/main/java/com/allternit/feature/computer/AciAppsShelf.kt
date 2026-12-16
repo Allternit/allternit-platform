@@ -91,6 +91,7 @@ internal data class ShelfRow(
     val slug: String,
     val icon: String?,
     val name: String,
+    val ref: String = slug,
 ) {
     val id get() = "$kind:$slug"
     val appTier get() = AppsTier.from(tier)
@@ -109,7 +110,7 @@ internal data class ShelfRow(
             return ShelfRow(
                 kind = o.str("kind") ?: "artifact", provenance = o.str("provenance"), tier = o.str("tier"),
                 installed = o.bool("installed") ?: false, pinned = o.bool("pinned") ?: false,
-                link = o.str("link"), slug = slug, icon = o.str("icon"), name = o.str("name") ?: slug,
+                link = o.str("link"), slug = slug, ref = o.str("ref") ?: slug, icon = o.str("icon"), name = o.str("name") ?: slug,
             )
         }
     }
@@ -169,7 +170,7 @@ internal class AppsShelfModel {
 
     private suspend fun install(row: ShelfRow, tier: AppsTier) = withBusy(row.id) {
         val body = buildJsonObject { put("granted_tier", tier.name.lowercase()); put("consent", true) }
-        when (val r = LibraryNet.send("POST", "apps/${esc(row.kind)}/${esc(row.slug)}/install", body)) {
+        when (val r = LibraryNet.send("POST", "apps/${esc(row.kind)}/${esc(row.ref)}/install", body)) {
             is ApiResult.Ok -> {
                 val o = r.value.obj
                 if (o.bool("needs_consent") == true) {
@@ -183,12 +184,12 @@ internal class AppsShelfModel {
     }
 
     suspend fun uninstall(row: ShelfRow) = withBusy(row.id) {
-        val r = LibraryNet.send("DELETE", "apps/${esc(row.kind)}/${esc(row.slug)}")
+        val r = LibraryNet.send("DELETE", "apps/${esc(row.kind)}/${esc(row.ref)}/install")
         if (r is ApiResult.Ok) refresh() else notice = "Couldn’t remove ${row.name}. ${r.friendly("remove this app")}"
     }
 
     suspend fun togglePin(row: ShelfRow) = withBusy(row.id) {
-        val r = LibraryNet.send("POST", "apps/${esc(row.kind)}/${esc(row.slug)}/pin", buildJsonObject { put("pinned", !row.pinned) })
+        val r = LibraryNet.send("POST", "apps/${esc(row.kind)}/${esc(row.ref)}/pin", buildJsonObject { put("pinned", !row.pinned) })
         if (r is ApiResult.Ok) refresh() else notice = "Couldn’t change the pin on ${row.name}. ${r.friendly("pin this app")}"
     }
 
@@ -318,7 +319,7 @@ private fun ShelfSection(title: String, rows: List<ShelfRow>, empty: String, mod
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (row.installed) {
                         ShelfPill("Open", "Open ${row.name}", filled = true, enabled = !busy) { onOpen(row) }
-                        ShelfPill(if (row.pinned) "Unpin" else "Pin", "${if (row.pinned) "Unpin" else "Pin"} ${row.name}", enabled = !busy) { scope.launch { model.togglePin(row) } }
+                        if (!row.isVendor) ShelfPill(if (row.pinned) "Unlock version" else "Lock version", "${if (row.pinned) "Unlock version" else "Lock version"} ${row.name}", enabled = !busy) { scope.launch { model.togglePin(row) } }
                         if (AppsShelfLinks.openUrl(row.link) != null) {
                             ShelfPill("Add to home screen", "Add ${row.name} to home screen", enabled = !busy) {
                                 if (!AppShortcuts.pin(context, row)) model.notice = "This launcher can’t add shortcuts to the home screen."

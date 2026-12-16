@@ -47,6 +47,8 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     let tier: String?
     let installed: Bool
     let pinned: Bool
+    let navigationPinned: Bool
+    let ref: String
     let link: String?
     let slug: String
     let icon: String?
@@ -55,7 +57,9 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     var id: String { "\(kind):\(slug)" }
     var appTier: AppsTier { AppsTier.from(tier) }
 
-    private enum CodingKeys: String, CodingKey { case kind, provenance, tier, installed, pinned, link, slug, icon, name }
+    private enum CodingKeys: String, CodingKey { case kind, provenance, tier, installed, pinned, link, slug, icon, name, ref
+        case navigationPinned = "navigation_pinned"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,6 +70,8 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         link = try c.decodeIfPresent(String.self, forKey: .link)
         slug = try c.decodeIfPresent(String.self, forKey: .slug) ?? ""
+        ref = try c.decodeIfPresent(String.self, forKey: .ref) ?? slug
+        navigationPinned = try c.decodeIfPresent(Bool.self, forKey: .navigationPinned) ?? false
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? slug
     }
@@ -73,6 +79,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     init(kind: String, provenance: String?, tier: String?, installed: Bool, pinned: Bool,
          link: String?, slug: String, icon: String?, name: String) {
         self.kind = kind; self.provenance = provenance; self.tier = tier; self.installed = installed
+        self.ref = slug; self.navigationPinned = false
         self.pinned = pinned; self.link = link; self.slug = slug; self.icon = icon; self.name = name
     }
 
@@ -199,7 +206,7 @@ final class AppsShelfClient: @unchecked Sendable {
 
     func install(_ row: AppsShelfRow, tier: AppsTier, consent: Bool) async throws -> AppsInstallResponse {
         try await client.post(
-            path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.slug))/install",
+            path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.ref))/install",
             body: InstallBody(granted_tier: tier.rawValue, pinned: nil, consent: consent ? true : nil)
         )
     }
@@ -214,12 +221,19 @@ final class AppsShelfClient: @unchecked Sendable {
     }
 
     func uninstall(_ row: AppsShelfRow) async throws {
-        try await client.delete(path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.slug))")
+        try await client.delete(path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.ref))/install")
+    }
+
+    func navigationPin(_ row: AppsShelfRow) async throws {
+        try await client.post(
+            path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.ref))/navigation",
+            body: PinBody(pinned: !row.navigationPinned)
+        )
     }
 
     func pin(_ row: AppsShelfRow, pinned: Bool) async throws {
         try await client.post(
-            path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.slug))/pin",
+            path: "apps/\(Self.escape(row.kind))/\(Self.escape(row.ref))/pin",
             body: PinBody(pinned: pinned)
         )
     }
@@ -263,7 +277,8 @@ final class AppsShelfModel: ObservableObject {
 
     var artifactShelf: [AppsShelfRow] {
         var seen = Set<String>()
-        return (yours + servers.filter(\.installed)).filter { seen.insert($0.id).inserted }
+        let rows = (yours + servers.filter(\.installed)).filter { seen.insert($0.id).inserted }
+        return rows.filter(\.navigationPinned) + rows.filter { !$0.navigationPinned }
     }
     @Published private(set) var links: [AppsShareLink] = []
     @Published private(set) var loaded = false
@@ -343,6 +358,17 @@ final class AppsShelfModel: ObservableObject {
             await refresh()
         } catch {
             notice = "Couldn’t remove \(row.name). \(Self.message(error))"
+        }
+    }
+
+    func toggleNavigation(_ row: AppsShelfRow) async {
+        guard busy.insert(row.id).inserted else { return }
+        defer { busy.remove(row.id) }
+        do {
+            try await api.navigationPin(row)
+            await refresh()
+        } catch {
+            notice = "Couldn’t update navigation for \(row.name). Try again."
         }
     }
 

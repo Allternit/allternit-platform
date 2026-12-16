@@ -1868,7 +1868,7 @@
       "decisions": [
         {
           "on": "2026-12-15",
-          "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name."
+          "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name. Account navigation pins sort the shelf and add Home and ACI shortcuts independently of install version locks."
         },
         {
           "on": "2026-12-03",

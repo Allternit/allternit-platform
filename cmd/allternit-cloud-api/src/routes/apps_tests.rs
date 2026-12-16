@@ -17,6 +17,7 @@ async fn setup() -> Arc<ApiState> {
         .execute(&mut *setup_tx).await.unwrap();
     for sql in [
         include_str!("../../migrations_pg/085_artifacts_v2.sql"),
+        include_str!("../../migrations_pg/145_account_prefs.sql"),
         include_str!("../../migrations_pg/161_apps_mcp_2026.sql"),
         include_str!("../../migrations_pg/184_delivery.sql"),
         include_str!("../../migrations_pg/191_private_app_releases.sql"),
@@ -230,4 +231,43 @@ fn crew_name_requires_one_unambiguous_active_workspace() {
     assert_eq!(crew_shelf_name(&["  North Depot ".into()]), "North Depot");
     assert_eq!(crew_shelf_name(&[" ".into()]), "Delivery crew");
     assert_eq!(crew_shelf_name(&["North".into(), "South".into()]), "Delivery crew");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn navigation_pin_never_changes_grants_or_version_lock() {
+    let _g = dev_token_on();
+    let state = setup().await;
+    let vendor = seed_vendor(&state).await;
+    let path = format!("/api/v1/apps/vendor/{vendor}");
+    let nav = format!("{path}/navigation");
+    let install = format!("{path}/install");
+    assert_eq!(call(&state, "POST", &nav, json!({"pinned":true})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&state, "POST", &install, json!({"granted_tier":"browser","pinned":false})).await.0, StatusCode::OK);
+    for pinned in [true, false, true] {
+        assert_eq!(call(&state, "POST", &nav, json!({"pinned":pinned})).await.0, StatusCode::OK);
+        let (_, shelf) = call(&state, "GET", "/api/v1/apps", Value::Null).await;
+        let row = shelf["servers"].as_array().unwrap().iter().find(|r| r["ref"] == vendor).unwrap();
+        assert_eq!(row["navigation_pinned"], pinned);
+        assert_eq!(row["pinned"], false);
+        assert_eq!(row["granted_tier"], "browser");
+    }
+    assert_eq!(call(&state, "DELETE", &install, Value::Null).await.0, StatusCode::NO_CONTENT);
+    let (_, shelf) = call(&state, "GET", "/api/v1/apps", Value::Null).await;
+    assert!(shelf["servers"].as_array().unwrap().iter().all(|r| r["navigation_pinned"] == false));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn owned_artifact_shortcut_does_not_install_the_app() {
+    let _g = dev_token_on();
+    let state = setup().await;
+    let id = seed_app(&state.db, json!({ "storage": true })).await;
+    let path = format!("/api/v1/apps/artifact/{id}/navigation");
+    let (status, _) = call(&state, "POST", &path, json!({"pinned":true})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, shelf) = call(&state, "GET", "/api/v1/apps", Value::Null).await;
+    let row = shelf["yours"].as_array().unwrap().iter().find(|r| r["ref"] == id).unwrap();
+    assert_eq!(row["navigation_pinned"], true);
+    assert_eq!(row["installed"], false);
 }

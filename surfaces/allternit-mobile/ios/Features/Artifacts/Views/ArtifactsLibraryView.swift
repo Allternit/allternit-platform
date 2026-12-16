@@ -606,7 +606,7 @@ struct ArtifactsLibraryView: View {
     }
 
     private func openApp(_ row: AppsShelfRow) {
-        if row.kind == "artifact", let summary = allItems.first(where: { $0.id == row.slug }) {
+        if row.kind == "artifact", let summary = allItems.first(where: { $0.id == row.ref }) {
             openOnShare = false
             openArtifact = summary
             return
