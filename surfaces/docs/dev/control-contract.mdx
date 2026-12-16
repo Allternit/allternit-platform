@@ -3,7 +3,29 @@ title: "Control contract"
 description: "Endpoints, rights resolution and grant rules behind Control: consent grants, places, rights, overview and wake."
 ---
 
-This is the developer contract for Control. The source of truth for shapes is `cmd/allternit-api/openapi/app-v1.yaml`. Status: contract only. The handlers and the migration (V346, planned) do not exist yet, and every operation names `planned (control contract, step 0.1)` as its handler.
+This is the developer contract for Control. The source of truth for shapes is `cmd/allternit-api/openapi/app-v1.yaml`.
+
+## Status
+
+Step A1 implements migration V346 (`cmd/allternit-api/migrations/V346__control_consent_places_rights.sql`) and these endpoints, in `cmd/allternit-api/src/computer_routes.rs`:
+
+- `POST /computers/{id}/control/request`
+- `POST /computers/{id}/control/handoffs/{hid}/accept` and `decline`
+- `POST /computers/{id}/control/grants/{gid}/stop`
+
+A1 also gates input on consent: the REST control routes, the `computer_*` tools and agency effects (`computer_control::execute_computer_tool`), the toolset, and the kernel `lease.acquire`.
+
+These are still planned, and their operations name `planned (control contract, step 0.1)` as the handler:
+
+- `GET /control/requests`
+- `GET /control/overview`
+- `GET /control/tools`
+- `GET`, `POST /control/places` and `PATCH`, `DELETE /control/places/{id}`
+- `GET`, `PUT /control/roles/{id}/rights` and `PUT /control/people/{user_id}/rights`
+- `GET /computers/{id}/session`
+- `POST /computers/{id}/wake` and `GET`, `POST /control/wake-targets`
+- `PUT /computers/{id}/standing-permissions`
+- `GET`, `POST /control/saved-views` and `DELETE /control/saved-views/{id}`
 
 All routes live under `/api/v1`. Every mutating route writes to computer history (audit). Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
 
@@ -40,4 +62,16 @@ A grant is `{id, computer_id, grantee_kind, grantee_id, grantee_label, granted_b
 
 Scopes map from actions: mouse and keyboard to `input`, shell to `terminal`, upload and download to `files`. Lease renewal is capped at `grant.ends_at`, so the time limit is enforced on the server.
 
-`agents_may_use` is on by default. While it is on, the owner's own agents keep the legacy rule that no live lease means input is allowed. Other agents ask like people, with the run's goal as the reason.
+`agents_may_use` is on by default. While it is on, the owner's own agents keep the legacy rule that no live lease means input is allowed. Other agents ask like people, with the run's goal as the reason. A toolset call that has to ask answers 423 `control_asked`.
+
+## Who answers and who counts as owner
+
+The function `control_answerers(computer)` in `computer_routes.rs` decides who answers asks:
+
+- A personal computer: its owner.
+- A bot desktop: the person whose bot owns it.
+- An org computer: the org's owners and admins (`organization_members`). Step A2 widens this to place admins.
+
+The first answer wins. Answerers count as the owner for input. An org computer with no owner or admin rows on this runtime keeps the rule from before Control: anyone who can see it may control it.
+
+Upload and download (`files`) check consent only. They never take or check the lease, so the owner can still move files while their own agent drives. Anyone else needs a live grant with `files`.
