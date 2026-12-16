@@ -795,3 +795,186 @@ private fun Tile(icon: Int, title: String, sub: String, tag: String, modifier: M
         Spacer(Modifier.weight(1f))
     }
 }
+
+// ---- Pair a computer (Control D1: code, OS steps, download, requirements, waiting) ----
+
+private enum class PairOs(val label: String) { Mac("macOS"), Windows("Windows"), Linux("Linux") }
+
+/** What each step says, and the command it lets you copy (desktop.jsx AddComputerSheet, adapted to the routes that exist). */
+private fun pairSteps(os: PairOs): List<Pair<String, String?>> = when (os) {
+    PairOs.Mac -> listOf(
+        "Install Allternit Desktop for macOS." to null,
+        "Open it and sign in with the account you use on this phone. It shows up below on its own." to null,
+        "Allow Screen Recording and Accessibility when macOS asks, so you can see and use its screen." to null,
+    )
+    PairOs.Windows -> listOf(
+        "Install Allternit Desktop for Windows." to null,
+        "Open it and sign in with the account you use on this phone. It shows up below on its own." to null,
+        "Allow the Windows prompt for input control, so you can use its mouse and keyboard." to null,
+    )
+    PairOs.Linux -> listOf(
+        "Run the installer:" to "curl -fsSL https://install.allternit.com | bash",
+        "Pair it. It prints a code:" to "gizzi pair",
+        "Type that code below and tap Approve." to null,
+    )
+}
+
+/** The pairing waits this long for the new computer before it says how to check. */
+private const val PAIR_WAIT_MS = 10 * 60_000L
+
+/**
+ * "Add a computer" for a Mac, PC or Linux box (the Pair tile and the signed-out pill): OS steps with Copy, the download
+ * link and requirements, a pairing code you approve here (the code `gizzi pair` prints: `POST {cloud}/api/v1/runtime-pairings/
+ * code/:code/approve`, as Settings › Devices does), and a waiting state that watches `runtime-devices` until a new computer
+ * appears. Signed out it shows the steps only.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AciPairSetupSheet(signedIn: Boolean, onDismiss: () -> Unit, onPaired: () -> Unit = {}) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var os by remember { mutableStateOf(PairOs.Mac) }
+    var code by remember { mutableStateOf("") }
+    var approving by remember { mutableStateOf(false) }
+    var codeError by remember { mutableStateOf<String?>(null) }
+    var copied by remember { mutableStateOf<String?>(null) }
+    /** Device ids before the sheet opened; null until read. A new id is the computer that just paired. */
+    var known by remember { mutableStateOf<Set<String>?>(null) }
+    var paired by remember { mutableStateOf<String?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(signedIn) {
+        if (!signedIn) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        while (paired == null) {
+            val now = (AciApi.devices() as? AciApi.Result.Ok)?.value
+            if (now != null) {
+                val before = known
+                if (before == null) known = now.map { it.id }.toSet()
+                else now.firstOrNull { it.id !in before }?.let { paired = it.displayName; onPaired() }
+            }
+            if (System.currentTimeMillis() - start > PAIR_WAIT_MS) { timedOut = true; break }
+            kotlinx.coroutines.delay(4_000)
+        }
+    }
+    val normalized = code.trim().uppercase().replace(" ", "")
+    fun copy(text: String) {
+        runCatching { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Command", text)) }
+            .onSuccess { copied = text }
+    }
+    fun approve() {
+        if (normalized.length < 4 || approving) return
+        approving = true
+        codeError = null
+        scope.launch {
+            val r = com.allternit.feature.artifacts.LibraryNet.cloud("POST", "runtime-pairings/code/${com.allternit.feature.artifacts.LibraryNet.escape(normalized)}/approve")
+            approving = false
+            when {
+                r is com.allternit.core.api.ApiResult.Ok -> code = ""
+                r is com.allternit.core.api.ApiResult.HttpError && (r.status == 404 || r.status == 410) -> codeError = "This code is wrong or expired. Run gizzi pair again for a new one."
+                r is com.allternit.core.api.ApiResult.HttpError && r.status == 401 -> codeError = "Sign in to Allternit to approve a computer."
+                r is com.allternit.core.api.ApiResult.Network -> codeError = "You're offline. Nothing was approved."
+                else -> codeError = "Couldn't approve this code. Try again."
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgPrimary) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("aciPairSheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Add a computer", color = c.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text("Connect a Mac, PC or Linux computer to see and use its screen from your phone.", color = c.textSecondary, fontSize = 15.sp)
+
+            // The OS picker: one segmented control, the steps below follow it.
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(3.dp).testTag("aciPairOs")) {
+                PairOs.entries.forEach { o ->
+                    val on = o == os
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) c.bgPrimary else c.fillNeutral)
+                            .clickable(role = Role.Tab, onClickLabel = o.label) { os = o; copied = null }.testTag("aciPairOs${o.name}"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(o.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                }
+            }
+
+            pairSteps(os).forEachIndexed { i, (text, command) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(22.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", color = c.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(text, color = c.textPrimary, fontSize = 14.sp)
+                        if (command != null) Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(start = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SelectionContainer(Modifier.weight(1f)) {
+                                Text(command, color = c.textPrimary, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(if (copied == command) "Copied" else "Copy", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = "Copy $command") { copy(command) }
+                                    .padding(horizontal = 12.dp, vertical = 11.dp).testTag("aciPairCopy"))
+                        }
+                    }
+                }
+            }
+
+            Text(
+                "Not installed? Download Allternit Desktop at allternit.com/download",
+                color = c.textSecondary, fontSize = 13.sp,
+                modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Download Allternit Desktop") {
+                    com.allternit.feature.artifacts.openUrlExternally(context, "https://allternit.com/download")
+                }.padding(vertical = 4.dp).testTag("aciPairDownload"),
+            )
+            Text(
+                "Needs a Mac, Windows PC or Linux computer that is on, online and signed in to this account. It stays reachable while Allternit Desktop (or gizzi on Linux) runs.",
+                color = c.textTertiary, fontSize = 12.5.sp, modifier = Modifier.testTag("aciPairRequirements"),
+            )
+
+            if (signedIn) {
+                SheetLabel("Pairing code")
+                Text("Have a code from the computer? Type it here.", color = c.textSecondary, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it; codeError = null }, singleLine = true,
+                        placeholder = { Text("XXXX-XXXX", fontFamily = FontFamily.Monospace) },
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, letterSpacing = 1.5.sp),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { approve() }),
+                        modifier = Modifier.weight(1f).testTag("aciPairCode"),
+                    )
+                    Box(Modifier.alpha(if (normalized.length < 4 || approving) 0.45f else 1f)) {
+                        AciPillButton(if (approving) "Approving…" else "Approve", "aciPairApprove") { approve() }
+                    }
+                }
+                codeError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.testTag("aciPairCodeError")) }
+
+                // The waiting state: a pulse-free dot and one line, then the computer's name once it shows up.
+                Row(
+                    Modifier.padding(top = 4.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("aciPairWaiting"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val name = paired
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(when {
+                        name != null -> AllternitStatic.StatusSuccess
+                        timedOut -> c.textTertiary
+                        else -> AllternitStatic.StatusWarning
+                    }))
+                    Text(
+                        when {
+                            name != null -> "$name is paired. It's in your computers now."
+                            timedOut -> "Still nothing. Check the computer is signed in to this account, then pull to refresh."
+                            else -> "Waiting for the computer…"
+                        },
+                        color = c.textSecondary, fontSize = 13.5.sp, modifier = Modifier.weight(1f),
+                    )
+                    AciPillButton(if (name != null) "Done" else "Cancel", "aciPairDone") { onDismiss() }
+                }
+            } else {
+                Text("Sign in on this phone to approve a code and see the computer appear here.", color = c.textTertiary, fontSize = 13.sp)
+            }
+        }
+    }
+}

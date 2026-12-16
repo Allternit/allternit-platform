@@ -229,4 +229,120 @@ class AllternitApi(
         val request = ApiCall.request("POST", config.cloudBaseUrl.newBuilder().addPathSegment("api").addPathSegment("v1").addPathSegment("sign-requests").addPathSegment(id).addPathSegment("sent").build(), json.encodeToString(SentBody.serializer(), body))
         return ApiCall.execute(client, json, request, SignRequest.serializer())
     }
+
+    // ── control ──
+
+    /**
+     * GET /control/overview (api): Control overview
+     *
+     * Server-side merge of console alerts, offline computers, subscription caps and pending requests. One call for every surface.
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun getControlOverview(org: String? = null, place: String? = null, status: String? = null, lastSeen: String? = null): ApiResult<ControlOverview> {
+        val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("overview").apply { org?.let { addQueryParameter("org", it.toString()) } }.apply { place?.let { addQueryParameter("place", it.toString()) } }.apply { status?.let { addQueryParameter("status", it.toString()) } }.apply { lastSeen?.let { addQueryParameter("last_seen", it.toString()) } }.build(), null)
+        return ApiCall.execute(client, json, request, ControlOverview.serializer())
+    }
+
+    /**
+     * GET /control/requests (api): Pending control asks, pairing asks and agent approvals
+     *
+     * Each item carries requester name, role, place, reason, duration, scopes and asked_at.
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun listControlRequests(org: String? = null): ApiResult<ControlRequestList> {
+        val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("requests").apply { org?.let { addQueryParameter("org", it.toString()) } }.build(), null)
+        return ApiCall.execute(client, json, request, ControlRequestList.serializer())
+    }
+
+    /**
+     * GET /control/tools (api): Connectors, MCP servers, secrets, SSH hosts and the extension
+     *
+     * Secrets are names only. `last_used_at` is null when unknown, so the UI hides it.
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun listControlTools(org: String? = null): ApiResult<ControlToolList> {
+        val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("tools").apply { org?.let { addQueryParameter("org", it.toString()) } }.build(), null)
+        return ApiCall.execute(client, json, request, ControlToolList.serializer())
+    }
+
+    /**
+     * POST /computers/{id}/control/request (api): Ask to control a computer
+     *
+     * Creates a control handoff routed to the owner, or to place admins for org computers.
+     * `reason` is required for people and agents. `note` and `to` stay for compatibility.
+     * Writes to computer history (audit).
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun requestComputerControl(id: String, body: ControlRequestBody): ApiResult<ControlHandoff> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("request").build(), json.encodeToString(ControlRequestBody.serializer(), body))
+        return ApiCall.execute(client, json, request, ControlHandoff.serializer())
+    }
+
+    /**
+     * POST /computers/{id}/control/handoffs/{hid}/accept (api): Accept a control handoff
+     *
+     * Owner or place admin only. Accept creates a grant plus a lease; the response carries `grant.ends_at`.
+     * Writes to computer history (audit).
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun acceptComputerControlHandoff(id: String, hid: String): ApiResult<ControlHandoffResult> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("handoffs").addPathSegment(hid).addPathSegment("accept").build(), "{}")
+        return ApiCall.execute(client, json, request, ControlHandoffResult.serializer())
+    }
+
+    /**
+     * POST /computers/{id}/control/handoffs/{hid}/decline (api): Decline a control handoff
+     *
+     * Owner or place admin only.
+     * Writes to computer history (audit).
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun declineComputerControlHandoff(id: String, hid: String): ApiResult<ControlHandoffResult> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("handoffs").addPathSegment(hid).addPathSegment("decline").build(), "{}")
+        return ApiCall.execute(client, json, request, ControlHandoffResult.serializer())
+    }
+
+    /**
+     * POST /computers/{id}/control/grants/{gid}/stop (api): Stop a control grant
+     *
+     * Owner or grantee. Revokes the grant and releases the lease.
+     * Writes to computer history (audit).
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun stopComputerControlGrant(id: String, gid: String): ApiResult<ControlGrant> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("grants").addPathSegment(gid).addPathSegment("stop").build(), "{}")
+        return ApiCall.execute(client, json, request, ControlGrant.serializer())
+    }
+
+    /**
+     * GET /computers/{id}/session (api): Live session facts of a computer
+     *
+     * Lease holder, active grant, viewers (from computer_ws connections), agent version, os, uptime and resolution.
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun getComputerSession(id: String): ApiResult<ComputerSession> {
+        val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("session").build(), null)
+        return ApiCall.execute(client, json, request, ComputerSession.serializer())
+    }
+
+    /**
+     * POST /computers/{id}/wake (api): Wake a computer (Wake on LAN)
+     *
+     * The API picks an online computer in the same place with the same `lan_subnet` and `lan_public_ip` (or `via_host_id`) and sends a typed `wol.send {mac}` host action. Needs Full on Computers for the place.
+     * Writes to computer history (audit).
+     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+     * Handler: planned (control contract, step 0.1)
+     */
+    suspend fun wakeComputer(id: String, body: ControlWakeBody): ApiResult<ControlWakeResult> {
+        val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("wake").build(), json.encodeToString(ControlWakeBody.serializer(), body))
+        return ApiCall.execute(client, json, request, ControlWakeResult.serializer())
+    }
 }
