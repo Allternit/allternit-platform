@@ -130,6 +130,26 @@ pub struct HostSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_disk: Option<String>,
     pub net: NetRate,
+    /// LAN facts for Wake-on-LAN (Control plan D8): the primary interface's
+    /// MAC, its subnet and the public IP. Optional and not collected by the
+    /// sampler yet (`None`); allternit-api stores them on the computer row
+    /// when a sample carries them. Extra field, not in the contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan: Option<LanInfo>,
+}
+
+/// See [`HostSnapshot::lan`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanInfo {
+    /// `aa:bb:cc:dd:ee:ff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    /// CIDR, for example `192.168.1.0/24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ip: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +247,7 @@ mod tests {
                 rx_bytes_per_sec: 1.5,
                 tx_bytes_per_sec: 0.0,
             },
+            lan: None,
         }
     }
 

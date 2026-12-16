@@ -2021,6 +2021,9 @@ pub(crate) fn agent_holder(user: &AuthUser, run_id: Option<&str>) -> Holder {
 pub enum LeaseRefusal {
     /// Someone else holds control.
     Held(String),
+    /// The agent has no grant here, so it asked (the label of whoever
+    /// answers) and waits (Control plan D4).
+    Asked(String),
     /// This device needs its owner to take control first.
     TakeControlFirst,
     Db(String),
@@ -2045,6 +2048,25 @@ pub fn lease_gate(conn: &rusqlite::Connection, computer_id: &str, this_device: b
         Ok(_) => Ok(()),
         Err(lease::TakeError::Held(l)) => Err(LeaseRefusal::Held(label(&l))),
         Err(lease::TakeError::Db(e)) => Err(LeaseRefusal::Db(e)),
+    }
+}
+
+/// Why an agent asks for control: the run's current step (its goal while
+/// it starts) and who runs it, from the Agents wall row.
+fn run_reason(conn: &rusqlite::Connection, owner: &str, run_id: Option<&str>) -> String {
+    let row = run_id.and_then(|run| {
+        conn.query_row(
+            "SELECT agent_name, step FROM computer_agent_runs WHERE run_id = ?1 AND owner = ?2",
+            rusqlite::params![run, owner],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .ok()
+    });
+    let (agent, step) = row.unwrap_or((None, None));
+    let agent = agent.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "An agent".to_string());
+    match step.filter(|s| !s.trim().is_empty()) {
+        Some(step) => format!("{agent}: {}", step.chars().take(200).collect::<String>()),
+        None => format!("{agent} needs this computer to finish its run."),
     }
 }
 
@@ -2583,14 +2605,50 @@ pub(crate) async fn lease_check(
 ) -> Result<(), (StatusCode, &'static str, String)> {
     let caller = agent_holder(user, run_id);
     let (db, cid, owner, this_device) = (state.db.clone(), computer.id.clone(), user.user_id.clone(), matches!(target, Target::ThisDevice));
+    let row = computer.clone();
+    let run = run_id.map(str::to_string);
     let verdict = tokio::task::spawn_blocking(move || {
         let conn = db.connect().map_err(|e| LeaseRefusal::Db(e.to_string()))?;
-        lease_gate(&conn, &cid, this_device, &owner, &caller, chrono::Utc::now().timestamp())
+        let now = chrono::Utc::now().timestamp();
+        // Agents ask like people (Control plan D4): the owner's own agents
+        // keep the lease rules below while `agents_may_use` is on (the
+        // default); any other agent, or the owner's with the switch off,
+        // needs a grant, and without one it asks with the run's goal.
+        let dbe = |e: rusqlite::Error| LeaseRefusal::Db(e.to_string());
+        let owners_agent = crate::computer_routes::is_control_answerer(&conn, &row, &owner).map_err(dbe)?;
+        if !owners_agent || !lease::agents_may_use(&conn, &cid).map_err(dbe)? {
+            return match lease::gate_control(&conn, &cid, &caller, lease::Relation::Other, lease::ControlScope::Input, now) {
+                Ok(()) => Ok(()),
+                Err(lease::ControlRefusal::Held(l)) => Err(LeaseRefusal::Held(l.holder.label.unwrap_or_else(|| "Someone else".to_string()))),
+                Err(lease::ControlRefusal::Db(e)) => Err(LeaseRefusal::Db(e)),
+                Err(lease::ControlRefusal::AskRequired | lease::ControlRefusal::ScopeMissing(_)) => {
+                    let (answer_to, to_role) = crate::computer_routes::control_ask_target(&conn, &row).map_err(dbe)?;
+                    let ask = lease::ConsentAsk {
+                        reason: run_reason(&conn, &owner, run.as_deref()),
+                        duration_secs: lease::DEFAULT_GRANT_SECS,
+                        scopes: vec![lease::ControlScope::Input],
+                        shared: false,
+                        to_role,
+                    };
+                    match lease::request_consent(&conn, &cid, &caller, &answer_to, ask, now) {
+                        Ok(_) => Err(LeaseRefusal::Asked(answer_to.label.unwrap_or_else(|| "the owner".to_string()))),
+                        Err(lease::HandoffError::Db(e)) => Err(LeaseRefusal::Db(e)),
+                        Err(other) => Err(LeaseRefusal::Db(format!("{other:?}"))),
+                    }
+                }
+            };
+        }
+        lease_gate(&conn, &cid, this_device, &owner, &caller, now)
     })
     .await
     .unwrap_or_else(|_| Err(LeaseRefusal::Db("internal error".into())));
     match verdict {
         Ok(()) => Ok(()),
+        Err(LeaseRefusal::Asked(who)) => Err((
+            StatusCode::LOCKED,
+            "control_asked",
+            format!("Asked {who} for control of this computer. Waiting for an answer; the agent can act once it's allowed."),
+        )),
         Err(LeaseRefusal::Held(who)) => Err((StatusCode::LOCKED, "computer_controlled_elsewhere", format!("{who} is controlling this computer. Ask them to hand over control."))),
         Err(LeaseRefusal::TakeControlFirst) => Err((
             StatusCode::LOCKED,
@@ -3483,11 +3541,7 @@ mod tests {
 
     fn lease_db() -> rusqlite::Connection {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE computer_control_leases (computer_id TEXT PRIMARY KEY, holder_kind TEXT NOT NULL, holder_id TEXT NOT NULL,
-               holder_label TEXT, device_id TEXT, acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL);",
-        )
-        .unwrap();
+        crate::computer_control_lease::test_schema(&conn);
         conn
     }
 

@@ -686,11 +686,7 @@ mod tests {
         use crate::computer_control_lease::{Holder, HolderKind};
         use crate::computer_toolset::{lease_gate, LeaseRefusal};
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE computer_control_leases (computer_id TEXT PRIMARY KEY, holder_kind TEXT NOT NULL, holder_id TEXT NOT NULL,
-               holder_label TEXT, device_id TEXT, acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL);",
-        )
-        .unwrap();
+        crate::computer_control_lease::test_schema(&conn);
         let agent = |id: &str| Holder { kind: HolderKind::Agent, id: id.into(), label: Some("Agent".into()), device_id: None };
         let now = chrono::Utc::now().timestamp();
         assert_eq!(lease_gate(&conn, "cloud-a", false, "u1", &agent("p:s1"), now), Ok(()));
