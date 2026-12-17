@@ -125,6 +125,15 @@ async fn runtime_vnc_ws_handler(
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_VNC_ADDR.to_string());
     ws.on_upgrade(move |socket| async move {
+        // Control's session (`GET /computers/{id}/session`) lists this socket
+        // under this device's computer while it is open. The token is the
+        // paired owner's (authorize_viewer checked it).
+        let _viewer = crate::computer_ws::register_viewer(
+            crate::computer_ws::THIS_DEVICE_VIEWERS,
+            crate::computer_ws::VIEWER_SCREEN,
+            Some(owner.as_str()),
+            read_only,
+        );
         crate::computer_ws::pump_vnc(socket, "runtime", &addr, None, read_only).await;
     })
 }
