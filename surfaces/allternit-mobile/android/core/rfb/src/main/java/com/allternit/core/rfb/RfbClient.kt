@@ -89,6 +89,8 @@ internal class RfbClient(
 
     fun sendKey(keysym: Long, down: Boolean) = send(RfbClientMessage.keyEvent(keysym, down))
 
+    fun sendCutText(text: String) = send(RfbClientMessage.clientCutText(text))
+
     /** User-initiated close: no reconnect. */
     fun disconnect() {
         intentionallyClosed = true
@@ -307,6 +309,34 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         val c = client ?: return
         if (!allowsInput || state != State.Live) return
         runCatching { c.sendKey(keysym, down) }.onFailure { handleFailure(it) }
+    }
+
+    /** Sets the remote clipboard (ClientCutText); same input gate as keys. */
+    fun sendClipboard(text: String) {
+        val c = client ?: return
+        if (!allowsInput || state != State.Live) return
+        runCatching { c.sendCutText(text) }.onFailure { handleFailure(it) }
+    }
+
+    /** A key combination: every key down in order, then up in reverse (Ctrl+Alt+Del, Cmd+Tab). */
+    fun pressCombo(vararg keysyms: Long) {
+        keysyms.forEach { sendKey(it, true) }
+        keysyms.reversed().forEach { sendKey(it, false) }
+    }
+
+    /** Types [text] as keystrokes (Return for a new line, Tab for a tab); characters with no keysym are skipped. */
+    fun typeText(text: String) {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val keysym = when (cp) {
+                '\n'.code, '\r'.code -> RfbKeysym.RETURN
+                '\t'.code -> RfbKeysym.TAB
+                else -> RfbKeysym.forCodePoint(cp)
+            }
+            keysym?.let { pressCombo(it) }
+            i += Character.charCount(cp)
+        }
     }
 
     /** A full press (down + up) of one button. */

@@ -41,7 +41,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 val result = try {
-                    withTimeout(25_000) { resolve(app, action, data, reply) }
+                    withTimeout(25_000) { resolve(app, action, data, reply, title) }
                 } catch (_: TimeoutCancellationException) {
                     Result.Offline
                 }
@@ -79,6 +79,44 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * Control request buttons: `POST /api/v1/computers/:id/control/handoffs/:hid/accept|decline` (generated client). Allow
+     * replaces the notification with "Allowed until 10:11 · Stop any time"; an answered or expired request just goes.
+     */
+    private suspend fun resolveControl(context: Context, action: String, data: Map<String, String>, title: String): Result {
+        val computerId = data["computer_id"] ?: data["computerId"]
+        val handoffId = data["handoff_id"]
+        if (computerId.isNullOrBlank() || handoffId.isNullOrBlank()) return Result.Invalid
+        AllternitAuth.start(context)
+        if (AllternitAuth.tokenProvider.bearerToken().isNullOrBlank()) return Result.SignedOut
+        val api = com.allternit.core.api.gen.AllternitApi(com.allternit.core.api.ApiClients.okHttp(bearer = AllternitAuth.tokenProvider), com.allternit.core.api.ApiConfig())
+        val r = when (action) {
+            PushNotifications.ACTION_ALLOW -> api.acceptComputerControlHandoff(computerId, handoffId)
+            PushNotifications.ACTION_DECLINE -> api.declineComputerControlHandoff(computerId, handoffId)
+            else -> return Result.Invalid
+        }
+        return when (r) {
+            is com.allternit.core.api.ApiResult.Ok -> {
+                val ends = r.value.grant?.endsAt?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+                if (action == PushNotifications.ACTION_ALLOW) {
+                    val until = ends?.let { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it)) }
+                    PushNotifications.followUp(context, if (until != null) "Allowed until $until · Stop any time in Allternit" else "Allowed · Stop any time in Allternit", title, data)
+                }
+                Result.Done
+            }
+            is com.allternit.core.api.ApiResult.HttpError -> when (r.status) {
+                404, 409, 410 -> Result.AlreadyHandled
+                401 -> Result.SignedOut
+                403 -> Result.Failed
+                502, 503, 504 -> Result.Offline
+                else -> Result.Failed
+            }
+            is com.allternit.core.api.ApiResult.Network -> Result.Offline
+            // The call went through; only the answer is newer than this build.
+            is com.allternit.core.api.ApiResult.Decode -> Result.Done
+        }
+    }
+
     /** MCP event approval buttons (C6): `POST …/events/subscriptions/:subscription_id/runs/:run_id/(approve|deny)` on the push's own computer. */
     private suspend fun resolveMcpEvent(context: Context, action: String, data: Map<String, String>): Result {
         val call = McpEventPush.runCall(data["category"], action, data) ?: return Result.Invalid
@@ -97,7 +135,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun resolve(context: Context, action: String, data: Map<String, String>, reply: String?): Result {
+    private suspend fun resolve(context: Context, action: String, data: Map<String, String>, reply: String?, title: String): Result {
+        if (data["kind"] == "control_request" || data["category"] == PushNotifications.CONTROL_REQUEST) return resolveControl(context, action, data, title)
         // Before the ACI check: an MCP approval also carries run_id.
         if (data["category"] == McpEventPush.MCP_EVENT_APPROVAL) return resolveMcpEvent(context, action, data)
         if (data["approval_id"] != null || data["run_id"] != null) return resolveAci(context, action, data)

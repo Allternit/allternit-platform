@@ -188,6 +188,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/computers/:id/control/request", post(request_computer_control))
         .route("/computers/:id/control/offer", post(offer_computer_control))
         .route("/computers/:id/control/handoffs/:handoff_id/:answer", post(answer_computer_handoff))
+        .route("/computers/:id/control/grants/:grant_id/stop", post(stop_computer_control_grant))
         .route("/computers/:id/screenshot", get(computer_screenshot))
         .route("/computers/:id/mouse", post(computer_mouse))
         .route("/computers/:id/keyboard", post(computer_keyboard))
@@ -1382,6 +1383,36 @@ struct RemoteComputer {
     /// itself) and never viewed over the mesh (its screen isn't served there).
     #[serde(default)]
     cloud_computer: bool,
+    /// LAN facts from the machine's heartbeat (Control plan D8, Wake-on-LAN).
+    /// Kept when a sync leaves them out.
+    #[serde(default, alias = "lanMac")]
+    lan_mac: Option<String>,
+    #[serde(default, alias = "lanSubnet")]
+    lan_subnet: Option<String>,
+    #[serde(default, alias = "lanPublicIp")]
+    lan_public_ip: Option<String>,
+}
+
+/// A reported LAN fact, trimmed and bounded; blank is unknown.
+fn lan_fact(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|v| !v.is_empty()).map(|v| v.chars().take(64).collect())
+}
+
+/// Store this machine's LAN facts on its own this-device rows when its host
+/// sample carries them (host-probe `HostSnapshot.lan`: `mac`, `subnet`,
+/// `publicIp`). Facts a sample leaves out keep their stored value.
+pub(crate) fn store_this_device_lan(conn: &rusqlite::Connection, host_sample: &Value) -> rusqlite::Result<usize> {
+    let lan = &host_sample["lan"];
+    let (mac, subnet, public_ip) = (lan_fact(lan["mac"].as_str()), lan_fact(lan["subnet"].as_str()), lan_fact(lan["publicIp"].as_str()));
+    if mac.is_none() && subnet.is_none() && public_ip.is_none() {
+        return Ok(0);
+    }
+    conn.execute(
+        "UPDATE computers SET lan_mac = COALESCE(?2, lan_mac), lan_subnet = COALESCE(?3, lan_subnet),
+            lan_public_ip = COALESCE(?4, lan_public_ip)
+         WHERE kind = 'local' AND provider = ?1 AND status = 'running'",
+        rusqlite::params![THIS_DEVICE_PROVIDER, mac, subnet, public_ip],
+    )
 }
 
 /// Role of a mirrored cloud computer's peer row (see `RemoteComputer`).
@@ -1439,20 +1470,29 @@ async fn sync_remote_computers(
                     |r| r.get(0),
                 )
                 .optional()?;
+            let (lan_mac, lan_subnet, lan_public_ip) = (
+                lan_fact(remote.lan_mac.as_deref()),
+                lan_fact(remote.lan_subnet.as_deref()),
+                lan_fact(remote.lan_public_ip.as_deref()),
+            );
             let id = match existing {
                 Some(id) => {
                     conn.execute(
-                        "UPDATE computers SET name = ?2, os = ?3, host = ?4, status = ?5, role = ?6 WHERE id = ?1",
-                        rusqlite::params![id, name, remote.os, remote.mesh_ip, status, role],
+                        "UPDATE computers SET name = ?2, os = ?3, host = ?4, status = ?5, role = ?6,
+                            lan_mac = COALESCE(?7, lan_mac), lan_subnet = COALESCE(?8, lan_subnet),
+                            lan_public_ip = COALESCE(?9, lan_public_ip)
+                         WHERE id = ?1",
+                        rusqlite::params![id, name, remote.os, remote.mesh_ip, status, role, lan_mac, lan_subnet, lan_public_ip],
                     )?;
                     id
                 }
                 None => {
                     let id = format!("cmp_{}", uuid::Uuid::new_v4().simple());
                     conn.execute(
-                        "INSERT INTO computers (id, kind, provider, status, owner_type, owner_id, name, os, host, native_id, billing_source, role)
-                         VALUES (?1, 'byo_vps', ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8, 'free', ?9)",
-                        rusqlite::params![id, crate::mesh_bridge::FABRIC_PROVIDER, status, owner, name, remote.os, remote.mesh_ip, native_id, role],
+                        "INSERT INTO computers (id, kind, provider, status, owner_type, owner_id, name, os, host, native_id, billing_source, role,
+                            lan_mac, lan_subnet, lan_public_ip)
+                         VALUES (?1, 'byo_vps', ?2, ?3, 'user', ?4, ?5, ?6, ?7, ?8, 'free', ?9, ?10, ?11, ?12)",
+                        rusqlite::params![id, crate::mesh_bridge::FABRIC_PROVIDER, status, owner, name, remote.os, remote.mesh_ip, native_id, role, lan_mac, lan_subnet, lan_public_ip],
                     )?;
                     id
                 }
@@ -1729,19 +1769,165 @@ async fn this_device_input_gate(
     })
 }
 
-/// Input is allowed when nobody holds control or the caller does.
-async fn control_gate(state: &Arc<AppState>, computer_id: &str, caller: &Holder) -> Result<(), Response> {
+/// The people who answer control asks on this computer and count as its
+/// owner for input (Control plan section 3, Q1): the owner of a personal
+/// computer, the person whose bot owns a bot desktop, and for an org
+/// computer the org's owners and admins plus its place admins (Full on
+/// Computers for the computer's place, `control_rights::place_admins`).
+/// First answer wins.
+pub(crate) fn control_answerers(conn: &rusqlite::Connection, computer: &ComputerResponse) -> rusqlite::Result<Vec<String>> {
+    let mut answerers = answerers_for(conn, &computer.owner_type, &computer.owner_id, computer.bot_id.as_deref())?;
+    if computer.owner_type == "org" {
+        let now = chrono::Utc::now().timestamp();
+        for admin in crate::control_rights::place_admins(conn, &computer.owner_id, computer.group_id.as_deref(), now)? {
+            if !answerers.contains(&admin) {
+                answerers.push(admin);
+            }
+        }
+    }
+    Ok(answerers)
+}
+
+/// Whether `user_id` answers control asks on a computer, without listing
+/// every place admin on each input event. A computer with no answerer at
+/// all on this runtime keeps the rule from before Control (see
+/// [`is_control_answerer`]).
+fn answerer_check(
+    conn: &rusqlite::Connection,
+    owner_type: &str,
+    owner_id: &str,
+    bot_id: Option<&str>,
+    group_id: Option<&str>,
+    user_id: &str,
+) -> rusqlite::Result<bool> {
+    let base = answerers_for(conn, owner_type, owner_id, bot_id)?;
+    if base.iter().any(|a| a == user_id) {
+        return Ok(true);
+    }
+    if owner_type != "org" {
+        return Ok(base.is_empty());
+    }
+    let now = chrono::Utc::now().timestamp();
+    if crate::control_rights::is_place_admin(conn, owner_id, group_id, user_id, now)? {
+        return Ok(true);
+    }
+    Ok(base.is_empty() && crate::control_rights::place_admins(conn, owner_id, group_id, now)?.is_empty())
+}
+
+fn answerers_for(conn: &rusqlite::Connection, owner_type: &str, owner_id: &str, bot_id: Option<&str>) -> rusqlite::Result<Vec<String>> {
+    match owner_type {
+        "org" => {
+            let mut stmt = conn.prepare(
+                "SELECT user_id FROM organization_members
+                 WHERE organization_id = ?1 AND role IN ('owner', 'admin') ORDER BY user_id",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![owner_id], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        }
+        "bot" => {
+            let bot = bot_id.unwrap_or(owner_id);
+            Ok(conn
+                .query_row("SELECT user_id FROM agents WHERE id = ?1", rusqlite::params![bot], |r| r.get::<_, String>(0))
+                .optional()?
+                .into_iter()
+                .collect())
+        }
+        _ => Ok(vec![owner_id.to_string()]),
+    }
+}
+
+/// [`is_control_answerer`] by computer id, for callers with no computer row
+/// in hand (the kernel lease ABI). `None` when there is no such computer.
+pub(crate) fn is_control_answerer_by_id(conn: &rusqlite::Connection, computer_id: &str, user_id: &str) -> rusqlite::Result<Option<bool>> {
+    let row: Option<(String, String, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT owner_type, owner_id, bot_id, group_id FROM computers WHERE id = ?1",
+            rusqlite::params![computer_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((owner_type, owner_id, bot_id, group_id)) = row else {
+        return Ok(None);
+    };
+    answerer_check(conn, &owner_type, &owner_id, bot_id.as_deref(), group_id.as_deref(), user_id).map(Some)
+}
+
+/// Whether `user_id` answers control asks on (and so owns, for input) a
+/// computer they can already see. A computer with no answerer on this
+/// runtime (an org with no owner/admin rows here) keeps the rule it had
+/// before Control, where everyone who sees it may control it, so nobody is
+/// locked out of a computer no one could grant.
+pub(crate) fn is_control_answerer(conn: &rusqlite::Connection, computer: &ComputerResponse, user_id: &str) -> rusqlite::Result<bool> {
+    answerer_check(
+        conn,
+        &computer.owner_type,
+        &computer.owner_id,
+        computer.bot_id.as_deref(),
+        computer.group_id.as_deref(),
+        user_id,
+    )
+}
+
+/// Who a control ask goes to: the owner (by name when known), or for an org
+/// computer the org as the `place_admin` role, where the first admin to
+/// answer wins.
+pub(crate) fn control_ask_target(conn: &rusqlite::Connection, computer: &ComputerResponse) -> rusqlite::Result<(Holder, Option<String>)> {
+    if computer.owner_type == "org" {
+        let holder = Holder { kind: HolderKind::User, id: computer.owner_id.clone(), label: Some("Place admins".to_string()), device_id: None };
+        return Ok((holder, Some("place_admin".to_string())));
+    }
+    let owner = control_answerers(conn, computer)?.into_iter().next().unwrap_or_else(|| computer.owner_id.clone());
+    let label: Option<String> = conn
+        .query_row("SELECT COALESCE(name, email) FROM users WHERE id = ?1", rusqlite::params![owner], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok((Holder { kind: HolderKind::User, id: owner, label, device_id: None }, None))
+}
+
+fn ask_required_response(scope: Option<lease::ControlScope>) -> Response {
+    let message = match scope {
+        Some(lease::ControlScope::Input) => "Your control of this computer doesn't include mouse and keyboard. Ask again with it.",
+        Some(lease::ControlScope::Terminal) => "Your control of this computer doesn't include the terminal. Ask again with it.",
+        Some(lease::ControlScope::Files) => "Your control of this computer doesn't include files. Ask again with it.",
+        None => "Ask the owner for control of this computer first.",
+    };
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "ask_required", "scope": scope, "message": message }))).into_response()
+}
+
+fn forbidden_response(message: &str) -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "forbidden", "message": message }))).into_response()
+}
+
+/// Input gate for mouse and keyboard (`input`), shell (`terminal`) and
+/// upload/download (`files`). The owner, and anyone when the computer has
+/// no answerer here, keeps the old rule: allowed when nobody holds control
+/// or the caller does. Everyone else needs a live grant that covers `scope`
+/// (`computer_control_lease::gate_control`).
+async fn control_gate(
+    state: &Arc<AppState>,
+    computer: &ComputerResponse,
+    user: &AuthUser,
+    caller: &Holder,
+    scope: lease::ControlScope,
+) -> Result<(), Response> {
     let db = state.db.clone();
-    let (id, caller) = (computer_id.to_string(), caller.clone());
+    let (row, user_id, caller) = (computer.clone(), user.user_id.clone(), caller.clone());
     let verdict = tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        lease::check_input(&conn, &id, &caller, chrono::Utc::now().timestamp())
+        let conn = db.connect().map_err(|e| lease::ControlRefusal::Db(e.to_string()))?;
+        let relation = if is_control_answerer(&conn, &row, &user_id).map_err(|e| lease::ControlRefusal::Db(e.to_string()))? {
+            lease::Relation::Owner
+        } else {
+            lease::Relation::Other
+        };
+        lease::gate_control(&conn, &row.id, &caller, relation, scope, chrono::Utc::now().timestamp())
     })
     .await;
     match verdict {
-        Ok(Ok(Ok(()))) => Ok(()),
-        Ok(Ok(Err(held))) => Err(held_response(&held)),
-        Ok(Err(e)) => Err(error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(lease::ControlRefusal::Held(held))) => Err(held_response(&held)),
+        Ok(Err(lease::ControlRefusal::AskRequired)) => Err(ask_required_response(None)),
+        Ok(Err(lease::ControlRefusal::ScopeMissing(scope))) => Err(ask_required_response(Some(scope))),
+        Ok(Err(lease::ControlRefusal::Db(e))) => Err(error_response(StatusCode::INTERNAL_SERVER_ERROR, e)),
         Err(_) => Err(error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error")),
     }
 }
@@ -1777,20 +1963,28 @@ async fn take_computer_control(
     Path(id): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    match fetch_computer(&state, &user, &id).await {
-        Ok(Some(_)) => {}
+    let computer = match fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
         Ok(None) => return error_response(StatusCode::NOT_FOUND, "computer not found"),
         Err(resp) => return resp,
-    }
+    };
     let taker = user_holder(&user, &headers);
-    let db = state.db.clone();
+    let (db, user_id) = (state.db.clone(), user.user_id.clone());
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect().map_err(|e| TakeError::Db(e.to_string()))?;
-        lease::take(&conn, &id, &taker, chrono::Utc::now().timestamp())
+        let now = chrono::Utc::now().timestamp();
+        // Only the owner takes control outright; anyone else needs a live
+        // grant (Allow), and their lease is capped at its end.
+        let owner = is_control_answerer(&conn, &computer, &user_id).map_err(|e| TakeError::Db(e.to_string()))?;
+        if !owner && lease::live_grant(&conn, &id, &taker, now).map_err(|e| TakeError::Db(e.to_string()))?.is_none() {
+            return Ok(None);
+        }
+        lease::take(&conn, &id, &taker, now).map(Some)
     })
     .await;
     match result {
-        Ok(Ok(control)) => Json(json!({ "control": control })).into_response(),
+        Ok(Ok(Some(control))) => Json(json!({ "control": control })).into_response(),
+        Ok(Ok(None)) => ask_required_response(None),
         Ok(Err(TakeError::Held(held))) => held_response(&held),
         Ok(Err(TakeError::Db(e))) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
@@ -1842,6 +2036,56 @@ struct HandoffBody {
     /// Offer only: who to hand control to.
     #[serde(default)]
     to: Option<HandoffRecipient>,
+    /// Control asks (contract `ControlRequestBody`): why, required for
+    /// anyone who is not the owner.
+    #[serde(default)]
+    reason: Option<String>,
+    /// 900, 1800, 3600 or 7200; 1800 when left out.
+    #[serde(default)]
+    duration_secs: Option<i64>,
+    /// input, terminal, files (`shared` here counts as `shared: true`);
+    /// input when left out.
+    #[serde(default)]
+    scopes: Option<Vec<String>>,
+    #[serde(default)]
+    shared: Option<bool>,
+}
+
+/// A hand-off as the contract's `ControlHandoff`, with `handoff` kept
+/// nested for clients that read `{ handoff }`.
+fn handoff_json(handoff: &lease::Handoff) -> Value {
+    let nested = serde_json::to_value(handoff).unwrap_or(Value::Null);
+    let mut out = nested.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("handoff".to_string(), nested);
+    }
+    out
+}
+
+/// The consent ask a non-owner sends, checked against the contract.
+fn consent_ask(body: &HandoffBody) -> Result<lease::ConsentAsk, Response> {
+    let reason = clean_note(body.reason.clone().or_else(|| body.note.clone()))
+        .ok_or_else(|| error_response(StatusCode::BAD_REQUEST, "reason_required"))?;
+    let duration_secs = body.duration_secs.unwrap_or(lease::DEFAULT_GRANT_SECS);
+    if !lease::GRANT_DURATIONS.contains(&duration_secs) {
+        return Err(error_response(StatusCode::BAD_REQUEST, "duration_secs must be 900, 1800, 3600 or 7200"));
+    }
+    let mut shared = body.shared.unwrap_or(false);
+    let mut scopes = Vec::new();
+    for raw in body.scopes.iter().flatten() {
+        match raw.as_str() {
+            "shared" => shared = true,
+            other => match lease::ControlScope::parse(other) {
+                Some(scope) if !scopes.contains(&scope) => scopes.push(scope),
+                Some(_) => {}
+                None => return Err(error_response(StatusCode::BAD_REQUEST, format!("unknown scope `{other}`"))),
+            },
+        }
+    }
+    if scopes.is_empty() {
+        scopes.push(lease::ControlScope::Input);
+    }
+    Ok(lease::ConsentAsk { reason, duration_secs, scopes, shared, to_role: None })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1858,7 +2102,9 @@ fn clean_note(note: Option<String>) -> Option<String> {
     note.map(|n| n.trim().chars().take(500).collect::<String>()).filter(|n| !n.is_empty())
 }
 
-/// Ask whoever controls this computer for control.
+/// Ask for control. The owner asks whoever holds it (as before Control).
+/// Anyone else asks with consent: reason, duration and scopes go to the
+/// owner, or to the place admins of an org computer (Control plan Q1).
 async fn request_computer_control(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1866,21 +2112,62 @@ async fn request_computer_control(
     headers: axum::http::HeaderMap,
     body: Option<Json<HandoffBody>>,
 ) -> Response {
-    match fetch_computer(&state, &user, &id).await {
-        Ok(Some(_)) => {}
+    let computer = match fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
         Ok(None) => return error_response(StatusCode::NOT_FOUND, "computer not found"),
         Err(resp) => return resp,
-    }
+    };
+    let body = body.map(|Json(b)| b).unwrap_or_default();
     let asker = user_holder(&user, &headers);
-    let note = clean_note(body.and_then(|Json(b)| b.note));
-    let db = state.db.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let conn = db.connect().map_err(|e| HandoffError::Db(e.to_string()))?;
-        lease::request_control(&conn, &id, &asker, note, chrono::Utc::now().timestamp())
-    })
-    .await;
+    let (db, user_id) = (state.db.clone(), user.user_id.clone());
+    let (owner, may_ask) = {
+        let (db, row, uid) = (db.clone(), computer.clone(), user_id.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            let conn = db.connect()?;
+            let owner = is_control_answerer(&conn, &row, &uid)?;
+            // Control rights (A2): Custom with "take control" off may not ask.
+            let verdict = crate::control_rights::resolve(
+                &conn,
+                &uid,
+                crate::control_rights::Item::Computer(&row.id),
+                crate::control_rights::Kind::Computers,
+                crate::control_rights::Action::Control(lease::ControlScope::Input),
+                chrono::Utc::now().timestamp(),
+            )?;
+            Ok::<_, rusqlite::Error>((owner, verdict != crate::control_rights::Verdict::Deny))
+        })
+        .await;
+        match checked {
+            Ok(Ok(checked)) => checked,
+            Ok(Err(e)) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        }
+    };
+    if !owner && !may_ask {
+        return forbidden_response("Your rights on this computer don't include taking control.");
+    }
+    let result = if owner {
+        let note = clean_note(body.reason.clone().or(body.note.clone()));
+        tokio::task::spawn_blocking(move || {
+            let conn = db.connect().map_err(|e| HandoffError::Db(e.to_string()))?;
+            lease::request_control(&conn, &id, &asker, note, chrono::Utc::now().timestamp())
+        })
+        .await
+    } else {
+        let mut ask = match consent_ask(&body) {
+            Ok(ask) => ask,
+            Err(resp) => return resp,
+        };
+        tokio::task::spawn_blocking(move || {
+            let conn = db.connect().map_err(|e| HandoffError::Db(e.to_string()))?;
+            let (answer_to, to_role) = control_ask_target(&conn, &computer).map_err(|e| HandoffError::Db(e.to_string()))?;
+            ask.to_role = to_role;
+            lease::request_consent(&conn, &id, &asker, &answer_to, ask, chrono::Utc::now().timestamp())
+        })
+        .await
+    };
     match result {
-        Ok(Ok(handoff)) => (StatusCode::CREATED, Json(json!({ "handoff": handoff }))).into_response(),
+        Ok(Ok(handoff)) => Json(handoff_json(&handoff)).into_response(),
         Ok(Err(e)) => handoff_error_response(e),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
@@ -1921,7 +2208,15 @@ async fn offer_computer_control(
     }
 }
 
-/// Accept or decline a hand-off addressed to the caller.
+enum AnswerError {
+    Handoff(HandoffError),
+    /// A consent ask answered by someone who isn't its owner or place admin.
+    Forbidden,
+}
+
+/// Accept or decline a hand-off addressed to the caller. A consent ask is
+/// answered by the owner or a place admin (first answer wins); Allow
+/// returns the grant with `ends_at` and the asker's lease.
 async fn answer_computer_handoff(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -1933,21 +2228,96 @@ async fn answer_computer_handoff(
         "decline" => false,
         _ => return error_response(StatusCode::NOT_FOUND, "unknown hand-off action"),
     };
-    match fetch_computer(&state, &user, &id).await {
-        Ok(Some(_)) => {}
+    let computer = match fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
         Ok(None) => return error_response(StatusCode::NOT_FOUND, "computer not found"),
         Err(resp) => return resp,
-    }
+    };
     let who = user_holder(&user, &headers);
-    let db = state.db.clone();
+    let (db, user_id) = (state.db.clone(), user.user_id.clone());
     let result = tokio::task::spawn_blocking(move || {
-        let conn = db.connect().map_err(|e| HandoffError::Db(e.to_string()))?;
-        lease::answer_handoff(&conn, &id, &handoff_id, &who, accept, chrono::Utc::now().timestamp())
+        let conn = db.connect().map_err(|e| AnswerError::Handoff(HandoffError::Db(e.to_string())))?;
+        let now = chrono::Utc::now().timestamp();
+        let handoff = lease::pending_handoff(&conn, &id, &handoff_id, now).map_err(AnswerError::Handoff)?;
+        if handoff.is_consent() {
+            if !is_control_answerer(&conn, &computer, &user_id).map_err(|e| AnswerError::Handoff(HandoffError::Db(e.to_string())))? {
+                return Err(AnswerError::Forbidden);
+            }
+            let answered = lease::answer_consent(&conn, &id, &handoff_id, &who, accept, now).map_err(AnswerError::Handoff)?;
+            return Ok((answered.handoff, answered.grant, answered.lease));
+        }
+        let control = lease::answer_handoff(&conn, &id, &handoff_id, &who, accept, now).map_err(AnswerError::Handoff)?;
+        Ok((handoff, None, control))
     })
     .await;
     match result {
-        Ok(Ok(control)) => Json(json!({ "accepted": accept, "control": control })).into_response(),
-        Ok(Err(e)) => handoff_error_response(e),
+        Ok(Ok((handoff, grant, control))) => Json(json!({
+            "accepted": accept,
+            "handoff": handoff,
+            "grant": grant,
+            "control": control,
+        }))
+        .into_response(),
+        Ok(Err(AnswerError::Forbidden)) => forbidden_response("Only the owner or a place admin can answer this ask."),
+        Ok(Err(AnswerError::Handoff(e))) => handoff_error_response(e),
+        Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+    }
+}
+
+/// Whether an agent holder id belongs to `user_id`: a run of theirs on the
+/// Agents wall, or the toolset/agency holder ids made for them.
+fn agent_is_users(conn: &rusqlite::Connection, agent_id: &str, user_id: &str) -> rusqlite::Result<bool> {
+    if agent_id == format!("toolset:{user_id}") || agent_id == format!("agency:{user_id}") {
+        return Ok(true);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM computer_agent_runs WHERE run_id = ?1 AND owner = ?2",
+            rusqlite::params![agent_id, user_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+enum StopRefusal {
+    NotFound,
+    Forbidden,
+}
+
+/// Stop a grant now (owner, place admin or grantee). Revokes it and
+/// releases the grantee's lease.
+async fn stop_computer_control_grant(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path((id, grant_id)): Path<(String, String)>,
+) -> Response {
+    let computer = match fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return error_response(StatusCode::NOT_FOUND, "computer not found"),
+        Err(resp) => return resp,
+    };
+    let (db, user_id) = (state.db.clone(), user.user_id.clone());
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<Result<lease::Grant, StopRefusal>> {
+        let conn = db.connect()?;
+        let Some(grant) = lease::grant_by_id(&conn, &id, &grant_id)? else {
+            return Ok(Err(StopRefusal::NotFound));
+        };
+        let grantee = match grant.grantee_kind {
+            HolderKind::User => grant.grantee_id == user_id,
+            _ => agent_is_users(&conn, &grant.grantee_id, &user_id)?,
+        };
+        if !grantee && !is_control_answerer(&conn, &computer, &user_id)? {
+            return Ok(Err(StopRefusal::Forbidden));
+        }
+        Ok(lease::stop_grant(&conn, &id, &grant_id, &user_id, chrono::Utc::now().timestamp())?.ok_or(StopRefusal::NotFound))
+    })
+    .await;
+    match result {
+        Ok(Ok(Ok(grant))) => Json(grant).into_response(),
+        Ok(Ok(Err(StopRefusal::Forbidden))) => forbidden_response("Only the owner, a place admin or the person it was given to can stop this."),
+        Ok(Ok(Err(StopRefusal::NotFound))) => error_response(StatusCode::NOT_FOUND, "grant not found"),
+        Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
 }
@@ -1985,7 +2355,7 @@ async fn computer_mouse(
     if let Some(resp) = refuse_on_this_device(&computer) {
         return resp;
     }
-    if let Err(resp) = control_gate(&state, &id, &user_holder(&user, &headers)).await {
+    if let Err(resp) = control_gate(&state, &computer, &user, &user_holder(&user, &headers), lease::ControlScope::Input).await {
         return resp;
     }
     touch_computer_activity(&state.db, &id);
@@ -2034,7 +2404,7 @@ async fn computer_keyboard(
     if let Some(resp) = refuse_on_this_device(&computer) {
         return resp;
     }
-    if let Err(resp) = control_gate(&state, &id, &user_holder(&user, &headers)).await {
+    if let Err(resp) = control_gate(&state, &computer, &user, &user_holder(&user, &headers), lease::ControlScope::Input).await {
         return resp;
     }
     touch_computer_activity(&state.db, &id);
@@ -2077,7 +2447,7 @@ async fn computer_shell(
     if let Some(resp) = refuse_on_this_device(&computer) {
         return resp;
     }
-    if let Err(resp) = control_gate(&state, &id, &user_holder(&user, &headers)).await {
+    if let Err(resp) = control_gate(&state, &computer, &user, &user_holder(&user, &headers), lease::ControlScope::Terminal).await {
         return resp;
     }
     touch_computer_activity(&state.db, &id);
@@ -2102,6 +2472,7 @@ async fn computer_upload_file(
     Path(id): Path<String>,
     Query(approval): Query<ApprovalQuery>,
     Query(file_query): Query<FilePathQuery>,
+    headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
     // The guest-path check runs inside upload_desktop_file_core.
@@ -2122,6 +2493,9 @@ async fn computer_upload_file(
         Err(resp) => return resp,
     };
     if let Some(resp) = refuse_on_this_device(&computer) {
+        return resp;
+    }
+    if let Err(resp) = control_gate(&state, &computer, &user, &user_holder(&user, &headers), lease::ControlScope::Files).await {
         return resp;
     }
     touch_computer_activity(&state.db, &id);
@@ -2166,6 +2540,7 @@ async fn computer_download_file(
     Path(id): Path<String>,
     Query(approval): Query<ApprovalQuery>,
     Query(file_query): Query<FilePathQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     // The guest-path check runs inside download_desktop_file_core.
     // Same confirmation policy as the control dispatcher's FileRead, so a
@@ -2186,6 +2561,9 @@ async fn computer_download_file(
         Err(resp) => return resp,
     };
     if let Some(resp) = refuse_on_this_device(&computer) {
+        return resp;
+    }
+    if let Err(resp) = control_gate(&state, &computer, &user, &user_holder(&user, &headers), lease::ControlScope::Files).await {
         return resp;
     }
     touch_computer_activity(&state.db, &id);

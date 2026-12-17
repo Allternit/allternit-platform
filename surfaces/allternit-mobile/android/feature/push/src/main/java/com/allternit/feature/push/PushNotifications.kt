@@ -52,6 +52,11 @@ object PushNotifications {
     const val ACI_BLOCKED = "ACI_BLOCKED"
     /** An AllternitOS kernel approval (data.kind `kernel_approval`). Open only: the exact action is read in the app first. */
     const val KERNEL_APPROVAL = "KERNEL_APPROVAL"
+    /**
+     * Someone (a person or an agent) asks to control one of your computers (data.kind `control_request`, Control contract):
+     * Allow needs the phone unlocked (iOS `.authenticationRequired`), Decline runs from the lock screen.
+     */
+    const val CONTROL_REQUEST = "CONTROL_REQUEST"
     /** The only button on a KERNEL_APPROVAL notification: never Approve or Deny from the notification. */
     val KERNEL_APPROVAL_ACTION_IDS = listOf("OPEN")
 
@@ -65,6 +70,8 @@ object PushNotifications {
     const val ACTION_SNOOZE = "SNOOZE"
     const val ACTION_CONTINUE = "CONTINUE"
     const val ACTION_STOP = "STOP"
+    const val ACTION_ALLOW = "ALLOW"
+    const val ACTION_DECLINE = "DECLINE"
 
     const val KEY_REPLY_TEXT = "allternit.reply"
     /** One id per tag: Android keys a notification by (tag, id). */
@@ -89,7 +96,7 @@ object PushNotifications {
 
     /** The channel for a push's category and `type`. */
     fun channelFor(category: String?, type: String?): String = when {
-        category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == ACI_HUMAN || category == ACI_BLOCKED || category == KERNEL_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL -> CHANNEL_APPROVALS
+        category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == ACI_HUMAN || category == ACI_BLOCKED || category == KERNEL_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL || category == CONTROL_REQUEST -> CHANNEL_APPROVALS
         category == McpEventPush.MCP_EVENT || category == McpEventPush.MCP_WATCH -> CHANNEL_APP_EVENTS
         category == BOT_REPLY || category == AGENT_MESSAGE -> CHANNEL_MESSAGES
         category == RUN_DONE || category == NEEDS_FIX -> CHANNEL_RUNS
@@ -137,7 +144,7 @@ object PushNotifications {
         }
         // One bot's notifications group together (APNs thread-id).
         data["botId"]?.takeIf { it.isNotBlank() }?.let { builder.setGroup("bot-$it") }
-        if (category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL) builder.setCategory(Notification.CATEGORY_REMINDER)
+        if (category == APPROVAL_INLINE || category == APPROVAL_REVIEW || category == ACI_APPROVAL || category == McpEventPush.MCP_EVENT_APPROVAL || category == CONTROL_REQUEST) builder.setCategory(Notification.CATEGORY_REMINDER)
         if (data["type"] == "call") builder.setCategory(Notification.CATEGORY_CALL)
         openIntent(context, tag, data)?.let { builder.setContentIntent(it) }
         actionsFor(context, category, tag, title, data).forEach { builder.addAction(it) }
@@ -187,6 +194,8 @@ object PushNotifications {
             ACI_HUMAN -> listOfNotNull(background(ACTION_CONTINUE, "Continue"), background(ACTION_STOP, "Stop", authRequired = false), foreground(ACTION_OPEN, "Open"))
             ACI_BLOCKED -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
             KERNEL_APPROVAL -> KERNEL_APPROVAL_ACTION_IDS.mapNotNull { foreground(it, "Open") }
+            // Control (phone.jsx "Ask and allow"): Decline works locked, Allow needs the phone unlocked.
+            CONTROL_REQUEST -> listOf(background(ACTION_DECLINE, "Decline", authRequired = false), background(ACTION_ALLOW, "Allow"))
             // MCP app events (C6): Approve needs the phone unlocked (API 31+), Deny runs from the lock screen like iOS.
             McpEventPush.MCP_EVENT, McpEventPush.MCP_WATCH -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
             McpEventPush.MCP_EVENT_APPROVAL -> listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny", authRequired = false))
@@ -210,7 +219,9 @@ object PushNotifications {
     val PASSED_KEYS = setOf("inboxId", "contentHash", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",
         "run_id", "computer_id", "approval_id", "approval_kind", "kind", "subkind", "requestId",
         // MCP event approvals: the run call needs the category, connector and subscription; runtime_id is the push's own computer.
-        "category", "connector", "subscription_id", "runtime_id")
+        "category", "connector", "subscription_id", "runtime_id",
+        // Control requests: Allow / Decline name the handoff on its computer.
+        "handoff_id")
 
     internal fun openIntent(context: Context, key: String, data: Map<String, String>): PendingIntent? {
         val intent = AllternitPush.tapIntent(context, data) ?: return null

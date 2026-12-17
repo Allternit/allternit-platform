@@ -820,6 +820,8 @@
 		A30D5BE36C378AA9E5411B80 /* TreeSitterBashRunestone in Frameworks */ = {isa = PBXBuildFile; productRef = EE167951750124FCF5018A16 /* TreeSitterBashRunestone */; };
 		A33BAD0338578C16E9BE3A7C /* session-start.presence.delta.json in Resources */ = {isa = PBXBuildFile; fileRef = CAC7FD4554C13A33A32F6976 /* session-start.presence.delta.json */; };
 		A3A8BE7D6CC3827E0CC68B71 /* ACIComputersClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065746AA1AAB611D27D806F6 /* ACIComputersClient.swift */; };
+		2FFFB540E46080DD4AA21F71 /* ControlClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8739EE4694E5529936D53D51 /* ControlClient.swift */; };
+		830A242EC6D6DD50CCC1B5A2 /* ControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6506EBC26F15C0185F9A5E5C /* ControlView.swift */; };
 		A41FAAC60D1F060D1D0B2631 /* InterpretReplayCursorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C3E30A1BE6C56D5EF23300 /* InterpretReplayCursorTests.swift */; };
 		A42FA109F70A356AA4C87B28 /* aci_preview_automate_graphite.png in Resources */ = {isa = PBXBuildFile; fileRef = 5AD047B2EDCD344CCA1D8AB7 /* aci_preview_automate_graphite.png */; };
 		A4454E756152D627675C5C53 /* SampleWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29F95ED59F62B5C1DF64FE2 /* SampleWorkspace.swift */; };
@@ -1415,6 +1417,8 @@
 		05FC2D261D44051E04861600 /* CallAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudio.swift; sourceTree = "<group>"; };
 		061243EEA313C5F2D223A999 /* CatalogDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogDetailView.swift; sourceTree = "<group>"; };
 		065746AA1AAB611D27D806F6 /* ACIComputersClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACIComputersClient.swift; sourceTree = "<group>"; };
+		6506EBC26F15C0185F9A5E5C /* ControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlView.swift; sourceTree = "<group>"; };
+		8739EE4694E5529936D53D51 /* ControlClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlClient.swift; sourceTree = "<group>"; };
 		065BE9F8581DD0504FBA0107 /* CloudInstancesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudInstancesStore.swift; sourceTree = "<group>"; };
 		06A3707B4AB92B0B496A40B9 /* IMQuickPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMQuickPanel.swift; sourceTree = "<group>"; };
 		06B360969E6E7F337595712A /* AllternitMessages.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AllternitMessages.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -2849,6 +2853,7 @@
 			children = (
 				2381F311EC679E52A7820C09 /* ACIAgentClient.swift */,
 				065746AA1AAB611D27D806F6 /* ACIComputersClient.swift */,
+				8739EE4694E5529936D53D51 /* ControlClient.swift */,
 				352A7183C3B29D9C37C03C8F /* ComputerAgentsClient.swift */,
 			);
 			path = Services;
@@ -3195,6 +3200,7 @@
 				08180C9AA1AE3EC2B85BC3A1 /* ACICardPreview.swift */,
 				4D1A5E7517F9C1AA870667E7 /* ACIComputerDetailView.swift */,
 				2B32E0565DA7953C599388DC /* ACIComputersPane.swift */,
+				6506EBC26F15C0185F9A5E5C /* ControlView.swift */,
 				043BC56CADC03F5A671D3E53 /* ACIComputerSubagentLine.swift */,
 				4776768AC72546905DC10A9B /* ACIConsoleTerminalFiles.swift */,
 				6CD577FADF6DABC75EFEE188 /* ACIExtensionsView.swift */,
@@ -5689,6 +5695,8 @@
 				8237E220A463135A06E24B56 /* ACIComputerDetailView.swift in Sources */,
 				086FDE2325A0C121541722EF /* ACIComputerSubagentLine.swift in Sources */,
 				A3A8BE7D6CC3827E0CC68B71 /* ACIComputersClient.swift in Sources */,
+				2FFFB540E46080DD4AA21F71 /* ControlClient.swift in Sources */,
+				830A242EC6D6DD50CCC1B5A2 /* ControlView.swift in Sources */,
 				D731DA00E2ABCAC5EA9A1FF6 /* ACIComputersPane.swift in Sources */,
 				0ABC103578A8870EAB8382E1 /* ACIConsoleTerminalFiles.swift in Sources */,
 				BD7F631405D1D2919CF47B8E /* ACIEvent.swift in Sources */,

@@ -11,6 +11,7 @@
     { "name": "chat", "step": 6, "operations": ["agentChat"] },
     { "name": "models", "step": 6, "operations": ["listModels", "listProviders"] },
     { "name": "push", "step": 6, "operations": ["registerDeviceToken", "unregisterDeviceToken"] },
-    { "name": "sign", "step": 6, "operations": ["createSignRequest", "listSignRequests", "getSignRequest", "getSignRequestSignature", "signSignRequest", "declineSignRequest", "cancelSignRequest", "markSignRequestSent"] }
+    { "name": "sign", "step": 6, "operations": ["createSignRequest", "listSignRequests", "getSignRequest", "getSignRequestSignature", "signSignRequest", "declineSignRequest", "cancelSignRequest", "markSignRequestSent"] },
+    { "name": "control", "step": "D1", "operations": ["getControlOverview", "listControlRequests", "listControlTools", "requestComputerControl", "acceptComputerControlHandoff", "declineComputerControlHandoff", "stopComputerControlGrant", "getComputerSession", "wakeComputer"] }
   ]
 }

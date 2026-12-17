@@ -116,6 +116,7 @@ struct ACIComputerDetailCover: View {
                     }
                 }
                 .listRowBackground(Color("FillNeutral"))
+                controlSection
             }
             .filesListStyle()
             .navigationTitle(name)
@@ -151,6 +152,7 @@ struct ACIComputerDetailCover: View {
                     LabeledContent("State", value: stateText)
                     if let wake = model.wakeSetting { LabeledContent("Wake for Files", value: FilesFormat.wakeLabel(wake)) }
                 }
+                controlSection
             }
             .navigationTitle(name)
             .toolbar { ToolbarItem(placement: .topBarLeading) { backButton } }
@@ -198,6 +200,15 @@ struct ACIComputerDetailCover: View {
     }
 
     // MARK: Shared
+
+    /// Control (plan step C1): who is on it, Ask to control (the Ask sheet) and Wake.
+    private var controlSection: some View {
+        Section {
+            ControlComputerControls(computerId: computerId, name: name, isOnline: device?.isOnline ?? !model.isAsleep)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        }
+    }
 
     @ViewBuilder
     private func destination(_ route: FilesRoute) -> some View {

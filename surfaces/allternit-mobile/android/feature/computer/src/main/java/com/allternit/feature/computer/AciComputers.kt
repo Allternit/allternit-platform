@@ -51,12 +51,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -100,6 +96,10 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var openComputer by remember { mutableStateOf<ComputerRecord?>(null) }
     var detail by remember { mutableStateOf<AciDevice?>(null) }
     var browserComputerOpen by remember { mutableStateOf(false) }
+    /** Control (D1): the full Control screen, and the Ask sheet a refused Take control opens (403 ask_required). */
+    var controlOpen by remember { mutableStateOf(false) }
+    var askFor by remember { mutableStateOf<ComputerRecord?>(null) }
+    val controlRequests = if (host.signedIn) rememberControlRequests() else null
     var refreshing by remember { mutableStateOf(false) }
     // Account flag `computers_console` (iOS AccountFlagsClient): off = today's screen, unchanged.
     var consoleOn by remember { mutableStateOf(host.signedIn) }
@@ -146,6 +146,30 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var slowLoad by remember { mutableStateOf(false) }
     LaunchedEffect(agents.loaded) { slowLoad = false; if (!agents.loaded) { delay(1_500); slowLoad = true } }
     val view = LocalView.current
+    val wakeScope = rememberCoroutineScope()
+    val waking = remember { mutableStateListOf<String>() }
+    /** Wake on LAN (D8): `POST /computers/:id/wake` through an online computer on the same network. */
+    val wake: (AciDevice) -> Unit = { d ->
+        if (d.id !in waking) {
+            waking += d.id
+            wakeScope.launch {
+                val computers = (ComputersApi.list() as? ComputersApi.Result.Ok)?.value.orEmpty()
+                val id = (computers.firstOrNull { it.id == d.id } ?: computers.firstOrNull { it.name == d.displayName || (it.host != null && it.host == d.hostname) })?.id ?: d.id
+                val r = ControlApi.wake(id)
+                val err = r.actionError("wake it", "Wake isn't on your server yet.")
+                waking -= d.id
+                if (err == null) {
+                    val via = (r as? com.allternit.core.api.ApiResult.Ok)?.value?.viaHostId
+                    val viaName = via?.let { v -> devices?.firstOrNull { it.id == v }?.displayName }
+                    Haptics.perform(view, Haptics.Kind.Success)
+                    Toast.makeText(layoutContext, if (viaName != null) "Wake sent through $viaName" else "Wake sent", Toast.LENGTH_SHORT).show()
+                } else {
+                    Haptics.perform(view, Haptics.Kind.Warning)
+                    Toast.makeText(layoutContext, err, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val stopAllAgents = {
         // LibraryIconButton already plays the tap haptic.
         agentsStore.stopAll { stopped ->
@@ -233,6 +257,9 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                     onTakeOver = takeOver, takingOver = takingOver, focusRunId = focusRunId, onFocused = { AciNav.focusRunId = null },
                 )
             }
+            // Control (D1, phone.jsx): requests that wait on you first, then the way into Control.
+            controlRequests?.let { ControlRequestsSection(it, devices, Modifier.padding(bottom = 20.dp)) }
+            if (host.signedIn) AciWideButton(DesignR.drawable.ph_sliders_horizontal, "Control", "aciOpenControl") { controlOpen = true }
             AciWideButton(DesignR.drawable.ph_desktop, "View a computer's screen", "aciViewScreen") { pickerOpen = true }
             // Termius-style Quick connect (A6): user@host parses live; Connect opens the Add a computer sheet with it.
             if (host.signedIn) AciQuickConnectField { addText = it }
@@ -277,17 +304,24 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 else -> {
                     val deviceRow: @Composable (AciDevice) -> Unit = { d ->
                         val online = d.status != "offline"
-                        Column(
-                            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Open ${d.displayName}") { detail = d }
-                                .padding(vertical = 16.dp).testTag("aciComputerRow"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(d.displayName, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) AllternitStatic.StatusSuccess else c.textTertiary))
-                                Text(if (online) "Online" else "Offline", color = c.textPrimary, fontSize = 14.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClickLabel = "Open ${d.displayName}") { detail = d }
+                                    .padding(vertical = 16.dp).testTag("aciComputerRow"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(d.displayName, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) AllternitStatic.StatusSuccess else c.textTertiary))
+                                    Text(if (online) "Online" else "Offline", color = c.textPrimary, fontSize = 14.sp)
+                                }
+                                Text(lastSeen(d.lastSeenAt), color = c.textSecondary, fontSize = 13.sp)
                             }
-                            Text(lastSeen(d.lastSeenAt), color = c.textSecondary, fontSize = 13.sp)
+                            // Wake on LAN (D8): offline computers only; the server picks an online computer on the same network.
+                            if (!online && host.signedIn) {
+                                if (d.id in waking) CircularProgressIndicator(Modifier.padding(horizontal = 18.dp).size(18.dp), strokeWidth = 2.dp)
+                                else AciPillButton("Wake", "aciComputerWake", label = "Wake ${d.displayName}") { wake(d) }
+                            }
                         }
                     }
                     if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(shown) { d -> AciRoundedCard(Modifier.fillMaxHeight()) { deviceRow(d) } }
@@ -314,7 +348,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     AciNewPill("Add computer", "aciAddComputer", hidden = rememberAciScrollHidden(scroll)) { if (host.signedIn) addText = "" else pairOpen = true }
     }
     replayAgent?.let { a -> AciAgentReplaySheet(a, loadSteps = { agentsStore.steps(it.runId) }, onDismiss = { replayAgent = null }) }
-    if (pairOpen) AciPairComputerSheet { pairOpen = false }
+    if (pairOpen) AciPairSetupSheet(host.signedIn, onDismiss = { pairOpen = false }, onPaired = { scope.launch { onRefresh() } })
     addText?.let { initial ->
         AciAddComputerSheet(
             backend = host.backend, initial = initial, onDismiss = { addText = null },
@@ -323,7 +357,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         )
     }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }
-    if (pickerOpen) AciComputerScreenSheet(onDismiss = { pickerOpen = false })
+    if (pickerOpen) AciComputerScreenSheet(onDismiss = { pickerOpen = false }, onAskToControl = { askFor = it })
+    if (controlOpen) {
+        Dialog(onDismissRequest = { controlOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            ControlScreen(devices, onBack = { controlOpen = false; controlRequests?.let { it.reload++ } })
+        }
+    }
+    askFor?.let { comp -> AciAskControlSheet(comp.id, comp.name, onDismiss = { askFor = null }) }
     detail?.let { d ->
         Dialog(onDismissRequest = { detail = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             AciComputerDetail(d, onOpenDesktop = { scope.launch { openDesktop(d) } }, onBack = { detail = null })
@@ -331,7 +371,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     }
     openComputer?.let { computer ->
         Dialog(onDismissRequest = { openComputer = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ComputerDriveScreen(computer, backTitle = "Computers", onBack = { openComputer = null })
+            ComputerDriveScreen(computer, backTitle = "Computers", onBack = { openComputer = null }, onAskToControl = { askFor = it })
         }
     }
 }
@@ -399,45 +439,9 @@ internal fun lastSeen(raw: String?): String {
     return "Last seen " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
 }
 
-/** "Add a computer": hero, title, one line and the three numbered steps. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AciPairComputerSheet(onDismiss: () -> Unit) {
-    val c = AllternitTheme.colors
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.bgPanel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).testTag("aciPairSheet"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box {
-                AciPromoHero(AciHero.Pair, height = 176.dp, imageHeight = 92.dp, topRadius = 0.dp)
-                Box(Modifier.padding(16.dp).size(44.dp).clip(CircleShape).background(c.bgPrimary).clickable(onClickLabel = "Close pairing instructions") { onDismiss() },
-                    contentAlignment = Alignment.Center) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
-            }
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Add a computer", color = c.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                Text("Connect a computer to open its desktop from your phone.", color = c.textSecondary, fontSize = 17.sp, lineHeight = 23.sp)
-                Step(1, buildAnnotatedString { append("Install Allternit Desktop on the computer.") })
-                Step(2, buildAnnotatedString {
-                    append("Open it and sign in with the same account you use on this phone. Or open a terminal on the computer and run ")
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp)) { append("gizzi pair") }
-                    append(".")
-                })
-                Step(3, buildAnnotatedString { append("Return to Computers on your phone. Tap your computer to open its live desktop.") })
-            }
-        }
-    }
-}
-
-@Composable
-private fun Step(n: Int, text: androidx.compose.ui.text.AnnotatedString) {
-    val c = AllternitTheme.colors
-    Row(Modifier.padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("$n.", color = c.textPrimary, fontSize = 16.sp, textAlign = TextAlign.End, modifier = Modifier.width(20.dp))
-        Text(text, color = c.textPrimary, fontSize = 16.sp, lineHeight = 22.sp)
-    }
-}
-
 /** "View a computer's screen": any computer (cloud, a bot's, a paired Mac), then its live screen. */
 @Composable
-internal fun AciComputerScreenSheet(onDismiss: () -> Unit) {
+internal fun AciComputerScreenSheet(onDismiss: () -> Unit, onAskToControl: ((ComputerRecord) -> Unit)? = null) {
     val c = AllternitTheme.colors
     var computers by remember { mutableStateOf<List<ComputerRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -455,7 +459,7 @@ internal fun AciComputerScreenSheet(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val d = driving
         if (d != null) {
-            ComputerDriveScreen(d, backTitle = "Computer", onBack = { driving = null })
+            ComputerDriveScreen(d, backTitle = "Computer", onBack = { driving = null }, onAskToControl = onAskToControl)
         } else {
             Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreenPicker")) {
                 DriveTopBar(backTitle = "Back", title = "Computer", onBack = onDismiss)
@@ -672,3 +676,120 @@ private fun AciWorkflowsSection(host: AciHost, runtime: AciDevice?) {
 }
 
 private const val COMPUTERS_LAYOUT_KEY = "allternit-overview-layout:phone:aci-computers"
+
+/** "For how long" (ControlDuration): 15 min, 30 min, 1 hour, 2 hours. */
+private val ASK_DURATIONS = listOf("15 min" to 900L, "30 min" to 1800L, "1 hour" to 3600L, "2 hours" to 7200L)
+
+/**
+ * Ask to control (desktop.jsx AskSheet, iOS ACIComputerDetailView Ask): why, for how long, what you can do, shared control.
+ * `POST /computers/:id/control/request`; the owner (or a place admin for an org computer) gets Allow / Decline. When they
+ * allow, the computer's screen picks up control on its own (its lease poll), so the sheet only says it was sent.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AciAskControlSheet(computerId: String, computerName: String, onDismiss: () -> Unit) {
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    var reason by remember { mutableStateOf("") }
+    var duration by remember { mutableStateOf(1800L) }
+    var input by remember { mutableStateOf(true) }
+    var terminal by remember { mutableStateOf(false) }
+    var files by remember { mutableStateOf(true) }
+    var shared by remember { mutableStateOf(true) }
+    var sending by remember { mutableStateOf(false) }
+    var sent by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scopes = listOfNotNull(
+        if (input) com.allternit.core.api.gen.ControlScope.Input else null,
+        if (terminal) com.allternit.core.api.gen.ControlScope.Terminal else null,
+        if (files) com.allternit.core.api.gen.ControlScope.Files else null,
+    )
+    val canSend = reason.isNotBlank() && scopes.isNotEmpty() && !sending
+    val label = ASK_DURATIONS.firstOrNull { it.second == duration }?.first ?: "30 min"
+    fun send() {
+        if (!canSend) return
+        sending = true
+        error = null
+        scope.launch {
+            val body = com.allternit.core.api.gen.ControlRequestBody(reason = reason.trim(), durationSecs = duration, scopes = scopes, shared = shared)
+            val err = ControlApi.ask(computerId, body).actionError("ask for control", "Asking for control isn't on your server yet.")
+            sending = false
+            if (err == null) { sent = true; Haptics.perform(view, Haptics.Kind.Success) } else { error = err; Haptics.perform(view, Haptics.Kind.Warning) }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgPrimary) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("aciAskControlSheet"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Ask to control $computerName", color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            if (sent) {
+                Row(
+                    Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp).testTag("aciAskSent"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(AllternitStatic.StatusWarning))
+                    Text("Request sent. Waiting for an answer. The screen gives you control as soon as it is allowed.", color = c.textSecondary, fontSize = 14.sp)
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { AciPillButton("Done", "aciAskDone") { onDismiss() } }
+                return@Column
+            }
+            Text("Why", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = reason, onValueChange = { reason = it; error = null }, minLines = 2,
+                placeholder = { Text("What you want to do on it") },
+                modifier = Modifier.fillMaxWidth().testTag("aciAskReason"),
+            )
+            Text("For how long", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ASK_DURATIONS.forEach { (text, secs) ->
+                    val on = secs == duration
+                    Box(
+                        Modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (on) c.fillNeutral else c.bgPrimary)
+                            .border(1.dp, if (on) c.textPrimary else c.borderSubtle, CircleShape)
+                            .clickable(onClickLabel = text) { duration = secs }.padding(horizontal = 12.dp).testTag("aciAskFor$secs"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(text, color = c.textPrimary, fontSize = 13.sp) }
+                }
+            }
+            Text("What you can do", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            AskToggle("Mouse and keyboard", input, "aciAskInput") { input = it }
+            AskToggle("Terminal", terminal, "aciAskTerminal") { terminal = it }
+            AskToggle("Send and get files", files, "aciAskFiles") { files = it }
+            AskToggle("Shared control: the owner keeps mouse and keyboard too", shared, "aciAskShared") { shared = it }
+            Text(
+                "The owner sees your name, role, the time and this reason in the menu bar and on the phone. The session ends after $label or when they tap Stop. It is saved in the activity log.",
+                color = c.textSecondary, fontSize = 13.sp,
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp),
+            )
+            error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.testTag("aciAskError")) }
+            Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                AciPillButton("Cancel", "aciAskCancel") { onDismiss() }
+                Box(
+                    Modifier.heightIn(min = 44.dp).clip(CircleShape).background(if (canSend) c.accentPrimary else c.fillNeutral)
+                        .clickable(enabled = canSend, onClickLabel = "Send request") { send() }.padding(horizontal = 18.dp).testTag("aciAskSend"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sending) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.onAccent)
+                    else Text("Send request", color = if (canSend) c.onAccent else c.textTertiary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AskToggle(title: String, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = title) { onChange(!on) }.testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(
+            checked = on, onCheckedChange = null,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.textPrimary, checkedThumbColor = c.bgPrimary),
+        )
+    }
+}

@@ -1,0 +1,109 @@
+---
+title: "Control contract"
+description: "Endpoints, rights resolution and grant rules behind Control: consent grants, places, rights, overview and wake."
+---
+
+This is the developer contract for Control. The source of truth for shapes is `cmd/allternit-api/openapi/app-v1.yaml`.
+
+## Status
+
+Step A1 implements migration V346 (`cmd/allternit-api/migrations/V346__control_consent_places_rights.sql`) and these endpoints, in `cmd/allternit-api/src/computer_routes.rs`:
+
+- `POST /computers/{id}/control/request`
+- `POST /computers/{id}/control/handoffs/{hid}/accept` and `decline`
+- `POST /computers/{id}/control/grants/{gid}/stop`
+
+A1 also gates input on consent: the REST control routes, the `computer_*` tools and agency effects (`computer_control::execute_computer_tool`), the toolset, and the kernel `lease.acquire`.
+
+Step A2 implements these, in `cmd/allternit-api/src/control_routes.rs`, with the rights rules in `cmd/allternit-api/src/control_rights.rs`:
+
+- `GET`, `POST /control/places` and `PATCH`, `DELETE /control/places/{id}`
+- `GET`, `PUT /control/roles/{id}/rights` and `GET`, `PUT /control/people/{user_id}/rights`
+- `GET`, `PUT /computers/{id}/standing-permissions`
+- `GET`, `POST /control/saved-views` and `DELETE /control/saved-views/{id}`
+- `POST /control/pairing-codes`
+
+A2 adds two tables to V346: `control_person_rights` (one person's own per-place rights) and `control_person_schedules`.
+
+These are still planned, and their operations name `planned (control contract, step 0.1)` as the handler:
+
+- `GET /control/requests`
+- `GET /control/overview`
+- `GET /control/tools`
+- `GET /computers/{id}/session`
+- `POST /computers/{id}/wake` and `GET`, `POST /control/wake-targets`
+
+All routes live under `/api/v1`. Every mutating route writes to computer history (audit). Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+
+## Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /computers/{id}/control/request` | Ask for control. Adds `reason` (required), `duration_secs` (900, 1800, 3600 or 7200), `scopes` (input, terminal, files) and `shared`. `note` and `to` stay for compatibility. |
+| `POST /computers/{id}/control/handoffs/{hid}/accept` and `decline` | Accept creates a grant plus a lease. The response carries `grant` with `ends_at`. |
+| `POST /computers/{id}/control/grants/{gid}/stop` | Owner or grantee. Revokes the grant and releases the lease. |
+| `GET /control/requests` | Pending control asks, pairing asks and agent approvals. |
+| `GET /control/overview` | Places with per-kind counts, a 48-slot health series and `needs_attention`. Filters: org, place, status, last_seen. |
+| `GET /control/tools` | Connectors, MCP servers, secrets (names only), SSH hosts and the extension. `last_used_at` is null when unknown. |
+| `GET`, `POST /control/places` and `PATCH`, `DELETE /control/places/{id}` | Places are computer groups plus place items. `PATCH` with `items` replaces them. Deleting a place returns its items to unplaced. |
+| `GET`, `PUT /control/roles/{id}/rights` and `GET`, `PUT /control/people/{user_id}/rights` | Per-place levels (view, full, custom), device rights and a schedule. A role's answer also lists `who_has_it`: its Allternit groups and their members. |
+| `POST /control/pairing-codes` | A pairing code for the Add computer sheet. See [Pairing codes from Control](#pairing-codes-from-control). |
+| `GET /computers/{id}/session` | Lease holder, active grant, viewers, agent version, os, uptime and resolution. |
+| `POST /computers/{id}/wake` | Wake on LAN through an online computer in the same place and subnet. |
+| `GET`, `POST /control/wake-targets` | Wake targets for devices with no agent. |
+| `GET`, `PUT /computers/{id}/standing-permissions` | Menu-bar switches `remote_control_open` and `agents_may_use`. Anyone who sees the computer reads them; only the people who answer its control asks change them. |
+| `GET`, `POST /control/saved-views` and `DELETE /control/saved-views/{id}` | Saved views. |
+
+## Grant shape
+
+A grant is `{id, computer_id, grantee_kind, grantee_id, grantee_label, granted_by, reason, scopes, shared, starts_at, ends_at}`. `grantee_kind` is user or agent. A grant is separate from the lease: the lease is a 120 second renewable lock, the grant is consent with a hard end.
+
+## Rights resolution
+
+`resolve(user, item, kind, action)` returns Allow, Ask or Deny, in this order:
+
+1. The owner always gets Allow.
+2. Device rights override place rights, and place rights override the all-places rights (`place_id` null).
+3. A schedule outside its window (`days`, `start_min`, `end_min`, `tz`) downgrades the result to View.
+4. For control, anyone who is not the owner gets Ask unless a live grant covers the action's scope.
+
+How the levels combine:
+
+- A person holds a role through the Allternit groups (`rbac_groups`) the role is in. There is no Google group sync.
+- At each level (device, place, all places), the person's own rights override their roles' rights. Among roles, the highest level wins (view, then custom, then full), and custom toggles are merged.
+- Each right is checked against its own schedule (the role's, or the person's), before levels combine.
+- Org owners and admins hold Full everywhere. A member with no rights row gets View.
+- View allows looking. Full allows changing (Manage). Custom allows changing only with the `manage` toggle on. Custom with `take_control` off refuses a control ask (403 `forbidden`).
+
+Who may change rights: the org's owners and admins, or someone with Full on People for all places. That person may not change a role they hold or their own rights. Places need Full on Computers: for all places to create or delete one, for the place to change it.
+
+Scopes map from actions: mouse and keyboard to `input`, shell to `terminal`, upload and download to `files`. Lease renewal is capped at `grant.ends_at`, so the time limit is enforced on the server.
+
+`agents_may_use` is on by default. While it is on, the owner's own agents keep the legacy rule that no live lease means input is allowed. Other agents ask like people, with the run's goal as the reason. A toolset call that has to ask answers 423 `control_asked`.
+
+## Who answers and who counts as owner
+
+The function `control_answerers(computer)` in `computer_routes.rs` decides who answers asks:
+
+- A personal computer: its owner.
+- A bot desktop: the person whose bot owns it.
+- An org computer: the org's owners and admins (`organization_members`), plus its place admins: everyone with Full on Computers for the computer's place (for a computer with no place, for all places), inside their schedule (`control_rights::place_admins`).
+
+The first answer wins. Answerers count as the owner for input. An org computer with no owner or admin rows on this runtime keeps the rule from before Control: anyone who can see it may control it.
+
+Upload and download (`files`) check consent only. They never take or check the lease, so the owner can still move files while their own agent drives. Anyone else needs a live grant with `files`.
+
+## Pairing codes from Control
+
+`POST /control/pairing-codes` reuses the account pairing codes in cloud-api (`POST /api/v1/computers/pairing-codes` in `cmd/allternit-cloud-api/src/routes/paired_computers.rs`). It does not make a second kind of code.
+
+1. Control asks cloud-api for a code with the caller's bearer. When cloud-api refuses that bearer (a local session token) and the caller is this runtime's paired owner, it retries with the runtime's device token.
+2. The code is `XXXX-XXXX`, single use, and valid for 10 minutes. The answer carries `code`, `expires_at`, `command` (`gizzi pair`), `install_command`, `code_command` (`allternit computer pair <code>`) and `redeem_path`.
+3. The computer enters the code, from `allternit computer pair` or the Desktop tray's "Pair with a code". Either one redeems it at cloud-api `POST /api/v1/computers/pair`.
+4. The Add computer sheet shows "Waiting for the computer to enter the code" until a new computer appears in `GET /api/v1/computers/paired`.
+
+This is the reverse of runtime pairing (`gizzi pair`), where the computer shows a code and a signed-in device approves it. Both paths land in the same Computers row (see [Computer pairing](/dev/computer-pairing)).
+
+## Audit
+
+Every A2 write adds a row to `computer_access_logs` (`computer_audit`). There is one row for each computer the change touches. There is also one row with an empty computer id for the change itself. The kinds are `control_place`, `control_rights`, `control_standing`, `control_saved_view` (org views only) and `control_pairing_code`.

@@ -171,6 +171,22 @@ pub fn lease(k: &SqlAuthority, caller: &Caller, req: LeaseRequest) -> Result<Lea
             if !allow_check_exists(&conn, owner, &body.check_id)? {
                 return Err(deny(ErrorCode::Denied, "no ALLOW check for this lease", json!({ "event": "acquire", "computer_id": computer, "check_id": body.check_id })));
             }
+            // Control consent (Control plan A1): an account that doesn't own
+            // the computer (or answer for it) needs a live grant covering
+            // input for this holder. The owner and the owner's agents are
+            // unchanged; the lease `take` writes is capped at the grant's end.
+            if crate::computer_routes::is_control_answerer_by_id(&conn, &computer, owner).map_err(store)? == Some(false) {
+                let covered = ccl::live_grant(&conn, &computer, &holder, now)
+                    .map_err(store)?
+                    .is_some_and(|g| g.covers(ccl::ControlScope::Input));
+                if !covered {
+                    return Err(deny(
+                        ErrorCode::Denied,
+                        "ask_required: ask the owner for control of this computer first",
+                        json!({ "event": "acquire", "computer_id": computer, "holder": body.holder, "reason": "ask_required" }),
+                    ));
+                }
+            }
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store)?;
             append_in_tx(
                 &tx,

@@ -657,6 +657,41 @@ final class ACIComputersClient: Sendable {
         _ = try await cloud("api/v1/computers/paired/\(enc)", method: "DELETE")
     }
 
+    // MARK: Pairing codes (cloud-api paired_computers.rs)
+
+    /// `POST /api/v1/computers/pairing-codes`: a single-use code, valid for 10 minutes.
+    /// `codeCommand` is `allternit computer pair <code>` (Linux and headless machines).
+    struct PairingCode: Decodable, Sendable, Equatable {
+        let code: String
+        let expiresAt: String
+        let codeCommand: String?
+        let installCommand: String?
+
+        var expiryDate: Date? { ACIDates.parse(expiresAt) }
+    }
+
+    func createPairingCode() async throws -> PairingCode {
+        let data = try await cloud("api/v1/computers/pairing-codes", method: "POST")
+        guard let code = try? JSONDecoder().decode(PairingCode.self, from: data), !code.code.isEmpty else {
+            throw Failure.server("Couldn't get a pairing code. Try again.")
+        }
+        return code
+    }
+
+    /// One row of `GET /api/v1/computers/paired` (a code redemption adds one).
+    struct PairedComputer: Decodable, Sendable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let os: String?
+    }
+
+    private struct PairedEnvelope: Decodable { let computers: [ACILossy<PairedComputer>]? }
+
+    func listPaired() async throws -> [PairedComputer] {
+        let data = try await cloud("api/v1/computers/paired")
+        return ((try? JSONDecoder().decode(PairedEnvelope.self, from: data))?.computers ?? []).compactMap(\.value)
+    }
+
     // MARK: Plumbing
 
     private func cloud(_ path: String, method: String = "GET", body: Data? = nil, authFailure: Bool = false) async throws -> Data {

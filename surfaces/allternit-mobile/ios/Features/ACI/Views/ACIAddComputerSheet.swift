@@ -138,15 +138,15 @@ struct ACIQuickConnectField: View {
 
 // MARK: - Add a computer
 
-/// "Add a computer": the one field + chips, Save & connect with every real
-/// state, Found on your network, and the one-tap tiles (Import
-/// ~/.ssh/config, Pair, Cloud). `onSaved` re-reads the console list after a
-/// host is saved; `onPair` / `onCloud` close this sheet and open the
-/// existing pairing steps / hosted-computer flow.
+/// "Add a computer": a pairing code with the steps per OS (Control plan C1),
+/// the one field + chips, Save & connect with every real state, Found on
+/// your network, and the one-tap tiles (Import ~/.ssh/config, Pair, Cloud).
+/// `onSaved` re-reads the console list after a host is saved or a computer
+/// pairs; Pair scrolls to the code; `onCloud` closes this sheet and opens the
+/// hosted-computer flow.
 struct ACIAddComputerSheet: View {
     let initial: String
     var onSaved: () -> Void = {}
-    var onPair: () -> Void = {}
     var onCloud: () -> Void = {}
 
     private enum Load<T> {
@@ -203,10 +203,19 @@ struct ACIAddComputerSheet: View {
     }
     private var shown: SSHConnectAnswer? { current != nil ? result : nil }
 
+    /// Opened from the Add pill (empty field): pairing with a code leads; from
+    /// Quick connect (a host typed) the SSH field leads and pairing follows.
+    private var pairFirst: Bool { initial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
+                if pairFirst {
+                    pairSection
+                    sectionLabel("Or connect over SSH")
+                }
                 field
                 if !text.trimmingCharacters(in: .whitespaces).isEmpty && parsed == nil {
                     Text("Type a host, like deploy@box.example.com:2200.")
@@ -224,15 +233,20 @@ struct ACIAddComputerSheet: View {
                 if shown?.success == true {
                     HStack { Spacer(); ACIPillButton(title: "Done") { dismiss() }.accessibilityIdentifier("aciAddDone") }
                 }
+                if !pairFirst {
+                    sectionLabel("Pair with a code")
+                    pairSection
+                }
                 sectionLabel("Found on your network")
                 foundSection
                 sectionLabel("One tap")
-                tiles
+                tiles(proxy)
                 if importOpen, case .ok(let cf) = config { importList(cf.hosts) }
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 28)
+        }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color("BgPanel").ignoresSafeArea())
@@ -541,11 +555,18 @@ struct ACIAddComputerSheet: View {
         }
     }
 
-    private var tiles: some View {
+    /// Pairing code, per-OS steps, download link and the waiting state (Control plan C1).
+    private var pairSection: some View {
+        ACIPairCodeSection(onPaired: onSaved)
+            .id("aciAddPairSection")
+    }
+
+    private func tiles(_ proxy: ScrollViewProxy) -> some View {
         HStack(alignment: .top, spacing: 8) {
             importTile
+            // The code is in this sheet now: Pair scrolls to it.
             tile(icon: "link", title: "Pair", sub: "a Mac or PC with a code", enabled: true) {
-                dismiss(); onPair()
+                withAnimation(PolishTokens.sheet) { proxy.scrollTo("aciAddPairSection", anchor: .top) }
             }
             .accessibilityIdentifier("aciAddTilePair")
             tile(icon: "cloud", title: "Cloud", sub: "Get a hosted computer", enabled: true) {
@@ -793,6 +814,214 @@ struct ACIAddComputerSheet: View {
                 }
             } catch {
                 copy = (false, SSHConnectionsClient.off(error).message)
+            }
+        }
+    }
+}
+
+// MARK: - Pair with a code
+
+/// "Pair a Mac or PC": a single-use code from `POST /api/v1/computers/pairing-codes`
+/// (valid 10 minutes) with Copy, the steps for macOS / Windows / Linux, the
+/// download link with requirements, and a waiting line that turns into
+/// "Paired" when `GET /api/v1/computers/paired` lists a new computer. It reads
+/// only while the sheet is open.
+struct ACIPairCodeSection: View {
+    var onPaired: () -> Void = {}
+
+    enum OS: String, CaseIterable, Identifiable {
+        case macOS, Windows, Linux
+        var id: String { rawValue }
+    }
+
+    @State private var os: OS = .macOS
+    @State private var code: ACIComputersClient.PairingCode? = nil
+    @State private var error: String? = nil
+    @State private var nonce = 0
+    @State private var copied = false
+    @State private var paired: ACIComputersClient.PairedComputer? = nil
+    @State private var now = Date()
+
+    private var expired: Bool { code?.expiryDate.map { $0 <= now } ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(expiryLine).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            codeRow
+            osPicker
+            steps
+            downloadLine
+            statusLine
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("FillNeutral")))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aciAddPairCode")
+        .task(id: nonce) { await mint() }
+        .task(id: code?.code) { await watch() }
+    }
+
+    private var expiryLine: String {
+        guard let date = code?.expiryDate else { return "Pairing code · valid for 10 minutes" }
+        let left = Int(date.timeIntervalSince(now) / 60)
+        if left <= 0 { return "Pairing code · expired" }
+        return left >= 9 ? "Pairing code · valid for 10 minutes" : "Pairing code · \(left + 1) min left"
+    }
+
+    private var codeRow: some View {
+        HStack(spacing: 8) {
+            if let code {
+                Text(code.code)
+                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                    .tracking(2)
+                    .foregroundColor(expired ? Color("TextTertiary") : Color("TextPrimary"))
+                    .textSelection(.enabled)
+                    .accessibilityLabel("Pairing code \(code.code.map(String.init).joined(separator: " "))")
+                Spacer(minLength: 8)
+                if expired {
+                    Button("New code") { nonce += 1 }.font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                } else {
+                    Button(copied ? "Copied" : "Copy") {
+                        UIPasteboard.general.string = code.code
+                        Haptics.light()
+                        copied = true
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                    .accessibilityIdentifier("aciAddPairCopy")
+                }
+            } else if let error {
+                Text(error).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Try again") { nonce += 1 }.font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            } else {
+                Text("Getting a code…").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPrimary")))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+    }
+
+    private var osPicker: some View {
+        HStack(spacing: 4) {
+            ForEach(OS.allCases) { item in
+                Button { os = item } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 13, weight: os == item ? .semibold : .regular))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(os == item ? Color("BgPrimary") : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(os == item ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color("TextPrimary").opacity(0.05)))
+    }
+
+    private var stepLines: [String] {
+        switch os {
+        case .macOS:
+            return ["Install Allternit Desktop for macOS.",
+                    "Click the Allternit icon in the menu bar, then Remote control, then Enter code.",
+                    "Allow Screen Recording and Accessibility when macOS asks."]
+        case .Windows:
+            return ["Install Allternit Desktop for Windows.",
+                    "Click the Allternit icon in the tray, then Remote control, then Enter code.",
+                    "Allow the Windows prompt for input control."]
+        case .Linux:
+            return ["Install: \(code?.installCommand ?? "npm install -g @allternit/gizzi-code")",
+                    "Run: \(code?.codeCommand ?? "allternit computer pair <code>")",
+                    "Keep it running: allternit computers serve"]
+        }
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(stepLines.enumerated()), id: \.offset) { i, line in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(i + 1)")
+                        .font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color("BgPrimary")))
+                    Text(line)
+                        .font(.system(size: 13.5, design: os == .Linux && i < 2 ? .monospaced : .default))
+                        .foregroundColor(Color("TextPrimary"))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var downloadLine: some View {
+        (Text("Not installed? ")
+         + Text("[Download Allternit Desktop](https://www.allternit.com/download)")
+         + Text(" · macOS 14+, Windows 11, Ubuntu 22.04+"))
+            .font(.system(size: 12))
+            .foregroundColor(Color("TextTertiary"))
+            .tint(Color("TextPrimary"))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        if let paired {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.statusSuccess)
+                Text("Paired: \(paired.name). It shows in Computers now.")
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            }
+            .accessibilityIdentifier("aciAddPairDone")
+        } else if code != nil && !expired {
+            HStack(spacing: 8) {
+                ControlPulseDot()
+                Text("Waiting for the computer to enter the code…")
+                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            }
+            .accessibilityIdentifier("aciAddPairWaiting")
+        }
+    }
+
+    private func mint() async {
+        copied = false
+        error = nil
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") {
+            let exp = ISO8601DateFormatter().string(from: Date().addingTimeInterval(600))
+            code = .init(code: "7K2Q-9XPM", expiresAt: exp, codeCommand: "allternit computer pair 7K2Q-9XPM",
+                         installCommand: "npm install -g @allternit/gizzi-code")
+            return
+        }
+        #endif
+        do { code = try await ACIComputersClient.shared.createPairingCode() }
+        catch is CancellationError { }
+        catch { self.error = (error as? LocalizedError)?.errorDescription ?? "Couldn't get a pairing code." }
+    }
+
+    /// Polls the paired list every 3 s while the code is live; a new id means it worked.
+    private func watch() async {
+        guard code != nil else { return }
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") { return }
+        #endif
+        let before = Set(((try? await ACIComputersClient.shared.listPaired()) ?? []).map(\.id))
+        while !Task.isCancelled, paired == nil {
+            try? await Task.sleep(for: .seconds(3))
+            now = Date()
+            if expired { return }
+            if let list = try? await ACIComputersClient.shared.listPaired(),
+               let fresh = list.first(where: { !before.contains($0.id) }) {
+                Haptics.success()
+                paired = fresh
+                onPaired()
             }
         }
     }

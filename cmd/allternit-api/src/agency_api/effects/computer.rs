@@ -112,12 +112,17 @@ fn agent_holder(owner: &str) -> crate::computer_control_lease::Holder {
     }
 }
 
+/// Prefix of the error when the owner turned `agents_may_use` off: the agent
+/// asked for control (Control plan D4) and waits for the answer.
+pub const ASKED_PREFIX: &str = "423 control_asked";
+
 /// Agent input on this Mac takes the control lease first, the same rule as
 /// a person's input (`computer_routes::this_device_input_gate`) and cloud
 /// computers. A person who took over keeps control: the agent gets 423.
+/// With `agents_may_use` off, the agent asks the owner like a person would.
 async fn this_mac_agent_lease(st: &crate::AppState, owner: &str) -> Result<()> {
     let (db, owner) = (st.db.clone(), owner.to_string());
-    let verdict = tokio::task::spawn_blocking(move || -> Result<std::result::Result<(), crate::computer_control_lease::Lease>> {
+    let verdict = tokio::task::spawn_blocking(move || -> Result<std::result::Result<(), AgentLeaseRefusal>> {
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
             "SELECT id FROM computers WHERE kind = 'local' AND provider = ?1 AND owner_type = 'user'
@@ -127,20 +132,36 @@ async fn this_mac_agent_lease(st: &crate::AppState, owner: &str) -> Result<()> {
             .query_map(rusqlite::params![crate::computer_routes::THIS_DEVICE_PROVIDER, owner], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         let now = chrono::Utc::now().timestamp();
-        match crate::computer_control_lease::take_all_for_agent(&conn, &ids, &agent_holder(&owner), now) {
-            Ok(_) => Ok(Ok(())),
-            Err(crate::computer_control_lease::TakeError::Held(lease)) => Ok(Err(lease)),
+        let person = crate::computer_control_lease::Holder {
+            kind: crate::computer_control_lease::HolderKind::User,
+            id: owner.clone(),
+            label: None,
+            device_id: None,
+        };
+        let reason = "An agent run wants to use this computer's mouse and keyboard.";
+        match crate::computer_control_lease::take_all_for_agent(&conn, &ids, &agent_holder(&owner), &person, reason, now) {
+            Ok(crate::computer_control_lease::AgentTake::Taken(_)) => Ok(Ok(())),
+            Ok(crate::computer_control_lease::AgentTake::Asked(_)) => Ok(Err(AgentLeaseRefusal::Asked)),
+            Err(crate::computer_control_lease::TakeError::Held(lease)) => Ok(Err(AgentLeaseRefusal::Held(lease))),
             Err(crate::computer_control_lease::TakeError::Db(e)) => Err(anyhow!(e)),
         }
     })
     .await
     .map_err(|e| anyhow!("control lease check failed: {e}"))??;
-    verdict.map_err(|lease| {
-        anyhow!(
+    verdict.map_err(|refusal| match refusal {
+        AgentLeaseRefusal::Held(lease) => anyhow!(
             "{LOCKED_PREFIX}: {} is controlling this computer. The agent can act again when they hand control back.",
             lease.holder.label.unwrap_or_else(|| "Someone else".into())
-        )
+        ),
+        AgentLeaseRefusal::Asked => anyhow!(
+            "{ASKED_PREFIX}: agents need permission on this computer. The agent asked for control and can act once it's allowed."
+        ),
     })
+}
+
+enum AgentLeaseRefusal {
+    Held(crate::computer_control_lease::Lease),
+    Asked,
 }
 
 /// Run the actions on `target`, on behalf of `owner`. `key` is the effect's

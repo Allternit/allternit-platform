@@ -1387,6 +1387,663 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ComputerControlReleased" }
         default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/control/request:
+    post:
+      operationId: requestComputerControl
+      summary: Ask to control a computer
+      description: |
+        Creates a control handoff routed to the owner, or to place admins for org computers.
+        `reason` is required for people and agents. `note` and `to` stay for compatibility.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_routes.rs request_computer_control
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlRequestBody" }
+      responses:
+        "200":
+          description: The pending handoff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlHandoff" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/control/handoffs/{hid}/accept:
+    post:
+      operationId: acceptComputerControlHandoff
+      summary: Accept a control handoff
+      description: |
+        Owner or place admin only. Accept creates a grant plus a lease; the response carries `grant.ends_at`.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_routes.rs answer_computer_handoff
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: hid, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The decision. `grant` is set on accept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlHandoffResult" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/control/handoffs/{hid}/decline:
+    post:
+      operationId: declineComputerControlHandoff
+      summary: Decline a control handoff
+      description: |
+        Owner or place admin only.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_routes.rs answer_computer_handoff
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: hid, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The decision. `grant` is set on accept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlHandoffResult" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/control/grants/{gid}/stop:
+    post:
+      operationId: stopComputerControlGrant
+      summary: Stop a control grant
+      description: |
+        Owner or grantee. Revokes the grant and releases the lease.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_routes.rs stop_computer_control_grant
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: gid, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The revoked grant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlGrant" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/requests:
+    get:
+      operationId: listControlRequests
+      summary: Pending control asks, pairing asks and agent approvals
+      description: |
+        Each item carries requester name, role, place, reason, duration, scopes and asked_at.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Control]
+      parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRequestList" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/overview:
+    get:
+      operationId: getControlOverview
+      summary: Control overview
+      description: |
+        Server-side merge of console alerts, offline computers, subscription caps and pending requests. One call for every surface.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Control]
+      parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
+        - { name: place, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string } }
+        - { name: last_seen, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlOverview" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/tools:
+    get:
+      operationId: listControlTools
+      summary: Connectors, MCP servers, secrets, SSH hosts and the extension
+      description: |
+        Secrets are names only. `last_used_at` is null when unknown, so the UI hides it.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Control]
+      parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlToolList" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/places:
+    get:
+      operationId: listControlPlaces
+      summary: List places
+      description: |
+        A place is a computer group (computer_groups, owner_type org) plus place items.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs list_places_route
+      tags: [Control]
+      parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlPlaceList" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createControlPlace
+      summary: Create a place
+      description: |
+        Needs Full on Computers for all places. A solo account (no org) makes its own places. 409 `place_exists`.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs create_place_route
+      tags: [Control]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlPlaceInput" }
+      responses:
+        "200":
+          description: The new place.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlPlace" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/places/{id}:
+    patch:
+      operationId: updateControlPlace
+      summary: Rename a place or change its items
+      description: |
+        `items` replaces the place's items (`{item_kind, item_id}`).
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs update_place_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlPlaceInput" }
+      responses:
+        "200":
+          description: The updated place.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlPlace" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteControlPlace
+      summary: Delete a place
+      description: |
+        Items return to unplaced.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_place_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlOk" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/roles/{id}/rights:
+    get:
+      operationId: getControlRoleRights
+      summary: Rights of a role
+      description: |
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs get_role_rights_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRights" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putControlRoleRights
+      summary: Replace the rights of a role
+      description: |
+        Replaces per-place levels, device rights and the schedule. Needs the org's owner or admin, or Full on People
+        for all places (who may not change a role they hold). `who_has_it` is read only.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs put_role_rights_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlRights" }
+      responses:
+        "200":
+          description: The stored rights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRights" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/people/{user_id}/rights:
+    get:
+      operationId: getControlPersonRights
+      summary: Rights of one person (their own, not their roles')
+      description: |
+        Any member of the org reads them. 404 `not_member`.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs get_person_rights_route
+      tags: [Control]
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRights" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putControlPersonRights
+      summary: Replace the rights of one person
+      description: |
+        Overrides the person's role rights at the same level (device, place, all places). Needs the org's owner
+        or admin, or Full on People for all places (not for your own rights). 422 `not_member`.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs put_person_rights_route
+      tags: [Control]
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlRights" }
+      responses:
+        "200":
+          description: The stored rights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRights" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/session:
+    get:
+      operationId: getComputerSession
+      summary: Live session facts of a computer
+      description: |
+        Lease holder, active grant, viewers (from computer_ws connections), agent version, os, uptime and resolution.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComputerSession" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/wake:
+    post:
+      operationId: wakeComputer
+      summary: Wake a computer (Wake on LAN)
+      description: |
+        The API picks an online computer in the same place with the same `lan_subnet` and `lan_public_ip` (or `via_host_id`) and sends a typed `wol.send {mac}` host action. Needs Full on Computers for the place.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlWakeBody" }
+      responses:
+        "202":
+          description: Wake sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlWakeResult" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/wake-targets:
+    get:
+      operationId: listControlWakeTargets
+      summary: Wake targets (devices with no agent)
+      description: |
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Control]
+      parameters:
+        - { name: place, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlWakeTargetList" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createControlWakeTarget
+      summary: Add a wake target
+      description: |
+        Needs Full on Computers for the place.
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: planned (control contract, step 0.1)
+      tags: [Control]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlWakeTargetInput" }
+      responses:
+        "200":
+          description: The new target.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlWakeTarget" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/standing-permissions:
+    get:
+      operationId: getComputerStandingPermissions
+      summary: Read the menu-bar switches
+      description: |
+        Anyone who can see the computer. No row means the defaults: `remote_control_open` off, `agents_may_use` on.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs get_standing_route
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlStandingPermissions" }
+        "404":
+          description: No such computer, or not one the caller can see.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putComputerStandingPermissions
+      summary: Set the menu-bar switches
+      description: |
+        Owner only: the people who answer the computer's control asks (for an org computer, its place admins).
+        Writes to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs put_standing_route
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlStandingPermissions" }
+      responses:
+        "200":
+          description: The stored switches.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlStandingPermissions" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/pairing-codes:
+    post:
+      operationId: createControlPairingCode
+      summary: Issue a pairing code from Control (Add computer)
+      description: |
+        Reuses the account pairing codes in cloud-api (`POST /api/v1/computers/pairing-codes`,
+        `routes/paired_computers.rs`): an 8-character `XXXX-XXXX` code, single use, valid 10 minutes, issued for
+        the caller (the caller's bearer, else this runtime's device token when the caller is its paired owner).
+        The computer enters it: `allternit computer pair <code>` (`code_command`) or the Desktop tray
+        "Pair with a code", both of which redeem it at cloud-api `POST /api/v1/computers/pair` (`redeem_path`).
+        The Add computer sheet shows "waiting" until a new computer appears in `GET /api/v1/computers/paired`.
+        503 `not_signed_in` when nothing speaks for the caller; cloud-api's own errors pass through.
+        Writes to computer history (audit).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs create_pairing_code_route
+      tags: [Control]
+      responses:
+        "201":
+          description: The code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlPairingCode" }
+        "401":
+          description: "`not_signed_in`: cloud-api did not accept the caller's credentials."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/saved-views:
+    get:
+      operationId: listControlSavedViews
+      summary: Saved views of the caller
+      description: |
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs list_saved_views_route
+      tags: [Control]
+      parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlSavedViewList" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createControlSavedView
+      summary: Save a view
+      description: |
+        Org views write to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs create_saved_view_route
+      tags: [Control]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlSavedViewInput" }
+      responses:
+        "200":
+          description: The saved view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlSavedView" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/saved-views/{id}:
+    delete:
+      operationId: deleteControlSavedView
+      summary: Delete a saved view
+      description: |
+        Org views write to computer history (audit).
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_saved_view_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlOk" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
   /computers/{id}/secret:
     post:
       operationId: supplyComputerSecret
@@ -3879,3 +4536,240 @@ components:
         bots: { type: array, items: { type: object, properties: { botId: { type: string }, name: { type: string }, kind: { type: string, enum: [vendor, allternit, runtime] }, runtimeSessionId: { type: string }, state: { type: string }, cards: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } } } } }
         unassigned: { type: array, items: { $ref: "#/components/schemas/TeamBoardCard" } }
         viewer: { type: object, properties: { isOwner: { type: boolean }, canReview: { type: boolean }, canPause: { type: boolean }, canRelease: { type: boolean } } }
+    ControlScope: { type: string, enum: [input, terminal, files] }
+    ControlDuration: { type: integer, enum: [900, 1800, 3600, 7200], description: Seconds. }
+    ControlRequestBody:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, description: Required for people and agents. }
+        duration_secs: { $ref: "#/components/schemas/ControlDuration" }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ControlScope" } }
+        shared: { type: boolean, description: The owner's own remote devices keep API input alongside the grantee. The physical keyboard always works. }
+        note: { type: string, description: Kept for compatibility. }
+        to: { type: string, description: Kept for compatibility. }
+    ControlHandoff:
+      type: object
+      required: [id, computer_id]
+      properties:
+        id: { type: string }
+        computer_id: { type: string }
+        reason: { type: [string, "null"] }
+        duration_secs: { type: [integer, "null"] }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ControlScope" } }
+        to_role: { type: [string, "null"] }
+        created_at: { type: string }
+        expires_at: { type: string }
+    ControlGrant:
+      type: object
+      required: [id, computer_id, grantee_kind, grantee_id, granted_by, reason, scopes, shared, starts_at, ends_at]
+      properties:
+        id: { type: string }
+        computer_id: { type: string }
+        grantee_kind: { type: string, enum: [user, agent] }
+        grantee_id: { type: string }
+        grantee_label: { type: [string, "null"] }
+        granted_by: { type: string }
+        reason: { type: string }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ControlScope" } }
+        shared: { type: boolean }
+        starts_at: { type: string }
+        ends_at: { type: string, description: Lease renewal is capped here. }
+    ControlHandoffResult:
+      type: object
+      required: [handoff]
+      properties:
+        handoff: { $ref: "#/components/schemas/ControlHandoff" }
+        grant: { oneOf: [{ $ref: "#/components/schemas/ControlGrant" }, { type: "null" }] }
+        control: { oneOf: [{ $ref: "#/components/schemas/ControlLease" }, { type: "null" }] }
+    ControlOk:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+    ControlRequestItem:
+      type: object
+      required: [kind, id, asked_at]
+      properties:
+        kind: { type: string, enum: [control, pairing, agent_approval] }
+        id: { type: string }
+        computer_id: { type: [string, "null"] }
+        requester_name: { type: string }
+        requester_role: { type: [string, "null"] }
+        place: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+        duration_secs: { type: [integer, "null"] }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ControlScope" } }
+        asked_at: { type: string }
+    ControlRequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests: { type: array, items: { $ref: "#/components/schemas/ControlRequestItem" } }
+    ControlItemKind: { type: string, enum: [computer, bot, agent_run, person, sub, phone, tool] }
+    ControlPlaceItem:
+      type: object
+      required: [item_kind, item_id]
+      properties:
+        item_kind: { $ref: "#/components/schemas/ControlItemKind" }
+        item_id: { type: string }
+    ControlPlaceInput:
+      type: object
+      properties:
+        name: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/ControlPlaceItem" } }
+    ControlPlace:
+      type: object
+      required: [id, name, counts]
+      properties:
+        id: { type: string, description: The computer_groups id. }
+        name: { type: string }
+        counts: { type: object, additionalProperties: { type: integer }, description: Per item kind. }
+        items: { type: array, items: { $ref: "#/components/schemas/ControlPlaceItem" } }
+    ControlPlaceList:
+      type: object
+      required: [places]
+      properties:
+        places: { type: array, items: { $ref: "#/components/schemas/ControlPlace" } }
+    ControlAttention:
+      type: object
+      required: [kind, ref, title, detail, action]
+      properties:
+        kind: { type: string }
+        ref: { type: string }
+        title: { type: string }
+        detail: { type: string }
+        action: { type: string }
+    ControlOverview:
+      type: object
+      required: [places, health, needs_attention]
+      properties:
+        places: { type: array, items: { $ref: "#/components/schemas/ControlPlace" } }
+        health: { type: array, minItems: 48, maxItems: 48, items: { type: number }, description: 48 health buckets. }
+        needs_attention: { type: array, items: { $ref: "#/components/schemas/ControlAttention" } }
+    ControlTool:
+      type: object
+      required: [kind, name, status, used_by]
+      properties:
+        kind: { type: string, enum: [connector, mcp, secret, ssh_host, extension] }
+        name: { type: string, description: Secrets are names only. }
+        status: { type: string }
+        used_by: { type: array, items: { type: string } }
+        last_used_at: { type: [string, "null"] }
+    ControlToolList:
+      type: object
+      required: [tools]
+      properties:
+        tools: { type: array, items: { $ref: "#/components/schemas/ControlTool" } }
+    ControlLevel: { type: string, enum: [view, full, custom] }
+    ControlRightKind: { type: string, enum: [computers, bots, agent_runs, people, subs, phones, tools] }
+    ControlPlaceRight:
+      type: object
+      required: [kind, level]
+      properties:
+        place_id: { type: [string, "null"], description: Null means all places. }
+        kind: { $ref: "#/components/schemas/ControlRightKind" }
+        level: { $ref: "#/components/schemas/ControlLevel" }
+        custom: { type: object, additionalProperties: { type: boolean }, description: "Toggles, used when level is custom." }
+    ControlDeviceRight:
+      type: object
+      required: [computer_id, level]
+      properties:
+        computer_id: { type: string }
+        level: { $ref: "#/components/schemas/ControlLevel" }
+    ControlSchedule:
+      type: object
+      required: [days, start_min, end_min, tz]
+      properties:
+        days: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }
+        start_min: { type: integer }
+        end_min: { type: integer }
+        tz: { type: string }
+    ControlRights:
+      type: object
+      properties:
+        who_has_it:
+          type: object
+          readOnly: true
+          description: "Roles only: the Allternit groups (rbac_groups) that hold the role, and their members. Ignored on PUT."
+          properties:
+            groups: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string } } } }
+            people: { type: array, items: { type: object, properties: { user_id: { type: string }, name: { type: [string, "null"] } } } }
+        places: { type: array, items: { $ref: "#/components/schemas/ControlPlaceRight" } }
+        devices: { type: array, items: { $ref: "#/components/schemas/ControlDeviceRight" } }
+        schedule: { oneOf: [{ $ref: "#/components/schemas/ControlSchedule" }, { type: "null" }] }
+    ControlViewer:
+      type: object
+      properties:
+        id: { type: string }
+        label: { type: string }
+        kind: { type: string }
+    ComputerSession:
+      type: object
+      required: [viewers]
+      properties:
+        lease: { oneOf: [{ $ref: "#/components/schemas/ControlLease" }, { type: "null" }] }
+        grant: { oneOf: [{ $ref: "#/components/schemas/ControlGrant" }, { type: "null" }] }
+        viewers: { type: array, items: { $ref: "#/components/schemas/ControlViewer" } }
+        agent_version: { type: [string, "null"] }
+        os: { type: [string, "null"] }
+        uptime_secs: { type: [integer, "null"] }
+        resolution: { type: [string, "null"] }
+    ControlWakeBody:
+      type: object
+      properties:
+        via_host_id: { type: string }
+    ControlWakeResult:
+      type: object
+      required: [sent]
+      properties:
+        sent: { type: boolean }
+        via_host_id: { type: [string, "null"] }
+    ControlWakeTargetInput:
+      type: object
+      required: [place_id, name, mac]
+      properties:
+        place_id: { type: string }
+        name: { type: string }
+        mac: { type: string }
+    ControlWakeTarget:
+      allOf:
+        - { $ref: "#/components/schemas/ControlWakeTargetInput" }
+        - { type: object, required: [id], properties: { id: { type: string }, added_by: { type: string } } }
+    ControlWakeTargetList:
+      type: object
+      required: [targets]
+      properties:
+        targets: { type: array, items: { $ref: "#/components/schemas/ControlWakeTarget" } }
+    ControlPairingCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string, description: "`XXXX-XXXX`, single use." }
+        expires_at: { type: string }
+        command: { type: [string, "null"], description: The one visible pairing command (`gizzi pair`). }
+        install_command: { type: [string, "null"] }
+        code_command: { type: [string, "null"], description: "`allternit computer pair <code>`." }
+        redeem_path: { type: string, description: "cloud-api path the computer redeems the code at." }
+    ControlStandingPermissions:
+      type: object
+      required: [remote_control_open, agents_may_use]
+      properties:
+        remote_control_open: { type: boolean }
+        agents_may_use: { type: boolean, description: Default on for the owner's own agents. }
+    ControlSavedViewInput:
+      type: object
+      required: [name, filter]
+      properties:
+        org_id: { type: [string, "null"] }
+        name: { type: string }
+        filter: { type: object, additionalProperties: true }
+    ControlSavedView:
+      allOf:
+        - { $ref: "#/components/schemas/ControlSavedViewInput" }
+        - { type: object, required: [id], properties: { id: { type: string }, owner_user_id: { type: string } } }
+    ControlSavedViewList:
+      type: object
+      required: [views]
+      properties:
+        views: { type: array, items: { $ref: "#/components/schemas/ControlSavedView" } }
