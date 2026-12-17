@@ -253,7 +253,18 @@ const kdoc = (text, indent = "") => {
 function ktType(s) {
   if (!s) return { t: "JsonElement", nullable: true };
   if (s["x-kotlin-raw"]) return { t: "JsonElement", nullable: true };
-  if (s.$ref) return { t: refName(s.$ref), nullable: false };
+  if (s.$ref) {
+    // A named non-string enum (ControlDuration: integer seconds) is its plain type on the wire, not a Kotlin enum.
+    const target = schemas.get(refName(s.$ref))?.schema;
+    if (target?.enum && target.type !== "string") return ktType({ type: target.type, format: target.format });
+    return { t: refName(s.$ref), nullable: false };
+  }
+  // `oneOf: [{$ref}, {type: "null"}]` (ControlHandoffResult.grant, ComputerSession.lease): the ref, nullable.
+  if (Array.isArray(s.oneOf)) {
+    const real = s.oneOf.filter((x) => x.type !== "null");
+    if (real.length === 1 && real.length < s.oneOf.length) return { ...ktType(real[0]), nullable: true };
+    throw new Error(`unsupported oneOf ${JSON.stringify(s).slice(0, 80)}`);
+  }
   let type = s.type;
   let nullable = false;
   if (Array.isArray(type)) { nullable = type.includes("null"); type = type.find((x) => x !== "null"); }
@@ -325,7 +336,8 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonElement
 
-${modelNames.map((n) => { const s = schemas.get(n).schema; return s.enum ? emitEnum(n, s) : emitClass(n, s); }).join("\n")}`;
+${modelNames.filter((n) => { const s = schemas.get(n).schema; return !(s.enum && s.type !== "string"); })
+  .map((n) => { const s = schemas.get(n).schema; return s.enum ? emitEnum(n, s) : emitClass(n, s); }).join("\n")}`;
 
 function serializerOf(s) {
   if (s.$ref) return `${refName(s.$ref)}.serializer()`;

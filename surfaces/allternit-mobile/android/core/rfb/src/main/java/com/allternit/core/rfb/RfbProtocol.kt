@@ -254,6 +254,14 @@ object RfbClientMessage {
         u8(4); u8(if (down) 1 else 0); u16(0); u32(keysym)
     }.bytes()
 
+    /** ClientCutText (RFB 3.8 §7.5.6): puts [text] on the remote clipboard. Latin-1 only; other characters are dropped. */
+    fun clientCutText(text: String): ByteArray {
+        val latin1 = text.filter { it.code in 0x0A..0x0D || it.code in 0x20..0x7E || it.code in 0xA0..0xFF }.toByteArray(Charsets.ISO_8859_1)
+        return Wire().apply {
+            u8(6); u8(0); u8(0); u8(0); u32(latin1.size.toLong())
+        }.bytes() + latin1
+    }
+
     /** PointerEvent: button mask bit 0 left, 1 middle, 2 right. */
     fun pointerEvent(buttonMask: Int, x: Int, y: Int): ByteArray = Wire().apply {
         u8(5); u8(buttonMask); u16(x); u16(y)
@@ -284,6 +292,8 @@ object RfbKeysym {
     const val CONTROL_LEFT = 0xFFE3L
     const val CONTROL_RIGHT = 0xFFE4L
     const val ALT_LEFT = 0xFFE9L
+    const val ALT_RIGHT = 0xFFEAL
+    const val META_LEFT = 0xFFE7L
     /** The hardware Meta key maps to Super_L, as iOS maps ⌘. */
     const val SUPER_LEFT = 0xFFEBL
     const val SUPER_RIGHT = 0xFFECL

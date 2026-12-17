@@ -53,6 +53,8 @@ dependencies {
     implementation(libs.okhttp)
     // BackHandler (the browser and a run go back like the system Back on iOS swipe).
     implementation(libs.activity.compose)
+    // Control's role editor opens web Control in a Custom Tab (the same library :feature:chat already ships).
+    implementation(libs.androidx.browser)
     implementation(libs.kotlinx.serialization.json)
     // Scan to PDF on a computer's Files screens (iOS FilesDocumentScanner uses VisionKit).
     implementation(libs.mlkit.document.scanner)

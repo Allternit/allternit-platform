@@ -1285,6 +1285,38 @@ const trayAPI = {
   },
 };
 
+/** Mirrors main/control-tray-window.ts CONTROL_TABS / OpenControlDetail. */
+export type ControlTrayTab = 'overview' | 'requests' | 'activity' | 'computers';
+export interface ControlTrayOpenDetail { tab: ControlTrayTab | null; requestId: string | null }
+
+/**
+ * Control tray popover (Control plan B6a, PLAN D9). The popover page
+ * (ai `/tray/control`) and the main window use these; main checks the
+ * sender (hide and quit: the popover only).
+ */
+const controlTrayAPI = {
+  /** Show the main window on the Control view, optionally on a tab or a request. */
+  openControl: (options?: { tab?: ControlTrayTab; requestId?: string }): Promise<void> =>
+    ipcRenderer.invoke('control-tray:open-control', options ?? null),
+  hide: (): Promise<void> => ipcRenderer.invoke('control-tray:hide'),
+  /** Pending control requests: menu-bar title on macOS, tooltip everywhere, Linux menu row. */
+  setBadge: (count: number): Promise<void> => ipcRenderer.invoke('control-tray:set-badge', count),
+  /** The popover footer's Quit (same as the tray menu's last item). */
+  quit: (): Promise<void> => ipcRenderer.invoke('control-tray:quit'),
+  /** Popover: fires each time it opens (refresh the request list). */
+  onShown: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('control-tray:shown', listener);
+    return () => ipcRenderer.removeListener('control-tray:shown', listener);
+  },
+  /** Main window: open the Control view (sent by openControl from the popover). */
+  onOpenControl: (callback: (detail: ControlTrayOpenDetail) => void): (() => void) => {
+    const listener = (_: IpcRendererEvent, detail: ControlTrayOpenDetail) => callback(detail);
+    ipcRenderer.on('control-tray:open-control', listener);
+    return () => ipcRenderer.removeListener('control-tray:open-control', listener);
+  },
+};
+
 /** Start anywhere: Settings "Allow new sessions from my other devices" (on by default). */
 const remoteStartAPI = {
   get: (): Promise<boolean> => ipcRenderer.invoke('remote-start:get'),
@@ -1634,6 +1666,7 @@ const allternitDesktopAPI = {
   startup: startupAPI,
   // Windows/Linux only: macOS keeps the app in the Dock when windows close, so the setting would do nothing there.
   ...(process.platform === "darwin" ? {} : { tray: trayAPI }),
+  controlTray: controlTrayAPI,
   remoteStart: remoteStartAPI,
   backgroundOnQuit: backgroundOnQuitAPI,
   mcp: mcpAPI,
