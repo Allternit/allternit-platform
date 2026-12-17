@@ -2022,8 +2022,8 @@ pub enum LeaseRefusal {
     /// Someone else holds control.
     Held(String),
     /// The agent has no grant here, so it asked (the label of whoever
-    /// answers) and waits (Control plan D4).
-    Asked(String),
+    /// answers, and the ask) and waits (Control plan D4).
+    Asked(String, Box<lease::Handoff>),
     /// This device needs its owner to take control first.
     TakeControlFirst,
     Db(String),
@@ -2631,7 +2631,7 @@ pub(crate) async fn lease_check(
                         to_role,
                     };
                     match lease::request_consent(&conn, &cid, &caller, &answer_to, ask, now) {
-                        Ok(_) => Err(LeaseRefusal::Asked(answer_to.label.unwrap_or_else(|| "the owner".to_string()))),
+                        Ok(handoff) => Err(LeaseRefusal::Asked(answer_to.label.unwrap_or_else(|| "the owner".to_string()), Box::new(handoff))),
                         Err(lease::HandoffError::Db(e)) => Err(LeaseRefusal::Db(e)),
                         Err(other) => Err(LeaseRefusal::Db(format!("{other:?}"))),
                     }
@@ -2644,11 +2644,15 @@ pub(crate) async fn lease_check(
     .unwrap_or_else(|_| Err(LeaseRefusal::Db("internal error".into())));
     match verdict {
         Ok(()) => Ok(()),
-        Err(LeaseRefusal::Asked(who)) => Err((
-            StatusCode::LOCKED,
-            "control_asked",
-            format!("Asked {who} for control of this computer. Waiting for an answer; the agent can act once it's allowed."),
-        )),
+        Err(LeaseRefusal::Asked(who, handoff)) => {
+            // History `asked` and an Allow/Decline alert, once per ask.
+            crate::control_routes::announce_control_ask(state.db.clone(), state.data_dir.clone(), *handoff);
+            Err((
+                StatusCode::LOCKED,
+                "control_asked",
+                format!("Asked {who} for control of this computer. Waiting for an answer; the agent can act once it's allowed."),
+            ))
+        }
         Err(LeaseRefusal::Held(who)) => Err((StatusCode::LOCKED, "computer_controlled_elsewhere", format!("{who} is controlling this computer. Ask them to hand over control."))),
         Err(LeaseRefusal::TakeControlFirst) => Err((
             StatusCode::LOCKED,

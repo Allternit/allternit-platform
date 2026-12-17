@@ -141,7 +141,7 @@ async fn this_mac_agent_lease(st: &crate::AppState, owner: &str) -> Result<()> {
         let reason = "An agent run wants to use this computer's mouse and keyboard.";
         match crate::computer_control_lease::take_all_for_agent(&conn, &ids, &agent_holder(&owner), &person, reason, now) {
             Ok(crate::computer_control_lease::AgentTake::Taken(_)) => Ok(Ok(())),
-            Ok(crate::computer_control_lease::AgentTake::Asked(_)) => Ok(Err(AgentLeaseRefusal::Asked)),
+            Ok(crate::computer_control_lease::AgentTake::Asked(asked)) => Ok(Err(AgentLeaseRefusal::Asked(asked))),
             Err(crate::computer_control_lease::TakeError::Held(lease)) => Ok(Err(AgentLeaseRefusal::Held(lease))),
             Err(crate::computer_control_lease::TakeError::Db(e)) => Err(anyhow!(e)),
         }
@@ -153,15 +153,19 @@ async fn this_mac_agent_lease(st: &crate::AppState, owner: &str) -> Result<()> {
             "{LOCKED_PREFIX}: {} is controlling this computer. The agent can act again when they hand control back.",
             lease.holder.label.unwrap_or_else(|| "Someone else".into())
         ),
-        AgentLeaseRefusal::Asked => anyhow!(
-            "{ASKED_PREFIX}: agents need permission on this computer. The agent asked for control and can act once it's allowed."
-        ),
+        AgentLeaseRefusal::Asked(asked) => {
+            // History `asked` and an Allow/Decline alert to the owner, once per ask.
+            for handoff in asked {
+                crate::control_routes::announce_control_ask(st.db.clone(), st.data_dir.clone(), handoff);
+            }
+            anyhow!("{ASKED_PREFIX}: agents need permission on this computer. The agent asked for control and can act once it's allowed.")
+        }
     })
 }
 
 enum AgentLeaseRefusal {
     Held(crate::computer_control_lease::Lease),
-    Asked,
+    Asked(Vec<crate::computer_control_lease::Handoff>),
 }
 
 /// Run the actions on `target`, on behalf of `owner`. `key` is the effect's

@@ -1501,10 +1501,12 @@ paths:
       operationId: listControlRequests
       summary: Pending control asks, pairing asks and agent approvals
       description: |
-        Each item carries requester name, role, place, reason, duration, scopes and asked_at.
+        Each item carries requester name, role, place, reason, duration, scopes and asked_at, newest first.
+        Control asks are the ones the caller answers (owner, org admin or place admin). Pairing asks are phones
+        waiting for the caller to approve them. Agent approvals are the Needs-you inbox approval kinds.
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs requests_route
       tags: [Control]
       parameters:
         - { name: org, in: query, required: false, schema: { type: string } }
@@ -1526,9 +1528,15 @@ paths:
       summary: Control overview
       description: |
         Server-side merge of console alerts, offline computers, subscription caps and pending requests. One call for every surface.
+        `needs_attention` lists asks first, then console alerts still firing (newest event per computer and rule), then
+        computers that are down with no offline alert, then Subscriptions logins that need the person; at most 50.
+        `health` and each place's `health` are 48 half-hour slots (the last 24 hours, newest last): the share of
+        counted computers that were up, or null when nothing was sampled. When cloud-api's console alerts can't be
+        read, the answer has `unavailable: ["alerts"]`.
+        `status` is a comma list of `online`, `offline`; `last_seen` is like `1h`, `24h`, `7d`, `30d` (400 otherwise).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs overview_route
       tags: [Control]
       parameters:
         - { name: org, in: query, required: false, schema: { type: string } }
@@ -1552,10 +1560,12 @@ paths:
       operationId: listControlTools
       summary: Connectors, MCP servers, secrets, SSH hosts and the extension
       description: |
-        Secrets are names only. `last_used_at` is null when unknown, so the UI hides it.
+        Secrets are names only. `last_used_at` is null when unknown, so the UI hides it, and `used_by` is null
+        where the runtime keeps no record of who used it (connectors, MCP servers, SSH hosts). The browser
+        extension is not listed: its pairing lives in the browser and the runtime has no record of it.
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs tools_route
       tags: [Control]
       parameters:
         - { name: org, in: query, required: false, schema: { type: string } }
@@ -1793,9 +1803,11 @@ paths:
       summary: Live session facts of a computer
       description: |
         Lease holder, active grant, viewers (from computer_ws connections), agent version, os, uptime and resolution.
+        `agent_version`, `uptime_secs` and `resolution` are known only for the computer the runtime runs on; they
+        are null for every other computer. `activity` is the last 50 Control events from computer history.
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs session_route
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1816,16 +1828,16 @@ paths:
       operationId: wakeComputer
       summary: Wake a computer (Wake on LAN)
       description: |
-        The API picks an online computer in the same place with the same `lan_subnet` and `lan_public_ip` (or `via_host_id`) and sends a typed `wol.send {mac}` host action. Needs Full on Computers for the place.
-        Writes to computer history (audit).
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        Picks an online computer in the same place (no place: the same owner) with the same `lan_subnet` and `lan_public_ip`, that is not the target and can run host actions (this device or a paired machine), and sends it the typed host action `wol.send {mac}` through cloud-api's host action relay (`POST /api/v1/computers/{host}/approvals`, then `POST /api/v1/computers/{host}/host/actions`) with the caller's own credential. `via_host_id` names the host instead; it must meet the same rule. The body is optional.
+        A cloud computer is started through its existing start path instead (`POST /computers/{id}/start`; that answer is returned as is).
+        Needs Full on Computers for the place. Audited (`control_wake`) and written to computer history as `woke`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs wake_computer_route
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ControlWakeBody" }
@@ -1836,7 +1848,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeResult" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: |
+            No way to send it: `no_lan_facts` (the computer never reported its network), `no_wake_host` (nothing online on that network), `via_host_unsuitable` (with `reason`: same_computer, offline, other_place, no_relay or other_network), `already_on` (this device), or `choose_host` (a device with no agent in a place with more than one network; `hosts` lists `{id, name, subnet}` to pick from).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "502":
+          description: "`wake_failed` (the host's actions engine refused or failed; `message` says why) or `cloud_unreachable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`host_offline` (the chosen host's relay is not connected) or `not_signed_in`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -1846,11 +1874,12 @@ paths:
       operationId: listControlWakeTargets
       summary: Wake targets (devices with no agent)
       description: |
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        Targets in the caller's places (`org` as elsewhere), or in one `place`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs list_wake_targets_route
       tags: [Control]
       parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
         - { name: place, in: query, required: false, schema: { type: string } }
       responses:
         "200":
@@ -1859,7 +1888,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeTargetList" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -1868,11 +1897,10 @@ paths:
       operationId: createControlWakeTarget
       summary: Add a wake target
       description: |
-        Needs Full on Computers for the place.
-        Writes to computer history (audit).
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        `mac` is stored as `aa:bb:cc:dd:ee:ff` (`-` separators and bare hex are accepted; 400 `invalid_mac` otherwise). At most 500 per place.
+        Needs Full on Computers for the place. Audited (`control_wake_target`).
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs create_wake_target_route
       tags: [Control]
       requestBody:
         required: true
@@ -1886,7 +1914,74 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeTarget" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/wake-targets/{id}:
+    delete:
+      operationId: deleteControlWakeTarget
+      summary: Remove a wake target
+      description: |
+        Needs Full on Computers for the place. Audited (`control_wake_target`).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_wake_target_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlOk" }
+        "403":
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/wake-targets/{id}/wake:
+    post:
+      operationId: wakeControlWakeTarget
+      summary: Wake a device with no agent
+      description: |
+        Same as waking a computer, but the device's network is unknown: any online computer of its place with a reported network can send it. When the place has computers on more than one network the answer is 409 `choose_host`; send again with `via_host_id`. Needs Full on Computers for the place. Audited (`control_wake`).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs wake_target_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlWakeBody" }
+      responses:
+        "202":
+          description: Wake sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlWakeResult" }
+        "403":
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: |
+            No way to send it: `no_lan_facts` (the computer never reported its network), `no_wake_host` (nothing online on that network), `via_host_unsuitable` (with `reason`: same_computer, offline, other_place, no_relay or other_network), `already_on` (this device), or `choose_host` (a device with no agent in a place with more than one network; `hosts` lists `{id, name, subnet}` to pick from).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "502":
+          description: "`wake_failed` (the host's actions engine refused or failed; `message` says why) or `cloud_unreachable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`host_offline` (the chosen host's relay is not connected) or `not_signed_in`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -4592,15 +4687,24 @@ components:
       required: [kind, id, asked_at]
       properties:
         kind: { type: string, enum: [control, pairing, agent_approval] }
-        id: { type: string }
+        id: { type: string, description: "control: the hand-off id; pairing: `phone:<phone id>`; agent_approval: the inbox item id." }
         computer_id: { type: [string, "null"] }
+        computer_name: { type: [string, "null"], description: control only. }
         requester_name: { type: string }
-        requester_role: { type: [string, "null"] }
+        requester_kind: { type: string, enum: [user, agent, session, bot], description: control only. }
+        requester_role: { type: [string, "null"], description: "The org role of a person (owner, admin, member), `agent` for an agent." }
         place: { type: [string, "null"] }
         reason: { type: [string, "null"] }
         duration_secs: { type: [integer, "null"] }
         scopes: { type: array, items: { $ref: "#/components/schemas/ControlScope" } }
+        shared: { type: boolean, description: control only. }
         asked_at: { type: string }
+        expires_at: { type: [string, "null"] }
+        phone_id: { type: string, description: "pairing only; answer at `POST /phones/app/pair/{phone_id}/decision`." }
+        platform: { type: [string, "null"], description: pairing only. }
+        code: { type: [string, "null"], description: "pairing only: the code the phone shows, to compare." }
+        inbox_kind: { type: string, description: "agent_approval only: the Needs-you item kind it opens." }
+        bot_id: { type: [string, "null"], description: agent_approval only. }
     ControlRequestList:
       type: object
       required: [requests]
@@ -4626,6 +4730,12 @@ components:
         name: { type: string }
         counts: { type: object, additionalProperties: { type: integer }, description: Per item kind. }
         items: { type: array, items: { $ref: "#/components/schemas/ControlPlaceItem" } }
+        health:
+          type: array
+          minItems: 48
+          maxItems: 48
+          items: { type: [number, "null"] }
+          description: "Overview only: this place's 48 half-hour health slots (see ControlOverview.health)."
     ControlPlaceList:
       type: object
       required: [places]
@@ -4635,26 +4745,34 @@ components:
       type: object
       required: [kind, ref, title, detail, action]
       properties:
-        kind: { type: string }
-        ref: { type: string }
+        kind: { type: string, enum: [control_request, pairing_request, agent_approval, alert, offline, subscription] }
+        ref: { type: string, description: "The request id, computer id or Subscriptions login id it is about." }
         title: { type: string }
         detail: { type: string }
-        action: { type: string }
+        action: { type: string, enum: [review, open_computer, wake, sign_in, open] }
+        at: { type: [string, "null"], description: When it started, when known. }
     ControlOverview:
       type: object
       required: [places, health, needs_attention]
       properties:
         places: { type: array, items: { $ref: "#/components/schemas/ControlPlace" } }
-        health: { type: array, minItems: 48, maxItems: 48, items: { type: number }, description: 48 health buckets. }
+        health:
+          type: array
+          minItems: 48
+          maxItems: 48
+          items: { type: [number, "null"] }
+          description: "48 half-hour slots, the last 24 hours, newest last: the share (0 to 1) of counted computers that were up, or null when nothing was sampled. Stopped cloud computers are not counted."
         needs_attention: { type: array, items: { $ref: "#/components/schemas/ControlAttention" } }
+        unavailable: { type: array, items: { type: string, enum: [alerts] }, description: Sources that could not be read this time. }
     ControlTool:
       type: object
       required: [kind, name, status, used_by]
       properties:
         kind: { type: string, enum: [connector, mcp, secret, ssh_host, extension] }
+        id: { type: string }
         name: { type: string, description: Secrets are names only. }
         status: { type: string }
-        used_by: { type: array, items: { type: string } }
+        used_by: { type: [array, "null"], items: { type: string }, description: Null when the runtime keeps no record of it. }
         last_used_at: { type: [string, "null"] }
     ControlToolList:
       type: object
@@ -4703,7 +4821,19 @@ components:
       properties:
         id: { type: string }
         label: { type: string }
-        kind: { type: string }
+        kind: { type: string, enum: [screen, embed, terminal] }
+        user_id: { type: [string, "null"], description: Null for an embed viewer. }
+        read_only: { type: boolean }
+        since: { type: string }
+    ControlActivity:
+      type: object
+      required: [id, at, label]
+      properties:
+        id: { type: string }
+        at: { type: string }
+        event: { type: string, enum: [asked, allowed, declined, took, released, expired, woke, files_sent] }
+        actor: { type: [string, "null"] }
+        label: { type: string }
     ComputerSession:
       type: object
       required: [viewers]
@@ -4715,16 +4845,18 @@ components:
         os: { type: [string, "null"] }
         uptime_secs: { type: [integer, "null"] }
         resolution: { type: [string, "null"] }
+        activity: { type: array, items: { $ref: "#/components/schemas/ControlActivity" } }
     ControlWakeBody:
       type: object
       properties:
-        via_host_id: { type: string }
+        via_host_id: { type: string, description: "Send through this computer (`viaHostId` is accepted too)." }
     ControlWakeResult:
       type: object
       required: [sent]
       properties:
         sent: { type: boolean }
-        via_host_id: { type: [string, "null"] }
+        via_host_id: { type: [string, "null"], description: The computer that sent the packet. }
+        change_id: { type: [string, "null"], description: "The host's change record for the `wol.send` action." }
     ControlWakeTargetInput:
       type: object
       required: [place_id, name, mac]

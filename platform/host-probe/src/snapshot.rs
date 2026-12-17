@@ -119,7 +119,7 @@ impl Sampler {
             disk,
             primary_disk,
             net,
-            lan: None,
+            lan: crate::lan::cached(),
         })
     }
 }
