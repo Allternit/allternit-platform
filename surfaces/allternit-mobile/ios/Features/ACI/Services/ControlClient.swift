@@ -14,6 +14,13 @@ import Foundation
 /// - `POST computers/:id/control/grants/:gid/stop`         Stop a grant
 /// - `GET  computers/:id/session`                          lease, grant, viewers, agent version, os, uptime
 /// - `POST computers/:id/wake`                             Wake on LAN through a computer in the same place
+///                                                         (409 `choose_host` lists `hosts`; resend with `via_host_id`)
+/// - `GET/POST control/wake-targets`, `DELETE control/wake-targets/:id`, `POST control/wake-targets/:id/wake`
+///                                                         devices with no agent (NAS, desk PC) woken through a computer
+///
+/// Pairing asks in `control/requests` (kind `pairing`, `phone_id`, 6-digit `code`) are answered
+/// through the app's existing phone pairing decision (`AndroidPairing.decide`, cloud-api
+/// `POST app-phones/:id/pair/decision`, which relays to the runtime's `phones/app/pair/:id/decision`).
 ///
 /// While the backend handlers are not deployed (the contract names them
 /// "planned"), a route answers 404/405/501. That is `Failure.notLive`, which
@@ -30,6 +37,8 @@ struct ControlClient: Sendable {
         case forbidden(String)
         case signedOut
         case server(String)
+        /// 409 `choose_host`: the place has computers on more than one network; pick one and resend with `via_host_id`.
+        case chooseHost(message: String, hosts: [ControlWakeHost])
 
         var errorDescription: String? {
             switch self {
@@ -39,6 +48,7 @@ struct ControlClient: Sendable {
                 return code == "ask_required" ? "You need to ask first." : "Your role can’t do this here."
             case .signedOut: return "Sign in to Allternit to use Control."
             case .server(let message): return message
+            case .chooseHost(let message, _): return message
             }
         }
     }
@@ -95,6 +105,25 @@ struct ControlClient: Sendable {
         try await call("computers/\(Self.enc(computerId))/wake", method: "POST", body: WakeBody(viaHostId: viaHostId))
     }
 
+    // MARK: Wake targets (devices with no agent)
+
+    func wakeTargets() async throws -> [ControlWakeTarget] {
+        let reply: ControlWakeTargetList = try await call("control/wake-targets")
+        return reply.targets.compactMap(\.value)
+    }
+
+    func addWakeTarget(placeId: String, name: String, mac: String) async throws -> ControlWakeTarget {
+        try await call("control/wake-targets", method: "POST", body: WakeTargetBody(placeId: placeId, name: name, mac: mac))
+    }
+
+    func removeWakeTarget(id: String) async throws {
+        let _: ControlOkReply = try await call("control/wake-targets/\(Self.enc(id))", method: "DELETE", body: Empty())
+    }
+
+    func wakeTarget(id: String, viaHostId: String? = nil) async throws -> ControlWakeResult {
+        try await call("control/wake-targets/\(Self.enc(id))/wake", method: "POST", body: WakeBody(viaHostId: viaHostId))
+    }
+
     // MARK: Transport
 
     private func call<T: Decodable>(_ path: String) async throws -> T {
@@ -104,9 +133,14 @@ struct ControlClient: Sendable {
 
     private func call<T: Decodable, B: Encodable>(_ path: String, method: String, body: B) async throws -> T {
         var request = try await client.authorizedRequest(path: path, method: method)
-        request.httpBody = try JSONEncoder().encode(body)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        return try decode(try await send(request))
+        if method != "DELETE" {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data = try await send(request)
+        // DELETE may answer an empty 200; nothing in it is needed.
+        if data.isEmpty, let empty = ControlOkReply(ok: true) as? T { return empty }
+        return try decode(data)
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
@@ -134,8 +168,18 @@ struct ControlClient: Sendable {
 
     /// One status + body as the failure every Control screen shows.
     static func failure(status: Int, data: Data, message: String?) -> Failure {
-        struct Body: Decodable { let error: String?; let message: String?; let detail: String? }
+        struct Body: Decodable {
+            let error: String?; let message: String?; let detail: String?
+            let reason: String?; let hosts: [ACILossy<ControlWakeHost>]?
+        }
         let body = try? JSONDecoder().decode(Body.self, from: data)
+        // Wake answers (409 / 503 / 404 via_host_not_found) carry their own code and a plain message.
+        if let code = body?.error, let text = wakeMessage(code: code, reason: body?.reason, message: body?.message) {
+            if code == "choose_host" {
+                return .chooseHost(message: text, hosts: (body?.hosts ?? []).compactMap(\.value))
+            }
+            return .server(text)
+        }
         switch status {
         case 404, 405, 501: return .notLive
         case 401: return .signedOut
@@ -147,6 +191,33 @@ struct ControlClient: Sendable {
             if let text = body?.message ?? body?.detail ?? message, !text.isEmpty { return .server(text) }
             return .server((502...504).contains(status) ? "Your computer isn’t answering." : "Couldn’t load this. Try again.")
         }
+    }
+
+    /// The plain line for a wake refusal (contract A4), or nil when `code` is not a wake answer.
+    /// The server's own message wins; these are the fallbacks for an older runtime that sends none.
+    static func wakeMessage(code: String, reason: String?, message: String?) -> String? {
+        let fallback: String
+        switch code {
+        case "choose_host": fallback = "This place has computers on more than one network. Pick the one on the same network as the device."
+        case "via_host_unsuitable":
+            switch reason {
+            case "same_computer": fallback = "A computer can’t wake itself. Pick another computer on its network."
+            case "offline": fallback = "That computer is offline, so it can’t send the wake."
+            case "other_place": fallback = "That computer is in another place."
+            case "no_relay": fallback = "That computer can’t send a wake. Pick one of your paired computers."
+            default: fallback = "That computer is on another network."
+            }
+        case "via_host_not_found": fallback = "That computer isn’t in this place."
+        case "no_lan_facts": fallback = "This computer hasn’t reported its network yet. Turn it on once with Allternit running, then it can be woken."
+        case "no_wake_host": fallback = "No computer on that network is online to send the wake. Turn on another computer there with Allternit running."
+        case "already_on": fallback = "This computer is already on."
+        case "host_offline": fallback = "The computer that would send the wake isn’t connected right now. Try again."
+        case "wake_failed": fallback = "The wake couldn’t be sent. Try again."
+        case "invalid_mac": fallback = "That isn’t a network card address. It looks like aa:bb:cc:dd:ee:ff."
+        default: return nil
+        }
+        if let message, !message.isEmpty { return message }
+        return fallback
     }
 
     private static func enc(_ value: String) -> String {
@@ -161,6 +232,13 @@ struct ControlClient: Sendable {
         let scopes: [String]
         let shared: Bool
         enum CodingKeys: String, CodingKey { case reason, scopes, shared; case durationSecs = "duration_secs" }
+    }
+
+    private struct WakeTargetBody: Encodable {
+        let placeId: String
+        let name: String
+        let mac: String
+        enum CodingKeys: String, CodingKey { case name, mac; case placeId = "place_id" }
     }
 
     private struct WakeBody: Encodable {
@@ -192,6 +270,23 @@ enum ControlCopy {
         return parts.isEmpty ? "View only" : parts.joined(separator: ", ")
     }
     static let cannotLine = "Passwords, Messages, payments"
+
+    /// "123 456": the six digits a pairing phone shows, grouped the way the phone shows them.
+    static func pairCode(_ raw: String?) -> String? {
+        let digits = (raw ?? "").filter(\.isNumber)
+        guard digits.count == 6 else { return nil }
+        return "\(digits.prefix(3)) \(digits.suffix(3))"
+    }
+
+    /// "23 min left", "1 h 5 min left", or "Ending now" for a grant's `ends_at`.
+    static func timeLeft(_ iso: String, now: Date = Date()) -> String {
+        guard let end = ACIDates.parse(iso) else { return "Time limit set" }
+        let mins = Int((end.timeIntervalSince(now) / 60).rounded(.up))
+        if mins <= 0 { return "Ending now" }
+        if mins < 60 { return "\(mins) min left" }
+        let h = mins / 60, m = mins % 60
+        return m == 0 ? "\(h) h left" : "\(h) h \(m) min left"
+    }
 
     static func durationLine(_ secs: Int?) -> String {
         guard let secs, secs > 0 else { return "Until you stop it" }
@@ -294,18 +389,24 @@ struct ControlRequestItem: Decodable, Sendable, Identifiable, Equatable {
     let durationSecs: Int?
     let scopes: [String]
     let askedAt: String
+    /// Pairing only: the phone waiting, the code it shows (to compare), and its platform.
+    let phoneId: String?
+    let code: String?
+    let platform: String?
 
     enum CodingKeys: String, CodingKey {
-        case kind, id, place, reason, scopes
+        case kind, id, place, reason, scopes, code, platform
         case computerId = "computer_id", requesterName = "requester_name", requesterRole = "requester_role"
-        case durationSecs = "duration_secs", askedAt = "asked_at"
+        case durationSecs = "duration_secs", askedAt = "asked_at", phoneId = "phone_id"
     }
 
     init(kind: String, id: String, computerId: String?, requesterName: String, requesterRole: String?,
-         place: String?, reason: String?, durationSecs: Int?, scopes: [String], askedAt: String) {
+         place: String?, reason: String?, durationSecs: Int?, scopes: [String], askedAt: String,
+         phoneId: String? = nil, code: String? = nil, platform: String? = nil) {
         self.kind = kind; self.id = id; self.computerId = computerId; self.requesterName = requesterName
         self.requesterRole = requesterRole; self.place = place; self.reason = reason
         self.durationSecs = durationSecs; self.scopes = scopes; self.askedAt = askedAt
+        self.phoneId = phoneId; self.code = code; self.platform = platform
     }
 
     init(from decoder: Decoder) throws {
@@ -320,15 +421,24 @@ struct ControlRequestItem: Decodable, Sendable, Identifiable, Equatable {
         durationSecs = try c.decodeIfPresent(Int.self, forKey: .durationSecs)
         scopes = (try? c.decode([String].self, forKey: .scopes)) ?? []
         askedAt = (try c.decodeIfPresent(String.self, forKey: .askedAt)) ?? ""
+        phoneId = try? c.decodeIfPresent(String.self, forKey: .phoneId)
+        code = try? c.decodeIfPresent(String.self, forKey: .code)
+        platform = try? c.decodeIfPresent(String.self, forKey: .platform)
     }
 
-    /// Only a control ask on a known computer can be answered here; pairing
-    /// asks and agent approvals open in their own places.
-    var canAnswerHere: Bool { kind == "control" && computerId != nil }
+    /// A control ask on a known computer, or a pairing ask with its phone and
+    /// a 6-digit code to compare, is answered here. Agent approvals open in Inbox.
+    var canAnswerHere: Bool {
+        switch kind {
+        case "control": return computerId != nil
+        case "pairing": return !(phoneId ?? "").isEmpty && ControlCopy.pairCode(code) != nil
+        default: return false
+        }
+    }
 
     var title: String {
         switch kind {
-        case "pairing": return "\(requesterName) wants to pair a computer"
+        case "pairing": return "\(requesterName) wants to pair with your account"
         case "agent_approval": return "\(requesterName) needs an approval"
         default: return "\(requesterName) asks to control \(place ?? "a computer")"
         }
@@ -455,6 +565,36 @@ struct ComputerSession: Decodable, Sendable, Equatable {
         resolution = try? c.decodeIfPresent(String.self, forKey: .resolution)
     }
 }
+
+/// One computer a choose_host answer offers: `{id, name, subnet}`.
+struct ControlWakeHost: Decodable, Sendable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let subnet: String?
+
+    init(id: String, name: String, subnet: String?) { self.id = id; self.name = name; self.subnet = subnet }
+
+    init(from decoder: Decoder) throws {
+        struct Raw: Decodable { let id: String; let name: String?; let subnet: String? }
+        let raw = try Raw(from: decoder)
+        id = raw.id; name = raw.name ?? "A computer"; subnet = raw.subnet
+    }
+
+    var networkLine: String { subnet.map { "Network \($0)" } ?? "Network not reported" }
+}
+
+/// A device with no agent (NAS, desk PC) that a computer in its place can wake.
+struct ControlWakeTarget: Decodable, Sendable, Equatable, Identifiable {
+    let id: String
+    let placeId: String
+    let name: String
+    let mac: String
+    enum CodingKeys: String, CodingKey { case id, name, mac; case placeId = "place_id" }
+}
+
+struct ControlWakeTargetList: Decodable { let targets: [ACILossy<ControlWakeTarget>] }
+
+struct ControlOkReply: Decodable { let ok: Bool? }
 
 struct ControlWakeResult: Decodable, Sendable, Equatable {
     let sent: Bool

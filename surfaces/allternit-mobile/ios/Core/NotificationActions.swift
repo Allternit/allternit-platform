@@ -392,7 +392,7 @@ enum NotificationActions {
             case .notLive: return .alreadyHandled
             case .noComputer: return .offline
             case .signedOut: return .signedOut
-            case .forbidden, .server: return .failed(failure.errorDescription ?? "")
+            case .forbidden, .server, .chooseHost: return .failed(failure.errorDescription ?? "")
             }
         } catch {
             return classify(error)

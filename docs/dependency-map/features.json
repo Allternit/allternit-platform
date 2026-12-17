@@ -1,6 +1,27 @@
 {
   "features": [
     {
+      "id": "feature:control-window",
+      "label": "Control window and remote access requests",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Review handoffs and pairing requests from ACI, phone web, the PWA and the Desktop tray. End an active grant early.",
+      "evidence": ["allternit/surfaces/docs/concepts/control.mdx", "allternit/surfaces/docs/dev/control-phones.mdx"],
+      "touches": [
+        "allternit-ai/src/views/control",
+        "allternit-ai/src/lib/control",
+        "allternit-ai/src/fabric-session/phone",
+        "allternit-ai/src/pages/TrayControlPage.tsx",
+        "allternit-ai/public/fabric-session-service-worker.js",
+        "allternit/surfaces/allternit-desktop/src/main",
+        "allternit/surfaces/allternit-mobile/ios/Features/ACI",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit/cmd/allternit-api/src",
+        "allternit/cmd/gizzi-code/src/cli/commands",
+        "allternit/surfaces/docs/concepts/control.mdx"
+      ]
+    },
+    {
       "id": "feature:thread-subscriptions",
       "label": "Choose a coding subscription per thread",
       "product": "product:ai-allternit",
