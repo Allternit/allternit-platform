@@ -29,6 +29,114 @@ pub struct Step {
     pub ok: bool,
     pub thumbnail: Option<String>,
     pub snapshot: bool,
+    /// Control events (`run_id` [`CONTROL_RUN`]): what happened, as
+    /// [`ControlEvent::as_str`]. `None` on an agent step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// Control events: who did it (a person's name or an agent label).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+}
+
+/// The `run_id` every Control event is stored under, so the activity log
+/// reads them apart from agent steps (`GET /computers/:id/history`).
+pub const CONTROL_RUN: &str = "control";
+
+/// Control audit events (Control plan step A3). Stored as history steps
+/// with no screenshot, so the session's activity log and the computer's
+/// history show who asked, who allowed, who took control and when it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlEvent {
+    Asked,
+    Allowed,
+    Declined,
+    Took,
+    Released,
+    Expired,
+    Woke,
+    FilesSent,
+}
+
+impl ControlEvent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ControlEvent::Asked => "asked",
+            ControlEvent::Allowed => "allowed",
+            ControlEvent::Declined => "declined",
+            ControlEvent::Took => "took",
+            ControlEvent::Released => "released",
+            ControlEvent::Expired => "expired",
+            ControlEvent::Woke => "woke",
+            ControlEvent::FilesSent => "files_sent",
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            ControlEvent::Asked => "asked for control",
+            ControlEvent::Allowed => "allowed control",
+            ControlEvent::Declined => "declined control",
+            ControlEvent::Took => "took control",
+            ControlEvent::Released => "released control",
+            ControlEvent::Expired => "control time ended",
+            ControlEvent::Woke => "woke the computer",
+            ControlEvent::FilesSent => "sent files",
+        }
+    }
+}
+
+/// The step one Control event is stored as. `detail` (a reason, a
+/// duration) is clipped and added after the verb; never file contents or
+/// typed text.
+pub fn control_step(event: ControlEvent, actor: &str, detail: Option<&str>, at: chrono::DateTime<chrono::Utc>) -> Step {
+    let actor: String = actor.trim().chars().take(80).collect();
+    let mut label = match (actor.is_empty(), event) {
+        (true, ControlEvent::Expired) => "Control time ended".to_string(),
+        (true, _) => event.verb().to_string(),
+        // "Control time ended for Sam", "Sam took control".
+        (false, ControlEvent::Expired) => format!("Control time ended for {actor}"),
+        (false, _) => format!("{actor} {}", event.verb()),
+    };
+    if let Some(detail) = detail.map(str::trim).filter(|d| !d.is_empty()) {
+        label.push_str(": ");
+        label.extend(detail.chars().take(160));
+    }
+    Step {
+        id: uuid::Uuid::new_v4().to_string(),
+        run_id: CONTROL_RUN.to_string(),
+        at: at.to_rfc3339(),
+        label,
+        ok: true,
+        thumbnail: None,
+        snapshot: false,
+        event: Some(event.as_str().to_string()),
+        actor: (!actor.is_empty()).then_some(actor),
+    }
+}
+
+/// Record one Control event on a computer's history, in the background.
+/// A failure is logged and dropped: the grant and hand-off rows stay the
+/// source of truth.
+pub fn record_control(root: &FsPath, computer: &str, event: ControlEvent, actor: &str, detail: Option<&str>) {
+    let step = control_step(event, actor, detail, chrono::Utc::now());
+    let (root, computer) = (root.to_path_buf(), computer.to_string());
+    let save_it = move || {
+        if let Err(e) = save(&root, &computer, step, None) {
+            tracing::warn!(error = %e, "control event could not be saved to computer history");
+        }
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            handle.spawn_blocking(save_it);
+        }
+        Err(_) => save_it(),
+    }
+}
+
+/// The Control events of one computer, oldest first, inside the retention
+/// window (the session's activity log).
+pub(crate) fn control_events(root: &FsPath, computer: &str) -> Vec<Step> {
+    steps_for_run(root, computer, CONTROL_RUN)
 }
 static ACTIVE: once_cell::sync::Lazy<Mutex<std::collections::HashMap<String, serde_json::Value>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
@@ -166,6 +274,8 @@ pub async fn record(
         ok,
         thumbnail: None,
         snapshot: false,
+        event: None,
+        actor: None,
     };
     ACTIVE
         .lock()
@@ -297,6 +407,8 @@ mod tests {
             ok: true,
             thumbnail: None,
             snapshot: false,
+            event: None,
+            actor: None,
         };
         assert_eq!(save(tmp.path(), "../../outside", step, None).unwrap(), None, "no snapshot, no frame id");
         assert_eq!(read_steps(&directory(tmp.path(), "../../outside")).len(), 1);
@@ -315,6 +427,8 @@ mod tests {
             ok: true,
             thumbnail: None,
             snapshot: true,
+            event: None,
+            actor: None,
         };
         std::fs::write(
             dir.join(format!("{}.json", old.id)),
@@ -331,6 +445,8 @@ mod tests {
                 ok: true,
                 thumbnail: None,
                 snapshot: false,
+                event: None,
+                actor: None,
             };
             std::fs::write(
                 dir.join(format!("{}.json", step.id)),

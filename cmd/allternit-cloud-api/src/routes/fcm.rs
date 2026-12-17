@@ -207,6 +207,18 @@ pub fn message(msg: &PushMessage, token: &str) -> Value {
             data.insert("value".into(), json!(value.round().to_string()));
         }
     }
+    // Control asks (Control step A3): the Android app reads these as top-level strings (`withControlText`).
+    if msg.kind == super::aci_push::CONTROL_KIND {
+        data.insert("kind".into(), json!(msg.kind));
+        for key in ["computer_id", "handoff_id", "requester_name", "computer_name", "reason"] {
+            if let Some(value) = d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()) {
+                data.insert(key.into(), json!(value));
+            }
+        }
+        if let Some(secs) = d.get("duration_secs").and_then(Value::as_i64) {
+            data.insert("duration_secs".into(), json!(secs.to_string()));
+        }
+    }
     if let Some(private) = d.get("private").and_then(Value::as_bool) {
         data.insert("private".into(), json!(private.to_string()));
     }

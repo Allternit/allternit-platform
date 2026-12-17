@@ -25,12 +25,17 @@ Step A2 implements these, in `cmd/allternit-api/src/control_routes.rs`, with the
 
 A2 adds two tables to V346: `control_person_rights` (one person's own per-place rights) and `control_person_schedules`.
 
-These are still planned, and their operations name `planned (control contract, step 0.1)` as the handler:
+Step A3 implements these, in `cmd/allternit-api/src/control_routes.rs`:
 
 - `GET /control/requests`
 - `GET /control/overview`
 - `GET /control/tools`
 - `GET /computers/{id}/session`
+
+A3 also writes Control events to computer history, alerts the people who answer a control ask (push kind `control_request`), and adds to V346 the table `control_health_samples` and the grant column `expiry_logged`.
+
+These are still planned, and their operations name `planned (control contract, step 0.1)` as the handler:
+
 - `POST /computers/{id}/wake` and `GET`, `POST /control/wake-targets`
 
 All routes live under `/api/v1`. Every mutating route writes to computer history (audit). Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
@@ -103,6 +108,63 @@ Upload and download (`files`) check consent only. They never take or check the l
 4. The Add computer sheet shows "Waiting for the computer to enter the code" until a new computer appears in `GET /api/v1/computers/paired`.
 
 This is the reverse of runtime pairing (`gizzi pair`), where the computer shows a code and a signed-in device approves it. Both paths land in the same Computers row (see [Computer pairing](/dev/computer-pairing)).
+
+## Which backend answers
+
+The web app, the PWA and the phones call cloud-api (`https://api.allternit.com/api/v1/...`; the web client builds the URL in `allternitCloudFetch`). cloud-api has no `/control/*` route and no `/computers/{id}/control` or `/session` route. Its router falls back to `routes/data_plane_fallback.rs`, which relays every `/api/v1/*` path it doesn't serve to the caller's default node. So the runtime on that node (allternit-api) answers every Control route, and each surface reaches Overview in one call.
+
+Two parts come from cloud-api. Overview reads the console alerts (`GET /api/v1/computers/alerts`) with the caller's bearer. If cloud-api refuses that bearer and the caller is the runtime's paired owner, it retries with the runtime's device token. Push alerts go out through cloud-api `POST /push/notify/{runtime_id}`.
+
+## Overview, Requests and Tools
+
+- **Requests** lists three kinds, newest first. `control` is an open ask on a computer the caller answers. `pairing` is a phone waiting for approval, answered at `POST /phones/app/pair/{phone_id}/decision`. `agent_approval` is a Needs-you approval item, opened where it is answered today.
+- **Overview** `needs_attention` merges four sources in this order:
+  1. the asks above
+  2. console alerts that are still firing (only the newest event per computer and rule counts, so a resolved alert drops out)
+  3. computers that are down and have no offline alert listed already
+  4. Subscriptions logins that need the person (anything but `ready` or `paused`)
+
+  The list holds at most 50 items. A stopped or new cloud computer is not "down". If the alerts can't be read, the answer carries `unavailable: ["alerts"]`.
+- **Health** has 48 half-hour slots, oldest first. Every 5 minutes the runtime samples each place: how many of its counted computers are up. A slot's value is the share that was up across its samples. It is `null` when nothing was sampled, for example while the runtime was asleep. It is never filled in.
+- **Tools** lists only the caller's own tools on this runtime. Secrets show names only. `used_by` and `last_used_at` are `null` where the runtime keeps no record of them. The browser extension is not listed, because its pairing lives in the browser.
+
+## Session and viewers
+
+`GET /computers/{id}/session` returns these fields:
+
+- `lease`, and the live `grant` (the lease holder's grant, else the newest live grant)
+- `viewers`: each open screen (`screen`), embed (`embed`) or terminal (`terminal`) socket, from an in-memory registry in `computer_ws.rs`
+- `activity`: the last 50 Control events
+- `agent_version`, `uptime_secs` and `resolution`: only for the computer the runtime runs on. They are `null` for every other computer.
+
+## History events
+
+Control events are stored in computer history under the run id `control`, each with an `event` and an `actor`. `GET /computers/{id}/history` returns them with the agent steps, and the session's `activity` lists them on their own. The events are:
+
+- `asked`: a person or an agent asks
+- `allowed` and `declined`: someone answers an ask
+- `took`: a fresh take, or an accepted hand-off. Renewals are not recorded.
+- `released`: a release, or a grant stopped early
+- `expired`: a grant ran out. The 5-minute sweep records it once, using `expiry_logged`.
+- `woke`: a computer was started
+- `files_sent`: an upload
+
+## Control request push
+
+A new control ask alerts the people who answer it: the owner, the org owners and admins, and the place admins. The asker is left out. This happens for people's asks (`POST /computers/{id}/control/request`) and agents' asks (toolset and agency effects), and an agent that retries alerts once per ask.
+
+The runtime sends kind `control_request` to cloud-api `POST /push/notify/{runtime_id}`. `cmd/allternit-cloud-api/src/routes/aci_push.rs` builds the push.
+
+| Channel | What the device gets |
+|---|---|
+| Every channel, `data` | `kind`, `computer_id`, `handoff_id`, `requester_name`, `computer_name`, `reason`, `duration_secs`, plus `category: "CONTROL_REQUEST"`, `actions`, `level: "needs_you"` |
+| Web push | Actions `ALLOW` (needs device authentication) and `DECLINE` (destructive) in `data.actions` |
+| APNs | `aps.category = "CONTROL_REQUEST"`, always, even for a device that didn't report the `actions` capability. iOS registers that category with its own Allow and Decline buttons and reads `computer_id` and `handoff_id` from `data`. They are also at the payload's top level. |
+| FCM | Data-only. The seven keys are top-level strings (`duration_secs` as text). Android shows Decline and Allow (action ids `DECLINE`, `ALLOW`). |
+
+The title is "Sam asks to control Studio Mac". The body is the duration and the reason ("For 30 minutes · Fix the printer"). Tapping opens `/computers/{computer_id}?control={handoff_id}`. Allow and Decline call `POST /computers/{id}/control/handoffs/{handoff_id}/accept|decline`.
+
+**Who gets it.** The runtime also sends `recipients` and `org_id`. cloud-api alerts the runtime's own owner when they are listed. It alerts anyone else only when Clerk confirms that they and the owner both belong to `org_id`, and it fails closed when Clerk can't answer. So a runtime can't reach an account outside its owner's organization.
 
 ## Audit
 
