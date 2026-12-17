@@ -1772,11 +1772,46 @@ async fn this_device_input_gate(
 /// The people who answer control asks on this computer and count as its
 /// owner for input (Control plan section 3, Q1): the owner of a personal
 /// computer, the person whose bot owns a bot desktop, and for an org
-/// computer the org's owners and admins. A2 widens the org case to place
-/// admins (Full on Computers for the computer's place) through this one
-/// function; every caller goes through it.
+/// computer the org's owners and admins plus its place admins (Full on
+/// Computers for the computer's place, `control_rights::place_admins`).
+/// First answer wins.
 pub(crate) fn control_answerers(conn: &rusqlite::Connection, computer: &ComputerResponse) -> rusqlite::Result<Vec<String>> {
-    answerers_for(conn, &computer.owner_type, &computer.owner_id, computer.bot_id.as_deref())
+    let mut answerers = answerers_for(conn, &computer.owner_type, &computer.owner_id, computer.bot_id.as_deref())?;
+    if computer.owner_type == "org" {
+        let now = chrono::Utc::now().timestamp();
+        for admin in crate::control_rights::place_admins(conn, &computer.owner_id, computer.group_id.as_deref(), now)? {
+            if !answerers.contains(&admin) {
+                answerers.push(admin);
+            }
+        }
+    }
+    Ok(answerers)
+}
+
+/// Whether `user_id` answers control asks on a computer, without listing
+/// every place admin on each input event. A computer with no answerer at
+/// all on this runtime keeps the rule from before Control (see
+/// [`is_control_answerer`]).
+fn answerer_check(
+    conn: &rusqlite::Connection,
+    owner_type: &str,
+    owner_id: &str,
+    bot_id: Option<&str>,
+    group_id: Option<&str>,
+    user_id: &str,
+) -> rusqlite::Result<bool> {
+    let base = answerers_for(conn, owner_type, owner_id, bot_id)?;
+    if base.iter().any(|a| a == user_id) {
+        return Ok(true);
+    }
+    if owner_type != "org" {
+        return Ok(base.is_empty());
+    }
+    let now = chrono::Utc::now().timestamp();
+    if crate::control_rights::is_place_admin(conn, owner_id, group_id, user_id, now)? {
+        return Ok(true);
+    }
+    Ok(base.is_empty() && crate::control_rights::place_admins(conn, owner_id, group_id, now)?.is_empty())
 }
 
 fn answerers_for(conn: &rusqlite::Connection, owner_type: &str, owner_id: &str, bot_id: Option<&str>) -> rusqlite::Result<Vec<String>> {
@@ -1804,18 +1839,17 @@ fn answerers_for(conn: &rusqlite::Connection, owner_type: &str, owner_id: &str, 
 /// [`is_control_answerer`] by computer id, for callers with no computer row
 /// in hand (the kernel lease ABI). `None` when there is no such computer.
 pub(crate) fn is_control_answerer_by_id(conn: &rusqlite::Connection, computer_id: &str, user_id: &str) -> rusqlite::Result<Option<bool>> {
-    let row: Option<(String, String, Option<String>)> = conn
+    let row: Option<(String, String, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT owner_type, owner_id, bot_id FROM computers WHERE id = ?1",
+            "SELECT owner_type, owner_id, bot_id, group_id FROM computers WHERE id = ?1",
             rusqlite::params![computer_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((owner_type, owner_id, bot_id)) = row else {
+    let Some((owner_type, owner_id, bot_id, group_id)) = row else {
         return Ok(None);
     };
-    let answerers = answerers_for(conn, &owner_type, &owner_id, bot_id.as_deref())?;
-    Ok(Some(answerers.is_empty() || answerers.iter().any(|a| a == user_id)))
+    answerer_check(conn, &owner_type, &owner_id, bot_id.as_deref(), group_id.as_deref(), user_id).map(Some)
 }
 
 /// Whether `user_id` answers control asks on (and so owns, for input) a
@@ -1824,8 +1858,14 @@ pub(crate) fn is_control_answerer_by_id(conn: &rusqlite::Connection, computer_id
 /// before Control, where everyone who sees it may control it, so nobody is
 /// locked out of a computer no one could grant.
 pub(crate) fn is_control_answerer(conn: &rusqlite::Connection, computer: &ComputerResponse, user_id: &str) -> rusqlite::Result<bool> {
-    let answerers = control_answerers(conn, computer)?;
-    Ok(answerers.is_empty() || answerers.iter().any(|a| a == user_id))
+    answerer_check(
+        conn,
+        &computer.owner_type,
+        &computer.owner_id,
+        computer.bot_id.as_deref(),
+        computer.group_id.as_deref(),
+        user_id,
+    )
 }
 
 /// Who a control ask goes to: the owner (by name when known), or for an org
@@ -2080,14 +2120,32 @@ async fn request_computer_control(
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let asker = user_holder(&user, &headers);
     let (db, user_id) = (state.db.clone(), user.user_id.clone());
-    let owner = {
+    let (owner, may_ask) = {
         let (db, row, uid) = (db.clone(), computer.clone(), user_id.clone());
-        match tokio::task::spawn_blocking(move || db.connect().and_then(|conn| is_control_answerer(&conn, &row, &uid))).await {
-            Ok(Ok(owner)) => owner,
+        let checked = tokio::task::spawn_blocking(move || {
+            let conn = db.connect()?;
+            let owner = is_control_answerer(&conn, &row, &uid)?;
+            // Control rights (A2): Custom with "take control" off may not ask.
+            let verdict = crate::control_rights::resolve(
+                &conn,
+                &uid,
+                crate::control_rights::Item::Computer(&row.id),
+                crate::control_rights::Kind::Computers,
+                crate::control_rights::Action::Control(lease::ControlScope::Input),
+                chrono::Utc::now().timestamp(),
+            )?;
+            Ok::<_, rusqlite::Error>((owner, verdict != crate::control_rights::Verdict::Deny))
+        })
+        .await;
+        match checked {
+            Ok(Ok(checked)) => checked,
             Ok(Err(e)) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
         }
     };
+    if !owner && !may_ask {
+        return forbidden_response("Your rights on this computer don't include taking control.");
+    }
     let result = if owner {
         let note = clean_note(body.reason.clone().or(body.note.clone()));
         tokio::task::spawn_blocking(move || {

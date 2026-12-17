@@ -1579,7 +1579,7 @@ paths:
         A place is a computer group (computer_groups, owner_type org) plus place items.
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs list_places_route
       tags: [Control]
       parameters:
         - { name: org, in: query, required: false, schema: { type: string } }
@@ -1599,11 +1599,11 @@ paths:
       operationId: createControlPlace
       summary: Create a place
       description: |
-        Needs Full on Computers for all places.
+        Needs Full on Computers for all places. A solo account (no org) makes its own places. 409 `place_exists`.
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs create_place_route
       tags: [Control]
       requestBody:
         required: true
@@ -1631,7 +1631,7 @@ paths:
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs update_place_route
       tags: [Control]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1660,7 +1660,7 @@ paths:
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_place_route
       tags: [Control]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1683,10 +1683,11 @@ paths:
       description: |
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs get_role_rights_route
       tags: [Control]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
       responses:
         "200":
           description: OK.
@@ -1703,14 +1704,16 @@ paths:
       operationId: putControlRoleRights
       summary: Replace the rights of a role
       description: |
-        Replaces per-place levels, device rights and the schedule.
+        Replaces per-place levels, device rights and the schedule. Needs the org's owner or admin, or Full on People
+        for all places (who may not change a role they hold). `who_has_it` is read only.
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs put_role_rights_route
       tags: [Control]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
       requestBody:
         required: true
         content:
@@ -1729,18 +1732,44 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
   /control/people/{user_id}/rights:
+    get:
+      operationId: getControlPersonRights
+      summary: Rights of one person (their own, not their roles')
+      description: |
+        Any member of the org reads them. 404 `not_member`.
+        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs get_person_rights_route
+      tags: [Control]
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlRights" }
+        "403":
+          description: "`ask_required` or `forbidden`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
     put:
       operationId: putControlPersonRights
       summary: Replace the rights of one person
       description: |
-        Overrides the person's role rights.
+        Overrides the person's role rights at the same level (device, place, all places). Needs the org's owner
+        or admin, or Full on People for all places (not for your own rights). 422 `not_member`.
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs put_person_rights_route
       tags: [Control]
       parameters:
         - { name: user_id, in: path, required: true, schema: { type: string } }
+        - { name: org, in: query, required: false, schema: { type: string }, description: "The org; defaults to the caller's." }
       requestBody:
         required: true
         content:
@@ -1863,15 +1892,37 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
   /computers/{id}/standing-permissions:
+    get:
+      operationId: getComputerStandingPermissions
+      summary: Read the menu-bar switches
+      description: |
+        Anyone who can see the computer. No row means the defaults: `remote_control_open` off, `agents_may_use` on.
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs get_standing_route
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlStandingPermissions" }
+        "404":
+          description: No such computer, or not one the caller can see.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
     put:
       operationId: putComputerStandingPermissions
       summary: Set the menu-bar switches
       description: |
-        Owner only.
+        Owner only: the people who answer the computer's control asks (for an org computer, its place admins).
         Writes to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs put_standing_route
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1892,6 +1943,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
+  /control/pairing-codes:
+    post:
+      operationId: createControlPairingCode
+      summary: Issue a pairing code from Control (Add computer)
+      description: |
+        Reuses the account pairing codes in cloud-api (`POST /api/v1/computers/pairing-codes`,
+        `routes/paired_computers.rs`): an 8-character `XXXX-XXXX` code, single use, valid 10 minutes, issued for
+        the caller (the caller's bearer, else this runtime's device token when the caller is its paired owner).
+        The computer enters it: `allternit computer pair <code>` (`code_command`) or the Desktop tray
+        "Pair with a code", both of which redeem it at cloud-api `POST /api/v1/computers/pair` (`redeem_path`).
+        The Add computer sheet shows "waiting" until a new computer appears in `GET /api/v1/computers/paired`.
+        503 `not_signed_in` when nothing speaks for the caller; cloud-api's own errors pass through.
+        Writes to computer history (audit).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs create_pairing_code_route
+      tags: [Control]
+      responses:
+        "201":
+          description: The code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlPairingCode" }
+        "401":
+          description: "`not_signed_in`: cloud-api did not accept the caller's credentials."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
   /control/saved-views:
     get:
       operationId: listControlSavedViews
@@ -1899,7 +1978,7 @@ paths:
       description: |
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs list_saved_views_route
       tags: [Control]
       parameters:
         - { name: org, in: query, required: false, schema: { type: string } }
@@ -1922,7 +2001,7 @@ paths:
         Org views write to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs create_saved_view_route
       tags: [Control]
       requestBody:
         required: true
@@ -1949,7 +2028,7 @@ paths:
         Org views write to computer history (audit).
         Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_saved_view_route
       tags: [Control]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -4609,6 +4688,13 @@ components:
     ControlRights:
       type: object
       properties:
+        who_has_it:
+          type: object
+          readOnly: true
+          description: "Roles only: the Allternit groups (rbac_groups) that hold the role, and their members. Ignored on PUT."
+          properties:
+            groups: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string } } } }
+            people: { type: array, items: { type: object, properties: { user_id: { type: string }, name: { type: [string, "null"] } } } }
         places: { type: array, items: { $ref: "#/components/schemas/ControlPlaceRight" } }
         devices: { type: array, items: { $ref: "#/components/schemas/ControlDeviceRight" } }
         schedule: { oneOf: [{ $ref: "#/components/schemas/ControlSchedule" }, { type: "null" }] }
@@ -4655,6 +4741,16 @@ components:
       required: [targets]
       properties:
         targets: { type: array, items: { $ref: "#/components/schemas/ControlWakeTarget" } }
+    ControlPairingCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string, description: "`XXXX-XXXX`, single use." }
+        expires_at: { type: string }
+        command: { type: [string, "null"], description: The one visible pairing command (`gizzi pair`). }
+        install_command: { type: [string, "null"] }
+        code_command: { type: [string, "null"], description: "`allternit computer pair <code>`." }
+        redeem_path: { type: string, description: "cloud-api path the computer redeems the code at." }
     ControlStandingPermissions:
       type: object
       required: [remote_control_open, agents_may_use]

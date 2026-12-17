@@ -958,6 +958,8 @@ pub(crate) fn test_schema(conn: &Connection) {
     conn.execute_batch(include_str!("../migrations/V189__computer_control_leases.sql")).unwrap();
     conn.execute_batch(include_str!("../migrations/V190__computer_control_handoffs.sql")).unwrap();
     conn.execute_batch("CREATE TABLE IF NOT EXISTS computers (id TEXT PRIMARY KEY);").unwrap();
+    // Org computers resolve place admins through rbac roles (control_rights).
+    conn.execute_batch(include_str!("../migrations/V45__rbac_roles_and_groups.sql")).unwrap();
     conn.execute_batch(include_str!("../migrations/V346__control_consent_places_rights.sql")).unwrap();
 }
 
