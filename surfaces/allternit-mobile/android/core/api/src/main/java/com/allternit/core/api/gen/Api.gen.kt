@@ -275,7 +275,7 @@ class AllternitApi(
      * `reason` is required for people and agents. `note` and `to` stay for compatibility.
      * Writes to computer history (audit).
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/computer_routes.rs request_computer_control
      */
     suspend fun requestComputerControl(id: String, body: ControlRequestBody): ApiResult<ControlHandoff> {
         val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("request").build(), json.encodeToString(ControlRequestBody.serializer(), body))
@@ -288,7 +288,7 @@ class AllternitApi(
      * Owner or place admin only. Accept creates a grant plus a lease; the response carries `grant.ends_at`.
      * Writes to computer history (audit).
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/computer_routes.rs answer_computer_handoff
      */
     suspend fun acceptComputerControlHandoff(id: String, hid: String): ApiResult<ControlHandoffResult> {
         val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("handoffs").addPathSegment(hid).addPathSegment("accept").build(), "{}")
@@ -301,7 +301,7 @@ class AllternitApi(
      * Owner or place admin only.
      * Writes to computer history (audit).
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/computer_routes.rs answer_computer_handoff
      */
     suspend fun declineComputerControlHandoff(id: String, hid: String): ApiResult<ControlHandoffResult> {
         val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("handoffs").addPathSegment(hid).addPathSegment("decline").build(), "{}")
@@ -314,7 +314,7 @@ class AllternitApi(
      * Owner or grantee. Revokes the grant and releases the lease.
      * Writes to computer history (audit).
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/computer_routes.rs stop_computer_control_grant
      */
     suspend fun stopComputerControlGrant(id: String, gid: String): ApiResult<ControlGrant> {
         val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("control").addPathSegment("grants").addPathSegment(gid).addPathSegment("stop").build(), "{}")
