@@ -15,6 +15,18 @@ Voice is input/output only. The agent loop doesn't move.
 
 There is no separate voice path to the model.
 
+## Floating voice
+
+The [floating controls](/guides/voice#float-voice-over-the-conversation) reuse the mounted voice conversation. The React portal renders over the workspace and reads real engine, tool and capture state. Typed turns require a muted mic. They use normal send, steer and queue handling without the Spoken label. Stop reply cancels playback, drops queued text and uses the host abort callback. It does not release a computer lease. Native chat uses the existing voice host and chat composer.
+
+Desktop uses the optional preload bridge `allternitVoiceFloat`. A trusted main frame sends `voice-float:update` with an ephemeral token, phase, active and muted flags, and side. The main process shows a non-focusable, content-protected panel on blur. No captions, names, audio, screenshots or tool arguments cross this bridge. The panel can return focus to Allternit or request mute, stop reply or end via `voice-float:action`. The renderer rejects other session tokens. Unmount sends `voice-float:hide`. Main-frame navigation, renderer loss and window closure also clear the panel.
+
+## One-turn screen guidance
+
+[Guide next question](/guides/voice#guide-next-question) is a per-conversation flag shared by the quick and full voice controls. The web conversation consumes it on the first nonempty final transcript before choosing send, steer or queue. The live transcript keeps the original words. The stored message includes a spoken-guidance instruction. Both native chat clients apply the same instruction in their voice view model before chat send.
+
+The flag is local and grants no authority. No new audio protocol fields or capture endpoints are required. An agent with an authorized computer can issue a [labelled zoom](/tools/computer-use#screen-guidance-events). The computer viewer renders the event. Voice clients do not draw on the microphone surface or promise that a pointer appeared.
+
 ## Modules (`src/lib/voice/`)
 
 | File | What it does |

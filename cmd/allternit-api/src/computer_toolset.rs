@@ -344,6 +344,20 @@ pub fn scale_input(spec: &MemberSpec, input: &Value, map: &Mapping) -> Value {
     out
 }
 
+// The display hint never enters the driver. Only the existing masked step
+// may supply a label, and the crop has already been scaled and clamped.
+fn guide_label<'a>(member: &str, actor: &'a ActionActor) -> Option<&'a str> {
+    if member != "zoom" { return None; }
+    actor.step.as_deref()?.strip_prefix("Guide: ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn guide_center(scaled: &Value) -> Option<(i64, i64)> {
+    let [left, top, right, bottom] = scaled.get("region")?.as_array()?.as_slice() else { return None };
+    let (x, y, r, b) = (left.as_i64()?, top.as_i64()?, right.as_i64()?, bottom.as_i64()?);
+    if x < 0 || y < 0 || r <= x || b <= y { return None; }
+    Some((x + (r - x) / 2, y + (b - y) / 2))
+}
+
 /// First screen point an input acts on (for the cursor overlay event).
 fn primary_point(spec: &MemberSpec, scaled: &Value) -> Option<(i64, i64)> {
     for key in ["coordinate", "target", "start_coordinate", "region"] {
@@ -706,7 +720,9 @@ pub(crate) fn emit_action(
     ok: bool,
 ) {
     let screen = map.map(|m| m.screen);
-    let event = json!({
+    let guide = guide_label(member, actor);
+    let point = if guide.is_some() && !ok { None } else { point };
+    let mut event = json!({
         "type": "computer.action",
         "ts": chrono::Utc::now().to_rfc3339(),
         "data": {
@@ -723,6 +739,9 @@ pub(crate) fn emit_action(
             "rerun_of": run_id.and_then(crate::computer_block::rerun_of),
         }
     });
+    if let (Some(label), Some(_), Some(_)) = (guide, point, screen) {
+        event["data"]["guide"] = json!(label);
+    }
     let _ = ACTION_EVENTS.send((computer.id.clone(), event));
 }
 
@@ -2140,6 +2159,10 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Err(reason) = validate(&spec.input_schema, &req.input, "") {
         return respond(StatusCode::BAD_REQUEST, error_result("invalid_input", reason, None));
     }
+    // A model must never attach a guidance label to an input operation.
+    if req.member != "zoom" && req.step.as_deref().is_some_and(|s| s.trim_start().starts_with("Guide: ")) {
+        return respond(StatusCode::BAD_REQUEST, error_result("invalid_input", "Guide: is reserved for zoom observations", None));
+    }
     if !spec.default_enabled && !req.enable.iter().any(|m| m == &spec.name) {
         return respond(
             StatusCode::FORBIDDEN,
@@ -2506,7 +2529,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         };
     }
     let map = map.expect("pixel members have a mapping");
-    let point = primary_point(spec, &scaled);
+    let point = if guide_label(&req.member, &actor).is_some() {
+        guide_center(&scaled)
+    } else {
+        primary_point(spec, &scaled)
+    };
     let redactor = Redactor { settings: &safety.settings, secrets: &secrets, data_dir: state.data_dir.clone() };
     crate::computer_history::start(&computer.id, &run_id, &req.member);
     let outcome = dispatch(&target, req.toolset, spec, &scaled, &map, &screen_key, &run_id, &redactor).await;
@@ -3462,6 +3489,20 @@ mod tests {
     }
 
     #[test]
+    fn guide_uses_scaled_crop_center_and_never_marks_input() {
+        let map = Mapping { screen: Frame { width: 2000, height: 1000 },
+            frame: Frame { width: 1000, height: 500 }, space: CoordinateSpace::Pixels };
+        let spec = contract(Toolset::Computer).member("zoom").unwrap();
+        let crop = scale_input(spec, &json!({"region": [10, 20, 80, 50]}), &map);
+        assert_eq!(guide_center(&crop), Some((90, 70)));
+        assert_eq!(primary_point(spec, &crop), Some((20, 40)));
+        assert_eq!(guide_center(&json!({"region": [20, 10, 20, 30]})), None);
+        let actor = ActionActor { step: Some("Guide: Export".into()), ..Default::default() };
+        assert_eq!(guide_label("left_click", &actor), None);
+        assert_eq!(guide_label("zoom", &actor), Some("Export"));
+    }
+
+    #[test]
     fn contracts_load_with_anthropic_member_sets() {
         assert_eq!(contract(Toolset::Computer).id, "allternit.computer.v2");
         assert_eq!(contract(Toolset::Computer).members.len(), 29);
@@ -3680,6 +3721,25 @@ mod tests {
             let (id, event) = rx.try_recv().expect("the action event");
             if id == computer.id {
                 return event;
+            }
+        }
+    }
+
+    #[test]
+    fn only_successful_guides_publish_a_target() {
+        let computer = action_computer("guide-test", None);
+        let actor = ActionActor { step: Some("Guide: Export".into()), ..Default::default() };
+        let map = Mapping::new(Frame { width: 800, height: 600 }, None, CoordinateSpace::Pixels, &rule());
+        let mut rx = ACTION_EVENTS.subscribe();
+        for ok in [true, false] {
+            emit_action(&computer, Toolset::Computer, "zoom", Some((50, 60)), Some(&map), None, &actor, ok);
+            loop {
+                let (id, event) = rx.try_recv().unwrap();
+                if id != computer.id { continue; }
+                let data = &event["data"];
+                assert_eq!(data["guide"].as_str(), ok.then_some("Export"));
+                assert_eq!(data["x"].as_i64(), ok.then_some(50));
+                break;
             }
         }
     }

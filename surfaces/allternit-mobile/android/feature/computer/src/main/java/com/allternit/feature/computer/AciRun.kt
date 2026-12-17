@@ -142,6 +142,10 @@ class AciRunModel(
     /** The agent cursor as fractions of the screen (x / screen_w, y / screen_h), or null before the first action. */
     var cursor by mutableStateOf<Pair<Float, Float>?>(null)
         private set
+    var guide by mutableStateOf<String?>(null)
+        private set
+    private var guideExpiry: Job? = null
+
     var actionStep by mutableStateOf<Int?>(null)
         private set
     val botName: String get() = actor?.name?.takeIf { it.isNotBlank() } ?: "Your bot"
@@ -230,6 +234,15 @@ class AciRunModel(
                 val h = e.screenH
                 if (w != null && h != null && w > 0 && h > 0) { screenW = w; screenH = h }
                 if (x != null && y != null && w != null && h != null && w > 0 && h > 0) {
+                    guideExpiry?.cancel()
+                    guide = e.guide?.takeIf { x >= 0 && y >= 0 && x < w && y < h }
+                    if (guide != null) {
+                        guideExpiry = scope.launch {
+                            kotlinx.coroutines.delay(8000)
+                            guide = null
+                            cursor = null
+                        }
+                    }
                     cursor = (x / w).toFloat().coerceIn(0f, 1f) to (y / h).toFloat().coerceIn(0f, 1f)
                 }
             }
@@ -323,6 +336,8 @@ class AciRunModel(
         attachedRun = newRun
         runId = newRun
         gate = null
+        guideExpiry?.cancel()
+        guide = null
         cursor = null
         screenshot = null
         traceLines.clear()
@@ -443,6 +458,8 @@ class AciRunModel(
         eventsJob?.cancel()
         frameJob?.cancel()
         gate = null
+        guideExpiry?.cancel()
+        guide = null
         cursor = null
         runId = attachedRun
         errorMessage = null
@@ -607,8 +624,17 @@ internal fun AciAgentRunView(
                         val botColor = runCatching { Color(android.graphics.Color.parseColor(model.actor?.color ?: "")) }.getOrDefault(c.accentBrowser)
                         Box(Modifier.align(Alignment.TopStart).offset(cx - 6.dp, cy - 6.dp).size(12.dp).clip(CircleShape).background(botColor)
                             .border(2.dp, Color.White, CircleShape).testTag("aciAgentCursor"))
-                        Text(model.botName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.align(Alignment.TopStart).offset(cx + 8.dp, cy + 4.dp).clip(RoundedCornerShape(6.dp)).background(botColor)
+                        val guide = model.guide
+                        if (guide != null) {
+                            Box(Modifier.align(Alignment.TopStart).offset(cx - 17.dp, cy - 17.dp).size(34.dp)
+                                .border(3.dp, botColor, CircleShape).padding(1.dp).border(1.dp, Color.White, CircleShape))
+                        }
+                        val labelWidth = with(density) { (dw * 0.44f).toDp() }
+                        val labelX = if (guide != null && fx > 0.5f) cx - labelWidth - 8.dp else cx + 8.dp
+                        val labelY = if (guide != null && fy > 0.5f) cy - 34.dp else cy + 4.dp
+                        Text(guide ?: model.botName, maxLines = 1, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.align(Alignment.TopStart).offset(labelX, labelY)
+                                .then(if (guide != null) Modifier.width(labelWidth) else Modifier).clip(RoundedCornerShape(6.dp)).background(botColor)
                                 .padding(horizontal = 6.dp, vertical = 2.dp).testTag("aciAgentBadge"))
                     }
                     val label = action?.label ?: action?.selector

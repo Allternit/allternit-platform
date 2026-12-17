@@ -9,6 +9,7 @@ final class VoiceHost: ObservableObject {
         case none
         /// Compact bar above the composer.
         case bar
+        case floating
         /// Full-screen voice mode.
         case full
     }
@@ -140,6 +141,21 @@ struct VoiceQuickBar: View {
     @State private var chromeArrived = true
 
     var body: some View {
+        VStack(spacing: 4) {
+            HStack {
+                VoiceGuideButton(model: viewModel)
+                if let host {
+                    Button("Float") { host.present(.floating) }.frame(minHeight: 44)
+                }
+            }
+            .opacity(docked && chromeArrived ? 1 : 0)
+            quickControls
+        }
+        .allowsHitTesting(docked)
+        .accessibilityHidden(!docked)
+    }
+
+    private var quickControls: some View {
         HStack(spacing: 12) {
             Group {
                 if let bot {
@@ -263,5 +279,88 @@ struct VoiceQuickBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+struct VoiceGuideButton: View {
+    @ObservedObject var model: VoiceModeViewModel
+
+    var body: some View {
+        Button {
+            model.guideNext.toggle()
+        } label: {
+            Label(model.guideNext ? "Guiding next question · Cancel" : "Guide next question",
+                  systemImage: model.guideNext ? "checkmark.circle.fill" : "eye")
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Color("TextPrimary").opacity(model.guideNext ? 0.14 : 0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isMuted || model.isConnecting)
+        .accessibilityIdentifier("voiceGuide")
+    }
+}
+
+/// Shares the chat composer and the same voice host. No overlay entitlement.
+struct VoiceFloatingControls: View {
+    @ObservedObject var host: VoiceHost
+    @ObservedObject var model: VoiceModeViewModel
+    let onEnd: () -> Void
+    @State private var menu = false
+
+    private var label: String {
+        if model.isConnecting { return "Connecting" }
+        switch model.state {
+        case .idle: return model.isMuted ? "Muted" : "Paused"
+        case .listening: return "Listening"
+        case .thinking: return "Thinking"
+        case .speaking: return "Speaking"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 0) {
+                Button { host.present(.full) } label: {
+                    Label(label, systemImage: "waveform")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 10).frame(minHeight: 44)
+                }
+                .accessibilityHint("Open full-screen voice")
+                Button { model.toggleMute() } label: {
+                    Image(systemName: model.isMuted ? "mic.slash.fill" : "mic.fill").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(model.isMuted ? "Unmute" : "Mute to type in chat")
+                Button { menu.toggle() } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }.accessibilityLabel("More voice controls")
+                if model.canInterrupt {
+                    Button { model.interrupt() } label: {
+                        Image(systemName: "stop.circle.fill").font(.title2).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Stop reply")
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 5)
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            if menu {
+                VStack(spacing: 4) {
+                    VoiceGuideButton(model: model)
+                    Button("Dock in chat") { host.present(.bar) }.frame(minHeight: 44)
+                    Button("End voice", role: .destructive, action: onEnd).frame(minHeight: 44)
+                }
+                .padding(10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+            } else if model.guideNext {
+                VoiceGuideButton(model: model).background(.regularMaterial, in: Capsule())
+            } else if let note = model.statusLine {
+                Text(note).font(.caption).padding(8).background(.regularMaterial, in: Capsule())
+            }
+        }
+        .padding(.horizontal, 10).padding(.top, 6)
+        .accessibilityIdentifier("floatingVoice")
     }
 }
