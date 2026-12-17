@@ -412,7 +412,7 @@ private fun AciInboxRequests(api: FilesApi, onBack: () -> Unit, onChanged: (List
  * (roots, folders, Inbox requests; design 4A, a row in the detail, no rail tab).
  */
 @Composable
-internal fun AciComputerDetail(device: AciDevice, onOpenDesktop: () -> Unit, onBack: () -> Unit) {
+internal fun AciComputerDetail(device: AciDevice, onOpenDesktop: () -> Unit, onBack: () -> Unit, onAskToControl: ((String, String) -> Unit)? = null) {
     val c = AllternitTheme.colors
     var filesOpen by remember { mutableStateOf(false) }
     if (filesOpen) {
@@ -428,6 +428,8 @@ internal fun AciComputerDetail(device: AciDevice, onOpenDesktop: () -> Unit, onB
                 Text(lastSeen(device.lastSeenAt), color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 12.dp))
                 AciListRow("Desktop", "See and use this computer’s screen", null, "aciDetailDesktop", onOpenDesktop)
                 AciListRow("Files", "Browse, open, save, upload and scan files", null, "aciDetailFiles") { filesOpen = true }
+                // Control (contract A3/A4): who's on it, the grant's time left with Stop, viewers, Ask to control and Wake.
+                if (onAskToControl != null) ControlSessionCard(device, onAsk = onAskToControl)
             }
         }
     }
