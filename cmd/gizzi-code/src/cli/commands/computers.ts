@@ -77,6 +77,14 @@ import {
   type AddResult,
   type ParsedHost,
 } from "@/cli/work/add-computer"
+import {
+  controlCall,
+  controlGuard,
+  listControlRequests,
+  parseCan,
+  parseDuration,
+  type ControlRequestItem,
+} from "@/cli/commands/control"
 
 const DOCS_URL = "https://docs.allternit.com/api/account-compute-status"
 const HONEST_LINE = "Hosted computers run on Allternit servers. They sleep when idle."
@@ -468,17 +476,111 @@ const ComputersSleepCommand = cmd({
   }),
 })
 
+/** Cloud computers wake through startComputer; everything else (a Mac, PC or server you paired) uses Wake on LAN. */
+function isCloudComputer(c: { kind: string; provider: string }): boolean {
+  return /cloud|hosted/i.test(`${c.kind} ${c.provider}`)
+}
+
 const ComputersWakeCommand = cmd({
   command: "wake <computer>",
-  describe: consoleEnabled() ? "wake a sleeping computer (asks first; a wake can use credits)" : false,
-  builder: (y: Argv) => y.positional("computer", { type: "string", demandOption: true }).option("yes", { type: "boolean", alias: "y", describe: "skip the question" }),
+  describe: consoleEnabled() ? "wake a sleeping computer (asks first; a cloud wake can use credits)" : false,
+  builder: (y: Argv) =>
+    y
+      .positional("computer", { type: "string", demandOption: true })
+      .option("yes", { type: "boolean", alias: "y", describe: "skip the question" })
+      .option("via", { type: "string", describe: "wake a paired computer through this online computer on the same network (host id)" }),
   handler: (args) => gated(async () => {
     const t = await localComputer(String(args.computer))
+    if (args.via || !isCloudComputer(t)) {
+      const r = await controlCall<{ sent: boolean; via_host_id?: string | null }>(`/computers/${encodeURIComponent(t.id)}/wake`, "POST", {
+        ...(args.via ? { via_host_id: String(args.via) } : {}),
+      })
+      process.stdout.write(r.sent ? `${t.name}: wake sent${r.via_host_id ? ` through ${r.via_host_id}` : ""}.\n` : `${t.name}: wake not sent.\n`)
+      return
+    }
     if (!args.yes && !(await ask(`Wake ${t.name}?`))) {
       process.stdout.write("Not woken. Pass --yes to wake without the question.\n")
       return
     }
     process.stdout.write(`${t.name}: ${(await startComputer(t.id)).status}\n`)
+  }),
+})
+
+const ComputersAskCommand = cmd({
+  command: "ask <computer>",
+  describe: "ask the owner for control of a computer",
+  builder: (y: Argv) =>
+    y
+      .positional("computer", { type: "string", demandOption: true })
+      .option("why", { type: "string", demandOption: true, describe: "the reason, shown to whoever answers" })
+      .option("for", { type: "string", default: "30m", describe: "how long: 15m, 30m, 1h or 2h" })
+      .option("can", { type: "string", default: "input", describe: "what you need: input,files,terminal" })
+      .option("shared", { type: "boolean", describe: "the owner keeps using the computer while you do" })
+      .option("json", { type: "boolean", describe: "print JSON" }),
+  handler: (args) => controlGuard(async () => {
+    const t = await localComputer(String(args.computer))
+    const can = parseCan(String(args.can))
+    const h = await controlCall<{ id: string; expires_at?: string }>(`/computers/${encodeURIComponent(t.id)}/control/request`, "POST", {
+      reason: String(args.why),
+      duration_secs: parseDuration(String(args.for)),
+      scopes: can.scopes,
+      shared: Boolean(args.shared) || can.shared,
+    })
+    if (args.json) return void process.stdout.write(JSON.stringify(h, null, 2) + "\n")
+    process.stdout.write(`Asked for ${t.name} (${h.id}). Waiting for an answer; run \`gizzi control requests\` to see it.\n`)
+  }),
+})
+
+/** Find one pending request by id (or id prefix) in the caller's queue. */
+async function findRequest(id: string): Promise<ControlRequestItem & { computer_id: string }> {
+  const rows = await listControlRequests()
+  const prefixed = rows.filter((x) => x.id.startsWith(id))
+  const r = rows.find((x) => x.id === id) ?? (prefixed.length === 1 ? prefixed[0] : undefined)
+  if (!r) throw new Error(`No pending request "${id}". Run \`gizzi control requests\`.`)
+  if (r.kind !== "control" || !r.computer_id) throw new Error(`Request ${r.id} is a ${r.kind} request; answer it in the app.`)
+  return r as ControlRequestItem & { computer_id: string }
+}
+
+function answer(verb: "accept" | "decline") {
+  return cmd({
+    command: `${verb === "accept" ? "allow" : "decline"} <request-id>`,
+    describe: verb === "accept" ? "allow a control request" : "decline a control request",
+    builder: (y: Argv) => y.positional("request-id", { type: "string", demandOption: true }).option("json", { type: "boolean", describe: "print JSON" }),
+    handler: (args) => controlGuard(async () => {
+      const r = await findRequest(String(args["request-id"]))
+      const out = await controlCall<{ grant?: { ends_at: string } | null }>(
+        `/computers/${encodeURIComponent(r.computer_id)}/control/handoffs/${encodeURIComponent(r.id)}/${verb}`,
+        "POST",
+      )
+      if (args.json) return void process.stdout.write(JSON.stringify(out, null, 2) + "\n")
+      process.stdout.write(
+        verb === "accept"
+          ? `Allowed ${r.requester_name ?? "request"} ${r.id}${out.grant ? ` until ${out.grant.ends_at}` : ""}.\n`
+          : `Declined ${r.requester_name ?? "request"} ${r.id}.\n`,
+      )
+    }),
+  })
+}
+
+const ComputersStopCommand = cmd({
+  command: "release <computer>",
+  aliases: ["end"],
+  describe: "end your control grant on a computer and hand it back",
+  builder: (y: Argv) =>
+    y
+      .positional("computer", { type: "string", demandOption: true })
+      .option("grant", { type: "string", describe: "stop this grant id (owner stopping someone's grant)" })
+      .option("json", { type: "boolean", describe: "print JSON" }),
+  handler: (args) => controlGuard(async () => {
+    const t = await localComputer(String(args.computer))
+    const base = `/computers/${encodeURIComponent(t.id)}/control`
+    // The contract has no call that lists grants; without --grant, hand back your own lease.
+    const out = args.grant
+      ? await controlCall(`${base}/grants/${encodeURIComponent(String(args.grant))}/stop`, "POST")
+      : await controlCall<{ released?: boolean }>(`${base}/release`, "POST")
+    if (args.json) return void process.stdout.write(JSON.stringify(out, null, 2) + "\n")
+    const released = args.grant || (out as { released?: boolean }).released
+    process.stdout.write(released ? `Control of ${t.name} ended.\n` : `You weren't controlling ${t.name}.\n`)
   }),
 })
 
@@ -794,6 +896,10 @@ export const ComputersCommand = cmd({
       .command(ComputersLogsCommand)
       .command(ComputersSleepCommand)
       .command(ComputersWakeCommand)
+      .command(ComputersAskCommand)
+      .command(answer("accept"))
+      .command(answer("decline"))
+      .command(ComputersStopCommand)
       .command(ComputersSnapshotCommand)
       .command(ComputersBackupsCommand)
       .command(ComputersRestoreCommand)

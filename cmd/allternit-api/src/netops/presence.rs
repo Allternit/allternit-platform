@@ -378,6 +378,9 @@ async fn beat_and_reconcile(state: &AppState, cloud: &str) -> Result<bool, Strin
     }
     // Computers console (D4): this computer's HostSnapshot, sampled off the async runtime.
     if let Some(sample) = crate::host_routes::host_api().host_sample().await {
+        // Control (D8): keep this machine's LAN facts on its own row for Wake-on-LAN.
+        let (db, lan_sample) = (state.db.clone(), sample.clone());
+        let _ = tokio::task::spawn_blocking(move || db.connect().map(|c| crate::computer_routes::store_this_device_lan(&c, &lan_sample))).await;
         body[HOST_SAMPLE_KEY] = sample;
     }
     let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;

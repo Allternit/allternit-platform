@@ -119,6 +119,7 @@ impl Sampler {
             disk,
             primary_disk,
             net,
+            lan: None,
         })
     }
 }

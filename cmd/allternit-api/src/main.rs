@@ -1272,6 +1272,8 @@ async fn main() {
         .merge(allternit_api::computer_agents::router())
         .merge(allternit_api::factory_peer_proxy::router())
         .merge(allternit_api::computer_groups::router())
+        // Control (A2): places, rights, saved views, standing permissions, pairing codes.
+        .merge(allternit_api::control_routes::router())
         .merge(allternit_api::computer_ws::computer_api_router())
         // Phones 2.0 phone stream relay: list registered phones + mint the
         // phone-stream ws token (Clerk/desktop-auth'd, like the computers).

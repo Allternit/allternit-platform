@@ -134,6 +134,54 @@ fn control_policy_descriptor(action: &ComputerControlAction) -> crate::policy_co
     }
 }
 
+/// The consent scope a control action needs (Control plan section 3):
+/// mouse and keyboard are `input`, shell is `terminal`, file read and write
+/// are `files`. Opening a proxy port exposes the guest like a shell does, so
+/// it needs `terminal`. A screenshot only looks, so it needs none.
+fn consent_scope(action: &ComputerControlAction) -> Option<crate::computer_control_lease::ControlScope> {
+    use crate::computer_control_lease::ControlScope;
+    use ComputerControlAction::*;
+    match action {
+        Screenshot => None,
+        Mouse(_) | Keyboard(_) => Some(ControlScope::Input),
+        Shell(_) | ProxyEnable { .. } | ProxyDisable => Some(ControlScope::Terminal),
+        FileRead { .. } | FileWrite { .. } => Some(ControlScope::Files),
+    }
+}
+
+/// Consent gate for tool and agency calls (an agent acting for `user_id`).
+/// The owner's own agents keep today's behavior while `agents_may_use` is on
+/// (no lease check on this path). Anyone else, and the owner's agents with
+/// the switch off, needs a live grant covering `scope`
+/// (`computer_control_lease::gate_control`).
+pub(crate) fn tool_consent_gate(
+    conn: &rusqlite::Connection,
+    computer: &ComputerResponse,
+    user_id: &str,
+    scope: Option<crate::computer_control_lease::ControlScope>,
+    now: i64,
+) -> Result<(), crate::computer_control_lease::ControlRefusal> {
+    use crate::computer_control_lease::{self as lease, ControlRefusal};
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    let db = |e: rusqlite::Error| ControlRefusal::Db(e.to_string());
+    if crate::computer_routes::is_control_answerer(conn, computer, user_id).map_err(db)?
+        && lease::agents_may_use(conn, &computer.id).map_err(db)?
+    {
+        return Ok(());
+    }
+    // The same holder id the toolset uses for a call with no run id, so
+    // `stop` recognizes the grant as the user's own agent.
+    let caller = lease::Holder {
+        kind: lease::HolderKind::Agent,
+        id: format!("toolset:{user_id}"),
+        label: Some("Agent".to_string()),
+        device_id: None,
+    };
+    lease::gate_control(conn, &computer.id, &caller, lease::Relation::Other, scope, now)
+}
+
 /// Execute a control action against a single computer.  This is the shared
 /// implementation behind the REST control routes and the `computer_*` tools.
 ///
@@ -157,6 +205,33 @@ pub(crate) async fn execute_computer_tool(
             return Err((resp.status(), json!({"error": "failed to load computer"})));
         }
     };
+
+    // Consent (Control plan A1): before policy, confirmation or any guest
+    // exec, so a refused call never asks for an approval.
+    let scope = consent_scope(&action);
+    let (db, row, uid) = (state.db.clone(), computer.clone(), user_id.to_string());
+    let consent = tokio::task::spawn_blocking(move || {
+        let conn = db.connect().map_err(|e| crate::computer_control_lease::ControlRefusal::Db(e.to_string()))?;
+        tool_consent_gate(&conn, &row, &uid, scope, chrono::Utc::now().timestamp())
+    })
+    .await
+    .unwrap_or_else(|_| Err(crate::computer_control_lease::ControlRefusal::Db("internal error".into())));
+    match consent {
+        Ok(()) => {}
+        Err(crate::computer_control_lease::ControlRefusal::AskRequired) => {
+            return Err((StatusCode::FORBIDDEN, json!({"error": "ask_required", "scope": scope, "message": "Ask the owner for control of this computer first."})));
+        }
+        Err(crate::computer_control_lease::ControlRefusal::ScopeMissing(missing)) => {
+            return Err((StatusCode::FORBIDDEN, json!({"error": "ask_required", "scope": missing, "message": "The grant on this computer doesn't cover this action. Ask again with it."})));
+        }
+        Err(crate::computer_control_lease::ControlRefusal::Held(lease)) => {
+            return Err((StatusCode::LOCKED, json!({"error": "computer_controlled_elsewhere", "control": lease})));
+        }
+        Err(crate::computer_control_lease::ControlRefusal::Db(e)) => {
+            warn!(user_id, error = %e, "control consent check failed");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "consent_unavailable"})));
+        }
+    }
 
     // Declarative policy gate (env-configured; entirely absent when
     // ALLTERNIT_ACI_POLICY_FILE is unset). Policy verdict first,
@@ -769,6 +844,57 @@ mod tests {
         crate::policy_config::POLICY_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_non_owner_tool_call_with_no_grant_is_refused() {
+        use crate::computer_control_lease::{ControlRefusal, ControlScope};
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::computer_control_lease::test_schema(&conn);
+        conn.execute_batch(
+            "CREATE TABLE organization_members (organization_id TEXT, user_id TEXT, role TEXT);
+             INSERT INTO organization_members VALUES ('org-1', 'admin-1', 'admin'), ('org-1', 'member-1', 'member');",
+        )
+        .unwrap();
+        let mut computer = crate::computer_routes::ComputerResponse {
+            id: "org-box".into(),
+            kind: ComputerKind::CloudDesktop,
+            provider: "incus".into(),
+            status: crate::computer_routes::ComputerStatus::Running,
+            owner_type: "org".into(),
+            owner_id: "org-1".into(),
+            bot_id: None,
+            session_id: None,
+            name: "Shared box".into(),
+            os: None,
+            cpu_cores: None,
+            memory_mb: None,
+            disk_mb: None,
+            region: None,
+            host: None,
+            native_id: None,
+            template_id: None,
+            billing_source: "credits".into(),
+            created_at: "2026-12-16T00:00:00Z".into(),
+            updated_at: "2026-12-16T00:00:00Z".into(),
+            idle_timeout_secs: None,
+            last_activity_at: None,
+            group_id: None,
+            role: "user".into(),
+        };
+        let shell = consent_scope(&ComputerControlAction::Shell(ShellInput { command: vec!["ls".into()], env: HashMap::new(), timeout: None }));
+        assert_eq!(shell, Some(ControlScope::Terminal));
+        // A member who isn't an admin, with no grant: refused (403 ask_required).
+        assert_eq!(tool_consent_gate(&conn, &computer, "member-1", shell, 1_000), Err(ControlRefusal::AskRequired));
+        assert_eq!(tool_consent_gate(&conn, &computer, "member-1", Some(ControlScope::Input), 1_000), Err(ControlRefusal::AskRequired));
+        // Looking is not controlling.
+        assert_eq!(tool_consent_gate(&conn, &computer, "member-1", None, 1_000), Ok(()));
+        // The admin's own agents keep today's behavior.
+        assert_eq!(tool_consent_gate(&conn, &computer, "admin-1", shell, 1_000), Ok(()));
+        // A personal computer: its owner's agents pass, as before.
+        computer.owner_type = "user".into();
+        computer.owner_id = "member-1".into();
+        assert_eq!(tool_consent_gate(&conn, &computer, "member-1", shell, 1_000), Ok(()));
     }
 
     async fn test_state(temp: &Path, driver: Arc<MockExecutionDriver>) -> Arc<AppState> {

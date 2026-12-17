@@ -12,6 +12,7 @@ import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
 import { ComputersCommand } from "@/cli/commands/computers"
+import { ControlCommand } from "@/cli/commands/control"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
 import { SpawnCommand } from "@/cli/commands/factory/spawn"
@@ -146,6 +147,7 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  ControlCommand,
   KernelCommand,
   StartCommand,
   SpawnCommand,

@@ -86,13 +86,15 @@ Caps for live links are 3 active links and 20 GB a month per account. Hosted lin
 
 ## The x-allternit v2 bridge
 
-MCP Apps is the one host protocol: `ui/initialize`, `tools/list`, `tools/call`, `resources/*`, `prompts/list`, `ui/open-link` and `ui/download-file`. Allternit adds an extension under `x-allternit`, announced in `ui/initialize` (`ALLTERNIT_EXT_VERSION` is `2`). Which methods are advertised depends on the app's tier; a call below the tier fails with the MCP error `tier_too_low` in `error.data`.
+MCP Apps is the one host protocol: `ui/initialize`, `tools/list`, `tools/call`, `resources/*`, `prompts/list`, `ui/open-link` and `ui/download-file`. Allternit adds an extension under `x-allternit`, announced in `ui/initialize` (`ALLTERNIT_EXT_VERSION` is `4`). Which methods are advertised depends on the app's tier; a call below the tier fails with the MCP error `tier_too_low` in `error.data`.
 
 | Extension method | Needs tier |
 | --- | --- |
 | `x-allternit/storage.get`, `.set`, `.delete`, `.list` | `app` |
 | `x-allternit/ai.complete` | `app` |
-| Connector calls | `full`, and they arrive as ordinary `tools/call` |
+| `x-allternit/connectors.call` | `full` with the viewer’s exact connector and tool grant |
+
+Feature-detect the method before sending `{connector, tool, arguments}`. The installed host checks current runtime access, declared tools, individual consent and the connected service’s approval policy. The result contains only `content`, `structuredContent` and `isError`. Handle refusal and unavailable connections locally. This call has no mirrored edge tool. Standard `tools/call` stays scoped to the app’s own server.
 
 Runtime errors travel in the MCP error `data` as `{code}`.
 
@@ -203,6 +205,14 @@ Allternit's connect screen reads other servers' cards the same way: **Add** on a
 - [MCP servers API](/api/mcp-servers)
 - [Relay self-host runbook](/admin/relay-self-host)
 
+
+## Private workspace launch
+
+For a signed-in workspace launch at `/app/<slug>`, resolve the app metadata and authenticated `GET /api/v2/public/apps/{slug}/content` response first. Use its `artifact_id` for the install and consent check. The slug is a routing name. Never substitute a slug, vendor installation or user-supplied identifier for a missing authenticated reference. A missing reference, denied request or network failure must terminate loading with an appropriate error. Keep app sessions on separate hosted origins scoped to their own artifact.
+
+The workspace and mobile frame policies must allow the exact configured `VITE_MCP_SANDBOX_ORIGIN` in `frame-src`. The proxy validates the parent origin and loads the app with an opaque origin. Keep the inner network restrictions intact. Use forms without an action and handle the local submit event in JavaScript. The sandbox does not grant native form submission. Use the personal app storage bridge for saved records. Request execution services only for operations that need them.
+
+To follow the owner's published version, install with `pinned: false` and pin the navigation shortcut separately at `POST /api/v1/apps/artifact/{ref}/navigation` with `{"pinned":true}`. A version lock and a navigation pin are independent.
 
 ## Hosted release lifecycle
 

@@ -117,6 +117,7 @@ import { voiceManager } from './voice-manager.js';
 import { installTeachRecorder, registerTeachHotkey, abortTeach } from './teach-recorder.js';
 import { createIslandHotkey, type IslandHotkeyStatus } from './island-hotkey.js';
 import { createIslandBarWindow, isIslandBarDeepLink, islandBarDeepLinkQuery } from './island-bar-window.js';
+import { clampControlBadge, controlTrayTitle, controlTrayTooltip, createControlTrayWindow, parseOpenControl, type OpenControlDetail } from './control-tray-window.js';
 import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js';
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
@@ -513,6 +514,8 @@ let tray: Tray | null = null;
 let trayMenu: Menu | null = null;
 /** Calls Gizzi is in, as the app window last reported them (meetings:presence). */
 let meetingPresence: MeetingPresence[] = [];
+/** Pending control requests for this computer, as the Control tray page reports them (setBadge). */
+let controlPending = 0;
 let activePlatformUrl: string = isDev ? URLS.DEV_UI : URLS.PRODUCTION_UI;
 // False until startup has picked the UI to load. Until then activePlatformUrl
 // is only its default (the hosted ai.allternit.com), which the desktop shell
@@ -2102,6 +2105,7 @@ async function initializeBundledMode(): Promise<void> {
     mainWindow.webContents.on('did-finish-load', () => {
       if (mainWindow && !isPrePairingPage(mainWindow.webContents.getURL())) workspaceLoadFailed = false;
       prewarmHudWindowSoon();
+      prewarmControlTraySoon();
       mainWindowLoaded = true;
       log.info('[Main] Window finished loading');
       mainWindow?.show();
@@ -2681,9 +2685,11 @@ function installAppMenu(): void {
 
 /**
  * Menu bar icon. The A:// mark is a template image (macOS tints it for light
- * and dark menu bars). Click opens the HUD, the way Claude's menu bar icon
- * opens its quick chat; right-click (or Control-click) opens the status menu.
- * Menu bar mode keeps its own click: show or hide the main window.
+ * and dark menu bars). With flag control.tray, click opens the Control popover (PLAN D9: who this
+ * computer is, a waiting control request with Allow / Decline, pair with a
+ * code); right-click (or Control-click) opens the status menu, which keeps
+ * Toggle HUD (flag off: click opens the HUD as before). Menu bar mode keeps its own click: show or hide the main window.
+ * Linux AppIndicator sends no click, so its menu has "Open Control".
  */
 function createTray(): void {
   const buildDir = join(__dirname, '../../build');
@@ -2709,7 +2715,17 @@ function createTray(): void {
       else showOrReopenMainWindow();
       return;
     }
-    toggleHudWindow();
+    // Control popover is behind `control.tray` until ai serves /tray/control.
+    if (!featureFlagManager.get<boolean>('control.tray')) {
+      toggleHudWindow();
+      return;
+    }
+    // Before pairing there is no account to ask about: open the app (sign-in).
+    if (!mayOpenHud(authManager.hasSession())) {
+      showOrReopenMainWindow();
+      return;
+    }
+    controlTray.toggle();
   });
   tray.on('right-click', () => {
     if (trayMenu) tray?.popUpContextMenu(trayMenu);
@@ -2882,9 +2898,22 @@ async function updateTrayMenu(): Promise<void> {
       ]
     : [];
 
+  // Linux AppIndicator sends no tray click, so the popover opens from here
+  // (PLAN D9). Other OSes open it with a left click.
+  const controlSection: Electron.MenuItemConstructorOptions[] = process.platform === 'linux' && featureFlagManager.get<boolean>('control.tray') && mayOpenHud(authManager.hasSession())
+    ? [
+        {
+          label: controlPending > 0 ? `Open Control (${controlPending} waiting)` : 'Open Control',
+          click: () => controlTray.open(),
+        },
+        { type: 'separator' },
+      ]
+    : [];
+
   const template: Electron.MenuItemConstructorOptions[] = [
     { label: 'Allternit Desktop', enabled: false },
     { type: 'separator' },
+    ...controlSection,
     ...reachableSection,
     ...islandSection,
     ...meetingsSection,
@@ -2926,12 +2955,13 @@ async function updateTrayMenu(): Promise<void> {
 
   trayMenu = Menu.buildFromTemplate(template);
   // macOS menu bar: a short word next to the icon while Gizzi is in a call.
-  if (process.platform === 'darwin') tray.setTitle(meetingMenuBarTitle(meetingPresence));
+  // A waiting control request puts its count first.
+  if (process.platform === 'darwin') tray.setTitle(controlTrayTitle(controlPending, meetingMenuBarTitle(meetingPresence)));
   // Tray dot while a bar job runs or an ask waits: the tooltip on every OS
   // (the menu rows carry the coloured dot; there is no pill on Linux Wayland).
   const liveBarJobs = featureFlagManager.get<boolean>('bar.island') === true ? islandPill.liveJobs() : [];
-  tray.setToolTip(liveBarJobs.length ? `Allternit · ${barJobTrayLabel(liveBarJobs[0]!)}` : 'Allternit');
-  // macOS: left click is the HUD, so the menu pops up on right-click only.
+  tray.setToolTip(controlTrayTooltip(controlPending, liveBarJobs.length ? `Allternit · ${barJobTrayLabel(liveBarJobs[0]!)}` : 'Allternit'));
+  // macOS: left click is the Control popover, so the menu pops up on right-click only.
   if (process.platform !== 'darwin') tray.setContextMenu(trayMenu);
 }
 
@@ -5038,6 +5068,70 @@ const islandBar = createIslandBarWindow({
   openExternal: (url) => { void openExternalAllowlisted(url); },
   isQuitting: () => (app as unknown as { isQuitting?: boolean }).isQuitting === true,
   log,
+});
+
+// ─── Control tray popover (Control plan B6a, PLAN D9) ───────────────────────
+// Tray left click opens the ai page `/tray/control` (lane B5), behind flag `control.tray`, in a small
+// window under the icon. Same session and preload as the main window.
+const controlTray = createControlTrayWindow({
+  isMac,
+  preload: join(__dirname, '../preload/index.js'),
+  platformUrl: () => activePlatformUrl,
+  mayOpen: () => !HEADLESS && mayOpenHud(authManager.hasSession()),
+  trayBounds: () => (tray ? tray.getBounds() : null),
+  guardNavigation: installWillNavigateGuard,
+  openExternal: (url) => { void openExternalAllowlisted(url); },
+  isQuitting: () => (app as unknown as { isQuitting?: boolean }).isQuitting === true,
+  log,
+});
+
+/** Create the popover page hidden once the app is up, so it keeps the request badge current. */
+let controlTrayPrewarmTimer: ReturnType<typeof setTimeout> | null = null;
+function prewarmControlTraySoon(): void {
+  if (HEADLESS || !tray || controlTrayPrewarmTimer || !featureFlagManager.get<boolean>('control.tray')) return;
+  controlTrayPrewarmTimer = setTimeout(() => {
+    controlTrayPrewarmTimer = null;
+    controlTray.prewarm();
+  }, 2500);
+}
+
+/** Popover top frame, or a main window's top frame. */
+function fromControlTrayOrApp(event: Electron.IpcMainInvokeEvent): boolean {
+  if (event.senderFrame !== event.sender.mainFrame) return false;
+  return controlTray.isFrom(event.sender, event.senderFrame)
+    || listMainWindows().some((entry) => entry.window.webContents === event.sender);
+}
+
+/** Show the main window on the Control view (ai B1 listens on `control-tray:open-control`). */
+function openControlInMainWindow(detail: OpenControlDetail): void {
+  controlTray.hide();
+  showOrReopenMainWindow();
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return; // Still starting: the startup window shows instead.
+  const send = () => { if (!win.isDestroyed()) win.webContents.send('control-tray:open-control', detail); };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+}
+
+ipcMain.handle('control-tray:open-control', (event, raw: unknown) => {
+  if (!fromControlTrayOrApp(event)) return;
+  openControlInMainWindow(parseOpenControl(raw));
+});
+ipcMain.handle('control-tray:hide', (event) => {
+  if (controlTray.isFrom(event.sender, event.senderFrame)) controlTray.hide();
+});
+ipcMain.handle('control-tray:set-badge', (event, count: unknown) => {
+  if (!fromControlTrayOrApp(event)) return;
+  const next = clampControlBadge(count);
+  if (next === null || next === controlPending) return;
+  controlPending = next;
+  void updateTrayMenu();
+});
+// The popover footer's Quit does what the tray menu's last item does.
+ipcMain.handle('control-tray:quit', (event) => {
+  if (!controlTray.isFrom(event.sender, event.senderFrame)) return;
+  if (backgroundModeAvailable()) quitCompletelyNow();
+  else app.quit();
 });
 
 const islandPill = createIslandPillWindow({

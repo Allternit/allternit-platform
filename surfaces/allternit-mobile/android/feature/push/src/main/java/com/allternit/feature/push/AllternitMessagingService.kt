@@ -111,8 +111,37 @@ class AllternitMessagingService : FirebaseMessagingService() {
         return out
     }
 
+    /**
+     * Control request push (Control contract, step A3): `kind` is `control_request` with `computer_id`, `handoff_id` and,
+     * when known, `requester_name`, `computer_name`, `reason`, `duration_secs`. Gets the CONTROL_REQUEST category (Decline,
+     * Allow), one notification per request, the computer's link, and plain words when the push has none.
+     */
+    private fun withControlText(data: Map<String, String>): Map<String, String> {
+        if ((data["kind"] ?: data["type"]) != "control_request" && data["category"] != PushNotifications.CONTROL_REQUEST) return data
+        val out = data.toMutableMap()
+        out["category"] = PushNotifications.CONTROL_REQUEST
+        out["kind"] = "control_request"
+        if (out["computer_id"].isNullOrBlank()) data["computerId"]?.let { out["computer_id"] = it }
+        if (out["handoff_id"].isNullOrBlank()) (data["hid"] ?: data["request_id"])?.let { out["handoff_id"] = it }
+        if (out["tag"].isNullOrBlank()) out["tag"] = "control-${out["handoff_id"].orEmpty()}"
+        if (out["url"].isNullOrBlank() && !out["computer_id"].isNullOrBlank()) out["url"] = "/computers/${out["computer_id"]}"
+        val who = data["requester_name"]?.takeIf { it.isNotBlank() } ?: "Someone"
+        val what = data["computer_name"]?.takeIf { it.isNotBlank() } ?: "your computer"
+        if (out["title"].isNullOrBlank()) out["title"] = "$who asks to control $what"
+        if (out["body"].isNullOrBlank()) {
+            val minutes = data["duration_secs"]?.toLongOrNull()?.let { it / 60 }
+            val length = when {
+                minutes == null -> null
+                minutes >= 60 && minutes % 60 == 0L -> "For ${minutes / 60} hour" + if (minutes / 60 == 1L) "" else "s"
+                else -> "For $minutes minutes"
+            }
+            out["body"] = listOfNotNull(length, data["reason"]?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Allow or decline." }
+        }
+        return out
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = withMcpEvent(withKernelText(withAciText(withComputerAlertText(message.data))))
+        val data = withMcpEvent(withKernelText(withControlText(withAciText(withComputerAlertText(message.data)))))
         // Wave I2: every push also refreshes the status snapshot (widget, tiles, shortcuts) and the ongoing run notification.
         refreshSystemSurfaces()
         if (data["event"] == "notification.revoke") {
