@@ -99,6 +99,8 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     /** Control (D1): the full Control screen, and the Ask sheet a refused Take control opens (403 ask_required). */
     var controlOpen by remember { mutableStateOf(false) }
     var askFor by remember { mutableStateOf<ComputerRecord?>(null) }
+    /** Ask to control from a computer's detail (its Control card): (computer id, name). */
+    var askTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val controlRequests = if (host.signedIn) rememberControlRequests() else null
     var refreshing by remember { mutableStateOf(false) }
     // Account flag `computers_console` (iOS AccountFlagsClient): off = today's screen, unchanged.
@@ -146,29 +148,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var slowLoad by remember { mutableStateOf(false) }
     LaunchedEffect(agents.loaded) { slowLoad = false; if (!agents.loaded) { delay(1_500); slowLoad = true } }
     val view = LocalView.current
-    val wakeScope = rememberCoroutineScope()
-    val waking = remember { mutableStateListOf<String>() }
-    /** Wake on LAN (D8): `POST /computers/:id/wake` through an online computer on the same network. */
+    /**
+     * Wake on LAN (D8, contract A4): `POST /computers/:id/wake` through an online computer on the same network. A 409
+     * `choose_host` opens the host picker and resends with `via_host_id`; other refusals show under the row.
+     */
+    val wakeFlow = rememberWakeFlow()
     val wake: (AciDevice) -> Unit = { d ->
-        if (d.id !in waking) {
-            waking += d.id
-            wakeScope.launch {
-                val computers = (ComputersApi.list() as? ComputersApi.Result.Ok)?.value.orEmpty()
-                val id = (computers.firstOrNull { it.id == d.id } ?: computers.firstOrNull { it.name == d.displayName || (it.host != null && it.host == d.hostname) })?.id ?: d.id
-                val r = ControlApi.wake(id)
-                val err = r.actionError("wake it", "Wake isn't on your server yet.")
-                waking -= d.id
-                if (err == null) {
-                    val via = (r as? com.allternit.core.api.ApiResult.Ok)?.value?.viaHostId
-                    val viaName = via?.let { v -> devices?.firstOrNull { it.id == v }?.displayName }
-                    Haptics.perform(view, Haptics.Kind.Success)
-                    Toast.makeText(layoutContext, if (viaName != null) "Wake sent through $viaName" else "Wake sent", Toast.LENGTH_SHORT).show()
-                } else {
-                    Haptics.perform(view, Haptics.Kind.Warning)
-                    Toast.makeText(layoutContext, err, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+        wakeFlow.wake("c:${d.id}", d.displayName) { via -> WakeApi.wakeComputer(controlComputerId(d), via) }
     }
     val stopAllAgents = {
         // LibraryIconButton already plays the tap haptic.
@@ -304,6 +290,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                 else -> {
                     val deviceRow: @Composable (AciDevice) -> Unit = { d ->
                         val online = d.status != "offline"
+                        Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(
                                 Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClickLabel = "Open ${d.displayName}") { detail = d }
@@ -319,9 +306,11 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                             }
                             // Wake on LAN (D8): offline computers only; the server picks an online computer on the same network.
                             if (!online && host.signedIn) {
-                                if (d.id in waking) CircularProgressIndicator(Modifier.padding(horizontal = 18.dp).size(18.dp), strokeWidth = 2.dp)
+                                if (wakeFlow.busy == "c:${d.id}") CircularProgressIndicator(Modifier.padding(horizontal = 18.dp).size(18.dp), strokeWidth = 2.dp)
                                 else AciPillButton("Wake", "aciComputerWake", label = "Wake ${d.displayName}") { wake(d) }
                             }
+                        }
+                        WakeNote(wakeFlow.notes["c:${d.id}"], Modifier.padding(bottom = 10.dp))
                         }
                     }
                     if (grid) com.allternit.feature.artifacts.LibraryTwoColumnGrid(shown) { d -> AciRoundedCard(Modifier.fillMaxHeight()) { deviceRow(d) } }
@@ -333,6 +322,8 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
                     }
                 }
             }
+            // Wake-on-LAN devices (contract A4): devices with no agent, woken through a computer in their place.
+            if (host.signedIn) AciWakeTargetsSection(wakeFlow, Modifier.padding(top = 24.dp))
             Spacer(Modifier.height(24.dp))
             AciLinkedPhonesSection(host.signedIn, host.openPhoneLive)
             AciCloudBackupsSection(host.signedIn)
@@ -364,9 +355,12 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         }
     }
     askFor?.let { comp -> AciAskControlSheet(comp.id, comp.name, onDismiss = { askFor = null }) }
+    askTarget?.let { (id, name) -> AciAskControlSheet(id, name, onDismiss = { askTarget = null }) }
+    WakeHostPicker(wakeFlow)
     detail?.let { d ->
         Dialog(onDismissRequest = { detail = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            AciComputerDetail(d, onOpenDesktop = { scope.launch { openDesktop(d) } }, onBack = { detail = null })
+            AciComputerDetail(d, onOpenDesktop = { scope.launch { openDesktop(d) } }, onBack = { detail = null },
+                onAskToControl = if (host.signedIn) ({ id: String, name: String -> askTarget = id to name }) else null)
         }
     }
     openComputer?.let { computer ->
