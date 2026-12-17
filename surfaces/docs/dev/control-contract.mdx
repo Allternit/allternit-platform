@@ -34,9 +34,12 @@ Step A3 implements these, in `cmd/allternit-api/src/control_routes.rs`:
 
 A3 also writes Control events to computer history, alerts the people who answer a control ask (push kind `control_request`), and adds to V346 the table `control_health_samples` and the grant column `expiry_logged`.
 
-These are still planned, and their operations name `planned (control contract, step 0.1)` as the handler:
+Step A4 implements Wake-on-LAN, in `cmd/allternit-api/src/control_routes.rs`, with the host action in `platform/host-probe` (`wol.send`, module `lan`):
 
-- `POST /computers/{id}/wake` and `GET`, `POST /control/wake-targets`
+- `POST /computers/{id}/wake`
+- `GET`, `POST /control/wake-targets`, `DELETE /control/wake-targets/{id}` and `POST /control/wake-targets/{id}/wake`
+
+See [Wake-on-LAN](#wake-on-lan). V346 already holds the tables A4 uses.
 
 All routes live under `/api/v1`. Every mutating route writes to computer history (audit). Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
 
@@ -54,8 +57,9 @@ All routes live under `/api/v1`. Every mutating route writes to computer history
 | `GET`, `PUT /control/roles/{id}/rights` and `GET`, `PUT /control/people/{user_id}/rights` | Per-place levels (view, full, custom), device rights and a schedule. A role's answer also lists `who_has_it`: its Allternit groups and their members. |
 | `POST /control/pairing-codes` | A pairing code for the Add computer sheet. See [Pairing codes from Control](#pairing-codes-from-control). |
 | `GET /computers/{id}/session` | Lease holder, active grant, viewers, agent version, os, uptime and resolution. |
-| `POST /computers/{id}/wake` | Wake on LAN through an online computer in the same place and subnet. |
-| `GET`, `POST /control/wake-targets` | Wake targets for devices with no agent. |
+| `POST /computers/{id}/wake` | Wake on LAN through an online computer in the same place, subnet and public IP. A cloud computer is started instead. |
+| `GET`, `POST /control/wake-targets`, `DELETE /control/wake-targets/{id}` | Wake targets for devices with no agent. |
+| `POST /control/wake-targets/{id}/wake` | Wake a device with no agent through a computer in its place. |
 | `GET`, `PUT /computers/{id}/standing-permissions` | Menu-bar switches `remote_control_open` and `agents_may_use`. Anyone who sees the computer reads them; only the people who answer its control asks change them. |
 | `GET`, `POST /control/saved-views` and `DELETE /control/saved-views/{id}` | Saved views. |
 
@@ -146,8 +150,27 @@ Control events are stored in computer history under the run id `control`, each w
 - `took`: a fresh take, or an accepted hand-off. Renewals are not recorded.
 - `released`: a release, or a grant stopped early
 - `expired`: a grant ran out. The 5-minute sweep records it once, using `expiry_logged`.
-- `woke`: a computer was started
+- `woke`: a computer was started, or a Wake-on-LAN packet was sent to it (the label names the computer that sent it)
 - `files_sent`: an upload
+
+## Wake-on-LAN
+
+No company computer sends anything. The packet goes out from an online computer on the sleeping one's network, as a typed host action.
+
+**LAN facts.** host-probe's `HostSnapshot.lan` is `{ mac, subnet, publicIp }` for the interface that carries the default IPv4 route (Linux `ip` and `/sys/class/net`, macOS `route` and `ifconfig`, Windows `Get-NetRoute`, `Get-NetIPAddress` and `Get-NetAdapter`), read at most every 5 minutes. The probe never looks up its public IP. cloud-api takes it from the address each heartbeat came from (the trusted client address, `services::api_keys::client_ip`): it fills `lan.publicIp` in the stored sample and returns `publicIp` in the presence heartbeat's reply, and the runtime puts it in its next sample. The runtime stores its own facts on its this-device row, and `GET /api/v1/computers/paired` returns each paired machine's newest facts (`lan_mac`, `lan_subnet`, `lan_public_ip`), which `POST /computers/remote/sync` mirrors. A fact no sample carries keeps its stored value, so a computer that has gone to sleep can still be matched.
+
+**The host rule.** `POST /computers/{id}/wake` picks a computer that is:
+
+- online (`status` running), and not the target
+- in the same place (for a computer in no place: the same owner)
+- able to run host actions: this device, or a paired machine
+- on the same `lan_subnet` behind the same `lan_public_ip`
+
+This device comes first, then the most recently seen. `via_host_id` names the host instead and must meet the same rule (409 `via_host_unsuitable` with a `reason` otherwise). A target that never reported its MAC, subnet and public IP answers 409 `no_lan_facts`. A device with no agent has no known network, so any online computer of its place that reported one will do. When the place has computers on more than one network, the answer is 409 `choose_host` with `hosts` to pick from.
+
+**Sending.** The runtime asks cloud-api, with the caller's own credential, for an approval (`POST /api/v1/computers/{host}/approvals {type: "wol.send", target: mac}`) and sends the action through the host relay (`POST /api/v1/computers/{host}/host/actions`). `{host}` is the runtime device id for this device and the paired id for a paired machine. cloud-api's action list allows `wol.send`. On the host, the actions engine checks the MAC, writes the change record, and sends the magic packet (6 bytes `0xFF`, then the MAC 16 times) over UDP port 9 to the LAN's directed broadcast address and to `255.255.255.255`. No admin rights are needed. The answer is 202 `{sent, via_host_id, change_id}`; a host that is not connected gives 503 `host_offline`.
+
+**Rights.** Waking, and adding or removing wake targets, needs Full on Computers for the place (the owner, for a personal computer). A cloud computer keeps its start path (`POST /computers/{id}/start`).
 
 ## Control request push
 
@@ -168,4 +191,4 @@ The title is "Sam asks to control Studio Mac". The body is the duration and the 
 
 ## Audit
 
-Every A2 write adds a row to `computer_access_logs` (`computer_audit`). There is one row for each computer the change touches. There is also one row with an empty computer id for the change itself. The kinds are `control_place`, `control_rights`, `control_standing`, `control_saved_view` (org views only) and `control_pairing_code`.
+Every A2 write adds a row to `computer_access_logs` (`computer_audit`). There is one row for each computer the change touches. There is also one row with an empty computer id for the change itself. The kinds are `control_place`, `control_rights`, `control_standing`, `control_saved_view` (org views only) and `control_pairing_code`. A4 adds `control_wake` (each wake, sent or not, with the host and MAC) and `control_wake_target` (added or removed).

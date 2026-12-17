@@ -83,7 +83,12 @@ fn clean_due(body: &Value) -> Value {
     Value::Array(due)
 }
 
-async fn heartbeat(State(state): State<Arc<ApiState>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn heartbeat(
+    State(state): State<Arc<ApiState>>,
+    connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if body.len() > 64 * 1024 {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "too_large" }))).into_response();
     }
@@ -92,9 +97,14 @@ async fn heartbeat(State(state): State<Arc<ApiState>>, headers: HeaderMap, body:
             Ok(v) => v,
             Err(r) => return r,
         };
-    let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(mut parsed) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "bad_body" }))).into_response();
     };
+    // Control (D8): the address this heartbeat came from is the computer's
+    // public IP. It fills the sample's LAN block and goes back in the reply,
+    // so the runtime can report it on its own computer row (Wake-on-LAN).
+    let public_ip = crate::services::api_keys::client_ip(&headers, connect.map(|c| c.0));
+    super::computer_metrics::stamp_public_ip(&mut parsed, Some(super::computer_metrics::SAMPLE_FIELD), public_ip);
     let failover = parsed["failoverRuntimeId"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
     let per_bot = clean_failovers(&parsed);
     let result = async {
@@ -114,7 +124,9 @@ async fn heartbeat(State(state): State<Arc<ApiState>>, headers: HeaderMap, body:
     }
     .await;
     match result {
-        Ok(failovers) => Json(json!({ "ok": true, "failovers": failovers })).into_response(),
+        Ok(failovers) => {
+            Json(json!({ "ok": true, "failovers": failovers, "publicIp": public_ip.map(|ip| ip.to_string()) })).into_response()
+        }
         Err(e) => {
             tracing::error!("runtime presence heartbeat: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "internal" }))).into_response()

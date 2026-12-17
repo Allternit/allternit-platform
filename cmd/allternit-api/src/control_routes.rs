@@ -18,6 +18,10 @@
 //!   the computer enters the code (`allternit computer pair <code>`, or the
 //!   Desktop tray), which redeems it at `POST /api/v1/computers/pair`.
 //!
+//! - `POST /computers/:id/wake`, `GET|POST /control/wake-targets`,
+//!   `DELETE /control/wake-targets/:id`, `POST /control/wake-targets/:id/wake`:
+//!   Wake-on-LAN (step A4, see the A4 section below).
+//!
 //! Rights failures are 403 `{"error":"forbidden"}`. Every write is audited
 //! to `computer_access_logs` (`computer_audit`): one row per computer it
 //! touches, and one row with an empty computer id for the change itself.
@@ -67,6 +71,11 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/control/requests", get(requests_route))
         .route("/control/tools", get(tools_route))
         .route("/computers/:id/session", get(session_route))
+        // A4: Wake-on-LAN through a computer on the sleeping one's network.
+        .route("/computers/:id/wake", post(wake_computer_route))
+        .route("/control/wake-targets", get(list_wake_targets_route).post(create_wake_target_route))
+        .route("/control/wake-targets/:id", axum::routing::delete(delete_wake_target_route))
+        .route("/control/wake-targets/:id/wake", post(wake_target_route))
 }
 
 // ------------------------------------------------------------------ plumbing
@@ -2047,6 +2056,563 @@ pub fn announce_control_ask(db: crate::db::DbHandle, data_dir: std::path::PathBu
     }
 }
 
+// ================================================================== A4
+//
+// Wake-on-LAN (Control plan D8). No company computer sends anything: the
+// packet goes out from an online computer on the sleeping one's network, as
+// the typed host action `wol.send {mac}` (host-probe actions engine), through
+// cloud-api's host action relay (`POST /api/v1/computers/:id/approvals`, then
+// `POST /api/v1/computers/:id/host/actions`) with the caller's own bearer,
+// the same as the Computers console. A cloud computer keeps its start path.
+//
+// The host rule ([`pick_wake_host`]): online, not the target, in the same
+// place, able to run host actions (this device, or a paired machine), and on
+// the same subnet behind the same public IP. LAN facts come from heartbeats
+// (`computers.lan_mac`, `lan_subnet`, `lan_public_ip`, A1).
+
+pub const AUDIT_WAKE: &str = "control_wake";
+pub const AUDIT_WAKE_TARGET: &str = "control_wake_target";
+/// The host-probe action that sends the magic packet.
+pub const WOL_ACTION: &str = "wol.send";
+/// cloud-api's console routes for one computer (`routes/computers_host.rs`).
+pub const CLOUD_COMPUTERS_PATH: &str = "/api/v1/computers";
+const MAX_WAKE_TARGETS_PER_PLACE: i64 = 500;
+
+/// One computer's LAN facts, as the host rule reads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanRow {
+    pub id: String,
+    pub name: String,
+    /// The place: its group id, or `owner:<type>:<id>` for computers in no place.
+    pub place: String,
+    pub online: bool,
+    pub mac: Option<String>,
+    pub subnet: Option<String>,
+    pub public_ip: Option<String>,
+    /// The id cloud-api's host relay knows it by; `None` = it can't run host actions.
+    pub console_id: Option<String>,
+    /// A wake target with no agent: its network is unknown, so any one
+    /// network of the place will do.
+    pub agentless: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickError {
+    /// The target never reported its MAC (or, for a computer, its network).
+    NoLan,
+    /// `via_host_id` is not a computer of that place.
+    ViaNotFound,
+    /// `via_host_id` breaks the rule: `same_computer`, `offline`,
+    /// `other_place`, `no_relay` or `other_network`.
+    ViaMismatch(&'static str),
+    /// Nothing online on that network.
+    NoHost,
+    /// A target with no agent in a place with computers on more than one
+    /// network: the caller picks one of these host ids.
+    ChooseHost(Vec<String>),
+}
+
+fn has(v: &Option<String>) -> bool {
+    v.as_deref().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn same_network(target: &LanRow, host: &LanRow) -> bool {
+    if !has(&host.subnet) || !has(&host.public_ip) {
+        return false;
+    }
+    target.agentless || (host.subnet == target.subnet && host.public_ip == target.public_ip)
+}
+
+/// Why `host` can't send `target`'s wake, or `None` when it can.
+fn host_problem(target: &LanRow, host: &LanRow) -> Option<&'static str> {
+    if host.id == target.id {
+        Some("same_computer")
+    } else if !host.online {
+        Some("offline")
+    } else if host.place != target.place {
+        Some("other_place")
+    } else if host.console_id.is_none() {
+        Some("no_relay")
+    } else if !same_network(target, host) {
+        Some("other_network")
+    } else {
+        None
+    }
+}
+
+/// The computer that sends `target`'s magic packet (see the A4 notes above).
+/// `candidates` are tried in order (the caller puts this device first, then
+/// the most recently seen). `via` must meet the same rule.
+pub fn pick_wake_host<'a>(target: &LanRow, candidates: &'a [LanRow], via: Option<&str>) -> Result<&'a LanRow, PickError> {
+    if !has(&target.mac) || (!target.agentless && (!has(&target.subnet) || !has(&target.public_ip))) {
+        return Err(PickError::NoLan);
+    }
+    if let Some(via) = via.map(str::trim).filter(|v| !v.is_empty()) {
+        let host = candidates.iter().find(|c| c.id == via).ok_or(PickError::ViaNotFound)?;
+        return match host_problem(target, host) {
+            None => Ok(host),
+            Some(why) => Err(PickError::ViaMismatch(why)),
+        };
+    }
+    let fit: Vec<&LanRow> = candidates.iter().filter(|c| host_problem(target, c).is_none()).collect();
+    if target.agentless {
+        let networks: HashSet<(Option<&str>, Option<&str>)> =
+            fit.iter().map(|h| (h.subnet.as_deref(), h.public_ip.as_deref())).collect();
+        if networks.len() > 1 {
+            return Err(PickError::ChooseHost(fit.iter().map(|h| h.id.clone()).collect()));
+        }
+    }
+    fit.first().copied().ok_or(PickError::NoHost)
+}
+
+fn pick_fail(e: PickError, candidates: &[LanRow]) -> Fail {
+    match e {
+        PickError::NoLan => fail(
+            StatusCode::CONFLICT,
+            "no_lan_facts",
+            "This computer hasn't reported its network yet. Turn it on once with Allternit running, then it can be woken.",
+        ),
+        PickError::ViaNotFound => fail(StatusCode::NOT_FOUND, "via_host_not_found", "That computer isn't in this place."),
+        PickError::ViaMismatch(why) => {
+            let message = match why {
+                "same_computer" => "A computer can't wake itself. Pick another computer on its network.",
+                "offline" => "That computer is offline, so it can't send the wake.",
+                "other_place" => "That computer is in another place.",
+                "no_relay" => "That computer can't send a wake. Pick one of your paired computers.",
+                _ => "That computer is on another network.",
+            };
+            (StatusCode::CONFLICT, json!({ "error": "via_host_unsuitable", "reason": why, "message": message }))
+        }
+        PickError::NoHost => fail(
+            StatusCode::CONFLICT,
+            "no_wake_host",
+            "No computer on that network is online to send the wake. Turn on another computer there with Allternit running.",
+        ),
+        PickError::ChooseHost(ids) => {
+            let hosts: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| candidates.iter().find(|c| &c.id == id))
+                .map(|h| json!({ "id": h.id, "name": h.name, "subnet": h.subnet }))
+                .collect();
+            (
+                StatusCode::CONFLICT,
+                json!({ "error": "choose_host", "message": "This place has computers on more than one network. Pick the one on the same network as the device.", "hosts": hosts }),
+            )
+        }
+    }
+}
+
+/// The place key of a computer: its group, or its owner when it is in none.
+fn place_key(group_id: Option<&str>, owner_type: &str, owner_id: &str) -> String {
+    match group_id.filter(|g| !g.is_empty()) {
+        Some(g) => g.to_string(),
+        None => format!("owner:{owner_type}:{owner_id}"),
+    }
+}
+
+/// The id cloud-api's host relay knows a computer by: this runtime's own
+/// device id for this device, the paired id for a paired machine.
+fn console_id(kind: &str, provider: &str, native_id: Option<String>) -> Option<String> {
+    if kind == "local" && provider == crate::computer_routes::THIS_DEVICE_PROVIDER {
+        let secret = crate::relay_auth::process_secret();
+        return crate::relay_auth::RelaySecret::runtime_id(secret.as_ref()).filter(|r| !r.is_empty());
+    }
+    if provider == crate::mesh_bridge::FABRIC_PROVIDER {
+        return native_id.filter(|n| !n.is_empty());
+    }
+    None
+}
+
+const LAN_COLUMNS: &str = "id, name, kind, provider, status, owner_type, owner_id, group_id, native_id, lan_mac, lan_subnet, lan_public_ip";
+
+fn lan_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LanRow> {
+    let kind: String = r.get(2)?;
+    let provider: String = r.get(3)?;
+    let status: String = r.get(4)?;
+    let owner_type: String = r.get(5)?;
+    let owner_id: String = r.get(6)?;
+    let group_id: Option<String> = r.get(7)?;
+    Ok(LanRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        place: place_key(group_id.as_deref(), &owner_type, &owner_id),
+        online: status == "running",
+        console_id: console_id(&kind, &provider, r.get(8)?),
+        mac: r.get(9)?,
+        subnet: r.get(10)?,
+        public_ip: r.get(11)?,
+        agentless: false,
+    })
+}
+
+/// Every computer that could send a wake in `place`: this device first, then
+/// the most recently seen.
+fn wake_candidates(conn: &Connection, place: &str) -> rusqlite::Result<Vec<LanRow>> {
+    let sql = format!(
+        "SELECT {LAN_COLUMNS} FROM computers
+         WHERE status != 'deleted' AND IFNULL(role, 'user') = 'user' AND lan_subnet IS NOT NULL
+         ORDER BY (kind = 'local' AND provider = ?1) DESC, COALESCE(last_activity_at, updated_at) DESC, id"
+    );
+    let rows = rows_of(conn, &sql, params![crate::computer_routes::THIS_DEVICE_PROVIDER], lan_row)?;
+    Ok(rows.into_iter().filter(|r| r.place == place).collect())
+}
+
+/// `aa:bb:cc:dd:ee:ff`, or `None` for anything that is not a card's address.
+fn clean_mac(raw: &str) -> Option<String> {
+    host_probe::lan::parse_mac(raw).map(|m| host_probe::lan::format_mac(&m))
+}
+
+/// Send `wol.send {mac}` through `host` with the caller's credential: an
+/// approval from cloud-api, then the action through its host relay. The
+/// node's answer (`changeId`, `note`) on success.
+async fn send_wake(headers: &HeaderMap, user_id: &str, host_console_id: &str, mac: &str) -> Result<Value, Fail> {
+    if !host_console_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+        return Err(fail(StatusCode::CONFLICT, "via_host_unsuitable", "That computer can't send a wake."));
+    }
+    let credentials = pairing_credentials(headers, user_id);
+    if credentials.is_empty() {
+        return Err(fail(StatusCode::SERVICE_UNAVAILABLE, "not_signed_in", "Sign in to Allternit to wake a computer."));
+    }
+    let base = format!("{}{CLOUD_COMPUTERS_PATH}/{host_console_id}", crate::phone_sync::cloud_base());
+    let unreachable = || fail(StatusCode::BAD_GATEWAY, "cloud_unreachable", "Allternit couldn't send the wake right now. Try again.");
+    let mut last = unreachable();
+    for auth in credentials {
+        let post = |path: &str, body: Value| {
+            crate::net_client::client()
+                .post(format!("{base}{path}"))
+                .header("authorization", auth.clone())
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .timeout(std::time::Duration::from_secs(20))
+                .send()
+        };
+        let Ok(res) = post("/approvals", json!({ "type": WOL_ACTION, "target": mac })).await else {
+            last = unreachable();
+            continue;
+        };
+        let status = res.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::NOT_FOUND {
+            // A local session token cloud-api doesn't know, or a computer it
+            // doesn't show this credential: try the next one.
+            last = fail(StatusCode::CONFLICT, "via_host_unsuitable", "Allternit couldn't reach that computer for you.");
+            continue;
+        }
+        let answer: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(host_answer_fail(status.as_u16(), &answer));
+        }
+        let Some(approval) = answer.get("approvalId").and_then(Value::as_str).map(str::to_string) else {
+            return Err(fail(StatusCode::BAD_GATEWAY, "cloud_bad_answer", "Allternit couldn't send the wake right now. Try again."));
+        };
+        let Ok(res) = post("/host/actions", json!({ "type": WOL_ACTION, "target": mac, "approval_id": approval })).await else {
+            return Err(unreachable());
+        };
+        let status = res.status();
+        let answer: Value = res.json().await.unwrap_or(Value::Null);
+        if status.is_success() {
+            return Ok(answer);
+        }
+        return Err(host_answer_fail(status.as_u16(), &answer));
+    }
+    Err(last)
+}
+
+/// A failed approval or relay answer, in the wake route's words.
+fn host_answer_fail(status: u16, answer: &Value) -> Fail {
+    let code = answer.get("error").and_then(Value::as_str).unwrap_or_default();
+    match (status, code) {
+        (409, _) | (503, _) | (_, "asleep") | (_, "offline") => fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_offline",
+            "The computer that would send the wake isn't connected right now. Try again, or pick another one.",
+        ),
+        _ => {
+            let detail = answer.get("message").and_then(Value::as_str).unwrap_or("The wake couldn't be sent.");
+            (StatusCode::BAD_GATEWAY, json!({ "error": "wake_failed", "message": detail, "host_error": code }))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct WakeBody {
+    #[serde(default, alias = "viaHostId")]
+    via_host_id: Option<String>,
+}
+
+/// The body is optional; `{}` and no body both mean "pick the host".
+fn wake_body(raw: &[u8]) -> Result<WakeBody, Fail> {
+    if raw.iter().all(u8::is_ascii_whitespace) {
+        return Ok(WakeBody::default());
+    }
+    serde_json::from_slice(raw).map_err(|_| bad("invalid_body", "The body is {\"via_host_id\"?: string}."))
+}
+
+fn caller_label(user: &AuthUser) -> String {
+    user.name.clone().or_else(|| user.email.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Someone".to_string())
+}
+
+/// Picked in the blocking step, sent after it.
+struct WakePlan {
+    host_id: String,
+    host_name: String,
+    host_console_id: String,
+    mac: String,
+}
+
+fn plan_from(target: &LanRow, candidates: &[LanRow], via: Option<&str>) -> Result<WakePlan, Fail> {
+    let host = pick_wake_host(target, candidates, via).map_err(|e| pick_fail(e, candidates))?;
+    let mac = target.mac.as_deref().and_then(clean_mac).ok_or_else(|| pick_fail(PickError::NoLan, candidates))?;
+    Ok(WakePlan {
+        host_id: host.id.clone(),
+        host_name: host.name.clone(),
+        host_console_id: host.console_id.clone().unwrap_or_default(),
+        mac,
+    })
+}
+
+async fn blocking<T: Send + 'static>(state: &Arc<AppState>, f: impl FnOnce(&Connection) -> Result<T, Fail> + Send + 'static) -> Result<T, Fail> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.connect().map_err(dbf)?;
+        f(&conn)
+    })
+    .await
+    .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong.")))
+}
+
+fn respond(result: Result<Value, Fail>, ok: StatusCode) -> Response {
+    match result {
+        Ok(body) => (ok, Json(body)).into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
+}
+
+/// `POST /computers/:id/wake {via_host_id?}`: Wake-on-LAN through a computer
+/// on the sleeping one's network. Needs Full on Computers for its place. A
+/// cloud computer is started instead (its existing start path, unchanged).
+async fn wake_computer_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::computer_routes::ComputerKind;
+    let body = match wake_body(&body) {
+        Ok(b) => b,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let computer = match crate::computer_routes::fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "computer not found" }))).into_response(),
+        Err(resp) => return resp,
+    };
+    let this_device = crate::computer_routes::is_this_device(&computer);
+    if computer.kind == ComputerKind::CloudDesktop || (computer.kind == ComputerKind::Local && !this_device) {
+        return crate::computer_routes::start_computer(State(state), Extension(user), Path(id)).await.into_response();
+    }
+    if this_device {
+        return respond(Err(fail(StatusCode::CONFLICT, "already_on", "This computer is on: it answered this request.")), StatusCode::ACCEPTED);
+    }
+    let (user_id, target_id, via) = (user.user_id.clone(), id.clone(), body.via_host_id.clone());
+    let plan = blocking(&state, move |conn| {
+        if rights::resolve(conn, &user_id, Item::Computer(&target_id), Kind::Computers, Action::Manage, now()).map_err(dbf)? != Verdict::Allow {
+            return Err(forbidden("Waking a computer needs Full on Computers for its place."));
+        }
+        let sql = format!("SELECT {LAN_COLUMNS} FROM computers WHERE id = ?1 AND status != 'deleted'");
+        let target = conn
+            .query_row(&sql, params![target_id], lan_row)
+            .optional()
+            .map_err(dbf)?
+            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "computer_not_found", "computer not found"))?;
+        let candidates = wake_candidates(conn, &target.place).map_err(dbf)?;
+        plan_from(&target, &candidates, via.as_deref())
+    })
+    .await;
+    let plan = match plan {
+        Ok(p) => p,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let sent = send_wake(&headers, &user.user_id, &plan.host_console_id, &plan.mac).await;
+    let ok = sent.is_ok();
+    crate::computer_audit::log_computer_access(
+        &state.db,
+        &id,
+        &user.user_id,
+        AUDIT_WAKE,
+        &json!({ "via_host_id": plan.host_id, "mac": plan.mac, "sent": ok }).to_string(),
+    );
+    if ok {
+        crate::computer_history::record_control(
+            &state.data_dir,
+            &id,
+            crate::computer_history::ControlEvent::Woke,
+            &caller_label(&user),
+            Some(&format!("through {}", plan.host_name)),
+        );
+    }
+    respond(sent.map(|node| json!({ "sent": true, "via_host_id": plan.host_id, "change_id": node.get("changeId") })), StatusCode::ACCEPTED)
+}
+
+// ------------------------------------------------------------------ wake targets
+
+#[derive(Debug, Deserialize, Default)]
+struct WakeTargetQuery {
+    #[serde(default)]
+    org: Option<String>,
+    #[serde(default)]
+    place: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WakeTargetInput {
+    #[serde(default)]
+    place_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    mac: Option<String>,
+}
+
+fn wake_target_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, String>(0)?,
+        "place_id": r.get::<_, String>(1)?,
+        "name": r.get::<_, String>(2)?,
+        "mac": r.get::<_, String>(3)?,
+        "added_by": r.get::<_, String>(4)?,
+    }))
+}
+
+/// A wake target and its place, when the viewer can see the place.
+fn visible_wake_target(conn: &Connection, v: &Viewer, id: &str) -> Result<(Value, Owner), Fail> {
+    let target = conn
+        .query_row("SELECT id, place_id, name, mac, added_by FROM computer_wake_targets WHERE id = ?1", params![id], wake_target_json)
+        .optional()
+        .map_err(dbf)?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "wake_target_not_found", "That device isn't in Control."))?;
+    let place = target["place_id"].as_str().unwrap_or_default().to_string();
+    let (owner, _) = visible_place(conn, v, &place)
+        .map_err(|_| fail(StatusCode::NOT_FOUND, "wake_target_not_found", "That device isn't in Control."))?;
+    Ok((target, owner))
+}
+
+async fn list_wake_targets_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<WakeTargetQuery>) -> Response {
+    run(state, user, move |conn, v| {
+        let owner = match q.place.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            Some(place) => visible_place(conn, v, place)?.0,
+            None => scope(conn, v, q.org.as_deref())?,
+        };
+        let place = q.place.clone().filter(|p| !p.trim().is_empty());
+        let targets = rows_of(
+            conn,
+            "SELECT t.id, t.place_id, t.name, t.mac, t.added_by FROM computer_wake_targets t
+             JOIN computer_groups g ON g.id = t.place_id
+             WHERE g.owner_type = ?1 AND g.owner_id = ?2 AND (?3 IS NULL OR t.place_id = ?3)
+             ORDER BY t.name, t.id",
+            params![owner.owner_type(), owner.owner_id(), place],
+            wake_target_json,
+        )
+        .map_err(dbf)?;
+        done(json!({ "targets": targets }))
+    })
+    .await
+}
+
+async fn create_wake_target_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(body): Json<WakeTargetInput>) -> Response {
+    run(state, user, move |conn, v| {
+        let place_id = body.place_id.as_deref().map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| bad("invalid_place", "Pick the place the device is in."))?;
+        let (owner, _) = visible_place(conn, v, place_id)?;
+        if !may_manage(conn, v, &owner, Kind::Computers, Some(place_id))? {
+            return Err(forbidden("Adding a device to wake needs Full on Computers for the place."));
+        }
+        let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 80).ok_or_else(|| bad("invalid_name", "A device needs a name of 1 to 80 characters."))?;
+        let mac = body.mac.as_deref().and_then(clean_mac).ok_or_else(|| bad("invalid_mac", "That isn't a network card address. It looks like aa:bb:cc:dd:ee:ff."))?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM computer_wake_targets WHERE place_id = ?1", params![place_id], |r| r.get(0))
+            .map_err(dbf)?;
+        if count >= MAX_WAKE_TARGETS_PER_PLACE {
+            return Err(fail(StatusCode::CONFLICT, "too_many_wake_targets", "This place has as many devices to wake as it can hold."));
+        }
+        let id = format!("wt_{}", uuid::Uuid::new_v4().simple());
+        conn.execute(
+            "INSERT INTO computer_wake_targets (id, place_id, name, mac, added_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, place_id, name, mac, v.user_id],
+        )
+        .map_err(dbf)?;
+        let target = json!({ "id": id, "place_id": place_id, "name": name, "mac": mac, "added_by": v.user_id });
+        Ok(Done { audit: vec![Audit::new("", AUDIT_WAKE_TARGET, json!({ "action": "added", "target": target }))], body: target })
+    })
+    .await
+}
+
+async fn delete_wake_target_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    run(state, user, move |conn, v| {
+        let (target, owner) = visible_wake_target(conn, v, &id)?;
+        let place = target["place_id"].as_str().unwrap_or_default().to_string();
+        if !may_manage(conn, v, &owner, Kind::Computers, Some(&place))? {
+            return Err(forbidden("Removing a device needs Full on Computers for the place."));
+        }
+        conn.execute("DELETE FROM computer_wake_targets WHERE id = ?1", params![id]).map_err(dbf)?;
+        Ok(Done { audit: vec![Audit::new("", AUDIT_WAKE_TARGET, json!({ "action": "removed", "target": target }))], body: json!({ "ok": true }) })
+    })
+    .await
+}
+
+/// `POST /control/wake-targets/:id/wake {via_host_id?}`: wake a device with
+/// no agent through a computer in its place. Its network is unknown, so when
+/// the place has computers on more than one network the answer is 409
+/// `choose_host` with the hosts to pick from.
+async fn wake_target_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let body = match wake_body(&body) {
+        Ok(b) => b,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let caller = user.clone();
+    let plan = blocking(&state, move |conn| {
+        let viewer = resolve_viewer(conn, &caller).map_err(dbf)?;
+        let (target, owner) = visible_wake_target(conn, &viewer, &id)?;
+        let place = target["place_id"].as_str().unwrap_or_default().to_string();
+        if !may_manage(conn, &viewer, &owner, Kind::Computers, Some(&place))? {
+            return Err(forbidden("Waking a device needs Full on Computers for its place."));
+        }
+        let row = LanRow {
+            id: id.clone(),
+            name: target["name"].as_str().unwrap_or_default().to_string(),
+            place: place.clone(),
+            online: false,
+            mac: target["mac"].as_str().map(str::to_string),
+            subnet: None,
+            public_ip: None,
+            console_id: None,
+            agentless: true,
+        };
+        let candidates = wake_candidates(conn, &place).map_err(dbf)?;
+        Ok((plan_from(&row, &candidates, body.via_host_id.as_deref())?, row.name, id))
+    })
+    .await;
+    let (plan, name, target_id) = match plan {
+        Ok(p) => p,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let sent = send_wake(&headers, &user.user_id, &plan.host_console_id, &plan.mac).await;
+    crate::computer_audit::log_computer_access(
+        &state.db,
+        "",
+        &user.user_id,
+        AUDIT_WAKE,
+        &json!({ "wake_target_id": target_id, "name": name, "via_host_id": plan.host_id, "mac": plan.mac, "sent": sent.is_ok() }).to_string(),
+    );
+    respond(sent.map(|node| json!({ "sent": true, "via_host_id": plan.host_id, "change_id": node.get("changeId") })), StatusCode::ACCEPTED)
+}
+
+
 #[cfg(test)]
 mod a3_tests {
     use super::*;
@@ -2116,5 +2682,72 @@ mod a3_tests {
                 assert!(item[key].is_string(), "{key} missing in {item}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod a4_tests {
+    use super::*;
+
+    fn host(id: &str, place: &str, online: bool, subnet: &str, public_ip: &str) -> LanRow {
+        LanRow {
+            id: id.into(),
+            name: id.into(),
+            place: place.into(),
+            online,
+            mac: Some(format!("02:00:00:00:00:{:02x}", id.len())),
+            subnet: Some(subnet.into()),
+            public_ip: Some(public_ip.into()),
+            console_id: Some(format!("pc_{id}")),
+            agentless: false,
+        }
+    }
+
+    /// The Wake-on-LAN host rule (Control plan D8): online, not the target,
+    /// same place, same subnet and same public IP, able to run host actions;
+    /// `via_host_id` must meet the same rule.
+    #[test]
+    fn wake_host_is_online_in_the_same_place_subnet_and_public_ip() {
+        let target = LanRow { online: false, ..host("nas", "home", false, "192.168.1.0/24", "203.0.113.7") };
+        let candidates = vec![
+            target.clone(),
+            host("asleep", "home", false, "192.168.1.0/24", "203.0.113.7"),
+            host("office", "office", true, "192.168.1.0/24", "203.0.113.7"),
+            host("neighbour", "home", true, "192.168.1.0/24", "198.51.100.4"),
+            host("guest-wifi", "home", true, "10.0.0.0/24", "203.0.113.7"),
+            LanRow { console_id: None, ..host("cloud", "home", true, "192.168.1.0/24", "203.0.113.7") },
+            host("mac", "home", true, "192.168.1.0/24", "203.0.113.7"),
+            host("linux", "home", true, "192.168.1.0/24", "203.0.113.7"),
+        ];
+        // The first that fits, in the caller's order.
+        assert_eq!(pick_wake_host(&target, &candidates, None).unwrap().id, "mac");
+        assert_eq!(pick_wake_host(&target, &candidates, Some("linux")).unwrap().id, "linux");
+        for (via, why) in [
+            ("nas", "same_computer"),
+            ("asleep", "offline"),
+            ("office", "other_place"),
+            ("cloud", "no_relay"),
+            ("neighbour", "other_network"),
+            ("guest-wifi", "other_network"),
+        ] {
+            assert_eq!(pick_wake_host(&target, &candidates, Some(via)), Err(PickError::ViaMismatch(why)), "{via}");
+        }
+        assert_eq!(pick_wake_host(&target, &candidates, Some("nobody")), Err(PickError::ViaNotFound));
+        assert_eq!(pick_wake_host(&target, &candidates[..6], None), Err(PickError::NoHost));
+        // A computer that never reported its network can't be matched.
+        let unknown = LanRow { public_ip: None, ..target.clone() };
+        assert_eq!(pick_wake_host(&unknown, &candidates, None), Err(PickError::NoLan));
+        let no_mac = LanRow { mac: None, ..target.clone() };
+        assert_eq!(pick_wake_host(&no_mac, &candidates, None), Err(PickError::NoLan));
+
+        // A device with no agent: any one network of its place; two networks = pick one.
+        let printer = LanRow { subnet: None, public_ip: None, agentless: true, ..host("printer", "home", false, "", "") };
+        assert_eq!(
+            pick_wake_host(&printer, &candidates, None),
+            Err(PickError::ChooseHost(vec!["neighbour".into(), "guest-wifi".into(), "mac".into(), "linux".into()]))
+        );
+        assert_eq!(pick_wake_host(&printer, &candidates, Some("guest-wifi")).unwrap().id, "guest-wifi");
+        let one_network = [candidates[6].clone(), candidates[7].clone()];
+        assert_eq!(pick_wake_host(&printer, &one_network, None).unwrap().id, "mac");
     }
 }

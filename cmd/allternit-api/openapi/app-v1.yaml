@@ -1828,16 +1828,16 @@ paths:
       operationId: wakeComputer
       summary: Wake a computer (Wake on LAN)
       description: |
-        The API picks an online computer in the same place with the same `lan_subnet` and `lan_public_ip` (or `via_host_id`) and sends a typed `wol.send {mac}` host action. Needs Full on Computers for the place.
-        Writes to computer history (audit).
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        Picks an online computer in the same place (no place: the same owner) with the same `lan_subnet` and `lan_public_ip`, that is not the target and can run host actions (this device or a paired machine), and sends it the typed host action `wol.send {mac}` through cloud-api's host action relay (`POST /api/v1/computers/{host}/approvals`, then `POST /api/v1/computers/{host}/host/actions`) with the caller's own credential. `via_host_id` names the host instead; it must meet the same rule. The body is optional.
+        A cloud computer is started through its existing start path instead (`POST /computers/{id}/start`; that answer is returned as is).
+        Needs Full on Computers for the place. Audited (`control_wake`) and written to computer history as `woke`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs wake_computer_route
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ControlWakeBody" }
@@ -1848,7 +1848,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeResult" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: |
+            No way to send it: `no_lan_facts` (the computer never reported its network), `no_wake_host` (nothing online on that network), `via_host_unsuitable` (with `reason`: same_computer, offline, other_place, no_relay or other_network), `already_on` (this device), or `choose_host` (a device with no agent in a place with more than one network; `hosts` lists `{id, name, subnet}` to pick from).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "502":
+          description: "`wake_failed` (the host's actions engine refused or failed; `message` says why) or `cloud_unreachable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`host_offline` (the chosen host's relay is not connected) or `not_signed_in`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -1858,11 +1874,12 @@ paths:
       operationId: listControlWakeTargets
       summary: Wake targets (devices with no agent)
       description: |
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        Targets in the caller's places (`org` as elsewhere), or in one `place`.
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs list_wake_targets_route
       tags: [Control]
       parameters:
+        - { name: org, in: query, required: false, schema: { type: string } }
         - { name: place, in: query, required: false, schema: { type: string } }
       responses:
         "200":
@@ -1871,7 +1888,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeTargetList" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -1880,11 +1897,10 @@ paths:
       operationId: createControlWakeTarget
       summary: Add a wake target
       description: |
-        Needs Full on Computers for the place.
-        Writes to computer history (audit).
-        Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
+        `mac` is stored as `aa:bb:cc:dd:ee:ff` (`-` separators and bare hex are accepted; 400 `invalid_mac` otherwise). At most 500 per place.
+        Needs Full on Computers for the place. Audited (`control_wake_target`).
       x-base: api
-      x-handler: planned (control contract, step 0.1)
+      x-handler: cmd/allternit-api/src/control_routes.rs create_wake_target_route
       tags: [Control]
       requestBody:
         required: true
@@ -1898,7 +1914,74 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlWakeTarget" }
         "403":
-          description: "`ask_required` or `forbidden`."
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/wake-targets/{id}:
+    delete:
+      operationId: deleteControlWakeTarget
+      summary: Remove a wake target
+      description: |
+        Needs Full on Computers for the place. Audited (`control_wake_target`).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs delete_wake_target_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlOk" }
+        "403":
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /control/wake-targets/{id}/wake:
+    post:
+      operationId: wakeControlWakeTarget
+      summary: Wake a device with no agent
+      description: |
+        Same as waking a computer, but the device's network is unknown: any online computer of its place with a reported network can send it. When the place has computers on more than one network the answer is 409 `choose_host`; send again with `via_host_id`. Needs Full on Computers for the place. Audited (`control_wake`).
+      x-base: api
+      x-handler: cmd/allternit-api/src/control_routes.rs wake_target_route
+      tags: [Control]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlWakeBody" }
+      responses:
+        "202":
+          description: Wake sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlWakeResult" }
+        "403":
+          description: "`forbidden`: needs Full on Computers for the place."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "409":
+          description: |
+            No way to send it: `no_lan_facts` (the computer never reported its network), `no_wake_host` (nothing online on that network), `via_host_unsuitable` (with `reason`: same_computer, offline, other_place, no_relay or other_network), `already_on` (this device), or `choose_host` (a device with no agent in a place with more than one network; `hosts` lists `{id, name, subnet}` to pick from).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "502":
+          description: "`wake_failed` (the host's actions engine refused or failed; `message` says why) or `cloud_unreachable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`host_offline` (the chosen host's relay is not connected) or `not_signed_in`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
@@ -4766,13 +4849,14 @@ components:
     ControlWakeBody:
       type: object
       properties:
-        via_host_id: { type: string }
+        via_host_id: { type: string, description: "Send through this computer (`viaHostId` is accepted too)." }
     ControlWakeResult:
       type: object
       required: [sent]
       properties:
         sent: { type: boolean }
-        via_host_id: { type: [string, "null"] }
+        via_host_id: { type: [string, "null"], description: The computer that sent the packet. }
+        change_id: { type: [string, "null"], description: "The host's change record for the `wol.send` action." }
     ControlWakeTargetInput:
       type: object
       required: [place_id, name, mac]
