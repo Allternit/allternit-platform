@@ -15,6 +15,16 @@
 //!   (APPROVE needs auth, DENY is destructive).
 //! * `mcp_watch_attention`: `{kind, watch_id, reason: reauth|lapsed|budget, thread_id?, bot_id?}`. Category `MCP_WATCH` (OPEN).
 //!
+//! Control (step A3) adds one more:
+//!
+//! * `control_request`: `{kind, computer_id, handoff_id, requester_name, computer_name, reason, duration_secs}`, a
+//!   person or agent asking to control a computer. Category `CONTROL_REQUEST` (ALLOW needs auth, DECLINE is
+//!   destructive); iOS registers the category with its own Allow/Decline buttons and reads `computer_id` and
+//!   `handoff_id` from `data`. FCM carries those seven keys as top-level strings. The runtime also sends
+//!   `recipients` (the people who answer the ask: owner, org admins, place admins) and `org_id`; this route
+//!   alerts the runtime's owner when listed, and anyone else only when Clerk confirms that they and the owner
+//!   are both in `org_id` ([`control_recipients`]). Tap target `/computers/<computer_id>?control=<handoff_id>`.
+//!
 //! The tap target of all three is the watch's or approval's chat thread, `/?allternit_thread=<thread_id>&bot=<bot_id>`
 //! (the same link as a thread push), or `/?allternit_open=inbox` when the runtime sent no thread.
 //!
@@ -43,6 +53,11 @@ use super::{apns, fcm};
 
 pub const EVENT: &str = "aci.attention";
 pub const MCP_EVENT: &str = "mcp.event";
+/// `data.event` of a control ask (it is delivered at the `needs_you` level under [`EVENT`]'s preferences).
+pub const CONTROL_EVENT: &str = "control.request";
+pub const CONTROL_KIND: &str = "control_request";
+/// The most people one control ask may alert.
+pub const MAX_CONTROL_RECIPIENTS: usize = 20;
 pub const MAX_BODY_BYTES: usize = 16 * 1024;
 
 pub fn routes() -> Router<Arc<ApiState>> {
@@ -77,6 +92,10 @@ pub fn category(kind: &str) -> Option<(&'static str, Value)> {
             { "id": "DENY", "auth": false, "destructive": true },
         ]))),
         "mcp_watch_attention" => Some(("MCP_WATCH", json!([{ "id": "OPEN", "auth": false, "destructive": false }]))),
+        CONTROL_KIND => Some(("CONTROL_REQUEST", json!([
+            { "id": "ALLOW", "auth": true, "destructive": false },
+            { "id": "DECLINE", "auth": false, "destructive": true },
+        ]))),
         _ => None,
     }
 }
@@ -89,6 +108,7 @@ fn static_kind(kind: &str) -> Option<&'static str> {
         "mcp_event" => Some("mcp_event"),
         "mcp_event_approval" => Some("mcp_event_approval"),
         "mcp_watch_attention" => Some("mcp_watch_attention"),
+        CONTROL_KIND => Some(CONTROL_KIND),
         _ => None,
     }
 }
@@ -167,6 +187,98 @@ fn build_mcp(kind: &'static str, raw: &Value) -> Option<PushMessage> {
     Some(PushMessage { kind, title, body, url, tag, data, ttl_secs: 3600, high_urgency: level == "needs_you" })
 }
 
+/// "For 30 minutes", "For 2 hours".
+fn for_how_long(secs: i64) -> Option<String> {
+    let minutes = secs / 60;
+    match minutes {
+        m if m <= 0 => None,
+        m if m >= 60 && m % 60 == 0 => Some(match m / 60 {
+            1 => "For 1 hour".to_string(),
+            h => format!("For {h} hours"),
+        }),
+        m => Some(format!("For {m} minutes")),
+    }
+}
+
+/// A control ask (Control step A3). `None` without a computer and hand-off id. Only the contract keys are
+/// copied: `kind, computer_id, handoff_id, requester_name, computer_name, reason, duration_secs`.
+fn build_control(raw: &Value) -> Option<PushMessage> {
+    let (cat, actions) = category(CONTROL_KIND)?;
+    let computer_id = clip(raw.get("computer_id"), 128);
+    let handoff_id = clip(raw.get("handoff_id"), 128);
+    if computer_id.is_empty() || handoff_id.is_empty() {
+        return None;
+    }
+    let requester = clip(raw.get("requester_name"), 80);
+    let computer_name = clip(raw.get("computer_name"), 80);
+    let reason = clip(raw.get("reason"), 300);
+    let duration = raw.get("duration_secs").and_then(Value::as_i64).filter(|d| (60..=86_400).contains(d));
+    let who = if requester.is_empty() { "Someone" } else { requester.as_str() };
+    let what = if computer_name.is_empty() { "your computer" } else { computer_name.as_str() };
+    let body = [duration.and_then(for_how_long), Some(reason.clone()).filter(|r| !r.is_empty())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let mut data = json!({
+        "kind": CONTROL_KIND,
+        "computer_id": computer_id,
+        "handoff_id": handoff_id,
+        "requester_name": requester,
+        "computer_name": computer_name,
+        "reason": reason,
+        "duration_secs": duration,
+    });
+    data["type"] = json!(CONTROL_KIND);
+    data["category"] = json!(cat);
+    data["actions"] = actions;
+    data["event"] = json!(CONTROL_EVENT);
+    data["level"] = json!("needs_you");
+    data["computerId"] = json!(computer_id);
+    Some(PushMessage {
+        kind: CONTROL_KIND,
+        title: format!("{who} asks to control {what}"),
+        body: if body.is_empty() { "Allow or decline.".to_string() } else { body },
+        url: format!("/computers/{computer_id}?control={handoff_id}"),
+        tag: format!("control-{handoff_id}"),
+        data,
+        // An ask stays open for 10 minutes on the runtime.
+        ttl_secs: 600,
+        high_urgency: true,
+    })
+}
+
+/// Who a control ask may alert, from the runtime's `recipients` and `org_id`: whether the runtime's owner is
+/// one of them, and the others (deduplicated, at most [`MAX_CONTROL_RECIPIENTS`]). The others are only
+/// candidates: [`notify_route`] alerts each one only after Clerk confirms that they and the owner are both
+/// members of `org_id`, so a runtime can never reach an account outside its owner's organization.
+pub fn control_recipients(owner: &str, raw: &Value) -> (bool, Vec<String>, Option<String>) {
+    let org = raw.get("org_id").and_then(Value::as_str).map(str::trim).filter(|o| !o.is_empty() && o.len() <= 128).map(str::to_string);
+    let mut owner_listed = false;
+    let mut others: Vec<String> = Vec::new();
+    for id in raw.get("recipients").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::trim) {
+        if id.is_empty() || id.len() > 128 {
+            continue;
+        }
+        if id == owner {
+            owner_listed = true;
+        } else if !others.iter().any(|o| o == id) && others.len() < MAX_CONTROL_RECIPIENTS {
+            others.push(id.to_string());
+        }
+    }
+    if org.is_none() {
+        others.clear();
+    }
+    (owner_listed, others, org)
+}
+
+/// Whether Clerk says `user` is a member of `org` (fails closed when Clerk can't answer).
+async fn in_org(user: &str, org: &str) -> bool {
+    crate::services::user_trust::clerk_org_memberships_for(user, org)
+        .await
+        .is_some_and(|list| list.iter().any(|m| m.id == org))
+}
+
 /// Build the push for `raw` (the request's `data`; `bot` names the bot). `None` for an unknown kind or a
 /// payload without a run and computer. Only allowlisted fields are copied.
 pub fn build(raw: &Value, bot: &str) -> Option<PushMessage> {
@@ -174,6 +286,9 @@ pub fn build(raw: &Value, bot: &str) -> Option<PushMessage> {
     let kind = static_kind(kind_str)?;
     if kind.starts_with("mcp_") {
         return build_mcp(kind, raw);
+    }
+    if kind == CONTROL_KIND {
+        return build_control(raw);
     }
     let (cat, actions) = category(kind)?;
     let run_id = clip(raw.get("run_id"), 128);
@@ -281,6 +396,26 @@ async fn notify_route(State(state): State<Arc<ApiState>>, Path(runtime_id): Path
     let data = req.get("data").unwrap_or(&Value::Null);
     let bot = req.pointer("/data/bot_name").or_else(|| req.get("bot_name")).and_then(Value::as_str).unwrap_or("");
     let Some(msg) = build(data, bot) else { return err(StatusCode::UNPROCESSABLE_ENTITY, "unknown_kind") };
+    if msg.kind == CONTROL_KIND {
+        // Control asks go to the people who answer them, not only to the runtime's owner.
+        let (owner_listed, others, org) = control_recipients(&user, data);
+        let mut delivered = 0;
+        if owner_listed {
+            deliver(&state.db, &user, &msg).await;
+            delivered += 1;
+        }
+        if let Some(org) = org.as_deref().filter(|_| !others.is_empty()) {
+            if in_org(&user, org).await {
+                for other in &others {
+                    if in_org(other, org).await {
+                        deliver(&state.db, other, &msg).await;
+                        delivered += 1;
+                    }
+                }
+            }
+        }
+        return Json(json!({ "ok": true, "kind": msg.kind, "recipients": delivered })).into_response();
+    }
     deliver(&state.db, &user, &msg).await;
     Json(json!({ "ok": true, "kind": msg.kind })).into_response()
 }
@@ -398,4 +533,63 @@ mod tests {
         let odd = build(&json!({ "kind": "aci_approval", "run_id": "r", "computer_id": "c", "approval_id": "a3", "approval_kind": "everything" }), "Ada").unwrap();
         assert_eq!(odd.data["approval_kind"], "action");
     }
+
+    /// The control ask's keys are read by Android (#3916) and iOS (#3919) as they are named here; a rename
+    /// silently drops the Allow/Decline buttons on a phone.
+    #[test]
+    fn control_request_carries_the_contract_keys_on_every_channel() {
+        let raw = json!({
+            "kind": "control_request", "computer_id": "c1", "handoff_id": "handoff_1", "requester_name": "Sam",
+            "computer_name": "Studio Mac", "reason": "Fix the printer", "duration_secs": 1800,
+            "recipients": ["u1"], "org_id": "org_1", "token": "never-sent",
+        });
+        let m = build(&raw, "").unwrap();
+        assert_eq!((m.kind, m.title.as_str(), m.body.as_str()), ("control_request", "Sam asks to control Studio Mac", "For 30 minutes · Fix the printer"));
+        assert_eq!((m.url.as_str(), m.tag.as_str()), ("/computers/c1?control=handoff_1", "control-handoff_1"));
+        for (key, want) in [("kind", json!("control_request")), ("computer_id", json!("c1")), ("handoff_id", json!("handoff_1")), ("requester_name", json!("Sam")), ("computer_name", json!("Studio Mac")), ("reason", json!("Fix the printer")), ("duration_secs", json!(1800))] {
+            assert_eq!(m.data[key], want, "data.{key}");
+        }
+        assert_eq!(m.data["category"], "CONTROL_REQUEST");
+        let ids: Vec<&str> = m.data["actions"].as_array().unwrap().iter().filter_map(|a| a["id"].as_str()).collect();
+        assert_eq!(ids, ["ALLOW", "DECLINE"]);
+        assert!(m.data.get("token").is_none() && m.data.get("recipients").is_none(), "only allowlisted keys reach a device");
+
+        // FCM: data-only, top-level strings.
+        let fcm = crate::routes::fcm::message(&m, "tok");
+        let d = &fcm["message"]["data"];
+        for (key, want) in [("kind", "control_request"), ("type", "control_request"), ("category", "CONTROL_REQUEST"), ("computer_id", "c1"), ("handoff_id", "handoff_1"), ("requester_name", "Sam"), ("computer_name", "Studio Mac"), ("reason", "Fix the printer"), ("duration_secs", "1800")] {
+            assert_eq!(d[key], want, "fcm data.{key}");
+        }
+
+        // APNs: the category even without the `actions` capability, and the ids in `data` and at the top.
+        let target = crate::routes::apns::PushTarget {
+            table: crate::routes::apns::TokenTable::Device,
+            id: "d1".into(),
+            user_id: "u1".into(),
+            device_id: "phone".into(),
+            token: "t".into(),
+            environment: "sandbox".into(),
+            capabilities: vec![],
+            kind: None,
+            attributes_type: None,
+            activity_key: None,
+            focus: None,
+        };
+        let p = crate::routes::apns::payload(&m, &target);
+        assert_eq!(p["aps"]["category"], "CONTROL_REQUEST");
+        assert_eq!((p["data"]["computer_id"].as_str(), p["data"]["handoff_id"].as_str()), (Some("c1"), Some("handoff_1")));
+        assert_eq!((p["computer_id"].as_str(), p["handoff_id"].as_str()), (Some("c1"), Some("handoff_1")));
+
+        assert!(build(&json!({ "kind": "control_request", "computer_id": "c1" }), "").is_none(), "no hand-off id, no push");
+    }
+
+    #[test]
+    fn control_recipients_need_an_org_for_anyone_but_the_owner() {
+        let raw = json!({ "recipients": ["owner", "a", "a", "", "b"], "org_id": "org_1" });
+        assert_eq!(control_recipients("owner", &raw), (true, vec!["a".to_string(), "b".to_string()], Some("org_1".to_string())));
+        // No org: only the runtime's own owner can be alerted.
+        assert_eq!(control_recipients("owner", &json!({ "recipients": ["a", "owner"] })), (true, vec![], None));
+        assert_eq!(control_recipients("owner", &json!({ "recipients": ["a"], "org_id": "o" })).0, false);
+    }
+
 }
