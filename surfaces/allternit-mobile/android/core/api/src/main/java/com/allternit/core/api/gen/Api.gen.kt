@@ -236,8 +236,14 @@ class AllternitApi(
      * GET /control/overview (api): Control overview
      *
      * Server-side merge of console alerts, offline computers, subscription caps and pending requests. One call for every surface.
+     * `needs_attention` lists asks first, then console alerts still firing (newest event per computer and rule), then
+     * computers that are down with no offline alert, then Subscriptions logins that need the person; at most 50.
+     * `health` and each place's `health` are 48 half-hour slots (the last 24 hours, newest last): the share of
+     * counted computers that were up, or null when nothing was sampled. When cloud-api's console alerts can't be
+     * read, the answer has `unavailable: ["alerts"]`.
+     * `status` is a comma list of `online`, `offline`; `last_seen` is like `1h`, `24h`, `7d`, `30d` (400 otherwise).
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/control_routes.rs overview_route
      */
     suspend fun getControlOverview(org: String? = null, place: String? = null, status: String? = null, lastSeen: String? = null): ApiResult<ControlOverview> {
         val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("overview").apply { org?.let { addQueryParameter("org", it.toString()) } }.apply { place?.let { addQueryParameter("place", it.toString()) } }.apply { status?.let { addQueryParameter("status", it.toString()) } }.apply { lastSeen?.let { addQueryParameter("last_seen", it.toString()) } }.build(), null)
@@ -247,9 +253,11 @@ class AllternitApi(
     /**
      * GET /control/requests (api): Pending control asks, pairing asks and agent approvals
      *
-     * Each item carries requester name, role, place, reason, duration, scopes and asked_at.
+     * Each item carries requester name, role, place, reason, duration, scopes and asked_at, newest first.
+     * Control asks are the ones the caller answers (owner, org admin or place admin). Pairing asks are phones
+     * waiting for the caller to approve them. Agent approvals are the Needs-you inbox approval kinds.
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/control_routes.rs requests_route
      */
     suspend fun listControlRequests(org: String? = null): ApiResult<ControlRequestList> {
         val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("requests").apply { org?.let { addQueryParameter("org", it.toString()) } }.build(), null)
@@ -259,9 +267,11 @@ class AllternitApi(
     /**
      * GET /control/tools (api): Connectors, MCP servers, secrets, SSH hosts and the extension
      *
-     * Secrets are names only. `last_used_at` is null when unknown, so the UI hides it.
+     * Secrets are names only. `last_used_at` is null when unknown, so the UI hides it, and `used_by` is null
+     * where the runtime keeps no record of who used it (connectors, MCP servers, SSH hosts). The browser
+     * extension is not listed: its pairing lives in the browser and the runtime has no record of it.
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/control_routes.rs tools_route
      */
     suspend fun listControlTools(org: String? = null): ApiResult<ControlToolList> {
         val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("control").addPathSegment("tools").apply { org?.let { addQueryParameter("org", it.toString()) } }.build(), null)
@@ -325,8 +335,10 @@ class AllternitApi(
      * GET /computers/{id}/session (api): Live session facts of a computer
      *
      * Lease holder, active grant, viewers (from computer_ws connections), agent version, os, uptime and resolution.
+     * `agent_version`, `uptime_secs` and `resolution` are known only for the computer the runtime runs on; they
+     * are null for every other computer. `activity` is the last 50 Control events from computer history.
      * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Handler: cmd/allternit-api/src/control_routes.rs session_route
      */
     suspend fun getComputerSession(id: String): ApiResult<ComputerSession> {
         val request = ApiCall.request("GET", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("session").build(), null)
@@ -336,10 +348,10 @@ class AllternitApi(
     /**
      * POST /computers/{id}/wake (api): Wake a computer (Wake on LAN)
      *
-     * The API picks an online computer in the same place with the same `lan_subnet` and `lan_public_ip` (or `via_host_id`) and sends a typed `wol.send {mac}` host action. Needs Full on Computers for the place.
-     * Writes to computer history (audit).
-     * Rights failures are 403 with `{"error":"ask_required"}` or `{"error":"forbidden"}`.
-     * Handler: planned (control contract, step 0.1)
+     * Picks an online computer in the same place (no place: the same owner) with the same `lan_subnet` and `lan_public_ip`, that is not the target and can run host actions (this device or a paired machine), and sends it the typed host action `wol.send {mac}` through cloud-api's host action relay (`POST /api/v1/computers/{host}/approvals`, then `POST /api/v1/computers/{host}/host/actions`) with the caller's own credential. `via_host_id` names the host instead; it must meet the same rule. The body is optional.
+     * A cloud computer is started through its existing start path instead (`POST /computers/{id}/start`; that answer is returned as is).
+     * Needs Full on Computers for the place. Audited (`control_wake`) and written to computer history as `woke`.
+     * Handler: cmd/allternit-api/src/control_routes.rs wake_computer_route
      */
     suspend fun wakeComputer(id: String, body: ControlWakeBody): ApiResult<ControlWakeResult> {
         val request = ApiCall.request("POST", config.apiBaseUrl.newBuilder().addPathSegment("computers").addPathSegment(id).addPathSegment("wake").build(), json.encodeToString(ControlWakeBody.serializer(), body))

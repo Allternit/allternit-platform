@@ -1395,7 +1395,7 @@ pub async fn run_sampler(state: Arc<AppState>) {
 
 // ------------------------------------------------------------------ requests
 
-fn org_role(conn: &Connection, org_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
+fn org_member_role(conn: &Connection, org_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT role FROM organization_members WHERE organization_id = ?1 AND user_id = ?2",
         params![org_id, user_id],
@@ -1434,7 +1434,7 @@ fn control_requests(conn: &Connection, v: &Viewer, owner: &Owner, now: i64) -> r
                 continue;
             }
             let role = match (owner_type.as_str(), h.from.kind) {
-                ("org", HolderKind::User) => org_role(conn, &owner_id, &h.from.id)?,
+                ("org", HolderKind::User) => org_member_role(conn, &owner_id, &h.from.id)?,
                 (_, HolderKind::User) => None,
                 _ => Some("agent".to_string()),
             };
