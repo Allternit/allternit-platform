@@ -475,6 +475,7 @@ struct ACIAgentAction: Sendable, Equatable {
     let actor: ACIAgentActor?
     let step: Int?
     let rerunOf: String?
+    var guide: String? = nil
 }
 
 /// The bot wants to fill a login or take a gated action: ask the owner.
@@ -595,11 +596,14 @@ enum ACIComputerEvent: Sendable, Equatable {
                 actor = ACIAgentActor(agentId: a["agent_id"] as? String, name: name,
                                       avatarURL: a["avatar_url"] as? String, color: a["color"] as? String)
             }
+            let guided = str("member") == "zoom" && (d["ok"] as? Bool) == true
+                && x >= 0 && y >= 0 && x < (num("screen_w") ?? 0) && y < (num("screen_h") ?? 0)
             self = .action(ACIAgentAction(
                 runId: str("run_id"), toolset: str("toolset"), member: str("member"), x: x, y: y,
                 screenW: max(num("screen_w") ?? 0, 1), screenH: max(num("screen_h") ?? 0, 1),
                 ok: (d["ok"] as? Bool) ?? true, actor: actor,
-                step: (d["step"] as? NSNumber)?.intValue, rerunOf: str("rerun_of")))
+                step: (d["step"] as? NSNumber)?.intValue, rerunOf: str("rerun_of"),
+                guide: guided ? str("guide").map { String($0.prefix(120)) } : nil))
         case "computer.confirmation_required":
             guard let approvalId = str("approval_id") else { return nil }
             let cred = d["credential"] as? [String: Any]

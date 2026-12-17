@@ -750,7 +750,7 @@ sealed interface AciComputerEvent {
 
     data class Action(
         override val runId: String?, val x: Double?, val y: Double?, val screenW: Double?, val screenH: Double?,
-        val step: Int?, val rerunOf: String?, val actor: AciActor?,
+        val step: Int?, val rerunOf: String?, val actor: AciActor?, val guide: String? = null,
     ) : AciComputerEvent
 
     /** `kind` is "action" or "credential"; credential gates carry the name and domain, never a value. */
@@ -787,7 +787,9 @@ sealed interface AciComputerEvent {
                     val a = d["actor"] as? JsonObject
                     Action(runId, num(d, "x"), num(d, "y"), num(d, "screen_w"), num(d, "screen_h"),
                         num(d, "step")?.toInt(), d.str("rerun_of"),
-                        a?.let { AciActor(it.str("agent_id"), it.str("name"), it.str("avatar_url"), it.str("color")) })
+                        a?.let { AciActor(it.str("agent_id"), it.str("name"), it.str("avatar_url"), it.str("color")) },
+                        if (d.str("member") == "zoom" && (d["ok"] as? JsonPrimitive)?.booleanOrNull == true)
+                            d.str("guide")?.take(120) else null)
                 }
                 "computer.confirmation_required" -> {
                     val cred = d["credential"] as? JsonObject

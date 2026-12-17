@@ -17,6 +17,18 @@ ACI routes requests through the Allternit Computer Use (ACU) gateway and surface
 ACI runs on infrastructure you control. Code, screenshots, and credentials stay on the host.
 </Note>
 
+## Screen guidance events
+
+For [guided pointing](/guides/computers-and-apps#ask-the-bot-to-point-something-out), the existing toolset request to `POST /api/v1/computers/:id/toolset` accepts a display hint. Use the current run and model frame. For example, the relevant fields for a pixel frame are
+
+```json
+{"toolset":"computer","member":"zoom","input":{"region":[120,80,200,120]},"step":"Guide: Export"}
+```
+
+The top-level step prefix `Guide: ` is reserved for zoom. Other members with this prefix return HTTP 400. Use only short, non-sensitive control names. The normal access checks, capture, redaction, model response and history still apply. A successful zoom with a positive-area scaled crop adds an optional masked `data.guide` string to `computer.action`. Coordinates `x` and `y` are the center in screen pixels. For a 1:1 frame the example points to (160, 100). Ordinary zoom retains the top-left point.
+
+Render only successful zoom hints for the active computer and run. Ignore unknown fields and fall back to a text explanation when the adapter lacks step metadata. A guide does not create a read-only lease or authorize a subsequent action.
+
 ## ACI vs managed sandboxes
 
 | | ACI / self-hosted | Managed cloud sandbox |

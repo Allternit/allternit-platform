@@ -438,6 +438,13 @@ struct ChatContentView: View {
                 messages: viewModel.messages
             )
         }
+        .overlay(alignment: .top) {
+            if voiceHost.presentation == .floating, let model = voiceHost.viewModel {
+                VoiceFloatingControls(host: voiceHost, model: model) {
+                    if let seconds = voiceHost.end() { viewModel.appendVoiceSummary(durationSeconds: seconds) }
+                }
+            }
+        }
         .voiceHostWiring(voiceHost, chat: viewModel)
         .fullScreenCover(item: $startedStudio) { session in
             ArtifactStudioView(studio: session)
@@ -851,7 +858,7 @@ struct ChatContentView: View {
 
             // Quick voice bar while a voice conversation runs. It keeps its
             // place (hidden) under full voice, where the orb travels to and from.
-            if voiceHost.presentation != .none, let voiceModel = voiceHost.viewModel {
+            if voiceHost.presentation != .none, voiceHost.presentation != .floating, let voiceModel = voiceHost.viewModel {
                 VoiceQuickBar(
                     viewModel: voiceModel,
                     bot: chatBot,

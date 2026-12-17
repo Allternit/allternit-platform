@@ -422,6 +422,16 @@ struct VoiceModeView: View {
     // MARK: - Bottom controls
 
     private var controlsRow: some View {
+        VStack(spacing: 6) {
+            HStack {
+                VoiceGuideButton(model: viewModel)
+                Button("Float") { host.present(.floating) }.frame(minHeight: 44)
+            }
+            callControls
+        }
+    }
+
+    private var callControls: some View {
         HStack {
             controlButton(systemName: "gearshape", label: "Voice settings") {
                 isSettingsPresented = true
