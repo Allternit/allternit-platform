@@ -1013,6 +1013,7 @@ async fn set_default_runtime_device(
 /// anything else is ignored and the heartbeat still succeeds.
 async fn runtime_heartbeat(
     State(state): State<Arc<ApiState>>,
+    connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: HeaderMap,
     Path(id): Path<String>,
     body: axum::body::Bytes,
@@ -1025,7 +1026,13 @@ async fn runtime_heartbeat(
     .execute(&state.db)
     .await?;
     if !body.is_empty() && body.len() <= 64 * 1024 {
-        if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if let Ok(mut parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
+            // Control (D8): the heartbeat's own address is the public IP of a LAN sample.
+            super::computer_metrics::stamp_public_ip(
+                &mut parsed,
+                Some(super::computer_metrics::SAMPLE_FIELD),
+                crate::services::api_keys::client_ip(&headers, connect.map(|c| c.0)),
+            );
             super::computer_metrics::store_from_heartbeat(
                 &state.db,
                 super::computer_metrics::KIND_DEVICE,

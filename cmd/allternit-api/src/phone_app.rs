@@ -1175,6 +1175,29 @@ async fn pair_decision(
     }
 }
 
+/// The pairing asks waiting on `account` (Control's Requests, step A3), each
+/// with when it was asked: `(pair_request payload, asked_at)`.
+pub(crate) async fn pending_pair_requests(account: &str) -> Vec<(Value, String)> {
+    let window = chrono::Duration::seconds(PAIR_DECISION_TIMEOUT.as_secs() as i64);
+    hub()
+        .pairs
+        .lock()
+        .await
+        .iter()
+        .filter(|((owner, _), _)| owner == account)
+        .map(|(_, pair)| {
+            let asked_at = pair
+                .request
+                .get("expiresAt")
+                .and_then(Value::as_str)
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| (t - window).to_rfc3339())
+                .unwrap_or_default();
+            (pair.request.clone(), asked_at)
+        })
+        .collect()
+}
+
 async fn list_pending_pairs(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,

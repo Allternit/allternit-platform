@@ -27,6 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod actions;
+pub mod agent_update;
 pub mod approval;
 pub mod changes;
 pub mod cmd;
@@ -35,6 +36,7 @@ pub mod findings;
 pub mod helper;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod lan;
 pub mod logs;
 pub mod mask;
 pub mod os;
@@ -131,9 +133,11 @@ pub struct HostSnapshot {
     pub primary_disk: Option<String>,
     pub net: NetRate,
     /// LAN facts for Wake-on-LAN (Control plan D8): the primary interface's
-    /// MAC, its subnet and the public IP. Optional and not collected by the
-    /// sampler yet (`None`); allternit-api stores them on the computer row
-    /// when a sample carries them. Extra field, not in the contract.
+    /// MAC and subnet (collected by [`lan::cached`], refreshed every 5
+    /// minutes) and the public IP the cloud saw on the last heartbeat
+    /// ([`lan::set_public_ip`]). `None` when nothing is known. allternit-api
+    /// stores them on the computer row; cloud-api keeps them with the sample.
+    /// Extra field, not in the contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan: Option<LanInfo>,
 }

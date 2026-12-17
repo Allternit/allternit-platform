@@ -393,6 +393,11 @@ async fn beat_and_reconcile(state: &AppState, cloud: &str) -> Result<bool, Strin
         return Err(format!("the cloud answered {}", res.status()));
     }
     if let Ok(reply) = res.json::<Value>().await {
+        // Control (D8): the cloud says which public IP this heartbeat came
+        // from; the next host sample carries it as `lan.publicIp`.
+        if let Some(ip) = reply["publicIp"].as_str() {
+            host_probe::lan::set_public_ip(Some(ip));
+        }
         if reply["failovers"].as_array().is_some_and(|a| !a.is_empty()) {
             let db = state.db.clone();
             let _ = tokio::task::spawn_blocking(move || record_failovers(&db, &owner, &reply)).await;

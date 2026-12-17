@@ -6,7 +6,12 @@
 //! `src/lib/computers/console-types.ts`).
 //!
 //! The action list is fixed: `service.start|stop|restart`, `port.free`,
-//! `updates.install`, `space.clean`, `snippet.run`. Nothing else can run.
+//! `updates.install`, `space.clean`, `snippet.run`, `wol.send`. Nothing else
+//! can run.
+//!
+//! `wol.send` (target: a MAC address) sends a Wake-on-LAN magic packet to
+//! this machine's LAN (Control plan D8, [`crate::lan`]). It runs no command:
+//! the packet goes through [`Executor::send_wol`].
 //!
 //! Order of work for every action ([`ActionEngine::run`]):
 //!
@@ -81,10 +86,12 @@ pub enum ActionType {
     SpaceClean,
     #[serde(rename = "snippet.run")]
     SnippetRun,
+    #[serde(rename = "wol.send")]
+    WolSend,
 }
 
 impl ActionType {
-    pub const ALL: [ActionType; 7] = [
+    pub const ALL: [ActionType; 8] = [
         ActionType::ServiceStart,
         ActionType::ServiceStop,
         ActionType::ServiceRestart,
@@ -92,6 +99,7 @@ impl ActionType {
         ActionType::UpdatesInstall,
         ActionType::SpaceClean,
         ActionType::SnippetRun,
+        ActionType::WolSend,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -103,6 +111,7 @@ impl ActionType {
             ActionType::UpdatesInstall => "updates.install",
             ActionType::SpaceClean => "space.clean",
             ActionType::SnippetRun => "snippet.run",
+            ActionType::WolSend => "wol.send",
         }
     }
 
@@ -268,6 +277,13 @@ pub trait Executor: Send + Sync {
         let _ = (req, timeout);
         Err(RunError::NotFound)
     }
+    /// Send a Wake-on-LAN magic packet for `mac` on this machine's LAN
+    /// (`wol.send`). Returns where it went, for the change record. Default:
+    /// not available.
+    fn send_wol(&self, mac: &[u8; 6]) -> Result<String, String> {
+        let _ = mac;
+        Err("Wake-on-LAN is not available on this computer".into())
+    }
 }
 
 /// Runs real commands through [`crate::cmd::run`] and reads the host through
@@ -309,6 +325,15 @@ impl Executor for SystemExecutor {
 
     fn run_helper(&self, req: &HelperRequest, timeout: Duration) -> Result<CmdOutput, RunError> {
         crate::elevation::send_to_helper(req, timeout)
+    }
+
+    fn send_wol(&self, mac: &[u8; 6]) -> Result<String, String> {
+        let sent = crate::lan::send_magic_packet(mac)?;
+        Ok(format!(
+            "magic packet for {} sent to {}",
+            crate::lan::format_mac(mac),
+            sent.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" and ")
+        ))
     }
 }
 
@@ -516,6 +541,9 @@ struct Plan {
     /// The same work as allow-listed admin helper requests. Empty = the
     /// helper cannot do it (snippets).
     helper: Vec<HelperRequest>,
+    /// `wol.send`: the MAC to wake. Sent through [`Executor::send_wol`]
+    /// instead of running steps.
+    wol: Option<[u8; 6]>,
 }
 
 impl Plan {
@@ -529,6 +557,7 @@ impl Plan {
             note: None,
             after: After::Nothing,
             helper: Vec::new(),
+            wol: None,
         }
     }
 }
@@ -624,7 +653,13 @@ impl<E: Executor> ActionEngine<E> {
             restore_point: req.restore_point.clone().filter(|r| !r.trim().is_empty()),
             before: plan.before.clone(),
             after: None,
-            commands: if via_helper {
+            commands: if let Some(mac) = &plan.wol {
+                vec![format!(
+                    "wol.send {} (UDP port {})",
+                    crate::lan::format_mac(mac),
+                    crate::lan::WOL_PORT
+                )]
+            } else if via_helper {
                 plan.helper.iter().map(HelperRequest::display).collect()
             } else {
                 plan.steps.iter().map(Step::display).collect()
@@ -639,7 +674,18 @@ impl<E: Executor> ActionEngine<E> {
             return Err(ActionError::Store(e));
         }
 
-        let mut outcome = if via_helper {
+        let mut outcome = if let Some(mac) = &plan.wol {
+            match self.exec.send_wol(mac) {
+                Ok(sent) => Outcome {
+                    output: Some(sent),
+                    failure: None,
+                },
+                Err(e) => Outcome {
+                    output: None,
+                    failure: Some(Failure::Other(e)),
+                },
+            }
+        } else if via_helper {
             self.execute_helper(&plan.helper)
         } else {
             self.execute(&plan.steps)
@@ -737,6 +783,7 @@ impl<E: Executor> ActionEngine<E> {
             ActionType::UpdatesInstall => self.plan_updates(target),
             ActionType::SpaceClean => plan_clean(target, os),
             ActionType::SnippetRun => self.plan_snippet(target, os, inline_snippet),
+            ActionType::WolSend => plan_wol(target),
         }
     }
 
@@ -1404,6 +1451,24 @@ fn plan_clean(target: &str, os: OsFamily) -> Result<Plan, ActionError> {
     plan.elevation_reason = format!("cleaning {} needs admin rights", item.label.to_lowercase());
     plan.before = Some(json!({ "item": item.id, "label": item.label }));
     plan.note = Some("Not undoable: the cleaned files are deleted.".into());
+    Ok(plan)
+}
+
+/// `wol.send`: target is the MAC of the computer to wake. Needs no admin
+/// rights (port 9 is only a destination).
+fn plan_wol(target: &str) -> Result<Plan, ActionError> {
+    let mac = crate::lan::parse_mac(target).ok_or_else(|| {
+        ActionError::InvalidTarget(format!("{target:?} is not a network card (MAC) address"))
+    })?;
+    let mut plan = Plan::new(Vec::new());
+    plan.wol = Some(mac);
+    plan.before = Some(json!({
+        "mac": crate::lan::format_mac(&mac),
+        "subnet": crate::lan::primary().map(|p| p.subnet()),
+    }));
+    plan.note = Some(
+        "Not undoable: a wake packet has nothing to undo. The computer starts if Wake-on-LAN is on in its settings.".into(),
+    );
     Ok(plan)
 }
 

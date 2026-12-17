@@ -545,7 +545,10 @@ async fn computer_pty_ws_handler(
     Query(query): Query<ComputerWsQuery>,
 ) -> impl IntoResponse {
     match validate_ws_request(&state, &user, &id, &query.token, "pty").await {
-        Ok(computer) => ws.on_upgrade(move |socket| handle_pty_socket(socket, state, computer)),
+        Ok(computer) => ws.on_upgrade(move |socket| async move {
+            let _viewer = register_viewer(&computer.id, VIEWER_TERMINAL, Some(&user.user_id), false);
+            handle_pty_socket(socket, state, computer).await
+        }),
         Err(response) => response.into_response(),
     }
 }
@@ -754,10 +757,114 @@ async fn computer_vnc_ws_handler(
 ) -> impl IntoResponse {
     match validate_vnc_ws_request(&state, user.as_ref().map(|e| &e.0), &id, &query.token).await {
         Ok((computer, read_only)) => {
-            ws.on_upgrade(move |socket| handle_vnc_socket(socket, state, computer, read_only))
+            let (viewer_user, kind) = vnc_viewer_identity(&state, &query.token);
+            ws.on_upgrade(move |socket| async move {
+                // Listed in `GET /computers/{id}/session` while the socket is open.
+                let _viewer = register_viewer(&computer.id, kind, viewer_user.as_deref(), read_only);
+                handle_vnc_socket(socket, state, computer, read_only).await
+            })
         }
         Err(response) => response.into_response(),
     }
+}
+
+/// Who a validated VNC token is for, and how they watch: `screen` for a
+/// person's viewer (purpose `vnc`), `embed` for an anonymous embed.
+fn vnc_viewer_identity(state: &AppState, token: &str) -> (Option<String>, &'static str) {
+    let claims = crate::bot_desktop_stream::desktop_ws_secret(state)
+        .and_then(|secret| crate::bot_desktop_stream::verify_desktop_token(&secret, token).ok());
+    match claims {
+        Some(c) if c.purpose.as_deref() == Some("vnc") => (Some(c.user_id), VIEWER_SCREEN),
+        _ => (None, VIEWER_EMBED),
+    }
+}
+
+// ── Viewer registry (Control step A3) ───────────────────────────────────────
+//
+// Every open screen (VNC) and terminal (PTY) socket on a computer, in memory,
+// so `GET /computers/{id}/session` can list who is watching. A socket adds
+// itself when it opens and its guard removes it when it closes; nothing is
+// stored. Embed viewers have no user.
+
+/// Registry key for screens opened through `runtime_viewer` (the runtime's
+/// own screen, "Sign in on the cloud computer"). That route has no database,
+/// so it can't name the this-device computer row; the session route of this
+/// device's computer lists these viewers too ([`open_viewers_on_this_device`]).
+pub const THIS_DEVICE_VIEWERS: &str = "this-device";
+
+pub const VIEWER_SCREEN: &str = "screen";
+pub const VIEWER_EMBED: &str = "embed";
+pub const VIEWER_TERMINAL: &str = "terminal";
+
+/// One open viewer socket.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OpenViewer {
+    pub id: String,
+    /// `screen`, `embed` or `terminal`.
+    pub kind: &'static str,
+    pub user_id: Option<String>,
+    pub read_only: bool,
+    pub since: String,
+}
+
+static VIEWERS: once_cell::sync::Lazy<std::sync::Mutex<HashMap<String, Vec<OpenViewer>>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// Removes its viewer from the registry when the socket ends.
+pub struct ViewerGuard {
+    computer_id: String,
+    id: String,
+}
+
+impl Drop for ViewerGuard {
+    fn drop(&mut self) {
+        let mut all = VIEWERS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(list) = all.get_mut(&self.computer_id) {
+            list.retain(|v| v.id != self.id);
+            if list.is_empty() {
+                all.remove(&self.computer_id);
+            }
+        }
+    }
+}
+
+/// Add an open socket to the registry; dropping the guard removes it.
+pub fn register_viewer(computer_id: &str, kind: &'static str, user_id: Option<&str>, read_only: bool) -> ViewerGuard {
+    let id = format!("viewer_{}", uuid::Uuid::new_v4().simple());
+    let viewer = OpenViewer {
+        id: id.clone(),
+        kind,
+        user_id: user_id.map(str::to_string),
+        read_only,
+        since: chrono::Utc::now().to_rfc3339(),
+    };
+    VIEWERS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(computer_id.to_string())
+        .or_default()
+        .push(viewer);
+    ViewerGuard { computer_id: computer_id.to_string(), id }
+}
+
+/// The sockets open on a computer now, oldest first.
+pub fn open_viewers(computer_id: &str) -> Vec<OpenViewer> {
+    VIEWERS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(computer_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The sockets open on this device's computer: the ones registered under its
+/// row plus the `runtime_viewer` screens ([`THIS_DEVICE_VIEWERS`]), oldest
+/// first.
+pub fn open_viewers_on_this_device(computer_id: &str) -> Vec<OpenViewer> {
+    let mut all = open_viewers(computer_id);
+    all.extend(open_viewers(THIS_DEVICE_VIEWERS));
+    all.sort_by(|a, b| a.since.cmp(&b.since));
+    all
 }
 
 /// Binary WS <-> TCP pump to the guest VNC endpoint, mirroring
@@ -2633,4 +2740,18 @@ pub(crate) mod tests {
         assert!(load_proxy_config(&db, "computer-1").unwrap().is_none());
         assert!(load_proxy_config(&db, "missing").unwrap().is_none());
     }
+
+    #[test]
+    fn viewers_are_listed_while_their_socket_is_open() {
+        let id = format!("computer-viewers-{}", uuid::Uuid::new_v4().simple());
+        let screen = register_viewer(&id, VIEWER_SCREEN, Some("user-1"), false);
+        let terminal = register_viewer(&id, VIEWER_TERMINAL, Some("user-2"), false);
+        let listed = open_viewers(&id);
+        assert_eq!(listed.iter().map(|v| v.kind).collect::<Vec<_>>(), vec![VIEWER_SCREEN, VIEWER_TERMINAL]);
+        drop(screen);
+        assert_eq!(open_viewers(&id).len(), 1);
+        drop(terminal);
+        assert!(open_viewers(&id).is_empty());
+    }
+
 }
