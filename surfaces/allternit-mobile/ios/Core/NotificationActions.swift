@@ -41,6 +41,12 @@ enum NotificationCategoryID {
     static let mcpEvent = "MCP_EVENT"
     static let mcpEventApproval = "MCP_EVENT_APPROVAL"
     static let mcpWatch = "MCP_WATCH"
+
+    /// Someone (a person or an agent) asks to control one of your computers
+    /// (cloud-api `control_request` push kind, Control plan A3). Allow and
+    /// Decline both need the phone unlocked; `data` carries `computer_id`
+    /// and `handoff_id`.
+    static let controlRequest = "CONTROL_REQUEST"
 }
 
 /// Button identifiers. Fixed, like the categories.
@@ -67,6 +73,8 @@ enum NotificationStrings {
     static let snooze = String(localized: "Snooze")
     static let continueRun = String(localized: "Continue")
     static let stop = String(localized: "Stop")
+    static let allow = String(localized: "Allow")
+    static let decline = String(localized: "Decline")
     static let replyButton = String(localized: "Send")
     static let replyPlaceholder = String(localized: "Message the bot")
     static let replyAgentPlaceholder = String(localized: "Reply to your agent")
@@ -140,6 +148,11 @@ enum NotificationCategories {
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.mcpWatch,
                                    actions: [open], intentIdentifiers: []),
+            // Control asks: Allow and Decline both ask for Face ID / the passcode first.
+            UNNotificationCategory(identifier: NotificationCategoryID.controlRequest,
+                                   actions: [button(.approve, NotificationStrings.allow, auth),
+                                             button(.deny, NotificationStrings.decline, [.authenticationRequired, .destructive])],
+                                   intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.textHold,
                                    actions: [review, deny], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.needsFix,
@@ -337,6 +350,55 @@ enum NotificationActions {
         }
     }
 
+    // MARK: Control request (CONTROL_REQUEST)
+
+    /// The answer a Control button turns into, from the push's `data`
+    /// (snake_case; camelCase is read too). nil when an id is missing or the
+    /// button does not belong to the category.
+    struct ControlAnswer: Equatable, Sendable {
+        let computerId: String
+        let handoffId: String
+        let allow: Bool
+    }
+
+    static func controlAnswer(category: String, action: NotificationActionID, data: [String: Any]) -> ControlAnswer? {
+        func value(_ keys: String...) -> String? {
+            for k in keys { if let v = (data[k] as? String)?.nilIfBlank { return v } }
+            return nil
+        }
+        guard category == NotificationCategoryID.controlRequest, action == .approve || action == .deny,
+              let computer = value("computer_id", "computerId"),
+              let handoff = value("handoff_id", "handoffId", "request_id", "requestId") else { return nil }
+        return ControlAnswer(computerId: computer, handoffId: handoff, allow: action == .approve)
+    }
+
+    /// Allow or Decline from the notification, through the Control routes.
+    static func resolveControl(category: String, action: NotificationActionID, data: [String: Any]) async -> Result {
+        guard let answer = controlAnswer(category: category, action: action, data: data) else { return .invalid }
+        // Waits up to 2 s for the Clerk session the APIClient signs with.
+        guard await BackgroundCredential.current().token != nil else { return .signedOut }
+        do {
+            try await withTimeout(seconds: 25) {
+                if answer.allow {
+                    _ = try await ControlClient.shared.accept(computerId: answer.computerId, handoffId: answer.handoffId)
+                } else {
+                    _ = try await ControlClient.shared.decline(computerId: answer.computerId, handoffId: answer.handoffId)
+                }
+            }
+            return .done
+        } catch let failure as ControlClient.Failure {
+            switch failure {
+            // A handoff that is gone (answered elsewhere or expired) answers 404.
+            case .notLive: return .alreadyHandled
+            case .noComputer: return .offline
+            case .signedOut: return .signedOut
+            case .forbidden, .server: return .failed(failure.errorDescription ?? "")
+            }
+        } catch {
+            return classify(error)
+        }
+    }
+
     static func classify(_ error: Error) -> Result {
         switch error {
         case APIError.httpError(let status, _):
@@ -435,6 +497,13 @@ enum NotificationActions {
             let assertion = await BackgroundAssertion.begin(name: "notification-\(action.rawValue)")
             defer { Task { await assertion.end() } }
             let result = await resolveACI(category: category, action: action, data: data)
+            await apply(followUp(for: result), request: request, inboxId: "", userInfo: userInfo)
+            return
+        }
+        if category == NotificationCategoryID.controlRequest {
+            let assertion = await BackgroundAssertion.begin(name: "notification-\(action.rawValue)")
+            defer { Task { await assertion.end() } }
+            let result = await resolveControl(category: category, action: action, data: data)
             await apply(followUp(for: result), request: request, inboxId: "", userInfo: userInfo)
             return
         }

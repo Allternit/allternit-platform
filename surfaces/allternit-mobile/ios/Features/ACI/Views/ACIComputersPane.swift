@@ -43,11 +43,15 @@ struct ACIComputersPane: View {
     @ObservedObject private var nav = ACINavStore.shared
     /// The Add a computer sheet (I6): nil = closed, else the Quick connect text.
     @State private var addRequest: AddRequest? = nil
-    /// What to open once the add sheet is gone (its Pair / Cloud tiles).
+    /// What to open once the add sheet is gone (its Cloud tile; Pair now has its code in the sheet).
     @State private var afterAdd: AfterAdd? = nil
     @State private var isCloudOpen = false
     /// Bumped after the add sheet saves a host, so the console re-reads its list (O5).
     @State private var consoleReload = 0
+    /// Control (plan step C1): opened from the header, no rail tab.
+    @State private var isControlOpen = false
+    /// Control requests waiting (amber dot on the header button); 0 while Control is not live.
+    @State private var controlWaiting = 0
     @Environment(\.isViewPreview) private var isViewPreview
 
     private struct AddRequest: Identifiable {
@@ -55,7 +59,7 @@ struct ACIComputersPane: View {
         let text: String
     }
 
-    private enum AfterAdd { case pair, cloud }
+    private enum AfterAdd { case cloud }
 
     /// The Filter menu's Status group (the row's own online rule).
     private enum StatusFilter: CaseIterable {
@@ -160,7 +164,7 @@ struct ACIComputersPane: View {
             .tracksScrollForHide($barHidden)
             .phoneTopSearch(active: $searching, query: $query, placeholder: "Search computers")
             // The docked title sits between ☰ and the three-icon capsule.
-            .phoneToolbarDock(icons: agentsStore.hasActive ? 4 : 3)
+            .phoneToolbarDock(icons: agentsStore.hasActive ? 5 : 4)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: onMenu)
@@ -169,6 +173,7 @@ struct ACIComputersPane: View {
                     // Search, Filter (its menu is the overlay below), then View.
                     HStack(spacing: 8) {
                         if agentsStore.hasActive { stopAllButton }
+                        controlButton
                         Button {
                             Haptics.light()
                             filterOpen = false
@@ -240,10 +245,11 @@ struct ACIComputersPane: View {
         .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
+        .sheet(isPresented: $isControlOpen, onDismiss: { Task { await readControlWaiting() } }) { ControlView() }
+        .task { await readControlWaiting() }
         .sheet(item: $addRequest, onDismiss: {
-            // Pair / Cloud open only after the add sheet has gone, so two sheets never race.
+            // Cloud opens only after the add sheet has gone, so two sheets never race.
             switch afterAdd {
-            case .pair: isPairOpen = true
             case .cloud: isCloudOpen = true
             case nil: break
             }
@@ -251,7 +257,6 @@ struct ACIComputersPane: View {
         }) { request in
             ACIAddComputerSheet(initial: request.text,
                                 onSaved: { consoleReload += 1 },
-                                onPair: { afterAdd = .pair },
                                 onCloud: { afterAdd = .cloud })
         }
         // The existing hosted-computer flow (the add sheet's Cloud tile).
@@ -264,6 +269,44 @@ struct ACIComputersPane: View {
         .fullScreenCover(item: $detailComputer) { device in
             ACIComputerDetailCover(computerId: device.id, name: device.displayName)
         }
+    }
+
+    // MARK: Control
+
+    /// Opens Control: requests, health tiles, places and kinds (phone.jsx).
+    private var controlButton: some View {
+        Button {
+            Haptics.light()
+            filterOpen = false
+            isControlOpen = true
+        } label: {
+            Image(systemName: "switch.2")
+                .font(.system(size: 17))
+                .foregroundColor(Color("TextPrimary"))
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if controlWaiting > 0 {
+                        Circle().fill(Theme.statusWarning).frame(width: 9, height: 9).offset(x: -8, y: 9)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(controlWaiting > 0 ? "Control, \(controlWaiting) waiting" : "Control")
+        .accessibilityIdentifier("aciControlButton")
+    }
+
+    private func readControlWaiting() async {
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") {
+            controlWaiting = 1
+            if launchArgumentEnabled("ControlDemoOpen") { isControlOpen = true }
+            if launchArgumentEnabled("ControlDemoAdd") { addRequest = AddRequest(text: "") }
+            return
+        }
+        #endif
+        guard auth.isSignedIn, !isViewPreview else { return }
+        controlWaiting = ((try? await ControlClient.shared.requests()) ?? []).filter(\.canAnswerHere).count
     }
 
     // MARK: Agents
@@ -1541,6 +1584,7 @@ private struct ACIConsoleOverviewTab: View {
                 meters(cpu: s.cpu.percent, mem: s.memoryPercent, disk: s.diskPercent)
                 facts(snapshot: s)
             }
+            ControlComputerControls(computerId: computer.id, name: computer.name, isOnline: computer.isOnline)
         }
         .task(id: attempt) { state = .loading; state = await .run { try await ACIComputersClient.shared.hostSnapshot(id: computer.id) } }
     }
