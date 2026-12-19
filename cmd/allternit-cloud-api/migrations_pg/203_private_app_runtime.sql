@@ -1,11 +1,11 @@
--- Active release is separate from user-supplied artifact metadata. Revoking
+-- Release history is separate from user-supplied artifact metadata. Revoking
 -- an installation drops its leases without deleting private upload history.
 CREATE TABLE IF NOT EXISTS private_app_releases (
-    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     owner_id TEXT NOT NULL,
     version INTEGER NOT NULL,
     bundle_id TEXT NOT NULL REFERENCES app_bundles(id),
-    UNIQUE(artifact_id,version)
+    PRIMARY KEY (artifact_id,version)
 );
 CREATE TABLE IF NOT EXISTS private_app_leases (
     host_id TEXT PRIMARY KEY CHECK(host_id ~ '^[a-f0-9]{32}$'),

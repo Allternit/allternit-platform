@@ -3,7 +3,7 @@ import { switches } from "../../src/runtime/session/code-activity"
 import { patchEntry } from "../../src/runtime/session/code-review"
 
 test("stored switches retain order and exclude malformed records", () => {
-  const event = { kind: "Runtime", after: "msg_first", from: "local", to: "cloud", at: 1, position: 1 }
+  const event = { kind: "Runtime" as const, after: "msg_first", from: "local", to: "cloud", at: 1, position: 1 }
   const back = { ...event, from: "cloud", to: "local", at: 2 }
   expect(switches({
     codeSwitch_second: back,

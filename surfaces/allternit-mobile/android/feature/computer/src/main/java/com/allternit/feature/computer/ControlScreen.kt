@@ -286,7 +286,7 @@ internal fun ControlScreen(devices: List<AciDevice>?, onBack: () -> Unit) {
             ControlListRow(s.name, s.detail, null, "aciControlSubRow", dot = if (s.ok) AllternitStatic.StatusSuccess else null)
         }
         ControlPage.Tools -> ControlListPage("Tools & connections", "aciControlTools", { page = ControlPage.Home }, load = { ControlApi.tools() }, grouped = { t -> toolGroup(t.kind) }) { t ->
-            val used = t.usedBy.takeIf { it.isNotEmpty() }?.let { "Used by " + it.joinToString(", ") }
+            val used = t.usedBy?.takeIf { it.isNotEmpty() }?.let { "Used by " + it.joinToString(", ") }
             val last = t.lastUsedAt?.let { parseTime(it).takeIf { ms -> ms > 0 } }?.let { "last used " + relativeTime(it) }
             ControlListRow(t.name, listOfNotNull(t.status.replaceFirstChar { it.uppercase() }, used, last).joinToString(" · "), null, "aciControlToolRow")
         }

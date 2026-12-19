@@ -4750,7 +4750,7 @@ components:
         title: { type: string }
         detail: { type: string }
         action: { type: string, enum: [review, open_computer, wake, sign_in, open] }
-        at: { type: [string, "null"], description: When it started, when known. }
+        at: { type: [string, "null"], description: "When it started, when known." }
     ControlOverview:
       type: object
       required: [places, health, needs_attention]

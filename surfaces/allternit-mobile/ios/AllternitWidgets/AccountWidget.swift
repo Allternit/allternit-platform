@@ -36,8 +36,8 @@ private enum AccountWidgetAPI {
 }
 
 struct ChangeAccountWidget: AppIntent {
-    static var title: LocalizedStringResource = "Update app widget"
-    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    static let title: LocalizedStringResource = "Update app widget"
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     @Parameter(title: "Widget") var widget: String
     @Parameter(title: "Revision") var revision: Int
     init() {}
@@ -51,10 +51,10 @@ struct ChangeAccountWidget: AppIntent {
 
 private struct AccountProvider: TimelineProvider {
     func placeholder(in context: Context) -> AccountEntry { AccountEntry(data: [:]) }
-    func getSnapshot(in context: Context, completion: @escaping (AccountEntry) -> Void) {
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (AccountEntry) -> Void) {
         completion(placeholder(in: context))
     }
-    func getTimeline(in context: Context, completion: @escaping (Timeline<AccountEntry>) -> Void) {
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<AccountEntry>) -> Void) {
         Task {
             var entry = AccountEntry(data: [:])
             if let raw = try? await AccountWidgetAPI.request(),

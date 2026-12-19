@@ -412,7 +412,7 @@ final class AppsShelfModel: ObservableObject {
     }
 }
 
-struct CatalogEntry: Decodable, Identifiable, Sendable {
+struct AppShelfCatalogEntry: Decodable, Identifiable, Sendable {
     struct Release: Decodable, Sendable { let version, tier: String }
     struct Job: Decodable, Sendable { let id: String }
     struct Copy: Decodable, Sendable { let artifact_id: String; let install_job: Job? }
@@ -426,7 +426,7 @@ struct CatalogEntry: Decodable, Identifiable, Sendable {
 }
 
 enum CatalogAPI {
-    struct Page: Decodable { let items: [CatalogEntry] }
+    struct Page: Decodable { let items: [AppShelfCatalogEntry] }
     struct Started: Decodable { let job_id: String }
     struct Progress: Decodable { let state: String }
     struct Consent: Encodable {
@@ -434,7 +434,7 @@ enum CatalogAPI {
         let capabilities: [String]
     }
 
-    static func install(_ entry: CatalogEntry) async throws -> String {
+    static func install(_ entry: AppShelfCatalogEntry) async throws -> String {
         guard let release = entry.release, let review = entry.consent else { throw URLError(.badServerResponse) }
         let approval = Consent(text_version: review.text_version, tier: release.tier, release: release.version,
                                accepted_at: ISO8601DateFormatter().string(from: Date()), capabilities: review.capabilities)

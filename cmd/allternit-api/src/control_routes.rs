@@ -679,7 +679,7 @@ fn person_rights_json(conn: &Connection, org: &str, user_id: &str) -> rusqlite::
 }
 
 /// The role, when it is the org's.
-fn org_role(conn: &Connection, org: &str, role_id: &str) -> Result<(), Fail> {
+fn require_org_role_id(conn: &Connection, org: &str, role_id: &str) -> Result<(), Fail> {
     let found = conn
         .query_row("SELECT 1 FROM rbac_roles WHERE id = ?1 AND organization_id = ?2", params![role_id, org], |_| Ok(()))
         .optional()
@@ -726,7 +726,7 @@ async fn get_role_rights_route(
 ) -> Response {
     run(state, user, move |conn, v| {
         let org = org_scope(conn, v, q.org.as_deref())?;
-        org_role(conn, &org, &role_id)?;
+        require_org_role_id(conn, &org, &role_id)?;
         done(role_rights_json(conn, &role_id).map_err(dbf)?)
     })
     .await
@@ -741,7 +741,7 @@ async fn put_role_rights_route(
 ) -> Response {
     run(state, user, move |conn, v| {
         let org = org_scope(conn, v, q.org.as_deref())?;
-        org_role(conn, &org, &role_id)?;
+        require_org_role_id(conn, &org, &role_id)?;
         let holds = rights::user_role_ids(conn, &org, &v.user_id).map_err(dbf)?.contains(&role_id);
         may_edit_rights(conn, v, &org, holds)?;
         let checked = check_rights(conn, &org, body)?;

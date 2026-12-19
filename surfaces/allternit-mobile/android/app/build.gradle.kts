@@ -227,6 +227,8 @@ dependencies {
     "nativeappImplementation"(project(":feature:shell"))
     // Wave I2: the widget, tiles and share target classes the nativeapp manifest declares (also reached through :feature:shell).
     "nativeappImplementation"(project(":feature:system"))
+    // WorkspaceRetryService is declared in the nativeapp manifest.
+    "nativeappImplementation"(project(":feature:artifacts"))
     // Island bar: BarActivity, declared in the nativeapp manifest (flag bar.island, off by default).
     "nativeappImplementation"(project(":feature:bar"))
     // Files key crypto (files/FilesKeyCrypto.kt): X25519, HKDF-SHA256 and

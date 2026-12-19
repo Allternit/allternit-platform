@@ -418,8 +418,8 @@ private struct CatalogShelf: View {
     @ObservedObject var model: AppsShelfModel
     let query: String
     let launch: (AppsShelfRow) -> Void
-    @State private var entries: [CatalogEntry]?
-    @State private var detail: CatalogEntry?
+    @State private var entries: [AppShelfCatalogEntry]?
+    @State private var detail: AppShelfCatalogEntry?
     @State private var jobs: [String:String] = [:]
     @State private var message: String?
     @State private var busy = false
@@ -468,7 +468,7 @@ private struct CatalogShelf: View {
                                     busy = true
                                     defer { busy = false }
                                     do {
-                                        let item: CatalogEntry = try await APIClient.shared.get(path: "apps/catalog/\(AppsShelfClient.escape(entry.slug))")
+                                        let item: AppShelfCatalogEntry = try await APIClient.shared.get(path: "apps/catalog/\(AppsShelfClient.escape(entry.slug))")
                                         guard item.release != nil, item.consent != nil else { throw URLError(.badServerResponse) }
                                         detail = item
                                     } catch { message = "Couldn’t load permissions." }

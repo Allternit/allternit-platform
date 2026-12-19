@@ -35,10 +35,7 @@ CREATE TABLE IF NOT EXISTS computer_control_grants (
     starts_at     TEXT NOT NULL,
     ends_at       TEXT NOT NULL,
     revoked_at    TEXT,
-    revoked_by    TEXT,
-    -- Set once the grant's end is written to computer history ('expired',
-    -- step A3 `control_routes::sweep_expired_grants`).
-    expiry_logged INTEGER NOT NULL DEFAULT 0
+    revoked_by    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_computer_control_grants_grantee
     ON computer_control_grants (computer_id, grantee_kind, grantee_id, ends_at);
@@ -159,17 +156,3 @@ CREATE TABLE IF NOT EXISTS control_saved_views (
     created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_control_saved_views_owner ON control_saved_views (owner_user_id);
-
--- Health samples for Control's Overview (step A3): every 5 minutes the
--- runtime adds how many counted computers were up to the half-hour slot of
--- their place ('place:<group id>') or, for computers in no place, of their
--- owner ('unplaced:<owner_type>:<owner_id>'). A slot's health is
--- online_sum / total_sum; a slot with no row is unknown. Kept for 2 days.
-CREATE TABLE IF NOT EXISTS control_health_samples (
-    scope_key  TEXT NOT NULL,
-    -- Unix seconds, a multiple of 1800.
-    slot_start INTEGER NOT NULL,
-    online_sum INTEGER NOT NULL DEFAULT 0,
-    total_sum  INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (scope_key, slot_start)
-);

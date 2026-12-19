@@ -1,10 +1,7 @@
--- Keep V203's UNIQUE(artifact_id,version), which existing leases reference.
 -- Older folders have no implicit access. Reinstall after a permission review.
 ALTER TABLE private_app_releases
     ADD COLUMN IF NOT EXISTS grants JSONB NOT NULL DEFAULT '[]'::jsonb
     CHECK(jsonb_typeof(grants)='array');
-ALTER TABLE private_app_releases DROP CONSTRAINT IF EXISTS private_app_releases_pkey;
-ALTER TABLE private_app_releases ADD PRIMARY KEY(artifact_id,version);
 
 -- app_sessions already holds app-origin login tokens (migration 162).
 -- Do not overload its identity, timeouts, or key space for agent controls.
