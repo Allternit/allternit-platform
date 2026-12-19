@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import com.allternit.feature.bots.startProjectRuntimeThread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.allternit.feature.code.CodeActivity
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
@@ -210,6 +211,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // Keep the conversation alive while Code owns the phone screen.
     val paneChat = remember(account?.userId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
     val chat = if (returnToChat == null) mainChat else paneChat.value
+    val sideChat = remember(account?.userId, chat.currentSessionId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
+    var sideOpen by remember(sideChat) { mutableStateOf(false) }
+    var deviceOpen by remember(sideChat) { mutableStateOf(false) }
+    DisposableEffect(sideChat) { onDispose { if (sideChat.isInitialized()) sideChat.value.dispose() } }
     val homeUploads by chat.attachmentUploads.collectAsState()
     // An Allternit Cloud model the computer's catalog doesn't list goes straight to cloud-api (iOS routesDirect).
     chat.computerListsModel = { id -> models.models.any { it.id == id } }
@@ -435,6 +440,26 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             }
         }
     }
+    val codeTarget = if (mode == ShellMode.Code && page is ShellPage.Chat) (if (sideOpen) sideChat.value else chat) else null
+    val codeId = codeTarget?.currentSessionId
+    val savedHistory = codeId?.let { id -> store.of(ShellMode.Code).find { it.id == id }?.codeHistory(codeTarget?.messages.orEmpty().map { it.id }) }
+    LaunchedEffect(codeTarget, codeId, savedHistory) {
+        if (codeTarget != null) codeTarget.codeHistory = savedHistory.orEmpty()
+    }
+    DisposableEffect(codeTarget, codeId) {
+        if (codeTarget != null && codeId != null) models.onBrainSelection = { before, after ->
+            val rows = codeTarget.messages
+            rows.lastOrNull()?.let { last ->
+                val history = codeTarget.codeHistory
+                codeTarget.codeHistory = history + (last.id to (history[last.id].orEmpty() + "Brain changed from $before to $after"))
+                scope.launch {
+                    val error = CodeActivity.brain(codeId, before, after, last.id, rows.size)
+                    if (error != null) codeTarget.transientError = error else reload()
+                }
+            }
+        }
+        onDispose { models.onBrainSelection = null }
+    }
     val codeHost = com.allternit.feature.code.CodeHost(
         backend = chatBackend,
         sessions = {
@@ -442,6 +467,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 com.allternit.feature.code.CodeSessionRow(
                     id = sn.id,
                     title = sn.title,
+                    snoozed = sn.snoozed,
+                    settleRule = sn.settleRule,
+                    completed = sn.completed,
                     updatedMillis = sn.timestampMillis,
                     model = sn.agentName,
                     messages = (sn.messageCount ?: 0L).toInt(),
@@ -1506,6 +1534,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     // Wave F1: the Code tools over a Code thread, and the full-screen Code tool screens.
                     if (mode == ShellMode.Code && page is ShellPage.Chat) {
                         com.allternit.feature.code.CodeThreadTools(
+                            openSideChat = { sideOpen = true },
+                            openDevice = { deviceOpen = true },
                             host = codeHost,
                             sessionId = chat.currentSessionId,
                             onRoute = { codeRoute = it },
@@ -1522,6 +1552,83 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Code sessions' "+ New session" pill: a fresh thread on the Code composer (as CodeHome's New session).
                                 onNewSession = { chat.startNewSession(); codeRoute = null },
                             )
+                        }
+                    }
+                    if (mode == ShellMode.Code && page is ShellPage.Chat && sideOpen) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { sideOpen = false },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                sideChat.value.sessionContext = SessionContext(originSurface = "code")
+                                sideChat.value.computerListsModel = chat.computerListsModel
+                                sideChat.value.onSessionsChanged = ::reload
+                                val parent = chat.currentSessionId
+                                val child = sideChat.value
+                                val linked = store.of(ShellMode.Code).firstOrNull { parent != null && it.sideChatOf == parent && it.id != parent }?.id
+                                var retry by remember { mutableStateOf(0) }
+                                var linkFailed by remember { mutableStateOf(false) }
+                                var saving by remember { mutableStateOf(false) }
+                                var added by remember { mutableStateOf<String?>(null) }
+                                LaunchedEffect(parent, linked) {
+                                    if (linked != null && child.currentSessionId == null && child.messages.isEmpty()) child.loadSession(linked)
+                                }
+                                LaunchedEffect(parent, child.currentSessionId, retry) {
+                                    val id = child.currentSessionId
+                                    if (parent != null && id != null && id != parent && id != linked) {
+                                        val error = CodeActivity.link(id, parent)
+                                        linkFailed = error != null
+                                        if (error != null) child.transientError = error else reload()
+                                    }
+                                }
+                                ChatPage(chat = sideChat.value, backend = chatBackend, store = store, models = models,
+                                    menuButton = { PhoneIconButton(DesignR.drawable.ph_caret_left, "Close side chat", "sideChatBack") { sideOpen = false } },
+                                    codeSessionBar = {
+                                        androidx.compose.foundation.layout.Row(Modifier.padding(8.dp)) {
+                                            PhoneIconButton(DesignR.drawable.ph_caret_left, "Close side chat", "sideChatClose") { sideOpen = false }
+                                            val main = chat.messages.lastOrNull { it.role == "assistant" && it.content.isNotBlank() }
+                                            val reply = child.messages.lastOrNull { it.role == "assistant" && it.content.isNotBlank() }
+                                            if (main != null) androidx.compose.material3.Text("Quote main reply", Modifier.clickable {
+                                                child.quote = "> " + main.content.take(8000).replace("\n", "\n> ")
+                                            }.padding(8.dp))
+                                            if (linkFailed) androidx.compose.material3.Text("Retry link", Modifier.clickable { retry++ }.padding(8.dp))
+                                            if (parent != null && reply != null && child.currentSessionId != parent) {
+                                                androidx.compose.material3.Text(if (saving) "Adding…" else if (reply.id == added) "Added" else "Add to session",
+                                                    Modifier.clickable(enabled = !saving && added != reply.id && !child.isStreaming) {
+                                                        saving = true
+                                                        scope.launch {
+                                                            val error = CodeActivity.add(parent, reply.content)
+                                                            saving = false
+                                                            if (error != null) child.transientError = error else {
+                                                                added = reply.id
+                                                                chat.showSavedNote(parent, reply.content)
+                                                                reload()
+                                                            }
+                                                        }
+                                                    }.padding(8.dp))
+                                            }
+                                        }
+                                    },
+                                    onNewChat = { sideChat.value.startNewSession() }, onDeleted = { sideOpen = false },
+                                    onOpenSection = { row -> sideOpen = false; page = ShellPage.Section(row) },
+                                    onOpenSettings = { sideOpen = false; page = ShellPage.Settings })
+                            }
+                        }
+                    }
+                    if (mode == ShellMode.Code && page is ShellPage.Chat && deviceOpen) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { deviceOpen = false; phoneLive = null },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(16.dp)) {
+                                    item { PhoneIconButton(DesignR.drawable.ph_caret_left, "Close device", "deviceBack") { deviceOpen = false } }
+                                    item { com.allternit.feature.computer.AciLinkedPhonesSection(account != null) { phoneLive = it } }
+                                }
+                                phoneLive?.let { p ->
+                                    com.allternit.feature.phones.PhoneLiveView(p, chatBackend, onClose = { phoneLive = null })
+                                }
+                            }
                         }
                     }
                     // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.

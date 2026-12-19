@@ -1,5 +1,8 @@
 package com.allternit.feature.code
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import com.allternit.feature.artifacts.str
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +83,9 @@ internal fun ChangeCounts(additions: Int, deletions: Int) {
 /** Changes: every file the session edited (iOS SessionDiffListView), pull to refresh via the retry. */
 @Composable
 internal fun SessionDiffScreen(backend: ChatBackend, sessionId: String, onBack: () -> Unit) {
+    var scope by remember(sessionId) { mutableStateOf("") }
+    var choosing by remember { mutableStateOf(false) }
+    val options = mapOf("" to "Session", "/working" to "Working changes", "/staged" to "Staged changes", "/turn" to "This turn", "/latest" to "Latest commit", "/main" to "Compare with main")
     var selected by remember { mutableStateOf<FileDiff?>(null) }
     val open = selected
     if (open != null) {
@@ -87,7 +93,17 @@ internal fun SessionDiffScreen(backend: ChatBackend, sessionId: String, onBack: 
         return
     }
     CodeScaffold(title = "Changes", onBack = onBack, backTag = "codeChangesBack") {
-        CodeLoader(key = sessionId, failedTitle = "Couldn't load changes", load = { CodeApi.sessionDiff(backend, sessionId) }) { diffs, reload ->
+        CodePill(options.getValue(scope), testTag = "changesOptions") { choosing = true }
+        if (choosing) {
+            LibrarySheet(title = "Compare", testTag = "changesMenu", onDismiss = { choosing = false }) {
+                Column {
+                    options.forEach { (key, title) ->
+                        CodeRow(title, "", "scope-$title") { scope = key; choosing = false }
+                    }
+                }
+            }
+        }
+        CodeLoader(key = sessionId + scope, failedTitle = "Couldn't load changes", load = { CodeApi.sessionDiff(backend, sessionId, scope) }) { diffs, reload ->
             if (diffs.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     EmptyState("No changes yet", "When this session edits files, they'll appear here.", art = com.allternit.core.design.EmptyArtKind.Sheets)
@@ -115,7 +131,7 @@ internal fun SessionDiffScreen(backend: ChatBackend, sessionId: String, onBack: 
 @Composable
 internal fun FileDiffDetailScreen(diff: FileDiff, onBack: () -> Unit) {
     val c = AllternitTheme.colors
-    val lines = remember(diff) { DiffLine.diffLines(diff.before, diff.after) }
+    val lines = remember(diff) { diff.unified?.let { DiffLine.parse(it) } ?: DiffLine.diffLines(diff.before, diff.after) }
     CodeScaffold(title = diff.file.substringAfterLast('/'), subtitle = diff.file, onBack = onBack, backTag = "codeFileDiffBack") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { ChangeCounts(diff.additions, diff.deletions) }
         DiffView(lines, Modifier.weight(1f))
@@ -204,5 +220,37 @@ fun PendingChangesBanner(backend: ChatBackend, sessionId: String?, modifier: Mod
             pending = pending.filterNot { it.id == done.id }
             reviewing = null
         })
+    }
+}
+
+@Composable
+internal fun PullRequestsScreen(backend: ChatBackend, sessionId: String, close: () -> Unit) {
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    CodeScaffold(title = "Pull request", onBack = close, backTag = "pullRequestBack") {
+        CodeLoader(key = sessionId, failedTitle = "Couldn't load pull requests", load = {
+            backend.codeCall("POST", "/v1/session/" + encode(sessionId) + "/prs/refresh", body = "{}", doing = "load pull requests").map { data ->
+                ((data as? JsonObject)?.get("prs") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            }
+        }) { prs, refresh ->
+            CodePill("Refresh", onClick = refresh)
+            if (prs.isEmpty()) EmptyState("No linked pull requests", "Link one in the session panel on desktop.")
+            LazyColumn {
+                items(prs) { pr ->
+                    val url = pr.str("url").orEmpty()
+                    if (url.startsWith("https://github.com/")) {
+                        CodeRow(pr.str("title") ?: url, listOfNotNull(pr.str("state"), pr.str("mergeable")).joinToString(" · ")) {
+                            links.openUri(url)
+                        }
+                        if (pr["checks"] !is JsonArray) Text("Checks unavailable")
+                        if (pr["stale"].toString() == "true") Text("Last known status · Refresh to retry")
+                        (pr["checks"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { check ->
+                            val result = check.str("result").orEmpty()
+                            val warning = if (result in listOf("failure", "action_required", "timed_out")) "⚠ " else ""
+                            Text(warning + check.str("name").orEmpty() + " · " + result)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

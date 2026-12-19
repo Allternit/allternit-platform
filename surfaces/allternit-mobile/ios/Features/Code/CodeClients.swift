@@ -13,6 +13,21 @@ struct CodeSessionsClient: Sendable {
         self.client = client
     }
 
+    func metadata<T: Encodable>(_ id: String, _ fields: [String: T]) async throws {
+        try await client.patch(path: "agent-sessions/\(Self.escape(id))", body: ["metadata": fields])
+    }
+
+    func addNote(_ id: String, text: String) async throws {
+        struct Note: Encodable { let text: String; let role = "user"; let noReply = true }
+        try await client.post(path: "agent-sessions/\(Self.escape(id))/messages", body: Note(text: text))
+    }
+
+    func activity(sessionId: String, snoozed: Bool, completed: Bool) async throws {
+        struct Flags: Encodable { let snoozed, completed: Bool; let settleRule: String? }
+        let body = ["metadata": Flags(snoozed: snoozed, completed: completed, settleRule: !snoozed && !completed ? "manual" : nil)]
+        try await client.patch(path: "agent-sessions/\(Self.escape(sessionId))", body: body)
+    }
+
     func rename(sessionId: String, name: String) async throws {
         try await client.patch(path: "agent-sessions/\(Self.escape(sessionId))", body: UpdateBody(name: name))
     }

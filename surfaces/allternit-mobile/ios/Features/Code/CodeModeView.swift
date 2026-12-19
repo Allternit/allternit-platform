@@ -51,6 +51,7 @@ struct CodeModeView: View {
     @State private var sessionsView: CodeSessionsOpening? = nil
     @Namespace private var sessionsZoom
     @ReducedMotion private var reduceMotion
+    @State private var sideThreads: [String: String] = [:]
     @State private var pane: CodePaneKind? = nil
     @State private var isRenamePresented = false
     @State private var renameText = ""
@@ -144,7 +145,8 @@ struct CodeModeView: View {
                             terminal: terminalLook,
                             onLeaveTerminal: { setTerminalLook(false) },
                             onEnterTerminal: { setTerminalLook(true) },
-                            paused: shellOpen
+                            paused: shellOpen || pane != nil,
+                            savedSelections: sessions.first { $0.id == thread.sessionId }?.selections ?? []
                         )
                         .id(thread.id)
                     } else {
@@ -272,6 +274,8 @@ struct CodeModeView: View {
             CodePaneSheet(
                 kind: kind,
                 sessionId: activeSessionId,
+                sideThreads: $sideThreads,
+                savedSelections: sessions.first { $0.id == sideThreads[activeSessionId ?? ""] }?.selections ?? [],
                 folder: folder,
                 instanceStore: instanceStore,
                 terminals: terminalStore,
@@ -963,6 +967,9 @@ struct CodeModeView: View {
         // keeps what is on screen.
         if let list = try? await AgentChatClient().listSessions() {
             sessions = list
+            for child in list.reversed() where child.active {
+                if let parent = child.sideChatOf, parent != child.id { sideThreads[parent] = child.id }
+            }
         }
     }
 

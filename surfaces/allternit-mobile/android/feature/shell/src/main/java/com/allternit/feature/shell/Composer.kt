@@ -300,6 +300,8 @@ internal fun Composer(
     sendDisabled: Boolean = false,
     onStop: () -> Unit = {},
     /** Text to load into the field (a failed send's draft, or Edit on the last message). */
+    quote: String? = null,
+    onQuoteConsumed: () -> Unit = {},
     prefill: String? = null,
     onPrefillConsumed: () -> Unit = {},
     /** Bumped by the chat to open the model picker (a `no_brain` send, "Choose a model"). */
@@ -453,6 +455,12 @@ internal fun Composer(
     }
 
     LaunchedEffect(Unit) { models.load() }
+    LaunchedEffect(quote) {
+        if (quote != null) {
+            text += (if (text.isBlank()) "" else "\n") + quote + "\n"
+            onQuoteConsumed()
+        }
+    }
     LaunchedEffect(prefill) {
         if (prefill != null) {
             text = prefill

@@ -49,6 +49,7 @@
 //!   gizzi's session table has no columns for them). A process restart
 //!   forgets the flags; abandoned ephemeral sessions would reappear in list
 //!   responses until deleted.
+import { saveActivity, readActivity } from "@/runtime/session/code-activity"
 import { ModelThinking } from "@/runtime/providers/discovery/model-thinking"
 import { VendorMessage } from "@/runtime/session/vendor-message"
 import { Hono } from "hono"
@@ -107,6 +108,19 @@ function projectIDOf(info: any): string | null {
 }
 
 /// Mirrors `transform_session` (agent_session_routes.rs:274-311).
+async function withActivity(info: any) {
+  const row = transformSession(info)
+  const activity = await readActivity(info.id)
+  if (row.active && !activity.snoozed && !activity.completed && SessionStatus.get(info.id).type === "idle") {
+    if (activity.settleRule === "idle" && Date.now() - info.time?.updated >= 7 * 86400000) activity.completed = true
+    if (activity.settleRule === "merge") {
+      const prs = await LinkedPRs.list(info.id)
+      if (prs.length && prs.every(pr => pr.state === "merged" && !pr.stale)) activity.completed = true
+    }
+  }
+  return { ...row, metadata: { ...row.metadata, ...activity } }
+}
+
 function transformSession(info: any) {
   const createdAt = toISO(info.time?.created)
   const updatedAt = toISO(info.time?.updated ?? info.time?.created)
@@ -231,6 +245,9 @@ function transformMessage(message: any) {
     metadata: {
       agent: info.agent ?? null,
       model: info.model ?? null,
+      ...(info.role === "assistant" && info.time?.completed && !info.error && info.modelID
+        ? { modelId: [info.providerID, info.modelID].filter(Boolean).join("/") }
+        : {}),
       // Handoff checkpoint seed (P3.16): clients draw the rip, not a bubble.
       handoff: parts.find((p: any) => p?.metadata?.handoff)?.metadata.handoff ?? null,
       parts,
@@ -630,7 +647,7 @@ export const AgentCompatRoutes = () =>
       const filtered: any[] = []
       for (const info of Array.from(Session.list())) {
         if (ephemeralSessions.has(info.id)) continue
-        const transformed = transformSession(info)
+        const transformed = await withActivity(info)
         if (surfaceFilter && transformed.metadata.originSurface !== surfaceFilter) continue
         if (projectFilter && transformed.metadata.project_id !== projectFilter) continue
         if (textFilter) {
@@ -674,12 +691,23 @@ export const AgentCompatRoutes = () =>
       // config and surface allow-list from its registry DB, and pins a default
       // model on the session. Neither registry nor per-session model pinning
       // exists in gizzi-code — the engine's configured providers/models apply.
-      return c.json(transformSession(session), 201)
+      await saveActivity(session.id, body.metadata)
+      return c.json(await withActivity(session), 201)
+    })
+    .get("/v1/agent-sessions/prs", async (c) => {
+      const ids = (c.req.query("ids") ?? "").split(",").map(id => id.trim()).filter(Boolean).slice(0, 500)
+      const bySession: Record<string, LinkedPRs.Info[]> = Object.create(null)
+      await Promise.all(ids.map(async id => {
+        const session = await findSession(id)
+        if (session) bySession[session.id] = await LinkedPRs.list(session.id)
+      }))
+      LinkedPRs.refreshStale(bySession)
+      return c.json({ bySession })
     })
     .get("/v1/agent-sessions/:sessionID", async (c) => {
       const info = await findSession(c.req.param("sessionID"))
       if (!info) return c.json({ error: "Session not found" }, 404)
-      return c.json(transformSession(info))
+      return c.json(await withActivity(info))
     })
     .patch("/v1/agent-sessions/:sessionID", async (c) => {
       // update_session (agent_session_routes.rs:752-802).
@@ -687,6 +715,9 @@ export const AgentCompatRoutes = () =>
       const existing = await findSession(sessionID)
       if (!existing) return c.json({ error: "Session not found" }, 404)
       const body = await c.req.json().catch(() => ({}))
+      if (body?.metadata?.runtime && Object.keys(body.metadata).some(k => k.startsWith("codeSwitch_"))) {
+        return c.json({ error: "This runtime requires a new session to switch engines." }, 409)
+      }
       if (typeof body.name === "string") await Session.setTitle({ sessionID, title: body.name })
       if (typeof body.active === "boolean") {
         await Session.setArchived({ sessionID, time: body.active ? undefined : Date.now() })
@@ -703,7 +734,8 @@ export const AgentCompatRoutes = () =>
           originSurfaces.set(sessionID, surface)
         }
       }
-      return c.json(transformSession(await Session.get(sessionID)))
+      await saveActivity(existing.id, body.metadata)
+      return c.json(await withActivity(await Session.get(sessionID)))
     })
     .delete("/v1/agent-sessions/:sessionID", async (c) => {
       const sessionID = c.req.param("sessionID")
@@ -785,10 +817,31 @@ export const AgentCompatRoutes = () =>
     })
     // Linked PRs for the session row badges (Contract A, read-only mirror).
     .get("/v1/agent-sessions/:sessionID/prs", async (c) => {
-      const sessionID = c.req.param("sessionID")
+      const session = await findSession(c.req.param("sessionID"))
+      if (!session) return c.json({ error: "Session not found" }, 404)
+      const sessionID = session.id
       const prs = await LinkedPRs.list(sessionID)
       LinkedPRs.refreshStale({ [sessionID]: prs })
       return c.json({ prs })
+    })
+    .post("/v1/agent-sessions/:sessionID/prs/refresh", async c => {
+      const session = await findSession(c.req.param("sessionID"))
+      if (!session) return c.json({ error: "Session not found" }, 404)
+      return c.json({ prs: await LinkedPRs.refresh(session.id) })
+    })
+    .post("/v1/agent-sessions/:sessionID/prs", async c => {
+      const session = await findSession(c.req.param("sessionID"))
+      if (!session) return c.json({ error: "Session not found" }, 404)
+      const body = await c.req.json().catch(() => null)
+      const prs = typeof body?.url === "string" && await LinkedPRs.link(session.id, body.url)
+      return prs ? c.json({ prs }) : c.json({ error: "Invalid pull request URL" }, 400)
+    })
+    .delete("/v1/agent-sessions/:sessionID/prs", async c => {
+      const session = await findSession(c.req.param("sessionID"))
+      if (!session) return c.json({ error: "Session not found" }, 404)
+      const url = c.req.query("url")
+      if (!url) return c.json({ error: "Missing pull request URL" }, 400)
+      return c.json({ prs: await LinkedPRs.unlink(session.id, url) })
     })
     // The surfaces' background-tasks pane (same contract as allternit-api).
     .get("/v1/agent-sessions/:sessionID/tasks", async (c) => {

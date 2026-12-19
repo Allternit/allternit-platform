@@ -118,9 +118,12 @@ internal class ModelStore(context: Context) {
             return id.substringAfter('/', id)
         }
 
+    var onBrainSelection: ((String, String) -> Unit)? = null
     fun select(id: String?) {
+        val previous = selectedId
         if (id != null && id != selectedId) com.allternit.core.api.ActivityClient.id(id.substringAfter('/'))?.let { com.allternit.core.api.ActivityClient.track("model.switched", "model_id" to it) }
         selectedId = id
+        if (id != null && previous != null && id != previous) onBrainSelection?.invoke(previous, id)
         prefs.edit().putString(KEY_SELECTED, id).apply()
     }
 

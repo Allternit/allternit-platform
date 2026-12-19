@@ -16,6 +16,12 @@ import Foundation
 // MARK: - Session record
 
 /// One agent session (`ses_*` id), as listed/created by the backend.
+struct CodeSelection: Codable, Sendable, Hashable {
+    let kind, from, to, after: String
+    let position, at: Int
+    var label: String { "\(kind) changed from \(from) to \(to)" }
+}
+
 struct AgentSession: Decodable, Sendable, Identifiable {
     let id: String
     /// `var` only so a rename can update the list optimistically (`renamed`).
@@ -93,6 +99,10 @@ struct AgentSession: Decodable, Sendable, Identifiable {
     /// `metadata.completed` — the session was marked finished (web
     /// code-session-state.ts; the Code sessions view's Done, C6). Missing = false.
     let completed: Bool
+    let sideChatOf: String?
+    let settleRule: String?
+    let selections: [CodeSelection]
+    let snoozed: Bool
     /// `metadata.ended` {at, reason}: the chat was ended (end_conversation). It
     /// refuses new prompts; the composer shows "Start a new chat". nil = open.
     let ended: EndedInfo?
@@ -136,7 +146,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case needsInputAt
         case readyForReview
         case readyForReviewAt
-        case completed
+        case completed, snoozed, sideChatOf, settleRule
         case ended
         case worktree
     }
@@ -156,6 +166,13 @@ struct AgentSession: Decodable, Sendable, Identifiable {
     /// Tolerant decode mirroring the web's `normalizeSessionPayload`: only
     /// `id` and `created_at` are required on the wire; everything else falls
     /// back (`updated_at` → `created_at`, `message_count` → 0, …).
+    private struct DynamicField: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -193,6 +210,12 @@ struct AgentSession: Decodable, Sendable, Identifiable {
             needsInputAt = needsInput ? ((try? metadata.decodeIfPresent(String.self, forKey: .needsInputAt)) ?? nil) : nil
             readyForReview = ((try? metadata.decodeIfPresent(Bool.self, forKey: .readyForReview)) ?? nil) ?? false
             readyForReviewAt = readyForReview ? ((try? metadata.decodeIfPresent(String.self, forKey: .readyForReviewAt)) ?? nil) : nil
+            sideChatOf = try? metadata.decode(String.self, forKey: .sideChatOf)
+            settleRule = try? metadata.decode(String.self, forKey: .settleRule)
+            let fields = try container.nestedContainer(keyedBy: DynamicField.self, forKey: .metadata)
+            selections = fields.allKeys.filter { $0.stringValue.hasPrefix("codeSwitch_") }
+                .compactMap { try? fields.decode(CodeSelection.self, forKey: $0) }.sorted { $0.at < $1.at }
+            snoozed = (try? metadata.decode(Bool.self, forKey: .snoozed)) ?? false
             completed = ((try? metadata.decodeIfPresent(Bool.self, forKey: .completed)) ?? nil) ?? false
             ended = ((try? metadata.decodeIfPresent(EndedInfo.self, forKey: .ended)) ?? nil)
             // The backend emits a bool; the create path carries the flag as
@@ -220,6 +243,10 @@ struct AgentSession: Decodable, Sendable, Identifiable {
             readyForReview = false
             readyForReviewAt = nil
             completed = false
+            sideChatOf = nil
+            settleRule = nil
+            selections = []
+            snoozed = false
             ended = nil
             worktreeBranch = nil
             worktreePath = nil
@@ -492,10 +519,21 @@ struct AgentSessionMessage: Decodable, Sendable, Identifiable {
         /// Memories the reply used or changed (≤ 10, from memory tool results).
         let memoryRefs: [MemoryRef]?
 
-        private enum CodingKeys: String, CodingKey { case parts, memoryRefs }
+        struct Run: Decodable, Sendable {
+            let successful: Bool?
+            let modelId: String?
+            let runtimeId: String?
+        }
+        let modelId: String?
+        let runtimeId: String?
+        private enum CodingKeys: String, CodingKey { case parts, memoryRefs, telemetry, modelId, runtimeId, error }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            let run = try? c.decode(Run.self, forKey: .telemetry)
+            let failed = run?.successful == false || (c.contains(.error) && ((try? c.decodeNil(forKey: .error)) != true))
+            modelId = failed ? nil : (run?.modelId ?? (try? c.decode(String.self, forKey: .modelId)))
+            runtimeId = failed ? nil : (run?.runtimeId ?? (try? c.decode(String.self, forKey: .runtimeId)))
             parts = try c.decodeIfPresent([Part].self, forKey: .parts)
             memoryRefs = (try? c.decodeIfPresent(LossyArray<MemoryRef>.self, forKey: .memoryRefs))??.elements
         }

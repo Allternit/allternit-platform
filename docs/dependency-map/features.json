@@ -1,6 +1,32 @@
 {
   "features": [
     {
+      "id": "feature:code-session-tools",
+      "label": "Code session tools",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Review brain and runtime changes, group sessions and open side chat, device and pull request panes.",
+      "evidence": ["allternit-ai/src/views/code/SessionToolPanes.tsx", "allternit/surfaces/docs/code/session-tools.mdx"],
+      "touches": [
+        "allternit-ai/src/views/code",
+        "allternit-ai/src/lib/agents/mode-session-store.ts",
+        "allternit-ai/src/shell/rail/code-session-actions.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit-ai/src/views/code/session-switches.ts",
+        "allternit/cmd/allternit-api/src/code_session_status.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-activity.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/linked-prs.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/session.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code",
+        "allternit/surfaces/allternit-mobile/android/feature/code",
+        "allternit/surfaces/docs/api/code-session-review.mdx",
+        "allternit/surfaces/docs/code/session-tools.mdx"
+      ]
+    },
+    {
       "id": "feature:thread-subscriptions",
       "label": "Choose a coding subscription per thread",
       "product": "product:ai-allternit",

@@ -9,7 +9,7 @@ struct FileDiffDetailView: View {
         ScrollView([.horizontal, .vertical]) {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                DiffRenderer(lines: DiffLine.diffLines(before: diff.before, after: diff.after))
+                DiffRenderer(lines: diff.unified.map { DiffLine.parse(unifiedDiff: $0) } ?? DiffLine.diffLines(before: diff.before, after: diff.after))
             }
             .padding(16)
         }

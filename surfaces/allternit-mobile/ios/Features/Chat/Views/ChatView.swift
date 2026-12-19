@@ -575,6 +575,11 @@ struct ChatContentView: View {
         .sheet(item: $viewModel.cloudCreditsRequest) { request in
             CloudCreditsSheet(request: request)
         }
+        .onChange(of: viewModel.codeQuote) { _, quote in
+            guard let quote else { return }
+            inputText += (inputText.isEmpty ? "" : "\n") + quote + "\n"
+            viewModel.codeQuote = nil
+        }
         .onChange(of: viewModel.draftToRestore) { _, draft in
             // A send that never landed hands its text back so the user can
             // retry without retyping.
@@ -683,10 +688,20 @@ struct ChatContentView: View {
     /// One thread row (terminal or chat).
     @ViewBuilder
     private func threadRow(_ message: MessageRecord, hostedRun: PhoneTaskCardModel?) -> some View {
+        if let change = message.codeTransition, viewModel.codeSelections.isEmpty {
+            Text(change).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
         if isTerminal {
             terminalRow(message)
         } else {
             messageRow(message, hostedRun: hostedRun)
+        }
+        ForEach(viewModel.codeSelections.filter { event in
+            event.after == message.id || (!viewModel.messages.contains { $0.id == event.after } &&
+                event.position > 0 && event.position <= viewModel.messages.count &&
+                viewModel.messages[event.position - 1].id == message.id)
+        }, id: \.self) { event in
+            Text(event.label).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         }
     }
 

@@ -11,6 +11,7 @@ struct FileDiff: Decodable, Identifiable, Sendable {
     let additions: Int
     let deletions: Int
     let status: String?
+    var unified: String? = nil
 
     var id: String { file }
 }
@@ -36,8 +37,8 @@ final class SessionDiffClient: @unchecked Sendable {
     /// fresh as the session's last `summarize` call — an empty array can
     /// mean either "no changes" or "not summarized yet"; callers should
     /// offer a manual refresh rather than treating `[]` as a hard error.
-    func diff(sessionID: String) async throws -> [FileDiff] {
-        try await client().get(path: "v1/session/\(Self.escape(sessionID))/diff")
+    func diff(sessionID: String, scope: String = "") async throws -> [FileDiff] {
+        try await client().get(path: "v1/session/\(Self.escape(sessionID))/diff" + (scope.isEmpty ? "" : "/" + scope))
     }
 
     private static func escape(_ id: String) -> String {

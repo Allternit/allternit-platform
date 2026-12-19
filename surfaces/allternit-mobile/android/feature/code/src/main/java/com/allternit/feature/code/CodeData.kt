@@ -60,7 +60,7 @@ data class FileNode(val name: String, val path: String, val absolute: String, va
 data class FileRead(val binary: Boolean, val content: String, val diff: String?, val encoding: String?, val mimeType: String?)
 
 /** One file's accumulated change in a session (iOS FileDiff): full before/after text. */
-data class FileDiff(val file: String, val before: String, val after: String, val additions: Int, val deletions: Int, val status: String?)
+data class FileDiff(val file: String, val before: String, val after: String, val additions: Int, val deletions: Int, val status: String?, val unified: String? = null)
 
 data class DevPort(val port: Int, val command: String?)
 
@@ -158,12 +158,12 @@ internal object CodeApi {
         return b.codeCall("POST", "/api/v1/files/write", body, "save the file").map { }
     }
 
-    suspend fun sessionDiff(b: ChatBackend, sessionId: String): CodeResult<List<FileDiff>> =
-        b.codeCall("GET", "/v1/session/${encode(sessionId)}/diff", doing = "load the changes").map { body ->
+    suspend fun sessionDiff(b: ChatBackend, sessionId: String, scope: String = ""): CodeResult<List<FileDiff>> =
+        b.codeCall("GET", "/v1/session/${encode(sessionId)}/diff$scope", doing = "load the changes").map { body ->
             ((body as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { it as? JsonObject }.map { o ->
                 FileDiff(
                     o.str("file").orEmpty(), o.str("before").orEmpty(), o.str("after").orEmpty(),
-                    (o.long("additions") ?: 0L).toInt(), (o.long("deletions") ?: 0L).toInt(), o.str("status"),
+                    (o.long("additions") ?: 0L).toInt(), (o.long("deletions") ?: 0L).toInt(), o.str("status"), o.str("unified"),
                 )
             }
         }
@@ -355,6 +355,12 @@ internal object CodeApi {
 
     suspend fun rename(sessionId: String, name: String) = patch(sessionId, buildJsonObject { put("name", name) })
     suspend fun archive(sessionId: String) = patch(sessionId, buildJsonObject { put("active", false) })
+    suspend fun activity(sessionId: String, snoozed: Boolean, completed: Boolean) =
+        patch(sessionId, buildJsonObject { put("metadata", buildJsonObject {
+            put("snoozed", snoozed)
+            put("completed", completed)
+            if (!completed && !snoozed) put("settleRule", "manual")
+        }) })
     suspend fun markReviewed(sessionId: String) = patch(sessionId, buildJsonObject { put("markReviewed", true) })
     suspend fun applyPermission(sessionId: String, mode: CodePermissionMode) =
         patch(sessionId, buildJsonObject { put("metadata", buildJsonObject { put("permission", mode.rules()) }) })
@@ -587,3 +593,36 @@ suspend fun startRuntimeInTerminal(backend: ChatBackend, runtimeId: String, term
     com.allternit.feature.chat.runtimes.RuntimeSessionsClient(backend).start(
         runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(terminalId, "code"), driver = "terminal", terminalId = terminalId,
     )
+
+/** Persist only Code activity. Notes must never trigger a model turn. */
+object CodeActivity {
+    private suspend fun save(id: String, fields: JsonObject): String? =
+        when (val result = LibraryNet.send("PATCH", "agent-sessions/" + encode(id), buildJsonObject { put("metadata", fields) })) {
+            is ApiResult.Ok -> null
+            else -> result.friendly("save session activity")
+        }
+
+    suspend fun rule(id: String, value: String) = save(id, buildJsonObject { put("settleRule", value) })
+    suspend fun link(id: String, parent: String) = save(id, buildJsonObject { put("sideChatOf", parent) })
+    suspend fun brain(id: String, before: String, after: String, anchor: String, count: Int) =
+        save(id, buildJsonObject {
+            put("codeSwitch_" + java.util.UUID.randomUUID(), buildJsonObject {
+                put("kind", "Brain")
+                put("from", before)
+                put("to", after)
+                put("after", anchor)
+                put("position", count)
+                put("at", System.currentTimeMillis())
+            })
+        })
+
+    suspend fun add(id: String, text: String): String? =
+        when (val result = LibraryNet.send("POST", "agent-sessions/" + encode(id) + "/messages", buildJsonObject {
+            put("text", text)
+            put("role", "user")
+            put("noReply", true)
+        })) {
+            is ApiResult.Ok -> null
+            else -> result.friendly("save the side reply")
+        }
+}
