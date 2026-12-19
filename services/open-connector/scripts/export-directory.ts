@@ -30,6 +30,7 @@ interface MailPreset {
   smtpHost: string;
   smtpPort: number;
   smtpTls: "ssl" | "starttls";
+  allowSelfSignedLocal?: boolean;
 }
 
 interface Setup {

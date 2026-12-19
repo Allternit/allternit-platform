@@ -7630,7 +7630,8 @@
         "imapTls": "starttls",
         "smtpHost": "127.0.0.1",
         "smtpPort": 1025,
-        "smtpTls": "starttls"
+        "smtpTls": "starttls",
+        "allowSelfSignedLocal": true
       },
       "setup": {
         "steps": [

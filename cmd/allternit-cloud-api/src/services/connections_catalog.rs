@@ -158,6 +158,10 @@ pub struct MailPreset {
     pub smtp_host: String,
     pub smtp_port: u16,
     pub smtp_tls: String,
+    /// Proton Bridge only: its local certificate is self-signed, so the
+    /// connector may skip verification, and only for 127.0.0.1 / localhost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_self_signed_local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -957,6 +961,9 @@ mod tests {
         assert_eq!((p.imap_host.as_str(), p.imap_port, p.imap_tls.as_str()), ("127.0.0.1", 1143, "starttls"));
         assert_eq!((p.smtp_host.as_str(), p.smtp_port, p.smtp_tls.as_str()), ("127.0.0.1", 1025, "starttls"));
         assert_eq!(proton.runs_on, "computer");
+        assert!(p.allow_self_signed_local);
+        assert!(!yahoo.preset.as_ref().unwrap().allow_self_signed_local);
+        assert!(!icloud.preset.as_ref().unwrap().allow_self_signed_local);
 
         // The wire shape the connect form reads.
         let json = serde_json::to_value(&proton).unwrap();
