@@ -1,6 +1,12 @@
 package com.allternit.feature.artifacts
 
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -92,6 +98,8 @@ fun ArtifactAppsRow(
     reloadKey: Any? = null,
 ) {
     val c = AllternitTheme.colors
+    var workspace by remember(reloadKey) { mutableStateOf<AppShelfRow?>(null) }
+    workspace?.let { selected -> WorkspaceSettings(selected) { workspace = null } }
     var rows by remember { mutableStateOf<List<AppShelfRow>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
@@ -103,6 +111,7 @@ fun ArtifactAppsRow(
     }
     Column(Modifier.fillMaxWidth().testTag("artifactsYourApps"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SiteCapabilitiesButton()
+        androidx.compose.runtime.key(reloadKey) { CatalogShelf(onOpen) { attempt++ } }
         notice?.let { Text(it, color = c.textSecondary) }
         Text("Your apps", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).semantics { contentDescription = "Your apps" })
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 14.dp)) {
@@ -140,6 +149,11 @@ fun ArtifactAppsRow(
                     Column(Modifier.weight(1f)) {
                         Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (app.artifactId != null) {
+                        Text("⚙", color = c.textPrimary, fontSize = 18.sp, modifier = Modifier
+                            .clickable(onClickLabel = "App settings for ${app.name}") { workspace = app }
+                            .padding(10.dp))
                     }
                     if (app.installed || app.owned) {
                         val label = if (app.navigationPinned) "Unpin" else "Pin"
@@ -241,4 +255,175 @@ fun NavigationAppShortcuts(accountId: String?, open: Boolean) {
         val prefix = if (app.kind == "vendor") "/app/vendor/" else "/app/"
         ShelfAppDialog(prefix + app.slug, app.name) { selected = null }
     }
+}
+
+@Composable
+private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var retryOffline by remember(app.ref) { mutableStateOf(false) }
+    var pendingNotice by remember(app.ref) { mutableStateOf<String?>(null) }
+    var widgetNotice by remember(app.ref) { mutableStateOf<String?>(null) }
+    var snapshot by remember(app.ref) { mutableStateOf<JsonObject?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var owner by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(app.ref, attempt) {
+        error = null
+        snapshot = null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { WorkspaceRetry.flush(context, app.ref) } }
+        when (val result = ArtifactsV2Client.workspace(app.ref)) {
+            is ApiResult.Ok -> {
+                snapshot = result.value.obj
+                if (snapshot == null) error = "Settings unavailable."
+            }
+            else -> error = result.friendly("load app settings")
+        }
+    }
+    val editing = owner && snapshot.bool("owner") == true
+    val section = if (editing) "defaults" else "preferences"
+    val document = snapshot?.get(section).obj
+    val defaults = snapshot?.get("defaults").obj?.get("settings").obj
+    val panes = listOf("chat", "browser", "computer")
+    val available = listOf("app") + panes.filter { defaults.bool(it) == true }
+    val choices = if (editing) mapOf(
+        "dock" to listOf("right", "bottom"),
+        "accent" to listOf("system", "clay", "forest", "graphite", "indigo"),
+        "layout" to listOf("list", "grid", "deck"),
+        "spacing" to listOf("comfortable", "compact"),
+        "corners" to listOf("rounded", "square"),
+    ) else mapOf("start" to available)
+    val toggles = if (editing) panes else listOf("resume")
+    var draft by remember(snapshot, section) {
+        val old = document?.get("settings").obj
+        mutableStateOf(buildJsonObject {
+            for (key in toggles) put(key, old.bool(key) == true)
+            for ((key, values) in choices) put(key, old.str(key)?.takeIf { it in values } ?: values.first())
+        })
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) close() },
+        title = { Text(app.name) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (error != null) {
+                    Text(error.orEmpty())
+                    TextButton(onClick = { attempt++ }) { Text("Reload settings") }
+                } else if (snapshot == null) {
+                    Text("Loading settings…")
+                } else {
+                    Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
+                    Text("Connect the latest widget for this app for 30 days. This replaces the current selection on this phone.")
+                    TextButton(enabled = !saving, onClick = {
+                        saving = true
+                        scope.launch {
+                            try {
+                                val account = (com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account
+                                    ?: kotlin.error("Sign in first")
+                                val prefs = context.getSharedPreferences("widget-selection", android.content.Context.MODE_PRIVATE)
+                                val device = prefs.getString("device", null) ?: java.util.UUID.randomUUID().toString()
+                                prefs.edit().putString("device", device).apply()
+                                val result = LibraryNet.cloud("POST", "widgets/tokens", buildJsonObject {
+                                    put("device", device)
+                                    put("app_artifact_id", app.ref)
+                                })
+                                if (result !is ApiResult.Ok) kotlin.error("Widget unavailable")
+                                val grant = result.value.obj ?: kotlin.error("No widget")
+                                val token = grant.str("token") ?: kotlin.error("No credential")
+                                val widget = grant.str("id") ?: kotlin.error("No widget")
+                                check(token.startsWith("wgt_"))
+                                val encoded = buildJsonObject {
+                                    put("device", device)
+                                    put("user", account.userId)
+                                    put("organization", account.organizationId.orEmpty())
+                                    put("token", token)
+                                    put("id", widget)
+                                }.toString()
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    check((com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account == account)
+                                    com.allternit.core.files.AppWidgetSecret.write(context, encoded)
+                                }
+                                val component = android.content.ComponentName(context, "com.allternit.feature.system.AccountWidgetReceiver")
+                                val manager = android.appwidget.AppWidgetManager.getInstance(context)
+                                val ids = manager.getAppWidgetIds(component)
+                                if (ids.isNotEmpty()) context.sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                                    .setComponent(component).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+                                widgetNotice = "Connected. Add App widget from your home screen."
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                widgetNotice = "Could not connect. Create a widget on the web, then retry."
+                            } finally { saving = false }
+                        }
+                    }) { Text("Connect latest widget") }
+                    widgetNotice?.let { Text(it) }
+                    if (snapshot.bool("owner") == true) {
+                        TextButton(enabled = !saving, onClick = { owner = !owner }) {
+                            Text(if (editing) "Switch to my preferences" else "Customize app")
+                        }
+                    }
+                    val binding = snapshot.str("binding")
+                    if (!editing && binding != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Retry this preference save if offline", Modifier.weight(1f))
+                            Switch(checked = retryOffline, enabled = !saving, onCheckedChange = { retryOffline = it })
+                        }
+                        pendingNotice?.let { Text(it) }
+                        if (WorkspaceRetry.pending(context, binding)) {
+                            TextButton(enabled = !saving, onClick = {
+                                WorkspaceRetry.discard(context, binding)
+                                pendingNotice = "Removed from this device."
+                            }) { Text("Discard pending preferences") }
+                        }
+                    }
+                    for (key in toggles) {
+                        if (key == "resume" && "chat" !in available) continue
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (key == "resume") "Resume my chat" else key.replaceFirstChar { it.uppercase() }, Modifier.weight(1f))
+                            Switch(checked = draft.bool(key) == true, enabled = !saving, onCheckedChange = { enabled ->
+                                draft = buildJsonObject { draft.forEach { (k, v) -> put(k, v) }; put(key, enabled) }
+                            })
+                        }
+                    }
+                    for ((key, values) in choices) {
+                        val value = draft.str(key) ?: values.first()
+                        TextButton(enabled = !saving && values.size > 1, onClick = {
+                            val next = values[(values.indexOf(value) + 1) % values.size]
+                            draft = buildJsonObject { draft.forEach { (k, v) -> put(k, v) }; put(key, next) }
+                        }) { Text("${key.replaceFirstChar { it.uppercase() }} · $value") }
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("Close") } },
+        confirmButton = {
+            TextButton(enabled = snapshot != null && error == null && !saving, onClick = {
+                saving = true
+                val request = buildJsonObject {
+                    if (section == "preferences") snapshot.str("binding")?.let { put("binding", it) }
+                    put("scope", section)
+                    put("revision", document.num("revision")?.toLong() ?: 0L)
+                    put("settings", draft)
+                }
+                scope.launch {
+                    try {
+                        when (val response = ArtifactsV2Client.workspace(app.ref, request)) {
+                            is ApiResult.Ok -> {
+                                request.str("binding")?.let { WorkspaceRetry.discard(context, it) }
+                                close()
+                            }
+                            is ApiResult.Network -> {
+                                if (retryOffline && section == "preferences" && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    WorkspaceRetry.keep(context, app.ref, request)
+                                }) pendingNotice = "Saved on this device. Will retry for 24 hours when connected."
+                                else error = response.friendly("save settings")
+                            }
+                            else -> error = response.friendly("save settings")
+                        }
+                    } finally { saving = false }
+                }
+            }) { Text(if (saving) "Saving…" else "Save") }
+        },
+    )
 }

@@ -5,6 +5,22 @@ description: "gizzi app lists, opens, installs and exports apps made from artifa
 
 An app is an artifact with a name, an icon and a permission level. `gizzi app` works with the apps on your shelf, and `gizzi share` makes and manages the links that go with them. Both use your Allternit Cloud sign-in: `ALLTERNIT_API_TOKEN`, or this machine's pairing from `gizzi login`.
 
+## Catalog preview
+
+These commands need the catalog API and an approved release. Use your Allternit sign-in. Review the exact permission lines and version returned by `show` before approving an install.
+
+```sh
+gizzi app catalog list
+gizzi app catalog show example
+gizzi app catalog install example --approve 1.0.0
+gizzi app catalog status ins_example
+gizzi app catalog cancel ins_example
+```
+
+Replace the example slug, version and job ID with values from your account. Closing the terminal leaves an install running. After the job reaches `ready`, open the private copy from Your apps. To replace a copy, review the latest release and specify the current artifact version, for example `gizzi app catalog update example --current-version 2 --approve 1.1.0`. An update replaces edited content.
+
+Staff with approved releases can use `gizzi app catalog publish example --file release.json --approve 1.1.0`. The file must identify the committed staff bundle, version, notes and intended audience. This changes the catalog. A paired device token alone cannot publish.
+
 ## Apps
 
 ```bash
@@ -39,3 +55,42 @@ gizzi share stop shl_123
 `/share links` lists your share links. `/share pause <id>`, `/share resume <id>` and `/share stop <id>` change one. `/share` on its own still shares the current conversation as a read-only link, and `/share off` turns that link off.
 
 See also [Files drive in the terminal](/cli/files).
+
+## Inspect a workspace
+
+Run `gizzi app workspace <slug>` to read an account app's pane defaults,
+your personal preferences, navigation pin and version lock as JSON. A null
+document means the defaults apply. This command does not grant access or start a session.
+See [workspace settings](/guides/app-workspaces).
+
+Use `gizzi app workspace <slug> --start browser` to change the opening pane.
+Allowed choices are `app` and the enabled panes among `chat`, `browser` and
+`computer`. Use `--resume on` or `--resume off` to change web and desktop chat
+resume. The command reads your current revision first. On conflict, inspect the
+new settings before trying again.
+
+## Inspect home screen widgets
+
+Use `gizzi app widgets <slug>` to list your widgets for the app.
+Use `gizzi app widgets <slug> --snapshot <id>` to read one widget's state.
+Connect phones from the app's mobile settings.
+
+To create a home screen widget from reviewed local JSON, run
+`gizzi app widgets <slug> --spec widget.json`. For example, this counter
+adds two per tap and shows progress toward 20.
+
+```json
+{
+  "schema": "allternit-widget/1",
+  "name": "Practice",
+  "families": ["medium"],
+  "render": {"medium": {"t": "text", "s": "Practice"}},
+  "actions": {"change": {"type": "state", "ops": [{"inc": "value", "by": 1}]}},
+  "layout": {"button": "Add two", "lines": ["{value} of {goal}"], "step": 2, "goal": 20}
+}
+```
+
+The host renders the supported layout and uses its step for the counter.
+To edit a widget, pass `--spec widget.json --edit <id> --revision <state_version>`
+with the version from the list. A conflicting edit fails. Inspect the current
+value before retrying. The widget remains personal to the signed-in account.

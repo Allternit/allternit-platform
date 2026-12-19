@@ -179,6 +179,9 @@
             </intent-filter>
         </activity>
 
+        <service android:name="com.allternit.feature.artifacts.WorkspaceRetryService"
+            android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+
         <!-- Home-screen status widget (iOS StatusWidget), Glance. -->
         <receiver
             android:name="com.allternit.feature.system.StatusWidgetReceiver"
@@ -190,6 +193,17 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/status_widget_info" />
+        </receiver>
+        <receiver
+            android:name="com.allternit.feature.system.AccountWidgetReceiver"
+            android:exported="false"
+            android:label="App widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/account_widget_info" />
         </receiver>
 
         <!-- Island bar widget "Do with Allternit" (lane 37), Glance. -->
