@@ -266,6 +266,7 @@ final class VoiceModeViewModel: ObservableObject {
     func endSession() -> Int {
         isActive = false
         stopLiveWatch()
+        chatViewModel.pendingLiveResults = liveRun?.results ?? []
         startTask?.cancel()
         sessionClient?.end()
         sessionClient = nil

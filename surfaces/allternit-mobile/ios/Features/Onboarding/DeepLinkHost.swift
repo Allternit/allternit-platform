@@ -257,6 +257,8 @@ struct DeepLinkHost: ViewModifier {
             // The in-app bar (Features/IslandBar) opens on this with the
             // values filled in; nothing runs until the person reviews it.
             router.setBarRequest(request)
+        case .liveWatch(let runId):
+            NotificationCenter.default.post(name: .liveRunWatchRequested, object: nil, userInfo: ["runId": runId])
         case .liveSession(let target):
             // A blocked pane: Code opens its terminal or its "On your computer" row.
             router.pendingLiveTarget = target
