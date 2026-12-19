@@ -1017,6 +1017,7 @@
                   "api/artifacts-v2",
                   "api/artifact-runtime",
                   "api/apps-mcp-2026",
+                  "api/app-bundles",
                   "api/island-bar",
                   "api/artifacts-motion",
                   "api/boards",

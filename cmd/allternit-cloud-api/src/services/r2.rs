@@ -49,6 +49,18 @@ pub trait ObjectStore: Send + Sync {
     fn presign_put(&self, _bucket: &str, _key: &str, _ttl: Duration, _content_type: &str, _content_length: Option<u64>) -> Result<String, R2Error> {
         Err(R2Error::Unavailable)
     }
+    /// Presigned upload URL that also signs `x-amz-checksum-sha256`, so the
+    /// uploader must send that header and R2 checks the bytes against it.
+    /// Fakes inherit the plain [`ObjectStore::presign_put`].
+    fn presign_put_sha256(&self, bucket: &str, key: &str, ttl: Duration, content_type: &str, content_length: u64, _sha256_hex: &str) -> Result<String, R2Error> {
+        self.presign_put(bucket, key, ttl, content_type, Some(content_length))
+    }
+    /// Size and the stored SHA-256 checksum (hex) of an object, or `None` when
+    /// it does not exist. The checksum is `None` when the object was stored
+    /// without one.
+    async fn head_sha256(&self, bucket: &str, key: &str) -> Result<Option<(u64, Option<String>)>, R2Error> {
+        Ok(self.head(bucket, key).await?.map(|n| (n, None)))
+    }
     async fn put(&self, _bucket: &str, _key: &str, _bytes: Vec<u8>, _content_type: &str) -> Result<(), R2Error> {
         Err(R2Error::Unavailable)
     }
@@ -122,6 +134,58 @@ impl R2Client {
             headers.push(("content-length".to_string(), n.to_string()));
         }
         Ok(self.presign_at("PUT", &Self::object_path(bucket, key), ttl, &headers, Utc::now()))
+    }
+
+    /// Presigned PUT signed for an exact size and SHA-256 (`x-amz-checksum-sha256`,
+    /// base64 of the raw digest). The uploader sends `Content-Type`,
+    /// `Content-Length` and that checksum header; R2 refuses bytes that differ.
+    pub fn presign_put_sha256(&self, bucket: &str, key: &str, ttl: Duration, content_type: &str, content_length: u64, sha256_hex: &str) -> Result<String, R2Error> {
+        let b64 = sha256_hex_to_b64(sha256_hex).ok_or(R2Error::Parse)?;
+        let headers = vec![
+            ("content-type".to_string(), content_type.to_string()),
+            ("content-length".to_string(), content_length.to_string()),
+            ("x-amz-checksum-sha256".to_string(), b64),
+        ];
+        Ok(self.presign_at("PUT", &Self::object_path(bucket, key), ttl, &headers, Utc::now()))
+    }
+
+    /// HEAD with `x-amz-checksum-mode: ENABLED`: size and the stored SHA-256 (hex).
+    pub async fn head_sha256(&self, bucket: &str, key: &str) -> Result<Option<(u64, Option<String>)>, R2Error> {
+        let path = Self::object_path(bucket, key);
+        let signed = self.sign_request("HEAD", &path, "", &hex::encode(Sha256::digest(b"")), &[("x-amz-checksum-mode", "ENABLED")], Utc::now());
+        let resp = self.send(self.http.head(format!("{}{path}", self.endpoint)), signed).await?;
+        match resp.status().as_u16() {
+            404 => Ok(None),
+            s if (200..300).contains(&s) => {
+                let h = resp.headers();
+                let size = h.get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).ok_or(R2Error::Parse)?;
+                let sum = h.get("x-amz-checksum-sha256").and_then(|v| v.to_str().ok()).and_then(sha256_b64_to_hex);
+                match sum {
+                    Some(_) => Ok(Some((size, sum))),
+                    None => self.stream_digest(&path).await,
+                }
+            }
+            400 | 501 => self.stream_digest(&path).await,
+            s => Err(R2Error::Status(s)),
+        }
+    }
+
+    // A store may omit the checksum or reject checksum-mode on HEAD.
+    // Stream the object so parallel verification never buffers whole files.
+    async fn stream_digest(&self, path: &str) -> Result<Option<(u64, Option<String>)>, R2Error> {
+        let signed = self.sign_request("GET", path, "", &hex::encode(Sha256::digest(b"")), &[], Utc::now());
+        let mut resp = self.send(self.http.get(format!("{}{path}", self.endpoint)), signed).await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        ok_status(resp.status().as_u16())?;
+        let mut hash = Sha256::new();
+        let mut size = 0u64;
+        while let Some(chunk) = resp.chunk().await.map_err(|_| R2Error::Http("reading bundle blob".into()))? {
+            size += chunk.len() as u64;
+            hash.update(&chunk);
+        }
+        Ok(Some((size, Some(hex::encode(hash.finalize())))))
     }
 
     pub async fn put(&self, bucket: &str, key: &str, bytes: Vec<u8>, content_type: &str) -> Result<(), R2Error> {
@@ -308,6 +372,12 @@ impl ObjectStore for R2Client {
     fn presign_put(&self, bucket: &str, key: &str, ttl: Duration, content_type: &str, content_length: Option<u64>) -> Result<String, R2Error> {
         R2Client::presign_put(self, bucket, key, ttl, content_type, content_length)
     }
+    fn presign_put_sha256(&self, bucket: &str, key: &str, ttl: Duration, content_type: &str, content_length: u64, sha256_hex: &str) -> Result<String, R2Error> {
+        R2Client::presign_put_sha256(self, bucket, key, ttl, content_type, content_length, sha256_hex)
+    }
+    async fn head_sha256(&self, bucket: &str, key: &str) -> Result<Option<(u64, Option<String>)>, R2Error> {
+        R2Client::head_sha256(self, bucket, key).await
+    }
     async fn put(&self, bucket: &str, key: &str, bytes: Vec<u8>, content_type: &str) -> Result<(), R2Error> {
         R2Client::put(self, bucket, key, bytes, content_type).await
     }
@@ -317,6 +387,20 @@ impl ObjectStore for R2Client {
     async fn get(&self, bucket: &str, key: &str) -> Result<Option<Vec<u8>>, R2Error> {
         R2Client::get(self, bucket, key).await
     }
+}
+
+/// Hex SHA-256 (64 chars) to the base64 form S3 checksum headers use.
+pub fn sha256_hex_to_b64(hex_digest: &str) -> Option<String> {
+    use base64::Engine;
+    let raw = hex::decode(hex_digest).ok().filter(|r| r.len() == 32)?;
+    Some(base64::engine::general_purpose::STANDARD.encode(raw))
+}
+
+/// Base64 S3 checksum header value back to lowercase hex.
+pub fn sha256_b64_to_hex(b64: &str) -> Option<String> {
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok().filter(|r| r.len() == 32)?;
+    Some(hex::encode(raw))
 }
 
 fn ok_status(s: u16) -> Result<(), R2Error> {

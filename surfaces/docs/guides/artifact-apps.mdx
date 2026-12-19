@@ -122,3 +122,22 @@ how to declare capabilities.
 Use **Pin to navigation** in Artifacts to keep an app at the front of your shelf and in your sidebar. This preference follows your account. **Lock version** is a separate control for installed artifact apps. Pinning a shortcut leaves updates and permissions unchanged.
 
 In Gizzi Code, run `gizzi app list` to see the NAV column, then `gizzi app pin <slug>` or `gizzi app pin <slug> --off`. For a server app use the reference shown in the slug column.
+
+## Storage for multi-file apps
+
+Multi-file app uploads are in development. When available, files you upload for an app will share your Files storage allowance. Installing a catalog app will reuse its existing files without charging your account for a second copy. An interrupted upload can resume for 24 hours. Completing an upload leaves the app private.
+
+Developers can review the [app bundle upload API](/api/app-bundles).
+
+## Following an install
+
+Catalog installs are in development. While an app is being added, its catalog card and its matching entry in **Your apps** show progress. Closing the install sheet lets the job continue. Choose **Cancel** in the sheet to stop it. If the sheet is closed when the install finishes, look for **Ready** and choose **Open**. When the catalog is unavailable, use **Retry** in that section. Your existing apps and artifacts remain available independently.
+
+## Publishing a static folder
+
+Once isolated hosting is enabled, owners of link-shared browser apps can
+publish a verified folder in **Sharing & releases**. Every static file
+becomes accessible to anyone with its URL. Review the whole folder and
+the version you are replacing. Keep private apps on private uploads.
+Choose **Disable file hosting** to take all versions at that address offline.
+Earlier downloads remain outside your control.
