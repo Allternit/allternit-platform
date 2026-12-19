@@ -55,6 +55,7 @@ enum Update {
         settings: Defaults,
     },
     Preferences {
+        binding: Option<String>,
         revision: u32,
         settings: Preferences,
     },
@@ -64,7 +65,7 @@ async fn identity(
     state: &ApiState,
     headers: &HeaderMap,
     id: &str,
-) -> Result<(String, String, Access)> {
+) -> Result<(String, String, Access, String)> {
     let person = caller(state, headers).await?;
     let (row, access) = load_with_access(&state.db, id, &person).await?;
     let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM artifacts WHERE id=$1 AND app_slug IS NOT NULL AND owner_id=$2)")
@@ -72,7 +73,11 @@ async fn identity(
     if !active {
         return Err(ArtifactError::not_found());
     }
-    Ok((person.id, row.owner_id, access))
+    use sha2::{Digest, Sha256};
+    let binding = hex::encode(Sha256::digest(
+        json!([person.id, person.org_id, id]).to_string().as_bytes(),
+    ));
+    Ok((person.id, row.owner_id, access, binding))
 }
 
 pub(super) async fn read(
@@ -80,12 +85,12 @@ pub(super) async fn read(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
-    let (viewer, owner, access) = identity(&state, &headers, &id).await?;
+    let (viewer, owner, access, binding) = identity(&state, &headers, &id).await?;
     let row:Value=sqlx::query_scalar(
        "SELECT jsonb_build_object(
          'defaults',(SELECT value FROM account_prefs WHERE user_id=$1 AND key=$2),
          'preferences',(SELECT value FROM account_prefs WHERE user_id=$3 AND key=$4),
-         'owner',$5::boolean,
+         'owner',$5::boolean,'binding',$8::text,
          'release',(SELECT jsonb_build_object('name',app_name,'version',app_pinned_version,
             'export_mcp',COALESCE(app_capability_snapshot @> '{\"export_mcp\":true}'::jsonb,false))
             FROM artifacts WHERE id=$6 AND owner_id=$3),
@@ -93,7 +98,7 @@ pub(super) async fn read(
          'locked',COALESCE((SELECT pinned FROM app_installs WHERE user_id=$3 AND app_kind='artifact' AND app_ref=$6),false),
          'pinned',EXISTS(SELECT 1 FROM account_prefs WHERE user_id=$3 AND key=$7 AND value='true'::jsonb))")
        .bind(owner).bind(format!("app-defaults:{id}")).bind(viewer).bind(format!("app-view:{id}"))
-       .bind(access==Access::Owner).bind(&id).bind(format!("app-nav:artifact:{id}")).fetch_one(&state.db).await?;
+       .bind(access==Access::Owner).bind(&id).bind(format!("app-nav:artifact:{id}")).bind(binding).fetch_one(&state.db).await?;
     Ok(Json(row))
 }
 
@@ -103,13 +108,22 @@ pub(super) async fn write(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Json<Value>> {
-    let (viewer, _, access) = identity(&state, &headers, &id).await?;
+    let (viewer, _, access, binding) = identity(&state, &headers, &id).await?;
     let (key, revision, settings) = match parse_json::<Update>(&body)? {
         Update::Defaults { revision, settings } => {
             require(access, Access::Owner, "customize this app")?;
             (format!("app-defaults:{id}"), revision, json!(settings))
         }
-        Update::Preferences { revision, settings } => {
+        Update::Preferences {
+            revision,
+            settings,
+            binding: expected,
+        } => {
+            if expected.is_some_and(|value| value != binding) {
+                return Err(ArtifactError::forbidden(
+                    "Switch back to the original account and organization.",
+                ));
+            }
             (format!("app-view:{id}"), revision, json!(settings))
         }
     };
@@ -251,7 +265,7 @@ pub(super) async fn edit(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Json<Value>> {
-    let (viewer, _, access) = identity(&state, &headers, &id).await?;
+    let (viewer, _, access, _) = identity(&state, &headers, &id).await?;
     require(access, Access::Owner, "edit published app settings")?;
     let edit: Edit = parse_json(&body)?;
     if edit.name.is_some() == edit.export_mcp.is_some() {

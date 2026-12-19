@@ -260,9 +260,30 @@ with `schema` set to `allternit-file/1`, `name`, `type` and `base64`.
 Treat all four fields as untrusted input. This one-item inbox grants no
 persistent sensor access. Apps should handle missing files and account quotas.
 
-The client flags `apps.widgets` and `apps.bundles` default off. Enable them
-only on environments with the widget service or the complete bundle upload,
-publication and serving routes, respectively.
+The client enables `apps.widgets` and `apps.bundleUploads` by default. Private
+upload checks the committed bundle's ID, state, size and file count with
+`GET /api/v1/app-bundles/:id`. Keep `apps.bundles` off until publication and
+isolated serving are available. An upload never changes the live version.
+
+## Personal settings and widgets
+
+Use the opaque workspace `binding` with the original revision for a queued
+preferences write. The server rejects a binding from another viewer, organization
+or artifact. On conflict, reload and let the viewer review their changes.
+
+`GET /api/v1/widgets` lists the caller's widgets (up to 100 per account).
+The service supports shortcuts, counters and toggles. It runs no app code.
+Read `GET /api/v1/widgets/:id/snapshot`. For counters and toggles, send
+`POST /api/v1/widgets/:id/actions/change` with `state_version` and a unique
+`Idempotency-Key`. Reuse that key for a retry of the same tap. Reload on 409.
+
+An authenticated phone posts `app_artifact_id` and a device UUID in `device`
+to `/api/v1/widgets/tokens`. This selects the most recently updated widget for
+the app. Store the returned bearer token in protected device storage. Send it
+with `X-Widget-Device` only for that widget's snapshot and change routes.
+The grant expires after 30 days. Reconnecting replaces the grant for that device.
+With an account session, use `DELETE /api/v1/widgets/:id/tokens` to disconnect
+all devices for the widget or `DELETE /api/v1/widgets/:id` to remove it and its grants.
 
 ## Standalone Mac client
 

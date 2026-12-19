@@ -76,7 +76,12 @@ object AllternitPush {
         BarJobNotification.start(app)
         scope.launch {
             // Sign-in and account switch: post the token for the account now active (cloud moves it).
-            AllternitAuth.state.collect { state -> if (state is AuthState.SignedIn) registerIfAuthorized(app) }
+            AllternitAuth.state.collect { state ->
+                if (state is AuthState.SignedIn) {
+                    com.allternit.feature.system.StatusSync.verifyWidgetAccount(app, state.account.userId, state.account.organizationId)
+                    registerIfAuthorized(app)
+                }
+            }
         }
     }
 

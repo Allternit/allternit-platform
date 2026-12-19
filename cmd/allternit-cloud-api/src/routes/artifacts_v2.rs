@@ -84,6 +84,8 @@ const DEFAULT_PUBLIC_BASE_URL: &str = "https://ai.allternit.com/a";
 
 #[path = "app_workspace.rs"]
 mod app_workspace;
+#[path = "app_widgets.rs"]
+mod app_widgets;
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
@@ -123,6 +125,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
             get(get_org_settings).put(put_org_settings),
         )
         .merge(artifact_runtime::routes())
+        .merge(app_widgets::routes())
         .merge(artifact_render::routes())
         .merge(hosted_forms::routes())
         .merge(hosted_sites::routes())

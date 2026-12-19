@@ -1348,7 +1348,7 @@ private struct ArtifactsIntroHero: View {
     }
 }
 
-private struct ArtifactWorkspaceHost<Content: View>: View {
+struct ArtifactWorkspaceHost<Content: View>: View {
     let id: String
     let enabled: Bool
     @ViewBuilder let content: () -> Content

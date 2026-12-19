@@ -1,0 +1,351 @@
+//! State-only account widgets. No user-provided code, network or job execution.
+use super::{caller, load_with_access, parse_json, ApiState, ArtifactError, Result};
+use axum::{
+    extract::{DefaultBodyLimit, Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+    Json, Router,
+};
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub(super) fn routes() -> Router<Arc<ApiState>> {
+    Router::new()
+        .route("/api/v1/widgets", get(list).post(create))
+        .route("/api/v1/widgets/tokens", post(mint))
+        .route("/api/v1/widgets/:id/tokens", axum::routing::delete(revoke))
+        .route("/api/v1/widgets/:id", axum::routing::delete(remove))
+        .route("/api/v1/widgets/:id/snapshot", get(snapshot))
+        .route("/api/v1/widgets/:id/actions/:name", post(change))
+        .layer(DefaultBodyLimit::max(16384))
+}
+#[derive(Serialize, Deserialize)]
+struct Widget {
+    id: String,
+    app_artifact_id: String,
+    name: String,
+    family: String,
+    kind: String,
+    slug: String,
+    value: Value,
+    state_version: i64,
+    #[serde(default)]
+    last: Option<String>,
+}
+impl Widget {
+    fn summary(&self) -> Value {
+        json!({"id":self.id,"app_artifact_id":self.app_artifact_id,"name":self.name,"family":self.family,
+ "kind":self.kind,"slug":self.slug,"value":self.value,"state_version":self.state_version})
+    }
+    fn snapshot(&self) -> Value {
+        let label = json!({"t":"text","s":self.name});
+        let tree = match self.kind.as_str() {
+            "counter" => {
+                json!({"t":"v","c":[label,{"t":"text","s":self.value.to_string()},{"t":"btn","p":{"action":"change","label":"Add one"},"c":[{"t":"text","s":"Add one"}]}]})
+            }
+            "toggle" => {
+                json!({"t":"v","c":[label,{"t":"tog","p":{"action":"change","on":self.value}}]})
+            }
+            _ => label,
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        json!({"widget_id":self.id,"summary":self.summary(),"name":self.name,"etag":format!("{}-{}",self.id,self.state_version),
+ "state_version":self.state_version,"loaded_at":now,"generated_at":now,"refresh_min":60,"stale":false,
+ "error":null,"signed_out":false,"families":{(self.family.clone()):tree},"timeline":[],"relevance":0,
+ "privacy":{"lock_screen":"hide_all"},"default_route":format!("allternit://apps/{}",self.slug)})
+    }
+    fn apply(&mut self, version: i64, nonce: &str) -> Result<bool> {
+        if self.last.as_deref() == Some(nonce) {
+            return Ok(false);
+        }
+        if version != self.state_version {
+            return Err(ArtifactError::coded(
+                StatusCode::CONFLICT,
+                "stale_version",
+                "Refresh this widget before changing it.",
+            ));
+        }
+        self.value = match self.kind.as_str() {
+            "toggle" => json!(!self.value.as_bool().ok_or_else(invalid)?),
+            "counter" => json!(self
+                .value
+                .as_i64()
+                .and_then(|v| v.checked_add(1))
+                .ok_or_else(invalid)?),
+            _ => return Err(invalid()),
+        };
+        self.state_version += 1;
+        self.last = Some(nonce.to_owned());
+        Ok(true)
+    }
+}
+fn invalid() -> ArtifactError {
+    ArtifactError::unprocessable(
+        "manifest_invalid",
+        "Choose a shortcut, counter or toggle with a supported size.",
+    )
+}
+fn key(id: &str) -> String {
+    format!("app-widget:{id}")
+}
+fn decode(value: Value) -> Result<Widget> {
+    serde_json::from_value(value).map_err(|_| invalid())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    app_artifact_id: String,
+    spec: Value,
+}
+fn parse_widget(input: Create, slug: String) -> Result<Widget> {
+    let spec = input.spec;
+    let name = spec["name"].as_str().ok_or_else(invalid)?.trim();
+    let family = spec["families"][0].as_str().ok_or_else(invalid)?;
+    if spec["schema"] != "allternit-widget/1"
+        || name.is_empty()
+        || name.chars().count() > 60
+        || name.chars().any(char::is_control)
+        || !matches!(family, "small" | "medium" | "large")
+        || spec["families"] != json!([family])
+        || spec.get("sources").is_some()
+        || spec.get("timeline").is_some()
+        || spec["render"].get(family).is_none()
+    {
+        return Err(invalid());
+    }
+    let (kind, value) = match spec.get("actions") {
+        None => ("shortcut", Value::Null),
+        Some(a) if a == &json!({"change":{"type":"state","ops":[{"toggle":"value"}]}}) => {
+            ("toggle", json!(false))
+        }
+        Some(a) if a == &json!({"change":{"type":"state","ops":[{"inc":"value","by":1}]}}) => {
+            ("counter", json!(0))
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(Widget {
+        id: format!("wid_{}", hex::encode(rand::random::<[u8; 16]>())),
+        app_artifact_id: input.app_artifact_id,
+        name: name.to_owned(),
+        family: family.to_owned(),
+        kind: kind.into(),
+        value,
+        state_version: 1,
+        last: None,
+        slug,
+    })
+}
+// Serialize per-account creation, device replacement and revocation.
+async fn widget_lock(
+    db: &sqlx::PgPool,
+    user: &str,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("app-widgets:{user}"))
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+async fn create(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>)> {
+    let user = caller(&state, &headers).await?;
+    let input: Create = parse_json(&body)?;
+    load_with_access(&state.db, &input.app_artifact_id, &user).await?;
+    let slug: String =
+        sqlx::query_scalar("SELECT app_slug FROM artifacts WHERE id=$1 AND app_slug IS NOT NULL")
+            .bind(&input.app_artifact_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(ArtifactError::not_found)?;
+    let w = parse_widget(input, slug)?;
+    let mut tx = widget_lock(&state.db, &user.id).await?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget:%'",
+    )
+    .bind(&user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if count >= 100 {
+        return Err(ArtifactError::bad_request(
+            "Remove a widget before adding another. The account limit is 100.",
+        ));
+    }
+    sqlx::query("INSERT INTO account_prefs(user_id,key,value) VALUES ($1,$2,$3)")
+        .bind(user.id)
+        .bind(key(&w.id))
+        .bind(json!(w))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(w.summary())))
+}
+async fn list(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = caller(&state, &headers).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT value FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget:%' ORDER BY updated_at DESC LIMIT 100").bind(user.id).fetch_all(&state.db).await?;
+    let items: Vec<_> = rows
+        .into_iter()
+        .filter_map(|v| decode(v).ok())
+        .map(|w| w.summary())
+        .collect();
+    Ok(Json(json!({"items":items})))
+}
+async fn snapshot(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let owner = widget_owner(&state, &headers, &id).await?;
+    let row: Value =
+        sqlx::query_scalar("SELECT value FROM account_prefs WHERE user_id=$1 AND key=$2")
+            .bind(&owner)
+            .bind(key(&id))
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(ArtifactError::not_found)?;
+    Ok(Json(decode(row)?.snapshot()))
+}
+#[derive(Deserialize)]
+struct Action {
+    state_version: i64,
+}
+async fn change(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path((id, name)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let owner = widget_owner(&state, &headers, &id).await?;
+    if name != "change" {
+        return Err(ArtifactError::not_found());
+    }
+    let nonce = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .ok_or_else(|| ArtifactError::bad_request("Supply an Idempotency-Key."))?;
+    let action: Action = parse_json(&body)?;
+    let mut tx = state.db.begin().await?;
+    let row: Value = sqlx::query_scalar(
+        "SELECT value FROM account_prefs WHERE user_id=$1 AND key=$2 FOR UPDATE",
+    )
+    .bind(&owner)
+    .bind(key(&id))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ArtifactError::not_found)?;
+    let mut widget = decode(row)?;
+    if widget.apply(action.state_version, nonce)? {
+        sqlx::query(
+            "UPDATE account_prefs SET value=$3,updated_at=now() WHERE user_id=$1 AND key=$2",
+        )
+        .bind(&owner)
+        .bind(key(&id))
+        .bind(json!(widget))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(
+        json!({"snapshot":widget.snapshot(),"result":{"status":"ok"}}),
+    ))
+}
+async fn remove(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let user = caller(&state, &headers).await?;
+    let mut tx = widget_lock(&state.db, &user.id).await?;
+    let removed = sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key=$2")
+        .bind(&user.id)
+        .bind(key(&id))
+        .execute(&mut *tx)
+        .await?;
+    if removed.rows_affected() == 0 {
+        return Err(ArtifactError::not_found());
+    }
+    sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget-token:%' AND value->>'widget'=$2")
+        .bind(user.id).bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"deleted":true})))
+}
+
+// A phone receives a revocable, single-widget credential. Store only a digest
+// on the server. Other routes continue requiring a workspace session.
+#[derive(Deserialize)]
+struct Mint {
+    app_artifact_id: String,
+    device: String,
+}
+fn fingerprint(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(raw.as_bytes()))
+}
+async fn mint(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let user = caller(&state, &headers).await?;
+    let input: Mint = parse_json(&body)?;
+    if input.device.len() != 36
+        || !input
+            .device
+            .chars()
+            .all(|v| v.is_ascii_hexdigit() || v == '-')
+    {
+        return Err(invalid());
+    }
+    load_with_access(&state.db, &input.app_artifact_id, &user).await?;
+    let mut tx = widget_lock(&state.db, &user.id).await?;
+    let row:Value=sqlx::query_scalar("SELECT value FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget:%' AND value->>'app_artifact_id'=$2 ORDER BY updated_at DESC LIMIT 1")
+ .bind(&user.id).bind(input.app_artifact_id).fetch_optional(&mut *tx).await?.ok_or_else(ArtifactError::not_found)?;
+    let widget = decode(row)?;
+    let token = format!("wgt_{}", hex::encode(rand::random::<[u8; 32]>()));
+    let grant = json!({"widget":widget.id,"digest":fingerprint(&token)});
+    sqlx::query("INSERT INTO account_prefs(user_id,key,value) VALUES($1,$2,$3) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=now()")
+ .bind(&user.id).bind(format!("app-widget-token:{}",input.device)).bind(grant).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget-token:%' AND updated_at<=now()-interval '30 days'")
+        .bind(&user.id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"token":token,"id":widget.id,"name":widget.name}),
+    ))
+}
+async fn widget_owner(state: &ApiState, headers: &HeaderMap, id: &str) -> Result<String> {
+    super::app_handoff::refuse_app_origin(headers)?;
+    if let Some(token) = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| s.starts_with("wgt_"))
+    {
+        let device = headers
+            .get("x-widget-device")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| s.len() == 36)
+            .ok_or_else(ArtifactError::not_found)?;
+        return sqlx::query_scalar("SELECT user_id FROM account_prefs WHERE key=$1 AND value->>'digest'=$2 AND value->>'widget'=$3 AND updated_at>now()-interval '30 days'")
+ .bind(format!("app-widget-token:{device}")).bind(fingerprint(token)).bind(id).fetch_optional(&state.db).await?.ok_or_else(ArtifactError::not_found);
+    }
+    Ok(caller(state, headers).await?.id)
+}
+async fn revoke(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let user = caller(&state, &headers).await?;
+    let mut tx = widget_lock(&state.db, &user.id).await?;
+    sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget-token:%' AND value->>'widget'=$2")
+ .bind(user.id).bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"revoked":true})))
+}

@@ -14,6 +14,7 @@
         "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
         "allternit/surfaces/allternit-desktop/native/app-helper",
         "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_widgets.rs",
         "allternit/cmd/gizzi-code/src/cli/commands",
         "allternit/surfaces/allternit-mobile/ios",
         "allternit/surfaces/allternit-mobile/android",

@@ -57,19 +57,30 @@ current address and audience. Review who can open the app first.
 On servers with widget support, choose **Create a widget**. Pick a counter,
 toggle or shortcut. Choose a size and a label safe for a home screen. Counter
 and toggle values belong to your widget. They do not update app records.
-After saving, use a supported device's widget picker.
+After saving, open the same app's settings on iOS or Android. Choose **Connect
+latest widget**, then add **App widget** from the home screen picker. The phone
+uses one selection at a time. Reconnect after 30 days. To disconnect all phones
+without losing your count or toggle, revoke device access in the web widget list.
+A phone may show the last value until its next refresh.
 
-## Replace a page from a folder
+## Upload a private folder
 
 This requires the bundle service and a supported folder picker. In **Sharing &
 releases**, select a static output folder with an index.html file at its root.
 Review every file before uploading. Exclude credentials, hidden files, source
-maps and dependencies. An upload counts against account storage. Publishing
-replaces the current version for its audience with a browser-tier page. Check
-the version and audience before confirming. Retry interrupted uploads by
-selecting the same folder. Reload after any uncertain publish response.
+maps and dependencies. An upload counts against account storage. Keep the
+verified bundle ID for reference. The live app stays unchanged. If publication
+is enabled, check the version and audience before confirming replacement.
+Retry interrupted uploads by selecting the same folder. Reload after any
+uncertain publish response.
 
 ## Recover an interrupted settings save
+
+On iOS and Android, turn on retry for a personal preference save to let the
+device retry a connection failure for up to 24 hours. The system controls when
+background work runs. Reopen settings to retry sooner. If the account, app or
+revision has changed, review the current values. Discard unwanted pending changes.
+Owner defaults, permissions and app actions are excluded.
 
 When a web or desktop save loses its connection, reopen settings on the same
 device with the same account and organization. If local storage was available,

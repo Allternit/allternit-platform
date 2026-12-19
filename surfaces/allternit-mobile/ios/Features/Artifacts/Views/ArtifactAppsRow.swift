@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 /// "Your apps" shelf on the Artifacts page (web src/views/library/parts/YourAppsRow.tsx;
 /// look R2-C-phone.png): one card per app from the apps shelf client. Artifact
@@ -221,6 +222,9 @@ private struct AccountWorkspaceSettings: View {
     @State private var busy = false
     @State private var failure: String?
     @State private var ownerMode = false
+    @State private var retryOffline = false
+    @State private var pendingMessage: String?
+    @State private var widgetMessage: String?
 
     private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
         Picker(name, selection: selection) {
@@ -250,6 +254,23 @@ private struct AccountWorkspaceSettings: View {
                             .onChange(of: ownerMode) { _ in reset(current) }
                         }
                     }
+                    Section("Home screen widget") {
+                        Text("Connect the most recently changed widget for this app. It replaces the current selection on this phone for 30 days.")
+                        Button("Connect latest widget") {
+                            busy = true
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    let name = try await ArtifactsV2Client.shared.connectWidget(id: row.ref)
+                                    WidgetCenter.shared.reloadTimelines(ofKind: "AllternitAccountWidget")
+                                    widgetMessage = "Connected " + name + ". Add App widget from the widget picker."
+                                } catch {
+                                    widgetMessage = "Could not connect. Create a widget in app settings on the web, then try again."
+                                }
+                            }
+                        }.disabled(busy)
+                        if let widgetMessage { Text(widgetMessage) }
+                    }
                     if current.owner && ownerMode {
                         Section("Workspace") {
                             Toggle("Allternit chat session", isOn: $defaults.chat)
@@ -265,6 +286,16 @@ private struct AccountWorkspaceSettings: View {
                         }
                     } else {
                         picker("Open to", $mine.start, choices)
+                        if current.binding != nil {
+                            Toggle("Retry this preference save if offline", isOn: $retryOffline)
+                            if let pendingMessage { Text(pendingMessage) }
+                            if WorkspaceRetry.pending(current.binding) {
+                                Button("Discard pending preferences", role: .destructive) {
+                                    WorkspaceRetry.discard(current.binding)
+                                    pendingMessage = "Removed from this device."
+                                }
+                            }
+                        }
                         if defaults.chat { Toggle("Resume my chat", isOn: $mine.resume) }
                     }
                     Button("Save settings") { Task { await save(current) } }
@@ -289,7 +320,9 @@ private struct AccountWorkspaceSettings: View {
         failure = nil
         current = nil
         do {
+            await WorkspaceRetry.flush(only: row.ref)
             let snapshot = try await ArtifactsV2Client.shared.appWorkspace(id: row.ref)
+            pendingMessage = WorkspaceRetry.pending(snapshot.binding) ? "Pending changes could not be synced. Review the current version before saving." : nil
             reset(snapshot)
             current = snapshot
         } catch { failure = "Workspace settings are unavailable. Check your connection or access." }
@@ -305,9 +338,15 @@ private struct AccountWorkspaceSettings: View {
                     revision: snapshot.defaults?.revision ?? 0, settings: defaults)
             } else {
                 try await ArtifactsV2Client.shared.saveWorkspace(id: row.ref, scope: "preferences",
-                    revision: snapshot.preferences?.revision ?? 0, settings: mine)
+                    revision: snapshot.preferences?.revision ?? 0, settings: mine, binding: snapshot.binding)
+                WorkspaceRetry.discard(snapshot.binding)
             }
             dismiss()
+        } catch APIError.transport(_) where retryOffline && !ownerMode {
+            if let binding = snapshot.binding, WorkspaceRetry.keep(id: row.ref, binding: binding,
+                revision: snapshot.preferences?.revision ?? 0, settings: mine) {
+                pendingMessage = "Saved on this device. Will retry for 24 hours when iOS allows."
+            } else { failure = "Local storage unavailable. Keep this screen open and retry." }
         } catch { failure = "Could not save. Reload to review the latest settings." }
     }
 }

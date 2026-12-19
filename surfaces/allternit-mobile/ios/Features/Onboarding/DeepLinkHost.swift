@@ -35,6 +35,8 @@ struct DeepLinkHost: ViewModifier {
     @State private var linkError: String?
     @State private var isResolving = false
     @State private var meetingsLink: MeetingsLink?
+    struct AccountAppLink: Identifiable { let id: String }
+    @State private var accountApp: AccountAppLink?
     @State private var deliveryLink: DeliveryLink?
     struct DeliveryLink: Identifiable { let id = UUID(); let intake: String?; let workspace: String? }
     @State private var connectLink: ConnectLink?
@@ -76,6 +78,11 @@ struct DeepLinkHost: ViewModifier {
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                     .padding(.top, 8)
                     .transition(.opacity)
+                }
+            }
+            .fullScreenCover(item: $accountApp) { link in
+                ArtifactWorkspaceHost(id: link.id, enabled: true) {
+                    V2ArtifactView(artifactId: link.id)
                 }
             }
             .sheet(item: $deliveryLink) { link in
@@ -176,7 +183,10 @@ struct DeepLinkHost: ViewModifier {
         inviteURL = nil
         meetingsLink = nil
         connectLink = nil
+        accountApp = nil
         switch link {
+        case .accountApp(let id):
+            accountApp = AccountAppLink(id: id)
         case .delivery(let intake, let workspace):
             deliveryLink = DeliveryLink(intake: intake, workspace: workspace)
         case .template(let ids):

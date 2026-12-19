@@ -123,6 +123,28 @@ const Pin = cmd({
   },
 })
 
+const Widgets = cmd({
+  command: "widgets <slug>",
+  describe: "list your account widgets or inspect a snapshot",
+  builder: (y: Argv) => slugArg(y).option("snapshot", { type: "string", describe: "widget ID to inspect" }),
+  handler: async (args: { slug: string; snapshot?: string }) => {
+    try {
+      const app = await findApp(args.slug)
+      if (app.kind !== "artifact") return fail(new Error("Choose an account app."))
+      const result = await cloud<{ items: Array<{id: string; app_artifact_id: string}> }>("GET", "/api/v1/widgets")
+      const items = result.items.filter(item => item.app_artifact_id === app.ref)
+      if (args.snapshot && !items.some(item => item.id === args.snapshot))
+        return fail(new Error("No matching widget for this app."))
+      const output = args.snapshot
+        ? await cloud("GET", `/api/v1/widgets/${encodeURIComponent(args.snapshot)}/snapshot`)
+        : items
+      process.stdout.write(JSON.stringify(output, null, 2) + "\n")
+    } catch (e) {
+      fail(e)
+    }
+  },
+})
+
 const Workspace = cmd({
   command: "workspace <slug>",
   describe: "inspect workspace settings or change personal preferences",
@@ -190,7 +212,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, workspace, pin, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Workspace).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, workspace, widgets, pin, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })
