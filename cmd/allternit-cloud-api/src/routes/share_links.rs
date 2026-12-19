@@ -259,6 +259,10 @@ pub fn check_subdomain(raw: &str) -> Result<String, (&'static str, &'static str)
             "That link name is reserved. Names can't use Allternit, Gizzi or another company's brand.",
         ));
     }
+    // 32 lowercase hex characters is the app bundle host form (apps contract §0.2.1, §4.5).
+    if crate::services::app_bundles::is_bundle_host_label(&s) {
+        return Err(("reserved_subdomain", "That link name is reserved. Pick a name that is not 32 hex characters."));
+    }
     Ok(s)
 }
 

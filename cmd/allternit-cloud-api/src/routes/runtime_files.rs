@@ -61,7 +61,8 @@ async fn complete(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(i
         Ok(r) => r,
         Err(f) => return reply(f),
     };
-    match user_files::complete_upload(&state.db, &r2, &user, id, &b.name, &b.content_type, b.bytes, Utc::now()).await {
+    let plan = voice_usage::plan_for_user(&state.db, &user).await?;
+    match user_files::complete_upload(&state.db, &r2, &user, &plan, id, &b.name, &b.content_type, b.bytes, Utc::now()).await {
         Ok(v) => Ok((StatusCode::CREATED, Json(v)).into_response()),
         Err(f) => reply(f),
     }

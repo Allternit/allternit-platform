@@ -1,0 +1,28 @@
+---
+title: App bundle uploads
+description: Upload the files of a private app and verify its manifest.
+---
+
+**In development.** These endpoints are pending deployment. They cover upload and inspection. Publishing and opening the app are separate steps.
+
+## Start or resume an upload
+
+Send an authenticated `POST /api/v1/app-bundles/begin` with an HTML entry path and a list of files. Each file has a relative `path`, lowercase hex `sha256`, byte `size` and `mime` matching its extension. Keep paths unique and within 512 bytes. Absolute paths, parent traversal, backslashes and NUL are invalid.
+
+The response includes `bundle_id`, `expires_at`, the count already available in `have` and a `missing` list. PUT each missing file’s raw bytes to its `put_url` with the returned headers. Keep these signed URLs private. They expire after 15 minutes. Repeat begin with the same files and entry to renew them during the 24-hour upload window.
+
+A bundle accepts up to 20,000 files and 2 GiB total. The [Files limits](/api/files) apply to individual uploads and combined storage. A catalog install reuses stored files without charging the recipient for a second copy.
+
+## Commit and inspect
+
+Send `POST /api/v1/app-bundles/:id/commit` with a `manifest` object. Include `schema` set to `allternit-app-bundle/1`, a name, a three-part version string, the same entry and files, and a permission tier of `browser`, `app` or `full`. Success returns the bundle ID, byte total, file count and manifest hash. Retrying an identical manifest is safe.
+
+| Response | Next step |
+| --- | --- |
+| 409 `bundle_incomplete` | Upload the missing hashes and retry commit. |
+| 413 `quota_exceeded` | Check available storage before retrying. |
+| 422 `manifest_invalid` | Correct the fields named in `errors`. |
+| 422 `hash_mismatch` | Check file sizes and digests against the original list. |
+| 503 `unavailable` | Retry when file storage is available. |
+
+Use `GET /api/v1/app-bundles/:id` to read your bundle. The manifest is null until commit. Expired uploads and another account’s private bundles return 404.
