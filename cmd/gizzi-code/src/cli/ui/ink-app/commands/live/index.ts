@@ -1,12 +1,12 @@
 import type { Command } from '../../commands'
 
-// Merged into /sessions (SLASH-LIST MERGE): a hidden name that opens the sessions view.
+// Allternit Live status and controls. The sessions list is /sessions.
 const live = {
-  type: 'local-jsx',
+  type: 'local',
   name: 'live',
-  description: 'Open the live sessions view (same as /sessions)',
-  isHidden: true,
-  immediate: true,
-  load: () => import('../sessions/sessions.js'),
+  description: 'Allternit Live: what is running, stop, approve, bring it here',
+  argumentHint: '[stop [agent]|approve <id>|deny <id>|here]',
+  supportsNonInteractive: true,
+  load: () => import('./live.js'),
 } satisfies Command
 export default live

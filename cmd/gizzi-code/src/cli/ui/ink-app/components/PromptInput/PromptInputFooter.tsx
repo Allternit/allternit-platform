@@ -18,6 +18,7 @@ import type { PromptInputMode, VimMode } from '../../types/textInputTypes';
 import { isFullscreenEnvEnabled } from '../../utils/fullscreen';
 import { isUndercover } from '../../utils/undercover';
 import { CoordinatorTaskPanel, useCoordinatorTaskCount } from '../CoordinatorAgentStatus';
+import { LiveStatusBadge } from '../LiveStatusBadge';
 import { getLastAssistantMessageId, StatusLine, statusLineShouldDisplay } from '../StatusLine';
 import { Notifications } from './Notifications';
 import { FooterContextLine } from './FooterContextLine';
@@ -135,6 +136,7 @@ function PromptInputFooter({
             arbitrarily long, so only then may the left side shrink. */}
         <Box flexDirection="column" flexShrink={isNarrow || !statusLineShouldDisplay(settings) ? 0 : 1}>
           {mode === 'prompt' && !isShort && !exitMessage.show && !isPasting && statusLineShouldDisplay(settings) && <StatusLine messagesRef={messagesRef} lastAssistantMessageId={lastAssistantMessageId} vimMode={vimMode} />}
+          {mode === 'prompt' && !isShort && !exitMessage.show && !isPasting && <LiveStatusBadge />}
           <PromptInputFooterLeftSide exitMessage={exitMessage} vimMode={vimMode} mode={mode} toolPermissionContext={toolPermissionContext} suppressHint={suppressHint} isLoading={isLoading} tasksSelected={pillSelected} teamsSelected={teamsSelected} teammateFooterIndex={teammateFooterIndex} tmuxSelected={tmuxSelected} isPasting={isPasting} isSearching={isSearching} historyQuery={historyQuery} setHistoryQuery={setHistoryQuery} historyFailedMatch={historyFailedMatch} onOpenTasksDialog={onOpenTasksDialog} />
         </Box>
         <Box flexShrink={1} gap={1}>

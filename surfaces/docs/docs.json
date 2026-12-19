@@ -74,6 +74,7 @@
             "pages": [
               "guides/first-run-setup",
               "guides/start-anywhere",
+              "guides/allternit-live",
               "guides/choose-how-agents-run",
               "guides/link-your-computer",
               "guides/setup-checklist",
@@ -981,6 +982,7 @@
                 "group": "Tools & Connectors",
                 "pages": [
                   "api/aci",
+                  "api/live-run",
                   "api/connectors",
                   "api/tools",
                   "api/office",

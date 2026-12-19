@@ -7816,6 +7816,33 @@
         "allternit/surfaces/docs/guides/spaces-workspaces.mdx",
         "allternit/surfaces/docs/api/spaces.mdx"
       ]
+    },
+    {
+      "id": "feature:allternit-live",
+      "label": "Allternit Live: voice-started agent runs with named cursors",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Talk or type, and named agents work on the user's screen or their own, with needs-you approvals, three stop paths and result cards. One live_run.v1 envelope built by allternit-api drives Desktop, web, phone layout, PWA, iOS, Android and Gizzi. The phone push carries counts only; the transcript is never stored. Local source only; not built or released.",
+      "touches": [
+        "allternit/spec/Contracts/live/v1",
+        "allternit/cmd/allternit-api/src/live_run.rs",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/live",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/LiveStatusBadge.tsx",
+        "allternit/cmd/gizzi-code/src/cli/commands/computers.ts",
+        "allternit/surfaces/docs/guides/allternit-live.mdx",
+        "allternit/surfaces/docs/api/live-run.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-19",
+          "note": "Eoj approved Allternit Live: black capsule Island; one agent works here and two or more go to their own screen; phone voice deck under the composer; the model sees screenshots and zoom, not live video; iPhone is a remote and handoff device with no tap code, Android also controls itself."
+        }
+      ],
+      "evidence": [
+        "allternit/spec/Contracts/live/v1/LiveRun.schema.json",
+        "allternit/cmd/allternit-api/src/live_run.rs",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/live/live-run.ts"
+      ]
     }
   ],
   "journeys": [
@@ -8718,6 +8745,36 @@
       ],
       "evidence": [
         "allternit/docs/contracts/CONTRACT-delivery-2026-12-11.md"
+      ]
+    },
+    {
+      "id": "journey:live-run-voice-to-result",
+      "label": "Start a Live run by voice, approve a send and stop",
+      "description": "The user starts Live from the Island, steers by voice, approves a send after the countdown pause and stops or reads the result cards; a phone and Gizzi can approve and stop the same run.",
+      "steps": [
+        {
+          "at": "allternit/cmd/allternit-api/src/live_run.rs",
+          "says": "Builds the live_run.v1 envelope from computer actions, approvals and the voice session, and emits live.run.changed."
+        },
+        {
+          "at": "allternit/spec/Contracts/live/v1",
+          "says": "Defines the envelope, commands and the counts-only relay every surface reads."
+        },
+        {
+          "at": "allternit/cmd/gizzi-code/src/cli/commands/computers.ts",
+          "says": "gizzi live lists the run, stops an agent, approves or denies a needs-you item, or brings it here."
+        },
+        {
+          "at": "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/LiveStatusBadge.tsx",
+          "says": "The terminal shows a one-line Live status while a run is active."
+        },
+        {
+          "at": "allternit/surfaces/docs/guides/allternit-live.mdx",
+          "says": "Explains starting, approvals, the three stop paths, phones and privacy."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/api/live-run.mdx"
       ]
     }
   ]
