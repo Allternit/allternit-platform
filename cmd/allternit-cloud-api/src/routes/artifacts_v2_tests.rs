@@ -1056,6 +1056,15 @@ async fn app_widgets_isolate_accounts_and_device_retries() {
         assert_eq!(reply["snapshot"]["summary"]["value"],1);
     }
     assert_eq!(send(&router,tap("different-tap")).await.0,StatusCode::CONFLICT);
+    let mut custom=spec.clone();
+    custom["layout"]=json!({"lines":["{value} of {goal}"],"goal":10,"step":2,"button":"Add two"});
+    let edit=json!({"spec":custom,"expected_version":2});
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(edit.clone())).await.0,StatusCode::NOT_FOUND);
+    let (status,updated)=call(&router,"PUT",&path,&owner,Some(edit.clone())).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(updated["value"],1);
+    assert_eq!(updated["lines"][0],"1 of 10");
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(edit)).await.0,StatusCode::CONFLICT);
     assert_eq!(call(&router,"DELETE",&format!("{path}/tokens"),&owner,None).await.0,StatusCode::OK);
     assert_eq!(send(&router,tap("revoked")).await.0,StatusCode::NOT_FOUND);
 }

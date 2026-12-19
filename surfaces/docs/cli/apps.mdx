@@ -58,3 +58,23 @@ new settings before trying again.
 Use `gizzi app widgets <slug>` to list your widgets for the app.
 Use `gizzi app widgets <slug> --snapshot <id>` to read one widget's state.
 Connect phones from the app's mobile settings.
+
+To create a home screen widget from reviewed local JSON, run
+`gizzi app widgets <slug> --spec widget.json`. For example, this counter
+adds two per tap and shows progress toward 20.
+
+```json
+{
+  "schema": "allternit-widget/1",
+  "name": "Practice",
+  "families": ["medium"],
+  "render": {"medium": {"t": "text", "s": "Practice"}},
+  "actions": {"change": {"type": "state", "ops": [{"inc": "value", "by": 1}]}},
+  "layout": {"button": "Add two", "lines": ["{value} of {goal}"], "step": 2, "goal": 20}
+}
+```
+
+The host renders the supported layout and uses its step for the counter.
+To edit a widget, pass `--spec widget.json --edit <id> --revision <state_version>`
+with the version from the list. A conflicting edit fails. Inspect the current
+value before retrying. The widget remains personal to the signed-in account.

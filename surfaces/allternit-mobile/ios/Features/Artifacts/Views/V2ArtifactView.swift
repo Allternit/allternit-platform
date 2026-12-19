@@ -418,7 +418,9 @@ struct V2ArtifactView: View {
         let format = a.version.bodyFormat
         switch a.kind {
         case "page":
-            if let uri = ArtifactBodyDecoder.firstURI(body), format == "text/uri-list" || body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("https://"),
+            if format == "app_bundle" {
+                ArtifactLiveWebView(artifact: a)
+            } else if let uri = ArtifactBodyDecoder.firstURI(body), format == "text/uri-list" || body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("https://"),
                let url = URL(string: uri), url.scheme?.lowercased() == "https" {
                 ArtifactPageWebView(source: .url(url))
             } else if format == "text/markdown" {

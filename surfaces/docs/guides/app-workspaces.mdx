@@ -57,6 +57,13 @@ current address and audience. Review who can open the app first.
 On servers with widget support, choose **Create a widget**. Pick a counter,
 toggle or shortcut. Choose a size and a label safe for a home screen. Counter
 and toggle values belong to your widget. They do not update app records.
+Choose **Edit** on a saved widget to change its label, size, action text
+or up to four lines of home screen text. Use `{value}` for the current count
+or toggle status and `{goal}` for a counter target. Set a step and target to
+show progress. A toggle can display your own on and off labels. Avoid personal
+or confidential information. Small sizes may omit lines. Editing preserves
+the current value. If another phone changed it, review the new state and edit again.
+
 After saving, open the same app's settings on iOS or Android. Choose **Connect
 latest widget**, then add **App widget** from the home screen picker. The phone
 uses one selection at a time. Reconnect after 30 days. To disconnect all phones
@@ -69,8 +76,12 @@ This requires the bundle service and a supported folder picker. In **Sharing &
 releases**, select a static output folder with an index.html file at its root.
 Review every file before uploading. Exclude credentials, hidden files, source
 maps and dependencies. An upload counts against account storage. Keep the
-verified bundle ID for reference. The live app stays unchanged. If publication
-is enabled, check the version and audience before confirming replacement.
+verified bundle ID for reference. The live app stays unchanged. Publication is available only when hosting is configured and the browser-tier
+app is already shared by link with link installation enabled. Anyone who has
+a file URL can read its contents. Check the version and audience before
+confirming replacement. Previously published versions can still load for
+people who pinned them. **Disable file hosting** stops serving every release
+at this address. It cannot recall copies already downloaded.
 Retry interrupted uploads by selecting the same folder. Reload after any
 uncertain publish response.
 
@@ -93,20 +104,26 @@ requests are excluded.
 
 Open **Storage** in a signed-in web or desktop workspace. For a compatible
 storage-enabled app, use **Send a file to this app** to select a document,
-photo, video or audio recording. Capture options depend on the device.
+photo, video or audio recording. When supported, **Open camera** or **Capture screen** previews a still
+image. Choose **Take snapshot** to stop capture and review the result.
+**Record voice** records for up to 30 seconds. Choose **Stop and review** to
+finish earlier. Closing the capture panel or leaving the page stops access.
+Use **Cancel capture** to discard a live capture. If permission is denied,
+choose a file instead.
 Review the name, size and available preview, then choose **Send to app**.
 The app can read the whole file, including metadata. Only send files to apps
 you trust. A file can be up to 3 MiB. Replacing the previous file asks again.
 
 **Retry interrupted personal saves** is off by default. Enable it on a trusted
-device to retain one interrupted personal write for up to 24 hours after the
-app has read or saved that key. Keep the workspace open when reconnecting or
-reopen it. The original save still reports a failure. Additional failures do
-not replace the first pending save. If the account copy changed, review the
-current data before discarding the local save or trying again. Signing out
-does not transfer the retry to a different account. Disabling recovery clears
-the pending save. Shared writes, deletions and external actions never retry
-automatically. This requires browser storage and Web Locks.
+device to retain interrupted personal writes for up to 24 hours after the
+app has read or saved each key. The encrypted queue holds up to 50 keys
+and 5 MiB per app and account. A newer local save can replace a queued value
+for the same key and revision. The app still receives the original failure.
+Reconnect, return to the tab, reopen the app or press **Retry** to sync.
+Conflicts leave the affected keys pending while unrelated saves continue.
+Choose **Review pending saves** to discard individual entries. Disabling
+recovery clears the queue. Shared writes, deletions and external actions
+never retry automatically. Recovery requires browser storage and Web Locks.
 
 Use **Back up display settings** to download your saved preferences or owner
 defaults. Load a file to review its choices and save them explicitly. These

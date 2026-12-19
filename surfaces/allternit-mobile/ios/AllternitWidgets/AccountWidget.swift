@@ -74,12 +74,20 @@ struct AccountWidget: Widget {
                     Text("Unlock or connect a widget in App settings.").font(.caption)
                 } else {
                     Text(entry.data["name"] as? String ?? "App").font(.headline).lineLimit(2)
-                    if entry.kind == "counter" {
-                        Text(String(entry.data["value"] as? Int ?? 0)).font(.title.monospacedDigit())
+                    if let status = entry.data["status"] as? String, !status.isEmpty {
+                        Text(status).font(.headline.monospacedDigit()).lineLimit(1)
+                    }
+                    if let lines = entry.data["lines"] as? [String] {
+                        ForEach(lines.indices, id: \.self) { index in
+                            Text(lines[index]).font(.caption).lineLimit(1)
+                        }
+                    }
+                    if let progress = entry.data["progress"] as? Double {
+                        ProgressView(value: progress).progressViewStyle(.linear)
                     }
                     if entry.kind != "shortcut" {
                         Button(intent: ChangeAccountWidget(id: entry.id, version: entry.version)) {
-                            Text(entry.kind == "counter" ? "Add one" : (entry.data["value"] as? Bool == true ? "Turn off" : "Turn on"))
+                            Text(entry.data["button"] as? String ?? "Change").lineLimit(1)
                         }
                     }
                 }

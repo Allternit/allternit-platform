@@ -3,11 +3,13 @@
  *
  *   gizzi app capabilities [id] [--copy | --json]
  *   gizzi app workspace <slug> [--start app|chat|browser|computer] [--resume on|off]
+ *   gizzi app widgets <slug> [--snapshot id | --spec file.json [--edit id --revision number]]
  *   gizzi app list
  *   gizzi app open <slug>
  *   gizzi app install <slug> [--level browser|app|full]
  *   gizzi app export <slug> --mcp on|off
  */
+import { readFile } from "node:fs/promises"
 import { showCapabilities, siteCapabilities } from "@/cli/apps/site-capabilities"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
@@ -125,14 +127,34 @@ const Pin = cmd({
 
 const Widgets = cmd({
   command: "widgets <slug>",
-  describe: "list your account widgets or inspect a snapshot",
-  builder: (y: Argv) => slugArg(y).option("snapshot", { type: "string", describe: "widget ID to inspect" }),
-  handler: async (args: { slug: string; snapshot?: string }) => {
+  describe: "list, inspect, create or edit an account widget",
+  builder: (y: Argv) => slugArg(y)
+    .option("snapshot", { type: "string", describe: "widget ID to inspect" })
+    .option("spec", { type: "string", describe: "create a widget from a reviewed local JSON spec" })
+    .option("edit", { type: "string", describe: "update this widget using --spec and --revision" })
+    .option("revision", { type: "number", describe: "state_version you reviewed" })
+    .conflicts("snapshot", "spec").implies("edit", ["spec", "revision"]).implies("revision", "edit"),
+  handler: async (args: { slug: string; snapshot?: string; spec?: string; edit?: string; revision?: number }) => {
     try {
       const app = await findApp(args.slug)
       if (app.kind !== "artifact") return fail(new Error("Choose an account app."))
       const result = await cloud<{ items: Array<{id: string; app_artifact_id: string}> }>("GET", "/api/v1/widgets")
       const items = result.items.filter(item => item.app_artifact_id === app.ref)
+      if (args.spec !== undefined) {
+        if (!args.spec.trim()) throw new Error("Choose a widget spec file.")
+        const raw = await readFile(args.spec, "utf8")
+        if (Buffer.byteLength(raw) > 16384) throw new Error("Widget spec exceeds 16 KiB.")
+        const spec = JSON.parse(raw)
+        if (spec?.schema !== "allternit-widget/1") throw new Error("Choose an allternit-widget/1 spec.")
+        if (args.edit !== undefined && (!items.some(item => item.id === args.edit) ||
+            !Number.isSafeInteger(args.revision) || (args.revision ?? 0) < 1))
+          throw new Error("Choose a widget from this app and its current revision.")
+        const saved = args.edit !== undefined
+          ? await cloud("PUT", "/api/v1/widgets/" + encodeURIComponent(args.edit), { spec, expected_version: args.revision })
+          : await cloud("POST", "/api/v1/widgets", { app_artifact_id: app.ref, spec })
+        process.stdout.write(JSON.stringify(saved, null, 2) + "\n")
+        return
+      }
       if (args.snapshot && !items.some(item => item.id === args.snapshot))
         return fail(new Error("No matching widget for this app."))
       const output = args.snapshot

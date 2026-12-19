@@ -16,11 +16,48 @@ pub(super) fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/widgets", get(list).post(create))
         .route("/api/v1/widgets/tokens", post(mint))
         .route("/api/v1/widgets/:id/tokens", axum::routing::delete(revoke))
-        .route("/api/v1/widgets/:id", axum::routing::delete(remove))
+        .route(
+            "/api/v1/widgets/:id",
+            axum::routing::delete(remove).put(edit),
+        )
         .route("/api/v1/widgets/:id/snapshot", get(snapshot))
         .route("/api/v1/widgets/:id/actions/:name", post(change))
         .layer(DefaultBodyLimit::max(16384))
 }
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct Layout {
+    lines: Vec<String>,
+    button: String,
+    goal: Option<i64>,
+    step: Option<i64>,
+    on: String,
+    off: String,
+}
+
+impl Layout {
+    fn validate(&self, kind: &str) -> Result<()> {
+        if self.lines.len() > 4
+            || self
+                .lines
+                .iter()
+                .any(|s| s.chars().count() > 80 || s.chars().any(char::is_control))
+            || [&self.button, &self.on, &self.off]
+                .iter()
+                .any(|s| s.chars().count() > 24 || s.chars().any(char::is_control))
+            || self
+                .goal
+                .is_some_and(|n| kind != "counter" || !(1..=1000000).contains(&n))
+            || self
+                .step
+                .is_some_and(|n| kind != "counter" || !(1..=10000).contains(&n))
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Widget {
     id: String,
@@ -33,23 +70,59 @@ struct Widget {
     state_version: i64,
     #[serde(default)]
     last: Option<String>,
+    #[serde(default)]
+    layout: Layout,
 }
 impl Widget {
     fn summary(&self) -> Value {
+        let status = match self.value.as_bool() {
+            Some(true) if !self.layout.on.is_empty() => self.layout.on.clone(),
+            Some(false) if !self.layout.off.is_empty() => self.layout.off.clone(),
+            Some(true) => "On".into(),
+            Some(false) => "Off".into(),
+            None if self.value.is_null() => String::new(),
+            None => self.value.to_string(),
+        };
+        let goal = self.layout.goal.map(|n| n.to_string()).unwrap_or_default();
+        let lines: Vec<_> = self
+            .layout
+            .lines
+            .iter()
+            .map(|s| s.replace("{goal}", &goal).replace("{value}", &status))
+            .collect();
+        let button = if !self.layout.button.is_empty() {
+            self.layout.button.clone()
+        } else if self.kind == "counter" {
+            format!("Add {}", self.layout.step.unwrap_or(1))
+        } else if self.value == true {
+            "Turn off".into()
+        } else {
+            "Turn on".into()
+        };
+        let progress = self
+            .layout
+            .goal
+            .map(|n| (self.value.as_i64().unwrap_or_default() as f64 / n as f64).clamp(0.0, 1.0));
         json!({"id":self.id,"app_artifact_id":self.app_artifact_id,"name":self.name,"family":self.family,
- "kind":self.kind,"slug":self.slug,"value":self.value,"state_version":self.state_version})
+ "kind":self.kind,"slug":self.slug,"layout":self.layout,"lines":lines,"button":button,"progress":progress,"status":status,"value":self.value,"state_version":self.state_version})
     }
     fn snapshot(&self) -> Value {
         let label = json!({"t":"text","s":self.name});
-        let tree = match self.kind.as_str() {
-            "counter" => {
-                json!({"t":"v","c":[label,{"t":"text","s":self.value.to_string()},{"t":"btn","p":{"action":"change","label":"Add one"},"c":[{"t":"text","s":"Add one"}]}]})
-            }
-            "toggle" => {
-                json!({"t":"v","c":[label,{"t":"tog","p":{"action":"change","on":self.value}}]})
-            }
-            _ => label,
-        };
+        let summary = self.summary();
+        let mut children = vec![label];
+        if self.kind != "shortcut" {
+            children.push(json!({"t":"text","s":summary["status"]}));
+        }
+        for line in summary["lines"].as_array().into_iter().flatten() {
+            children.push(json!({"t":"text","s":line}));
+        }
+        if let Some(progress) = summary["progress"].as_f64() {
+            children.push(json!({"t":"bar","p":{"pct":progress}}));
+        }
+        if self.kind != "shortcut" {
+            children.push(json!({"t":"btn","p":{"action":"change","label":summary["button"]},"c":[{"t":"text","s":summary["button"]}]}));
+        }
+        let tree = json!({"t":"v","c":children});
         let now = chrono::Utc::now().to_rfc3339();
         json!({"widget_id":self.id,"summary":self.summary(),"name":self.name,"etag":format!("{}-{}",self.id,self.state_version),
  "state_version":self.state_version,"loaded_at":now,"generated_at":now,"refresh_min":60,"stale":false,
@@ -72,7 +145,7 @@ impl Widget {
             "counter" => json!(self
                 .value
                 .as_i64()
-                .and_then(|v| v.checked_add(1))
+                .and_then(|v| v.checked_add(self.layout.step.unwrap_or(1)))
                 .ok_or_else(invalid)?),
             _ => return Err(invalid()),
         };
@@ -125,7 +198,13 @@ fn parse_widget(input: Create, slug: String) -> Result<Widget> {
         }
         _ => return Err(invalid()),
     };
+    let layout: Layout = match spec.get("layout") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
+        None => Layout::default(),
+    };
+    layout.validate(kind)?;
     Ok(Widget {
+        layout,
         id: format!("wid_{}", hex::encode(rand::random::<[u8; 16]>())),
         app_artifact_id: input.app_artifact_id,
         name: name.to_owned(),
@@ -348,4 +427,80 @@ async fn revoke(
  .bind(user.id).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"revoked":true})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    spec: Value,
+    expected_version: i64,
+}
+
+async fn edit(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let user = caller(&state, &headers).await?;
+    let input: Edit = parse_json(&body)?;
+    let mut tx = state.db.begin().await?;
+    let row: Value = sqlx::query_scalar(
+        "SELECT value FROM account_prefs WHERE user_id=$1 AND key=$2 FOR UPDATE",
+    )
+    .bind(&user.id)
+    .bind(key(&id))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ArtifactError::not_found)?;
+    let old = decode(row)?;
+    if input.expected_version != old.state_version {
+        return Err(ArtifactError::coded(
+            StatusCode::CONFLICT,
+            "stale_version",
+            "Reload before editing this widget.",
+        ));
+    }
+    let mut updated = parse_widget(
+        Create {
+            app_artifact_id: old.app_artifact_id,
+            spec: input.spec,
+        },
+        old.slug,
+    )?;
+    if updated.kind != old.kind {
+        return Err(ArtifactError::bad_request(
+            "Create a new widget to change behavior.",
+        ));
+    }
+    updated.id = id.clone();
+    updated.value = old.value;
+    updated.state_version = old.state_version + 1;
+    sqlx::query("UPDATE account_prefs SET value=$3,updated_at=now() WHERE user_id=$1 AND key=$2")
+        .bind(&user.id)
+        .bind(key(&id))
+        .bind(json!(updated))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(updated.summary()))
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn bounded_custom_labels_and_progress() {
+        let layout = Layout {
+            lines: vec!["{value} of {goal}".into()],
+            step: Some(3),
+            goal: Some(10),
+            ..Default::default()
+        };
+        assert!(layout.validate("toggle").is_err());
+        assert!(layout.validate("counter").is_ok());
+        let mut layout = layout;
+        layout.lines.push("x".repeat(81));
+        assert!(layout.validate("counter").is_err());
+    }
 }

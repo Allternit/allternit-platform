@@ -227,8 +227,8 @@ For servers implementing bundle support, the release client sends file metadata
 to `POST /api/v1/app-bundles/begin`, uploads missing bytes directly to signed
 R2 destinations without account credentials, then commits the browser-tier
 manifest at `POST /api/v1/app-bundles/:id/commit`. Publication is a separate
-owner action at `POST /api/v2/artifacts/:id/bundle` with `bundle_id` and
-`expected_version`. Widget creation sends `app_artifact_id` and an
+owner action at `POST /api/v2/artifacts/:id/bundle` with `bundle_id`,
+`expected_version` and explicit `public_files: true`. Widget creation sends `app_artifact_id` and an
 `allternit-widget/1` spec to `POST /api/v1/widgets`. These routes depend on
 the corresponding services. A workspace response alone does not indicate support.
 
@@ -262,8 +262,8 @@ persistent sensor access. Apps should handle missing files and account quotas.
 
 The client enables `apps.widgets` and `apps.bundleUploads` by default. Private
 upload checks the committed bundle's ID, state, size and file count with
-`GET /api/v1/app-bundles/:id`. Keep `apps.bundles` off until publication and
-isolated serving are available. An upload never changes the live version.
+`GET /api/v1/app-bundles/:id`. Enable `apps.bundles` only after configuring and verifying isolated serving.
+The browser tier, link visibility and link installation scope are required. An upload never changes the live version.
 
 ## Personal settings and widgets
 
@@ -276,6 +276,14 @@ The service supports shortcuts, counters and toggles. It runs no app code.
 Read `GET /api/v1/widgets/:id/snapshot`. For counters and toggles, send
 `POST /api/v1/widgets/:id/actions/change` with `state_version` and a unique
 `Idempotency-Key`. Reuse that key for a retry of the same tap. Reload on 409.
+
+A widget spec can include `layout` with up to four `lines` (80 characters
+each), `button`, `on`, `off` (24 characters each), and counter-only integer
+`step` (1–10,000) and `goal` (1–1,000,000). The server resolves `{value}` and
+`{goal}` as plain text. No template code executes. Send `spec` and
+`expected_version` (the displayed `state_version`) to `PUT /api/v1/widgets/:id`
+to change the presentation without resetting the value. The behavior must
+stay the same. A stale version returns 409.
 
 An authenticated phone posts `app_artifact_id` and a device UUID in `device`
 to `/api/v1/widgets/tokens`. This selects the most recently updated widget for
@@ -295,5 +303,9 @@ version, Developer ID Application certificate and output location. The
 helper must be current and universal. With separate signing approval, the
 `--sign` option packages and verifies a hardened Mac app. The packaged
 client ignores launch argument overrides and opens its signed HTTPS address.
-Notarization, distribution and testing on a clean Mac are separate release
-steps. Never embed account tokens or signing secrets.
+Use `--notarize-profile` with a local keychain profile to preview the archive
+name. After approval for that exact release and Apple submission, add both
+`--sign` and `--submit`. The operator tool waits for acceptance, staples and
+validates the ticket, checks Gatekeeper, then creates a ZIP and SHA-256 file.
+Test the archive on a clean Mac before separately approved distribution.
+Never embed account tokens or signing secrets.

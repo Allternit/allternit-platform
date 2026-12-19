@@ -83,9 +83,18 @@ class AccountWidget : GlanceAppWidget() {
                 } else {
                     Text(data.getString("name"), style = ink, maxLines = 2)
                     val kind = data.getString("kind")
-                    if (kind == "counter") Text(data.getLong("value").toString(), style = ink)
+                    val status = data.optString("status")
+                    if (status.isNotEmpty()) Text(status, style = ink, maxLines = 1)
+                    val lines = data.optJSONArray("lines")
+                    val limit = if (LocalSize.current.height < 180.dp) 1 else 4
+                    for (i in 0 until minOf(lines?.length() ?: 0, limit)) {
+                        Text(lines?.optString(i).orEmpty(), style = ink, maxLines = 1)
+                    }
+                    if (!data.isNull("progress")) {
+                        LinearProgressIndicator(progress = data.getDouble("progress").toFloat(), modifier = GlanceModifier.fillMaxWidth())
+                    }
                     if (kind != "shortcut") {
-                        val title = if (kind == "counter") "Add one" else if (data.getBoolean("value")) "Turn off" else "Turn on"
+                        val title = data.optString("button", "Change")
                         Button(text = title, onClick = actionRunCallback<AccountWidgetAction>(actionParametersOf(
                             accountId to data.getString("id"), accountRevision to data.getLong("state_version"))))
                     }
