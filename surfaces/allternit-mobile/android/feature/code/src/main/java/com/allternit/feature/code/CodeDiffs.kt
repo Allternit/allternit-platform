@@ -85,7 +85,7 @@ internal fun ChangeCounts(additions: Int, deletions: Int) {
 internal fun SessionDiffScreen(backend: ChatBackend, sessionId: String, onBack: () -> Unit) {
     var scope by remember(sessionId) { mutableStateOf("") }
     var choosing by remember { mutableStateOf(false) }
-    val options = mapOf("" to "Session", "/working" to "Working changes", "/turn" to "This turn", "/latest" to "Latest commit", "/main" to "Compare with main")
+    val options = mapOf("" to "Session", "/working" to "Working changes", "/staged" to "Staged changes", "/turn" to "This turn", "/latest" to "Latest commit", "/main" to "Compare with main")
     var selected by remember { mutableStateOf<FileDiff?>(null) }
     val open = selected
     if (open != null) {
@@ -228,7 +228,7 @@ internal fun PullRequestsScreen(backend: ChatBackend, sessionId: String, close: 
     val links = androidx.compose.ui.platform.LocalUriHandler.current
     CodeScaffold(title = "Pull request", onBack = close, backTag = "pullRequestBack") {
         CodeLoader(key = sessionId, failedTitle = "Couldn't load pull requests", load = {
-            backend.codeCall("GET", "/v1/session/" + encode(sessionId) + "/prs", doing = "load pull requests").map { data ->
+            backend.codeCall("POST", "/v1/session/" + encode(sessionId) + "/prs/refresh", body = "{}", doing = "load pull requests").map { data ->
                 ((data as? JsonObject)?.get("prs") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             }
         }) { prs, refresh ->
@@ -240,6 +240,13 @@ internal fun PullRequestsScreen(backend: ChatBackend, sessionId: String, close: 
                     if (url.startsWith("https://github.com/")) {
                         CodeRow(pr.str("title") ?: url, listOfNotNull(pr.str("state"), pr.str("mergeable")).joinToString(" · ")) {
                             links.openUri(url)
+                        }
+                        if (pr["checks"] !is JsonArray) Text("Checks unavailable")
+                        if (pr["stale"].toString() == "true") Text("Last known status · Refresh to retry")
+                        (pr["checks"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { check ->
+                            val result = check.str("result").orEmpty()
+                            val warning = if (result in listOf("failure", "action_required", "timed_out")) "⚠ " else ""
+                            Text(warning + check.str("name").orEmpty() + " · " + result)
                         }
                     }
                 }

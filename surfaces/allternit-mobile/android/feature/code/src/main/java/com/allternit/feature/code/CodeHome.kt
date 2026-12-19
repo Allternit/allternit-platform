@@ -86,7 +86,7 @@ enum class CodeSessionStatus(val label: String) {
 }
 
 /** A Code thread as the shell knows it. */
-data class CodeSessionRow(val id: String, val title: String, val updatedMillis: Long, val status: CodeSessionStatus, val model: String? = null, val messages: Int = 0, val snoozed: Boolean = false, val completed: Boolean = false)
+data class CodeSessionRow(val id: String, val title: String, val updatedMillis: Long, val status: CodeSessionStatus, val model: String? = null, val messages: Int = 0, val snoozed: Boolean = false, val completed: Boolean = false, val settleRule: String = "manual")
 
 /** What Code mode needs from the shell. */
 class CodeHost(
@@ -564,6 +564,15 @@ private fun ThreadActionsSheet(host: CodeHost, s: CodeSessionRow, onDismiss: () 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 CodePill("Rename", testTag = "codeThreadRename", filled = true, enabled = name.isNotBlank() && name != s.title) { act { CodeApi.rename(s.id, name.trim()) } }
                 if (s.status != CodeSessionStatus.Archived) {
+                    if (!s.completed) {
+                        var choosing by remember { mutableStateOf(false) }
+                        CodePill("Auto-settle · " + when (s.settleRule) { "idle" -> "7 idle days"; "merge" -> "All PRs merged"; else -> "Off" }) { choosing = !choosing }
+                        if (choosing) {
+                            for ((key, label) in listOf("manual" to "Off", "idle" to "After 7 idle days", "merge" to "When all linked PRs merge")) {
+                                CodePill(label) { act { CodeActivity.rule(s.id, key) } }
+                            }
+                        }
+                    }
                     if (!s.completed) CodePill(if (s.snoozed) "Wake session" else "Snooze session") {
                         act { CodeApi.activity(s.id, !s.snoozed, false) }
                     }

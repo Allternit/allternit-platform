@@ -74,6 +74,11 @@ class ChatViewModel(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    var codeHistory by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    var quote by mutableStateOf<String?>(null)
+    fun showSavedNote(parent: String, text: String) {
+        if (parent == currentSessionId) messages = messages + MessageRecord(java.util.UUID.randomUUID().toString(), "user", text)
+    }
     var messages by mutableStateOf<List<MessageRecord>>(emptyList())
         private set
     var isStreaming by mutableStateOf(false)

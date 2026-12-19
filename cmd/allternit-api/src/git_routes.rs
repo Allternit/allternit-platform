@@ -156,6 +156,7 @@ pub async fn diff_for(req: GitDiffRequest) -> Result<serde_json::Value, (StatusC
         .map_err(|_| (StatusCode::UNPROCESSABLE_ENTITY, "not a git repository".to_string()))?;
     let root = PathBuf::from(root.trim());
 
+    let latest = req.from.as_deref() == Some("HEAD^") && req.to.as_deref() == Some("HEAD");
     let mut args: Vec<String> = vec!["diff".into(), "--no-color".into(), "--no-ext-diff".into(), "--no-textconv".into(), "-M".into()];
     for rev in [&req.from, &req.to].into_iter().flatten() {
         if !safe_rev(rev) {
@@ -166,8 +167,16 @@ pub async fn diff_for(req: GitDiffRequest) -> Result<serde_json::Value, (StatusC
     if req.staged && !comparing {
         args.push("--cached".into());
     }
-    if let Some(from) = &req.from {
-        args.push(from.clone());
+    if latest {
+        args[0] = "show".into();
+        args.extend(["--format=".to_owned(), "--root".to_owned(), "--first-parent".to_owned()]);
+    } else if let Some(from) = &req.from {
+        if from == "main...HEAD" {
+            let local = git(&root, &["rev-parse", "--verify", "refs/heads/main"]).await.is_ok();
+            args.push(if local { "refs/heads/main...HEAD" } else { "refs/remotes/origin/main...HEAD" }.to_string());
+        } else {
+            args.push(from.clone());
+        }
     }
     if let Some(to) = &req.to {
         args.push(to.clone());

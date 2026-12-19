@@ -1,3 +1,4 @@
+import { saveActivity } from "@/runtime/session/code-activity"
 import { subscriptions, switchSubscription } from "@/runtime/session/subscriptions"
 import { Guidance } from "@/runtime/session/guidance"
 import { Hono } from "hono"
@@ -1065,6 +1066,10 @@ export const SessionRoutes = lazy(() =>
       async (c) => {
         const { sessionID } = c.req.valid("param") as any
         const input = c.req.valid("json") as any
+        if (input.codeActivity) {
+          const session = await Session.get(sessionID)
+          await saveActivity(session.id, input.codeActivity)
+        }
         if (input.title !== undefined) {
           await Session.setTitle({ sessionID, title: input.title })
         }

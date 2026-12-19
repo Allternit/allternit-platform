@@ -3,20 +3,24 @@ title: "Code session review"
 description: "Read changes and linked pull requests from the connected Gizzi Code runtime."
 ---
 
-Use the existing authenticated runtime connection for the selected workspace. The original GET endpoint at `/v1/session/{sessionID}/diff` returns the session snapshot.
+Use the authenticated runtime connection for the selected workspace. The original GET endpoint at `/v1/session/{sessionID}/diff` returns the session snapshot.
 
 ## Scoped comparisons
 
-Call `GET /v1/session/{sessionID}/diff/{scope}`. Supported scopes are `turn`, `working`, `latest` and `main`. An older runtime can reject these routes. Keep the session comparison available on failure.
+Call `GET /v1/session/{sessionID}/diff/{scope}`. Supported scopes are `turn`, `working`, `staged`, `latest` and `main`. Keep the session comparison available when an older runtime rejects these routes.
 
-The turn response uses the latest user message's recorded summary diffs. A missing summary returns an empty list. Git comparisons use the active session folder, fixed revisions and a read-only Git diff. Each entry has `file`, `additions`, `deletions` and either `unified` patch text or snapshot `before` and `after` strings. Prefer `unified` when present. Desktop and web use their existing workspace Git endpoint and extract turn patches from saved tool parts.
+The turn route finds the last successful assistant response, resolves its parent prompt and reads summary diffs or completed tool patches. A trailing no-reply note does not select a new turn. Desktop and web extract saved tool patches directly. Git scopes require the session folder and project. The runtime scans up to 50 untracked paths and includes regular files up to 128 KiB. Latest supports root commits. Main uses local main or the cached origin/main. Each entry has `file`, `additions`, `deletions` and either `unified` patch text or snapshot `before` and `after` strings. Prefer `unified` when present.
 
-Read linked pull requests with `GET /v1/session/{sessionID}/prs`. Each item in `prs` carries its URL, title, state and mergeability. The runtime may refresh cached data asynchronously.
+## Pull requests
+
+Read cached links with `GET /v1/session/{sessionID}/prs`. Use `POST /v1/session/{sessionID}/prs/refresh` to request a refresh. Each item in `prs` carries URL, title, state and mergeability. Optional `checks` contains name and result pairs for up to 100 GitHub check runs on the head commit. Missing checks indicate unavailable results. An empty array means GitHub reported none. Show stale data with a retry action when `stale` is true or a lookup fails.
 
 ## Session data
 
-Web clients use the session metadata keys `sideChatOf`, `snoozed` and `completed`. Patch only the keys being changed. The server owns `needsInput` and `readyForReview`. A side thread uses its own session ID and permission requests. Check the parent relationship before sending. Transitions use recorded assistant model and runtime identifiers when available. Do not add a synthetic prompt to the thread.
+Patch only changed metadata keys on the agent session. Use `sideChatOf` on the child, and `snoozed`, `completed` and `settleRule` on the affected session. Rules are `manual` by default, `idle` for seven days or `merge` for a fresh all-merged event. The API owns `needsInput` and `readyForReview`. Check the child and parent IDs before sending. Save an explicitly returned note with role user and `noReply: true`.
+
+Store each confirmed selection in a separate `codeSwitch_` key suffixed by a UUID. Values include kind (Brain or Runtime), from, to, after (prior message ID), position (message count) and at (Unix milliseconds). Fall back to position if a temporary ID changed. Avoid synthesizing chat prompts. The runtime accepts these controls through the session PATCH field `codeActivity`. Only Code fields are mirrored to the CLI.
 
 ## Terminal
 
-Use `gizzi session review <sessionID> --show turn` for a recorded turn. Other values include `working`, `latest`, `main`, `history` for brain transitions and `prs` for cached links. Use `/btw` for a side question in the terminal UI.
+Use `gizzi session review <sessionID> --show turn` for a recorded turn. Other values include `working`, `staged`, `latest`, `main`, `history` for selections and `prs` for cached links. Session list groups working, active, snoozed, settled and archived threads. Use `/btw` for a side question in the terminal UI.

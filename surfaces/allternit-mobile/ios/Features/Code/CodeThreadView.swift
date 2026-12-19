@@ -31,6 +31,61 @@ struct CodeThreadChatView: View {
     /// computer's whole bus) stops so it doesn't compete with keystrokes.
     var paused: Bool = false
     var isSideChat: Bool = false
+    var sideParent: String?
+    var savedSelections: [CodeSelection] = []
+    @State private var saving = false
+    @State private var added: String?
+    @State private var failure: String?
+    @State private var linkFailed = false
+
+    private func link(_ child: String, to parent: String) {
+        guard child != parent else { return }
+        Task {
+            do {
+                try await CodeSessionsClient().metadata(child, ["sideChatOf": parent])
+                linkFailed = false
+            } catch { linkFailed = true }
+        }
+    }
+
+    @ViewBuilder private func sideActions(_ parent: String) -> some View {
+        let reply = viewModel.messages.last { $0.role == "assistant" && !$0.content.isEmpty }
+        HStack {
+            Button("Quote main reply") {
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do {
+                        let rows = try await AgentChatClient().listMessages(sessionId: parent)
+                        guard let text = rows.last(where: { $0.role == "assistant" })?.content, !text.isEmpty else {
+                            failure = "No main reply to quote yet."
+                            return
+                        }
+                        viewModel.codeQuote = "> " + text.prefix(8000).replacingOccurrences(of: "\n", with: "\n> ")
+                        failure = nil
+                    } catch { failure = error.localizedDescription }
+                }
+            }
+            Spacer()
+            if let reply {
+                Button(added == reply.id ? "Added" : "Add to session") {
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await CodeSessionsClient().addNote(parent, text: reply.content)
+                            added = reply.id
+                            failure = nil
+                            NotificationCenter.default.post(name: .init("codeNoteSaved"), object: parent)
+                        } catch { failure = error.localizedDescription }
+                    }
+                }.disabled(added == reply.id || sessionId == parent || viewModel.isStreaming)
+            }
+        }.padding(.horizontal).disabled(saving)
+        if linkFailed, let sessionId {
+            Button("Side chat link failed · Retry") { link(sessionId, to: parent) }
+        }
+    }
 
     @StateObject private var viewModel = ChatViewModel()
     @StateObject private var modelStore = ModelStore.shared
@@ -48,6 +103,8 @@ struct CodeThreadChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let sideParent { sideActions(sideParent) }
+            if let failure { Text(failure).font(.caption).foregroundStyle(.red) }
             pendingPermissionBanner
             ChatContentView(
                 sessionId: target.sessionId,
@@ -67,7 +124,25 @@ struct CodeThreadChatView: View {
             await Task.yield()
             viewModel.sendMessage(prompt, runtimeModelId: modelStore.selectedModelId, effort: modelStore.effortForSend)
         }
+        .onChange(of: savedSelections, initial: true) { _, saved in
+            viewModel.codeSelections = Array(Set(saved + viewModel.codeSelections)).sorted { $0.at < $1.at }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .init("codeNoteSaved"))) { note in
+            if let id = note.object as? String, sessionId == id, !isSideChat, !viewModel.isStreaming { viewModel.loadSession(id) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .init("codeBrainSelected"))) { note in
+            guard !paused, let id = sessionId, let last = viewModel.messages.last,
+                  let pair = note.object as? [String], pair.count == 2 else { return }
+            let event = CodeSelection(kind: "Brain", from: pair[0], to: pair[1], after: last.id,
+                                      position: viewModel.messages.count, at: Int(Date().timeIntervalSince1970 * 1000))
+            viewModel.codeSelections.append(event)
+            Task {
+                do { try await CodeSessionsClient().metadata(id, ["codeSwitch_" + UUID().uuidString: event]) }
+                catch { failure = "Could not sync brain history. " + error.localizedDescription }
+            }
+        }
         .onChange(of: viewModel.currentSessionId) { _, id in
+            if let id, let sideParent, target.sessionId != id { link(id, to: sideParent) }
             onSessionChanged(id)
         }
         // Drawer recents and the Code sessions view: this thread shows

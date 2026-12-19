@@ -46,6 +46,8 @@ export namespace LinkedPRs {
       deletions: z.number(),
       updatedAt: z.string(),
       detectedAt: z.string(),
+      checks: z.array(z.object({ name: z.string(), result: z.string() })).optional(),
+      stale: z.boolean().optional(),
     })
     .meta({ ref: "LinkedPR" })
   export type Info = z.infer<typeof Info>
@@ -194,10 +196,11 @@ export namespace LinkedPRs {
   async function load(sessionID: string): Promise<Info[]> {
     try {
       const data = await Storage.read<{ prs?: Info[] }>(["session_prs", sessionID])
-      const prs = Array.isArray(data?.prs) ? data.prs : []
-      return prs.filter((p) => p && typeof p.url === "string")
-    } catch {
-      return []
+      if (!Array.isArray(data?.prs)) throw new Error("Unreadable pull request list")
+      return data.prs.filter((p) => p && typeof p.url === "string")
+    } catch (error) {
+      if (error instanceof Storage.NotFoundError) return []
+      throw error
     }
   }
 
@@ -394,11 +397,11 @@ export namespace LinkedPRs {
   /** gh failed auth/network: skip it for a while instead of spawning per PR. */
   let ghBackoffUntil = 0
 
-  async function viaGh(r: Ref): Promise<any | undefined> {
+  async function viaGh(r: Ref, resource = `pulls/${r.number}`): Promise<any | undefined> {
     const bin = ghPath()
     if (!bin || Date.now() < ghBackoffUntil) return undefined
     try {
-      const proc = Bun.spawn([bin, "api", `repos/${r.owner}/${r.repo}/pulls/${r.number}`], {
+      const proc = Bun.spawn([bin, "api", `repos/${r.owner}/${r.repo}/${resource}`], {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
@@ -420,7 +423,7 @@ export namespace LinkedPRs {
     }
   }
 
-  async function viaRest(r: Ref): Promise<any | undefined> {
+  async function viaRest(r: Ref, resource = `pulls/${r.number}`): Promise<any | undefined> {
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -429,7 +432,7 @@ export namespace LinkedPRs {
     }
     if (token) headers.Authorization = `Bearer ${token}`
     try {
-      const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/pulls/${r.number}`, {
+      const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/${resource}`, {
         headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
@@ -442,12 +445,24 @@ export namespace LinkedPRs {
 
   async function fetchStatus(r: Ref): Promise<Omit<Info, "detectedAt"> | undefined> {
     const fromCli = await viaGh(r)
-    if (fromCli && !fromCli.__notFound) return fromGitHub(r, fromCli)
-    return fromGitHub(r, await viaRest(r))
+    const pull = fromCli && !fromCli.__notFound ? fromCli : await viaRest(r)
+    const info = fromGitHub(r, pull)
+    const sha = pull?.head?.sha
+    if (!info || typeof sha !== "string" || !/^[a-f0-9]{40}$/i.test(sha)) return info
+    const resource = "commits/" + sha + "/check-runs?per_page=100"
+    const checks = fromCli && !fromCli.__notFound ? await viaGh(r, resource) : await viaRest(r, resource)
+    if (Array.isArray(checks?.check_runs)) {
+      info.checks = checks.check_runs.flatMap((run: any) =>
+        typeof run?.name === "string" && typeof (run.conclusion ?? run.status) === "string"
+          ? [{ name: run.name.slice(0, 160), result: run.conclusion ?? run.status }] : [])
+    }
+    return info
   }
 
   function sameStatus(a: Info, b: Omit<Info, "detectedAt">) {
     return (
+      a.stale === b.stale &&
+      JSON.stringify(a.checks) === JSON.stringify(b.checks) &&
       a.title === b.title &&
       a.state === b.state &&
       a.mergeable === b.mergeable &&
@@ -484,14 +499,25 @@ export namespace LinkedPRs {
     }
     const entry = statusCache.get(r.url)
     if (entry?.inflight) return entry.inflight
-    if (!opts.force && entry && !isStale(r.url)) return entry.data
+    if (!opts.force && entry?.data && !isStale(r.url)) return entry.data
     const inflight = slot(async () => {
       const status = await fetchStatus(r)
       const now = Date.now()
       if (!status) {
-        // Keep last values; try again after the normal TTL.
-        statusCache.set(r.url, { data: entry?.data, fetchedAt: now })
-        return entry?.data
+        // A newly linked URL has only a placeholder. Keep each session's
+        // own title and state when GitHub can't supply an update.
+        const data = entry?.data && { ...entry.data, stale: true }
+        for (const id of statusSessions.get(r.url) ?? []) {
+          await serialize(id, async () => {
+            const current = await load(id)
+            if (!current.some(p => p.url === r.url && !p.stale)) return
+            const next = current.map(p => p.url === r.url ? { ...p, stale: true } : p)
+            await save(id, next)
+            publish(id, next)
+          })
+        }
+        statusCache.set(r.url, { data, fetchedAt: now })
+        return data
       }
       const data: Info = { ...status, detectedAt: entry?.data?.detectedAt ?? new Date(now).toISOString() }
       statusCache.set(r.url, { data, fetchedAt: now })

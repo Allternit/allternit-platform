@@ -239,6 +239,19 @@ pub fn flags_view(bag: &Map<String, Value>) -> Value {
     })
 }
 
+/// Evaluate only the rule the session owner enabled. Reopening disables it.
+pub fn auto_settle(bag: &mut Map<String, Value>, reason: &str) -> bool {
+    if bag.get("settleRule").and_then(Value::as_str) != Some(reason)
+        || [NEEDS_INPUT, READY_FOR_REVIEW, "archived", "snoozed", "completed"]
+            .iter().any(|k| bag.get(*k).and_then(Value::as_bool) == Some(true)) {
+        return false;
+    }
+    bag.insert("completed".into(), json!(true));
+    bag.insert("completedAt".into(), json!(chrono::Utc::now().to_rfc3339()));
+    bag.insert("settleRule".into(), json!("manual"));
+    true
+}
+
 /// Serializes read-modify-write of a session's metadata bag between the
 /// watcher and `PATCH /agent-sessions/:id`, so neither loses the other's keys.
 static BAG_LOCK: Mutex<()> = Mutex::new(());
@@ -360,6 +373,22 @@ pub fn spawn(db: DbHandle) {
                         let block = buf[..end].to_string();
                         buf.replace_range(..end + 2, "");
                         let Some((event_type, props)) = parse_global_frame(&block) else { continue };
+                        if event_type == "session.prs.updated" {
+                            if let Some(sid) = str_at(&props, "sessionID") {
+                                let merged = props.get("prs").and_then(Value::as_array)
+                                    .is_some_and(|prs| !prs.is_empty() && prs.iter().all(|pr|
+                                        str_at(pr, "state") == Some("merged") && pr["stale"] != true));
+                                if merged && !tracker.sessions.get(sid).is_some_and(|track| track.running || !track.pending.is_empty()) {
+                                    let db = db.clone();
+                                    let id = sid.to_owned();
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        if update_bag(&db, &id, |bag| auto_settle(bag, "merge")).is_some() {
+                                            broadcast(json!({"type":"session_flags","session_id":id,"metadata":{"completed":true,"settleRule":"manual"}}));
+                                        }
+                                    }).await;
+                                }
+                            }
+                        }
                         if let Some((session_id, write)) = tracker.apply(&event_type, &props) {
                             let db = db.clone();
                             let _ = tokio::task::spawn_blocking(move || write_flags(&db, &session_id, &write)).await;
@@ -380,6 +409,20 @@ mod tests {
 
     fn status(sid: &str, kind: &str) -> Value {
         json!({ "sessionID": sid, "status": { "type": kind } })
+    }
+
+    #[test]
+    fn settlement_requires_an_explicit_rule_and_a_quiet_session() {
+        let mut bag = Map::new();
+        assert!(!auto_settle(&mut bag, "merge"));
+        bag.insert("settleRule".into(), json!("merge"));
+        bag.insert(NEEDS_INPUT.into(), json!(true));
+        assert!(!auto_settle(&mut bag, "merge"));
+        bag.remove(NEEDS_INPUT);
+        assert!(!auto_settle(&mut bag, "idle"));
+        assert!(auto_settle(&mut bag, "merge"));
+        assert_eq!(bag["settleRule"], "manual");
+        assert_eq!(bag["completed"], true);
     }
 
     #[test]

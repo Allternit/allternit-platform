@@ -24,6 +24,7 @@ struct SessionDiffListView: View {
                         Picker("Compare", selection: $scope) {
                             Text("Session").tag("")
                             Text("Working changes").tag("working")
+                            Text("Staged changes").tag("staged")
                             Text("This turn").tag("turn")
                             Text("Latest commit").tag("latest")
                             Text("Compare with main").tag("main")

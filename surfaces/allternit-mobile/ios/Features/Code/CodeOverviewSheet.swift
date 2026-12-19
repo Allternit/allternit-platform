@@ -106,6 +106,20 @@ struct CodeSessionsOverview: View {
 
     @ViewBuilder private func activityActions(_ session: AgentSession) -> some View {
         if !session.completed {
+            Menu("Auto-settle") {
+                ForEach(["manual", "idle", "merge"], id: \.self) { rule in
+                    let label = rule == "idle" ? "After 7 idle days" : rule == "merge" ? "When all linked PRs merge" : "Off"
+                    Button(((session.settleRule ?? "manual") == rule ? "✓ " : "") + label) {
+                        Task {
+                            do {
+                                try await CodeSessionsClient().metadata(session.id, ["settleRule": rule])
+                                activityError = nil
+                                await onRefresh()
+                            } catch { activityError = error.localizedDescription }
+                        }
+                    }
+                }
+            }
             Button(session.snoozed ? "Wake session" : "Snooze session") {
                 changeActivity(session, snoozed: !session.snoozed, completed: false)
             }

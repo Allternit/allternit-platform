@@ -1,3 +1,5 @@
+import { readActivity, switches } from "@/runtime/session/code-activity"
+import { Instance } from "@/runtime/context/project/instance"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { Session } from "@/runtime/session"
@@ -50,20 +52,24 @@ export const SessionCommand = cmd({
 
 export const SessionReviewCommand = cmd({
   command: "review <sessionID>",
-  describe: "inspect changes, brain history or linked pull requests",
+  describe: "inspect changes, brain and runtime history or linked pull requests",
   builder: (yargs: Argv) => yargs.positional("sessionID", { type: "string", demandOption: true })
     .option("show", { choices: [...reviewScopes, "history", "prs"], default: "turn" }),
   handler: async args => {
     await bootstrap(process.cwd(), async () => {
       const sessionID = args.sessionID
-      await Session.get(sessionID)
+      const session = await Session.get(sessionID)
+      if (session.projectID !== Instance.project.id) throw new Error("Open this session in its own project.")
       if (args.show === "prs") return UI.println(JSON.stringify(await LinkedPRs.list(sessionID), null, 2))
       if (args.show === "history") {
+        const events = switches(await readActivity(sessionID))
+        for (const event of events) UI.println(new Date(event.at).toISOString(), event.kind, event.from, "→", event.to)
+        if (events.length) return
         let last = ""
         for (const { info } of await Session.messages({ sessionID })) {
           if (info.role !== "assistant" || info.error || !info.time.completed) continue
           const brain = info.providerID + "/" + info.modelID
-          if (last && last !== brain) UI.println(new Date(info.time.created).toISOString(), last, "→", brain)
+          if (last && last !== brain) UI.println(new Date(info.time.created).toISOString(), "Observed brain", last, "→", brain)
           last = brain
         }
         return
@@ -126,7 +132,7 @@ export const SessionListCommand = cmd({
       if (args.format === "json") {
         output = formatSessionJSON(sessions)
       } else {
-        output = formatSessionTable(sessions)
+        output = await formatSessionTable(sessions)
       }
 
       const shouldPaginate = process.stdout.isTTY && !args.maxCount && args.format === "table"
@@ -247,7 +253,7 @@ function displayTitle(session: Session.Info): string {
   return `${title.startsWith("Child") ? "Child session" : "New session"} · ${date}`
 }
 
-function formatSessionTable(sessions: Session.Info[]): string {
+async function formatSessionTable(sessions: Session.Info[]): Promise<string> {
   const lines: string[] = []
 
   const maxIdWidth = Math.max(20, ...sessions.map((s) => s.id.length))
@@ -259,12 +265,17 @@ function formatSessionTable(sessions: Session.Info[]): string {
   const grouped = new Map<string, Session.Info[]>()
   for (const session of sessions) {
     const status = SessionStatus.get(session.id)
-    const label = session.time.archived ? "Archived" : status.type === "idle" ? "Active" : "Working"
+    const flags = await readActivity(session.id)
+    const idle = flags.settleRule === "idle" && Date.now() - session.time.updated >= 7 * 86400000
+    const prs = flags.settleRule === "merge" ? await LinkedPRs.list(session.id) : []
+    const merged = prs.length > 0 && prs.every(pr => !pr.stale && pr.state === "merged")
+    const label = session.time.archived ? "Archived" : status.type !== "idle" ? "Working"
+      : flags.snoozed ? "Snoozed" : flags.completed || idle || merged ? "Settled" : "Active"
     const group = grouped.get(label) ?? []
     group.push(session)
     grouped.set(label, group)
   }
-  for (const label of ["Working", "Active", "Archived"]) {
+  for (const label of ["Working", "Active", "Snoozed", "Settled", "Archived"]) {
     const group = grouped.get(label)
     if (!group) continue
     lines.push(label)

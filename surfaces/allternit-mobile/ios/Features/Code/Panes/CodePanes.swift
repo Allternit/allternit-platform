@@ -60,6 +60,7 @@ struct CodePaneSheet: View {
     let kind: CodePaneKind
     let sessionId: String?
     @Binding var sideThreads: [String: String]
+    var savedSelections: [CodeSelection] = []
     let folder: CodeFolderInfo?
     @ObservedObject var instanceStore: InstanceStore
     @ObservedObject var terminals: CodeTerminalStore
@@ -90,7 +91,7 @@ struct CodePaneSheet: View {
                 if let parent = sessionId {
                     CodeThreadChatView(target: CodeThreadTarget(sessionId: sideThreads[parent]), folder: folder, onSessionChanged: { child in
                         if let child, child != parent { sideThreads[parent] = child }
-                    }, isSideChat: true)
+                    }, isSideChat: true, sideParent: parent, savedSelections: savedSelections)
                 } else {
                     CodePaneEmpty(text: "Open a session to ask a side question.")
                 }
@@ -897,6 +898,9 @@ private struct CodePullRequests: View {
         let title: String
         let state: String
         let mergeable: String
+        struct Check: Decodable { let name, result: String }
+        let checks: [Check]?
+        let stale: Bool?
     }
     struct Response: Decodable { let prs: [Pull] }
     let sessionId: String
@@ -919,6 +923,12 @@ private struct CodePullRequests: View {
                                 VStack(alignment: .leading) {
                                     Text(pr.title)
                                     Text(pr.state + " · " + pr.mergeable).font(.caption)
+                                    if pr.stale == true { Text("Last known status · Refresh to retry").foregroundStyle(.orange) }
+                                    if pr.checks == nil { Text("Checks unavailable").font(.caption) }
+                                    ForEach(Array((pr.checks ?? []).enumerated()), id: \.offset) { _, check in
+                                        Text(check.name + " · " + check.result).font(.caption)
+                                            .foregroundColor(["failure", "timed_out", "action_required"].contains(check.result) ? .red : .secondary)
+                                    }
                                 }
                             }
                         }
@@ -938,7 +948,10 @@ private struct CodePullRequests: View {
             }
             do {
                 let api = try await InstanceConnection.gizziClient(for: base)
-                let result: Response = try await api.get(path: "v1/session/\(id)/prs")
+                let result: Response
+                if attempt > 0 {
+                    result = try await api.post(path: "v1/session/\(id)/prs/refresh", body: [String: String]())
+                } else { result = try await api.get(path: "v1/session/\(id)/prs") }
                 try Task.checkCancellation()
                 prs = result.prs
             } catch is CancellationError { return }

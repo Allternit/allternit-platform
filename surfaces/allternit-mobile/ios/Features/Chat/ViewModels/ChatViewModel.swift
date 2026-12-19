@@ -185,6 +185,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     @Published var transientError: String? = nil
     /// Failed-send draft handed back to the composer (the message never
     /// reached the backend); ChatView restores it into `inputText`.
+    @Published var codeSelections: [CodeSelection] = []
+    @Published var codeQuote: String?
     @Published var draftToRestore: String? = nil
     /// The failed send's staged files, handed back with `draftToRestore`
     /// (set first, so a view reading both on the draft change sees them).

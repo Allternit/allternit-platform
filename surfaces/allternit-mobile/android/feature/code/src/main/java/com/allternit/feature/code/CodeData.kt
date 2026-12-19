@@ -359,6 +359,7 @@ internal object CodeApi {
         patch(sessionId, buildJsonObject { put("metadata", buildJsonObject {
             put("snoozed", snoozed)
             put("completed", completed)
+            if (!completed && !snoozed) put("settleRule", "manual")
         }) })
     suspend fun markReviewed(sessionId: String) = patch(sessionId, buildJsonObject { put("markReviewed", true) })
     suspend fun applyPermission(sessionId: String, mode: CodePermissionMode) =
@@ -592,3 +593,36 @@ suspend fun startRuntimeInTerminal(backend: ChatBackend, runtimeId: String, term
     com.allternit.feature.chat.runtimes.RuntimeSessionsClient(backend).start(
         runtimeId, com.allternit.feature.chat.runtimes.RuntimeSessionHost(terminalId, "code"), driver = "terminal", terminalId = terminalId,
     )
+
+/** Persist only Code activity. Notes must never trigger a model turn. */
+object CodeActivity {
+    private suspend fun save(id: String, fields: JsonObject): String? =
+        when (val result = LibraryNet.send("PATCH", "agent-sessions/" + encode(id), buildJsonObject { put("metadata", fields) })) {
+            is ApiResult.Ok -> null
+            else -> result.friendly("save session activity")
+        }
+
+    suspend fun rule(id: String, value: String) = save(id, buildJsonObject { put("settleRule", value) })
+    suspend fun link(id: String, parent: String) = save(id, buildJsonObject { put("sideChatOf", parent) })
+    suspend fun brain(id: String, before: String, after: String, anchor: String, count: Int) =
+        save(id, buildJsonObject {
+            put("codeSwitch_" + java.util.UUID.randomUUID(), buildJsonObject {
+                put("kind", "Brain")
+                put("from", before)
+                put("to", after)
+                put("after", anchor)
+                put("position", count)
+                put("at", System.currentTimeMillis())
+            })
+        })
+
+    suspend fun add(id: String, text: String): String? =
+        when (val result = LibraryNet.send("POST", "agent-sessions/" + encode(id) + "/messages", buildJsonObject {
+            put("text", text)
+            put("role", "user")
+            put("noReply", true)
+        })) {
+            is ApiResult.Ok -> null
+            else -> result.friendly("save the side reply")
+        }
+}

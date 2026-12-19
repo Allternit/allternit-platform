@@ -1,33 +1,36 @@
 ---
 title: "Review a Code session"
-description: "Track brain changes, review a patch and work in a separate pane."
+description: "Track switches, review changes and work beside a conversation."
 ---
 
 ## Find a session
 
 Open **Sessions**. **Needs you** includes requests for input and work ready for review. **Working** shows runs in progress. **Active** holds other open threads. **Settled** holds completed work. Archiving stays separate.
 
-On desktop and web, use **Snooze session** to move a quiet thread to **Snoozed**. Use **Wake session** to bring it back. Snoozing leaves the run alone. A permission request still appears in **Needs you**. Use **Settle session** when finished and **Reopen session** to resume. The desktop **Group by** menu still offers Date, Project and Environment.
+Use **Snooze session** and **Wake session** to move a quiet thread in and out of **Snoozed**. Snoozing leaves the run alone. Use **Settle session** when finished and **Reopen session** to resume. On desktop, **Group by** still offers Date, Project and Environment.
+
+**Auto-settle** starts off. In a session's actions, choose seven idle days or a GitHub update showing all linked pull requests merged. The idle rule is evaluated when sessions reload. New activity wakes an idle thread. Merge detection needs a connected runtime and a fresh update. A thread waiting on you stays visible. Reopen a settled session to return to manual control.
 
 ## Read a change in the conversation
 
-A small line in the conversation shows the old and new brain or runtime when consecutive recorded answers differ. Selecting a brain alone does not add a message. Older turns may lack this information. Native phone apps show changes during a live thread where the run reports a selection.
+A confirmed brain change appears where you picked it, even if you switch back before sending. A plain Code conversation on a compatible desktop or web connection can switch runtime in place. Native runtime choices and sessions tied to a specific engine can open a new conversation. Check your session title before continuing. Older answers can show changes inferred from recorded identifiers. Missing history may leave a gap.
 
 ## Compare changes
 
 Open **Panes** or **Code tools**, then **Changes** and the options menu.
 
-- **Working changes** shows unstaged edits. Desktop and web also include untracked files.
-- **This turn** looks for recorded patches from the latest turn. A missing patch does not mean the workspace is clean.
-- **Latest commit** compares the last commit to its first parent.
-- **Compare with main** compares the branch with its merge base with local main.
+- **Working changes** shows unstaged edits and eligible untracked files. Large files and links may be omitted.
+- **Staged changes** shows the Git index separately. This view is read-only.
+- **This turn** looks for patches from the most recent completed turn. Adding a note leaves that turn available. A missing patch does not mean the workspace is clean.
+- **Latest commit** compares the last commit with its first parent or shows the initial commit.
+- **Compare with main** uses the merge base with local main, falling back to the locally cached origin/main. Fetch missing history before retrying.
 
-Commit comparisons need a Git checkout with the relevant history. Native apps also offer the original **Session** comparison. Keep edits and undo in the working view.
+Native apps also offer the original **Session** comparison. Keep edits and undo in the working view.
 
 ## Work beside the thread
 
-- **Side chat** starts a separate conversation. It can use the workspace and its normal tools. On desktop and web, **Add to session** copies a reply into the main thread as a note. Sending a question alone keeps the reply separate.
-- **Device** lists available phones. Choose a linked screen to open it. If the list is empty, check the phone connection and screen permission, then refresh.
-- **Pull request** shows linked GitHub pull requests. Refresh to check status or open one on GitHub. On desktop and web, paste a pull request link to associate it with this session.
+- **Side chat** uses a separate conversation and its own permission requests. Quote a main reply or, on desktop and web, select text in the conversation and choose **Quote selection**. Review the excerpt before sending. **Add to session** saves the reply as a note without requesting another answer. Return to the same parent on a connected device to find its saved side chat.
+- **Device** lists linked phones. Grant screen access and refresh after reconnecting. On desktop and web, use the connected computer or choose an open simulator or emulator window where system capture is supported. Select only the intended window. Window sharing is view-only. Use **Stop sharing window** when finished.
+- **Pull request** shows linked GitHub pull requests, mergeability and available checks. A warning marks failed checks or a stale result. Refresh to retry. On desktop and web, paste a GitHub pull request link to associate it with the session.
 
 See [the session panel](/code/session-panel) for the rest of the activity controls.
