@@ -4,7 +4,7 @@ vi.mock('electron', () => ({ BrowserWindow: vi.fn(), ipcMain: { on: vi.fn() }, s
 vi.mock('./security.js', () => ({ isTrustedAppUrl: () => false }));
 import { parseVoiceFloat } from './voice-float.js';
 
-const valid = { token: '8d092c81-2fe3-45d3-8d07-4d8f7850f16d', phase: 'listening', side: 'left', muted: false, active: true };
+const valid = { token: '0'.repeat(36), phase: 'listening', side: 'left', muted: false, active: true };
 
 describe('Desktop voice mirror', () => {
   it('retains only display flags and the return token', () => {
