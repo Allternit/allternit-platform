@@ -10,6 +10,7 @@
  *   gizzi app export <slug> --mcp on|off
  */
 import { readFile } from "node:fs/promises"
+import { Catalog } from "./app-catalog"
 import { showCapabilities, siteCapabilities } from "@/cli/apps/site-capabilities"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
@@ -246,6 +247,6 @@ const Export = cmd({
 export const AppCommand = cmd({
   command: "app",
   describe: "apps made from artifacts: list, workspace, widgets, pin, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  builder: (y: Argv) => y.command(List).command(Catalog).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

@@ -411,3 +411,40 @@ final class AppsShelfModel: ObservableObject {
         return text.isEmpty ? "Try again in a moment." : text
     }
 }
+
+struct CatalogEntry: Decodable, Identifiable, Sendable {
+    struct Release: Decodable, Sendable { let version, tier: String }
+    struct Job: Decodable, Sendable { let id: String }
+    struct Copy: Decodable, Sendable { let artifact_id: String; let install_job: Job? }
+    struct Permission: Decodable, Sendable { let id, text: String }
+    struct Review: Decodable, Sendable { let text_version: String; let capabilities: [String]; let lines: [Permission] }
+    let slug, name, blurb: String
+    let release: Release?
+    let installed: Copy?
+    let consent: Review?
+    var id: String { slug }
+}
+
+enum CatalogAPI {
+    struct Page: Decodable { let items: [CatalogEntry] }
+    struct Started: Decodable { let job_id: String }
+    struct Progress: Decodable { let state: String }
+    struct Consent: Encodable {
+        let text_version, tier, release, accepted_at: String
+        let capabilities: [String]
+    }
+
+    static func install(_ entry: CatalogEntry) async throws -> String {
+        guard let release = entry.release, let review = entry.consent else { throw URLError(.badServerResponse) }
+        let approval = Consent(text_version: review.text_version, tier: release.tier, release: release.version,
+                               accepted_at: ISO8601DateFormatter().string(from: Date()), capabilities: review.capabilities)
+        let api = APIClient.shared
+        var request = try await api.authorizedRequest(path: "apps/catalog/\(AppsShelfClient.escape(entry.slug))/install", method: "POST")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["consent": approval])
+        let (data, response) = try await api.send(request)
+        try api.validate(response, data: data)
+        return try JSONDecoder().decode(Started.self, from: data).job_id
+    }
+}

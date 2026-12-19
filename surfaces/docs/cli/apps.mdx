@@ -5,6 +5,22 @@ description: "gizzi app lists, opens, installs and exports apps made from artifa
 
 An app is an artifact with a name, an icon and a permission level. `gizzi app` works with the apps on your shelf, and `gizzi share` makes and manages the links that go with them. Both use your Allternit Cloud sign-in: `ALLTERNIT_API_TOKEN`, or this machine's pairing from `gizzi login`.
 
+## Catalog preview
+
+These commands need the catalog API and an approved release. Use your Allternit sign-in. Review the exact permission lines and version returned by `show` before approving an install.
+
+```sh
+gizzi app catalog list
+gizzi app catalog show example
+gizzi app catalog install example --approve 1.0.0
+gizzi app catalog status ins_example
+gizzi app catalog cancel ins_example
+```
+
+Replace the example slug, version and job ID with values from your account. Closing the terminal leaves an install running. After the job reaches `ready`, open the private copy from Your apps. To replace a copy, review the latest release and specify the current artifact version, for example `gizzi app catalog update example --current-version 2 --approve 1.1.0`. An update replaces edited content.
+
+Staff with approved releases can use `gizzi app catalog publish example --file release.json --approve 1.1.0`. The file must identify the committed staff bundle, version, notes and intended audience. This changes the catalog. A paired device token alone cannot publish.
+
 ## Apps
 
 ```bash
