@@ -305,6 +305,7 @@ class MainActivity : ComponentActivity() {
         }
         val nonce = System.nanoTime()
         shellLaunch = when (segments.firstOrNull()) {
+            "account-app" -> ShellLaunch(accountApp = segments.getOrNull(1)?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,128}")) }, nonce = nonce)
             "inbox" -> KernelApprovalLink.parse(segments)
                 ?.let { ShellLaunch(sheet = "inbox", kernelApproval = it, nonce = nonce) }
                 ?: ShellLaunch(sheet = "inbox", inboxItem = segments.getOrNull(1), nonce = nonce)

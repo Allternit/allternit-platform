@@ -75,7 +75,30 @@ enum SharedAccess {
         return s
     }
 
+    static func widgetGrant(_ replacement: Data? = nil) -> Data? {
+        var q = query()
+        q[kSecAttrAccount] = "app-widget"
+        if let data = replacement {
+            SecItemDelete(q as CFDictionary)
+            q[kSecValueData] = data
+            q[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            return SecItemAdd(q as CFDictionary, nil) == errSecSuccess ? data : nil
+        }
+        q[kSecReturnData] = true
+        q[kSecMatchLimit] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &value) == errSecSuccess else { return nil }
+        return value as? Data
+    }
+
+    static func deleteWidgetGrant() {
+        var widget = query()
+        widget[kSecAttrAccount] = "app-widget"
+        SecItemDelete(widget as CFDictionary)
+    }
+
     static func deleteReadToken() {
+        deleteWidgetGrant()
         SecItemDelete(query() as CFDictionary)
     }
 }

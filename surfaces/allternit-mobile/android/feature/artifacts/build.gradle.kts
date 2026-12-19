@@ -33,6 +33,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:files"))
     // Theme, FriendlyState, Haptics, the deck_* kind glyphs and the Compose BOM.
     api(project(":core:design"))
     // ApiCall / ApiResult / ApiJson for the hand-written /api/v1/artifacts routes.

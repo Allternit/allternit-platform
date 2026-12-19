@@ -325,7 +325,7 @@ private struct ACIAgentTargetPicker: View {
 /// canvas, the Allternit mark, a random title and tagline, the search/URL
 /// bar, the "Allternit Computer Agent" toggle and the shortcut tiles with
 /// Customize. With the agent on, the bar takes a goal and starts a run.
-private struct ACIBrowserLanding: View {
+struct ACIBrowserLanding: View {
     let onOpen: (URL) -> Void
     let onRunGoal: (String) -> Void
 

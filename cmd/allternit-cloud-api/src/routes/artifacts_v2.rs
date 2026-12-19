@@ -82,8 +82,17 @@ const OFFICE_KINDS: [&str; 3] = ["doc", "sheet", "slides"];
 const PLAN_STATUSES: [&str; 3] = ["open", "approved", "done"];
 const DEFAULT_PUBLIC_BASE_URL: &str = "https://ai.allternit.com/a";
 
+#[path = "app_workspace.rs"]
+mod app_workspace;
+#[path = "app_widgets.rs"]
+mod app_widgets;
+#[path = "app_agent_control.rs"]
+mod app_agent_control;
+
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route("/api/v2/app-sites", get(app_workspace::sites).put(app_workspace::bookmark).layer(DefaultBodyLimit::max(1024)))
+        .route("/api/v2/artifacts/:id/workspace", get(app_workspace::read).put(app_workspace::write).patch(app_workspace::edit).layer(DefaultBodyLimit::max(4096)))
         .route(
             "/api/v2/artifacts",
             get(list_artifacts)
@@ -118,6 +127,8 @@ pub fn routes() -> Router<Arc<ApiState>> {
             get(get_org_settings).put(put_org_settings),
         )
         .merge(artifact_runtime::routes())
+        .merge(app_widgets::routes())
+        .merge(app_agent_control::routes())
         .merge(artifact_render::routes())
         .merge(hosted_forms::routes())
         .merge(hosted_sites::routes())
@@ -2102,3 +2113,18 @@ async fn put_org_settings(
 #[cfg(test)]
 #[path = "artifacts_v2_tests.rs"]
 mod tests;
+
+// Static bytes are accessible without an account. Recheck the same public
+// audience, org policy and kill switch as public_app_content on every read.
+pub(crate) async fn bundle_public(db: &PgPool, id: &str) -> Result<bool> {
+    let Some(row) = fetch_row(db, id).await? else { return Ok(false) };
+    let settings = settings_for(db, row.org_id.as_deref()).await?;
+    let app = fetch_app(db, id).await?;
+    Ok(row.kind == "page" && row.visibility == "link"
+        && app.app_permission_tier.as_deref() == Some("browser")
+        && app.app_install_scope.as_deref() == Some("link")
+        && app.app_slug.is_some() && app.app_pinned_version.is_some()
+        && settings.as_ref().is_none_or(|s| s.enabled)
+        && policy(&row.subject(), settings.as_ref()).link_allowed
+        && !crate::routes::share_links::subject_killed(db, Some(id), None).await?)
+}

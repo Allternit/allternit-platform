@@ -275,6 +275,10 @@ async fn eligible(db: &mut PgConnection, app: &Release, site: &Site) -> Result<b
     if !app.compatible || app.owner_id != site.owner_id || !allowed(db, &app.id).await? {
         return Ok(false);
     }
+    // A 32-hex label is an app bundle host (apps contract §0.2.1); a site never takes one.
+    if crate::services::app_bundles::is_bundle_host_label(&site.host) {
+        return Ok(false);
+    }
     let Some(form) = binding(db, app, site.form_handle.as_deref()).await? else {
         return Ok(false);
     };

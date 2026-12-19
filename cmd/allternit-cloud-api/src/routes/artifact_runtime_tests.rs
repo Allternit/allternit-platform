@@ -290,6 +290,18 @@ async fn connector_approval_keeps_the_per_tool_off_list() {
     let (_, ctx) = send(&router, "GET", &url(&id, "context"), Some(&alice), None).await;
     assert_eq!(ctx["consents"]["connectors"]["granted"], true);
     assert_eq!(ctx["consents"]["connectors"]["denied_tools"], json!(["github/get_issue"]));
+    let disable = json!({"disable_tool":"github/list_issues"});
+    let (status, _) = send(&router, "PATCH", &url(&id, "consents"), Some(&alice), Some(disable.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after) = send(&router, "GET", &url(&id, "context"), Some(&alice), None).await;
+    assert_eq!(after["consents"]["connectors"]["denied_tools"], json!(["github/get_issue","github/list_issues"]));
+    let revoked = json!({"capability":"connectors","granted":false});
+    let (status, _) = send(&router, "PUT", &url(&id, "consents"), Some(&alice), Some(revoked)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&router, "PATCH", &url(&id, "consents"), Some(&alice), Some(disable)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, after) = send(&router, "GET", &url(&id, "context"), Some(&alice), None).await;
+    assert_eq!(after["consents"]["connectors"]["granted"], false);
     assert_eq!(ctx["allowed"]["connectors"]["ok"], true);
     assert_eq!(ctx["allowed"]["ai"]["reason"], "not_declared");
 }
@@ -492,6 +504,12 @@ async fn app_runtime_same_snapshot_does_not_ask_and_a_higher_tier_asks() {
     let (_, ctx) = send(&router, "GET", &url(&id, "context"), Some(&member), None).await;
     assert_eq!((ctx["app"]["tier"].as_str(), ctx["app"]["needs_consent"].as_bool()), (Some("app"), Some(false)));
 
+    let (status, _) = send(&router, "PUT", &url(&id, "consents"), Some(&member),
+        Some(json!({"capability":"storage_shared","granted":false}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&router, "PUT", &write, Some(&member), Some(json!({"value":"revoked"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "install must not override a later denial");
+
     // A higher tier asks again, for the tier and what it adds.
     make_app(&router, &owner, &id, "full").await;
     let (status, body) = send(&router, "PUT", &write, Some(&member), Some(json!({"value": "v"}))).await;
@@ -542,4 +560,26 @@ async fn app_install_rule_link_shared_capability_app_cannot_be_installed() {
     make_app(&router, &owner, &id, "browser").await;
     let (_, record) = send(&router, "GET", &public, None, None).await;
     assert_eq!(record["install"], true);
+}
+
+#[tokio::test]
+async fn interrupted_personal_save_checks_identity_revision_and_duplicate() {
+    let router = setup().await;
+    let alice = who("u_alice", None, None);
+    let id = page(&router, &alice, json!({"storage": true})).await;
+    let path = url(&id, "storage/draft?scope=personal");
+    let (_, read) = send(&router, "GET", &path, Some(&alice), None).await;
+    assert_eq!(read["revision"], "missing");
+    let mut patch = json!({"value":"first","recovery":{"viewer":"u_bob","organization":null,
+        "version":read["artifact_version"],"revision":"missing"}});
+    assert_eq!(send(&router, "PATCH", &path, Some(&alice), Some(patch.clone())).await.0, StatusCode::CONFLICT);
+    patch["recovery"]["viewer"] = json!("u_alice");
+    let (status, saved) = send(&router, "PATCH", &path, Some(&alice), Some(patch.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, duplicate) = send(&router, "PATCH", &path, Some(&alice), Some(patch.clone())).await;
+    assert_eq!(duplicate["revision"], saved["revision"]);
+    patch["value"] = json!("stale");
+    assert_eq!(send(&router, "PATCH", &path, Some(&alice), Some(patch)).await.0, StatusCode::CONFLICT);
+    let (_, current) = send(&router, "GET", &path, Some(&alice), None).await;
+    assert_eq!(current["value"], "first");
 }

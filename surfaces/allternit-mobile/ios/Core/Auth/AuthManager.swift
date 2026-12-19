@@ -585,6 +585,7 @@ enum AccountSwitchCleanup {
         ProviderQuotaStore.shared.reset()
         // Widgets: no snapshot of the leaving account; the widget keeps its
         // signed-in face and fills again in rebuild().
+        SharedAccess.deleteWidgetGrant()
         AppGroupStore.clearSnapshot()
         WidgetCenter.shared.reloadAllTimelines()
         // Spotlight: nothing of the leaving account stays searchable.

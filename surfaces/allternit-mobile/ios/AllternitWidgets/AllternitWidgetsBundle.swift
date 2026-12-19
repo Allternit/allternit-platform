@@ -17,6 +17,7 @@ enum AllternitWidgetsMain {
 
 struct AllternitWidgetsBundle: WidgetBundle {
     var body: some Widget {
+        AccountWidget()
         LoopLiveActivityWidget()
         BotLiveActivityWidget()
         TaskLiveActivityWidget()
@@ -32,6 +33,7 @@ struct AllternitWidgetsBundle: WidgetBundle {
 @available(iOS 26.0, *)
 struct AllternitWidgetsBundlePush: WidgetBundle {
     var body: some Widget {
+        AccountWidget()
         LoopLiveActivityWidget()
         BotLiveActivityWidget()
         TaskLiveActivityWidget()

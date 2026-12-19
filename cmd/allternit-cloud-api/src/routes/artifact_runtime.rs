@@ -58,7 +58,7 @@ use crate::artifacts::error::ArtifactError;
 use crate::artifacts::runtime::{self as rules, Allowed, Denied, RuntimeSubject, Scope};
 use crate::artifacts::sharing::OrgSettings;
 use crate::model_router::{ChatCompletionRequest, Message};
-use crate::services::{inference_pool, inference_settlement};
+use crate::services::{inference_pool, inference_settlement, user_files, voice_usage};
 use crate::{ApiError, ApiState};
 
 pub fn routes() -> Router<Arc<ApiState>> {
@@ -72,12 +72,13 @@ pub fn routes() -> Router<Arc<ApiState>> {
             "/api/v2/artifact-runtime/:id/storage/:key",
             get(get_storage)
                 .put(put_storage)
+                .patch(put_storage)
                 .delete(delete_storage)
                 .layer(DefaultBodyLimit::max(rules::MAX_STORAGE_REQUEST_BYTES)),
         )
         .route(
             "/api/v2/artifact-runtime/:id/consents",
-            get(get_consents).put(put_consent),
+            get(get_consents).put(put_consent).patch(disable_tool),
         )
         .route(
             "/api/v2/artifact-runtime/:id/ai",
@@ -321,6 +322,10 @@ pub(crate) fn capability_set(snapshot: &Value) -> BTreeSet<String> {
     out
 }
 
+pub(super) fn widget_storage_enabled(snapshot: &Value) -> bool {
+    declares(snapshot, AppMethod::Storage)
+}
+
 fn declares(snapshot: &Value, method: AppMethod) -> bool {
     match method {
         AppMethod::Connectors => capability_set(snapshot).iter().any(|c| c.starts_with("connector:")),
@@ -482,6 +487,17 @@ async fn get_context(
             }),
         );
     }
+    let app = app_context(&state.db, &c).await?;
+    let mut storage = json!({"used_bytes":used_bytes(&state.db,&c.row.id).await?, "limit_bytes":rules::MAX_STORAGE_BYTES});
+    // A billing outage should not blank pages or hide their existing data.
+    if !app.is_null() {
+        if let Ok(plan) = voice_usage::plan_for_user(&state.db,&c.caller.id).await {
+            if let Ok(used) = user_files::used_bytes(&state.db,&c.caller.id).await {
+                storage["account_used_bytes"]=json!(used);
+                storage["account_limit_bytes"]=json!(user_files::caps_for_plan(&plan).total_bytes);
+            }
+        }
+    }
     Ok(Json(json!({
         "artifact_id": c.row.id,
         "kind": c.row.kind,
@@ -493,8 +509,8 @@ async fn get_context(
             "connectors": allowed_json(allowed.connectors),
         },
         "consents": consents,
-        "storage": { "used_bytes": used_bytes(&state.db, &c.row.id).await?, "limit_bytes": rules::MAX_STORAGE_BYTES },
-        "app": app_context(&state.db, &c).await?,
+        "storage": storage,
+        "app": app,
     })))
 }
 
@@ -560,8 +576,8 @@ async fn get_storage(
     app_gate(&state.db, &c, AppMethod::Storage).await?;
     check_key(&key)?;
     let scope = parse_scope(q.scope.as_deref())?;
-    let value = sqlx::query_scalar::<_, String>(
-        "SELECT value FROM artifact_storage \
+    let entry = sqlx::query_as::<_, (String, String)>(
+        "SELECT value, (extract(epoch FROM updated_at)*1000000)::bigint::text FROM artifact_storage \
          WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key = $4",
     )
     .bind(&c.row.id)
@@ -570,16 +586,21 @@ async fn get_storage(
     .bind(&key)
     .fetch_optional(&state.db)
     .await?;
-    Ok(Json(json!({ "key": key, "scope": scope.as_str(), "value": value })))
+    let (value, revision) = match entry {
+        Some((value, revision)) => (Some(value), revision),
+        None => (None, "missing".to_owned()),
+    };
+    Ok(Json(json!({ "key": key, "scope": scope.as_str(), "value": value,
+        "revision": revision, "artifact_version": c.row.current_version })))
 }
 
 /// Shared writes need the viewer's consent first (their first write asks).
-/// An installed app's grant already is that consent.
+/// Installation supplies initial consent only until an explicit decision.
 async fn require_shared_consent(db: &PgPool, c: &Ctx, scope: Scope, gate: Gate) -> Result<()> {
-    if scope == Scope::Shared && gate != Gate::Installed {
+    if scope == Scope::Shared {
         let granted = consent_row(db, &c.row.id, &c.caller.id, rules::CAP_STORAGE_SHARED)
             .await?
-            .is_some_and(|(g, _)| g);
+            .map_or(gate == Gate::Installed, |(g, _)| g);
         if !granted {
             return Err(consent_required(rules::CAP_STORAGE_SHARED));
         }
@@ -588,6 +609,7 @@ async fn require_shared_consent(db: &PgPool, c: &Ctx, scope: Scope, gate: Gate) 
 }
 
 async fn put_storage(
+    method: axum::http::Method,
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
     Path((id, key)): Path<(String, String)>,
@@ -614,37 +636,76 @@ async fn put_storage(
     let owner = scope.owner_column(&c.caller.id);
     let new_bytes = rules::entry_bytes(&key, value);
 
-    // One writer per artifact at a time, so the 20 MB cap can't be raced past.
+    // Personal app data shares the viewer's plan quota with Files and bundles.
+    // Shared state and standalone artifacts retain an independent app budget.
+    let account_app = gate != Gate::NotAnApp;
+    let account_limit = if account_app && scope == Scope::Personal {
+        #[cfg(test)]
+        let has_files=sqlx::query_scalar::<_, bool>("SELECT to_regclass('user_files') IS NOT NULL AND to_regclass('billing_subscriptions') IS NOT NULL").fetch_one(&state.db).await?;
+        #[cfg(not(test))]
+        let has_files=true;
+        if has_files {
+            let plan=voice_usage::plan_for_user(&state.db,&c.caller.id).await?;
+            Some(user_files::caps_for_plan(&plan).total_bytes)
+        } else { None }
+    } else { None };
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(&c.row.id)
         .execute(&mut *tx)
         .await?;
-    let others: i64 = sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT SUM(bytes)::BIGINT FROM artifact_storage WHERE artifact_id = $1 \
-         AND NOT (scope = $2 AND user_id = $3 AND key = $4)",
-    )
-    .bind(&c.row.id)
-    .bind(scope.as_str())
-    .bind(&owner)
-    .bind(&key)
-    .fetch_one(&mut *tx)
-    .await?
-    .unwrap_or(0);
-    if !rules::fits_quota(others, new_bytes) {
-        return Err(ArtifactError::coded(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "storage_full",
-            "This artifact's storage is full (20 MB)",
+    // A reconnect is a conditional personal write. Never substitute the newly
+    // signed-in viewer, or reuse a previous grant for shared data.
+    if method == axum::http::Method::PATCH {
+        let retry = payload.get("recovery").ok_or_else(|| ArtifactError::bad_request("Missing recovery information"))?;
+        if scope != Scope::Personal
+            || retry.get("viewer").and_then(Value::as_str) != Some(c.caller.id.as_str())
+            || retry.get("organization") != Some(&json!(c.caller.org_id))
+            || retry.get("version").and_then(Value::as_i64) != Some(i64::from(c.row.current_version))
+        {
+            return Err(ArtifactError::coded(StatusCode::CONFLICT, "recovery_context_changed",
+                "Sign-in or app version changed. Review the pending save."));
+        }
+        let entry = sqlx::query_as::<_, (String, String)>(
+            "SELECT value, (extract(epoch FROM updated_at)*1000000)::bigint::text FROM artifact_storage \
+             WHERE artifact_id=$1 AND scope=$2 AND user_id=$3 AND key=$4 FOR UPDATE",
         )
-        .with("used_bytes", json!(others))
-        .with("limit_bytes", json!(rules::MAX_STORAGE_BYTES)));
+        .bind(&c.row.id).bind(scope.as_str()).bind(&owner).bind(&key)
+        .fetch_optional(&mut *tx).await?;
+        let revision = entry.as_ref().map_or("missing", |(_, rev)| rev.as_str());
+        if entry.as_ref().is_some_and(|(old, _)| old == value) {
+            return Ok(Json(json!({"key":key,"scope":scope.as_str(),"bytes":new_bytes,
+                "revision":revision,"artifact_version":c.row.current_version})));
+        }
+        if retry.get("revision").and_then(Value::as_str) != Some(revision) {
+            return Err(ArtifactError::coded(StatusCode::CONFLICT, "storage_changed",
+                "A newer save is available. Review before replacing it."));
+        }
     }
-    sqlx::query(
+    let (others,limit) = if let Some(limit)=account_limit {
+        let used=user_files::locked_usage(&mut tx,&c.caller.id).await?;
+        let old:Option<i32>=sqlx::query_scalar(
+            "SELECT bytes FROM artifact_storage WHERE artifact_id=$1 AND scope='personal' AND user_id=$2 AND key=$3"
+        ).bind(&c.row.id).bind(&owner).bind(&key).fetch_optional(&mut *tx).await?;
+        (used.saturating_sub(old.unwrap_or_default().max(0) as u64),limit)
+    } else {
+        let prior:i64=sqlx::query_scalar(
+            "SELECT COALESCE(SUM(bytes),0)::bigint FROM artifact_storage WHERE artifact_id=$1
+             AND NOT (scope=$2 AND user_id=$3 AND key=$4) AND (NOT $5 OR scope='shared')"
+        ).bind(&c.row.id).bind(scope.as_str()).bind(&owner).bind(&key)
+         .bind(account_app && scope == Scope::Shared).fetch_one(&mut *tx).await?;
+        (prior.max(0) as u64,rules::MAX_STORAGE_BYTES as u64)
+    };
+    if others.saturating_add(new_bytes as u64)>limit {
+        return Err(ArtifactError::coded(StatusCode::PAYLOAD_TOO_LARGE,"storage_full","Storage quota reached. Free space and retry.")
+            .with("used_bytes",json!(others)).with("limit_bytes",json!(limit)));
+    }
+    let revision: String = sqlx::query_scalar(
         "INSERT INTO artifact_storage (artifact_id, scope, user_id, key, value, bytes, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, now()) \
          ON CONFLICT (artifact_id, scope, user_id, key) \
-         DO UPDATE SET value = EXCLUDED.value, bytes = EXCLUDED.bytes, updated_at = now()",
+         DO UPDATE SET value = EXCLUDED.value, bytes = EXCLUDED.bytes, updated_at = clock_timestamp() \
+         RETURNING (extract(epoch FROM updated_at)*1000000)::bigint::text",
     )
     .bind(&c.row.id)
     .bind(scope.as_str())
@@ -652,10 +713,10 @@ async fn put_storage(
     .bind(&key)
     .bind(value)
     .bind(new_bytes as i32)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "key": key, "scope": scope.as_str(), "bytes": new_bytes })))
+    Ok(Json(json!({ "key": key, "scope": scope.as_str(), "bytes": new_bytes, "revision": revision, "artifact_version": c.row.current_version })))
 }
 
 async fn delete_storage(
@@ -704,6 +765,30 @@ async fn get_consents(
             "capability": capability, "granted": granted, "denied_tools": denied_tools,
         })).collect::<Vec<_>>(),
     })))
+}
+
+/// Removing one tool cannot restore a concurrently revoked connector grant.
+async fn disable_tool(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let c = ctx(&state, &headers, &id).await?;
+    let payload: Value = parse_json(&body)?;
+    let tool = payload.get("disable_tool").and_then(Value::as_str)
+        .filter(|name| !name.is_empty() && name.len() <= 200 && !name.contains('\0'))
+        .ok_or_else(|| ArtifactError::bad_request("Choose a connector tool."))?;
+    let removed = sqlx::query(
+        "UPDATE artifact_consents SET denied_tools = denied_tools || jsonb_build_array($3::text), updated_at = now()
+         WHERE artifact_id = $1 AND user_id = $2 AND capability = 'connectors' AND granted
+         AND NOT (denied_tools ? $3) AND jsonb_array_length(denied_tools) < 200",
+    )
+    .bind(&c.row.id).bind(&c.caller.id).bind(tool).execute(&state.db).await?;
+    if removed.rows_affected() != 1 {
+        return Err(ArtifactError::bad_request("Access changed or the list is full. Reload settings."));
+    }
+    Ok(Json(json!({"disabled": tool})))
 }
 
 async fn put_consent(
@@ -804,10 +889,9 @@ async fn complete_ai(
     let c = ctx(&state, &headers, &id).await?;
     c.allowed().ai.map_err(deny)?;
     let gate = app_gate(&state.db, &c, AppMethod::Ai).await?;
-    let consented = gate == Gate::Installed
-        || consent_row(&state.db, &c.row.id, &c.caller.id, rules::CAP_AI)
-            .await?
-            .is_some_and(|(g, _)| g);
+    let consented = consent_row(&state.db, &c.row.id, &c.caller.id, rules::CAP_AI)
+        .await?
+        .map_or(gate == Gate::Installed, |(g, _)| g);
     if !consented {
         return Err(consent_required(rules::CAP_AI));
     }

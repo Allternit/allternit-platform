@@ -71,6 +71,7 @@ enum BackgroundRefreshManager {
 
         let box = TaskBox(task: task)
         let work = Task {
+            await WorkspaceRetry.flush()
             await pollForNewPermissions()
             await FocusFilterClient.reconfirmIfNeeded()
             box.task.setTaskCompleted(success: true)

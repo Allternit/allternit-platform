@@ -20,6 +20,7 @@ enum DeepLink: Equatable, Sendable {
     case session(String)
     /// A gift-email link, `?allternit_template=<id>[,<id>]`: the bot template
     /// set up and ready to start. Unknown ids open the bots gallery.
+    case accountApp(String)
     case template([String])
     /// A gift-email link, `?allternit_connect=<connector_id>`: that connector's
     /// connect step.
@@ -182,6 +183,9 @@ enum DeepLink: Equatable, Sendable {
         let segments = components.path.split(separator: "/").map(String.init)
         guard let first = segments.first else { return nil }
         switch first {
+        case "account-app":
+            guard segments.count == 2, segments[1].wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil else { return nil }
+            return .accountApp(segments[1])
         case "b":
             guard segments.count >= 2 else { return nil }
             return .bot(segments[1])

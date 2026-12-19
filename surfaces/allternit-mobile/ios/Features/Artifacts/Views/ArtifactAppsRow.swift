@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 /// "Your apps" shelf on the Artifacts page (web src/views/library/parts/YourAppsRow.tsx;
 /// look R2-C-phone.png): one card per app from the apps shelf client. Artifact
@@ -14,6 +15,7 @@ struct ArtifactAppsRow: View {
     let meta: [String: (updated: Date?, visibility: String)]
     let onOpen: (AppsShelfRow) -> Void
 
+    @State private var settings: AppsShelfRow?
     private static let cardWidth: CGFloat = 232
 
     var body: some View {
@@ -27,6 +29,7 @@ struct ArtifactAppsRow: View {
             if !model.loaded || model.failure != nil || !model.artifactShelf.isEmpty { shelf }
         }
         .task { await model.refresh() }
+        .sheet(item: $settings) { row in AccountWorkspaceSettings(row: row) }
     }
 
     private var shelf: some View {
@@ -83,6 +86,9 @@ struct ArtifactAppsRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Open \(row.name)")
         .contextMenu {
+            if row.kind == "artifact" {
+                Button { settings = row } label: { Label("App settings", systemImage: "slider.horizontal.3") }
+            }
             if row.installed || row.provenance == "you" {
                 Button { Task { await model.toggleNavigation(row) } } label: {
                     Label(row.navigationPinned ? "Unpin from navigation" : "Pin to navigation",
@@ -204,5 +210,156 @@ private struct SiteCapabilitiesSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct AccountWorkspaceSettings: View {
+    let row: AppsShelfRow
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: AppWorkspaceSettings?
+    @State private var defaults = AppWorkspaceSettings.Defaults()
+    @State private var mine = AppWorkspaceSettings.Preferences()
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var ownerMode = false
+    @State private var retryOffline = false
+    @State private var pendingMessage: String?
+    @State private var widgetMessage: String?
+    @State private var widgetChoices: [ArtifactsV2Client.WidgetChoice] = []
+
+    private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
+        Picker(name, selection: selection) {
+            ForEach(choices, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+    }
+
+    private var choices: [String] {
+        ["app"] + (defaults.chat ? ["chat"] : []) + (defaults.browser ? ["browser"] : [])
+            + (defaults.computer ? ["computer"] : [])
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let failure {
+                    Text(failure)
+                    Button("Reload settings") { Task { await load() } }
+                } else if let current {
+                    Section {
+                        Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
+                        if current.owner {
+                            Picker("Settings", selection: $ownerMode) {
+                                Text("My preferences").tag(false)
+                                Text("Customize app").tag(true)
+                            }.pickerStyle(.segmented)
+                            .onChange(of: ownerMode) { _ in reset(current) }
+                        }
+                    }
+                    Section("Home screen widget") {
+                        Text("Choose one widget. This replaces the current selection on this phone for 30 days.")
+                        Button("Load my widgets") {
+                            busy = true
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    widgetChoices = try await ArtifactsV2Client.shared.widgetChoices(id: row.ref)
+                                    widgetMessage = widgetChoices.isEmpty ? "Create a widget in the web workspace first." : nil
+                                } catch { widgetChoices = []; widgetMessage = "Could not load widgets. Try again." }
+                            }
+                        }.disabled(busy)
+                        ForEach(widgetChoices) { widget in
+                            Button("Connect " + widget.name) {
+                                busy = true
+                                Task {
+                                    defer { busy = false }
+                                    do {
+                                        let name = try await ArtifactsV2Client.shared.connectWidget(id: row.ref, widget: widget.id)
+                                        WidgetCenter.shared.reloadTimelines(ofKind: "AllternitAccountWidget")
+                                        widgetMessage = "Connected " + name + ". Add App widget from the widget picker."
+                                    } catch {
+                                        widgetMessage = "Could not connect. Create a widget in app settings on the web, then try again."
+                                    }
+                                }
+                            }.disabled(busy)
+                        }
+                        if let widgetMessage { Text(widgetMessage) }
+                    }
+                    if current.owner && ownerMode {
+                        Section("Workspace") {
+                            Toggle("Allternit chat session", isOn: $defaults.chat)
+                            Toggle("Browser pane", isOn: $defaults.browser)
+                            Toggle("Computer pane", isOn: $defaults.computer)
+                            picker("Desktop placement", $defaults.dock, ["right", "bottom"])
+                        }
+                        Section("Design system") {
+                            picker("Accent", $defaults.accent, ["system", "clay", "forest", "graphite", "indigo"])
+                            picker("Layout", $defaults.layout, ["list", "grid", "deck"])
+                            picker("Spacing", $defaults.spacing, ["comfortable", "compact"])
+                            picker("Corners", $defaults.corners, ["rounded", "square"])
+                        }
+                    } else {
+                        picker("Open to", $mine.start, choices)
+                        if current.binding != nil {
+                            Toggle("Retry this preference save if offline", isOn: $retryOffline)
+                            if let pendingMessage { Text(pendingMessage) }
+                            if WorkspaceRetry.pending(current.binding) {
+                                Button("Discard pending preferences", role: .destructive) {
+                                    WorkspaceRetry.discard(current.binding)
+                                    pendingMessage = "Removed from this device."
+                                }
+                            }
+                        }
+                        if defaults.chat { Toggle("Resume my chat", isOn: $mine.resume) }
+                    }
+                    Button("Save settings") { Task { await save(current) } }
+                } else { ProgressView("Loading settings") }
+            }
+            .disabled(busy)
+            .navigationTitle(row.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Close") { dismiss() }.disabled(busy) }
+        }
+        .interactiveDismissDisabled(busy)
+        .task { await load() }
+    }
+
+    private func reset(_ snapshot: AppWorkspaceSettings) {
+        defaults = snapshot.defaults?.settings ?? .init()
+        mine = snapshot.preferences?.settings ?? .init()
+        if !choices.contains(mine.start) { mine.start = "app" }
+    }
+
+    private func load() async {
+        failure = nil
+        current = nil
+        do {
+            await WorkspaceRetry.flush(only: row.ref)
+            let snapshot = try await ArtifactsV2Client.shared.appWorkspace(id: row.ref)
+            pendingMessage = WorkspaceRetry.pending(snapshot.binding) ? "Pending changes could not be synced. Review the current version before saving." : nil
+            reset(snapshot)
+            current = snapshot
+        } catch { failure = "Workspace settings are unavailable. Check your connection or access." }
+    }
+
+    private func save(_ snapshot: AppWorkspaceSettings) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if snapshot.owner && ownerMode {
+                try await ArtifactsV2Client.shared.saveWorkspace(id: row.ref, scope: "defaults",
+                    revision: snapshot.defaults?.revision ?? 0, settings: defaults)
+            } else {
+                try await ArtifactsV2Client.shared.saveWorkspace(id: row.ref, scope: "preferences",
+                    revision: snapshot.preferences?.revision ?? 0, settings: mine, binding: snapshot.binding)
+                WorkspaceRetry.discard(snapshot.binding)
+            }
+            dismiss()
+        } catch APIError.transport(_) where retryOffline && !ownerMode {
+            if let binding = snapshot.binding, WorkspaceRetry.keep(id: row.ref, binding: binding,
+                revision: snapshot.preferences?.revision ?? 0, settings: mine) {
+                pendingMessage = "Saved on this device. Will retry for 24 hours when iOS allows."
+            } else { failure = "Local storage unavailable. Keep this screen open and retry." }
+        } catch { failure = "Could not save. Reload to review the latest settings." }
     }
 }
