@@ -29,6 +29,7 @@ final class VoiceModeViewModel: ObservableObject {
     @Published var liveTranscript: String = ""
     /// The current reply's streamed text, rendered in serif.
     @Published private(set) var replyText: String = ""
+    @Published var guideNext = false
     /// Mute gates BOTH directions: recognition won't (re)start and replies
     /// aren't read aloud while on.
     @Published private(set) var isMuted: Bool = false
@@ -275,6 +276,7 @@ final class VoiceModeViewModel: ObservableObject {
     func toggleMute() {
         Haptics.light()
         isMuted.toggle()
+        if isMuted { guideNext = false }
         if inSession {
             sessionClient?.setMuted(isMuted)
             if isMuted {
@@ -578,7 +580,9 @@ final class VoiceModeViewModel: ObservableObject {
         utteranceId = UUID().uuidString
         spokenLength = 0
         currentSpeakId = nil
-        chatViewModel.sendMessage(transcript, runtimeModelId: runtimeModelId, effort: effort)
+        let message = guideNext ? "Guide me on the selected screen. Point out the control if available and explain it aloud. Do not act for me or request more access. " + transcript : transcript
+        guideNext = false
+        chatViewModel.sendMessage(message, runtimeModelId: runtimeModelId, effort: effort)
         // sendMessage appends the user bubble + streaming assistant
         // placeholder synchronously — the placeholder is the reply.
         replyMessageId = chatViewModel.messages.last(where: { $0.role == "assistant" })?.id

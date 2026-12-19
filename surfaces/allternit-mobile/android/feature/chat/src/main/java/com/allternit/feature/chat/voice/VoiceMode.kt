@@ -146,6 +146,7 @@ class VoiceModeViewModel(
     /** Why the chosen route fell back (iOS VoiceRouter.fallbackNotice). */
     private val notice: String? = null,
 ) {
+    var guideNext by mutableStateOf(false)
     var state by mutableStateOf(TurnState.Idle)
         private set
     var liveTranscript by mutableStateOf("")
@@ -198,6 +199,7 @@ class VoiceModeViewModel(
 
     fun toggleMute() {
         isMuted = !isMuted
+        if (isMuted) guideNext = false
         if (isMuted) {
             suppressNextDictationEnd = true
             liveTranscript = ""
@@ -286,7 +288,9 @@ class VoiceModeViewModel(
         replyText = ""
         statusLine = null
         state = TurnState.Thinking
-        chat.send(ChatSendRequest(text = transcript, runtimeModelId = runtimeModelId, effort = effort))
+        val message = if (guideNext) "Guide me on the selected screen. Point out the control if available and explain it aloud. Do not act for me or request more access. " + transcript else transcript
+        guideNext = false
+        chat.send(ChatSendRequest(text = message, runtimeModelId = runtimeModelId, effort = effort))
         replyMessageId = chat.messages.lastOrNull { it.role == "assistant" }?.id
         if (replyMessageId == null) {
             statusLine = "Couldn't start the reply stream."
@@ -350,7 +354,7 @@ class VoiceModeViewModel(
 
 /** iOS VoiceHost: one voice session per chat, shown full screen or as the bar over the composer. */
 class VoiceHost(private val context: Context) {
-    enum class Presentation { None, Bar, Full }
+    enum class Presentation { None, Bar, Full, Floating }
 
     var presentation by mutableStateOf(Presentation.None)
     var viewModel by mutableStateOf<VoiceModeViewModel?>(null)
@@ -459,7 +463,10 @@ fun VoiceModeView(host: VoiceHost, viewModel: VoiceModeViewModel, onEnd: (Int) -
     SpeakerLookStore.load(LocalContext.current)
     var settingsOpen by remember { mutableStateOf(false) }
     val tint = rememberStateTint(viewModel.state)
-    val controls: @Composable () -> Unit = { ControlsRow(host, viewModel, onEnd, tint.first) { settingsOpen = true } }
+    val controls: @Composable () -> Unit = {
+        VoicePresentationButtons(host, viewModel)
+        ControlsRow(host, viewModel, onEnd, tint.first) { settingsOpen = true }
+    }
     if (bot != null) BotStage(host, viewModel, bot, controls, orbTravel) else PlainStage(host, viewModel, tint, controls, orbTravel)
     if (settingsOpen) VoiceSettingsSheet(host.speaker, bot, kokoro = host.repliesInKokoro) { settingsOpen = false }
 }
@@ -734,7 +741,87 @@ fun VoiceBarSlot(host: VoiceHost, onEnd: (Int) -> Unit, bot: VoiceBot? = null) {
             slideInVertically(tween(200, easing = LinearOutSlowInEasing)) { it / 2 } + fadeIn(tween(200)),
         exit = if (reduce) ExitTransition.None else shrinkVertically(tween(200, easing = LinearOutSlowInEasing), shrinkTowards = Alignment.Top) +
             slideOutVertically(tween(200, easing = LinearOutSlowInEasing)) { it / 2 } + fadeOut(tween(200)),
-    ) { last[0]?.let { VoiceQuickBar(host, it, onEnd, bot) } }
+    ) {
+        last[0]?.let {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                VoicePresentationButtons(host, it)
+                VoiceQuickBar(host, it, onEnd, bot)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoicePresentationButtons(host: VoiceHost, vm: VoiceModeViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        VoiceGuideButton(vm)
+        androidx.compose.material3.TextButton(onClick = { host.presentation = VoiceHost.Presentation.Floating }) {
+            Text("Float", color = AllternitTheme.colors.textPrimary)
+        }
+    }
+}
+
+@Composable
+private fun VoiceFloatingControls(host: VoiceHost, vm: VoiceModeViewModel, onEnd: (Int) -> Unit) {
+    val c = AllternitTheme.colors
+    var menu by remember(vm) { mutableStateOf(false) }
+    BackHandler {
+        if (menu) menu = false else host.presentation = VoiceHost.Presentation.Bar
+    }
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.clip(CircleShape).background(c.bgPrimary).border(1.dp, c.borderSubtle, CircleShape)
+                .padding(horizontal = 6.dp, vertical = 4.dp).testTag("floatingVoice"),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (!rememberReduceMotion()) {
+                    VoiceSpeakerRing(vm.state, vm.isMuted, host.listener.micLevel, 22, vm.isConnecting)
+                }
+                androidx.compose.material3.TextButton(onClick = { host.presentation = VoiceHost.Presentation.Full }, modifier = Modifier.weight(1f, fill = false)) {
+                    Text(if (vm.isConnecting) "Connecting" else if (vm.state == TurnState.Idle && !vm.isMuted) "Paused"
+                        else vm.state.statusLabel(vm), color = c.textPrimary, maxLines = 1)
+                }
+                BarButton(if (vm.isMuted) DesignR.drawable.ph_microphone_slash else DesignR.drawable.ph_microphone_fill,
+                    if (vm.isMuted) "Unmute" else "Mute to type in chat", "floatMute") { vm.toggleMute() }
+                androidx.compose.material3.TextButton(onClick = { menu = !menu }) { Text("More", color = c.textPrimary) }
+                if (vm.canInterrupt) {
+                    androidx.compose.material3.TextButton(onClick = { vm.interrupt() }, modifier = Modifier.semantics {
+                        contentDescription = "Stop reply"
+                    }) { Text("Stop", color = c.textPrimary) }
+                }
+            }
+            if (menu) {
+                Column(Modifier.clip(RoundedCornerShape(20.dp)).background(c.bgPrimary).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    VoiceGuideButton(vm)
+                    androidx.compose.material3.TextButton(onClick = { host.presentation = VoiceHost.Presentation.Bar }) {
+                        Text("Dock in chat", color = c.textPrimary)
+                    }
+                    androidx.compose.material3.TextButton(onClick = { host.end()?.let(onEnd) }) {
+                        Text("End voice", color = AllternitStatic.StatusError)
+                    }
+                }
+            } else if (vm.guideNext) {
+                Box(Modifier.clip(CircleShape).background(c.bgPrimary)) { VoiceGuideButton(vm) }
+            } else {
+                vm.statusLine?.let { Text(it, color = c.textPrimary, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(c.bgPrimary).padding(8.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceGuideButton(vm: VoiceModeViewModel) {
+    val c = AllternitTheme.colors
+    androidx.compose.material3.TextButton(
+        onClick = { vm.guideNext = !vm.guideNext },
+        enabled = !vm.isMuted && !vm.isConnecting,
+        modifier = Modifier.testTag("voiceGuide"),
+    ) {
+        Text(if (vm.guideNext) "Guiding next question · Cancel" else "Guide next question",
+            color = if (vm.isMuted) c.textSecondary else c.textPrimary,
+            fontSize = 14.sp, fontWeight = if (vm.guideNext) FontWeight.Bold else FontWeight.Medium)
+    }
 }
 
 /** Where the bar's orb sits on screen (root coordinates): the full view's orb travels to and from here. */
@@ -783,6 +870,9 @@ fun VoiceFullSlot(host: VoiceHost, onEnd: (Int) -> Unit, bot: VoiceBot? = null) 
     val vm = host.viewModel
     val last = remember { arrayOfNulls<VoiceModeViewModel>(1) }
     if (vm != null) last[0] = vm
+    if (host.presentation == VoiceHost.Presentation.Floating && vm != null) {
+        VoiceFloatingControls(host, vm, onEnd)
+    }
     val visible = host.presentation == VoiceHost.Presentation.Full && vm != null
     BackHandler(enabled = visible) { host.presentation = if (host.isActive) VoiceHost.Presentation.Bar else VoiceHost.Presentation.None }
     val reduce = rememberReduceMotion()

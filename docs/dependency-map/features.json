@@ -749,10 +749,15 @@
       "label": "Speech: conversation and dictation",
       "product": "product:voice",
       "status": "building",
-      "description": "Talk to agents by voice on any device, with a full-screen orb mode and an in-session call bar.",
+      "description": "Talk to agents by voice on any device, with full-screen, docked and floating voice controls.",
       "touches": [
         "allternit-ai/src/components/voice",
         "allternit-ai/src/lib/voice",
+        "allternit/surfaces/allternit-desktop/src/main/voice-float.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/Voice/VoiceHost.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/docs/guides/voice.mdx",
+        "allternit/surfaces/docs/surfaces/voice.mdx",
         "allternit/cmd/allternit-api/src/voice_*",
         "allternit/cmd/allternit-cloud-api/src/routes/voice_*",
         "allternit/services/voice",
@@ -834,6 +839,41 @@
         "allternit/surfaces/docs/guides/bot-voice-on-linked-phone.mdx",
         "allternit/surfaces/docs/guides/voice-call-runtime-routes.mdx",
         "allternit/surfaces/docs/tools/voice-calls.mdx"
+      ]
+    },
+    {
+      "id": "feature:screen-guidance",
+      "label": "Point out a control in the computer viewer",
+      "evidence": [
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit-ai/src/components/computers/AgentCursorOverlay.tsx"
+      ],
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "Show a temporary ring over a labelled zoom observation without moving the real pointer.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset/adapter.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/prompt/computer-use.txt",
+        "allternit-ai/src/components/computers/AgentCursorOverlay.tsx",
+        "allternit-ai/src/components/voice",
+        "allternit-ai/src/lib/voice",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/ViewModels/VoiceModeViewModel.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/docs/guides/voice.mdx",
+        "allternit/surfaces/docs/surfaces/voice.mdx",
+        "allternit-ai/src/lib/agent-cursor",
+        "allternit/surfaces/allternit-mobile/ios/Features/ACI/Views/ACIAgentRunView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer",
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/surfaces/docs/tools/computer-use.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-16",
+          "note": "Quick and full voice can request guidance for one spoken turn. Reuse the authorized zoom path and masked step. Guidance does not grant input or change session permissions."
+        }
       ]
     },
     {

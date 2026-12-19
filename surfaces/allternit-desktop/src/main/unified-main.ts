@@ -118,6 +118,7 @@ import { installTeachRecorder, registerTeachHotkey, abortTeach } from './teach-r
 import { createIslandHotkey, type IslandHotkeyStatus } from './island-hotkey.js';
 import { createIslandBarWindow, isIslandBarDeepLink, islandBarDeepLinkQuery } from './island-bar-window.js';
 import { clampControlBadge, controlTrayTitle, controlTrayTooltip, createControlTrayWindow, parseOpenControl, type OpenControlDetail } from './control-tray-window.js';
+import { installVoiceFloat } from './voice-float.js';
 import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js';
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
@@ -1011,6 +1012,8 @@ const agentCursorWindow = installAgentCursorWindow({
   origin: () => activePlatformUrl,
   preload: join(__dirname, '../preload/index.js'),
 });
+
+installVoiceFloat(() => mainWindow);
 
 // Status pill on the agent's Safari window, Safari profile card, and the
 // native "needs you" notices (also fed by the Chrome extension bridge).

@@ -1815,6 +1815,16 @@ contextBridge.exposeInMainWorld('allternitAgentCursor', {
   },
 });
 
+contextBridge.exposeInMainWorld('allternitVoiceFloat', {
+  update: (state: unknown) => ipcRenderer.send('voice-float:update', state),
+  hide: (token: string) => ipcRenderer.send('voice-float:hide', token),
+  onAction: (callback: (token: string, action: string) => void) => {
+    const listener = (_event: IpcRendererEvent, token: string, action: string) => callback(token, action);
+    ipcRenderer.on('voice-float:action', listener);
+    return () => ipcRenderer.removeListener('voice-float:action', listener);
+  },
+});
+
 // The agent status pill, Safari profile card and native "needs you" notices.
 // Main accepts these only from the agent cursor window's main frame; that page
 // owns the lease and the run, so pill clicks come back through onAction.
