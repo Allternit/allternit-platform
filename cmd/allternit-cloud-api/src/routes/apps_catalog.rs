@@ -135,6 +135,12 @@ fn consent(m: &Value) -> Value {
             j["consent"].as_str().unwrap_or_default(),
         );
     }
+    if m["served_from"]["kind"] == "site" {
+        add(
+            "game.site",
+            "Play from the game’s own site. Saves stay on this device for now.",
+        );
+    }
     if c["speech"]["interpret"] == true || m["host_view"] == "interpret" {
         add(
             "speech.interpret",
@@ -332,13 +338,46 @@ async fn policy(db: &mut PgConnection, org: Option<&str>, m: &Value) -> Result<(
     Ok(())
 }
 
+// Only allow the two approved first-party game sites. A deployment alias
+// also needs a configured Pages project, never a caller-selected project.
+fn site_manifest(slug: &str, version: &str, site: &Value) -> Result<Value> {
+    let (origin, project) = match slug {
+        "gizzi-rpg" => ("https://gizzirpg.allternit.com", "ALLTERNIT_RPG_PAGES_PROJECT"),
+        "gizzi-brawl" => ("https://brawl.allternit.com", "ALLTERNIT_BRAWL_PAGES_PROJECT"),
+        _ => return Err(denied()),
+    };
+    if site["kind"] != "site" || site["origin"] != origin {
+        return Err(denied());
+    }
+    let tag = field(site, "release")?;
+    if tag.len() > 80 || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        return Err(bad("Invalid game tag."));
+    }
+    let mut source = json!({"kind":"site","origin":origin,"release":tag});
+    if let Some(value) = site.get("pinned_url") {
+        let project = std::env::var(project).map_err(|_| denied())?;
+        let url = value.as_str().ok_or_else(denied)?;
+        let deployment = url
+            .strip_prefix("https://")
+            .and_then(|s| s.strip_suffix(format!(".{project}.pages.dev/").as_str()))
+            .ok_or_else(denied)?;
+        if deployment.len() != 8 || !deployment.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(denied());
+        }
+        source["pinned_url"] = value.clone();
+    }
+    Ok(
+        json!({"version":version,"tier":"app","served_from":source,"capabilities":{},"frame_allow":["fullscreen","gamepad","autoplay"]}),
+    )
+}
+
 async fn publish(State(s): App, h: HeaderMap, Path(slug): Path<String>, Json(body): Json<Value>) -> Result<Response> {
     let caller = who(&s, &h).await?;
     if !crate::auth::is_admin_user(&caller.id) || super::runtime_pairing::device_token_from_headers(&h).is_some() {
         return Err(denied());
     }
     let key = RequestKey::parse(&caller.id, format!("publish/{slug}"), &h, &body)?;
-    let id = field(&body, "bundle_id")?;
+
     let version = field(&body, "version")?;
     let notes = body["notes"]
         .as_str()
@@ -362,34 +401,50 @@ async fn publish(State(s): App, h: HeaderMap, Path(slug): Path<String>, Json(bod
         return Ok(reply(StatusCode::CREATED, v));
     }
     tx.commit().await?;
-    let (digest,entry_hash,entry_size):(String,String,i64)=sqlx::query_as(
+    let (id, digest, m, html) = if let Some(site) = body.get("served_from") {
+        if body.get("bundle_id").is_some() {
+            return Err(bad("Choose one release source."));
+        }
+        let manifest = site_manifest(&slug, version, site)?;
+        (
+            None,
+            None,
+            manifest,
+            String::from("<p>Open this game in the signed-in Allternit workspace.</p>"),
+        )
+    } else {
+        let id = field(&body, "bundle_id")?;
+        let (digest,entry_hash,entry_size):(String,String,i64)=sqlx::query_as(
  "SELECT b.manifest_sha256,f.sha256,f.size_bytes FROM app_bundles b JOIN app_bundle_files f ON f.bundle_id=b.id AND f.path=b.entry WHERE b.id=$1 AND b.owner_id=$2 AND b.state='committed' AND b.staff AND f.mime='text/html' AND b.manifest_sha256 IS NOT NULL")
  .bind(id).bind(&caller.id).fetch_optional(&s.db).await?.ok_or_else(missing)?;
-    if entry_size <= 0 || entry_size > MAX_BODY_BYTES as i64 {
-        return Err(bad("The private entry must fit in a page."));
-    }
-    let store = R2Client::from_env().map_err(|_| unavailable())?;
-    let m = bundles::read_manifest(&store, &digest).await.map_err(|_| unavailable())?;
-    if m["version"] != version
-        || (m.get("host_view").is_some()
-            && (slug != "interpret" || m["host_view"] != "interpret" || m["capabilities"]["speech"]["interpret"] != true))
-    {
-        return Err(bad("Check the release version and host view."));
-    }
-    let html = store
-        .get_bounded(bundles::BUCKET, &bundles::blob_key(&entry_hash), entry_size as usize)
-        .await
-        .map_err(|_| unavailable())?
-        .ok_or_else(unavailable)?;
-    if html.len() != entry_size as usize || hash(&html) != entry_hash {
-        return Err(unavailable());
-    }
-    let html = String::from_utf8(html).map_err(|_| bad("The app entry must be UTF-8."))?;
+        if entry_size <= 0 || entry_size > MAX_BODY_BYTES as i64 {
+            return Err(bad("The private entry must fit in a page."));
+        }
+        let store = R2Client::from_env().map_err(|_| unavailable())?;
+        let m = bundles::read_manifest(&store, &digest).await.map_err(|_| unavailable())?;
+        if m["version"] != version
+            || (m.get("host_view").is_some()
+                && (slug != "interpret" || m["host_view"] != "interpret" || m["capabilities"]["speech"]["interpret"] != true))
+        {
+            return Err(bad("Check the release version and host view."));
+        }
+        let html = store
+            .get_bounded(bundles::BUCKET, &bundles::blob_key(&entry_hash), entry_size as usize)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        if html.len() != entry_size as usize || hash(&html) != entry_hash {
+            return Err(unavailable());
+        }
+        let html = String::from_utf8(html).map_err(|_| bad("The app entry must be UTF-8."))?;
+        (Some(id), Some(digest), m, html)
+    };
     let mut tx = s.db.begin().await?;
     if let Some(v) = key.previous(&mut tx).await? {
         return Ok(reply(StatusCode::CREATED, v));
     }
-    sqlx::query_scalar::<_, String>(
+    if let Some(id) = id {
+        sqlx::query_scalar::<_, String>(
         "SELECT id FROM app_bundles WHERE id=$1 AND state='committed' AND manifest_sha256=$2 AND owner_id=$3 AND staff FOR SHARE",
     )
     .bind(id)
@@ -398,6 +453,7 @@ async fn publish(State(s): App, h: HeaderMap, Path(slug): Path<String>, Json(bod
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(missing)?;
+    }
     if let Some(c) = body.get("create") {
         sqlx::query("INSERT INTO catalog_apps(id,slug,name,icon_set,category,blurb,availability) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(slug) DO NOTHING")
  .bind(format!("cat_{}",hex::encode(rand::random::<[u8;6]>()))).bind(&slug).bind(field(c,"name")?).bind(field(c,"icon_set")?).bind(field(c,"category")?).bind(field(c,"blurb")?).bind(scope.unwrap_or("staff")).execute(&mut *tx).await?;
@@ -534,7 +590,7 @@ struct Release {
     name: String,
     availability: String,
     version: String,
-    bundle_id: String,
+    bundle_id: Option<String>,
     manifest: Value,
     tier: String,
     entry_html: String,
@@ -555,12 +611,20 @@ async fn apply(db: &mut PgConnection, owner: &str, org: Option<&str>, id: &str, 
     }
     crate::artifacts::sharing::validate_capabilities(&runtime)?;
     let grants = artifacts::artifact_runtime::capability_set(&snapshot);
-    let copy = bundles::copy_for_install(db, &r.bundle_id, owner, Utc::now())
-        .await
-        .map_err(|_| unavailable())?;
-    if copy.manifest_sha256 != hash(bundles::canonical_json(&r.manifest).as_bytes()) {
+    let (bundle_id, meta) = if let Some(source) = r.bundle_id.as_deref() {
+        let copy = bundles::copy_for_install(db, source, owner, Utc::now())
+            .await
+            .map_err(|_| unavailable())?;
+        if copy.manifest_sha256 != hash(bundles::canonical_json(&r.manifest).as_bytes()) {
+            return Err(unavailable());
+        }
+        let meta = json!({"bundle_id":copy.bundle_id,"manifest_sha256":copy.manifest_sha256});
+        (Some(copy.bundle_id), meta)
+    } else if r.manifest["served_from"]["kind"] == "site" {
+        (None, json!({"catalog_site":true}))
+    } else {
         return Err(unavailable());
-    }
+    };
     if prior == 0 {
         sqlx::query("INSERT INTO artifacts(id,owner_id,org_id,kind,title,origin,app_name,app_slug,app_install_scope,catalog_app_id,visibility)
  VALUES($1,$2,$3,'page',$4,'{\"surface\":\"catalog\"}'::jsonb,$4,$5,'private',$6,'private')")
@@ -570,13 +634,13 @@ async fn apply(db: &mut PgConnection, owner: &str, org: Option<&str>, id: &str, 
     // A self-contained private page is served by the existing authenticated host.
     // Its manifest and source bundle are retained in the immutable release tables.
     sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,meta,size_bytes,sha256,author_id) VALUES($1,$2,$3,'text/html',$4,$5,$6,$7)")
- .bind(id).bind(n).bind(&r.entry_html).bind(json!({"bundle_id":copy.bundle_id,"manifest_sha256":copy.manifest_sha256})).bind(r.entry_html.len() as i32).bind(hash(r.entry_html.as_bytes())).bind(owner).execute(&mut *db).await?;
+ .bind(id).bind(n).bind(&r.entry_html).bind(meta).bind(r.entry_html.len() as i32).bind(hash(r.entry_html.as_bytes())).bind(owner).execute(&mut *db).await?;
     sqlx::query("INSERT INTO catalog_versions(artifact_id,version,app_id,release,bundle_id) VALUES($1,$2,$3,$4,$5)")
         .bind(id)
         .bind(n)
         .bind(&r.app_id)
         .bind(&r.version)
-        .bind(&copy.bundle_id)
+        .bind(&bundle_id)
         .execute(&mut *db)
         .await?;
     let changed=sqlx::query("UPDATE artifacts SET current_version=$3,app_pinned_version=$3,app_permission_tier=$4,capabilities=$5,app_capability_snapshot=$6,catalog_release=$7,catalog_diverged=false,updated_at=now() WHERE id=$1 AND owner_id=$2 AND catalog_app_id=$8 AND visibility='private' AND app_install_scope='private'")
@@ -599,6 +663,7 @@ fn same_permissions(a: &Value, b: &Value) -> bool {
         "consent",
         "host_view",
         "saves",
+        "served_from",
         "frame_allow",
         "csp_connect",
     ]
@@ -754,6 +819,13 @@ mod tests {
         json!({"release":"1.0.0","tier":"app","text_version":"consent/1","capabilities":["storage"],"accepted_at":"2026-12-19T00:00:00Z"})
     }
 
+    #[test]
+    fn game_source_is_not_a_general_url_launcher() {
+        let site = json!({"kind":"site","origin":"https://brawl.allternit.com","release":"review"});
+        assert!(site_manifest("gizzi-brawl", "1.0.0", &site).is_ok());
+        assert!(site_manifest("gizzi-rpg", "1.0.0", &site).is_err());
+        assert!(site_manifest("other", "1.0.0", &site).is_err());
+    }
     #[test]
     fn permission_changes_require_review() {
         let m = manifest();

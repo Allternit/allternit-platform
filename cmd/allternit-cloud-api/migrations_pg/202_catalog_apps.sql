@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS catalog_apps (
 CREATE TABLE IF NOT EXISTS catalog_app_releases (
   app_id        TEXT NOT NULL REFERENCES catalog_apps(id),
   version       TEXT NOT NULL CHECK (version ~ '^[0-9]+\.[0-9]+\.[0-9]+$'),
-  bundle_id     TEXT NOT NULL REFERENCES app_bundles(id),
+  bundle_id     TEXT REFERENCES app_bundles(id),
   tier          TEXT NOT NULL CHECK (tier IN ('browser', 'app', 'full')),
   capabilities  JSONB NOT NULL DEFAULT '{}',       -- AppCapabilitySnapshot (+ computer, speech, session; §5.4)
   jobs          JSONB NOT NULL DEFAULT '[]',       -- manifest jobs[] (§4.1)
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS catalog_app_releases (
   notes         TEXT NOT NULL DEFAULT '',          -- shown in "Update available"
   published_by  TEXT NOT NULL,
   published_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (bundle_id IS NOT NULL OR coalesce(manifest->'served_from'->>'kind' = 'site',false)),
   PRIMARY KEY (app_id, version)
 );
 -- Rows never change after they are written.
@@ -77,7 +78,7 @@ CREATE TABLE IF NOT EXISTS catalog_requests (
 CREATE INDEX IF NOT EXISTS catalog_requests_expiry ON catalog_requests(expires_at);
 CREATE TABLE IF NOT EXISTS catalog_versions (
  artifact_id text NOT NULL, version integer NOT NULL, app_id text NOT NULL, release text NOT NULL,
- bundle_id text NOT NULL REFERENCES app_bundles(id),
+ bundle_id text REFERENCES app_bundles(id),
  PRIMARY KEY (artifact_id,version),
  FOREIGN KEY (artifact_id,version) REFERENCES artifact_versions(artifact_id,version) ON DELETE CASCADE,
  FOREIGN KEY (app_id,release) REFERENCES catalog_app_releases(app_id,version)

@@ -40,3 +40,9 @@ Automatic updates skip pinned copies, edited copies, changed permissions and red
 ## Staff releases
 
 Use an approved staff account and a [committed app bundle](/api/app-bundles). Send `POST /api/v1/staff/catalog/{slug}/releases` with `bundle_id`, `version`, `notes` and `availability`. Include `create` with `name`, `icon_set`, `category` and `blurb` for a new entry. Start with `staff`. The private viewer requires a self-contained UTF-8 HTML entry within the artifact page limit. Separate assets and background execution need their own runtime support. The viewer accepts a native view only when the server verifies the installed version against an approved release.
+
+### Game sites
+
+For approved `gizzi-rpg` and `gizzi-brawl` releases, send `served_from` in place of `bundle_id`. It contains `kind` set to `site`, the game’s exact HTTPS `origin` and a game-owner-supplied `release` tag. The only origins are `https://gizzirpg.allternit.com` and `https://brawl.allternit.com`, respectively. The optional `pinned_url` must match an eight-hex-digit deployment under the configured `ALLTERNIT_RPG_PAGES_PROJECT` or `ALLTERNIT_BRAWL_PAGES_PROJECT`. Without a pin, the live site can change independently of the recorded tag.
+
+Only an authorized, unedited private copy receives the launch descriptor. Site releases allocate no bundle. Game saves remain device-only until a separate bridge is enabled and verified.
