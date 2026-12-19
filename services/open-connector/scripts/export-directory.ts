@@ -17,6 +17,40 @@ interface Row {
   auth: string;
   interactive?: boolean;
   server_url?: string;
+  connector_id?: string;
+  runs_on?: "computer";
+  preset?: MailPreset;
+  setup?: Setup;
+}
+
+interface MailPreset {
+  imapHost: string;
+  imapPort: number;
+  imapTls: "ssl" | "starttls";
+  smtpHost: string;
+  smtpPort: number;
+  smtpTls: "ssl" | "starttls";
+}
+
+interface Setup {
+  steps: string[];
+  links: Array<{ label: string; url: string }>;
+}
+
+// Catalog-only entries that connect through another connector (Yahoo, iCloud
+// and Proton mail over generic_email). They live in the curated file's
+// `catalogExtras`, which the design catalog does not read, so they survive a
+// regeneration without showing up as design connectors.
+interface CatalogExtra {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  auth: string;
+  connector_id: string;
+  runs_on?: "computer";
+  preset?: MailPreset;
+  setup?: Setup;
 }
 
 function blurb(text: string | undefined): string {
@@ -38,6 +72,7 @@ async function build(): Promise<string> {
   }
   const curated = JSON.parse(await readFile(curatedPath, "utf8")) as {
     connectors: Array<{ id: string; name: string; category?: string; description?: string; auth?: { provider?: string } }>;
+    catalogExtras?: CatalogExtra[];
   };
   for (const c of curated.connectors) {
     rows.set(c.id, {
@@ -46,6 +81,20 @@ async function build(): Promise<string> {
       category: c.category ?? rows.get(c.id)?.category ?? "Other",
       blurb: blurb(c.description),
       auth: c.auth?.provider ?? rows.get(c.id)?.auth ?? "no_auth",
+    });
+  }
+  for (const x of curated.catalogExtras ?? []) {
+    if (!rows.has(x.connector_id)) throw new Error(`catalogExtras ${x.id}: connector ${x.connector_id} is not in the directory`);
+    rows.set(x.id, {
+      id: x.id,
+      name: x.name,
+      category: x.category,
+      blurb: blurb(x.description),
+      auth: x.auth,
+      connector_id: x.connector_id,
+      ...(x.runs_on ? { runs_on: x.runs_on } : {}),
+      ...(x.preset ? { preset: x.preset } : {}),
+      ...(x.setup ? { setup: x.setup } : {}),
     });
   }
   rows.set("allternit-delivery", {id:"allternit-delivery", name:"Delivery crew", category:"Operations", blurb:"Order photos, booking, routes, truck loads and exact customer text review.", auth:"session", interactive:true, server_url:"https://api.allternit.com/mcp/delivery"});
