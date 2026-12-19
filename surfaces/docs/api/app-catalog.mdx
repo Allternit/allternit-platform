@@ -1,0 +1,42 @@
+---
+title: App catalog
+description: Browse available apps, approve a release, track an installation and update a private copy.
+---
+
+**In development.** The catalog needs cloud API migration 202, bundle storage and an approved release. An empty catalog is valid.
+
+## Read an app
+
+`GET /api/v1/apps/catalog` returns `items` and `next_cursor`. Supply `q`, `category`, `cursor` and `limit` as needed. Anonymous requests see public entries only. A workspace session adds eligible entries and the caller's install state. Keep these responses private.
+
+`GET /api/v1/apps/catalog/{slug}` adds `consent.lines` and `consent.capabilities`. Display the full lines before asking for approval. If the detail request fails, retry it before installing.
+
+## Install and cancel
+
+Send a signed-in `POST /api/v1/apps/catalog/{slug}/install` with JSON like the example below. Use the actual release, requested tier, full list of capability IDs and time of approval.
+
+```json
+{
+  "consent": {
+    "release": "1.0.0",
+    "text_version": "consent/1",
+    "tier": "app",
+    "capabilities": ["storage"],
+    "accepted_at": "2026-12-19T01:00:00Z"
+  }
+}
+```
+
+Include a unique `Idempotency-Key` on install, update and staff release requests. Reuse it only when retrying the same body. The install response includes `job_id`, `artifact_id` and `state`. Wait for `ready` before opening the copy.
+
+Read `GET /api/v1/apps/install-jobs/{id}` as JSON or request `text/event-stream` for `progress` and `done`. Reconnect by job ID. Closing a sheet leaves the job running. Only `POST /api/v1/apps/install-jobs/{id}/cancel` cancels an active job. If the job already finished, refresh its status.
+
+## Updates
+
+Send `POST /api/v2/artifacts/{id}/catalog/update` with `expected_version` (the current artifact version) and `to_release` (the latest catalog version). On `consent_required`, show the updated permissions and submit a new request with the approved `consent`. On `stale_version`, refresh before retrying. An explicit update replaces the current content. Prior versions remain in history.
+
+Automatic updates skip pinned copies, edited copies, changed permissions and reduced grants. Account and organization policies still apply.
+
+## Staff releases
+
+Use an approved staff account and a [committed app bundle](/api/app-bundles). Send `POST /api/v1/staff/catalog/{slug}/releases` with `bundle_id`, `version`, `notes` and `availability`. Include `create` with `name`, `icon_set`, `category` and `blurb` for a new entry. Start with `staff`. The private viewer requires a self-contained UTF-8 HTML entry within the artifact page limit. Separate assets and background execution need their own runtime support. The viewer accepts a native view only when the server verifies the installed version against an approved release.

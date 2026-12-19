@@ -302,6 +302,10 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
             "link":"/app/vendor/delivery","first_party":true,"connector_id":"allternit-delivery",
             "ui_resource":"ui://allternit/delivery","capability_snapshot":{"location":true}}));
     }
+    // A catalog outage must not hide the ordinary shelf.
+    if let Err(error) = super::apps_catalog::decorate_shelf(&state.db, &caller.user_id, &mut yours).await {
+        tracing::warn!(%error, "catalog metadata unavailable");
+    }
     let shortcuts: Vec<String> = sqlx::query_scalar(
         "SELECT key FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-nav:%' AND value='true'::jsonb",
     ).bind(&caller.user_id).fetch_all(&state.db).await?;
