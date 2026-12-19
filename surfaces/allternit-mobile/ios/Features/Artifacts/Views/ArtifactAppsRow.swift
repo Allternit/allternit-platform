@@ -225,6 +225,7 @@ private struct AccountWorkspaceSettings: View {
     @State private var retryOffline = false
     @State private var pendingMessage: String?
     @State private var widgetMessage: String?
+    @State private var widgetChoices: [ArtifactsV2Client.WidgetChoice] = []
 
     private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
         Picker(name, selection: selection) {
@@ -255,20 +256,32 @@ private struct AccountWorkspaceSettings: View {
                         }
                     }
                     Section("Home screen widget") {
-                        Text("Connect the most recently changed widget for this app. It replaces the current selection on this phone for 30 days.")
-                        Button("Connect latest widget") {
+                        Text("Choose one widget. This replaces the current selection on this phone for 30 days.")
+                        Button("Load my widgets") {
                             busy = true
                             Task {
                                 defer { busy = false }
                                 do {
-                                    let name = try await ArtifactsV2Client.shared.connectWidget(id: row.ref)
-                                    WidgetCenter.shared.reloadTimelines(ofKind: "AllternitAccountWidget")
-                                    widgetMessage = "Connected " + name + ". Add App widget from the widget picker."
-                                } catch {
-                                    widgetMessage = "Could not connect. Create a widget in app settings on the web, then try again."
-                                }
+                                    widgetChoices = try await ArtifactsV2Client.shared.widgetChoices(id: row.ref)
+                                    widgetMessage = widgetChoices.isEmpty ? "Create a widget in the web workspace first." : nil
+                                } catch { widgetChoices = []; widgetMessage = "Could not load widgets. Try again." }
                             }
                         }.disabled(busy)
+                        ForEach(widgetChoices) { widget in
+                            Button("Connect " + widget.name) {
+                                busy = true
+                                Task {
+                                    defer { busy = false }
+                                    do {
+                                        let name = try await ArtifactsV2Client.shared.connectWidget(id: row.ref, widget: widget.id)
+                                        WidgetCenter.shared.reloadTimelines(ofKind: "AllternitAccountWidget")
+                                        widgetMessage = "Connected " + name + ". Add App widget from the widget picker."
+                                    } catch {
+                                        widgetMessage = "Could not connect. Create a widget in app settings on the web, then try again."
+                                    }
+                                }
+                            }.disabled(busy)
+                        }
                         if let widgetMessage { Text(widgetMessage) }
                     }
                     if current.owner && ownerMode {

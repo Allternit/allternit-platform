@@ -76,18 +76,28 @@ Apply migrations 201 and 203 and configure the edge described above. Use a
 private page app with private install scope and App or Full tier. After
 reviewing the committed folder, send the owner session to
 `POST /api/v2/artifacts/:id/bundle-private` with `bundle_id`,
-`expected_version` and `reviewed_code: true`. A stale revision returns 409.
-Installation advances the version on the same slug and keeps existing grants.
+`expected_version`, `reviewed_code: true` and `grants`. A stale revision returns 409.
+Installation advances the published version on the same slug. The release
+has no runtime access by default. Select `storage`, `ai` or exact
+`connector:service/tool` names within the current and published capabilities.
+Only Full permits connector calls, `computer` and `tasks`. Review `session`
+and `interpret_sheet` separately. V204 preserves V203 mappings with empty
+grants until a reviewed install. Keep prior releases available to pinned viewers.
 The version contains a placeholder. It contains no file access credential.
 
-The signed-in workspace calls `POST /api/v2/artifacts/:id/bundle-launch`.
+The signed-in workspace calls `POST /api/v2/artifacts/:id/bundle-launch`
+with the selected integer `version`. Reject mismatches. A stale selection
+returns 409 or an unavailable release. Use the returned grants as an upper
+bound. Before dispatch, POST `version`, `host_id` and the exact `grant` to
+`/api/v2/artifacts/:id/bundle-check` and require 204. A network failure
+blocks private bridge calls, including cached reads.
 Load `/p/<bundle_id>/<token>/index.html` at the returned isolated host ID
 under `allternitusercontent.com`. File URLs grant read access for 30 minutes.
 Redact paths and lease headers from logs and telemetry. The Worker sends
 the token upstream as `X-Bundle-Lease`. The origin stores only its digest.
 Verify that an expired token, a different host, a changed pin and an unrelated
-account fail. Replacing a private release or deleting hosting invalidates
-its leases. This cannot stop code that is already running.
+account fail. A lease only works while its release matches the effective
+installation pin or published version and hosting is enabled. This cannot stop code that is already running.
 
 Use relative file paths and include `<script src="/__allternit/runtime.js"></script>`
 before the app script. Await `window.allternit.ready` and use the declared
@@ -113,3 +123,14 @@ The default prints a plan. After release approval, `--sign` builds locally,
 checks the signer and writes an IPA or AAB plus SHA-256. Installation and
 store submissions require separate review. Keep customer source in its own
 workspace and use the same installed account app.
+
+
+### Linux workspace launcher
+
+Preview `surfaces/allternit-desktop/native/app-helper/linux/package-client.py`
+with `--slug`, `--name`, `--version`, `--maintainer`, `--icon` (PNG),
+`--fingerprint` (full signing fingerprint) and `--output`. On an approved
+Debian packaging machine, `--sign` creates a package, detached signature
+and SHA-256 file. Verify the signature against the approved key before
+installation. The launcher opens the account workspace via xdg-open and uses
+the user's browser session. It does not bundle the app or account credentials.

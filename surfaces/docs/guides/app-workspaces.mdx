@@ -64,8 +64,9 @@ show progress. A toggle can display your own on and off labels. Avoid personal
 or confidential information. Small sizes may omit lines. Editing preserves
 the current value. If another phone changed it, review the new state and edit again.
 
-After saving, open the same app's settings on iOS or Android. Choose **Connect
-latest widget**, then add **App widget** from the home screen picker. The phone
+After saving, open the same app's settings on iOS or in the native Android app.
+Load your widgets and choose **Connect** beside the one you want. Add **App widget**
+from the home screen picker. The Android Play web wrapper has no native widget receiver. The phone
 uses one selection at a time. Reconnect after 30 days. To disconnect all phones
 without losing your count or toggle, revoke device access in the web widget list.
 A phone may show the last value until its next refresh.
@@ -74,7 +75,11 @@ A phone may show the last value until its next refresh.
 
 For an app you own with storage enabled, set **Live data key** to a name like
 `sales`. The widget reads your personal `widget.sales` record. Open the widget
-details to refresh a value or enter up to 24 numbers like `[3,5,8]` for a chart.
+details to refresh a value. Add up to three different keys for extra readings.
+Changing a key disconnects existing phone grants. Use **Timed messages** to
+set up to 24 messages. The most recent due message appears on the next refresh.
+Review tool or AI output before copying it to a reading. Saving a reading
+requires a separate confirmation. You can enter up to 24 numbers like `[3,5,8]` for a chart.
 An open, visible workspace refreshes the reading every minute. Phone updates
 depend on the operating system. Changing the key disconnects existing phones.
 
@@ -102,7 +107,10 @@ uncertain publish response.
 
 On a configured host, the owner of a private App or Full tier app can verify
 a folder and choose **Install private release**. Check every script before
-confirming. It can use the app's existing permissions. Reopen the same app in
+confirming. Start with no access and select only what this version needs.
+Review the added and removed permissions. A static upload cannot enable
+these features on its own. If you locked an older version, unlock it to follow
+the published version. Reopen the same app in
 the signed-in workspace. Keep temporary file URLs private. Reopen after 30
 minutes for a fresh session. Disable hosting to stop further file requests.
 Close running copies separately.
@@ -154,10 +162,45 @@ tab retries once a minute when the browser allows it. A newer local save can rep
 for the same key and revision. The app still receives the original failure.
 Reconnect, return to the tab, reopen the app or press **Retry** to sync.
 Conflicts leave the affected keys pending while unrelated saves continue.
-Choose **Review pending saves** to discard individual entries. Disabling
+Choose **Review pending saves** and **Compare copies**. Read both versions
+before keeping the account copy or replacing it with the device copy. After
+an app update the older device copy cannot overwrite the new version. Disabling
 recovery clears pending writes and offline copies. Shared writes, deletions and external actions
 never retry automatically. Recovery requires browser storage and Web Locks.
 
 Use **Back up display settings** to download your saved preferences or owner
 defaults. Load a file to review its choices and save them explicitly. These
 files exclude app data, grants, credentials and session history.
+
+
+## Back up a record
+
+In **Storage**, choose **Back up a personal record**. Select a key, review the
+contents and choose a passphrase of at least 12 characters. Keep it separately.
+To restore, select the encrypted file in the same account, organization and app.
+Review the saved and current values before replacing anything. If someone changed
+the record, load it again. The file contains one saved value. Pending changes
+stay on the device. Avoid backing up secrets even if the key looks harmless.
+
+## Use a device reading
+
+On supported devices choose the service and characteristic for a single Bluetooth
+read. The connection closes after the read. Review any bytes before sending.
+For a blank NFC tag, check the text and confirm the write. Writing a tag does
+not share its text with the app. Where available, the activity panel records
+the source and time of an inbox share. The activity entry excludes its contents.
+
+## Control requests from a private release
+
+Start in **Watch only** with zero daily requests. To let a Full release request
+work, review its computer or task permission, save a named manual job and
+choose an available computer and bot. Set the daily limit and choose an
+execution mode. Check the instruction, target and time on each request,
+including in Auto. Requests count over 24 hours even when execution fails.
+A request limit does not cap the amount a job can spend.
+
+**Stop app jobs** blocks new requests for this version and attempts to stop
+its running and scheduled requests. Check Automation Tasks if a computer is
+offline. Separately created recurring routines continue. Resume explicitly.
+An Interpret request opens the Allternit sheet. Only text you choose to share
+returns to the app. Close without sharing to cancel.

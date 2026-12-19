@@ -29,6 +29,9 @@ pub(super) fn routes() -> Router<Arc<ApiState>> {
 struct Layout {
     lines: Vec<String>,
     metric: Option<String>,
+    sources: Vec<String>,
+    #[serde(default)]
+    timeline: Vec<TimedLabel>,
     button: String,
     goal: Option<i64>,
     step: Option<i64>,
@@ -36,15 +39,39 @@ struct Layout {
     off: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimedLabel {
+    at: String,
+    text: String,
+}
 impl Layout {
     fn validate(&self, kind: &str) -> Result<()> {
-        if self.metric.as_deref().is_some_and(|s| {
-            s.is_empty()
-                || s.len() > 64
-                || !s
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        }) {
+        if self.timeline.len() > 24
+            || self.timeline.iter().any(|item| {
+                chrono::DateTime::parse_from_rfc3339(&item.at).is_err()
+                    || item.text.is_empty()
+                    || item.text.chars().count() > 80
+                    || item.text.chars().any(char::is_control)
+            })
+        {
+            return Err(invalid());
+        }
+        let names = self
+            .metric
+            .iter()
+            .chain(self.sources.iter())
+            .collect::<Vec<_>>();
+        if self.sources.len() > 3
+            || names.iter().collect::<std::collections::HashSet<_>>().len() != names.len()
+            || names.iter().any(|s| {
+                s.is_empty()
+                    || s.len() > 64
+                    || !s
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+        {
             return Err(invalid());
         }
         if self.lines.len() > 4
@@ -109,6 +136,25 @@ impl Widget {
         } else {
             "Turn on".into()
         };
+        let mut lines = lines;
+        let now = chrono::Utc::now();
+        if let Some((_, text)) = self
+            .layout
+            .timeline
+            .iter()
+            .filter_map(|t| {
+                Some((
+                    chrono::DateTime::parse_from_rfc3339(&t.at)
+                        .ok()?
+                        .with_timezone(&chrono::Utc),
+                    &t.text,
+                ))
+            })
+            .filter(|(at, _)| *at <= now)
+            .max_by_key(|(at, _)| *at)
+        {
+            lines.insert(0, text.clone());
+        }
         let progress = self
             .layout
             .goal
@@ -192,8 +238,6 @@ fn parse_widget(input: Create, slug: String) -> Result<Widget> {
         || name.chars().any(char::is_control)
         || !matches!(family, "small" | "medium" | "large")
         || spec["families"] != json!([family])
-        || spec.get("sources").is_some()
-        || spec.get("timeline").is_some()
         || spec["render"].get(family).is_none()
     {
         return Err(invalid());
@@ -208,10 +252,22 @@ fn parse_widget(input: Create, slug: String) -> Result<Widget> {
         }
         _ => return Err(invalid()),
     };
-    let layout: Layout = match spec.get("layout") {
+    let mut layout: Layout = match spec.get("layout") {
         Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
         None => Layout::default(),
     };
+    if let Some(items) = spec.get("sources") {
+        if spec["layout"].get("sources").is_some() {
+            return Err(invalid());
+        }
+        layout.sources = serde_json::from_value(items.clone()).map_err(|_| invalid())?;
+    }
+    if let Some(items) = spec.get("timeline") {
+        if spec["layout"].get("timeline").is_some() {
+            return Err(invalid());
+        }
+        layout.timeline = serde_json::from_value(items.clone()).map_err(|_| invalid())?;
+    }
     layout.validate(kind)?;
     Ok(Widget {
         layout,
@@ -300,12 +356,35 @@ async fn snapshot(
             .ok_or_else(ArtifactError::not_found)?;
     let widget = decode(row)?;
     let mut snapshot = widget.snapshot();
-    if let Some(metric) = widget.layout.metric.as_deref() {
+    snapshot["summary"]["readings"] = json!({});
+    for metric in widget
+        .layout
+        .metric
+        .iter()
+        .chain(widget.layout.sources.iter())
+    {
         let value = metric_value(&state.db, &widget.app_artifact_id, &owner, metric).await?;
-        snapshot["summary"]["metric"] = value.clone();
+        snapshot["summary"]["readings"][metric.as_str()] = value.clone();
+        if widget.layout.metric.as_ref() == Some(metric) {
+            snapshot["summary"]["metric"] = value.clone();
+        }
+        // Legacy WidgetKit and Glance clients already show summary lines.
+        // Keep the first metric in its own slot and project the others here.
+        if widget.layout.metric.as_ref() != Some(metric) {
+            if let Some(lines) = snapshot["summary"]["lines"].as_array_mut() {
+                let display = value["display"].as_str().unwrap_or("Unavailable");
+                let chart = value["chart"].as_str().unwrap_or("");
+                lines.push(json!(format!("{metric} · {display} {chart}").trim_end()));
+            }
+        }
         if let Some(children) = snapshot["families"][widget.family.as_str()]["c"].as_array_mut() {
             if let Some(display) = value["display"].as_str() {
-                children.push(json!({"t":"text","s":display}));
+                let text = if widget.layout.sources.is_empty() {
+                    display.to_owned()
+                } else {
+                    format!("{metric} · {display}")
+                };
+                children.push(json!({"t":"text","s":text}));
             }
             if value["points"].is_array() {
                 children.push(json!({"t":"spark","p":{"values":value["points"]}}));
@@ -386,6 +465,7 @@ async fn remove(
 struct Mint {
     app_artifact_id: String,
     device: String,
+    widget_id: Option<String>,
 }
 fn fingerprint(raw: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -408,8 +488,8 @@ async fn mint(
     }
     load_with_access(&state.db, &input.app_artifact_id, &user).await?;
     let mut tx = widget_lock(&state.db, &user.id).await?;
-    let row:Value=sqlx::query_scalar("SELECT value FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget:%' AND value->>'app_artifact_id'=$2 ORDER BY updated_at DESC LIMIT 1")
- .bind(&user.id).bind(input.app_artifact_id).fetch_optional(&mut *tx).await?.ok_or_else(ArtifactError::not_found)?;
+    let row:Value=sqlx::query_scalar("SELECT value FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget:%' AND value->>'app_artifact_id'=$2 AND ($3::text IS NULL OR value->>'id'=$3) ORDER BY updated_at DESC LIMIT 1")
+ .bind(&user.id).bind(input.app_artifact_id).bind(input.widget_id).fetch_optional(&mut *tx).await?.ok_or_else(ArtifactError::not_found)?;
     let widget = decode(row)?;
     let token = format!("wgt_{}", hex::encode(rand::random::<[u8; 32]>()));
     let grant = json!({"widget":widget.id,"digest":fingerprint(&token)});
@@ -492,7 +572,7 @@ async fn edit(
         },
         old.slug,
     )?;
-    if old.layout.metric != updated.layout.metric {
+    if old.layout.metric != updated.layout.metric || old.layout.sources != updated.layout.sources {
         // Existing phone grants never silently gain another record.
         sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget-token:%' AND value->>'widget'=$2")
             .bind(&user.id).bind(&id).execute(&mut *tx).await?;
@@ -605,6 +685,25 @@ fn display_metric(raw: &str) -> Option<Value> {
 }
 #[cfg(test)]
 mod metric_tests {
+    #[test]
+    fn widget_sources_are_named_and_bounded() {
+        let mut layout = super::Layout {
+            metric: Some("main".into()),
+            sources: vec!["alt".into()],
+            ..Default::default()
+        };
+        assert!(layout.validate("shortcut").is_ok());
+        layout.sources.push("main".into());
+        assert!(layout.validate("shortcut").is_err());
+        layout.sources = vec!["https://example.com".into()];
+        assert!(layout.validate("shortcut").is_err());
+        layout.sources.clear();
+        layout.timeline.push(super::TimedLabel {
+            at: "later".into(),
+            text: "new".into(),
+        });
+        assert!(layout.validate("shortcut").is_err());
+    }
     #[test]
     fn bounded_metrics() {
         assert_eq!(super::display_metric("[0,2,7]").unwrap()["chart"], "▁▃█");

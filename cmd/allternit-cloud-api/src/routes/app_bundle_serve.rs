@@ -8,8 +8,9 @@ pub(super) fn routes() -> Router<Arc<ApiState>> {
     Router::new()
         .route(
             "/api/v2/artifacts/:id/bundle-private",
-            post(private::install).layer(DefaultBodyLimit::max(1024)),
+            post(private::install).layer(DefaultBodyLimit::max(16384)),
         )
+        .route("/api/v2/artifacts/:id/bundle-check",post(private::check).layer(DefaultBodyLimit::max(2048)))
         .route("/api/v2/artifacts/:id/bundle-launch", post(private::launch))
         .route(
             "/api/v2/artifacts/:id/bundle",

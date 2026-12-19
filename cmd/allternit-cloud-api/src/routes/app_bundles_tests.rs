@@ -1,4 +1,4 @@
-//! App bundle routes against a test schema (migrations 042, 085, 201, 203). The dev
+//! App bundle routes against a test schema (migrations 042, 085, 201, 203, 204). The dev
 //! token is the caller (DEV_USER). Upload, commit and copy are covered against the
 //! store in `services/app_bundles_tests.rs`; these check what the HTTP caller gets.
 
@@ -16,6 +16,7 @@ async fn setup() -> Arc<ApiState> {
         include_str!("../../migrations_pg/085_artifacts_v2.sql"),
         include_str!("../../migrations_pg/201_app_bundles.sql"),
         include_str!("../../migrations_pg/203_private_app_runtime.sql"),
+        include_str!("../../migrations_pg/204_app_release_controls.sql"),
     ] {
         sqlx::raw_sql(&sql.replace("public.", ""))
             .execute(&state.db)
@@ -173,11 +174,16 @@ async fn private_install_does_not_disclose_other_owners_or_leave_revoked_leases(
     let (status, _) = call(&state, "POST", "/api/v2/artifacts/art_private/bundle-private",
         json!({"bundle_id":bundle, "reviewed_code":true, "expected_version":1})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    sqlx::query("INSERT INTO private_app_releases VALUES ('art_private','someone-else',1,$1)")
+    sqlx::query("INSERT INTO private_app_releases(artifact_id,owner_id,version,bundle_id) VALUES ('art_private','someone-else',1,$1)")
         .bind(bundle).execute(&state.db).await.unwrap();
     sqlx::raw_sql("INSERT INTO private_app_leases VALUES (repeat('a',32),repeat('b',64),'art_private',1,now());
-        DELETE FROM private_app_releases WHERE artifact_id='art_private';")
+        INSERT INTO private_app_releases(artifact_id,owner_id,version,bundle_id)
+        SELECT artifact_id,owner_id,2,bundle_id FROM private_app_releases WHERE artifact_id='art_private';
+        DELETE FROM private_app_releases WHERE artifact_id='art_private' AND version=2;")
         .execute(&state.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM private_app_leases")
+        .fetch_one(&state.db).await.unwrap(), 1);
+    sqlx::query("DELETE FROM private_app_releases WHERE artifact_id='art_private'").execute(&state.db).await.unwrap();
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM private_app_leases")
         .fetch_one(&state.db).await.unwrap(), 0);
 }

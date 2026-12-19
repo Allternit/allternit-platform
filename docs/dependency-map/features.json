@@ -8,6 +8,11 @@
       "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload and private site shortcuts.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
+        "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
+        "allternit-ai/src/lib/artifacts/runtime/types.ts",
+        "allternit-ai/src/lib/automation-api.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_agent_control.rs",
         "allternit-ai/src/components/artifacts/runtime/PrivateBundleFrame.tsx",
         "allternit/cmd/allternit-cloud-api/src/routes/private_app_runtime.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/app_bundle_serve.rs",

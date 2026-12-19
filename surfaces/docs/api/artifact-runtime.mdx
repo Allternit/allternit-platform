@@ -288,9 +288,9 @@ each), `button`, `on`, `off` (24 characters each), and counter-only integer
 to change the presentation without resetting the value. The behavior must
 stay the same. A stale version returns 409.
 
-An authenticated phone posts `app_artifact_id` and a device UUID in `device`
-to `/api/v1/widgets/tokens`. This selects the most recently updated widget for
-the app. Store the returned bearer token in protected device storage. Send it
+An authenticated phone posts `app_artifact_id`, `widget_id` and a device UUID
+in `device` to `/api/v1/widgets/tokens`. The selection must belong to this
+user and app. Omitting the ID selects the latest widget for older clients. Store the returned bearer token in protected device storage. Send it
 with `X-Widget-Device` only for that widget's snapshot and change routes.
 The grant expires after 30 days. Reconnecting replaces the grant for that device.
 With an account session, use `DELETE /api/v1/widgets/:id/tokens` to disconnect
@@ -323,3 +323,48 @@ finite numbers as JSON. The source record must fit in 4096 bytes.
 `summary.metric.display` carries the latest value. An array also returns
 `chart` and `points`. Changing the metric invalidates device tokens. Keep AI
 and connector calls in the authenticated workspace with normal consent.
+
+
+### Additional widget readings and timed messages
+
+Set `layout.sources` to up to three more distinct metric names. The snapshot
+returns `summary.readings` keyed by name. Each key has the same limits and
+account checks as the primary metric. Source changes revoke phone access.
+Set `layout.timeline` to up to 24 objects with an RFC 3339 `at` and a plain
+`text` string of 1–80 characters. The latest due message appears when the
+snapshot refreshes. The spec also accepts these fields at the top level.
+Supply each field once. Remote URLs and executable actions are unsupported.
+
+### Private release controls
+
+The [private folder bridge](/api/app-bundles) receives the four
+`--allternit-app-` CSS variables for layout, space, radius and accent.
+Check `window.allternit.ready` and its capabilities before calling a method.
+Extra methods require a reviewed private release. A method name alone grants
+no authority. The host keeps account credentials, audio and chat history private.
+
+- Use `session.state()`, `setMode(mode)`, `stop()` and `resume()` on the
+  session object. `events(listener)` wraps subscribe and unsubscribe and
+  returns a cleanup function. `onTool(name, handler)` answers a user-confirmed,
+  pending host request using `session.toolResult`. Events are polled while visible.
+- Use `computer.status()` to check readiness, `computer.run(name, {}, options)`
+  to request a named job, then `computer.status(run_id)` or `computer.cancel(run_id)`.
+  Status carries no raw output. Use a stable `idempotency_key` per request.
+- Use `tasks.schedule(name, {}, at, key)` for one execution between one minute
+  and 90 days ahead. Use `tasks.list(filter)`, `tasks.cancel(id)` and
+  `tasks.retry(id, at)` for existing tasks. Only failed or missed jobs can
+  be retried. Job names resolve to owner-created instructions for this version.
+  Arbitrary page arguments and uploaded backend functions are excluded.
+- With `interpret_sheet`, `speech.status()` checks availability and
+  `speech.interpret()` opens the host experience. A successful response
+  contains only a sheet ID, elapsed time and manually shared text.
+
+The workspace sends authenticated JSON to
+`POST /api/v2/artifact-runtime/:id/control`. Use `{"op":"session.state"}`
+to read version, mode, stop status, daily limit and recent activity.
+Or use `gizzi app workspace <slug> --activity` to omit IDs and targets.
+The owner can configure a rolling 0–100 request limit. Execution starts
+disabled. Confirm mode changes, resume and each run. Reservations serialize
+per release. A repeated request key returns 409 and exhaustion returns 429.
+A reservation is separate from the scheduler. Check unknown outcomes before
+retrying. This is a request count, not a currency budget.

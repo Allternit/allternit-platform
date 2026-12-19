@@ -313,49 +313,73 @@ private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
                     Text("Loading settings…")
                 } else {
                     Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
-                    Text("Connect the latest widget for this app for 30 days. This replaces the current selection on this phone.")
+                    var options by remember(app.ref) { mutableStateOf(emptyList<Pair<String,String>>()) }
+                    Text("Choose a widget for 30 days. It replaces the current selection on this phone.")
                     TextButton(enabled = !saving, onClick = {
                         saving = true
                         scope.launch {
                             try {
-                                val account = (com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account
-                                    ?: kotlin.error("Sign in first")
-                                val prefs = context.getSharedPreferences("widget-selection", android.content.Context.MODE_PRIVATE)
-                                val device = prefs.getString("device", null) ?: java.util.UUID.randomUUID().toString()
-                                prefs.edit().putString("device", device).apply()
-                                val result = LibraryNet.cloud("POST", "widgets/tokens", buildJsonObject {
-                                    put("device", device)
-                                    put("app_artifact_id", app.ref)
-                                })
-                                if (result !is ApiResult.Ok) kotlin.error("Widget unavailable")
-                                val grant = result.value.obj ?: kotlin.error("No widget")
-                                val token = grant.str("token") ?: kotlin.error("No credential")
-                                val widget = grant.str("id") ?: kotlin.error("No widget")
-                                check(token.startsWith("wgt_"))
-                                val encoded = buildJsonObject {
-                                    put("device", device)
-                                    put("user", account.userId)
-                                    put("organization", account.organizationId.orEmpty())
-                                    put("token", token)
-                                    put("id", widget)
-                                }.toString()
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    check((com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account == account)
-                                    com.allternit.core.files.AppWidgetSecret.write(context, encoded)
+                                val listing = LibraryNet.cloud("GET", "widgets")
+                                if (listing !is ApiResult.Ok) kotlin.error("Unavailable")
+                                options = listing.value.obj.list("items").mapNotNull { item ->
+                                    if (item.str("app_artifact_id") != app.ref) return@mapNotNull null
+                                    val widgetId = item.str("id") ?: return@mapNotNull null
+                                    widgetId to (item.str("name") ?: widgetId)
                                 }
-                                val component = android.content.ComponentName(context, "com.allternit.feature.system.AccountWidgetReceiver")
-                                val manager = android.appwidget.AppWidgetManager.getInstance(context)
-                                val ids = manager.getAppWidgetIds(component)
-                                if (ids.isNotEmpty()) context.sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                                    .setComponent(component).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
-                                widgetNotice = "Connected. Add App widget from your home screen."
+                                widgetNotice = if (options.isEmpty()) "Create a widget in the web workspace first." else null
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
-                                widgetNotice = "Could not connect. Create a widget on the web, then retry."
+                            } catch (e: Exception) {
+                                options = emptyList()
+                                widgetNotice = "Could not load widgets. Try again."
                             } finally { saving = false }
                         }
-                    }) { Text("Connect latest widget") }
+                    }) { Text("Load my widgets") }
+                    options.forEach { (widgetId, widgetName) ->
+                        TextButton(enabled = !saving, onClick = {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val account = (com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account
+                                        ?: kotlin.error("Sign in first")
+                                    val prefs = context.getSharedPreferences("widget-selection", android.content.Context.MODE_PRIVATE)
+                                    val device = prefs.getString("device", null) ?: java.util.UUID.randomUUID().toString()
+                                    prefs.edit().putString("device", device).apply()
+                                    val result = LibraryNet.cloud("POST", "widgets/tokens", buildJsonObject {
+                                        put("device", device)
+                                        put("app_artifact_id", app.ref)
+                                        put("widget_id", widgetId)
+                                    })
+                                    if (result !is ApiResult.Ok) kotlin.error("Widget unavailable")
+                                    val grant = result.value.obj ?: kotlin.error("No widget")
+                                    val token = grant.str("token") ?: kotlin.error("No credential")
+                                    val widget = grant.str("id") ?: kotlin.error("No widget")
+                                    check(widget == widgetId && token.startsWith("wgt_"))
+                                    val encoded = buildJsonObject {
+                                        put("device", device)
+                                        put("user", account.userId)
+                                        put("organization", account.organizationId.orEmpty())
+                                        put("token", token)
+                                        put("id", widget)
+                                    }.toString()
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        check((com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account == account)
+                                        com.allternit.core.files.AppWidgetSecret.write(context, encoded)
+                                    }
+                                    val component = android.content.ComponentName(context, "com.allternit.feature.system.AccountWidgetReceiver")
+                                    val manager = android.appwidget.AppWidgetManager.getInstance(context)
+                                    val ids = manager.getAppWidgetIds(component)
+                                    if (ids.isNotEmpty()) context.sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                                        .setComponent(component).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+                                    widgetNotice = "Connected. Add App widget from your home screen."
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    widgetNotice = "Could not connect. Create a widget on the web, then retry."
+                                } finally { saving = false }
+                            }
+                        }) { Text("Connect " + widgetName) }
+                    }
                     widgetNotice?.let { Text(it) }
                     if (snapshot.bool("owner") == true) {
                         TextButton(enabled = !saving, onClick = { owner = !owner }) {

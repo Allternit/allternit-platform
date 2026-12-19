@@ -772,16 +772,28 @@ extension ArtifactsV2Client {
 }
 
 extension ArtifactsV2Client {
+    struct WidgetChoice: Decodable, Identifiable {
+        let id: String
+        let name: String
+        let app_artifact_id: String
+    }
+
+    func widgetChoices(id: String) async throws -> [WidgetChoice] {
+        struct Choices: Decodable { let items: [WidgetChoice] }
+        let page: Choices = try await send(path: "api/v1/widgets")
+        return page.items.filter { $0.app_artifact_id == id }
+    }
+
     @MainActor
-    func connectWidget(id: String) async throws -> String {
+    func connectWidget(id: String, widget: String) async throws -> String {
         guard let account = AuthManager.shared.currentUserId else { throw URLError(.userAuthenticationRequired) }
         let device = AppGroup.defaults?.string(forKey: "surfaces.accountWidgetDevice") ?? UUID().uuidString
         AppGroup.defaults?.set(device, forKey: "surfaces.accountWidgetDevice")
         var result: [String: String] = try await send(path: "api/v1/widgets/tokens", method: "POST",
-            body: JSONEncoder().encode(["device": device, "app_artifact_id": id]))
+            body: JSONEncoder().encode(["device": device, "app_artifact_id": id, "widget_id": widget]))
         result["device"] = device
         guard AuthManager.shared.currentUserId == account, !Task.isCancelled,
-              let name = result["name"], result["token"]?.hasPrefix("wgt_") == true,
+              result["id"] == widget, let name = result["name"], result["token"]?.hasPrefix("wgt_") == true,
               SharedAccess.widgetGrant(try JSONEncoder().encode(result)) != nil else {
             throw URLError(.cannotDecodeContentData)
         }
