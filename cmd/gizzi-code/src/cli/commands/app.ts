@@ -2,6 +2,7 @@
  * `gizzi app …`: apps made from artifacts (Apps + MCP 2026).
  *
  *   gizzi app capabilities [id] [--copy | --json]
+ *   gizzi app workspace <slug> [--start app|chat|browser|computer] [--resume on|off]
  *   gizzi app list
  *   gizzi app open <slug>
  *   gizzi app install <slug> [--level browser|app|full]
@@ -122,6 +123,45 @@ const Pin = cmd({
   },
 })
 
+const Workspace = cmd({
+  command: "workspace <slug>",
+  describe: "inspect workspace settings or change personal preferences",
+  builder: (y: Argv) => slugArg(y)
+    .option("start", { type: "string", choices: ["app", "chat", "browser", "computer"] })
+    .option("resume", { type: "string", choices: ["on", "off"], describe: "resume a matching workspace chat" }),
+  handler: async (args: { slug: string; start?: string; resume?: string }) => {
+    try {
+      const app = await findApp(args.slug)
+      if (app.kind !== "artifact") return fail(new Error("Choose an account app."))
+      const path = `/api/v2/artifacts/${encodeURIComponent(app.ref)}/workspace`
+      type Preferences = { revision: number; settings: { start: string; resume: boolean } }
+      const settings = await cloud<{
+        defaults: { settings: Record<string, unknown> } | null
+        preferences: Preferences | null
+      }>("GET", path)
+      if (args.start !== undefined || args.resume !== undefined) {
+        const enabled = settings.defaults?.settings
+        if (args.start && args.start !== "app" && enabled?.[args.start] !== true)
+          return fail(new Error("That pane is unavailable for this app."))
+        if (args.resume === "on" && enabled?.chat !== true)
+          return fail(new Error("Chat is unavailable for this app."))
+        const old = settings.preferences
+        settings.preferences = await cloud<Preferences>("PUT", path, {
+          scope: "preferences",
+          revision: old?.revision ?? 0,
+          settings: {
+            start: args.start ?? old?.settings.start ?? "app",
+            resume: args.resume === undefined ? old?.settings.resume ?? false : args.resume === "on",
+          },
+        })
+      }
+      process.stdout.write(JSON.stringify(settings, null, 2) + "\n")
+    } catch (e) {
+      fail(e)
+    }
+  },
+})
+
 const Export = cmd({
   command: "export <slug>",
   describe: "turn the app's MCP export on or off",
@@ -150,7 +190,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, pin, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, workspace, pin, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Workspace).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

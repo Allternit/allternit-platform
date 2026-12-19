@@ -1292,6 +1292,28 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 signedIn = account != null,
                                 leading = shellMenuButton,
                                 studioChat = studioChat,
+                                appChat = { visible ->
+                                    val holder = remember(account?.userId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
+                                    DisposableEffect(holder) { onDispose { if (holder.isInitialized()) holder.value.dispose() } }
+                                    if (visible) {
+                                        val appChat = holder.value
+                                        ChatPage(
+                                            chat = appChat,
+                                            backend = chatBackend,
+                                            store = store,
+                                            models = models,
+                                            menuButton = {},
+                                            onNewChat = { appChat.startNewSession() },
+                                            onDeleted = { appChat.startNewSession() },
+                                            onOpenSection = { row -> page = ShellPage.Section(row) },
+                                            onOpenSettings = { page = ShellPage.Settings },
+                                            onOpenConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
+                                        )
+                                    }
+                                },
+                                appPane = { pane ->
+                                    com.allternit.feature.computer.AppAciPane(aciHost, computer = pane == "computer")
+                                },
                                 onOpenChat = ::openSessionId,
                                 onConnectors = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
                                 onSignIn = { page = ShellPage.Settings },

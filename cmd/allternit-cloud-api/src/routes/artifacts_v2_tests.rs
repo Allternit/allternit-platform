@@ -989,3 +989,35 @@ async fn hosted_forms_private_app_public_write_only_owner_inbox() {
     assert_eq!(call(&router,"PUT",&path,&alice,Some(config)).await.0,StatusCode::OK);
     assert_eq!(send(&router,request("GET",&public,None,None)).await.0,StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn app_workspace_isolates_viewers_and_rejects_stale_and_non_owner_edits() {
+    let (router, db) = setup().await;
+    sqlx::raw_sql(include_str!("../../migrations_pg/145_account_prefs.sql"))
+        .execute(&db).await.unwrap();
+    let owner = who("u_owner", None, None);
+    let viewer = who("u_viewer", None, None);
+    let id = create(&router, &owner, "page", "Workspace").await;
+    let path = format!("/api/v2/artifacts/{id}/workspace");
+    assert_eq!(call(&router,"GET",&path,&owner,None).await.0, StatusCode::NOT_FOUND);
+    let app = format!("/api/v2/artifacts/{id}/app");
+    assert_eq!(call(&router,"PUT",&app,&owner,Some(json!({"name":"Workspace","tier":"browser"}))).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"GET",&path,&viewer,None).await.0, StatusCode::NOT_FOUND);
+    let defaults = json!({"scope":"defaults","revision":0,"settings":{
+        "chat":true,"browser":false,"computer":false,"dock":"right",
+        "accent":"system","layout":"grid","spacing":"compact","corners":"square"}});
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(defaults.clone())).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(defaults.clone())).await.0, StatusCode::CONFLICT);
+    let grants = json!([{"principal_type":"user","principal_id":"u_viewer","level":"view"}]);
+    assert_eq!(share(&router,&owner,&id,"people",grants).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(defaults)).await.0, StatusCode::FORBIDDEN);
+    let prefs = json!({"scope":"preferences","revision":0,"settings":{"start":"chat","resume":true}});
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(prefs)).await.0, StatusCode::OK);
+    let (status, personal) = call(&router,"GET",&path,&viewer,None).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(personal["preferences"]["settings"]["start"],"chat");
+    assert_eq!(personal["defaults"]["settings"]["layout"],"grid");
+    let (status, original) = call(&router,"GET",&path,&owner,None).await;
+    assert_eq!(status,StatusCode::OK);
+    assert!(original["preferences"].is_null());
+}

@@ -31,6 +31,9 @@ func parseOptions() -> LaunchOptions {
   let info = Bundle.main.infoDictionary ?? [:]
   if let s = info["AllternitAppURL"] as? String { opts.url = URL(string: s) }
   opts.menuBar = (info["AllternitMenuBar"] as? Bool) ?? false
+  // A distributed client is pinned to the origin in its signed bundle.
+  // Local launchers continue accepting the Desktop sign-in handoff.
+  if info["AllternitStandalone"] as? Bool == true { return opts }
   var args = Array(CommandLine.arguments.dropFirst())
   while !args.isEmpty {
     let a = args.removeFirst()

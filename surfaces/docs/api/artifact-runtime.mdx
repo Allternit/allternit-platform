@@ -174,3 +174,105 @@ decide link sharing. See [Organization settings](/api/artifacts-v2#organization-
 - Org admin: `src/components/settings/OrgArtifactsSettings.tsx`.
 - Server: `cmd/allternit-cloud-api/src/artifacts/runtime.rs` (rules) and
   `src/routes/artifact_runtime.rs` (routes).
+
+## Trusted workspace settings
+
+The signed-in workspace uses `GET /api/v2/artifacts/:id/workspace`. The response contains
+`owner`, `installed`, `locked`, `pinned` and nullable `defaults` and `preferences`
+documents. Each document has its own `revision` and `settings`. Only the caller's
+preferences are returned. The artifact access check runs on every request.
+The app-origin session and sandbox cannot manage these preferences.
+
+Use PUT on the same route with the current revision, or zero for the first write.
+A stale revision returns 409. Reload before retrying. Unknown fields are rejected.
+Owner defaults and personal settings are separate writes.
+
+```json
+{"scope":"defaults","revision":0,"settings":{"chat":true,"browser":true,"computer":false,"dock":"right","accent":"system","layout":"list","spacing":"comfortable","corners":"rounded"}}
+```
+
+```json
+{"scope":"preferences","revision":0,"settings":{"start":"app","resume":false}}
+```
+
+Use the MCP host context's `styles.variables` at initialization and on host-context changes.
+Compatible content can consume `--allternit-app-space`, `--allternit-app-radius`,
+`--allternit-app-layout` and the optional `--allternit-app-accent`. The layout is
+`list`, `grid` or `deck`. Supply local defaults for hosts without these variables.
+These settings never change a runtime capability, install tier or consent.
+
+The signed-in shelf reads `GET /api/v2/app-sites` and writes
+`PUT /api/v2/app-sites` with `{"origin":"https://example.org","saved":true}`.
+Set `saved` to false to remove a shortcut. The service stores the normalized
+origin and never fetches the page. See [app workspace settings](/guides/app-workspaces).
+
+An owner can PATCH the workspace with `expected_name`, `expected_version`,
+`expected_export` and exactly one of `name` or `export_mcp`. Use the values
+from the owner-only `release` object. This preserves the published version,
+tool snapshot and automatic publishing setting. A stale edit returns 409.
+
+To narrow a connector grant, PATCH `/api/v2/artifact-runtime/:id/consents` with
+`{"disable_tool":"connector/tool"}`. This only adds a denial to an active
+grant. It cannot re-enable a revoked connector. Explicit denials for AI and
+shared writes take priority over initial installation consent.
+
+## Workspace client integrations
+
+The signed-in host uses the shelf's artifact reference for workspace requests.
+Native viewers read the same defaults and start preference. A missing or
+disabled pane falls back to the artifact. Browser and Computer reuse ACI.
+A pane flag never authorizes an agent run or passes page data into Chat.
+
+For servers implementing bundle support, the release client sends file metadata
+to `POST /api/v1/app-bundles/begin`, uploads missing bytes directly to signed
+R2 destinations without account credentials, then commits the browser-tier
+manifest at `POST /api/v1/app-bundles/:id/commit`. Publication is a separate
+owner action at `POST /api/v2/artifacts/:id/bundle` with `bundle_id` and
+`expected_version`. Widget creation sends `app_artifact_id` and an
+`allternit-widget/1` spec to `POST /api/v1/widgets`. These routes depend on
+the corresponding services. A workspace response alone does not indicate support.
+
+Draft recovery uses a device-local non-exportable key in IndexedDB and binds
+the ciphertext to the viewer, organization and artifact. The host checks expiry
+on read, restricts recovered fields and requires manual review. Clearing site
+data removes recovery. This mechanism does not protect against scripts running
+with the host origin's privileges.
+
+## Personal save recovery and device import
+
+GET and PUT responses for a storage key include an opaque string `revision`
+(`missing` for an absent key) and an integer `artifact_version`. An authorized
+workspace can PATCH the same personal storage URL with this body.
+
+```json
+{"value":"new content","recovery":{"viewer":"user_id","organization":null,"version":3,"revision":"missing"}}
+```
+
+Use the authenticated viewer and current organization. The server checks
+access, storage policy, installation tier, identity, version and the stored
+revision under the writer lock. A repeated identical value returns the current
+receipt without rewriting the row. A conflicting value returns 409. This
+operation has no shared-scope variant. Retain the pending save on failure.
+
+The host writes a user-selected file to the personal key
+`allternit.device.inbox` only after confirmation. The value is a JSON string
+with `schema` set to `allternit-file/1`, `name`, `type` and `base64`.
+Treat all four fields as untrusted input. This one-item inbox grants no
+persistent sensor access. Apps should handle missing files and account quotas.
+
+The client flags `apps.widgets` and `apps.bundles` default off. Enable them
+only on environments with the widget service or the complete bundle upload,
+publication and serving routes, respectively.
+
+## Standalone Mac client
+
+The release operator can preview a package using
+`surfaces/allternit-desktop/native/app-helper/package-client.py` with
+`--name`, `--slug`, `--version`, `--build`, `--identity`, `--icon` and
+`--output`. Confirm the approved hosted slug, account access, icon,
+version, Developer ID Application certificate and output location. The
+helper must be current and universal. With separate signing approval, the
+`--sign` option packages and verifies a hardened Mac app. The packaged
+client ignores launch argument overrides and opens its signed HTTPS address.
+Notarization, distribution and testing on a clean Mac are separate release
+steps. Never embed account tokens or signing secrets.

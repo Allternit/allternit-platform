@@ -39,3 +39,16 @@ gizzi share stop shl_123
 `/share links` lists your share links. `/share pause <id>`, `/share resume <id>` and `/share stop <id>` change one. `/share` on its own still shares the current conversation as a read-only link, and `/share off` turns that link off.
 
 See also [Files drive in the terminal](/cli/files).
+
+## Inspect a workspace
+
+Run `gizzi app workspace <slug>` to read an account app's pane defaults,
+your personal preferences, navigation pin and version lock as JSON. A null
+document means the defaults apply. This command does not grant access or start a session.
+See [workspace settings](/guides/app-workspaces).
+
+Use `gizzi app workspace <slug> --start browser` to change the opening pane.
+Allowed choices are `app` and the enabled panes among `chat`, `browser` and
+`computer`. Use `--resume on` or `--resume off` to change web and desktop chat
+resume. The command reads your current revision first. On conflict, inspect the
+new settings before trying again.

@@ -726,3 +726,45 @@ struct ArtifactV2Counts: Decodable, Equatable, Sendable {
     let total: Int
     let byKind: [String: Int]
 }
+
+struct AppWorkspaceSettings: Decodable {
+    struct Version<T: Codable>: Decodable {
+        let settings: T
+        let revision: Int
+    }
+    struct Defaults: Codable {
+        var chat = false
+        var browser = false
+        var computer = false
+        var dock = "right"
+        var accent = "system"
+        var spacing = "comfortable"
+        var corners = "rounded"
+        var layout = "list"
+    }
+    struct Preferences: Codable {
+        var start = "app"
+        var resume = false
+    }
+    let owner: Bool
+    let defaults: Version<Defaults>?
+    let preferences: Version<Preferences>?
+}
+
+extension ArtifactsV2Client {
+    private struct WorkspaceChange<Payload: Encodable>: Encodable {
+        let revision: Int
+        let scope: String
+        let settings: Payload
+    }
+
+    func appWorkspace(id: String) async throws -> AppWorkspaceSettings {
+        try await send(path: "api/v2/artifacts/\(Self.escape(id))/workspace")
+    }
+
+    func saveWorkspace<T: Encodable>(id: String, scope: String, revision: Int, settings: T) async throws {
+        let change = WorkspaceChange(revision: revision, scope: scope, settings: settings)
+        try await sendNoContent(path: "api/v2/artifacts/\(Self.escape(id))/workspace",
+                                method: "PUT", body: JSONEncoder().encode(change))
+    }
+}

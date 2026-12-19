@@ -14,6 +14,7 @@ struct ArtifactAppsRow: View {
     let meta: [String: (updated: Date?, visibility: String)]
     let onOpen: (AppsShelfRow) -> Void
 
+    @State private var settings: AppsShelfRow?
     private static let cardWidth: CGFloat = 232
 
     var body: some View {
@@ -27,6 +28,7 @@ struct ArtifactAppsRow: View {
             if !model.loaded || model.failure != nil || !model.artifactShelf.isEmpty { shelf }
         }
         .task { await model.refresh() }
+        .sheet(item: $settings) { row in AccountWorkspaceSettings(row: row) }
     }
 
     private var shelf: some View {
@@ -83,6 +85,9 @@ struct ArtifactAppsRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Open \(row.name)")
         .contextMenu {
+            if row.kind == "artifact" {
+                Button { settings = row } label: { Label("App settings", systemImage: "slider.horizontal.3") }
+            }
             if row.installed || row.provenance == "you" {
                 Button { Task { await model.toggleNavigation(row) } } label: {
                     Label(row.navigationPinned ? "Unpin from navigation" : "Pin to navigation",
@@ -204,5 +209,105 @@ private struct SiteCapabilitiesSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct AccountWorkspaceSettings: View {
+    let row: AppsShelfRow
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: AppWorkspaceSettings?
+    @State private var defaults = AppWorkspaceSettings.Defaults()
+    @State private var mine = AppWorkspaceSettings.Preferences()
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var ownerMode = false
+
+    private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
+        Picker(name, selection: selection) {
+            ForEach(choices, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+    }
+
+    private var choices: [String] {
+        ["app"] + (defaults.chat ? ["chat"] : []) + (defaults.browser ? ["browser"] : [])
+            + (defaults.computer ? ["computer"] : [])
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let failure {
+                    Text(failure)
+                    Button("Reload settings") { Task { await load() } }
+                } else if let current {
+                    Section {
+                        Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
+                        if current.owner {
+                            Picker("Settings", selection: $ownerMode) {
+                                Text("My preferences").tag(false)
+                                Text("Customize app").tag(true)
+                            }.pickerStyle(.segmented)
+                            .onChange(of: ownerMode) { _ in reset(current) }
+                        }
+                    }
+                    if current.owner && ownerMode {
+                        Section("Workspace") {
+                            Toggle("Allternit chat session", isOn: $defaults.chat)
+                            Toggle("Browser pane", isOn: $defaults.browser)
+                            Toggle("Computer pane", isOn: $defaults.computer)
+                            picker("Desktop placement", $defaults.dock, ["right", "bottom"])
+                        }
+                        Section("Design system") {
+                            picker("Accent", $defaults.accent, ["system", "clay", "forest", "graphite", "indigo"])
+                            picker("Layout", $defaults.layout, ["list", "grid", "deck"])
+                            picker("Spacing", $defaults.spacing, ["comfortable", "compact"])
+                            picker("Corners", $defaults.corners, ["rounded", "square"])
+                        }
+                    } else {
+                        picker("Open to", $mine.start, choices)
+                        if defaults.chat { Toggle("Resume my chat", isOn: $mine.resume) }
+                    }
+                    Button("Save settings") { Task { await save(current) } }
+                } else { ProgressView("Loading settings") }
+            }
+            .disabled(busy)
+            .navigationTitle(row.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Close") { dismiss() }.disabled(busy) }
+        }
+        .interactiveDismissDisabled(busy)
+        .task { await load() }
+    }
+
+    private func reset(_ snapshot: AppWorkspaceSettings) {
+        defaults = snapshot.defaults?.settings ?? .init()
+        mine = snapshot.preferences?.settings ?? .init()
+        if !choices.contains(mine.start) { mine.start = "app" }
+    }
+
+    private func load() async {
+        failure = nil
+        current = nil
+        do {
+            let snapshot = try await ArtifactsV2Client.shared.appWorkspace(id: row.ref)
+            reset(snapshot)
+            current = snapshot
+        } catch { failure = "Workspace settings are unavailable. Check your connection or access." }
+    }
+
+    private func save(_ snapshot: AppWorkspaceSettings) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if snapshot.owner && ownerMode {
+                try await ArtifactsV2Client.shared.saveWorkspace(id: row.ref, scope: "defaults",
+                    revision: snapshot.defaults?.revision ?? 0, settings: defaults)
+            } else {
+                try await ArtifactsV2Client.shared.saveWorkspace(id: row.ref, scope: "preferences",
+                    revision: snapshot.preferences?.revision ?? 0, settings: mine)
+            }
+            dismiss()
+        } catch { failure = "Could not save. Reload to review the latest settings." }
     }
 }
