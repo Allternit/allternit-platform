@@ -37,8 +37,12 @@ use crate::{ApiError, ApiState};
 /// 20,000 file rows at a few hundred bytes each, for begin and the commit manifest.
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
+#[path = "app_bundle_serve.rs"]
+mod serving;
+
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .merge(serving::routes())
         .route(
             "/api/v1/app-bundles/begin",
             post(begin).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),

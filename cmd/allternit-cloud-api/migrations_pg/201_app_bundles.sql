@@ -59,3 +59,10 @@ CREATE TABLE IF NOT EXISTS app_bundle_hosts (
   revoked_at         TIMESTAMPTZ                  -- host stops serving (404); a new host_id is minted on re-enable
 );
 CREATE INDEX IF NOT EXISTS app_bundles_retry_idx ON app_bundles(owner_id, upload_fingerprint) WHERE state = 'open';
+
+-- Keep earlier pinned releases accessible only under their original host.
+CREATE TABLE IF NOT EXISTS app_bundle_releases (
+  host_id TEXT NOT NULL REFERENCES app_bundle_hosts(host_id) ON DELETE CASCADE,
+  bundle_id TEXT NOT NULL REFERENCES app_bundles(id),
+  PRIMARY KEY(host_id, bundle_id)
+);

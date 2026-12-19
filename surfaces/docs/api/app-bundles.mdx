@@ -3,7 +3,7 @@ title: App bundle uploads
 description: Upload the files of a private app and verify its manifest.
 ---
 
-**In development.** These endpoints are pending deployment. They cover upload and inspection. Publishing and opening the app are separate steps.
+**In development.** These endpoints are pending deployment. Upload and publication are separate operations. Isolated serving requires the configured edge and cloud API.
 
 ## Start or resume an upload
 
@@ -26,3 +26,46 @@ Send `POST /api/v1/app-bundles/:id/commit` with a `manifest` object. Include `sc
 | 503 `unavailable` | Retry when file storage is available. |
 
 Use `GET /api/v1/app-bundles/:id` to read your bundle. The manifest is null until commit. Expired uploads and another account’s private bundles return 404.
+
+## Publish a link-shared static page
+
+Only the page owner can publish. The app must already allow link visibility,
+link installation and browser-tier access under current organization policy.
+The committed folder must use `index.html` and the browser tier. Static hosting
+does not run jobs, provide a save bridge or open remote connections.
+
+After explicit public-file confirmation, send
+`POST /api/v2/artifacts/:id/bundle` with the following fields.
+
+```json
+{"bundle_id":"bnd_0123456789abcdef","expected_version":3,"public_files":true}
+```
+
+The response includes `artifact_id`, `version` and `host_id`. A stale version
+returns 409. Reload before retrying. This writes an `app_bundle` version whose
+metadata contains `host_id` and `bundle_id`. Each app has an isolated origin.
+Pinned releases keep their original paths. Anyone who knows the URL can
+retrieve the static files. Never put user data or credentials in them.
+
+The owner can call `DELETE /api/v2/artifacts/:id/bundle` to drop the host and
+its release mappings. Publishing again creates a different address.
+Changing the audience to private also blocks file reads. Changing it back
+can restore earlier file access unless the owner removed the host.
+
+## Operator verification
+
+Apply migration 201 before rollout. Provision the same random secret of at
+least 32 printable ASCII characters as `ALLTERNIT_BUNDLE_EDGE_KEY` on cloud-api
+and the app-host Worker through their secret stores. Keep it out of client
+settings and source control. Verify wildcard DNS, TLS and Worker routing
+before enabling the client flag `apps.bundles`. Validate rollback and costs
+before deployment. No deployment is implied by this guide.
+
+The Worker recognizes 32-character lowercase hex labels under
+`allternitusercontent.com`. The root redirects to the current release.
+Requests for `/r/<bundle_id>/<path>` use the host's release mapping. The
+proxy forwards range and ETag conditions without browser credentials. The
+origin checks the release, owner, sharing rules and kill switch on every
+request. Verify 206, 304, 416 and 404 after revocation. Files are read and
+verified in full before slicing ranges. Responses disable caching so
+revocation takes effect on the next request.
