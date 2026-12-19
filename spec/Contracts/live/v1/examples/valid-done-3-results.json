@@ -1,0 +1,127 @@
+{
+  "v": 1,
+  "runId": "lrun_01JFQ8Z3K2",
+  "threadId": "thr_7c41",
+  "computerId": "cmp_mac_eoj",
+  "startedAt": "2026-12-19T15:02:10Z",
+  "updatedAt": "2026-12-19T15:09:45Z",
+  "state": "done",
+  "voice": {
+    "phase": "speaking",
+    "speaker": "agent",
+    "lastLine": {
+      "who": "agent",
+      "actorId": "act_gizzi",
+      "text": "Done. Venue held, budget fits, and the invite is ready to send."
+    }
+  },
+  "actors": [
+    {
+      "actorId": "act_gizzi",
+      "botId": "bot_gizzi",
+      "name": "Gizzi",
+      "color": "#f97316",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "status": "done"
+    },
+    {
+      "actorId": "act_abacus",
+      "botId": "bot_abacus",
+      "name": "Abacus",
+      "color": "#22c55e",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "status": "done"
+    },
+    {
+      "actorId": "act_quill",
+      "botId": "bot_quill",
+      "name": "Quill",
+      "color": "#0ea5e9",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "status": "done"
+    }
+  ],
+  "display": {
+    "mode": "here",
+    "previewAvailable": false
+  },
+  "needsYou": [],
+  "results": [
+    {
+      "id": "res_venue",
+      "actorId": "act_gizzi",
+      "app": {
+        "name": "Calendar",
+        "icon": "calendar"
+      },
+      "status": "held",
+      "title": "Loop venue held",
+      "value": "Mar 10-12",
+      "detail": "Hold expires Friday.",
+      "rows": [
+        {
+          "label": "Guests",
+          "value": "12"
+        },
+        {
+          "label": "Rooms",
+          "value": "6"
+        }
+      ],
+      "actions": [
+        "open"
+      ]
+    },
+    {
+      "id": "res_budget",
+      "actorId": "act_abacus",
+      "app": {
+        "name": "Sheets"
+      },
+      "status": "done",
+      "title": "Budget checked",
+      "value": "$13,800",
+      "rows": [
+        {
+          "label": "Limit",
+          "value": "$15,000"
+        }
+      ],
+      "actions": [
+        "open"
+      ],
+      "receiptId": "rcpt_88a1"
+    },
+    {
+      "id": "res_invite",
+      "actorId": "act_quill",
+      "app": {
+        "name": "Mail",
+        "icon": "mail"
+      },
+      "status": "waiting",
+      "title": "Invite to the team",
+      "detail": "12 people. Sends only after you approve.",
+      "actions": [
+        "send",
+        "edit"
+      ],
+      "approvalRef": {
+        "kind": "computer",
+        "id": "apr_4f2a"
+      }
+    }
+  ],
+  "settings": {
+    "actionSpeed": "balanced",
+    "modelSpeed": "default"
+  },
+  "brain": {
+    "id": "brain_claude_sub",
+    "label": "Claude (your subscription)"
+  },
+  "summary": "Venue held for March 10-12, budget is $13,800 of $15,000, invite waiting for you to send."
+}

@@ -1,0 +1,64 @@
+{
+  "v": 1,
+  "runId": "lrun_01JFQ8Z3K2",
+  "threadId": "thr_7c41",
+  "computerId": "cmp_mac_eoj",
+  "startedAt": "2026-12-19T15:02:10Z",
+  "updatedAt": "2026-12-19T15:03:22Z",
+  "state": "needs_you",
+  "voice": {
+    "phase": "idle",
+    "speaker": null,
+    "lastLine": {
+      "who": "agent",
+      "actorId": "act_gizzi",
+      "text": "On it. Three of us are working. You can keep using your Mac."
+    }
+  },
+  "actors": [
+    {
+      "actorId": "act_gizzi",
+      "botId": "bot_gizzi",
+      "name": "Gizzi",
+      "color": "#f97316",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "task": "Finding a week everyone is free",
+      "status": "working"
+    },
+    {
+      "actorId": "act_abacus",
+      "botId": "bot_abacus",
+      "name": "Abacus",
+      "color": "#22c55e",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "task": "Checking the budget",
+      "status": "working"
+    },
+    {
+      "actorId": "act_quill",
+      "botId": "bot_quill",
+      "name": "Quill",
+      "color": "#0ea5e9",
+      "computerId": "cmp_mac_eoj",
+      "display": "here",
+      "task": "Writing the invite",
+      "status": "working"
+    }
+  ],
+  "display": {
+    "mode": "here",
+    "previewAvailable": false
+  },
+  "needsYou": [],
+  "results": [],
+  "settings": {
+    "actionSpeed": "balanced",
+    "modelSpeed": "default"
+  },
+  "brain": {
+    "id": "brain_claude_sub",
+    "label": "Claude (your subscription)"
+  }
+}
