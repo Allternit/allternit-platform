@@ -28,6 +28,7 @@ pub(super) fn routes() -> Router<Arc<ApiState>> {
 #[serde(deny_unknown_fields, default)]
 struct Layout {
     lines: Vec<String>,
+    metric: Option<String>,
     button: String,
     goal: Option<i64>,
     step: Option<i64>,
@@ -37,6 +38,15 @@ struct Layout {
 
 impl Layout {
     fn validate(&self, kind: &str) -> Result<()> {
+        if self.metric.as_deref().is_some_and(|s| {
+            s.is_empty()
+                || s.len() > 64
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }) {
+            return Err(invalid());
+        }
         if self.lines.len() > 4
             || self
                 .lines
@@ -288,7 +298,21 @@ async fn snapshot(
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(ArtifactError::not_found)?;
-    Ok(Json(decode(row)?.snapshot()))
+    let widget = decode(row)?;
+    let mut snapshot = widget.snapshot();
+    if let Some(metric) = widget.layout.metric.as_deref() {
+        let value = metric_value(&state.db, &widget.app_artifact_id, &owner, metric).await?;
+        snapshot["summary"]["metric"] = value.clone();
+        if let Some(children) = snapshot["families"][widget.family.as_str()]["c"].as_array_mut() {
+            if let Some(display) = value["display"].as_str() {
+                children.push(json!({"t":"text","s":display}));
+            }
+            if value["points"].is_array() {
+                children.push(json!({"t":"spark","p":{"values":value["points"]}}));
+            }
+        }
+    }
+    Ok(Json(snapshot))
 }
 #[derive(Deserialize)]
 struct Action {
@@ -468,6 +492,11 @@ async fn edit(
         },
         old.slug,
     )?;
+    if old.layout.metric != updated.layout.metric {
+        // Existing phone grants never silently gain another record.
+        sqlx::query("DELETE FROM account_prefs WHERE user_id=$1 AND key LIKE 'app-widget-token:%' AND value->>'widget'=$2")
+            .bind(&user.id).bind(&id).execute(&mut *tx).await?;
+    }
     if updated.kind != old.kind {
         return Err(ArtifactError::bad_request(
             "Create a new widget to change behavior.",
@@ -502,5 +531,85 @@ mod layout_tests {
         let mut layout = layout;
         layout.lines.push("x".repeat(81));
         assert!(layout.validate("counter").is_err());
+    }
+}
+
+// A grant can only select a named record in the dedicated widget namespace.
+// App inboxes, arbitrary keys, shared records and raw object payloads are excluded.
+async fn metric_value(db: &sqlx::PgPool, app: &str, user: &str, metric: &str) -> Result<Value> {
+    if crate::routes::share_links::subject_killed(db, Some(app), None).await? {
+        return Err(ArtifactError::not_found());
+    }
+    let row = sqlx::query_as::<_, (Option<String>, Option<Value>)>(
+        "SELECT s.value,a.app_capability_snapshot FROM artifacts a
+         LEFT JOIN org_artifact_settings o ON a.org_id=o.org_id
+         LEFT JOIN artifact_storage s ON s.artifact_id=a.id AND s.scope='personal' AND s.user_id=$2
+             AND s.key=$3 AND s.bytes<=4096
+         WHERE a.id=$1 AND a.owner_id=$2 AND a.kind='page' AND a.runtime_version<>1
+             AND a.app_permission_tier IN ('app','full') AND a.app_slug IS NOT NULL
+             AND a.capabilities->'storage'='true'::jsonb AND COALESCE(o.enabled,true)",
+    )
+    .bind(app)
+    .bind(user)
+    .bind(format!("widget.{metric}"))
+    .fetch_optional(db)
+    .await?;
+    let Some((raw, Some(caps))) = row else {
+        return Ok(Value::Null);
+    };
+    if !super::artifact_runtime::widget_storage_enabled(&caps) {
+        return Ok(Value::Null);
+    }
+    Ok(raw
+        .as_deref()
+        .and_then(display_metric)
+        .unwrap_or(Value::Null))
+}
+
+fn display_metric(raw: &str) -> Option<Value> {
+    let value = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!(raw));
+    match value {
+        Value::String(text)
+            if !text.is_empty()
+                && text.chars().count() <= 100
+                && !text.chars().any(char::is_control) =>
+        {
+            Some(json!({"display":text}))
+        }
+        Value::Number(_) | Value::Bool(_) => Some(json!({"display":value.to_string()})),
+        Value::Array(items) if !items.is_empty() && items.len() <= 24 => {
+            let data = items
+                .iter()
+                .map(Value::as_f64)
+                .collect::<Option<Vec<_>>>()?;
+            let min = data.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if !(max - min).is_finite() {
+                return None;
+            }
+            let bars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+            let spark: String = data
+                .iter()
+                .map(|x| {
+                    bars[if max > min {
+                        (((x - min) / (max - min)) * 7.).round() as usize
+                    } else {
+                        3
+                    }]
+                })
+                .collect();
+            Some(json!({"display":items.last()?.to_string(),"chart":spark,"points":items}))
+        }
+        _ => None,
+    }
+}
+#[cfg(test)]
+mod metric_tests {
+    #[test]
+    fn bounded_metrics() {
+        assert_eq!(super::display_metric("[0,2,7]").unwrap()["chart"], "▁▃█");
+        assert!(super::display_metric("[1,null]").is_none());
+        assert!(super::display_metric(r#"{"private":true}"#).is_none());
+        assert!(super::display_metric(&"x".repeat(101)).is_none());
     }
 }

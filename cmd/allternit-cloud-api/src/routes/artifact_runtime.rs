@@ -58,7 +58,7 @@ use crate::artifacts::error::ArtifactError;
 use crate::artifacts::runtime::{self as rules, Allowed, Denied, RuntimeSubject, Scope};
 use crate::artifacts::sharing::OrgSettings;
 use crate::model_router::{ChatCompletionRequest, Message};
-use crate::services::{inference_pool, inference_settlement};
+use crate::services::{inference_pool, inference_settlement, user_files, voice_usage};
 use crate::{ApiError, ApiState};
 
 pub fn routes() -> Router<Arc<ApiState>> {
@@ -322,6 +322,10 @@ pub(crate) fn capability_set(snapshot: &Value) -> BTreeSet<String> {
     out
 }
 
+pub(super) fn widget_storage_enabled(snapshot: &Value) -> bool {
+    declares(snapshot, AppMethod::Storage)
+}
+
 fn declares(snapshot: &Value, method: AppMethod) -> bool {
     match method {
         AppMethod::Connectors => capability_set(snapshot).iter().any(|c| c.starts_with("connector:")),
@@ -483,6 +487,17 @@ async fn get_context(
             }),
         );
     }
+    let app = app_context(&state.db, &c).await?;
+    let mut storage = json!({"used_bytes":used_bytes(&state.db,&c.row.id).await?, "limit_bytes":rules::MAX_STORAGE_BYTES});
+    // A billing outage should not blank pages or hide their existing data.
+    if !app.is_null() {
+        if let Ok(plan) = voice_usage::plan_for_user(&state.db,&c.caller.id).await {
+            if let Ok(used) = user_files::used_bytes(&state.db,&c.caller.id).await {
+                storage["account_used_bytes"]=json!(used);
+                storage["account_limit_bytes"]=json!(user_files::caps_for_plan(&plan).total_bytes);
+            }
+        }
+    }
     Ok(Json(json!({
         "artifact_id": c.row.id,
         "kind": c.row.kind,
@@ -494,8 +509,8 @@ async fn get_context(
             "connectors": allowed_json(allowed.connectors),
         },
         "consents": consents,
-        "storage": { "used_bytes": used_bytes(&state.db, &c.row.id).await?, "limit_bytes": rules::MAX_STORAGE_BYTES },
-        "app": app_context(&state.db, &c).await?,
+        "storage": storage,
+        "app": app,
     })))
 }
 
@@ -621,7 +636,19 @@ async fn put_storage(
     let owner = scope.owner_column(&c.caller.id);
     let new_bytes = rules::entry_bytes(&key, value);
 
-    // One writer per artifact at a time, so the 20 MB cap can't be raced past.
+    // Personal app data shares the viewer's plan quota with Files and bundles.
+    // Shared state and standalone artifacts retain an independent app budget.
+    let account_app = gate != Gate::NotAnApp;
+    let account_limit = if account_app && scope == Scope::Personal {
+        #[cfg(test)]
+        let has_files=sqlx::query_scalar::<_, bool>("SELECT to_regclass('user_files') IS NOT NULL AND to_regclass('billing_subscriptions') IS NOT NULL").fetch_one(&state.db).await?;
+        #[cfg(not(test))]
+        let has_files=true;
+        if has_files {
+            let plan=voice_usage::plan_for_user(&state.db,&c.caller.id).await?;
+            Some(user_files::caps_for_plan(&plan).total_bytes)
+        } else { None }
+    } else { None };
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(&c.row.id)
@@ -655,25 +682,23 @@ async fn put_storage(
                 "A newer save is available. Review before replacing it."));
         }
     }
-    let others: i64 = sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT SUM(bytes)::BIGINT FROM artifact_storage WHERE artifact_id = $1 \
-         AND NOT (scope = $2 AND user_id = $3 AND key = $4)",
-    )
-    .bind(&c.row.id)
-    .bind(scope.as_str())
-    .bind(&owner)
-    .bind(&key)
-    .fetch_one(&mut *tx)
-    .await?
-    .unwrap_or(0);
-    if !rules::fits_quota(others, new_bytes) {
-        return Err(ArtifactError::coded(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "storage_full",
-            "This artifact's storage is full (20 MB)",
-        )
-        .with("used_bytes", json!(others))
-        .with("limit_bytes", json!(rules::MAX_STORAGE_BYTES)));
+    let (others,limit) = if let Some(limit)=account_limit {
+        let used=user_files::locked_usage(&mut tx,&c.caller.id).await?;
+        let old:Option<i32>=sqlx::query_scalar(
+            "SELECT bytes FROM artifact_storage WHERE artifact_id=$1 AND scope='personal' AND user_id=$2 AND key=$3"
+        ).bind(&c.row.id).bind(&owner).bind(&key).fetch_optional(&mut *tx).await?;
+        (used.saturating_sub(old.unwrap_or_default().max(0) as u64),limit)
+    } else {
+        let prior:i64=sqlx::query_scalar(
+            "SELECT COALESCE(SUM(bytes),0)::bigint FROM artifact_storage WHERE artifact_id=$1
+             AND NOT (scope=$2 AND user_id=$3 AND key=$4) AND (NOT $5 OR scope='shared')"
+        ).bind(&c.row.id).bind(scope.as_str()).bind(&owner).bind(&key)
+         .bind(account_app && scope == Scope::Shared).fetch_one(&mut *tx).await?;
+        (prior.max(0) as u64,rules::MAX_STORAGE_BYTES as u64)
+    };
+    if others.saturating_add(new_bytes as u64)>limit {
+        return Err(ArtifactError::coded(StatusCode::PAYLOAD_TOO_LARGE,"storage_full","Storage quota reached. Free space and retry.")
+            .with("used_bytes",json!(others)).with("limit_bytes",json!(limit)));
     }
     let revision: String = sqlx::query_scalar(
         "INSERT INTO artifact_storage (artifact_id, scope, user_id, key, value, bytes, updated_at) \

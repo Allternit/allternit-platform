@@ -27,7 +27,7 @@ On Android a compatible live page can request one file. Check that you trust the
 
 **Integrations & access** lists declared AI and connected tools. Revoke a grant to require a new decision. **Storage** shows usage and shared write access. Organization policies still apply. See [page permissions](/guides/artifact-apps).
 
-Under **Automation**, select your bot and computer, enter instructions and review the time zone and schedule. Confirm only if the bot should run those instructions on your account. The bot uses its existing access. No page content is attached. Use Automation Tasks for history. Pause a routine before replacing it.
+Under **Automation**, select your bot and computer, enter instructions and review the time zone and schedule. Choose hourly, daily, weekdays or Mondays. Confirm only if the bot should run those instructions on your account. The bot uses its existing access. No page content is attached. Use Automation Tasks for history. Pause a routine before replacing it.
 
 ## Import or save a site
 
@@ -70,6 +70,19 @@ uses one selection at a time. Reconnect after 30 days. To disconnect all phones
 without losing your count or toggle, revoke device access in the web widget list.
 A phone may show the last value until its next refresh.
 
+### Live widget readings
+
+For an app you own with storage enabled, set **Live data key** to a name like
+`sales`. The widget reads your personal `widget.sales` record. Open the widget
+details to refresh a value or enter up to 24 numbers like `[3,5,8]` for a chart.
+An open, visible workspace refreshes the reading every minute. Phone updates
+depend on the operating system. Changing the key disconnects existing phones.
+
+In **Update reading**, an available AI or connected tool runs only after you
+review the input and confirm. It may use credits or change connected data.
+Enter what you want on the home screen separately and review it before saving.
+Anyone looking at a connected phone may see it.
+
 ## Upload a private folder
 
 This requires the bundle service and a supported folder picker. In **Sharing &
@@ -84,6 +97,15 @@ people who pinned them. **Disable file hosting** stops serving every release
 at this address. It cannot recall copies already downloaded.
 Retry interrupted uploads by selecting the same folder. Reload after any
 uncertain publish response.
+
+### Install a private release
+
+On a configured host, the owner of a private App or Full tier app can verify
+a folder and choose **Install private release**. Check every script before
+confirming. It can use the app's existing permissions. Reopen the same app in
+the signed-in workspace. Keep temporary file URLs private. Reopen after 30
+minutes for a fresh session. Disable hosting to stop further file requests.
+Close running copies separately.
 
 ## Recover an interrupted settings save
 
@@ -103,7 +125,7 @@ requests are excluded.
 ## Personal data on this device
 
 Open **Storage** in a signed-in web or desktop workspace. For a compatible
-storage-enabled app, use **Send a file to this app** to select a document,
+storage-enabled app, use **Device access and files** to select a document,
 photo, video or audio recording. When supported, **Open camera** or **Capture screen** previews a still
 image. Choose **Take snapshot** to stop capture and review the result.
 **Record voice** records for up to 30 seconds. Choose **Stop and review** to
@@ -114,15 +136,26 @@ Review the name, size and available preview, then choose **Send to app**.
 The app can read the whole file, including metadata. Only send files to apps
 you trust. A file can be up to 3 MiB. Replacing the previous file asks again.
 
+In **Capture options on this device**, hide or restore the file, camera,
+microphone and screen controls for this app. Where supported, enable a
+one-time location, selected Bluetooth device name, NFC text or motion sample.
+Use **Read once**, review the JSON, then discard it or send it to the same inbox.
+Revoke the choice here and manage operating system access separately. Removing
+a permission does not delete a reading you previously sent.
+
 **Retry interrupted personal saves** is off by default. Enable it on a trusted
 device to retain interrupted personal writes for up to 24 hours after the
-app has read or saved each key. The encrypted queue holds up to 50 keys
-and 5 MiB per app and account. A newer local save can replace a queued value
+app has read or saved each key. Device capacity limits the encrypted queue. Each value
+can be up to 5 MiB. Personal app records share your plan allowance with Files
+and app uploads. Turn on encrypted offline reads separately to keep recently
+read personal records for 24 hours. Only a connection failure can use those
+copies. Opening a new session still requires account access. An open background
+tab retries once a minute when the browser allows it. A newer local save can replace a queued value
 for the same key and revision. The app still receives the original failure.
 Reconnect, return to the tab, reopen the app or press **Retry** to sync.
 Conflicts leave the affected keys pending while unrelated saves continue.
 Choose **Review pending saves** to discard individual entries. Disabling
-recovery clears the queue. Shared writes, deletions and external actions
+recovery clears pending writes and offline copies. Shared writes, deletions and external actions
 never retry automatically. Recovery requires browser storage and Web Locks.
 
 Use **Back up display settings** to download your saved preferences or owner

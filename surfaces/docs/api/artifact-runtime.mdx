@@ -93,7 +93,7 @@ const r = await allternit.connectors.call('github', 'list_issues', { repo: 'a/b'
 | `consent_declined` | The viewer chose **Don't allow**. |
 | `tool_off` | The viewer turned this tool off for this page. |
 | `tool_needs_approval` | The tool asks for approval before each action, so it can't run in a page. |
-| `storage_full` / `value_too_large` | 20 MB per artifact; 5 MB per value. |
+| `storage_full` / `value_too_large` | Account quota for personal app data, 20 MiB for shared app data or standalone artifacts, 5 MiB per value. |
 | `rate_limited` | More than 30 AI calls a minute for this viewer on this page, or too many requests in flight. |
 | `bad_request` / `failed` | A malformed call, or any other failure. |
 
@@ -138,8 +138,11 @@ Rules the server enforces:
 
 - A capability must be declared on the record, or the call is `409
   capability_not_declared`.
-- **Storage** is 20 MB of text per artifact across both scopes and all viewers.
-  Writes take a per-artifact lock so concurrent writes can't pass the cap.
+- **Storage** for personal app records shares an account quota and write lock
+  with Files and app bundles. Check optional `storage.account_used_bytes` and
+  `storage.account_limit_bytes` on the trusted context response. Standalone
+  artifacts retain 20 MiB across both scopes. Shared app storage has its own
+  20 MiB limit. Use conditional personal writes after offline reads.
   Personal keys are per viewer. Shared keys are visible to everyone who can
   open the artifact.
 - A **shared write or delete** needs the viewer's `storage_shared` consent
@@ -309,3 +312,14 @@ name. After approval for that exact release and Apple submission, add both
 validates the ticket, checks Gatekeeper, then creates a ZIP and SHA-256 file.
 Test the archive on a clean Mac before separately approved distribution.
 Never embed account tokens or signing secrets.
+
+### Reading a widget metric
+
+Set `layout.metric` to 1–64 ASCII letters, numbers, underscores or hyphens.
+The snapshot reads only the owner's personal `widget.<metric>` record from
+a storage-enabled app. A missing or incompatible reading produces a null
+metric. Write a short string (100 characters), boolean, number or 1–24
+finite numbers as JSON. The source record must fit in 4096 bytes.
+`summary.metric.display` carries the latest value. An array also returns
+`chart` and `points`. Changing the metric invalidates device tokens. Keep AI
+and connector calls in the authenticated workspace with normal consent.

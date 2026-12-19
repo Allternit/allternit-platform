@@ -1,4 +1,4 @@
-//! App bundle routes against a test schema (migrations 042, 085, 201). The dev
+//! App bundle routes against a test schema (migrations 042, 085, 201, 203). The dev
 //! token is the caller (DEV_USER). Upload, commit and copy are covered against the
 //! store in `services/app_bundles_tests.rs`; these check what the HTTP caller gets.
 
@@ -15,6 +15,7 @@ async fn setup() -> Arc<ApiState> {
         include_str!("../../migrations_pg/042_user_files.sql"),
         include_str!("../../migrations_pg/085_artifacts_v2.sql"),
         include_str!("../../migrations_pg/201_app_bundles.sql"),
+        include_str!("../../migrations_pg/203_private_app_runtime.sql"),
     ] {
         sqlx::raw_sql(&sql.replace("public.", ""))
             .execute(&state.db)
@@ -155,4 +156,28 @@ async fn app_origin_cannot_use_workspace_credentials_for_bundles() {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&body).contains("app_session_required"));
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn private_install_does_not_disclose_other_owners_or_leave_revoked_leases() {
+    let _g = dev_token_on();
+    let state = setup().await;
+    let bundle = seed_bundle(&state.db, "someone-else").await;
+    sqlx::raw_sql("ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS app_slug TEXT,
+        ADD COLUMN IF NOT EXISTS app_permission_tier TEXT,
+        ADD COLUMN IF NOT EXISTS app_install_scope TEXT;
+        INSERT INTO artifacts(id,owner_id,kind,title,app_slug,app_permission_tier,app_install_scope)
+        VALUES ('art_private','someone-else','page','Private','private','app','private');")
+        .execute(&state.db).await.unwrap();
+    let (status, _) = call(&state, "POST", "/api/v2/artifacts/art_private/bundle-private",
+        json!({"bundle_id":bundle, "reviewed_code":true, "expected_version":1})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    sqlx::query("INSERT INTO private_app_releases VALUES ('art_private','someone-else',1,$1)")
+        .bind(bundle).execute(&state.db).await.unwrap();
+    sqlx::raw_sql("INSERT INTO private_app_leases VALUES (repeat('a',32),repeat('b',64),'art_private',1,now());
+        DELETE FROM private_app_releases WHERE artifact_id='art_private';")
+        .execute(&state.db).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM private_app_leases")
+        .fetch_one(&state.db).await.unwrap(), 0);
 }
