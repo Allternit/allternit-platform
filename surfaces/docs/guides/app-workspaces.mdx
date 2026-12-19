@@ -1,0 +1,130 @@
+---
+title: App workspace settings
+description: Choose which panes an account app offers, review personal access and manage updates.
+---
+
+The following controls require a release with app workspace settings enabled.
+Open a signed-in account app inside Allternit and select **Settings**.
+The hosted public page and provider apps have different controls.
+
+## Customize an app you own
+
+1. In **Workspace**, choose Chat, Browser or Computer. Pick a desktop placement and save.
+2. In **Design system**, preview the content accent, default layout, spacing and corners. Choose **Save app defaults**. These choices affect apps that read the design tokens. The Allternit header, navigation and approval prompts keep their standard appearance.
+3. In **Sharing & releases**, review the published version and its audience before you publish. Changing access may require the viewer to approve it again.
+
+Chat uses your Allternit session. The host does not insert app data, browser pages or credentials into a conversation. Browser keeps tabs for this workspace. Separate tabs may share sign-ins. Computer shows the available account and connected machines. Saved content can open without a paired computer.
+
+## Choose your own preferences
+
+Under **My preferences**, choose a starting pane or keep opening the app by itself. If a pane is removed, the app opens by itself. Enable **Resume my chat** to reuse a matching conversation when available. Pinning a sidebar shortcut and locking the installed version are independent.
+
+On iPhone or iPad, touch and hold an account app in **Your apps** and choose **App settings**. On Android use the settings button on the app card. Open an account app from the Artifacts library to switch between the app and its enabled panes. Use **App** to return. Design tokens, desktop docking and resuming a previous chat apply to the web and desktop host. These controls do not add device permissions.
+
+On Android a compatible live page can request one file. Check that you trust the page and its embedded content before choosing a document. Cancel to send nothing. The selected file may be uploaded by the page.
+
+## Check access and activity
+
+**Integrations & access** lists declared AI and connected tools. Revoke a grant to require a new decision. **Storage** shows usage and shared write access. Organization policies still apply. See [page permissions](/guides/artifact-apps).
+
+Under **Automation**, select your bot and computer, enter instructions and review the time zone and schedule. Confirm only if the bot should run those instructions on your account. The bot uses its existing access. No page content is attached. Use Automation Tasks for history. Pause a routine before replacing it.
+
+## Import or save a site
+
+In **Make an app**, import a trusted, self-contained HTML file up to 16 MiB. Remove credentials before uploading. The private page is saved before you review publication.
+
+**Website shortcuts** saves an HTTPS site origin, such as `https://example.org`. Omit paths, passwords, query strings and fragments. The shortcut opens in Browser. It does not install an artifact or grant tools. Removing it leaves browser data intact.
+
+## Recovery
+
+If another device changed the settings, reload and review those changes before saving again. If a computer or connector is unavailable, retry that action independently. After an uncertain schedule request, check Automation Tasks before retrying to avoid a duplicate.
+
+## Developer controls
+
+Owners can rename an app under **Design system**. **Developer** shows the
+declared capabilities and the MCP export setting. Review the app's tools before
+confirming export to authorized clients. In **Integrations & access**, choose
+**Turn off** on a tool to narrow an existing connector grant.
+
+
+## Installation and widgets
+
+Owners open **Sharing & releases**. Other viewers open **My preferences**.
+Choose **Review access and launcher** to inspect the access level. The device
+may need a separate browser installation step. **Share app link** uses the
+current address and audience. Review who can open the app first.
+
+On servers with widget support, choose **Create a widget**. Pick a counter,
+toggle or shortcut. Choose a size and a label safe for a home screen. Counter
+and toggle values belong to your widget. They do not update app records.
+Choose **Edit** on a saved widget to change its label, size, action text
+or up to four lines of home screen text. Use `{value}` for the current count
+or toggle status and `{goal}` for a counter target. Set a step and target to
+show progress. A toggle can display your own on and off labels. Avoid personal
+or confidential information. Small sizes may omit lines. Editing preserves
+the current value. If another phone changed it, review the new state and edit again.
+
+After saving, open the same app's settings on iOS or Android. Choose **Connect
+latest widget**, then add **App widget** from the home screen picker. The phone
+uses one selection at a time. Reconnect after 30 days. To disconnect all phones
+without losing your count or toggle, revoke device access in the web widget list.
+A phone may show the last value until its next refresh.
+
+## Upload a private folder
+
+This requires the bundle service and a supported folder picker. In **Sharing &
+releases**, select a static output folder with an index.html file at its root.
+Review every file before uploading. Exclude credentials, hidden files, source
+maps and dependencies. An upload counts against account storage. Keep the
+verified bundle ID for reference. The live app stays unchanged. Publication is available only when hosting is configured and the browser-tier
+app is already shared by link with link installation enabled. Anyone who has
+a file URL can read its contents. Check the version and audience before
+confirming replacement. Previously published versions can still load for
+people who pinned them. **Disable file hosting** stops serving every release
+at this address. It cannot recall copies already downloaded.
+Retry interrupted uploads by selecting the same folder. Reload after any
+uncertain publish response.
+
+## Recover an interrupted settings save
+
+On iOS and Android, turn on retry for a personal preference save to let the
+device retry a connection failure for up to 24 hours. The system controls when
+background work runs. Reopen settings to retry sooner. If the account, app or
+revision has changed, review the current values. Discard unwanted pending changes.
+Owner defaults, permissions and app actions are excluded.
+
+When a web or desktop save loses its connection, reopen settings on the same
+device with the same account and organization. If local storage was available,
+compare the encrypted draft with your account version within 24 hours. Load it
+for review and save explicitly, or discard it. Only pane and design defaults or
+personal preferences are eligible. Grants, jobs, app records and publication
+requests are excluded.
+
+## Personal data on this device
+
+Open **Storage** in a signed-in web or desktop workspace. For a compatible
+storage-enabled app, use **Send a file to this app** to select a document,
+photo, video or audio recording. When supported, **Open camera** or **Capture screen** previews a still
+image. Choose **Take snapshot** to stop capture and review the result.
+**Record voice** records for up to 30 seconds. Choose **Stop and review** to
+finish earlier. Closing the capture panel or leaving the page stops access.
+Use **Cancel capture** to discard a live capture. If permission is denied,
+choose a file instead.
+Review the name, size and available preview, then choose **Send to app**.
+The app can read the whole file, including metadata. Only send files to apps
+you trust. A file can be up to 3 MiB. Replacing the previous file asks again.
+
+**Retry interrupted personal saves** is off by default. Enable it on a trusted
+device to retain interrupted personal writes for up to 24 hours after the
+app has read or saved each key. The encrypted queue holds up to 50 keys
+and 5 MiB per app and account. A newer local save can replace a queued value
+for the same key and revision. The app still receives the original failure.
+Reconnect, return to the tab, reopen the app or press **Retry** to sync.
+Conflicts leave the affected keys pending while unrelated saves continue.
+Choose **Review pending saves** to discard individual entries. Disabling
+recovery clears the queue. Shared writes, deletions and external actions
+never retry automatically. Recovery requires browser storage and Web Locks.
+
+Use **Back up display settings** to download your saved preferences or owner
+defaults. Load a file to review its choices and save them explicitly. These
+files exclude app data, grants, credentials and session history.

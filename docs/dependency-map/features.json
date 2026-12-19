@@ -1,6 +1,36 @@
 {
   "features": [
     {
+      "id": "feature:account-app-workspace",
+      "label": "Account app workspace settings",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload and private site shortcuts.",
+      "touches": [
+        "allternit-ai/src/app-host",
+        "allternit-ai/app-host-worker/src",
+        "allternit-ai/src/components/artifacts/viewers.tsx",
+        "allternit-ai/src/lib/artifacts/bundle-url.ts",
+        "allternit-ai/src/hooks/useInstallApp.ts",
+        "allternit-ai/src/lib/artifacts/runtime/api.ts",
+        "allternit-ai/src/lib/feature-flags.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
+        "allternit/surfaces/allternit-desktop/native/app-helper",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_widgets.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/views/library",
+        "allternit-ai/src/components/ai-elements"
+      ],
+      "evidence": [
+        "allternit-ai/src/app-host/AppWorkspace.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+        "allternit/surfaces/docs/guides/app-workspaces.mdx"
+      ]
+    },
+    {
       "id": "feature:thread-subscriptions",
       "label": "Choose a coding subscription per thread",
       "product": "product:ai-allternit",
