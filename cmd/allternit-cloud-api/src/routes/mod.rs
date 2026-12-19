@@ -7,6 +7,9 @@ pub mod api_keys;
 pub mod artifacts_comments;
 pub mod artifacts_suggestions;
 pub mod apps;
+pub mod apps_catalog;
+// Allternit Apps bundle upload (apps contract §3.2, migration 201).
+pub mod app_bundles;
 pub mod artifacts_v2;
 // Apps + MCP 2026 share-link registry (migration 161).
 pub mod share_links;
