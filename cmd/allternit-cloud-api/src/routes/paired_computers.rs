@@ -358,6 +358,7 @@ struct ReportBody {
 async fn report(
     State(state): State<Arc<ApiState>>,
     Path(id): Path<String>,
+    connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: HeaderMap,
     Json(body): Json<ReportBody>,
 ) -> Result<Response, ApiError> {
@@ -383,12 +384,18 @@ async fn report(
     if updated.rows_affected() == 0 {
         return Err(ApiError::Unauthorized("unknown computer or wrong secret".into()));
     }
-    if let Some(sample) = body.host_sample.as_ref().filter(|v| !v.is_null()) {
+    if let Some(mut sample) = body.host_sample.filter(|v| !v.is_null()) {
+        // Control (D8): the report's own address is the public IP of a LAN sample.
+        crate::routes::computer_metrics::stamp_public_ip(
+            &mut sample,
+            None,
+            crate::services::api_keys::client_ip(&headers, connect.map(|c| c.0)),
+        );
         crate::routes::computer_metrics::store_sample(
             &state.db,
             crate::routes::computer_metrics::KIND_PAIRED,
             &id,
-            sample,
+            &sample,
             Utc::now(),
         )
         .await;
@@ -410,16 +417,34 @@ struct PairedComputer {
     /// One of the account's cloud computers, paired by itself. It takes
     /// Factory peer calls over the mesh; its screen is not served there.
     cloud_computer: bool,
+    /// LAN facts from the newest heartbeat sample of the machine (its paired
+    /// row or its runtime) that carried them: MAC, subnet and public IP
+    /// (Control plan D8). Runtimes mirror them (`/computers/remote/sync`) to
+    /// pick a Wake-on-LAN host. Null when never reported.
+    lan_mac: Option<String>,
+    lan_subnet: Option<String>,
+    lan_public_ip: Option<String>,
 }
 
 async fn list_paired(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let caller = signed_in_caller(&state, &headers).await?;
     let computers: Vec<PairedComputer> = sqlx::query_as(
-        "SELECT id, name, os, mesh_ip, vnc_ready, created_at, last_seen_at, user_id <> $1 AS shared,
-                provisioned_instance_id IS NOT NULL AS cloud_computer
-         FROM paired_computers
-         WHERE user_id = $1 OR (organization_id IS NOT NULL AND organization_id = $2)
-         ORDER BY created_at",
+        "SELECT pc.id, pc.name, pc.os, pc.mesh_ip, pc.vnc_ready, pc.created_at, pc.last_seen_at, pc.user_id <> $1 AS shared,
+                pc.provisioned_instance_id IS NOT NULL AS cloud_computer,
+                lan.lan_mac, lan.lan_subnet, lan.lan_public_ip
+         FROM paired_computers pc
+         LEFT JOIN LATERAL (
+             SELECT s.snapshot->'lan'->>'mac' AS lan_mac,
+                    s.snapshot->'lan'->>'subnet' AS lan_subnet,
+                    s.snapshot->'lan'->>'publicIp' AS lan_public_ip
+             FROM computer_metric_samples s
+             WHERE s.resolution_secs = 60 AND s.snapshot->'lan' IS NOT NULL
+               AND ((s.computer_kind = 'paired' AND s.computer_id = pc.id)
+                 OR (s.computer_kind = 'device' AND s.computer_id = pc.runtime_device_id))
+             ORDER BY s.ts DESC LIMIT 1
+         ) lan ON true
+         WHERE pc.user_id = $1 OR (pc.organization_id IS NOT NULL AND pc.organization_id = $2)
+         ORDER BY pc.created_at",
     )
     .bind(&caller.user_id)
     .bind(&caller.organization_id)
