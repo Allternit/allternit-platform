@@ -111,6 +111,7 @@ fun ArtifactAppsRow(
     }
     Column(Modifier.fillMaxWidth().testTag("artifactsYourApps"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SiteCapabilitiesButton()
+        androidx.compose.runtime.key(reloadKey) { CatalogShelf(onOpen) { attempt++ } }
         notice?.let { Text(it, color = c.textSecondary) }
         Text("Your apps", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).semantics { contentDescription = "Your apps" })
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 14.dp)) {

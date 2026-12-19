@@ -78,3 +78,19 @@ The host renders the supported layout and uses its step for the counter.
 To edit a widget, pass `--spec widget.json --edit <id> --revision <state_version>`
 with the version from the list. A conflicting edit fails. Inspect the current
 value before retrying. The widget remains personal to the signed-in account.
+
+## Catalog preview
+
+These commands need the catalog API and an approved release. Use your Allternit sign-in. Review the exact permission lines and version returned by `show` before approving an install.
+
+```sh
+gizzi app catalog list
+gizzi app catalog show example
+gizzi app catalog install example --approve 1.0.0
+gizzi app catalog status ins_example
+gizzi app catalog cancel ins_example
+```
+
+Replace the example slug, version and job ID with values from your account. Closing the terminal leaves an install running. After the job reaches `ready`, open the private copy from Your apps. To replace a copy, review the latest release and specify the current artifact version, for example `gizzi app catalog update example --current-version 2 --approve 1.1.0`. An update replaces edited content.
+
+Staff with approved releases can use `gizzi app catalog publish example --file release.json --approve 1.1.0`. The file must identify the committed staff bundle, version, notes and intended audience. This changes the catalog. A paired device token alone cannot publish.
