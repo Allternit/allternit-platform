@@ -54,6 +54,11 @@ jobs:
           corepack prepare pnpm@10.28.0 --activate
           pnpm install --frozen-lockfile
 
+      - name: Build workspace packages for replay
+        run: |
+          pnpm --filter "@allternit/gizzi-code^..." run build
+          pnpm --filter "@allternit/gizzi-sdk" run build
+
       - name: Gate script self-test
         run: node --test scripts/gizzi-eval-gate.test.mjs
 
