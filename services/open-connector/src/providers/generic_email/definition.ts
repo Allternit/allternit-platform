@@ -67,6 +67,15 @@ export const provider: ProviderDefinition = {
           placeholder: "587",
           description: "The SMTP server port. Defaults to 587 (STARTTLS)."
         },
+        {
+          key: "allowSelfSignedLocal",
+          label: "Allow local self-signed certificate",
+          inputType: "text",
+          required: false,
+          secret: false,
+          placeholder: "",
+          description: "Set by the Proton Mail preset only. Accepts Proton Mail Bridge's self-signed certificate, and only when the host is 127.0.0.1 or localhost.",
+        },
       ],
     },
   ],
