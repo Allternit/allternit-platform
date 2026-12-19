@@ -142,11 +142,20 @@ async fn storage_bytes(conn: &mut sqlx::PgConnection, owner: &str) -> Result<u64
     }
     let bundles: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(size_bytes),0)::bigint FROM app_blob_owners WHERE owner_id = $1")
         .bind(owner).fetch_one(&mut *conn).await?;
-    Ok((files.max(0) as u64).saturating_add(bundles.max(0) as u64))
+    let used=(files.max(0) as u64).saturating_add(bundles.max(0) as u64);
+    #[cfg(test)]
+    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('artifact_storage') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('artifacts') AND attname='app_permission_tier')").fetch_one(&mut *conn).await? {
+        return Ok(used);
+    }
+    let personal:i64=sqlx::query_scalar(
+        "SELECT COALESCE(SUM(s.bytes),0)::bigint FROM artifact_storage s JOIN artifacts a ON s.artifact_id=a.id
+         WHERE s.scope='personal' AND s.user_id=$1 AND a.app_permission_tier IS NOT NULL"
+    ).bind(owner).fetch_one(&mut *conn).await?;
+    Ok(used.saturating_add(personal.max(0) as u64))
 }
 
 // Files and bundles take this same lock before recording bytes. No R2 I/O under the lock.
-pub(super) async fn locked_usage(conn: &mut sqlx::PgConnection, owner: &str) -> Result<u64, sqlx::Error> {
+pub(crate) async fn locked_usage(conn: &mut sqlx::PgConnection, owner: &str) -> Result<u64, sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 201))").bind(owner).execute(&mut *conn).await?;
     storage_bytes(conn, owner).await
 }

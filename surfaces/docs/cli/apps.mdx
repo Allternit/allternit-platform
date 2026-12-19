@@ -78,3 +78,9 @@ The host renders the supported layout and uses its step for the counter.
 To edit a widget, pass `--spec widget.json --edit <id> --revision <state_version>`
 with the version from the list. A conflicting edit fails. Inspect the current
 value before retrying. The widget remains personal to the signed-in account.
+
+For an owner app with storage, add `"metric": "sales"` inside the widget
+spec's `layout` object. Save `[3,5,8]` as JSON to the personal key
+`widget.sales` in the app. The widget snapshot displays 8 with a small chart.
+Changing the metric requires reconnecting phones. Device tokens cannot run
+AI or connector actions.

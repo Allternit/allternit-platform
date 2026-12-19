@@ -2,8 +2,16 @@ use super::*;
 use crate::routes::artifacts_v2 as artifacts;
 use sha2::{Digest, Sha256};
 
+#[path = "private_app_runtime.rs"]
+mod private;
 pub(super) fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route(
+            "/api/v2/artifacts/:id/bundle-private",
+            post(private::install).layer(DefaultBodyLimit::max(16384)),
+        )
+        .route("/api/v2/artifacts/:id/bundle-check",post(private::check).layer(DefaultBodyLimit::max(2048)))
+        .route("/api/v2/artifacts/:id/bundle-launch", post(private::launch))
         .route(
             "/api/v2/artifacts/:id/bundle",
             post(publish)
@@ -149,8 +157,15 @@ async fn revoke(
         Ok(c) => c,
         Err(e) => return Ok(e.into_response()),
     };
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM private_app_releases WHERE artifact_id=$1 AND owner_id=$2")
+        .bind(&id)
+        .bind(&who.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM app_bundle_hosts h USING artifacts a WHERE h.artifact_id=a.id AND a.id=$1 AND h.owner_id=$2 AND a.owner_id=$2")
-        .bind(id).bind(who.id).execute(&state.db).await?;
+        .bind(id).bind(who.id).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"revoked":true})).into_response())
 }
 
@@ -203,34 +218,43 @@ async fn file(
     headers: HeaderMap,
     Path((host, release, path)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
-    if !edge(&headers, &host)
-        || app_bundles::check_path(&path).is_err()
-        || path.starts_with("jobs/")
-    {
+    if !edge(&headers, &host) {
         return Ok(absent());
     }
-    let Some((id, hash, size, mime)) = sqlx::query_as::<_, (String, String, i64, String)>(
-        "SELECT a.id,f.sha256,f.size_bytes,f.mime FROM app_bundle_hosts h
+    let (_, hash, size, mime) =
+        if let Some(token) = headers.get("x-bundle-lease") {
+            let Some(leased) = private::leased_file(&state, &host, &release, token.to_str().unwrap_or_default(), &path).await? else {
+                return Ok(absent());
+            };
+            leased
+        } else {
+            if app_bundles::check_path(&path).is_err() || path.starts_with("jobs/") {
+                return Ok(absent());
+            }
+            let Some((id, hash, size, mime)) = sqlx::query_as::<_, (String, String, i64, String)>(
+                "SELECT a.id,f.sha256,f.size_bytes,f.mime FROM app_bundle_hosts h
          JOIN artifacts a ON a.id=h.artifact_id AND a.owner_id=h.owner_id
          JOIN app_bundle_releases r ON r.host_id=h.host_id
          JOIN app_bundles b ON b.id=r.bundle_id AND b.owner_id=h.owner_id AND b.state='committed'
          JOIN app_bundle_files f ON f.bundle_id=b.id
          WHERE h.host_id=$1 AND h.revoked_at IS NULL AND b.id=$2 AND f.path=$3",
-    )
-    .bind(host)
-    .bind(release)
-    .bind(&path)
-    .fetch_optional(&state.db)
-    .await?
-    else {
-        return Ok(absent());
-    };
-    if !artifacts::bundle_public(&state.db, &id)
-        .await
-        .unwrap_or(false)
-    {
-        return Ok(absent());
-    }
+            )
+            .bind(host)
+            .bind(release)
+            .bind(&path)
+            .fetch_optional(&state.db)
+            .await?
+            else {
+                return Ok(absent());
+            };
+            if !artifacts::bundle_public(&state.db, &id)
+                .await
+                .unwrap_or(false)
+            {
+                return Ok(absent());
+            }
+            (id, hash, size, mime)
+        };
     let tag = format!("\"{hash}\"");
     if headers
         .get("if-none-match")

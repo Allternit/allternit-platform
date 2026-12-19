@@ -2,7 +2,7 @@
  * `gizzi app …`: apps made from artifacts (Apps + MCP 2026).
  *
  *   gizzi app capabilities [id] [--copy | --json]
- *   gizzi app workspace <slug> [--start app|chat|browser|computer] [--resume on|off]
+ *   gizzi app workspace <slug> [--activity] [--start app|chat|browser|computer] [--resume on|off]
  *   gizzi app widgets <slug> [--snapshot id | --spec file.json [--edit id --revision number]]
  *   gizzi app list
  *   gizzi app open <slug>
@@ -171,12 +171,23 @@ const Workspace = cmd({
   command: "workspace <slug>",
   describe: "inspect workspace settings or change personal preferences",
   builder: (y: Argv) => slugArg(y)
+    .option("activity", { type: "boolean", describe: "inspect release controls and recent actions without reading their contents" })
+    .conflicts("activity", ["start", "resume"])
     .option("start", { type: "string", choices: ["app", "chat", "browser", "computer"] })
     .option("resume", { type: "string", choices: ["on", "off"], describe: "resume a matching workspace chat" }),
-  handler: async (args: { slug: string; start?: string; resume?: string }) => {
+  handler: async (args: { slug: string; activity?: boolean; start?: string; resume?: string }) => {
     try {
       const app = await findApp(args.slug)
       if (app.kind !== "artifact") return fail(new Error("Choose an account app."))
+      if (args.activity) {
+        const { version, tier, mode, stopped, limit, activity } = await cloud<{
+          version: number; tier: string; mode: string; stopped: boolean; limit: number
+          activity: { operation: string; state: string; at: string }[]
+        }>("POST", "/api/v2/artifact-runtime/" + encodeURIComponent(app.ref) + "/control", { op: "session.state" })
+        console.log(JSON.stringify({ version, tier, mode, stopped, limit,
+          activity: activity.map(({ operation, state, at }) => ({ operation, state, at })) }, null, 2))
+        return
+      }
       const path = `/api/v2/artifacts/${encodeURIComponent(app.ref)}/workspace`
       type Preferences = { revision: number; settings: { start: string; resume: boolean } }
       const settings = await cloud<{

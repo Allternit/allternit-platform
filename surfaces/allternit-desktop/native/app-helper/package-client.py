@@ -42,7 +42,7 @@ def main():
     if args.icon.suffix.lower() != ".icns":
         parser.error("Supply a reviewed .icns file")
     helper = pathlib.Path(__file__).resolve().parent / "build" / "AllternitAppHelper"
-    url = f"https://{args.slug}.allternitusercontent.com/"
+    url = f"https://ai.allternit.com/app/{args.slug}"
     target = args.output / (args.name + ".app")
     bundle_id = "com.allternit.client." + args.slug
     print(f"{bundle_id} {args.version} ({args.build})\n{url}\n{helper}\n{target}\n{args.identity}")

@@ -77,6 +77,12 @@ struct AccountWidget: Widget {
                     if let status = entry.data["status"] as? String, !status.isEmpty {
                         Text(status).font(.headline.monospacedDigit()).lineLimit(1)
                     }
+                    if let metric = entry.data["metric"] as? [String: Any] {
+                        Text(metric["display"] as? String ?? "").font(.headline).lineLimit(1)
+                        if let chart = metric["chart"] as? String {
+                            Text(chart).font(.caption.monospaced()).lineLimit(1).minimumScaleFactor(0.5)
+                        }
+                    }
                     if let lines = entry.data["lines"] as? [String] {
                         ForEach(lines.indices, id: \.self) { index in
                             Text(lines[index]).font(.caption).lineLimit(1)

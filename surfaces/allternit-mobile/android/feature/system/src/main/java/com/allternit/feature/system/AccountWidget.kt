@@ -85,6 +85,11 @@ class AccountWidget : GlanceAppWidget() {
                     val kind = data.getString("kind")
                     val status = data.optString("status")
                     if (status.isNotEmpty()) Text(status, style = ink, maxLines = 1)
+                    val metric = data.optJSONObject("metric")
+                    if (metric != null) {
+                        Text(metric.optString("display"), style = ink, maxLines = 1)
+                        if (metric.has("chart")) Text(metric.optString("chart"), style = ink, maxLines = 1)
+                    }
                     val lines = data.optJSONArray("lines")
                     val limit = if (LocalSize.current.height < 180.dp) 1 else 4
                     for (i in 0 until minOf(lines?.length() ?: 0, limit)) {
