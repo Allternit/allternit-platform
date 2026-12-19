@@ -100,7 +100,18 @@ object StatusSync {
     }
 
     /** Sign-out: the next widget draw shows "Sign in to Allternit" and the stored snapshot is dropped. */
+    fun verifyWidgetAccount(context: Context, user: String, organization: String?) {
+        val raw = com.allternit.core.files.AppWidgetSecret.read(context) ?: return
+        val grant = runCatching { org.json.JSONObject(raw) }.getOrNull()
+        if (grant?.optString("user") != user || grant?.optString("organization") != organization.orEmpty()) {
+            com.allternit.core.files.AppWidgetSecret.write(context, null)
+            scope.launch { AccountWidget().updateAll(context.applicationContext) }
+        }
+    }
+
     fun clear(context: Context) {
+        com.allternit.core.files.AppWidgetSecret.write(context, null)
+        scope.launch { AccountWidget().updateAll(context.applicationContext) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().putBoolean(KEY_SIGNED_OUT, true).apply()
         scope.launch { redraw(context.applicationContext) }
     }

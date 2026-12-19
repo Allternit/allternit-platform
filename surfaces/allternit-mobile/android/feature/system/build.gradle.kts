@@ -33,6 +33,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:files"))
     // ApiClients, ApiConfig, ApiResult; AllternitTheme and the compose libraries come through :feature:chat's api().
     implementation(project(":core:api"))
     implementation(project(":core:auth"))

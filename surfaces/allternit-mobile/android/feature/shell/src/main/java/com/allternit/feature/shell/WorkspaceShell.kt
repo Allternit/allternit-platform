@@ -768,6 +768,9 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     )
     // The deck Artifacts menu's Open: that artifact in the library.
     val openArtifactId: (String) -> Unit = { id -> libraryStudio = null; libraryOpenId = id; libraryNonce++; page = ShellPage.Section(libraryRow) }
+    LaunchedEffect(launch.nonce, account?.userId) {
+        if (account != null) launch.accountApp?.let(openArtifactId)
+    }
     // The studio's Chat pane: the shell's one chat, on the studio's session (iOS ArtifactStudioView).
     val studioChat: @Composable (String) -> Unit = { sid ->
         LaunchedEffect(sid) {
@@ -1292,6 +1295,28 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 signedIn = account != null,
                                 leading = shellMenuButton,
                                 studioChat = studioChat,
+                                appChat = { visible ->
+                                    val holder = remember(account?.userId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
+                                    DisposableEffect(holder) { onDispose { if (holder.isInitialized()) holder.value.dispose() } }
+                                    if (visible) {
+                                        val appChat = holder.value
+                                        ChatPage(
+                                            chat = appChat,
+                                            backend = chatBackend,
+                                            store = store,
+                                            models = models,
+                                            menuButton = {},
+                                            onNewChat = { appChat.startNewSession() },
+                                            onDeleted = { appChat.startNewSession() },
+                                            onOpenSection = { row -> page = ShellPage.Section(row) },
+                                            onOpenSettings = { page = ShellPage.Settings },
+                                            onOpenConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
+                                        )
+                                    }
+                                },
+                                appPane = { pane ->
+                                    com.allternit.feature.computer.AppAciPane(aciHost, computer = pane == "computer")
+                                },
                                 onOpenChat = ::openSessionId,
                                 onConnectors = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
                                 onSignIn = { page = ShellPage.Settings },
@@ -1785,6 +1810,7 @@ internal data class ShellLaunch(
     val sessionId: String? = null,
     /** A computer_alert push or `allternit://computers/<id>`: open that computer's console detail (iOS DeepLink.computerConsole). */
     val computerId: String? = null,
+    val accountApp: String? = null,
     /** With [computerId]: the agent browser run a push named; its screen opens in ACI's Agent view. */
     val runId: String? = null,
     /** A blocked Factory pane's `openUrl` (`/terminal/<id>`, `/factory/sessions/<address>`): Code opens its terminal or its row. */

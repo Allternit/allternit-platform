@@ -989,3 +989,82 @@ async fn hosted_forms_private_app_public_write_only_owner_inbox() {
     assert_eq!(call(&router,"PUT",&path,&alice,Some(config)).await.0,StatusCode::OK);
     assert_eq!(send(&router,request("GET",&public,None,None)).await.0,StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn app_workspace_isolates_viewers_and_rejects_stale_and_non_owner_edits() {
+    let (router, db) = setup().await;
+    sqlx::raw_sql(include_str!("../../migrations_pg/145_account_prefs.sql"))
+        .execute(&db).await.unwrap();
+    let owner = who("u_owner", None, None);
+    let viewer = who("u_viewer", None, None);
+    let id = create(&router, &owner, "page", "Workspace").await;
+    let path = format!("/api/v2/artifacts/{id}/workspace");
+    assert_eq!(call(&router,"GET",&path,&owner,None).await.0, StatusCode::NOT_FOUND);
+    let app = format!("/api/v2/artifacts/{id}/app");
+    assert_eq!(call(&router,"PUT",&app,&owner,Some(json!({"name":"Workspace","tier":"browser"}))).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"GET",&path,&viewer,None).await.0, StatusCode::NOT_FOUND);
+    let defaults = json!({"scope":"defaults","revision":0,"settings":{
+        "chat":true,"browser":false,"computer":false,"dock":"right",
+        "accent":"system","layout":"grid","spacing":"compact","corners":"square"}});
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(defaults.clone())).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(defaults.clone())).await.0, StatusCode::CONFLICT);
+    let grants = json!([{"principal_type":"user","principal_id":"u_viewer","level":"view"}]);
+    assert_eq!(share(&router,&owner,&id,"people",grants).await.0, StatusCode::OK);
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(defaults)).await.0, StatusCode::FORBIDDEN);
+    let prefs = json!({"scope":"preferences","revision":0,"settings":{"start":"chat","resume":true}});
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(prefs)).await.0, StatusCode::OK);
+    let (status, personal) = call(&router,"GET",&path,&viewer,None).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(personal["preferences"]["settings"]["start"],"chat");
+    assert_eq!(personal["defaults"]["settings"]["layout"],"grid");
+    let (status, original) = call(&router,"GET",&path,&owner,None).await;
+    assert_eq!(status,StatusCode::OK);
+    assert!(original["preferences"].is_null());
+}
+
+#[tokio::test]
+async fn app_widgets_isolate_accounts_and_device_retries() {
+    let (router, db) = setup().await;
+    sqlx::raw_sql(include_str!("../../migrations_pg/145_account_prefs.sql"))
+        .execute(&db).await.unwrap();
+    let owner = who("widget_owner", None, None);
+    let viewer = who("other", None, None);
+    let app = create(&router, &owner, "page", "Widgets").await;
+    assert_eq!(call(&router,"PUT",&format!("/api/v2/artifacts/{app}/app"),&owner,
+        Some(json!({"name":"Widgets","tier":"browser"}))).await.0,StatusCode::OK);
+    let spec=json!({"schema":"allternit-widget/1","name":"Counter","families":["small"],
+        "render":{"small":{"t":"text","s":"Count"}},"actions":{"change":{"type":"state","ops":[{"inc":"value","by":1}]}}});
+    let (created,w)=call(&router,"POST","/api/v1/widgets",&owner,
+        Some(json!({"app_artifact_id":app,"spec":spec}))).await;
+    assert_eq!(created,StatusCode::CREATED);
+    let path=format!("/api/v1/widgets/{}",w["id"].as_str().unwrap());
+    assert_eq!(call(&router,"GET",&format!("{path}/snapshot"),&viewer,None).await.0,StatusCode::NOT_FOUND);
+    let device="00000000-0000-4000-8000-000000000001";
+    let (_,grant)=call(&router,"POST","/api/v1/widgets/tokens",&owner,
+        Some(json!({"app_artifact_id":app,"device":device}))).await;
+    let auth=format!("Bearer {}",grant["token"].as_str().unwrap());
+    let tap=|nonce:&'static str| {
+        let mut req=request("POST",&format!("{path}/actions/change"),None,Some(json!({"state_version":1})));
+        req.headers_mut().insert("authorization",auth.parse().unwrap());
+        req.headers_mut().insert("x-widget-device",device.parse().unwrap());
+        req.headers_mut().insert("idempotency-key",nonce.parse().unwrap());
+        req
+    };
+    for _ in 0..2 {
+        let (status,reply)=send(&router,tap("same-tap")).await;
+        assert_eq!(status,StatusCode::OK);
+        assert_eq!(reply["snapshot"]["summary"]["value"],1);
+    }
+    assert_eq!(send(&router,tap("different-tap")).await.0,StatusCode::CONFLICT);
+    let mut custom=spec.clone();
+    custom["layout"]=json!({"lines":["{value} of {goal}"],"goal":10,"step":2,"button":"Add two"});
+    let edit=json!({"spec":custom,"expected_version":2});
+    assert_eq!(call(&router,"PUT",&path,&viewer,Some(edit.clone())).await.0,StatusCode::NOT_FOUND);
+    let (status,updated)=call(&router,"PUT",&path,&owner,Some(edit.clone())).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(updated["value"],1);
+    assert_eq!(updated["lines"][0],"1 of 10");
+    assert_eq!(call(&router,"PUT",&path,&owner,Some(edit)).await.0,StatusCode::CONFLICT);
+    assert_eq!(call(&router,"DELETE",&format!("{path}/tokens"),&owner,None).await.0,StatusCode::OK);
+    assert_eq!(send(&router,tap("revoked")).await.0,StatusCode::NOT_FOUND);
+}

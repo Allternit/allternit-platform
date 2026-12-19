@@ -726,3 +726,121 @@ struct ArtifactV2Counts: Decodable, Equatable, Sendable {
     let total: Int
     let byKind: [String: Int]
 }
+
+struct AppWorkspaceSettings: Decodable {
+    struct Version<T: Codable>: Decodable {
+        let settings: T
+        let revision: Int
+    }
+    struct Defaults: Codable {
+        var chat = false
+        var browser = false
+        var computer = false
+        var dock = "right"
+        var accent = "system"
+        var spacing = "comfortable"
+        var corners = "rounded"
+        var layout = "list"
+    }
+    struct Preferences: Codable {
+        var start = "app"
+        var resume = false
+    }
+    let owner: Bool
+    let binding: String?
+    let defaults: Version<Defaults>?
+    let preferences: Version<Preferences>?
+}
+
+extension ArtifactsV2Client {
+    private struct WorkspaceChange<Payload: Encodable>: Encodable {
+        let revision: Int
+        let scope: String
+        let settings: Payload
+        let binding: String?
+    }
+
+    func appWorkspace(id: String) async throws -> AppWorkspaceSettings {
+        try await send(path: "api/v2/artifacts/\(Self.escape(id))/workspace")
+    }
+
+    func saveWorkspace<T: Encodable>(id: String, scope: String, revision: Int, settings: T, binding: String? = nil) async throws {
+        let change = WorkspaceChange(revision: revision, scope: scope, settings: settings, binding: binding)
+        try await sendNoContent(path: "api/v2/artifacts/\(Self.escape(id))/workspace",
+                                method: "PUT", body: JSONEncoder().encode(change))
+    }
+}
+
+extension ArtifactsV2Client {
+    @MainActor
+    func connectWidget(id: String) async throws -> String {
+        guard let account = AuthManager.shared.currentUserId else { throw URLError(.userAuthenticationRequired) }
+        let device = AppGroup.defaults?.string(forKey: "surfaces.accountWidgetDevice") ?? UUID().uuidString
+        AppGroup.defaults?.set(device, forKey: "surfaces.accountWidgetDevice")
+        var result: [String: String] = try await send(path: "api/v1/widgets/tokens", method: "POST",
+            body: JSONEncoder().encode(["device": device, "app_artifact_id": id]))
+        result["device"] = device
+        guard AuthManager.shared.currentUserId == account, !Task.isCancelled,
+              let name = result["name"], result["token"]?.hasPrefix("wgt_") == true,
+              SharedAccess.widgetGrant(try JSONEncoder().encode(result)) != nil else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return name
+    }
+}
+
+/// Only explicit personal display changes. The server rechecks account,
+/// organization, app and revision on every replay.
+@MainActor
+enum WorkspaceRetry {
+    private struct Change: Codable {
+        let id: String
+        let binding: String
+        let revision: Int
+        let settings: AppWorkspaceSettings.Preferences
+        let until: Date
+    }
+    private static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("AppPreferences")
+    }
+    private static func file(_ binding: String?) -> URL? {
+        guard let binding, binding.count == 64, binding.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return directory.appendingPathComponent(binding)
+    }
+    static func pending(_ binding: String?) -> Bool {
+        guard let url = file(binding) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+    static func discard(_ binding: String?) {
+        if let url = file(binding) { try? FileManager.default.removeItem(at: url) }
+    }
+    static func keep(id: String, binding: String, revision: Int, settings: AppWorkspaceSettings.Preferences) -> Bool {
+        guard let url = file(binding) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let change = Change(id: id, binding: binding, revision: revision, settings: settings, until: Date().addingTimeInterval(86400))
+            try JSONEncoder().encode(change).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            BackgroundRefreshManager.scheduleNextRefresh()
+            return true
+        } catch { return false }
+    }
+    static func flush(only: String? = nil) async {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for url in urls {
+            if Task.isCancelled { return }
+            guard let raw = try? Data(contentsOf: url), let item = try? JSONDecoder().decode(Change.self, from: raw),
+                  file(item.binding) == url else { continue }
+            if let only, item.id != only { continue }
+            if item.until < Date() { discard(item.binding); continue }
+            do {
+                let current = try await ArtifactsV2Client.shared.appWorkspace(id: item.id)
+                guard current.binding == item.binding, (try? Data(contentsOf: url)) == raw else { continue }
+                if (current.preferences?.revision ?? 0) == item.revision {
+                    try await ArtifactsV2Client.shared.saveWorkspace(id: item.id, scope: "preferences", revision: item.revision,
+                        settings: item.settings, binding: item.binding)
+                } else if current.preferences?.settings.start != item.settings.start || current.preferences?.settings.resume != item.settings.resume { continue }
+                if (try? Data(contentsOf: url)) == raw { discard(item.binding) }
+            } catch { continue }
+        }
+    }
+}

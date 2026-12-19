@@ -231,26 +231,7 @@ fun AciRoot(host: AciHost, showHome: Boolean = false) {
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
-                AciTab.Agent -> when (val d = destination) {
-                    AciDestination.Landing -> AciBrowserLanding(
-                        onOpen = { destination = AciDestination.Browser(it) },
-                        onRunGoal = { destination = AciDestination.Agent(it) },
-                    )
-                    is AciDestination.Browser -> AciWebBrowser(
-                        initialUrl = d.url,
-                        controls = { host.composerControls(true) { destination = AciDestination.Landing } },
-                        onExit = { destination = AciDestination.Landing },
-                        onStartAgentRun = { destination = AciDestination.Agent(it) },
-                    )
-                    is AciDestination.Agent -> AciAgentRunView(
-                        goal = d.goal,
-                        computerId = d.computerId,
-                        runId = d.runId,
-                        controls = { host.composerControls(true) { destination = AciDestination.Landing } },
-                        client = remember(host.backend) { AciAgentClient(host.backend) },
-                        onExit = { destination = AciDestination.Landing },
-                    )
-                }
+                AciTab.Agent -> AciBrowserContent(host, destination) { destination = it }
                 AciTab.Computers -> AciComputersPane(host, devices, onRefresh = {
                     devices = (AciApi.devices() as? AciApi.Result.Ok)?.value ?: devices
                 })
@@ -730,3 +711,50 @@ private fun Modifier.drawWithContentDashed(color: Color, radius: Dp): Modifier =
 
 @Suppress("unused")
 private val unusedBorder = BorderStroke(0.dp, Color.Transparent)
+
+@Composable
+private fun AciBrowserContent(host: AciHost, destination: AciDestination, navigate: (AciDestination) -> Unit) {
+    when (val d = destination) {
+        AciDestination.Landing -> AciBrowserLanding(
+            onOpen = { navigate(AciDestination.Browser(it)) },
+            onRunGoal = { navigate(AciDestination.Agent(it)) },
+        )
+        is AciDestination.Browser -> AciWebBrowser(
+            initialUrl = d.url,
+            controls = { host.composerControls(true) { navigate(AciDestination.Landing) } },
+            onExit = { navigate(AciDestination.Landing) },
+            onStartAgentRun = { navigate(AciDestination.Agent(it)) },
+        )
+        is AciDestination.Agent -> AciAgentRunView(
+            goal = d.goal,
+            computerId = d.computerId,
+            runId = d.runId,
+            controls = { host.composerControls(true) { navigate(AciDestination.Landing) } },
+            client = remember(host.backend) { AciAgentClient(host.backend) },
+            onExit = { navigate(AciDestination.Landing) },
+        )
+    }
+}
+
+/** App-local navigation leaves the main ACI tab and pending runs untouched. */
+@Composable
+fun AppAciPane(host: AciHost, computer: Boolean) {
+    if (computer) {
+        var devices by remember { mutableStateOf<List<AciDevice>?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        var attempt by remember { mutableStateOf(0) }
+        suspend fun refresh() {
+            val result = AciApi.devices() as? AciApi.Result.Ok
+            failed = result == null
+            devices = result?.value ?: devices
+        }
+        LaunchedEffect(attempt) { refresh() }
+        Column {
+            if (failed) androidx.compose.material3.TextButton(onClick = { attempt++ }) { Text("Retry devices") }
+            AciComputersPane(host, devices, onRefresh = { refresh() })
+        }
+    } else {
+        var destination by remember { mutableStateOf<AciDestination>(AciDestination.Landing) }
+        AciBrowserContent(host, destination) { destination = it }
+    }
+}

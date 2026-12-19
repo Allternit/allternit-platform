@@ -82,8 +82,15 @@ const OFFICE_KINDS: [&str; 3] = ["doc", "sheet", "slides"];
 const PLAN_STATUSES: [&str; 3] = ["open", "approved", "done"];
 const DEFAULT_PUBLIC_BASE_URL: &str = "https://ai.allternit.com/a";
 
+#[path = "app_workspace.rs"]
+mod app_workspace;
+#[path = "app_widgets.rs"]
+mod app_widgets;
+
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route("/api/v2/app-sites", get(app_workspace::sites).put(app_workspace::bookmark).layer(DefaultBodyLimit::max(1024)))
+        .route("/api/v2/artifacts/:id/workspace", get(app_workspace::read).put(app_workspace::write).patch(app_workspace::edit).layer(DefaultBodyLimit::max(4096)))
         .route(
             "/api/v2/artifacts",
             get(list_artifacts)
@@ -118,6 +125,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
             get(get_org_settings).put(put_org_settings),
         )
         .merge(artifact_runtime::routes())
+        .merge(app_widgets::routes())
         .merge(artifact_render::routes())
         .merge(hosted_forms::routes())
         .merge(hosted_sites::routes())
