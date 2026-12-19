@@ -1,0 +1,58 @@
+---
+title: Connect Yahoo, iCloud or Proton mail
+description: "Connect a Yahoo Mail, iCloud Mail or Proton Mail account so your bots and chats can read and send mail, using an app password (Yahoo, iCloud) or Proton Mail Bridge (Proton)."
+---
+
+Yahoo Mail, iCloud Mail and Proton Mail are listed under **Customize › Connectors** in the Apps group, with their own logos. Each one fills in the mail server settings for you, so you type only your address and a password. Allternit keeps the password in the connector's encrypted store and never shows it again.
+
+<Note>
+Do not use your normal account password. Yahoo and iCloud need an **app password**, which you create in your account settings. Proton needs the **Bridge password** from Proton Mail Bridge.
+</Note>
+
+## Yahoo Mail
+
+1. Sign in to your Yahoo account and create an app password, following [Yahoo's guide to app passwords](https://help.yahoo.com/kb/SLN15241.html). Name it "Allternit" so you can find it later.
+2. In Allternit, open **Customize › Connectors**, find **Yahoo Mail** and choose **Connect**.
+3. Enter your Yahoo address and paste the app password.
+
+The server settings are filled in: `imap.mail.yahoo.com` (port 993) and `smtp.mail.yahoo.com` (port 465). They are listed in [Yahoo's IMAP and SMTP settings](https://help.yahoo.com/kb/SLN4075.html).
+
+## iCloud Mail
+
+1. Turn on two-factor authentication for your Apple Account if it is not on yet. Apple requires it for app-specific passwords.
+2. Create an app-specific password, following [Apple's instructions](https://support.apple.com/en-us/102654).
+3. In Allternit, find **iCloud Mail** under **Customize › Connectors** and choose **Connect**.
+4. Enter your iCloud address and paste the app-specific password.
+
+The server settings are `imap.mail.me.com` (port 993) and `smtp.mail.me.com` (port 587), as in [Apple's server settings](https://support.apple.com/en-us/102525). If Apple refuses the full address as the login name, Allternit tries once more with the part before the `@`, which is what Apple documents for some accounts.
+
+## Proton Mail
+
+Proton does not offer app passwords for mail. It offers **Proton Mail Bridge**, a small app that runs on your computer and gives other apps a local mail connection.
+
+- Bridge needs a **paid Proton Mail plan**.
+- Bridge must be **installed, signed in and running** on the computer that runs your connectors. If Bridge is closed, Proton mail is unavailable until you open it again. Other connectors keep working.
+
+1. Install Bridge and sign in, following [Proton's Bridge setup guide](https://proton.me/support/imap-smtp-and-pop3-setup).
+2. In Bridge, open your account's mailbox details and copy the **Bridge password**. It is not your Proton password.
+3. In Allternit, find **Proton Mail** under **Customize › Connectors** and choose **Connect**.
+4. Enter your Proton address and paste the Bridge password.
+
+Bridge listens on `127.0.0.1`, port 1143 for reading and 1025 for sending. If Bridge uses other ports, see [Proton's note on port conflicts](https://proton.me/support/port-already-occupied-error) and change the ports in the form.
+
+Bridge uses a self-signed certificate. Allternit accepts it only for the Proton preset and only when the server address is `127.0.0.1` or `localhost`. Every other mail server is always checked against its real certificate.
+
+## After you connect
+
+The row shows **Connected** with your address. Your bots and chats can now list folders, read messages and send mail from that account, with the same approvals as any other connector. To remove the account, open the row and choose **Disconnect**. To revoke it at the provider as well, delete the app password (Yahoo, iCloud) or sign out in Bridge (Proton).
+
+## If it does not connect
+
+| What you see | What to check |
+| --- | --- |
+| Login failed on Yahoo or iCloud | You used your normal password. Create an app password and paste that. |
+| Login failed on Proton | You pasted your Proton password. Use the Bridge password from Bridge. |
+| Proton cannot reach the server | Bridge is not running, or uses other ports. Open Bridge, then check the ports in the form. |
+| The Proton row is not available | Bridge runs on a computer. Connect a computer first in **Customize › Connectors**. |
+
+See [Connectors](/guides/connectors) for how connectors work in general.
