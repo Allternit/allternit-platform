@@ -50,6 +50,9 @@ struct MessageRecord: Identifiable, Equatable, Sendable {
     let role: String // "user" | "assistant" | "system"
     var content: String
     var reasoning: String = ""
+    var codeBrain: String? = nil
+    var codeRuntime: String? = nil
+    var codeTransition: String? = nil
     var isStreaming: Bool = false
     var toolStatus: ToolStatus? = nil
     /// The run's one-line status ("phase - note") from `session_status`
@@ -182,6 +185,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     @Published var transientError: String? = nil
     /// Failed-send draft handed back to the composer (the message never
     /// reached the backend); ChatView restores it into `inputText`.
+    @Published var codeSelections: [CodeSelection] = []
+    @Published var codeQuote: String?
     @Published var draftToRestore: String? = nil
     /// The failed send's staged files, handed back with `draftToRestore`
     /// (set first, so a view reading both on the draft change sees them).
@@ -407,7 +412,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 let records = try await chatClient.listMessages(sessionId: sessionId)
                 // Ignore stale responses if the user switched sessions mid-flight.
                 guard self.currentSessionId == sessionId else { return }
-                self.messages = records.map(Self.mapRecord)
+                self.messages = self.historyRows(records)
                 self.refreshLocalImageTurns()
                 await self.loadBranches()
             } catch {
@@ -432,6 +437,24 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     ///
     /// Reconstructs artifact cards from `metadata.parts` so file/URL
     /// attachments survive history loads and foreground reconciles.
+    private func historyRows(_ records: [AgentSessionMessage]) -> [MessageRecord] {
+        var brain: String?
+        var runtime: String?
+        return records.map { record in
+            var row = Self.mapRecord(record)
+            guard sessionContext.originSurface == "code", record.role == "assistant" else { return row }
+            row.codeBrain = record.metadata?.modelId
+            row.codeRuntime = record.metadata?.runtimeId
+            var changes: [String] = []
+            if let old = brain, let next = row.codeBrain, old != next { changes.append("Brain · " + old + " → " + next) }
+            if let old = runtime, let next = row.codeRuntime, old != next { changes.append("Runtime · " + old + " → " + next) }
+            brain = row.codeBrain ?? brain
+            runtime = row.codeRuntime ?? runtime
+            row.codeTransition = changes.isEmpty ? nil : changes.joined(separator: " · ")
+            return row
+        }
+    }
+
     nonisolated private static func mapRecord(_ record: AgentSessionMessage) -> MessageRecord {
         let parts = record.metadata?.parts ?? []
         // File parts by index, so a reply's `file:msg:<id>:<n>` citation
@@ -1192,6 +1215,22 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 // Terminal frame arrived (finish / done / [DONE]) and the
                 // stream finished.
                 self.finishStreaming(messageId: assistantId)
+                if !streamFailed, self.sessionContext.originSurface == "code",
+                   let index = self.messages.firstIndex(where: { $0.id == assistantId }) {
+                    let previous = self.messages.prefix(index).reversed()
+                    let runtime = SessionStartStore.shared.binding(for: sessionId)?.runtime ?? "allternit"
+                    var changes: [String] = []
+                    if let brain = runtimeModelId, !brain.isEmpty,
+                       let old = previous.compactMap({ $0.codeBrain }).first, old != brain {
+                        changes.append("Brain · " + old + " → " + brain)
+                    }
+                    if let old = previous.compactMap({ $0.codeRuntime }).first, old != runtime {
+                        changes.append("Runtime · " + old + " → " + runtime)
+                    }
+                    self.messages[index].codeBrain = runtimeModelId
+                    self.messages[index].codeRuntime = runtime
+                    self.messages[index].codeTransition = changes.isEmpty ? nil : changes.joined(separator: " · ")
+                }
                 if !streamFailed { ReviewPromptStore.shared.recordSuccessfulAnswer() }
                 if streamFailed { Haptics.error() } else { Haptics.success() }
             } catch is CancellationError {
@@ -1897,7 +1936,7 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             // Bail if the user switched sessions or started a new stream
             // while the reload was in flight.
             guard self.currentSessionId == sessionId, self.streamTask == nil else { return }
-            self.messages = records.map(Self.mapRecord)
+            self.messages = self.historyRows(records)
                 self.refreshLocalImageTurns()
             self.transientError = nil
             await self.loadBranches()

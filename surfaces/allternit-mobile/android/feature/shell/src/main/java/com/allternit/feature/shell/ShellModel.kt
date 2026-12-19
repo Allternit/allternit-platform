@@ -266,6 +266,19 @@ internal val AgentSession.ephemeral: Boolean get() = metaBool("ephemeral")
 /** Code thread status flags the server owns (iOS AgentSession.needsInput / readyForReview), read best-effort from the metadata bag. */
 internal val AgentSession.needsInput: Boolean get() = metaBool("needsInput") || metaBool("needs_input")
 internal val AgentSession.readyForReview: Boolean get() = metaBool("readyForReview") || metaBool("ready_for_review")
+internal val AgentSession.sideChatOf: String? get() = metaString("sideChatOf")
+internal val AgentSession.settleRule: String get() = metaString("settleRule") ?: "manual"
+fun AgentSession.codeHistory(ids: List<String>): Map<String, List<String>> =
+    (metadata as? JsonObject).orEmpty().filterKeys { it.startsWith("codeSwitch_") }.values
+        .filterIsInstance<JsonObject>().sortedBy { it["at"].toString().toLongOrNull() ?: 0L }
+        .mapNotNull { item ->
+            fun value(key: String) = (item[key] as? JsonPrimitive)?.contentOrNull
+            val anchor = value("after")?.takeIf { it in ids }
+                ?: value("position")?.toIntOrNull()?.let { ids.getOrNull(it - 1) }
+                ?: return@mapNotNull null
+            anchor to (value("kind").orEmpty() + " changed from " + value("from") + " to " + value("to"))
+        }.groupBy({ it.first }, { it.second })
+internal val AgentSession.snoozed: Boolean get() = metaBool("snoozed")
 internal val AgentSession.completed: Boolean get() = metaBool("completed")
 internal val AgentSession.isTerminal: Boolean
     get() = ((meta("sourceRef") as? JsonObject)?.get("harness") as? JsonPrimitive)?.contentOrNull == "gizzi-tui"

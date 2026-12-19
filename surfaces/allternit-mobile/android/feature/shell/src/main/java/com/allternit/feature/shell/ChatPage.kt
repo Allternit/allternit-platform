@@ -306,6 +306,8 @@ internal fun ChatPage(
                     deck = ComposerDeck.Compact,
                     sendDisabled = chat.isCreatingSession || chat.hasBrowserImageJob,
                     onStop = chat::stopStreaming,
+                    quote = chat.quote,
+                    onQuoteConsumed = { chat.quote = null },
                     prefill = prefill,
                     onPrefillConsumed = { prefill = null },
                     pickerRequest = pickerRequest,

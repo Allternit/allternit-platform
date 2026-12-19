@@ -260,6 +260,9 @@ data class MessageRecord(
     val memoryRefs: List<MemoryRef> = emptyList(),
     /** Persisted `runtime_card` anchor parts, in order: the runtime session ids (contract D-g). */
     val runtimeCards: List<String> = emptyList(),
+    val codeBrain: String? = null,
+    val codeRuntime: String? = null,
+    val codeTransition: String? = null,
 ) {
     /** Folds an engine picture (`tool-call://<id>` file part) onto its call; false when no such call is here yet. */
     fun attachToolImage(sourceUri: String?, url: String?, mime: String?): MessageRecord? {
@@ -301,6 +304,28 @@ data class MessageRecord(
          * A wire message → a feed row (iOS ChatViewModel.mapRecord): content and thinking as-is,
          * tool calls from `metadata.parts` (gizzi tool parts), and file parts as artifact cards.
          */
+        fun history(records: List<AgentSessionMessage>, code: Boolean): List<MessageRecord> {
+            var brain: String? = null
+            var runtime: String? = null
+            return records.map { record ->
+                val row = fromWire(record)
+                val meta = record.metadata as? JsonObject
+                if (!code || row.role != "assistant" || meta == null || (meta["error"] ?: JsonNull) != JsonNull) return@map row
+                val run = meta.obj("telemetry")
+                if ((run?.get("successful") as? JsonPrimitive)?.content == "false") return@map row
+                val nextBrain = run?.str("modelId") ?: meta.str("modelId")
+                val nextRuntime = run?.str("runtimeId") ?: meta.str("runtimeId")
+                val lines = buildList {
+                    if (brain != null && nextBrain != null && brain != nextBrain) add("Brain · $brain → $nextBrain")
+                    if (runtime != null && nextRuntime != null && runtime != nextRuntime) add("Runtime · $runtime → $nextRuntime")
+                }
+                brain = nextBrain ?: brain
+                runtime = nextRuntime ?: runtime
+                row.copy(codeBrain = nextBrain, codeRuntime = nextRuntime,
+                    codeTransition = lines.takeIf { it.isNotEmpty() }?.joinToString(" · "))
+            }
+        }
+
         fun fromWire(record: AgentSessionMessage): MessageRecord {
             val parts = ((record.metadata as? JsonObject)?.get("parts") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             val tools = parts.mapIndexedNotNull { index, part ->

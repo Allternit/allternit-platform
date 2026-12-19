@@ -8,6 +8,16 @@
       "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload and private site shortcuts.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
+        "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
+        "allternit-ai/src/lib/artifacts/runtime/types.ts",
+        "allternit-ai/src/lib/automation-api.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_agent_control.rs",
+        "allternit-ai/src/components/artifacts/runtime/PrivateBundleFrame.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/private_app_runtime.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_bundle_serve.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/user_files.rs",
+        "allternit/surfaces/allternit-mobile/host-distribution",
         "allternit-ai/app-host-worker/src",
         "allternit-ai/src/components/artifacts/viewers.tsx",
         "allternit-ai/src/lib/artifacts/bundle-url.ts",
@@ -28,6 +38,32 @@
         "allternit-ai/src/app-host/AppWorkspace.tsx",
         "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
         "allternit/surfaces/docs/guides/app-workspaces.mdx"
+      ]
+    },
+    {
+      "id": "feature:code-session-tools",
+      "label": "Code session tools",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Review brain and runtime changes, group sessions and open side chat, device and pull request panes.",
+      "evidence": ["allternit-ai/src/views/code/SessionToolPanes.tsx", "allternit/surfaces/docs/code/session-tools.mdx"],
+      "touches": [
+        "allternit-ai/src/views/code",
+        "allternit-ai/src/lib/agents/mode-session-store.ts",
+        "allternit-ai/src/shell/rail/code-session-actions.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit-ai/src/views/code/session-switches.ts",
+        "allternit/cmd/allternit-api/src/code_session_status.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-activity.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/linked-prs.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/session.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code",
+        "allternit/surfaces/allternit-mobile/android/feature/code",
+        "allternit/surfaces/docs/api/code-session-review.mdx",
+        "allternit/surfaces/docs/code/session-tools.mdx"
       ]
     },
     {

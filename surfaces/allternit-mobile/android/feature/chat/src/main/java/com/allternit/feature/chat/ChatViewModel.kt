@@ -74,6 +74,11 @@ class ChatViewModel(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    var codeHistory by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    var quote by mutableStateOf<String?>(null)
+    fun showSavedNote(parent: String, text: String) {
+        if (parent == currentSessionId) messages = messages + MessageRecord(java.util.UUID.randomUUID().toString(), "user", text)
+    }
     var messages by mutableStateOf<List<MessageRecord>>(emptyList())
         private set
     var isStreaming by mutableStateOf(false)
@@ -439,7 +444,8 @@ class ChatViewModel(
             isLoadingHistory = false
             when (r) {
                 is ApiResult.Ok -> {
-                    messages = localImages?.merge(sessionId, r.value.map(MessageRecord::fromWire), browserImages?.request?.call) ?: r.value.map(MessageRecord::fromWire)
+                    val history = MessageRecord.history(r.value, sessionContext.originSurface == "code")
+                    messages = localImages?.merge(sessionId, history, browserImages?.request?.call) ?: history
                     loadBranches()
                     refreshPermissions()
                     // A thread started on a computer keeps running there (metadata.startBinding).
@@ -560,7 +566,7 @@ class ChatViewModel(
                 // The anchor is written by the server; read the transcript back, keeping the typed bubble if the server did not store it.
                 when (val m = backend.listMessages(sid)) {
                     is ApiResult.Ok -> if (currentSessionId == sid) {
-                        val rows = m.value.map(MessageRecord::fromWire)
+                        val rows = MessageRecord.history(m.value, sessionContext.originSurface == "code")
                         messages = if (rows.any { it.id == localSent.id || (it.role == "user" && it.content.trim() == text.trim()) }) rows else rows + localSent
                     }
                     else -> Unit
@@ -590,7 +596,7 @@ class ChatViewModel(
                     return@launch
                 }
                 val m = backend.listMessages(sid)
-                if (m is ApiResult.Ok && currentSessionId == sid) messages = m.value.map(MessageRecord::fromWire)
+                if (m is ApiResult.Ok && currentSessionId == sid) messages = MessageRecord.history(m.value, sessionContext.originSurface == "code")
             } finally {
                 isCreatingSession = false
             }
@@ -895,6 +901,19 @@ class ChatViewModel(
                 )
                 failed = runStream(runtimeId, body, assistantId, personTurn, imagePrompt, skill)
                 finishStreaming(assistantId)
+                if (!failed && sessionContext.originSurface == "code") {
+                    val previous = messages.takeWhile { it.id != assistantId }.asReversed()
+                    val oldBrain = previous.firstNotNullOfOrNull { it.codeBrain }
+                    val oldRuntime = previous.firstNotNullOfOrNull { it.codeRuntime }
+                    val runtime = binding?.runtime ?: "allternit"
+                    val changes = buildList {
+                        if (!runtimeModelId.isNullOrBlank() && oldBrain != null && oldBrain != runtimeModelId)
+                            add("Brain · $oldBrain → $runtimeModelId")
+                        if (oldRuntime != null && oldRuntime != runtime) add("Runtime · $oldRuntime → $runtime")
+                    }
+                    messages = messages.map { if (it.id == assistantId) it.copy(codeBrain = runtimeModelId,
+                        codeRuntime = runtime, codeTransition = changes.takeIf { it.isNotEmpty() }?.joinToString(" · ")) else it }
+                }
             } catch (e: CancellationException) {
                 isCreatingSession = false
                 flushPending()

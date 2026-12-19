@@ -1,3 +1,4 @@
+import { saveActivity } from "@/runtime/session/code-activity"
 import { subscriptions, switchSubscription } from "@/runtime/session/subscriptions"
 import { Guidance } from "@/runtime/session/guidance"
 import { Hono } from "hono"
@@ -40,6 +41,7 @@ import { Identifier } from "@/shared/id/id"
 import { runEngine } from "@/cli/factory/engine"
 import { $ } from "bun"
 import { SessionContextUsage } from "@/runtime/session/context-usage"
+import { reviewChanges, reviewScopes } from "@/runtime/session/code-review"
 import { LinkedPRs } from "@/runtime/session/linked-prs"
 
 const log = Log.create({ service: "server" })
@@ -1064,6 +1066,10 @@ export const SessionRoutes = lazy(() =>
       async (c) => {
         const { sessionID } = c.req.valid("param") as any
         const input = c.req.valid("json") as any
+        if (input.codeActivity) {
+          const session = await Session.get(sessionID)
+          await saveActivity(session.id, input.codeActivity)
+        }
         if (input.title !== undefined) {
           await Session.setTitle({ sessionID, title: input.title })
         }
@@ -1312,6 +1318,14 @@ export const SessionRoutes = lazy(() =>
         const { sessionID } = c.req.valid("param") as any
         const result = await Session.share(sessionID)
         return c.json(result)
+      },
+    )
+    .get(
+      "/:sessionID/diff/:scope",
+      validator("param", z.object({ sessionID: z.string(), scope: z.enum(reviewScopes) })),
+      async (c) => {
+        const { sessionID, scope } = c.req.valid("param")
+        return c.json(await reviewChanges(sessionID, scope))
       },
     )
     .get(
