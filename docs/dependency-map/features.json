@@ -5,9 +5,10 @@
       "label": "Account app workspace settings",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload and private site shortcuts.",
+      "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload, private site shortcuts and opt-in personal saves for pinned catalog games.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit/cmd/allternit-cloud-api/src/routes/apps_catalog.rs",
         "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
         "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
         "allternit-ai/src/lib/artifacts/runtime/types.ts",
