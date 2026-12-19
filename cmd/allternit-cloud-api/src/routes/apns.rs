@@ -218,7 +218,10 @@ pub fn payload(msg: &PushMessage, target: &PushTarget) -> Value {
     if nse {
         aps["mutable-content"] = json!(1);
     }
-    if let Some(category) = get("category").filter(|_| target.has("actions")) {
+    // A control ask always names its category: an app that has not registered CONTROL_REQUEST just shows no
+    // buttons, and iOS needs it for Allow/Decline (Control step A3).
+    let control = msg.kind == super::aci_push::CONTROL_KIND;
+    if let Some(category) = get("category").filter(|_| control || target.has("actions")) {
         aps["category"] = json!(category);
     }
     if muted {
@@ -226,13 +229,22 @@ pub fn payload(msg: &PushMessage, target: &PushTarget) -> Value {
     } else if matches!(get("level"), Some("needs_you" | "urgent")) {
         aps["interruption-level"] = json!("time-sensitive");
     }
-    json!({
+    let mut out = json!({
         "aps": aps,
         "type": msg.kind,
         "url": msg.url,
         "tag": msg.tag,
         "data": msg.data,
-    })
+    });
+    // Control asks (Control step A3): the ids the Allow/Decline buttons answer, also at the top level.
+    if msg.kind == super::aci_push::CONTROL_KIND {
+        for key in ["computer_id", "handoff_id"] {
+            if let Some(value) = get(key) {
+                out[key] = json!(value);
+            }
+        }
+    }
+    out
 }
 
 /// How long a Focus filter holds after the phone last confirmed it (`PUT /api/v1/notifications/focus`).
