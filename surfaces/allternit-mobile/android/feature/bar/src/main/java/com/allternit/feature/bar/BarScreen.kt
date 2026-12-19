@@ -390,11 +390,34 @@ private fun LiveCard(model: BarViewModel, onClose: () -> Unit) {
             if (state == "input_required") Text(BarWording.answerInTasks, fontSize = 12.sp, color = c.textSecondary)
         }
     }
+    // Done: the receipt as a result card (Allternit Live look), the same words the notification uses.
+    if (model.step == BarViewModel.Step.Done) BarResultCard(model)
     StepLine(state)
     if (model.step == BarViewModel.Step.Live) {
         Buttons(back = null, secondary = "Stop" to model::stop, primary = "Hide", primaryEnabled = true) { onClose() }
     } else {
         Buttons(back = null, secondary = "New" to model::reset, primary = "Done", primaryEnabled = true) { model.reset(); onClose() }
+    }
+}
+
+/** The finished job as a card: app and status on top, the receipt headline, then the tool and any failure line. */
+@Composable
+private fun BarResultCard(model: BarViewModel) {
+    val c = AllternitTheme.colors
+    val state = model.jobState ?: return
+    val failed = state == "failed" || state == "cancelled"
+    val tone = if (failed) Color(0xFFC4413A) else Color(0xFF2E9E5B)
+    val status = when (state) { "completed" -> "Done"; "cancelled" -> "Stopped"; else -> "Failed" }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.textPrimary.copy(alpha = .05f)).padding(10.dp).testTag("islandBarResultCard"),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(tone))
+            Text(listOfNotNull(model.intent?.app?.name, status).joinToString(" · "), fontSize = 12.sp, color = c.textSecondary)
+        }
+        model.intent?.let { Text(it.toolTitle, fontSize = 13.sp, color = c.textSecondary) }
+        if (failed) model.jobError?.let { Text(it, fontSize = 13.sp, color = c.textPrimary, maxLines = 3) }
     }
 }
 

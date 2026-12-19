@@ -109,7 +109,26 @@ import com.allternit.feature.chat.ChatSendRequest
 import com.allternit.feature.chat.ChatViewModel
 import com.allternit.feature.chat.MessageRecord
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.NoComputerException
 
 /** iOS VoiceSummary: the feed's "Voice chat ended · Ns" card. */
 data class VoiceSummary(val durationSeconds: Int, val endedAt: Long = System.currentTimeMillis()) {
@@ -160,6 +179,20 @@ class VoiceModeViewModel(
 
     private var replyMessageId: String? = null
     private var isActive = false
+
+    // Allternit Live: while a run works, the call view follows it, a final turn steers it, tool lines and result cards
+    // come from its envelope. With no run, nothing here changes and a turn is a normal chat send.
+    private val liveClient = LiveRunClient(chat.backend)
+    private val liveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var liveRun by mutableStateOf<LiveRunView?>(null)
+        private set
+    /** Your steers and the run's tool lines, oldest first (the last few show above the composer). */
+    var liveLines by mutableStateOf<List<LiveLine>>(emptyList())
+        private set
+    private var spokenAgentLine: String? = null
+    val liveActive: Boolean get() = liveRun?.isTerminal == false
+    /** True while the agent has the floor: the deck turns warm. */
+    val agentTalking: Boolean get() = state == TurnState.Speaking || state == TurnState.Thinking
     private var suppressNextDictationEnd = false
     private var startedAt = System.currentTimeMillis()
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -194,6 +227,7 @@ class VoiceModeViewModel(
         dictation.stop()
         speaker.stop()
         abandonFocus()
+        liveScope.cancel()
         return maxOf(1, ((System.currentTimeMillis() - startedAt) / 1000).toInt())
     }
 
@@ -287,6 +321,8 @@ class VoiceModeViewModel(
         liveTranscript = ""
         replyText = ""
         statusLine = null
+        // A final turn during a run is a steer, never a new run (CONTRACT section 2.2).
+        liveRun?.takeIf { !it.isTerminal }?.let { run -> steerRun(run.runId, transcript); return }
         state = TurnState.Thinking
         val message = if (guideNext) "Guide me on the selected screen. Point out the control if available and explain it aloud. Do not act for me or request more access. " + transcript else transcript
         guideNext = false
@@ -295,6 +331,73 @@ class VoiceModeViewModel(
         if (replyMessageId == null) {
             statusLine = "Couldn't start the reply stream."
             state = TurnState.Idle
+        }
+    }
+
+    private fun steerRun(runId: String, text: String) {
+        liveLines = (liveLines + LiveLine(true, text)).takeLast(LIVE_LINES_KEPT)
+        state = TurnState.Thinking
+        liveScope.launch {
+            val ok = liveClient.steer(runId, text)
+            if (!this@VoiceModeViewModel.isActive) return@launch
+            if (!ok) statusLine = "Couldn't reach the run. Say it again to retry."
+            // The agent's answer comes back on the run's voice line; until then the call keeps listening.
+            if (state == TurnState.Thinking) advanceAfterSpeech()
+        }
+    }
+
+    /** Stop for the whole run (every actor). The island's Stop and the deck's Stop both land here. */
+    fun stopRun() {
+        val run = liveRun ?: return
+        liveScope.launch { if (!liveClient.stop(run.runId)) statusLine = "Couldn't stop the run. Try Stop again." }
+    }
+
+    fun answerNeedsYou(item: LiveNeedsYou, action: String) {
+        val run = liveRun ?: return
+        liveScope.launch { if (!liveClient.answer(run.runId, item.id, action)) statusLine = "Couldn't send that answer. Try again." }
+    }
+
+    fun resultAction(result: LiveResult, action: String) {
+        val run = liveRun ?: return
+        liveScope.launch { if (!liveClient.resultAction(run.runId, result.id, action)) statusLine = "Couldn't do that. Try again." }
+    }
+
+    /** A `live.run.changed` for this chat. Follows one run at a time; ignores another thread's runs. */
+    fun liveChanged(run: LiveRunView) {
+        if (!isActive) return
+        val mine = chat.currentSessionId
+        if (run.threadId != null && mine != null && run.threadId != mine) return
+        val cur = liveRun
+        if (cur != null && cur.runId != run.runId && !cur.isTerminal) return
+        if (cur?.runId != run.runId) liveLines = emptyList()
+        liveRun = run
+        val seen = liveLines.filter { !it.you }.map { it.text }.toSet()
+        val fresh = run.toolTexts().filter { it !in seen }
+        if (fresh.isNotEmpty()) liveLines = (liveLines + fresh.map { LiveLine(false, it) }).takeLast(LIVE_LINES_KEPT)
+        run.summary?.takeIf { run.isTerminal && it !in seen }?.let { liveLines = (liveLines + LiveLine(false, it)).takeLast(LIVE_LINES_KEPT) }
+        // The agent's spoken line: read it aloud once (never while you hold the floor or are muted).
+        val line = run.lastText?.takeIf { run.lastWho == "agent" && it.isNotBlank() }
+        if (line != null && line != spokenAgentLine && !isMuted && state != TurnState.Listening) {
+            spokenAgentLine = line
+            state = TurnState.Speaking
+            sentences(line).forEach { speaker.speakChunk(it) }
+            if (!speaker.isSpeaking) advanceAfterSpeech()
+        }
+    }
+
+    /** Runs while the session lives: the run already going, then every change. Retries quietly; ends on no computer. */
+    suspend fun followLive() {
+        runCatching { liveClient.active().firstOrNull { !it.isTerminal }?.let(::liveChanged) }
+        while (true) {
+            try {
+                liveClient.events().collect { liveChanged(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NoComputerException) {
+                return
+            } catch (_: Exception) {
+            }
+            delay(5_000)
         }
     }
 
@@ -335,6 +438,8 @@ class VoiceModeViewModel(
     }
 
     companion object {
+        private const val LIVE_LINES_KEPT = 12
+
         /** iOS sentences(in:): break after . ! ? or a newline, keeping the terminator. */
         fun sentences(text: String): List<String> {
             val out = ArrayList<String>()
@@ -417,6 +522,7 @@ fun VoiceHostWiring(host: VoiceHost, chat: ChatViewModel) {
     LaunchedEffect(host) { snapshotFlow { host.listener.status }.collect { host.viewModel?.packStatus(it) } }
     LaunchedEffect(host) { snapshotFlow { host.listener.errorMessage }.collect { m -> if (m != null) host.viewModel?.dictationFailed(m) } }
     LaunchedEffect(host, chat) { snapshotFlow { chat.messages }.collect { host.viewModel?.replyUpdated(it) } }
+    LaunchedEffect(host) { snapshotFlow { host.viewModel }.collectLatest { it?.followLive() } }
     DisposableEffect(host) { onDispose { host.dispose() } }
 }
 
@@ -944,6 +1050,8 @@ fun VoiceSpeakerRing(state: TurnState, muted: Boolean, level: Float, size: Int, 
  */
 @Composable
 fun VoiceQuickBar(host: VoiceHost, viewModel: VoiceModeViewModel, onEnd: (Int) -> Unit, bot: VoiceBot? = null) {
+    // A run is going: the call view is the deck (thread stays visible above it), not the plain bar.
+    if (viewModel.liveRun != null) { LiveVoiceDeck(host, viewModel, onEnd); return }
     val c = AllternitTheme.colors
     SpeakerLookStore.load(LocalContext.current)
     val state = viewModel.state
@@ -996,7 +1104,7 @@ fun VoiceQuickBar(host: VoiceHost, viewModel: VoiceModeViewModel, onEnd: (Int) -
 
 /** iOS barButton: a 36 pt glass circle with a 14 pt glyph. */
 @Composable
-private fun BarButton(icon: Int, label: String, tag: String, tint: Color? = null, onClick: () -> Unit) {
+internal fun BarButton(icon: Int, label: String, tag: String, tint: Color? = null, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     Box(
@@ -1111,3 +1219,143 @@ fun VoiceCaptions(
 
 /** A stable id for test fixtures and keys. */
 internal fun newVoiceId(): String = UUID.randomUUID().toString()
+
+// ── Allternit Live (live_run.v1, CONTRACT.md) ───────────────────────────────────────────────────
+// A view over streams the computer already has: this app reads the run, sends `steer`, `stop`, `answer` and
+// `result_action` commands, and never approves anything itself (the run resolves each ask through its own store).
+
+/** One agent acting in a run (`actors[]`). [color] is `#rrggbb`; [display] is `here` or `own`. */
+data class LiveActor(val id: String, val name: String, val color: String?, val display: String, val task: String?, val status: String)
+
+/** An open ask (`needsYou[]`): "Mail needs you". [actions] is a subset of approve, edit, not_yet. */
+data class LiveNeedsYou(
+    val id: String, val actorId: String?, val kind: String, val appName: String?, val title: String,
+    val detail: String?, val actions: Set<String>, val pauseUntil: String?,
+)
+
+/** A result card (`results[]`): status is held, done, waiting, sent or failed. */
+data class LiveResult(
+    val id: String, val actorId: String?, val appName: String?, val status: String, val title: String,
+    val value: String?, val detail: String?, val rows: List<Pair<String, String>>, val actions: Set<String>,
+)
+
+/** One line of the thread the call view shows: yours (italic bubble) or a tool line ("+ On it."). */
+data class LiveLine(val you: Boolean, val text: String)
+
+/** The `LiveRun` envelope reduced to what the phone draws. */
+data class LiveRunView(
+    val runId: String, val threadId: String?, val computerId: String?, val state: String,
+    val voicePhase: String, val voiceSpeaker: String?, val partial: String?,
+    val lastWho: String?, val lastText: String?,
+    val actors: List<LiveActor>, val displayMode: String, val ownLabel: String?, val previewAvailable: Boolean,
+    val needsYou: List<LiveNeedsYou>, val results: List<LiveResult>, val summary: String?, val errorMessage: String?,
+) {
+    val isTerminal: Boolean get() = state == "done" || state == "stopped" || state == "error"
+    val activeActors: List<LiveActor> get() = actors.filter { it.status == "working" || it.status == "waiting" }
+    /** The phone's island words, in liveIslandView's order: terminal, needs you, you talking, away, N working. */
+    val islandLabel: String
+        get() = when {
+            state == "done" -> "Done"
+            state == "stopped" -> "Stopped"
+            state == "error" -> "Something went wrong"
+            needsYou.isNotEmpty() -> needsYou.first().appName?.let { "$it needs you" } ?: "Needs you"
+            voicePhase == "listening" && voiceSpeaker == "you" -> "Listening"
+            state == "away" -> "On their own computer"
+            activeActors.size == 1 -> "${activeActors.first().name} working"
+            activeActors.size > 1 -> "${activeActors.size} working"
+            else -> "Working"
+        }
+    /** Tool lines for this envelope: each actor's chip text, then the agent's last spoken line. */
+    fun toolTexts(): List<String> =
+        actors.mapNotNull { a -> a.task?.takeIf { it.isNotBlank() }?.let { "${a.name}: $it" } } +
+            listOfNotNull(lastText?.takeIf { lastWho == "agent" && it.isNotBlank() })
+}
+
+object LiveRunJson {
+    private fun JsonElement?.lo(): JsonObject? = this as? JsonObject
+    private fun JsonObject?.ls(k: String): String? = (this?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+    private fun JsonObject?.la(k: String): List<JsonElement> = (this?.get(k) as? JsonArray).orEmpty()
+
+    fun parse(o: JsonObject?): LiveRunView? {
+        o ?: return null
+        val runId = o.ls("runId") ?: return null
+        val voice = o["voice"].lo()
+        val last = voice?.get("lastLine").lo()
+        val display = o["display"].lo()
+        return LiveRunView(
+            runId = runId, threadId = o.ls("threadId"), computerId = o.ls("computerId"), state = o.ls("state") ?: "working",
+            voicePhase = voice.ls("phase") ?: "idle", voiceSpeaker = voice.ls("speaker"), partial = voice.ls("partial"),
+            lastWho = last.ls("who"), lastText = last.ls("text"),
+            actors = o.la("actors").mapNotNull { e ->
+                val a = e.lo() ?: return@mapNotNull null
+                LiveActor(a.ls("actorId") ?: return@mapNotNull null, a.ls("name").orEmpty(), a.ls("color"), a.ls("display") ?: "here", a.ls("task"), a.ls("status") ?: "working")
+            },
+            displayMode = display.ls("mode") ?: "here", ownLabel = display?.get("ownTarget").lo().ls("label"),
+            previewAvailable = (display?.get("previewAvailable") as? JsonPrimitive)?.booleanOrNull == true,
+            needsYou = o.la("needsYou").mapNotNull { e ->
+                val n = e.lo() ?: return@mapNotNull null
+                LiveNeedsYou(
+                    n.ls("id") ?: return@mapNotNull null, n.ls("actorId"), n.ls("kind") ?: "other", n["app"].lo().ls("name"),
+                    n.ls("title").orEmpty(), n.ls("detail"), n.la("actions").mapNotNull { (it as? JsonPrimitive)?.content }.toSet(), n.ls("pauseUntil"),
+                )
+            },
+            results = o.la("results").mapNotNull { e ->
+                val r = e.lo() ?: return@mapNotNull null
+                LiveResult(
+                    r.ls("id") ?: return@mapNotNull null, r.ls("actorId"), r["app"].lo().ls("name"), r.ls("status") ?: "done", r.ls("title").orEmpty(),
+                    r.ls("value"), r.ls("detail"),
+                    r.la("rows").mapNotNull { x -> val row = x.lo(); (row.ls("label") ?: return@mapNotNull null) to row.ls("value").orEmpty() },
+                    r.la("actions").mapNotNull { (it as? JsonPrimitive)?.content }.toSet(),
+                )
+            },
+            summary = o.ls("summary"), errorMessage = o["error"].lo().ls("message"),
+        )
+    }
+
+    /** One `live.run.changed` frame from the events feed, or null for any other event. */
+    fun parseEvent(data: String): LiveRunView? {
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(data) }.getOrNull().lo() ?: return null
+        if (o.ls("type") != "live.run.changed") return null
+        return parse(o["run"].lo())
+    }
+}
+
+/**
+ * Talks to the computer's Live routes through the relay: `GET /api/v1/live/runs?active=1`, `POST .../{runId}/commands`
+ * and the `live.run.changed` events. Every call returns null or false on failure, never throws (the caller shows a
+ * quiet retry line); [NoComputerException] from [events] means there is no computer, an empty state.
+ */
+class LiveRunClient(private val backend: ChatBackend, private val targetRuntimeId: String? = null) {
+    suspend fun active(): List<LiveRunView> {
+        val r = backend.runtimeJson("GET", "/api/v1/live/runs?active=1", null, targetRuntimeId) as? RuntimeCall.Ok ?: return emptyList()
+        return ((r.body as? JsonObject)?.get("runs") as? JsonArray).orEmpty().mapNotNull { LiveRunJson.parse(it as? JsonObject) }
+    }
+
+    private suspend fun command(runId: String, body: JsonObject): LiveRunView? {
+        val r = backend.runtimeJson("POST", "/api/v1/live/runs/" + android.net.Uri.encode(runId) + "/commands", body.toString(), targetRuntimeId)
+        return (r as? RuntimeCall.Ok)?.let { LiveRunJson.parse(it.body as? JsonObject) }
+    }
+
+    /** A final voice turn (or typed text) during a run steers it; it never starts a new run. */
+    suspend fun steer(runId: String, text: String): Boolean =
+        command(runId, buildJsonObject { put("command", "steer"); put("runId", runId); put("text", text) }) != null
+
+    /** No [actorId] stops every actor. */
+    suspend fun stop(runId: String, actorId: String? = null): Boolean =
+        command(runId, buildJsonObject { put("command", "stop"); put("runId", runId); if (actorId != null) put("actorId", actorId) }) != null
+
+    /** [action] is approve, edit or not_yet. The run resolves the ask through its own approval store. */
+    suspend fun answer(runId: String, needsYouId: String, action: String, text: String? = null): Boolean =
+        command(runId, buildJsonObject {
+            put("command", "answer"); put("runId", runId); put("needsYouId", needsYouId); put("action", action)
+            if (text != null) put("text", text)
+        }) != null
+
+    /** [action] is send, edit or open. `send` on a waiting card still goes through its approval. */
+    suspend fun resultAction(runId: String, resultId: String, action: String): Boolean =
+        command(runId, buildJsonObject { put("command", "result_action"); put("runId", runId); put("resultId", resultId); put("action", action) }) != null
+
+    fun events(): Flow<LiveRunView> = flow {
+        backend.runtimeEvents("/api/v1/events/stream", targetRuntimeId).collect { e -> LiveRunJson.parseEvent(e.data)?.let { emit(it) } }
+    }
+}

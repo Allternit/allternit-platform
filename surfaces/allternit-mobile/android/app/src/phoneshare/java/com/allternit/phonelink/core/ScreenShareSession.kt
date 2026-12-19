@@ -21,6 +21,13 @@ enum class SharePhase(val wire: String) {
     LIVE("live"),
 }
 
+/**
+ * Which control a Live run has on this phone (Allternit Live, "Live on this phone"). The run's model works from
+ * screenshots, so with no share it sees nothing ([OFF]); a share without the Accessibility service can only watch
+ * ([WATCH]); both together can tap and type ([TAP]). The UI shows this level and a Stop whenever a run drives the phone.
+ */
+enum class LiveControl(val wire: String) { OFF("off"), WATCH("watch"), TAP("tap") }
+
 /** `screen_service.projection` and the share card's state. */
 data class ProjectionReport(
     val phase: SharePhase,
@@ -68,6 +75,8 @@ class ScreenShareSession(private val idleLimitMs: Long = IDLE_LIMIT_MS) {
     private var idleSince: Long? = null
     private var denied = false
     var lastEnded: String? = null; private set
+    /** The Live run whose actor is this phone, while one is. */
+    var liveRunId: String? = null; private set
 
     val isLive: Boolean
         @Synchronized get() = phase == SharePhase.LIVE
@@ -145,8 +154,33 @@ class ScreenShareSession(private val idleLimitMs: Long = IDLE_LIMIT_MS) {
         return v
     }
 
+    /** A Live run now drives this phone. The model reads screenshots, so nobody "watching" is normal: the idle limit waits. */
+    @Synchronized
+    fun beginLive(runId: String) { liveRunId = runId }
+
+    /** The run ended: the idle limit applies again (from now, so a long run does not stop the share the moment it ends). */
+    @Synchronized
+    fun endLive(nowMs: Long) {
+        if (liveRunId == null) return
+        liveRunId = null
+        if (phase != SharePhase.OFF && idleSince == null) idleSince = nowMs
+    }
+
+    /** Stop for a Live run: ends the share (so the capture and taps both go) and the run's hold at once. */
+    @Synchronized
+    fun stopLive() { liveRunId = null; stop("live_stop") }
+
+    /** The control that is on right now; [canTap] is the Accessibility service being connected. */
+    @Synchronized
+    fun liveControl(canTap: Boolean): LiveControl = when {
+        phase == SharePhase.OFF -> LiveControl.OFF
+        canTap -> LiveControl.TAP
+        else -> LiveControl.WATCH
+    }
+
     @Synchronized
     fun shouldStopForIdle(nowMs: Long): Boolean {
+        if (liveRunId != null) return false
         val since = idleSince ?: return false
         return phase != SharePhase.OFF && nowMs - since >= idleLimitMs
     }
@@ -155,6 +189,7 @@ class ScreenShareSession(private val idleLimitMs: Long = IDLE_LIMIT_MS) {
     fun stop(reason: String) {
         if (phase == SharePhase.OFF) return
         phase = SharePhase.OFF
+        liveRunId = null
         video = null
         idleSince = null
         lastEnded = reason
