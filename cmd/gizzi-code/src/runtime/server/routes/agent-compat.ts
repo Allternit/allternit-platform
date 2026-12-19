@@ -231,6 +231,9 @@ function transformMessage(message: any) {
     metadata: {
       agent: info.agent ?? null,
       model: info.model ?? null,
+      ...(info.role === "assistant" && info.time?.completed && !info.error && info.modelID
+        ? { modelId: [info.providerID, info.modelID].filter(Boolean).join("/") }
+        : {}),
       // Handoff checkpoint seed (P3.16): clients draw the rip, not a bubble.
       handoff: parts.find((p: any) => p?.metadata?.handoff)?.metadata.handoff ?? null,
       parts,

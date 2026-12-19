@@ -499,7 +499,7 @@ internal fun AciComputerScreenSheet(onDismiss: () -> Unit, onAskToControl: ((Com
 /** LinkedPhonesSection.tsx: phones paired to this account; signed out or none shows the setup line. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AciLinkedPhonesSection(signedIn: Boolean, onOpenLive: ((CloudPhone) -> Unit)? = null) {
+fun AciLinkedPhonesSection(signedIn: Boolean, onOpenLive: ((CloudPhone) -> Unit)? = null) {
     val c = AllternitTheme.colors
     var phones by remember { mutableStateOf<List<CloudPhone>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }

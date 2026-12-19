@@ -7,7 +7,7 @@ import SwiftUI
 /// opens as a sheet from the session header's Panes menu; Terminal opens the
 /// computer's shell in place.
 enum CodePaneKind: String, CaseIterable, Identifiable {
-    case session, terminal, changes, browser, computer, files, artifacts, transcript, tasks, codemap
+    case session, terminal, changes, sideChat, device, pullRequest, browser, computer, files, artifacts, transcript, tasks, codemap
 
     var id: String { rawValue }
 
@@ -15,6 +15,9 @@ enum CodePaneKind: String, CaseIterable, Identifiable {
         switch self {
         case .session: return "Session panel"
         case .terminal: return "Terminal"
+        case .sideChat: return "Side chat"
+        case .device: return "Device"
+        case .pullRequest: return "Pull request"
         case .changes: return "Changes"
         case .browser: return "Browser"
         case .computer: return "Computer"
@@ -32,6 +35,9 @@ enum CodePaneKind: String, CaseIterable, Identifiable {
         switch self {
         case .session: return "sidebar.right"
         case .terminal: return "apple.terminal"
+        case .sideChat: return "bubble.left.and.bubble.right"
+        case .device: return "iphone"
+        case .pullRequest: return "arrow.triangle.pull"
         case .changes: return "plus.forwardslash.minus"
         case .browser: return "globe"
         case .computer: return "desktopcomputer"
@@ -53,6 +59,7 @@ enum CodePaneKind: String, CaseIterable, Identifiable {
 struct CodePaneSheet: View {
     let kind: CodePaneKind
     let sessionId: String?
+    @Binding var sideThreads: [String: String]
     let folder: CodeFolderInfo?
     @ObservedObject var instanceStore: InstanceStore
     @ObservedObject var terminals: CodeTerminalStore
@@ -76,6 +83,26 @@ struct CodePaneSheet: View {
         switch kind {
         case .files:
             FileBrowserView(instanceStore: instanceStore)
+        case .device:
+            titled { ScrollView { ACILinkedPhonesSection().padding() } }
+        case .sideChat:
+            titled {
+                if let parent = sessionId {
+                    CodeThreadChatView(target: CodeThreadTarget(sessionId: sideThreads[parent]), folder: folder, onSessionChanged: { child in
+                        if let child, child != parent { sideThreads[parent] = child }
+                    }, isSideChat: true)
+                } else {
+                    CodePaneEmpty(text: "Open a session to ask a side question.")
+                }
+            }
+        case .pullRequest:
+            titled {
+                if let sessionId {
+                    CodePullRequests(sessionId: sessionId, instanceStore: instanceStore)
+                } else {
+                    CodePaneEmpty(text: "Open a session to see its linked pull requests.")
+                }
+            }
         case .changes:
             if let sessionId {
                 SessionDiffListView(sessionId: sessionId, instanceStore: instanceStore)
@@ -860,6 +887,62 @@ struct CodeSessionPanel: View {
             trees = nil
         } catch {
             treesError = (error as? FactoryError)?.fact ?? FriendlyErrorMessage.from(error.localizedDescription)
+        }
+    }
+}
+
+private struct CodePullRequests: View {
+    struct Pull: Decodable {
+        let url: String
+        let title: String
+        let state: String
+        let mergeable: String
+    }
+    struct Response: Decodable { let prs: [Pull] }
+    let sessionId: String
+    @ObservedObject var instanceStore: InstanceStore
+    @State private var prs: [Pull]?
+    @State private var error: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack {
+            if let error {
+                Text(error).padding()
+            } else if let prs {
+                if prs.isEmpty {
+                    CodePaneEmpty(text: "No pull requests linked. Link one in the session panel on desktop.")
+                } else {
+                    List(prs, id: \.url) { pr in
+                        if let url = URL(string: pr.url), url.scheme == "https", url.host == "github.com" {
+                            Link(destination: url) {
+                                VStack(alignment: .leading) {
+                                    Text(pr.title)
+                                    Text(pr.state + " · " + pr.mergeable).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else { ProgressView() }
+            Button("Refresh") { attempt += 1 }.padding()
+        }
+        .task(id: attempt) {
+            error = nil
+            prs = nil
+            await instanceStore.refreshIfNeeded()
+            guard let base = await InstanceConnection.resolveBaseURL(from: instanceStore),
+                  let id = sessionId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+                error = "Connect a computer or Allternit Cloud and retry."
+                return
+            }
+            do {
+                let api = try await InstanceConnection.gizziClient(for: base)
+                let result: Response = try await api.get(path: "v1/session/\(id)/prs")
+                try Task.checkCancellation()
+                prs = result.prs
+            } catch is CancellationError { return }
+            catch { self.error = error.localizedDescription }
         }
     }
 }

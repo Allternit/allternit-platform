@@ -1,0 +1,33 @@
+---
+title: "Review a Code session"
+description: "Track brain changes, review a patch and work in a separate pane."
+---
+
+## Find a session
+
+Open **Sessions**. **Needs you** includes requests for input and work ready for review. **Working** shows runs in progress. **Active** holds other open threads. **Settled** holds completed work. Archiving stays separate.
+
+On desktop and web, use **Snooze session** to move a quiet thread to **Snoozed**. Use **Wake session** to bring it back. Snoozing leaves the run alone. A permission request still appears in **Needs you**. Use **Settle session** when finished and **Reopen session** to resume. The desktop **Group by** menu still offers Date, Project and Environment.
+
+## Read a change in the conversation
+
+A small line in the conversation shows the old and new brain or runtime when consecutive recorded answers differ. Selecting a brain alone does not add a message. Older turns may lack this information. Native phone apps show changes during a live thread where the run reports a selection.
+
+## Compare changes
+
+Open **Panes** or **Code tools**, then **Changes** and the options menu.
+
+- **Working changes** shows unstaged edits. Desktop and web also include untracked files.
+- **This turn** looks for recorded patches from the latest turn. A missing patch does not mean the workspace is clean.
+- **Latest commit** compares the last commit to its first parent.
+- **Compare with main** compares the branch with its merge base with local main.
+
+Commit comparisons need a Git checkout with the relevant history. Native apps also offer the original **Session** comparison. Keep edits and undo in the working view.
+
+## Work beside the thread
+
+- **Side chat** starts a separate conversation. It can use the workspace and its normal tools. On desktop and web, **Add to session** copies a reply into the main thread as a note. Sending a question alone keeps the reply separate.
+- **Device** lists available phones. Choose a linked screen to open it. If the list is empty, check the phone connection and screen permission, then refresh.
+- **Pull request** shows linked GitHub pull requests. Refresh to check status or open one on GitHub. On desktop and web, paste a pull request link to associate it with this session.
+
+See [the session panel](/code/session-panel) for the rest of the activity controls.

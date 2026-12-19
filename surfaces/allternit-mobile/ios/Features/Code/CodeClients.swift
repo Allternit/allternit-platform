@@ -13,6 +13,11 @@ struct CodeSessionsClient: Sendable {
         self.client = client
     }
 
+    func activity(sessionId: String, snoozed: Bool, completed: Bool) async throws {
+        let body = ["metadata": ["snoozed": snoozed, "completed": completed]]
+        try await client.patch(path: "agent-sessions/\(Self.escape(sessionId))", body: body)
+    }
+
     func rename(sessionId: String, name: String) async throws {
         try await client.patch(path: "agent-sessions/\(Self.escape(sessionId))", body: UpdateBody(name: name))
     }

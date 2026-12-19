@@ -8,6 +8,7 @@ struct SessionDiffListView: View {
     let sessionId: String
     @ObservedObject var instanceStore: InstanceStore
 
+    @State private var scope = ""
     @State private var client: SessionDiffClient?
     @State private var diffs: [FileDiff] = []
     @State private var isResolving = true
@@ -18,10 +19,22 @@ struct SessionDiffListView: View {
         NavigationStack {
             content
                 .navigationTitle("Changes")
+                .toolbar {
+                    Menu {
+                        Picker("Compare", selection: $scope) {
+                            Text("Session").tag("")
+                            Text("Working changes").tag("working")
+                            Text("This turn").tag("turn")
+                            Text("Latest commit").tag("latest")
+                            Text("Compare with main").tag("main")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Changes options") }
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .background(Color("BgPrimary"))
         }
-        .task {
+        .task(id: scope) {
+            diffs = []
             await resolveAndLoad()
         }
     }
@@ -129,7 +142,9 @@ struct SessionDiffListView: View {
         isLoading = true
         loadError = nil
         do {
-            diffs = try await client.diff(sessionID: sessionId)
+            let loaded = try await client.diff(sessionID: sessionId, scope: scope)
+            try Task.checkCancellation()
+            diffs = loaded
         } catch is CancellationError {
             // View disappeared mid-flight.
         } catch {

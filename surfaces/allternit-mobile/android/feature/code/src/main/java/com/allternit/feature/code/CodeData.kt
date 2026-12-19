@@ -60,7 +60,7 @@ data class FileNode(val name: String, val path: String, val absolute: String, va
 data class FileRead(val binary: Boolean, val content: String, val diff: String?, val encoding: String?, val mimeType: String?)
 
 /** One file's accumulated change in a session (iOS FileDiff): full before/after text. */
-data class FileDiff(val file: String, val before: String, val after: String, val additions: Int, val deletions: Int, val status: String?)
+data class FileDiff(val file: String, val before: String, val after: String, val additions: Int, val deletions: Int, val status: String?, val unified: String? = null)
 
 data class DevPort(val port: Int, val command: String?)
 
@@ -158,12 +158,12 @@ internal object CodeApi {
         return b.codeCall("POST", "/api/v1/files/write", body, "save the file").map { }
     }
 
-    suspend fun sessionDiff(b: ChatBackend, sessionId: String): CodeResult<List<FileDiff>> =
-        b.codeCall("GET", "/v1/session/${encode(sessionId)}/diff", doing = "load the changes").map { body ->
+    suspend fun sessionDiff(b: ChatBackend, sessionId: String, scope: String = ""): CodeResult<List<FileDiff>> =
+        b.codeCall("GET", "/v1/session/${encode(sessionId)}/diff$scope", doing = "load the changes").map { body ->
             ((body as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { it as? JsonObject }.map { o ->
                 FileDiff(
                     o.str("file").orEmpty(), o.str("before").orEmpty(), o.str("after").orEmpty(),
-                    (o.long("additions") ?: 0L).toInt(), (o.long("deletions") ?: 0L).toInt(), o.str("status"),
+                    (o.long("additions") ?: 0L).toInt(), (o.long("deletions") ?: 0L).toInt(), o.str("status"), o.str("unified"),
                 )
             }
         }
@@ -355,6 +355,11 @@ internal object CodeApi {
 
     suspend fun rename(sessionId: String, name: String) = patch(sessionId, buildJsonObject { put("name", name) })
     suspend fun archive(sessionId: String) = patch(sessionId, buildJsonObject { put("active", false) })
+    suspend fun activity(sessionId: String, snoozed: Boolean, completed: Boolean) =
+        patch(sessionId, buildJsonObject { put("metadata", buildJsonObject {
+            put("snoozed", snoozed)
+            put("completed", completed)
+        }) })
     suspend fun markReviewed(sessionId: String) = patch(sessionId, buildJsonObject { put("markReviewed", true) })
     suspend fun applyPermission(sessionId: String, mode: CodePermissionMode) =
         patch(sessionId, buildJsonObject { put("metadata", buildJsonObject { put("permission", mode.rules()) }) })

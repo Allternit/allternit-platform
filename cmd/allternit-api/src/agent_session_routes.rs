@@ -431,6 +431,8 @@ struct GizziMessageInfo {
     model: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<GizziMessageError>,
+    #[serde(default, rename = "runtimeId", alias = "runtimeID")]
+    runtime_id: Option<String>,
     // Assistant run accounting (absent on user messages).
     #[serde(default, rename = "providerID")]
     provider_id: Option<String>,
@@ -908,6 +910,8 @@ fn run_telemetry(message: &GizziMessage) -> serde_json::Value {
     };
     let mut telemetry = json!({
         "modelId": model_id,
+        "runtimeId": info.runtime_id,
+        "successful": info.error.is_none() && info.time.as_ref().and_then(|t| t.completed).is_some(),
         "startedAt": started,
         "endedAt": ended,
         "usage": usage,

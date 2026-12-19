@@ -683,6 +683,9 @@ struct ChatContentView: View {
     /// One thread row (terminal or chat).
     @ViewBuilder
     private func threadRow(_ message: MessageRecord, hostedRun: PhoneTaskCardModel?) -> some View {
+        if let change = message.codeTransition {
+            Text(change).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
         if isTerminal {
             terminalRow(message)
         } else {

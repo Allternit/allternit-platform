@@ -40,6 +40,7 @@ import { Identifier } from "@/shared/id/id"
 import { runEngine } from "@/cli/factory/engine"
 import { $ } from "bun"
 import { SessionContextUsage } from "@/runtime/session/context-usage"
+import { reviewChanges, reviewScopes } from "@/runtime/session/code-review"
 import { LinkedPRs } from "@/runtime/session/linked-prs"
 
 const log = Log.create({ service: "server" })
@@ -1312,6 +1313,14 @@ export const SessionRoutes = lazy(() =>
         const { sessionID } = c.req.valid("param") as any
         const result = await Session.share(sessionID)
         return c.json(result)
+      },
+    )
+    .get(
+      "/:sessionID/diff/:scope",
+      validator("param", z.object({ sessionID: z.string(), scope: z.enum(reviewScopes) })),
+      async (c) => {
+        const { sessionID, scope } = c.req.valid("param")
+        return c.json(await reviewChanges(sessionID, scope))
       },
     )
     .get(

@@ -210,6 +210,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     // Keep the conversation alive while Code owns the phone screen.
     val paneChat = remember(account?.userId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
     val chat = if (returnToChat == null) mainChat else paneChat.value
+    val sideChat = remember(account?.userId, chat.currentSessionId) { lazy { ChatViewModel(chatBackend, context.contentResolver) } }
+    var sideOpen by remember(sideChat) { mutableStateOf(false) }
+    var deviceOpen by remember(sideChat) { mutableStateOf(false) }
+    DisposableEffect(sideChat) { onDispose { if (sideChat.isInitialized()) sideChat.value.dispose() } }
     val homeUploads by chat.attachmentUploads.collectAsState()
     // An Allternit Cloud model the computer's catalog doesn't list goes straight to cloud-api (iOS routesDirect).
     chat.computerListsModel = { id -> models.models.any { it.id == id } }
@@ -442,6 +446,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 com.allternit.feature.code.CodeSessionRow(
                     id = sn.id,
                     title = sn.title,
+                    snoozed = sn.snoozed,
+                    completed = sn.completed,
                     updatedMillis = sn.timestampMillis,
                     model = sn.agentName,
                     messages = (sn.messageCount ?: 0L).toInt(),
@@ -1506,6 +1512,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                     // Wave F1: the Code tools over a Code thread, and the full-screen Code tool screens.
                     if (mode == ShellMode.Code && page is ShellPage.Chat) {
                         com.allternit.feature.code.CodeThreadTools(
+                            openSideChat = { sideOpen = true },
+                            openDevice = { deviceOpen = true },
                             host = codeHost,
                             sessionId = chat.currentSessionId,
                             onRoute = { codeRoute = it },
@@ -1522,6 +1530,39 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Code sessions' "+ New session" pill: a fresh thread on the Code composer (as CodeHome's New session).
                                 onNewSession = { chat.startNewSession(); codeRoute = null },
                             )
+                        }
+                    }
+                    if (mode == ShellMode.Code && page is ShellPage.Chat && sideOpen) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { sideOpen = false },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                sideChat.value.sessionContext = SessionContext(originSurface = "code")
+                                sideChat.value.computerListsModel = chat.computerListsModel
+                                sideChat.value.onSessionsChanged = ::reload
+                                ChatPage(chat = sideChat.value, backend = chatBackend, store = store, models = models,
+                                    menuButton = { PhoneIconButton(DesignR.drawable.ph_caret_left, "Close side chat", "sideChatBack") { sideOpen = false } },
+                                    onNewChat = { sideChat.value.startNewSession() }, onDeleted = { sideOpen = false },
+                                    onOpenSection = { row -> sideOpen = false; page = ShellPage.Section(row) },
+                                    onOpenSettings = { sideOpen = false; page = ShellPage.Settings })
+                            }
+                        }
+                    }
+                    if (mode == ShellMode.Code && page is ShellPage.Chat && deviceOpen) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { deviceOpen = false; phoneLive = null },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            Box(Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary)) {
+                                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(16.dp)) {
+                                    item { PhoneIconButton(DesignR.drawable.ph_caret_left, "Close device", "deviceBack") { deviceOpen = false } }
+                                    item { com.allternit.feature.computer.AciLinkedPhonesSection(account != null) { phoneLive = it } }
+                                }
+                                phoneLive?.let { p ->
+                                    com.allternit.feature.phones.PhoneLiveView(p, chatBackend, onClose = { phoneLive = null })
+                                }
+                            }
                         }
                     }
                     // Views without a composer (Projects, Artifacts, Settings, drill-downs): the orb on the composer line.

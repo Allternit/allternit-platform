@@ -30,6 +30,7 @@ struct CodeThreadChatView: View {
     /// Hidden behind the open shell: the permission event stream (the
     /// computer's whole bus) stops so it doesn't compete with keystrokes.
     var paused: Bool = false
+    var isSideChat: Bool = false
 
     @StateObject private var viewModel = ChatViewModel()
     @StateObject private var modelStore = ModelStore.shared
@@ -72,9 +73,10 @@ struct CodeThreadChatView: View {
         // Drawer recents and the Code sessions view: this thread shows
         // "Working" while it streams and is never unread (as ChatView does).
         .task(id: "\(viewModel.currentSessionId ?? "")|\(viewModel.isStreaming)") {
+            guard !isSideChat else { return }
             ShellSessionsStore.shared.setActive(viewModel.currentSessionId, streaming: viewModel.isStreaming)
         }
-        .onDisappear { ShellSessionsStore.shared.setActive(nil, streaming: viewModel.isStreaming) }
+        .onDisappear { if !isSideChat { ShellSessionsStore.shared.setActive(nil, streaming: viewModel.isStreaming) } }
         .task(id: paused ? nil : sessionId) {
             guard !paused else { return }
             await pollPendingPermissions()

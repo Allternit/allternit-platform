@@ -51,6 +51,7 @@ struct CodeModeView: View {
     @State private var sessionsView: CodeSessionsOpening? = nil
     @Namespace private var sessionsZoom
     @ReducedMotion private var reduceMotion
+    @State private var sideThreads: [String: String] = [:]
     @State private var pane: CodePaneKind? = nil
     @State private var isRenamePresented = false
     @State private var renameText = ""
@@ -272,6 +273,7 @@ struct CodeModeView: View {
             CodePaneSheet(
                 kind: kind,
                 sessionId: activeSessionId,
+                sideThreads: $sideThreads,
                 folder: folder,
                 instanceStore: instanceStore,
                 terminals: terminalStore,

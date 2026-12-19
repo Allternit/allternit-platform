@@ -925,6 +925,26 @@
   ],
   "edges": [
     {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "Authenticated runtime comparisons through GET /v1/session/{id}/diff/{scope}",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Core/API/SessionDiffClient.swift",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "Authenticated runtime comparisons through GET /v1/session/{id}/diff/{scope}",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/CodeData.kt",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts"
+      ]
+    },
+    {
       "source": "allternit/cmd/allternit-api/src/mcp_*",
       "target": "allternit/cmd/allternit-api/src/runtime_events.rs",
       "kind": "canonical agent_runs results and idempotent bot ledger outcome notices; forward references and status only",

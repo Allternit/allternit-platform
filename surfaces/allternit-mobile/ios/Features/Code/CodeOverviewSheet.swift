@@ -92,6 +92,29 @@ struct CodeSessionsOverview: View {
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var shellSessions = ShellSessionsStore.shared
     @ReducedMotion private var reduced
+    @State private var activityError: String?
+
+    private func changeActivity(_ session: AgentSession, snoozed: Bool, completed: Bool) {
+        Task {
+            do {
+                try await CodeSessionsClient().activity(sessionId: session.id, snoozed: snoozed, completed: completed)
+                activityError = nil
+                await onRefresh()
+            } catch { activityError = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private func activityActions(_ session: AgentSession) -> some View {
+        if !session.completed {
+            Button(session.snoozed ? "Wake session" : "Snooze session") {
+                changeActivity(session, snoozed: !session.snoozed, completed: false)
+            }
+        }
+        Button(session.completed ? "Reopen session" : "Settle session") {
+            changeActivity(session, snoozed: false, completed: !session.completed)
+        }
+    }
+
     @State private var screen: CodeSessionsScreen = .sessions
     @State private var filter: CodeSessionFilter = .all
     @AppStorage("allternit.code.sessions-layout") private var layoutRaw = "list"
@@ -111,6 +134,28 @@ struct CodeSessionsOverview: View {
             case .connect: return "connect"
             case .device(let id): return "device-\(id)"
             }
+        }
+    }
+
+    @ViewBuilder private func activityRows(_ items: [AgentSession]) -> some View {
+        switch layout {
+        case .list:
+            ForEach(items) { session in
+                sessionRow(session)
+            }
+        case .grid:
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(items) { sessionCell($0, tall: false) }
+            }
+            .padding(.vertical, 4)
+            .plainCodeRow()
+        case .deck:
+            // Whole cards that wrap and scroll down (Desktop 12-02).
+            LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
+                ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
+            }
+            .padding(.vertical, 8)
+            .plainCodeRow()
         }
     }
 
@@ -216,6 +261,7 @@ struct CodeSessionsOverview: View {
                              // row (8 pt padding + a 44 pt button) is centred 30 pt under it. A fixed 30
                              // put the resting title under the back button.
                              chrome: .overlayBelowStatusBar(barOffset: 30, leading: CodeGlassRoundButton.dockLeading)) {
+                if let activityError { Text(activityError).foregroundStyle(.secondary) }
                 computersSection
                 if onOpenTerminal != nil {
                     terminalsSection
@@ -231,24 +277,22 @@ struct CodeSessionsOverview: View {
                         .padding(.vertical, 16)
                         .plainCodeRow()
                     } else {
-                        switch layout {
-                        case .list:
-                            ForEach(items) { session in
-                                sessionRow(session)
+                        ForEach(["Needs you", "Working", "Active", "Snoozed", "Settled", "Archived"], id: \.self) { group in
+                            let rows = items.filter { session in
+                                switch status(session) {
+                                case .needsInput: return group == "Needs you"
+                                case .readyForReview, .idle, .done:
+                                    if session.completed { return group == "Settled" }
+                                    if session.snoozed { return group == "Snoozed" }
+                                    return group == (status(session) == .readyForReview ? "Needs you" : "Active")
+                                case .working: return group == "Working"
+                                case .archived: return group == "Archived"
+                                }
                             }
-                        case .grid:
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                                ForEach(items) { sessionCell($0, tall: false) }
+                            if !rows.isEmpty {
+                                sectionLabel(group).plainCodeRow()
+                                activityRows(rows)
                             }
-                            .padding(.vertical, 4)
-                            .plainCodeRow()
-                        case .deck:
-                            // Whole cards that wrap and scroll down (Desktop 12-02).
-                            LazyVGrid(columns: OverviewDeck.wrapColumns, spacing: 12) {
-                                ForEach(items) { sessionCell($0, tall: true).frame(width: OverviewDeck.sessionWidth, height: OverviewDeck.sessionHeight) }
-                            }
-                            .padding(.vertical, 8)
-                            .plainCodeRow()
                         }
                     }
                 } header: {
@@ -457,6 +501,7 @@ struct CodeSessionsOverview: View {
                     if s != .archived {
                         Menu {
                             Button(action: { onOpenSession(session) }) { Label("Open", systemImage: "arrow.up.right") }
+                            activityActions(session)
                             Button(role: .destructive, action: { onArchive(session) }) { Label("Archive", systemImage: "archivebox") }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -615,6 +660,9 @@ struct CodeSessionsOverview: View {
                       peek: AnyView(SessionHoldPreview(sessionId: session.id, title: session.displayTitle))) { onDelete?(session) }
         .task(id: session.id) { await loadPreview(session) }
         .plainCodeRow()
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if s != .archived { activityActions(session) }
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if s != .archived {
                 Button(holdRole: .destructive) { onArchive(session) } label: {

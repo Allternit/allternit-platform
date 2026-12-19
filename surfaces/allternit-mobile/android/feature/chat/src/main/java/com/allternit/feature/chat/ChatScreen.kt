@@ -354,6 +354,7 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     items(messages, key = { it.id }) { m ->
+                        m.codeTransition?.let { Text(it, color = c.textSecondary, modifier = Modifier.fillMaxWidth()) }
                         val summary = m.voiceSummary
                         if (summary != null) {
                             com.allternit.feature.chat.voice.VoiceSummaryCard(summary)

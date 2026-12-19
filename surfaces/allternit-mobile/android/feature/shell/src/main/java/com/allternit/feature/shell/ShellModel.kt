@@ -266,6 +266,7 @@ internal val AgentSession.ephemeral: Boolean get() = metaBool("ephemeral")
 /** Code thread status flags the server owns (iOS AgentSession.needsInput / readyForReview), read best-effort from the metadata bag. */
 internal val AgentSession.needsInput: Boolean get() = metaBool("needsInput") || metaBool("needs_input")
 internal val AgentSession.readyForReview: Boolean get() = metaBool("readyForReview") || metaBool("ready_for_review")
+internal val AgentSession.snoozed: Boolean get() = metaBool("snoozed")
 internal val AgentSession.completed: Boolean get() = metaBool("completed")
 internal val AgentSession.isTerminal: Boolean
     get() = ((meta("sourceRef") as? JsonObject)?.get("harness") as? JsonPrimitive)?.contentOrNull == "gizzi-tui"
