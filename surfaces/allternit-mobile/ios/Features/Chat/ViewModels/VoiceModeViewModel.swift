@@ -44,6 +44,15 @@ final class VoiceModeViewModel: ObservableObject {
     /// 0…1 while the on-device voice model downloads.
     @Published private(set) var modelProgress: Double? = nil
 
+    /// Allternit Live: the run this call steers (live_run.v1). nil = no run.
+    @Published private(set) var liveRun: LiveRunSnapshot? = nil
+    /// The "+ On it." tool line after a steer (Eoj's pick: tool lines read "+ On it.").
+    @Published private(set) var toolLine: String? = nil
+    /// The needs-you item being edited (from the Edit button), if any.
+    @Published var editingAskId: String? = nil
+    private var liveTask: Task<Void, Never>?
+    private var editObserver: NSObjectProtocol?
+
     private let chatViewModel: ChatViewModel
     /// voice_control state: replies stay text (not spoken) after reply_mode "text";
     /// end_call waits for the current speech, then ends the session.
@@ -119,6 +128,7 @@ final class VoiceModeViewModel: ObservableObject {
         self.speaker = speaker
         startedAt = Date()
         isActive = true
+        startLiveWatch()
 
         #if DEBUG
         if applyForcedStateIfAny() { return }
@@ -255,6 +265,7 @@ final class VoiceModeViewModel: ObservableObject {
     /// for the feed's "Voice chat ended · Ns" card.
     func endSession() -> Int {
         isActive = false
+        stopLiveWatch()
         startTask?.cancel()
         sessionClient?.end()
         sessionClient = nil
@@ -580,6 +591,11 @@ final class VoiceModeViewModel: ObservableObject {
         utteranceId = UUID().uuidString
         spokenLength = 0
         currentSpeakId = nil
+        // A final turn during a non-terminal run steers it; it is not a new run.
+        if let run = liveRun, !run.isTerminal {
+            steerRun(run, text: transcript)
+            return
+        }
         let message = guideNext ? "Guide me on the selected screen. Point out the control if available and explain it aloud. Do not act for me or request more access. " + transcript : transcript
         guideNext = false
         chatViewModel.sendMessage(message, runtimeModelId: runtimeModelId, effort: effort)
@@ -591,6 +607,105 @@ final class VoiceModeViewModel: ObservableObject {
             // of parking in .thinking forever.
             statusLine = "Couldn't start the reply stream."
             state = .idle
+        }
+    }
+
+    // MARK: - Allternit Live
+
+    /// Keeps `liveRun` current while the call is up: the run for this chat
+    /// thread, else the first active run. The phone has no new transport, so
+    /// it reads the run the computer builds (`GET live/runs?active=1`).
+    private func startLiveWatch() {
+        liveTask?.cancel()
+        liveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshLiveRun()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+        editObserver = NotificationCenter.default.addObserver(forName: .liveRunEditRequested, object: nil, queue: .main) { [weak self] note in
+            let runId = note.userInfo?["runId"] as? String
+            Task { @MainActor in
+                guard let self, runId == nil || runId == self.liveRun?.runId else { return }
+                self.editingAskId = self.liveRun?.needsYou.first?.id
+            }
+        }
+    }
+
+    private func stopLiveWatch() {
+        liveTask?.cancel()
+        liveTask = nil
+        if let editObserver { NotificationCenter.default.removeObserver(editObserver) }
+        editObserver = nil
+    }
+
+    private func refreshLiveRun() async {
+        guard isActive else { return }
+        do {
+            let runs = try await LiveRunClient().activeRuns()
+            let pick = runs.first { $0.runId == liveRun?.runId } ?? runs.first
+            // A finished run stays on the deck until the next one starts.
+            if let pick { liveRun = pick } else if liveRun?.isTerminal == false { liveRun = nil }
+        } catch {
+            // Offline or no computer: the call still works as a plain voice chat.
+        }
+    }
+
+    private func steerRun(_ run: LiveRunSnapshot, text: String) {
+        statusLine = nil
+        toolLine = "+ On it."
+        Task { [weak self] in
+            do {
+                let updated = try await LiveRunClient().command(runId: run.runId, ["command": "steer", "text": text])
+                await MainActor.run { if let updated { self?.liveRun = updated } }
+            } catch {
+                await MainActor.run { self?.statusLine = (error as? IntentFailure)?.dialog ?? CalmCopy.fallback }
+            }
+            await MainActor.run {
+                guard let self, self.isActive else { return }
+                self.state = .idle
+                self.advanceAfterSpeech()
+            }
+        }
+    }
+
+    /// Stop on the deck: every actor stops (`stop` command, no actorId).
+    func stopRun() {
+        guard let run = liveRun, !run.isTerminal else { return }
+        Haptics.medium()
+        Task { [weak self] in
+            if let updated = try? await LiveRunClient().command(runId: run.runId, ["command": "stop"]) {
+                await MainActor.run { self?.liveRun = updated }
+            }
+        }
+    }
+
+    /// Send (approve) or Not yet on an open ask; `edit` carries the new text.
+    func answer(_ ask: LiveRunSnapshot.Ask, action: String, text: String? = nil) {
+        guard let run = liveRun else { return }
+        Haptics.selection()
+        var body: [String: Any] = ["command": "answer", "needsYouId": ask.id, "action": action]
+        if let text, !text.isEmpty { body["text"] = text }
+        Task { [weak self] in
+            do {
+                if let updated = try await LiveRunClient().command(runId: run.runId, body) {
+                    await MainActor.run { self?.liveRun = updated; self?.editingAskId = nil }
+                }
+            } catch {
+                await MainActor.run { self?.statusLine = (error as? IntentFailure)?.dialog ?? CalmCopy.fallback }
+            }
+        }
+    }
+
+    /// A result card button (`result_action`: send, edit, open).
+    func resultAction(_ result: LiveRunSnapshot.Result, action: String) {
+        guard let run = liveRun else { return }
+        Haptics.selection()
+        Task { [weak self] in
+            if let updated = try? await LiveRunClient().command(
+                runId: run.runId, ["command": "result_action", "resultId": result.id, "action": action]) {
+                await MainActor.run { self?.liveRun = updated }
+            }
         }
     }
 
@@ -705,4 +820,144 @@ final class VoiceModeViewModel: ObservableObject {
         return true
     }
     #endif
+}
+
+
+// MARK: - Allternit Live run (live_run.v1)
+
+/// What the phone reads from a `LiveRun` (CONTRACT section 2). The phone
+/// only needs the call view's fields; unknown fields are ignored, as the
+/// contract requires of readers.
+struct LiveRunSnapshot: Equatable, Sendable {
+    struct Ask: Equatable, Sendable, Identifiable {
+        var id: String
+        var kind: String
+        var title: String
+        var detail: String?
+        var appName: String?
+        var actions: [String]
+    }
+
+    struct Row: Equatable, Sendable {
+        var label: String
+        var value: String
+    }
+
+    struct Result: Equatable, Sendable, Identifiable {
+        var id: String
+        var status: String
+        var title: String
+        var value: String?
+        var detail: String?
+        var appName: String?
+        var rows: [Row]
+        var actions: [String]
+    }
+
+    var runId: String
+    var state: String
+    var actorCount: Int
+    var needsYou: [Ask]
+    var results: [Result]
+    var summary: String?
+    /// This device can show "Their screen, live" (local preview only).
+    var previewAvailable: Bool
+    var displayMode: String
+
+    var isTerminal: Bool { state == "done" || state == "stopped" || state == "error" }
+
+    init?(_ json: [String: Any]) {
+        guard let runId = json["runId"] as? String, let state = json["state"] as? String else { return nil }
+        self.runId = runId
+        self.state = state
+        actorCount = (json["actors"] as? [[String: Any]])?.count ?? 0
+        summary = json["summary"] as? String
+        let display = json["display"] as? [String: Any]
+        previewAvailable = display?["previewAvailable"] as? Bool ?? false
+        displayMode = display?["mode"] as? String ?? "here"
+        needsYou = (json["needsYou"] as? [[String: Any]] ?? []).compactMap { o in
+            guard let id = o["id"] as? String, let title = o["title"] as? String else { return nil }
+            return Ask(id: id, kind: o["kind"] as? String ?? "other", title: title,
+                       detail: o["detail"] as? String,
+                       appName: (o["app"] as? [String: Any])?["name"] as? String,
+                       actions: o["actions"] as? [String] ?? [])
+        }
+        results = (json["results"] as? [[String: Any]] ?? []).compactMap { o in
+            guard let id = o["id"] as? String, let title = o["title"] as? String else { return nil }
+            let rows = (o["rows"] as? [[String: Any]] ?? []).compactMap { r -> Row? in
+                guard let l = r["label"] as? String, let v = r["value"] as? String else { return nil }
+                return Row(label: l, value: v)
+            }
+            return Result(id: id, status: o["status"] as? String ?? "done", title: title,
+                          value: o["value"] as? String, detail: o["detail"] as? String,
+                          appName: (o["app"] as? [String: Any])?["name"] as? String,
+                          rows: rows, actions: o["actions"] as? [String] ?? [])
+        }
+    }
+
+    /// Island words for the in-app bar and the deck header.
+    var label: String {
+        switch state {
+        case "listening": return "Listening"
+        case "needs_you": return needsYou.first?.appName.map { "\($0) needs you" } ?? "Needs you"
+        case "done": return "Done"
+        case "stopped": return "Stopped"
+        case "error": return "Something went wrong"
+        case "away": return "On their own computer"
+        default: return actorCount <= 1 ? "Working" : "\(actorCount) working"
+        }
+    }
+}
+
+/// The Live run routes on the user's computer (CONTRACT section 3), reached
+/// the way the bar reaches `bar/...` (`BarWire.call`).
+struct LiveRunClient: Sendable {
+    private var api: APIClient { .shared }
+
+    func activeRuns() async throws -> [LiveRunSnapshot] {
+        let json = try await BarWire.call(api, "GET", "live/runs?active=1")
+        return (json["runs"] as? [[String: Any]] ?? []).compactMap(LiveRunSnapshot.init)
+    }
+
+    func run(_ runId: String) async throws -> LiveRunSnapshot? {
+        LiveRunSnapshot(try await BarWire.call(api, "GET", "live/runs/\(BarWire.escape(runId))"))
+    }
+
+    /// `POST live/runs/{runId}/commands`; the body carries `command` and its fields.
+    func command(runId: String, _ body: [String: Any]) async throws -> LiveRunSnapshot? {
+        var body = body
+        body["runId"] = runId
+        return LiveRunSnapshot(try await BarWire.call(api, "POST", "live/runs/\(BarWire.escape(runId))/commands", body: body))
+    }
+}
+
+/// The app's side of the Live Activity Send button: `answer` with
+/// `approve` on the run's oldest open ask. The title must still match what
+/// the activity showed; otherwise the person reviews it in the app.
+extension AppLiveActivityActions {
+    func answerNeedsYou(runId: String, expectedTitle: String?, approve: Bool) async -> LiveActivityActionOutcome {
+        let assertion = await BackgroundAssertion.begin(name: "live-activity-answer")
+        let outcome = await Self.answer(runId: runId, expectedTitle: expectedTitle, approve: approve)
+        await assertion.end()
+        return outcome
+    }
+
+    private static func answer(runId: String, expectedTitle: String?, approve: Bool) async -> LiveActivityActionOutcome {
+        do {
+            let client = LiveRunClient()
+            guard let run = try await client.run(runId), let ask = run.needsYou.first else { return .done }
+            if let expectedTitle, !expectedTitle.isEmpty, expectedTitle != ask.title { return .changed }
+            _ = try await client.command(runId: runId, ["command": "answer", "needsYouId": ask.id,
+                                                       "action": approve ? "approve" : "not_yet"])
+            return .done
+        } catch let failure as IntentFailure {
+            switch failure {
+            case .signedOut: return .signedOut
+            case .offline, .noComputer: return .offline
+            default: return .failed
+            }
+        } catch {
+            return .failed
+        }
+    }
 }

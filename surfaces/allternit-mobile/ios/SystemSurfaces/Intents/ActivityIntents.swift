@@ -29,6 +29,14 @@ protocol LiveActivityActionHandling: Sendable {
                 contentHash: String?) async -> LiveActivityActionOutcome
     /// Starts (or refreshes) the bot activity. False when Live Activities are off.
     func watch(botId: String?) async -> Bool
+    /// Allternit Live: answers the oldest open needs-you item of a run
+    /// (`answer` command, live_run.v1). `expectedTitle` is the title the
+    /// activity showed; a different title returns `.changed`.
+    func answerNeedsYou(runId: String, expectedTitle: String?, approve: Bool) async -> LiveActivityActionOutcome
+}
+
+extension LiveActivityActionHandling {
+    func answerNeedsYou(runId: String, expectedTitle: String?, approve: Bool) async -> LiveActivityActionOutcome { .failed }
 }
 
 /// The registry the app fills at launch.
@@ -51,6 +59,19 @@ enum LiveActivityActions {
         let outcome = await handler.decide(decision, inboxId: inboxId, runtimeId: runtimeId, contentHash: contentHash)
         log.notice("\(decision.rawValue, privacy: .public) outcome=\(String(describing: outcome), privacy: .public)")
     }
+}
+
+extension LiveActivityActions {
+    static func answerNeedsYou(runId: String, expectedTitle: String?, approve: Bool) async throws {
+        guard let handler else { throw LiveActivityIntentError.appNotReady }
+        let outcome = await handler.answerNeedsYou(runId: runId, expectedTitle: expectedTitle, approve: approve)
+        log.notice("answer outcome=\(String(describing: outcome), privacy: .public)")
+    }
+}
+
+extension Notification.Name {
+    /// Posted by `EditNeedsYouIntent`; the voice deck opens that ask for editing.
+    static let liveRunEditRequested = Notification.Name("allternit.liveRun.editRequested")
 }
 
 enum LiveActivityIntentError: Error, CustomLocalizedStringResourceConvertible {
@@ -146,5 +167,55 @@ struct WatchBotIntent: LiveActivityIntent {
         guard let handler = LiveActivityActions.handler else { throw LiveActivityIntentError.appNotReady }
         guard await handler.watch(botId: botId) else { throw LiveActivityIntentError.activitiesOff }
         return .result(dialog: "Watching on the Lock Screen.")
+    }
+}
+
+/// Send button on a Live run's needs-you ask. Runs the `answer` command
+/// with `approve`; the server still applies its own approval checks and
+/// the short pause on send and delete (the run never approves by itself).
+struct SendNeedsYouIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Send"
+    static let isDiscoverable = false
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
+
+    @Parameter(title: "Run")
+    var runId: String
+
+    @Parameter(title: "Ask")
+    var expectedTitle: String?
+
+    init() {}
+
+    init(runId: String, expectedTitle: String?) {
+        self.runId = runId
+        self.expectedTitle = expectedTitle
+    }
+
+    func perform() async throws -> some IntentResult {
+        try await LiveActivityActions.answerNeedsYou(runId: runId, expectedTitle: expectedTitle, approve: true)
+        return .result()
+    }
+}
+
+/// Edit button on a Live run's needs-you ask: opens the app on the draft.
+struct EditNeedsYouIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Edit"
+    static let isDiscoverable = false
+    static var openAppWhenRun: Bool { true }
+
+    @Parameter(title: "Run")
+    var runId: String
+
+    init() {}
+
+    init(runId: String) {
+        self.runId = runId
+    }
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            NotificationCenter.default.post(name: .liveRunEditRequested, object: nil, userInfo: ["runId": runId])
+        }
+        return .result()
     }
 }
