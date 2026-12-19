@@ -14,6 +14,7 @@ interface GenericEmailCredentials {
   imapPort: string;
   smtpHost: string;
   smtpPort: string;
+  allowSelfSignedLocal: boolean;
 }
 
 interface GenericEmailContext {
@@ -29,7 +30,26 @@ function parseCredentials(values: Record<string, string>): GenericEmailCredentia
     imapPort: values.imapPort?.trim() || "993",
     smtpHost: requiredString(values.smtpHost, "smtpHost", (m) => new ProviderRequestError(400, m)),
     smtpPort: values.smtpPort?.trim() || "587",
+    allowSelfSignedLocal: values.allowSelfSignedLocal?.trim() === "true",
   };
+}
+
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+/**
+ * Proton Mail Bridge serves a self-signed certificate on the loopback
+ * address. Verification is relaxed only when the Proton preset set the flag
+ * AND the host is loopback; every other host is always verified.
+ */
+export function tlsOptionsFor(host: string, allowSelfSignedLocal: boolean): { rejectUnauthorized: false } | undefined {
+  return allowSelfSignedLocal && LOCAL_HOSTS.has(host.trim().toLowerCase()) ? { rejectUnauthorized: false } : undefined;
+}
+
+const ICLOUD_IMAP_HOST = "imap.mail.me.com";
+
+function isAuthFailure(err: unknown): boolean {
+  const e = err as { authenticationFailed?: boolean; message?: string } | null;
+  return e?.authenticationFailed === true || /auth|credentials|login/i.test(e?.message ?? "");
 }
 
 async function loadImapFlow(): Promise<typeof ImapFlow> {
@@ -47,15 +67,29 @@ async function loadMailparser(): Promise<typeof import("mailparser")> {
 
 async function createImapClient(creds: GenericEmailCredentials): Promise<ImapFlow> {
   const ImapFlow = await loadImapFlow();
-  const client = new ImapFlow({
-    host: creds.imapHost,
-    port: Number(creds.imapPort),
-    secure: Number(creds.imapPort) === 993,
-    auth: { user: creds.email, pass: creds.password },
-    logger: false,
-  });
-  await client.connect();
-  return client;
+  const tls = tlsOptionsFor(creds.imapHost, creds.allowSelfSignedLocal);
+  const connectAs = async (user: string): Promise<ImapFlow> => {
+    const client = new ImapFlow({
+      host: creds.imapHost,
+      port: Number(creds.imapPort),
+      secure: Number(creds.imapPort) === 993,
+      auth: { user, pass: creds.password },
+      logger: false,
+      ...(tls ? { tls } : {}),
+    });
+    await client.connect();
+    return client;
+  };
+  try {
+    return await connectAs(creds.email);
+  } catch (err) {
+    // Apple documents that some iCloud accounts log in with the part before @.
+    const at = creds.email.indexOf("@");
+    if (creds.imapHost.trim().toLowerCase() === ICLOUD_IMAP_HOST && at > 0 && isAuthFailure(err)) {
+      return await connectAs(creds.email.slice(0, at));
+    }
+    throw err;
+  }
 }
 
 async function createSmtpTransporter(creds: GenericEmailCredentials): Promise<Transporter> {
@@ -65,6 +99,7 @@ async function createSmtpTransporter(creds: GenericEmailCredentials): Promise<Tr
     port: Number(creds.smtpPort),
     secure: Number(creds.smtpPort) === 465,
     auth: { user: creds.email, pass: creds.password },
+    ...(tlsOptionsFor(creds.smtpHost, creds.allowSelfSignedLocal) ? { tls: tlsOptionsFor(creds.smtpHost, creds.allowSelfSignedLocal) } : {}),
   });
 }
 
