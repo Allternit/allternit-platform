@@ -548,6 +548,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::admin_share_links::routes())
         // App shelf, installs, vendor app records (Apps + MCP 2026 lane 9).
         .merge(routes::apps::routes())
+        // App bundles (Allternit Apps contract §3.2, migration 201): content-addressed upload to R2,
+        // owner-only; every handler resolves the caller itself. 503 when ALLTERNIT_R2_* is unset.
+        .merge(routes::app_bundles::routes())
         // OpenTunnel analytics -> bytes meter (lane 29); shared-secret header, no session.
         .merge(routes::share_link_usage::routes())
         .merge(routes::artifacts_comments::routes())

@@ -2110,3 +2110,18 @@ async fn put_org_settings(
 #[cfg(test)]
 #[path = "artifacts_v2_tests.rs"]
 mod tests;
+
+// Static bytes are accessible without an account. Recheck the same public
+// audience, org policy and kill switch as public_app_content on every read.
+pub(crate) async fn bundle_public(db: &PgPool, id: &str) -> Result<bool> {
+    let Some(row) = fetch_row(db, id).await? else { return Ok(false) };
+    let settings = settings_for(db, row.org_id.as_deref()).await?;
+    let app = fetch_app(db, id).await?;
+    Ok(row.kind == "page" && row.visibility == "link"
+        && app.app_permission_tier.as_deref() == Some("browser")
+        && app.app_install_scope.as_deref() == Some("link")
+        && app.app_slug.is_some() && app.app_pinned_version.is_some()
+        && settings.as_ref().is_none_or(|s| s.enabled)
+        && policy(&row.subject(), settings.as_ref()).link_allowed
+        && !crate::routes::share_links::subject_killed(db, Some(id), None).await?)
+}
