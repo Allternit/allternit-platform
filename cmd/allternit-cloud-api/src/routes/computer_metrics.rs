@@ -69,7 +69,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
 
 /// `HostSnapshot` (console-types.ts; host-probe `HostSnapshot`). The optional
 /// extras host-probe sends (`primaryDisk`, `kernel`, `hostname`, `model`,
-/// `fs`) are kept; anything else is dropped.
+/// `fs`, and `lan` for Wake-on-LAN) are kept; anything else is dropped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostSample {
@@ -82,6 +82,42 @@ pub struct HostSample {
     pub net: SampleNet,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_disk: Option<String>,
+    /// LAN facts (Control plan D8): the primary interface's MAC and subnet,
+    /// and the public IP ([`stamp_public_ip`] fills it from the heartbeat's
+    /// own address when the node sent none). Read back by
+    /// `GET /api/v1/computers/paired` so runtimes can pick a Wake-on-LAN host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan: Option<SampleLan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleLan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ip: Option<String>,
+}
+
+/// Fill `hostSample.lan.publicIp` in a heartbeat body (or a bare sample when
+/// `field` is `None`) from the address the heartbeat came from, when the node
+/// reported a LAN and no public IP. `ip` is the trusted client address
+/// (`services::api_keys::client_ip`); `None` leaves the body alone.
+pub fn stamp_public_ip(body: &mut Value, field: Option<&str>, ip: Option<std::net::IpAddr>) {
+    let Some(ip) = ip else { return };
+    let sample = match field {
+        Some(f) => match body.get_mut(f) {
+            Some(s) => s,
+            None => return,
+        },
+        None => body,
+    };
+    let Some(lan) = sample.get_mut("lan").and_then(Value::as_object_mut) else { return };
+    if lan.get("publicIp").and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
+        lan.insert("publicIp".into(), Value::String(ip.to_string()));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,6 +214,13 @@ pub fn parse_sample(raw: &Value) -> Option<SampleRow> {
     let extras = [&s.primary_disk, &s.os.kernel, &s.os.hostname, &s.cpu.model];
     if !extras.iter().all(|t| t.as_deref().is_none_or(short)) {
         return None;
+    }
+    // LAN facts are short words; a bad one drops the block, not the sample.
+    if let Some(lan) = &s.lan {
+        let ok = |t: &Option<String>| t.as_deref().is_none_or(|v| v.len() <= 64 && !v.chars().any(char::is_control));
+        if !(ok(&lan.mac) && ok(&lan.subnet) && ok(&lan.public_ip)) {
+            s.lan = None;
+        }
     }
     s.disk.truncate(MAX_DISKS);
     if !s.disk.iter().all(|d| short(&d.mount) && d.fs.as_deref().is_none_or(short)) {

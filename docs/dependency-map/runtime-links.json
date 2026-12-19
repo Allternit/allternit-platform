@@ -1,5 +1,6 @@
 {
   "nodes": [
+    {"id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "label": "App workspace settings", "kind": "module", "path": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"},
     {
       "id": "allternit/cmd/allternit-cloud-api/src/routes/mcp_events.rs",
       "label": "mcp events",
@@ -924,6 +925,31 @@
     }
   ],
   "edges": [
+    {"source": "allternit-ai/src/views/library", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {"source": "allternit/surfaces/allternit-mobile/android", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {"source": "allternit/surfaces/allternit-mobile/ios", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {"source": "allternit/cmd/gizzi-code/src/cli/commands", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {"source": "allternit-ai/src/app-host", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "Authenticated runtime comparisons through GET /v1/session/{id}/diff/{scope}",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Core/API/SessionDiffClient.swift",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "Authenticated runtime comparisons through GET /v1/session/{id}/diff/{scope}",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/code/src/main/java/com/allternit/feature/code/CodeData.kt",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts"
+      ]
+    },
     {
       "source": "allternit/cmd/allternit-api/src/mcp_*",
       "target": "allternit/cmd/allternit-api/src/runtime_events.rs",
@@ -1072,6 +1098,17 @@
       ]
     },
     {
+      "source": "allternit-ai/src/components/voice",
+      "target": "allternit/surfaces/allternit-desktop",
+      "kind": "Optional voice-float IPC for the background voice panel, scoped to the main voice session",
+      "evidence": [
+        "allternit-ai/src/components/voice/VoiceSession.tsx",
+        "allternit/surfaces/allternit-desktop/src/preload/index.ts",
+        "allternit/surfaces/allternit-desktop/src/main/voice-float.ts",
+        "allternit/surfaces/allternit-desktop/src/main/unified-main.ts"
+      ]
+    },
+    {
       "source": "allternit-ai/src/lib/voice",
       "target": "allternit/services/voice",
       "kind": "voice session protocol",
@@ -1107,8 +1144,9 @@
     {
       "source": "allternit/cmd/gizzi-code/src/runtime/tools",
       "target": "allternit/cmd/allternit-api/src/computer_*",
-      "kind": "HTTP /api/v1/computers/:id/toolset",
+      "kind": "HTTP /api/v1/computers/:id/toolset (including labelled zoom for computer.action guidance)",
       "evidence": [
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
         "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset/executor-client.ts"
       ]
     },

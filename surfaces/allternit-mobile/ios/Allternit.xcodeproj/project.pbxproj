@@ -1169,6 +1169,7 @@
 		E8A27615A6B604DCAC75E467 /* GlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E67721C7FD47CADA2085756 /* GlassSurface.swift */; };
 		E8F0F6894631FBDCAB775A22 /* ModelManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1808CC15112D76EE1D423E3F /* ModelManagementView.swift */; };
 		E90372B6BFF0C2ABA6FA1B2A /* ChatErrorCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D1BB41C9486743599A146A5 /* ChatErrorCardView.swift */; };
+		21A326B4B8AC2B2A4051798C /* AccountWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E524C3308C488BF106F73D /* AccountWidget.swift */; };
 		E93B1D499FE846A5A5F2563B /* AllternitWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130D14F5DE715D27DFD14195 /* AllternitWidgetsBundle.swift */; };
 		E943C5BA93912B948A764F2B /* AnswerCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E542B079D18F528FE88BF7D5 /* AnswerCardView.swift */; };
 		E949F4453779DBD9E7181285 /* SherpaOnnx.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F1773539996DD0C8EB6E726 /* SherpaOnnx.swift */; };
@@ -1479,6 +1480,7 @@
 		123ACBC60F078F5344176C07 /* PadTemplatesClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadTemplatesClient.swift; sourceTree = "<group>"; };
 		125C141DE758E382A2E0916A /* SystemStatusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemStatusClient.swift; sourceTree = "<group>"; };
 		125D14A1DF2FFFA988BAEC71 /* InstanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstanceStore.swift; sourceTree = "<group>"; };
+		39E524C3308C488BF106F73D /* AccountWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountWidget.swift; sourceTree = "<group>"; };
 		130D14F5DE715D27DFD14195 /* AllternitWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AllternitWidgetsBundle.swift; sourceTree = "<group>"; };
 		131D69C7DE019BCE01177D2A /* McpToolMeta.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpToolMeta.swift; sourceTree = "<group>"; };
 		134EECE81F53DFAD7A3B0703 /* OutboxStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboxStore.swift; sourceTree = "<group>"; };
@@ -2864,6 +2866,7 @@
 			children = (
 				158607585C4AF3A32E5CDC76 /* AllternitControls.swift */,
 				179676EEA871FCEC692E3990 /* AllternitWidgets.entitlements */,
+				39E524C3308C488BF106F73D /* AccountWidget.swift */,
 				130D14F5DE715D27DFD14195 /* AllternitWidgetsBundle.swift */,
 				2B9519E9FB07A25AFD180DC8 /* BotLiveActivity.swift */,
 				B956454065B71CF6860BD416 /* Info.plist */,
@@ -5498,6 +5501,7 @@
 			files = (
 				310E1616E020396E27171F20 /* ActivityIntents.swift in Sources */,
 				E6CCA4C913097EDFEE9BD7A9 /* AllternitControls.swift in Sources */,
+				21A326B4B8AC2B2A4051798C /* AccountWidget.swift in Sources */,
 				E93B1D499FE846A5A5F2563B /* AllternitWidgetsBundle.swift in Sources */,
 				A56FE92B12A5CDB54006521A /* AppGroup.swift in Sources */,
 				123E2700BA8D2B816C684B15 /* AppGroupStore.swift in Sources */,

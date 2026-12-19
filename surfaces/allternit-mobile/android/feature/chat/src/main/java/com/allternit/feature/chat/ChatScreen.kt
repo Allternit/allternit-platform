@@ -354,6 +354,7 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     items(messages, key = { it.id }) { m ->
+                        if (viewModel.codeHistory.isEmpty()) m.codeTransition?.let { Text(it, color = c.textSecondary, modifier = Modifier.fillMaxWidth()) }
                         val summary = m.voiceSummary
                         if (summary != null) {
                             com.allternit.feature.chat.voice.VoiceSummaryCard(summary)
@@ -368,6 +369,7 @@ fun ChatScreen(
                             runtimeLatest = runtimeLatest,
                         )
                         }
+                        viewModel.codeHistory[m.id].orEmpty().forEach { Text(it, color = c.textSecondary, modifier = Modifier.fillMaxWidth()) }
                     }
                     if (anchorIndex >= 0) {
                         item(key = ANSWER_ROOM_KEY) { Spacer(Modifier.height(with(androidx.compose.ui.platform.LocalDensity.current) { roomPx.toDp() })) }

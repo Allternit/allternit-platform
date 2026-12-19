@@ -4885,6 +4885,39 @@
       "auth": "api_key"
     },
     {
+      "id": "icloud_mail",
+      "name": "iCloud Mail",
+      "category": "Email",
+      "blurb": "Read and send iCloud Mail with an app-specific password.",
+      "auth": "custom_credential",
+      "connector_id": "generic_email",
+      "preset": {
+        "imapHost": "imap.mail.me.com",
+        "imapPort": 993,
+        "imapTls": "ssl",
+        "smtpHost": "smtp.mail.me.com",
+        "smtpPort": 587,
+        "smtpTls": "starttls"
+      },
+      "setup": {
+        "steps": [
+          "Your Apple Account needs two-factor authentication turned on.",
+          "Sign in at account.apple.com, open Sign-In and Security, then App-Specific Passwords.",
+          "Create a password named Allternit, then paste it here with your iCloud email address."
+        ],
+        "links": [
+          {
+            "label": "Create an app-specific password",
+            "url": "https://support.apple.com/en-us/102654"
+          },
+          {
+            "label": "iCloud Mail server settings",
+            "url": "https://support.apple.com/en-us/102525"
+          }
+        ]
+      }
+    },
+    {
       "id": "icypeas",
       "name": "Icypeas",
       "category": "Data",
@@ -7582,6 +7615,42 @@
       "category": "Marketing",
       "blurb": "",
       "auth": "api_key"
+    },
+    {
+      "id": "proton_mail",
+      "name": "Proton Mail",
+      "category": "Email",
+      "blurb": "Read and send Proton Mail through Proton Mail Bridge on your computer. Needs a paid Proton Mail plan.",
+      "auth": "custom_credential",
+      "connector_id": "generic_email",
+      "runs_on": "computer",
+      "preset": {
+        "imapHost": "127.0.0.1",
+        "imapPort": 1143,
+        "imapTls": "starttls",
+        "smtpHost": "127.0.0.1",
+        "smtpPort": 1025,
+        "smtpTls": "starttls",
+        "allowSelfSignedLocal": true
+      },
+      "setup": {
+        "steps": [
+          "Proton Mail Bridge needs a paid Proton Mail plan.",
+          "Install Proton Mail Bridge on the computer that runs your Allternit connectors, open it and sign in.",
+          "In Bridge, open your account's mailbox details and copy the Bridge password. It is not your Proton password.",
+          "Keep Bridge running. Paste the Bridge password here with your Proton email address."
+        ],
+        "links": [
+          {
+            "label": "Proton Mail Bridge setup",
+            "url": "https://proton.me/support/imap-smtp-and-pop3-setup"
+          },
+          {
+            "label": "If Bridge uses other ports",
+            "url": "https://proton.me/support/port-already-occupied-error"
+          }
+        ]
+      }
     },
     {
       "id": "proxiedmail",
@@ -10619,6 +10688,39 @@
       "tier": "partner",
       "popularity": 18166,
       "icon_source": "allternit"
+    },
+    {
+      "id": "yahoo_mail",
+      "name": "Yahoo Mail",
+      "category": "Email",
+      "blurb": "Read and send Yahoo Mail with an app password.",
+      "auth": "custom_credential",
+      "connector_id": "generic_email",
+      "preset": {
+        "imapHost": "imap.mail.yahoo.com",
+        "imapPort": 993,
+        "imapTls": "ssl",
+        "smtpHost": "smtp.mail.yahoo.com",
+        "smtpPort": 465,
+        "smtpTls": "ssl"
+      },
+      "setup": {
+        "steps": [
+          "Sign in to Yahoo and open Account Security.",
+          "Under External connections, choose Create app password, name it Allternit and select Generate.",
+          "Copy the password and paste it here with your Yahoo email address. Yahoo shows it only once."
+        ],
+        "links": [
+          {
+            "label": "Create a Yahoo app password",
+            "url": "https://help.yahoo.com/kb/SLN15241.html"
+          },
+          {
+            "label": "Yahoo IMAP and SMTP settings",
+            "url": "https://help.yahoo.com/kb/SLN4075.html"
+          }
+        ]
+      }
     },
     {
       "id": "yandex",

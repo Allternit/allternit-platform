@@ -26,6 +26,16 @@ Provisioning and available actions depend on the selected computer backend and y
 
 The **Agents** tab in the Computers view lists every agent working on your computers. You can stop one agent or all of them, replay a finished one, and open the computer it runs on. A circuit breaker pauses an agent that keeps failing, and Allternit Desktop has a global Stop all key. See [Agents wall](/guides/agents-wall).
 
+## Ask the bot to point something out
+
+In a computer session with screen access, open the live viewer. Type or dictate “Show me where Export is. Let me do the clicking.” Ask about one visible control at a time.
+
+On supported models the bot inspects the screen and zooms in on the control. A ring marks the location for about eight seconds. On small web viewers a separate label identifies the control. The ring and label let clicks pass through. The bot can describe the location in chat, too. Check that the control is still there before acting. The screen may have changed. When you are ready, ask for the next step.
+
+The ring itself sends no mouse or keyboard input. Asking for guidance leaves existing session permissions in place. Use read access when you need to restrict control. Screen observations can reach the selected model under your existing settings.
+
+If the ring is missing, check that the viewer is connected to the same computer and run, and that the agent cursor is enabled where available. Some model adapters cannot send a labelled zoom. Ask for a description or reconnect and try again. On iOS and Android use the ACI run view.
+
 ## The agent cursor
 
 When an agent moves or clicks on a computer you're watching, a cursor glides to the spot and shows a click ring. It's drawn over the screen in the viewer, so the real mouse pointer on that computer is never moved or restyled by it. It appears in every computer viewer: the Computer side of the browser pane and ACI, a bot's computer (pane, page and its own window), your cloud computer's screen, the sign-in screen in Subscriptions, and the full-screen computer view on your phone (ai.allternit.com and the m.allternit.com app), where it's drawn smaller.

@@ -18,6 +18,10 @@
 //!   the computer enters the code (`allternit computer pair <code>`, or the
 //!   Desktop tray), which redeems it at `POST /api/v1/computers/pair`.
 //!
+//! - `POST /computers/:id/wake`, `GET|POST /control/wake-targets`,
+//!   `DELETE /control/wake-targets/:id`, `POST /control/wake-targets/:id/wake`:
+//!   Wake-on-LAN (step A4, see the A4 section below).
+//!
 //! Rights failures are 403 `{"error":"forbidden"}`. Every write is audited
 //! to `computer_access_logs` (`computer_audit`): one row per computer it
 //! touches, and one row with an empty computer id for the change itself.
@@ -62,6 +66,16 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/control/saved-views/:id", axum::routing::delete(delete_saved_view_route))
         .route("/control/pairing-codes", post(create_pairing_code_route))
         .route("/computers/:id/standing-permissions", get(get_standing_route).put(put_standing_route))
+        // A3: one call per surface for Overview, Requests and Tools, and the live session.
+        .route("/control/overview", get(overview_route))
+        .route("/control/requests", get(requests_route))
+        .route("/control/tools", get(tools_route))
+        .route("/computers/:id/session", get(session_route))
+        // A4: Wake-on-LAN through a computer on the sleeping one's network.
+        .route("/computers/:id/wake", post(wake_computer_route))
+        .route("/control/wake-targets", get(list_wake_targets_route).post(create_wake_target_route))
+        .route("/control/wake-targets/:id", axum::routing::delete(delete_wake_target_route))
+        .route("/control/wake-targets/:id/wake", post(wake_target_route))
 }
 
 // ------------------------------------------------------------------ plumbing
@@ -665,7 +679,7 @@ fn person_rights_json(conn: &Connection, org: &str, user_id: &str) -> rusqlite::
 }
 
 /// The role, when it is the org's.
-fn org_role(conn: &Connection, org: &str, role_id: &str) -> Result<(), Fail> {
+fn require_org_role_id(conn: &Connection, org: &str, role_id: &str) -> Result<(), Fail> {
     let found = conn
         .query_row("SELECT 1 FROM rbac_roles WHERE id = ?1 AND organization_id = ?2", params![role_id, org], |_| Ok(()))
         .optional()
@@ -712,7 +726,7 @@ async fn get_role_rights_route(
 ) -> Response {
     run(state, user, move |conn, v| {
         let org = org_scope(conn, v, q.org.as_deref())?;
-        org_role(conn, &org, &role_id)?;
+        require_org_role_id(conn, &org, &role_id)?;
         done(role_rights_json(conn, &role_id).map_err(dbf)?)
     })
     .await
@@ -727,7 +741,7 @@ async fn put_role_rights_route(
 ) -> Response {
     run(state, user, move |conn, v| {
         let org = org_scope(conn, v, q.org.as_deref())?;
-        org_role(conn, &org, &role_id)?;
+        require_org_role_id(conn, &org, &role_id)?;
         let holds = rights::user_role_ids(conn, &org, &v.user_id).map_err(dbf)?.contains(&role_id);
         may_edit_rights(conn, v, &org, holds)?;
         let checked = check_rights(conn, &org, body)?;
@@ -1127,4 +1141,1613 @@ async fn create_pairing_code_route(State(state): State<Arc<AppState>>, Extension
         return (code, Json(answer)).into_response();
     }
     (last.0, Json(last.1)).into_response()
+}
+
+// ================================================================== A3
+//
+// Overview, Requests, Tools and the live session (Control plan step A3).
+//
+// Routing (checked 2026-12-16): ai.allternit.com, the PWA and the phones call
+// `https://api.allternit.com/api/v1/...` (cloud-api). cloud-api serves no
+// `/control/*` or `/computers/:id/control|session` route, so its fallback
+// (`routes/data_plane_fallback.rs`) relays them to the caller's default node,
+// where this runtime answers. Overview is therefore one call from every
+// surface (D5): the local parts (places, computers, asks, approvals,
+// subscriptions) come from this database, and cloud-api's console alerts are
+// fetched here with the caller's bearer. When that fetch fails the answer
+// says so in `unavailable: ["alerts"]` instead of leaving them out silently.
+
+/// 48 slots of 30 minutes: the last 24 hours, the newest slot last.
+pub const HEALTH_SLOTS: usize = 48;
+pub const HEALTH_SLOT_SECS: i64 = 1800;
+/// How often [`run_sampler`] samples computer health and sweeps ended grants.
+const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+/// Samples older than this are dropped.
+const SAMPLE_KEEP_SECS: i64 = 2 * 24 * 3600;
+/// cloud-api's console alert events (`routes/computer_alerts.rs`).
+pub const CLOUD_ALERTS_PATH: &str = "/api/v1/computers/alerts";
+const MAX_ATTENTION: usize = 50;
+/// The most people one control ask alerts (owner, org admins, place admins).
+pub const MAX_PUSH_RECIPIENTS: usize = 20;
+
+fn iso_at(secs: i64) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0).map(|d| d.to_rfc3339()).unwrap_or_default()
+}
+
+/// A stored time as unix seconds: RFC 3339 or SQLite's `YYYY-MM-DD HH:MM:SS` (UTC).
+pub fn parse_any_ts(value: &str) -> Option<i64> {
+    let value = value.trim();
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(value) {
+        return Some(t.timestamp());
+    }
+    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").ok().map(|t| t.and_utc().timestamp())
+}
+
+fn iso_or_raw(value: Option<String>) -> Option<String> {
+    value.map(|v| parse_any_ts(&v).map(iso_at).unwrap_or(v))
+}
+
+/// A person's display name (name, else email).
+fn person_name(conn: &Connection, user_id: &str) -> rusqlite::Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?1", params![user_id], |r| r.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten())
+}
+
+/// What to call whoever asked: their label, a person's name, else plain words.
+fn requester_name(conn: &Connection, from: &crate::computer_control_lease::Holder) -> rusqlite::Result<String> {
+    use crate::computer_control_lease::HolderKind;
+    if let Some(label) = from.label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+        return Ok(label.to_string());
+    }
+    Ok(match from.kind {
+        HolderKind::User => person_name(conn, &from.id)?.unwrap_or_else(|| "Someone".to_string()),
+        _ => "An agent".to_string(),
+    })
+}
+
+/// Every row of `sql`, mapped.
+fn rows_of<T, P: rusqlite::Params>(conn: &Connection, sql: &str, p: P, f: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>) -> rusqlite::Result<Vec<T>> {
+    let mut stmt = conn.prepare(sql)?;
+    let out = stmt.query_map(p, f)?.collect::<rusqlite::Result<Vec<T>>>();
+    out
+}
+
+fn soft<T: Default>(what: &str, result: rusqlite::Result<T>) -> T {
+    result.unwrap_or_else(|e| {
+        tracing::debug!(error = %e, source = what, "control: a source could not be read");
+        T::default()
+    })
+}
+
+/// One computer the viewer can see, with what Overview needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenComputer {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    pub group_id: Option<String>,
+    pub last_seen: Option<String>,
+}
+
+/// Whether a computer counts as up (`Some(true)`), down (`Some(false)`), or
+/// is off on purpose and left out of health (`None`): a cloud computer the
+/// person stopped, or one still being made.
+pub fn availability(kind: &str, status: &str) -> Option<bool> {
+    match status {
+        "running" => Some(true),
+        "deleted" => None,
+        "stopped" | "creating" if kind == "cloud_desktop" => None,
+        _ => Some(false),
+    }
+}
+
+fn visible_computers(conn: &Connection, v: &Viewer, owner: &Owner) -> rusqlite::Result<Vec<SeenComputer>> {
+    let visibility = crate::computer_routes::computer_visibility_clause(1, Some(2));
+    let sql = format!(
+        "SELECT c.id, c.name, c.kind, c.status, c.group_id, COALESCE(c.last_activity_at, c.updated_at)
+         FROM computers c LEFT JOIN agents a ON a.id = c.bot_id
+         WHERE {visibility} AND c.status != 'deleted' AND IFNULL(c.role, 'user') = 'user'
+         ORDER BY c.name, c.id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![v.user_id, owner.org_id()], |r| {
+        Ok(SeenComputer {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: r.get(2)?,
+            status: r.get(3)?,
+            group_id: r.get(4)?,
+            last_seen: iso_or_raw(r.get(5)?),
+        })
+    })?;
+    rows.collect()
+}
+
+// ------------------------------------------------------------------ health series
+
+/// The key one health sample is stored under: the place, or the owner's
+/// computers that are in no place.
+pub fn health_key(group_id: Option<&str>, owner_type: &str, owner_id: &str) -> String {
+    match group_id.filter(|g| !g.is_empty()) {
+        Some(place) => format!("place:{place}"),
+        None => format!("unplaced:{owner_type}:{owner_id}"),
+    }
+}
+
+/// 48 half-hour slots ending with the one `now` is in. Each slot is the share
+/// of counted computers that were up across that slot's samples (0 to 1,
+/// three decimals), or `None` when nothing was sampled then (the runtime was
+/// asleep, or there were no computers). `samples` are `(slot_start,
+/// online_sum, total_sum)`, any number per slot.
+pub fn health_series(samples: &[(i64, i64, i64)], now: i64) -> Vec<Option<f64>> {
+    let current = now - now.rem_euclid(HEALTH_SLOT_SECS);
+    let first = current - (HEALTH_SLOTS as i64 - 1) * HEALTH_SLOT_SECS;
+    let mut sums = vec![(0i64, 0i64); HEALTH_SLOTS];
+    for &(slot, online, total) in samples {
+        if slot < first || slot > current || slot.rem_euclid(HEALTH_SLOT_SECS) != 0 {
+            continue;
+        }
+        let i = ((slot - first) / HEALTH_SLOT_SECS) as usize;
+        sums[i].0 += online.max(0);
+        sums[i].1 += total.max(0);
+    }
+    sums.into_iter()
+        .map(|(online, total)| (total > 0).then(|| ((online.min(total) as f64 / total as f64) * 1000.0).round() / 1000.0))
+        .collect()
+}
+
+fn health_samples(conn: &Connection, keys: &[String], now: i64) -> rusqlite::Result<Vec<(i64, i64, i64)>> {
+    let from = now - now.rem_euclid(HEALTH_SLOT_SECS) - (HEALTH_SLOTS as i64 - 1) * HEALTH_SLOT_SECS;
+    let mut stmt = conn.prepare(
+        "SELECT slot_start, online_sum, total_sum FROM control_health_samples WHERE scope_key = ?1 AND slot_start >= ?2",
+    )?;
+    let mut out = Vec::new();
+    for key in keys {
+        for row in stmt.query_map(params![key, from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            out.push(row?);
+        }
+    }
+    Ok(out)
+}
+
+/// Add one sample of every computer's health to its place's slot.
+pub fn sample_health(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+    let slot = now - now.rem_euclid(HEALTH_SLOT_SECS);
+    let mut sums: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT kind, status, group_id, owner_type, owner_id FROM computers
+             WHERE status != 'deleted' AND IFNULL(role, 'user') = 'user'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
+        })?;
+        for row in rows {
+            let (kind, status, group, owner_type, owner_id) = row?;
+            let Some(up) = availability(&kind, &status) else { continue };
+            let entry = sums.entry(health_key(group.as_deref(), &owner_type, &owner_id)).or_insert((0, 0));
+            entry.0 += up as i64;
+            entry.1 += 1;
+        }
+    }
+    for (key, (online, total)) in sums {
+        conn.execute(
+            "INSERT INTO control_health_samples (scope_key, slot_start, online_sum, total_sum) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(scope_key, slot_start) DO UPDATE SET
+                online_sum = online_sum + excluded.online_sum, total_sum = total_sum + excluded.total_sum",
+            params![key, slot, online, total],
+        )?;
+    }
+    conn.execute("DELETE FROM control_health_samples WHERE slot_start < ?1", params![now - SAMPLE_KEEP_SECS])?;
+    Ok(())
+}
+
+/// Write `expired` to the history of every grant whose time ran out, once.
+/// The lease under a grant already ends with it (lease renewal is capped at
+/// `ends_at`), so this only records it.
+pub fn sweep_expired_grants(conn: &Connection, data_dir: &std::path::Path, now: i64) {
+    let ended: Vec<(String, String, Option<String>, String)> = soft(
+        "expired grants",
+        rows_of(
+            conn,
+            "SELECT id, computer_id, grantee_label, grantee_id FROM computer_control_grants
+             WHERE revoked_at IS NULL AND expiry_logged = 0 AND ends_at <= ?1 LIMIT 200",
+            params![iso_at(now)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ),
+    );
+    for (id, computer, label, grantee) in ended {
+        let claimed = soft(
+            "expired grant claim",
+            conn.execute("UPDATE computer_control_grants SET expiry_logged = 1 WHERE id = ?1 AND expiry_logged = 0", params![id]),
+        );
+        if claimed == 1 {
+            let who = label.filter(|l| !l.trim().is_empty()).unwrap_or(grantee);
+            crate::computer_history::record_control(data_dir, &computer, crate::computer_history::ControlEvent::Expired, &who, None);
+        }
+    }
+}
+
+/// Background task (main.rs): every 5 minutes, sample health and record
+/// grants that ended.
+pub async fn run_sampler(state: Arc<AppState>) {
+    let mut tick = tokio::time::interval(SAMPLE_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let (db, dir) = (state.db.clone(), state.data_dir.clone());
+        let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+            let conn = db.connect()?;
+            let at = now();
+            sample_health(&conn, at)?;
+            sweep_expired_grants(&conn, &dir, at);
+            Ok(())
+        })
+        .await;
+        if let Ok(Err(e)) = result {
+            tracing::debug!(error = %e, "control health sample failed");
+        }
+    }
+}
+
+// ------------------------------------------------------------------ requests
+
+fn org_role(conn: &Connection, org_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT role FROM organization_members WHERE organization_id = ?1 AND user_id = ?2",
+        params![org_id, user_id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// Control asks the viewer answers, on computers they can see in this scope.
+fn control_requests(conn: &Connection, v: &Viewer, owner: &Owner, now: i64) -> rusqlite::Result<Vec<Value>> {
+    use crate::computer_control_lease::{self as lease, HolderKind};
+    let visibility = crate::computer_routes::computer_visibility_clause(1, Some(2));
+    let sql = format!(
+        "SELECT DISTINCT h.computer_id, c.name, c.owner_type, c.owner_id, g.name
+         FROM computer_control_handoffs h
+         JOIN computers c ON c.id = h.computer_id
+         LEFT JOIN agents a ON a.id = c.bot_id
+         LEFT JOIN computer_groups g ON g.id = c.group_id
+         WHERE h.status = 'pending' AND h.duration_secs IS NOT NULL AND h.expires_at > ?3
+           AND c.status != 'deleted' AND {visibility}"
+    );
+    let computers: Vec<(String, String, String, String, Option<String>)> = {
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![v.user_id, owner.org_id(), iso_at(now)], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut out = Vec::new();
+    for (computer_id, computer_name, owner_type, owner_id, place) in computers {
+        if !crate::computer_routes::is_control_answerer_by_id(conn, &computer_id, &v.user_id)?.unwrap_or(false) {
+            continue;
+        }
+        for h in lease::pending_handoffs(conn, &computer_id, now)? {
+            if !h.is_consent() || (h.from.kind == HolderKind::User && h.from.id == v.user_id) {
+                continue;
+            }
+            let role = match (owner_type.as_str(), h.from.kind) {
+                ("org", HolderKind::User) => org_role(conn, &owner_id, &h.from.id)?,
+                (_, HolderKind::User) => None,
+                _ => Some("agent".to_string()),
+            };
+            out.push(json!({
+                "kind": "control",
+                "id": h.id,
+                "computer_id": computer_id,
+                "computer_name": computer_name,
+                "requester_name": requester_name(conn, &h.from)?,
+                "requester_kind": h.from.kind,
+                "requester_role": role,
+                "place": place,
+                "reason": h.reason,
+                "duration_secs": h.duration_secs,
+                "scopes": h.scopes,
+                "shared": h.shared,
+                "asked_at": h.created_at,
+                "expires_at": h.expires_at,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+/// Phones waiting for the viewer to approve pairing (`phone_app`).
+fn pairing_requests(pairs: &[(Value, String)]) -> Vec<Value> {
+    pairs
+        .iter()
+        .map(|(p, asked_at)| {
+            let phone = p.get("phoneId").and_then(Value::as_str).unwrap_or_default();
+            let name = p.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty());
+            let model = p.get("model").and_then(Value::as_str).filter(|n| !n.trim().is_empty());
+            json!({
+                "kind": "pairing",
+                "id": format!("phone:{phone}"),
+                "computer_id": Value::Null,
+                "requester_name": name.or(model).unwrap_or("A phone"),
+                "requester_role": Value::Null,
+                "place": Value::Null,
+                "reason": model,
+                "duration_secs": Value::Null,
+                "scopes": [],
+                "asked_at": asked_at,
+                "expires_at": p.get("expiresAt").cloned().unwrap_or(Value::Null),
+                "phone_id": phone,
+                "platform": p.get("platform").cloned().unwrap_or(Value::Null),
+                "code": p.get("code").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect()
+}
+
+/// The viewer's open agent approvals (the Needs-you inbox approval kinds).
+fn agent_approvals(conn: &Connection, user_id: &str) -> Vec<Value> {
+    let items = soft("needs-you inbox", crate::inbox_needs::collect(conn, user_id, crate::inbox_needs::DEFAULT_UNANSWERED_MINUTES));
+    items
+        .into_iter()
+        .filter(|it| {
+            let kind = it.get("kind").and_then(Value::as_str).unwrap_or_default();
+            kind == "kernel_approval" || crate::inbox_needs::APPROVAL_KINDS.contains(&kind)
+        })
+        .map(|it| {
+            let bot = it.get("botName").and_then(Value::as_str).filter(|b| !b.trim().is_empty());
+            json!({
+                "kind": "agent_approval",
+                "id": it["id"],
+                "computer_id": Value::Null,
+                "requester_name": bot.unwrap_or("An agent"),
+                "requester_role": "agent",
+                "place": Value::Null,
+                "reason": it.get("summary").cloned().unwrap_or(Value::Null),
+                "duration_secs": Value::Null,
+                "scopes": [],
+                "asked_at": it.get("at").cloned().unwrap_or(Value::Null),
+                "inbox_kind": it["kind"],
+                "bot_id": it.get("botId").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect()
+}
+
+fn newest_first(items: &mut [Value]) {
+    let at = |v: &Value| v.get("asked_at").and_then(Value::as_str).and_then(parse_any_ts).unwrap_or(0);
+    items.sort_by_key(|v| std::cmp::Reverse(at(v)));
+}
+
+fn all_requests(conn: &Connection, v: &Viewer, owner: &Owner, pairs: &[(Value, String)], now: i64) -> Result<Vec<Value>, Fail> {
+    let mut requests = control_requests(conn, v, owner, now).map_err(dbf)?;
+    requests.extend(pairing_requests(pairs));
+    requests.extend(agent_approvals(conn, &v.user_id));
+    newest_first(&mut requests);
+    Ok(requests)
+}
+
+async fn requests_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<OrgQuery>) -> Response {
+    let pairs = crate::phone_app::pending_pair_requests(&user.user_id).await;
+    run(state, user, move |conn, v| {
+        let owner = scope(conn, v, q.org.as_deref())?;
+        done(json!({ "requests": all_requests(conn, v, &owner, &pairs, now())? }))
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ needs attention
+
+/// One event from cloud-api's console alerts (newest first as it lists them).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CloudAlert {
+    pub computer_id: String,
+    pub computer_name: String,
+    pub rule: String,
+    /// `fired` or `resolved`.
+    pub state: String,
+    pub message: String,
+    pub at: String,
+}
+
+impl CloudAlert {
+    fn from_json(v: &Value) -> Option<Self> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let alert = CloudAlert {
+            computer_id: s("computerId"),
+            computer_name: s("computerName"),
+            rule: s("rule"),
+            state: s("state"),
+            message: s("message"),
+            at: s("at"),
+        };
+        (!alert.computer_id.is_empty() && !alert.rule.is_empty()).then_some(alert)
+    }
+}
+
+/// A Subscriptions login that needs the person (not ready, not paused).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubIssue {
+    pub login_id: String,
+    pub provider: Option<String>,
+    pub health: String,
+    pub updated_at: String,
+}
+
+fn subscription_issues(conn: &Connection, user_id: &str) -> Vec<SubIssue> {
+    soft(
+        "subscription logins",
+        rows_of(
+            conn,
+            "SELECT login_id, provider, health, updated_at FROM subscription_login_health
+             WHERE owner = ?1 AND health NOT IN ('ready', 'paused') ORDER BY updated_at DESC",
+            params![user_id],
+            |r| Ok(SubIssue { login_id: r.get(0)?, provider: r.get(1)?, health: r.get(2)?, updated_at: r.get(3)? }),
+        ),
+    )
+}
+
+fn attention(kind: &str, reference: &str, title: String, detail: String, action: &str, at: Option<&str>) -> Value {
+    json!({ "kind": kind, "ref": reference, "title": title, "detail": detail, "action": action, "at": at })
+}
+
+fn alert_title(rule: &str, name: &str) -> String {
+    match rule {
+        "offline" => format!("{name} is offline"),
+        "cpu" => format!("{name} is busy"),
+        "disk" => format!("{name} is running out of space"),
+        "memory" => format!("{name} is low on memory"),
+        _ => format!("{name} needs a look"),
+    }
+}
+
+fn subscription_detail(health: &str) -> (&'static str, &'static str) {
+    match health {
+        "auth_required" => ("Sign in again to keep using it.", "sign_in"),
+        "challenge_presented" => ("A check is waiting. Open it to continue.", "sign_in"),
+        "account_restricted" => ("The provider restricted this account.", "open"),
+        "rate_limited" | "capped" | "over_limit" => ("It hit its usage limit.", "open"),
+        _ => ("It isn't working right now.", "open"),
+    }
+}
+
+/// The server-side merge behind `needs_attention` (Control plan section 3):
+/// asks that wait on the viewer first (newest first), then console alerts
+/// that are still firing (only the newest event per computer and rule
+/// counts, so a resolved alert drops out), then computers that are down and
+/// have no offline alert already listed, then Subscriptions logins that need
+/// the person. At most 50 items.
+pub fn merge_attention(requests: &[Value], alerts: &[CloudAlert], down: &[SeenComputer], subs: &[SubIssue]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for r in requests {
+        let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let who = Some(s("requester_name")).filter(|w| !w.is_empty()).unwrap_or_else(|| "Someone".to_string());
+        let (kind, title) = match s("kind").as_str() {
+            "control" => {
+                let what = Some(s("computer_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "a computer".to_string());
+                ("control_request", format!("{who} asks to control {what}"))
+            }
+            "pairing" => ("pairing_request", format!("{who} wants to pair")),
+            _ => ("agent_approval", format!("{who} needs your OK")),
+        };
+        let at = s("asked_at");
+        out.push(attention(kind, &s("id"), title, s("reason"), "review", Some(at.as_str()).filter(|a| !a.is_empty())));
+    }
+    let mut sorted: Vec<&CloudAlert> = alerts.iter().collect();
+    sorted.sort_by_key(|a| std::cmp::Reverse(parse_any_ts(&a.at).unwrap_or(0)));
+    let mut seen = HashSet::new();
+    let mut offline_alerted = HashSet::new();
+    for a in sorted {
+        if !seen.insert((a.computer_id.as_str(), a.rule.as_str())) || a.state != "fired" {
+            continue;
+        }
+        if a.rule == "offline" {
+            offline_alerted.insert(a.computer_id.as_str());
+        }
+        let name = if a.computer_name.is_empty() { "A computer" } else { a.computer_name.as_str() };
+        out.push(attention("alert", &a.computer_id, alert_title(&a.rule, name), a.message.clone(), "open_computer", Some(a.at.as_str())));
+    }
+    for c in down {
+        if offline_alerted.contains(c.id.as_str()) {
+            continue;
+        }
+        let detail = match c.last_seen.as_deref() {
+            Some(at) => format!("Last seen {at}."),
+            None => "Not seen yet.".to_string(),
+        };
+        out.push(attention("offline", &c.id, format!("{} is offline", c.name), detail, "wake", c.last_seen.as_deref()));
+    }
+    for s in subs {
+        let (detail, action) = subscription_detail(&s.health);
+        let provider = s.provider.as_deref().filter(|p| !p.is_empty()).unwrap_or("A subscription");
+        out.push(attention("subscription", &s.login_id, format!("{provider} needs you"), detail.to_string(), action, Some(s.updated_at.as_str())));
+    }
+    out.truncate(MAX_ATTENTION);
+    out
+}
+
+/// cloud-api's console alerts for the caller, with the caller's bearer (else
+/// this runtime's device token when the caller is its paired owner). `None`
+/// when cloud-api can't be asked or refuses: Overview then says so.
+async fn fetch_cloud_alerts(headers: &HeaderMap, user_id: &str) -> Option<Vec<CloudAlert>> {
+    let url = format!("{}{CLOUD_ALERTS_PATH}?limit=200", crate::phone_sync::cloud_base());
+    for auth in pairing_credentials(headers, user_id) {
+        let sent = crate::net_client::client()
+            .get(&url)
+            .header("authorization", auth)
+            .timeout(std::time::Duration::from_secs(4))
+            .send()
+            .await;
+        let Ok(res) = sent else { return None };
+        let status = res.status();
+        if status.is_success() {
+            let body: Value = res.json().await.ok()?;
+            let alerts = body.get("alerts")?.as_array()?;
+            return Some(alerts.iter().filter_map(CloudAlert::from_json).collect());
+        }
+        if status != reqwest::StatusCode::UNAUTHORIZED && status != reqwest::StatusCode::FORBIDDEN {
+            return None;
+        }
+    }
+    None
+}
+
+// ------------------------------------------------------------------ overview
+
+#[derive(Debug, Deserialize, Default)]
+struct OverviewQuery {
+    #[serde(default)]
+    org: Option<String>,
+    #[serde(default)]
+    place: Option<String>,
+    /// Comma list of `online`, `offline`.
+    #[serde(default)]
+    status: Option<String>,
+    /// `1h`, `24h`, `7d`, `30d`: computers seen within that time.
+    #[serde(default)]
+    last_seen: Option<String>,
+}
+
+fn parse_status_filter(raw: Option<&str>) -> Result<Option<(bool, bool)>, Fail> {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(None) };
+    let (mut online, mut offline) = (false, false);
+    for part in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part {
+            "online" => online = true,
+            "offline" => offline = true,
+            other => return Err(bad("invalid_status", format!("unknown status `{other}`; use online or offline"))),
+        }
+    }
+    Ok(Some((online, offline)))
+}
+
+fn parse_last_seen(raw: Option<&str>) -> Result<Option<i64>, Fail> {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else { return Ok(None) };
+    let unit = raw.chars().last().unwrap_or('?');
+    let (n, unit) = (&raw[..raw.len() - unit.len_utf8()], unit);
+    let n: i64 = n.parse().ok().filter(|n| *n > 0 && *n <= 365 * 24).ok_or_else(|| bad("invalid_last_seen", "last_seen is like 1h, 24h, 7d or 30d."))?;
+    match unit {
+        'h' => Ok(Some(n * 3600)),
+        'd' => Ok(Some(n * 86_400)),
+        _ => Err(bad("invalid_last_seen", "last_seen is like 1h, 24h, 7d or 30d.")),
+    }
+}
+
+async fn overview_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    headers: HeaderMap,
+    Query(q): Query<OverviewQuery>,
+) -> Response {
+    let alerts = fetch_cloud_alerts(&headers, &user.user_id).await;
+    let pairs = crate::phone_app::pending_pair_requests(&user.user_id).await;
+    let data_dir = state.data_dir.clone();
+    run(state, user, move |conn, v| {
+        let at = now();
+        sweep_expired_grants(conn, &data_dir, at);
+        let owner = scope(conn, v, q.org.as_deref())?;
+        let place = match q.place.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) => {
+                let (place_owner, _) = visible_place(conn, v, p)?;
+                if place_owner != owner {
+                    return Err(fail(StatusCode::NOT_FOUND, "place_not_found", "That place doesn't exist."));
+                }
+                Some(p.to_string())
+            }
+            None => None,
+        };
+        let status = parse_status_filter(q.status.as_deref())?;
+        let since = parse_last_seen(q.last_seen.as_deref())?.map(|secs| at - secs);
+        let computers: Vec<SeenComputer> = visible_computers(conn, v, &owner)
+            .map_err(dbf)?
+            .into_iter()
+            .filter(|c| place.as_deref().is_none_or(|p| c.group_id.as_deref() == Some(p)))
+            .filter(|c| match (status, availability(&c.kind, &c.status)) {
+                (None, _) => true,
+                (Some((online, _)), Some(true)) => online,
+                (Some((_, offline)), Some(false)) => offline,
+                (Some(_), None) => false,
+            })
+            .filter(|c| since.is_none_or(|s| c.last_seen.as_deref().and_then(parse_any_ts).is_some_and(|t| t >= s)))
+            .collect();
+
+        let mut places = list_places(conn, &owner).map_err(dbf)?;
+        places.retain(|p| place.as_deref().is_none_or(|id| p["id"] == id));
+        let mut keys = Vec::new();
+        for p in places.iter_mut() {
+            let id = p["id"].as_str().unwrap_or_default().to_string();
+            let key = health_key(Some(&id), "", "");
+            p["counts"]["computer"] = json!(computers.iter().filter(|c| c.group_id.as_deref() == Some(id.as_str())).count());
+            p["health"] = json!(health_series(&health_samples(conn, std::slice::from_ref(&key), at).map_err(dbf)?, at));
+            keys.push(key);
+        }
+        if place.is_none() {
+            keys.push(health_key(None, owner.owner_type(), owner.owner_id()));
+            if owner.org_id().is_some() {
+                keys.push(health_key(None, "user", &v.user_id));
+            }
+        }
+        let health = health_series(&health_samples(conn, &keys, at).map_err(dbf)?, at);
+
+        let in_view: HashSet<&str> = computers.iter().map(|c| c.id.as_str()).collect();
+        let mut requests = all_requests(conn, v, &owner, &pairs, at)?;
+        if place.is_some() {
+            requests.retain(|r| r["kind"] == "control" && r["computer_id"].as_str().is_some_and(|c| in_view.contains(c)));
+        }
+        let down: Vec<SeenComputer> = computers.iter().filter(|c| availability(&c.kind, &c.status) == Some(false)).cloned().collect();
+        let cloud: Vec<CloudAlert> = alerts
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| place.is_none() || in_view.contains(a.computer_id.as_str()))
+            .cloned()
+            .collect();
+        let subs = if place.is_none() { subscription_issues(conn, &v.user_id) } else { Vec::new() };
+        let mut body = json!({
+            "places": places,
+            "health": health,
+            "needs_attention": merge_attention(&requests, &cloud, &down, &subs),
+        });
+        if alerts.is_none() {
+            body["unavailable"] = json!(["alerts"]);
+        }
+        done(body)
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ tools
+
+fn tool(kind: &str, id: &str, name: String, status: &str, used_by: Option<Vec<String>>, last_used_at: Option<String>) -> Value {
+    json!({ "kind": kind, "id": id, "name": name, "status": status, "used_by": used_by, "last_used_at": last_used_at })
+}
+
+/// Everything the viewer connected on this runtime. Secrets are names only.
+/// `used_by` and `last_used_at` are null wherever this runtime keeps no
+/// record of them (connectors, MCP servers and SSH hosts don't log which bot
+/// used them). The browser extension is not listed: its pairing lives in the
+/// browser, and this runtime has no record of it.
+fn list_tools(conn: &Connection, user_id: &str, now_secs: i64) -> Vec<Value> {
+    let mut out = Vec::new();
+    let connectors: Vec<(String, String, String)> = soft(
+        "connectors",
+        rows_of(conn, "SELECT id, connector_id, status FROM connector_connections WHERE user_id = ?1 ORDER BY connector_id", params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))),
+    );
+    for (id, name, status) in connectors {
+        out.push(tool("connector", &id, name, &status, None, None));
+    }
+    let mcp: Vec<(String, String, bool)> = soft(
+        "mcp servers",
+        rows_of(conn, "SELECT id, name, enabled FROM mcp_connectors WHERE user_id = ?1 ORDER BY name", params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))),
+    );
+    for (id, name, enabled) in mcp {
+        out.push(tool("mcp", &id, name, if enabled { "on" } else { "off" }, None, None));
+    }
+    let agent_secrets: Vec<(String, String, String)> = soft(
+        "agent secrets",
+        rows_of(
+            conn,
+            "SELECT s.id, COALESCE(NULLIF(s.name, ''), s.key), COALESCE(a.name, s.agent_id)
+             FROM agent_secrets s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.user_id = ?1 ORDER BY s.name",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ),
+    );
+    for (id, name, agent) in agent_secrets {
+        out.push(tool("secret", &id, name, "set", Some(vec![agent]), None));
+    }
+    let vault: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = soft(
+        "vault credentials",
+        rows_of(
+            conn,
+            "SELECT v.id, v.provider, v.expires_at, COALESCE(a.name, v.agent_id),
+                    (SELECT MAX(l.created_at) FROM vault_credential_use_log l WHERE l.credential_id = v.id)
+             FROM allternit_vault_credentials v LEFT JOIN agents a ON a.id = v.agent_id
+             WHERE v.user_id = ?1 AND v.revoked_at IS NULL ORDER BY v.provider",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        ),
+    );
+    for (id, provider, expires, agent, last_used) in vault {
+        let expired = expires.as_deref().and_then(parse_any_ts).is_some_and(|t| t <= now_secs);
+        out.push(tool("secret", &id, provider, if expired { "expired" } else { "set" }, agent.map(|a| vec![a]), iso_or_raw(last_used)));
+    }
+    let ssh: Vec<(String, String, String, Option<String>)> = soft(
+        "ssh hosts",
+        rows_of(conn, "SELECT id, name, status, last_connected_at FROM ssh_connections WHERE user_id = ?1 ORDER BY name", params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))),
+    );
+    for (id, name, status, last) in ssh {
+        out.push(tool("ssh_host", &id, name, &status, None, iso_or_raw(last)));
+    }
+    out
+}
+
+async fn tools_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<OrgQuery>) -> Response {
+    run(state, user, move |conn, v| {
+        // Tools are the viewer's own; `org` only checks membership, as on every Control route.
+        scope(conn, v, q.org.as_deref())?;
+        done(json!({ "tools": list_tools(conn, &v.user_id, now()) }))
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ session
+
+const MAX_ACTIVITY: usize = 50;
+
+async fn session_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    let computer = match crate::computer_routes::fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "computer not found" }))).into_response(),
+        Err(resp) => return resp,
+    };
+    // Facts this runtime can read only about the machine it runs on; every
+    // other computer reports none here, so they are null (the UI hides them).
+    let this_device = crate::computer_routes::is_this_device(&computer);
+    let (agent_version, uptime_secs, resolution) = if this_device {
+        let uptime = tokio::task::spawn_blocking(|| host_probe::snapshot::snapshot().ok().map(|s| s.uptime_sec as i64)).await.ok().flatten();
+        let resolution = crate::computer_routes::this_device_screen_points().await.map(|f| format!("{}x{}", f.width, f.height));
+        (Some(env!("CARGO_PKG_VERSION").to_string()), uptime, resolution)
+    } else {
+        (None, None, None)
+    };
+    let open = crate::computer_ws::open_viewers(&id);
+    let data_dir = state.data_dir.clone();
+    let os = computer.os.clone();
+    run(state, user, move |conn, _| {
+        use crate::computer_control_lease as lease;
+        let at = now();
+        sweep_expired_grants(conn, &data_dir, at);
+        let control = lease::current(conn, &id, at).map_err(dbf)?;
+        let mut grant = match &control {
+            Some(l) => lease::live_grant(conn, &id, &l.holder, at).map_err(dbf)?,
+            None => None,
+        };
+        if grant.is_none() {
+            let latest: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM computer_control_grants WHERE computer_id = ?1 AND revoked_at IS NULL AND ends_at > ?2
+                     ORDER BY ends_at DESC LIMIT 1",
+                    params![id, iso_at(at)],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(dbf)?;
+            if let Some(gid) = latest {
+                grant = lease::grant_by_id(conn, &id, &gid).map_err(dbf)?;
+            }
+        }
+        let mut viewers = Vec::new();
+        for viewer in open {
+            let label = match viewer.user_id.as_deref() {
+                Some(uid) => person_name(conn, uid).map_err(dbf)?.unwrap_or_else(|| uid.to_string()),
+                None => "Someone with a view-only link".to_string(),
+            };
+            viewers.push(json!({
+                "id": viewer.id,
+                "label": label,
+                "kind": viewer.kind,
+                "user_id": viewer.user_id,
+                "read_only": viewer.read_only,
+                "since": viewer.since,
+            }));
+        }
+        let events = crate::computer_history::control_events(&data_dir, &id);
+        let activity: Vec<Value> = events
+            .iter()
+            .skip(events.len().saturating_sub(MAX_ACTIVITY))
+            .map(|s| json!({ "id": s.id, "at": s.at, "event": s.event, "actor": s.actor, "label": s.label }))
+            .collect();
+        done(json!({
+            "lease": control,
+            "grant": grant,
+            "viewers": viewers,
+            "agent_version": agent_version,
+            "os": os,
+            "uptime_secs": uptime_secs,
+            "resolution": resolution,
+            "activity": activity,
+        }))
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ ask alerts
+
+/// Hand-offs already announced, so an agent that retries each step alerts
+/// once per ask.
+static ANNOUNCED: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// The push for one control ask (cloud-api `routes/aci_push.rs`, kind
+/// `control_request`). The keys phones read are exactly `kind, computer_id,
+/// handoff_id, requester_name, computer_name, reason, duration_secs`;
+/// `recipients` and `org_id` tell cloud-api who to alert, and it checks them.
+pub fn control_push_data(handoff: &crate::computer_control_lease::Handoff, computer_name: &str, requester: &str, recipients: &[String], org_id: Option<&str>) -> Value {
+    json!({
+        "kind": "control_request",
+        "computer_id": handoff.computer_id,
+        "handoff_id": handoff.id,
+        "requester_name": requester,
+        "computer_name": computer_name,
+        "reason": handoff.reason,
+        "duration_secs": handoff.duration_secs,
+        "recipients": recipients,
+        "org_id": org_id,
+    })
+}
+
+fn load_computer(conn: &Connection, id: &str) -> rusqlite::Result<Option<crate::computer_routes::ComputerResponse>> {
+    conn.query_row(
+        "SELECT c.id, c.kind, c.provider, c.status, c.owner_type, c.owner_id, c.bot_id, c.session_id, c.name, c.os,
+                c.cpu_cores, c.memory_mb, c.disk_mb, c.region, c.host, c.native_id, c.template_id, c.billing_source,
+                c.created_at, c.updated_at, c.idle_timeout_secs, c.last_activity_at, c.group_id, c.role
+         FROM computers c WHERE c.id = ?1",
+        params![id],
+        crate::computer_routes::computer_from_row,
+    )
+    .optional()
+}
+
+fn announce_blocking(db: &crate::db::DbHandle, data_dir: &std::path::Path, handoff: &crate::computer_control_lease::Handoff) -> rusqlite::Result<()> {
+    use crate::computer_control_lease::HolderKind;
+    let conn = db.connect()?;
+    let Some(computer) = load_computer(&conn, &handoff.computer_id)? else { return Ok(()) };
+    let requester = requester_name(&conn, &handoff.from)?;
+    crate::computer_history::record_control(data_dir, &handoff.computer_id, crate::computer_history::ControlEvent::Asked, &requester, handoff.reason.as_deref());
+    let mut recipients = crate::computer_routes::control_answerers(&conn, &computer)?;
+    recipients.retain(|r| !(handoff.from.kind == HolderKind::User && *r == handoff.from.id));
+    recipients.truncate(MAX_PUSH_RECIPIENTS);
+    if recipients.is_empty() {
+        return Ok(());
+    }
+    let org = (computer.owner_type == "org").then_some(computer.owner_id.as_str());
+    crate::computer_block::push_from_runtime(control_push_data(handoff, &computer.name, &requester, &recipients, org));
+    Ok(())
+}
+
+/// A new control ask: write `asked` to the computer's history and alert the
+/// people who answer it (owner, org admins, place admins) on every device,
+/// in the background. Runs once per hand-off.
+pub fn announce_control_ask(db: crate::db::DbHandle, data_dir: std::path::PathBuf, handoff: crate::computer_control_lease::Handoff) {
+    if !handoff.is_consent() {
+        return;
+    }
+    {
+        let at = now();
+        let mut seen = ANNOUNCED.lock().unwrap_or_else(|p| p.into_inner());
+        seen.retain(|_, t| at - *t < crate::computer_control_lease::HANDOFF_TTL_SECS);
+        if seen.insert(handoff.id.clone(), at).is_some() {
+            return;
+        }
+    }
+    let work = move || {
+        if let Err(e) = announce_blocking(&db, &data_dir, &handoff) {
+            tracing::warn!(error = %e, "control ask could not be announced");
+        }
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            handle.spawn_blocking(work);
+        }
+        Err(_) => work(),
+    }
+}
+
+// ================================================================== A4
+//
+// Wake-on-LAN (Control plan D8). No company computer sends anything: the
+// packet goes out from an online computer on the sleeping one's network, as
+// the typed host action `wol.send {mac}` (host-probe actions engine), through
+// cloud-api's host action relay (`POST /api/v1/computers/:id/approvals`, then
+// `POST /api/v1/computers/:id/host/actions`) with the caller's own bearer,
+// the same as the Computers console. A cloud computer keeps its start path.
+//
+// The host rule ([`pick_wake_host`]): online, not the target, in the same
+// place, able to run host actions (this device, or a paired machine), and on
+// the same subnet behind the same public IP. LAN facts come from heartbeats
+// (`computers.lan_mac`, `lan_subnet`, `lan_public_ip`, A1).
+
+pub const AUDIT_WAKE: &str = "control_wake";
+pub const AUDIT_WAKE_TARGET: &str = "control_wake_target";
+/// The host-probe action that sends the magic packet.
+pub const WOL_ACTION: &str = "wol.send";
+/// cloud-api's console routes for one computer (`routes/computers_host.rs`).
+pub const CLOUD_COMPUTERS_PATH: &str = "/api/v1/computers";
+const MAX_WAKE_TARGETS_PER_PLACE: i64 = 500;
+
+/// One computer's LAN facts, as the host rule reads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanRow {
+    pub id: String,
+    pub name: String,
+    /// The place: its group id, or `owner:<type>:<id>` for computers in no place.
+    pub place: String,
+    pub online: bool,
+    pub mac: Option<String>,
+    pub subnet: Option<String>,
+    pub public_ip: Option<String>,
+    /// The id cloud-api's host relay knows it by; `None` = it can't run host actions.
+    pub console_id: Option<String>,
+    /// A wake target with no agent: its network is unknown, so any one
+    /// network of the place will do.
+    pub agentless: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickError {
+    /// The target never reported its MAC (or, for a computer, its network).
+    NoLan,
+    /// `via_host_id` is not a computer of that place.
+    ViaNotFound,
+    /// `via_host_id` breaks the rule: `same_computer`, `offline`,
+    /// `other_place`, `no_relay` or `other_network`.
+    ViaMismatch(&'static str),
+    /// Nothing online on that network.
+    NoHost,
+    /// A target with no agent in a place with computers on more than one
+    /// network: the caller picks one of these host ids.
+    ChooseHost(Vec<String>),
+}
+
+fn has(v: &Option<String>) -> bool {
+    v.as_deref().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn same_network(target: &LanRow, host: &LanRow) -> bool {
+    if !has(&host.subnet) || !has(&host.public_ip) {
+        return false;
+    }
+    target.agentless || (host.subnet == target.subnet && host.public_ip == target.public_ip)
+}
+
+/// Why `host` can't send `target`'s wake, or `None` when it can.
+fn host_problem(target: &LanRow, host: &LanRow) -> Option<&'static str> {
+    if host.id == target.id {
+        Some("same_computer")
+    } else if !host.online {
+        Some("offline")
+    } else if host.place != target.place {
+        Some("other_place")
+    } else if host.console_id.is_none() {
+        Some("no_relay")
+    } else if !same_network(target, host) {
+        Some("other_network")
+    } else {
+        None
+    }
+}
+
+/// The computer that sends `target`'s magic packet (see the A4 notes above).
+/// `candidates` are tried in order (the caller puts this device first, then
+/// the most recently seen). `via` must meet the same rule.
+pub fn pick_wake_host<'a>(target: &LanRow, candidates: &'a [LanRow], via: Option<&str>) -> Result<&'a LanRow, PickError> {
+    if !has(&target.mac) || (!target.agentless && (!has(&target.subnet) || !has(&target.public_ip))) {
+        return Err(PickError::NoLan);
+    }
+    if let Some(via) = via.map(str::trim).filter(|v| !v.is_empty()) {
+        let host = candidates.iter().find(|c| c.id == via).ok_or(PickError::ViaNotFound)?;
+        return match host_problem(target, host) {
+            None => Ok(host),
+            Some(why) => Err(PickError::ViaMismatch(why)),
+        };
+    }
+    let fit: Vec<&LanRow> = candidates.iter().filter(|c| host_problem(target, c).is_none()).collect();
+    if target.agentless {
+        let networks: HashSet<(Option<&str>, Option<&str>)> =
+            fit.iter().map(|h| (h.subnet.as_deref(), h.public_ip.as_deref())).collect();
+        if networks.len() > 1 {
+            return Err(PickError::ChooseHost(fit.iter().map(|h| h.id.clone()).collect()));
+        }
+    }
+    fit.first().copied().ok_or(PickError::NoHost)
+}
+
+fn pick_fail(e: PickError, candidates: &[LanRow]) -> Fail {
+    match e {
+        PickError::NoLan => fail(
+            StatusCode::CONFLICT,
+            "no_lan_facts",
+            "This computer hasn't reported its network yet. Turn it on once with Allternit running, then it can be woken.",
+        ),
+        PickError::ViaNotFound => fail(StatusCode::NOT_FOUND, "via_host_not_found", "That computer isn't in this place."),
+        PickError::ViaMismatch(why) => {
+            let message = match why {
+                "same_computer" => "A computer can't wake itself. Pick another computer on its network.",
+                "offline" => "That computer is offline, so it can't send the wake.",
+                "other_place" => "That computer is in another place.",
+                "no_relay" => "That computer can't send a wake. Pick one of your paired computers.",
+                _ => "That computer is on another network.",
+            };
+            (StatusCode::CONFLICT, json!({ "error": "via_host_unsuitable", "reason": why, "message": message }))
+        }
+        PickError::NoHost => fail(
+            StatusCode::CONFLICT,
+            "no_wake_host",
+            "No computer on that network is online to send the wake. Turn on another computer there with Allternit running.",
+        ),
+        PickError::ChooseHost(ids) => {
+            let hosts: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| candidates.iter().find(|c| &c.id == id))
+                .map(|h| json!({ "id": h.id, "name": h.name, "subnet": h.subnet }))
+                .collect();
+            (
+                StatusCode::CONFLICT,
+                json!({ "error": "choose_host", "message": "This place has computers on more than one network. Pick the one on the same network as the device.", "hosts": hosts }),
+            )
+        }
+    }
+}
+
+/// The place key of a computer: its group, or its owner when it is in none.
+fn place_key(group_id: Option<&str>, owner_type: &str, owner_id: &str) -> String {
+    match group_id.filter(|g| !g.is_empty()) {
+        Some(g) => g.to_string(),
+        None => format!("owner:{owner_type}:{owner_id}"),
+    }
+}
+
+/// The id cloud-api's host relay knows a computer by: this runtime's own
+/// device id for this device, the paired id for a paired machine.
+fn console_id(kind: &str, provider: &str, native_id: Option<String>) -> Option<String> {
+    if kind == "local" && provider == crate::computer_routes::THIS_DEVICE_PROVIDER {
+        let secret = crate::relay_auth::process_secret();
+        return crate::relay_auth::RelaySecret::runtime_id(secret.as_ref()).filter(|r| !r.is_empty());
+    }
+    if provider == crate::mesh_bridge::FABRIC_PROVIDER {
+        return native_id.filter(|n| !n.is_empty());
+    }
+    None
+}
+
+const LAN_COLUMNS: &str = "id, name, kind, provider, status, owner_type, owner_id, group_id, native_id, lan_mac, lan_subnet, lan_public_ip";
+
+fn lan_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LanRow> {
+    let kind: String = r.get(2)?;
+    let provider: String = r.get(3)?;
+    let status: String = r.get(4)?;
+    let owner_type: String = r.get(5)?;
+    let owner_id: String = r.get(6)?;
+    let group_id: Option<String> = r.get(7)?;
+    Ok(LanRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        place: place_key(group_id.as_deref(), &owner_type, &owner_id),
+        online: status == "running",
+        console_id: console_id(&kind, &provider, r.get(8)?),
+        mac: r.get(9)?,
+        subnet: r.get(10)?,
+        public_ip: r.get(11)?,
+        agentless: false,
+    })
+}
+
+/// Every computer that could send a wake in `place`: this device first, then
+/// the most recently seen.
+fn wake_candidates(conn: &Connection, place: &str) -> rusqlite::Result<Vec<LanRow>> {
+    let sql = format!(
+        "SELECT {LAN_COLUMNS} FROM computers
+         WHERE status != 'deleted' AND IFNULL(role, 'user') = 'user' AND lan_subnet IS NOT NULL
+         ORDER BY (kind = 'local' AND provider = ?1) DESC, COALESCE(last_activity_at, updated_at) DESC, id"
+    );
+    let rows = rows_of(conn, &sql, params![crate::computer_routes::THIS_DEVICE_PROVIDER], lan_row)?;
+    Ok(rows.into_iter().filter(|r| r.place == place).collect())
+}
+
+/// `aa:bb:cc:dd:ee:ff`, or `None` for anything that is not a card's address.
+fn clean_mac(raw: &str) -> Option<String> {
+    host_probe::lan::parse_mac(raw).map(|m| host_probe::lan::format_mac(&m))
+}
+
+/// Send `wol.send {mac}` through `host` with the caller's credential: an
+/// approval from cloud-api, then the action through its host relay. The
+/// node's answer (`changeId`, `note`) on success.
+async fn send_wake(headers: &HeaderMap, user_id: &str, host_console_id: &str, mac: &str) -> Result<Value, Fail> {
+    if !host_console_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+        return Err(fail(StatusCode::CONFLICT, "via_host_unsuitable", "That computer can't send a wake."));
+    }
+    let credentials = pairing_credentials(headers, user_id);
+    if credentials.is_empty() {
+        return Err(fail(StatusCode::SERVICE_UNAVAILABLE, "not_signed_in", "Sign in to Allternit to wake a computer."));
+    }
+    let base = format!("{}{CLOUD_COMPUTERS_PATH}/{host_console_id}", crate::phone_sync::cloud_base());
+    let unreachable = || fail(StatusCode::BAD_GATEWAY, "cloud_unreachable", "Allternit couldn't send the wake right now. Try again.");
+    let mut last = unreachable();
+    for auth in credentials {
+        let post = |path: &str, body: Value| {
+            crate::net_client::client()
+                .post(format!("{base}{path}"))
+                .header("authorization", auth.clone())
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .timeout(std::time::Duration::from_secs(20))
+                .send()
+        };
+        let Ok(res) = post("/approvals", json!({ "type": WOL_ACTION, "target": mac })).await else {
+            last = unreachable();
+            continue;
+        };
+        let status = res.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::NOT_FOUND {
+            // A local session token cloud-api doesn't know, or a computer it
+            // doesn't show this credential: try the next one.
+            last = fail(StatusCode::CONFLICT, "via_host_unsuitable", "Allternit couldn't reach that computer for you.");
+            continue;
+        }
+        let answer: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(host_answer_fail(status.as_u16(), &answer));
+        }
+        let Some(approval) = answer.get("approvalId").and_then(Value::as_str).map(str::to_string) else {
+            return Err(fail(StatusCode::BAD_GATEWAY, "cloud_bad_answer", "Allternit couldn't send the wake right now. Try again."));
+        };
+        let Ok(res) = post("/host/actions", json!({ "type": WOL_ACTION, "target": mac, "approval_id": approval })).await else {
+            return Err(unreachable());
+        };
+        let status = res.status();
+        let answer: Value = res.json().await.unwrap_or(Value::Null);
+        if status.is_success() {
+            return Ok(answer);
+        }
+        return Err(host_answer_fail(status.as_u16(), &answer));
+    }
+    Err(last)
+}
+
+/// A failed approval or relay answer, in the wake route's words.
+fn host_answer_fail(status: u16, answer: &Value) -> Fail {
+    let code = answer.get("error").and_then(Value::as_str).unwrap_or_default();
+    match (status, code) {
+        (409, _) | (503, _) | (_, "asleep") | (_, "offline") => fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_offline",
+            "The computer that would send the wake isn't connected right now. Try again, or pick another one.",
+        ),
+        _ => {
+            let detail = answer.get("message").and_then(Value::as_str).unwrap_or("The wake couldn't be sent.");
+            (StatusCode::BAD_GATEWAY, json!({ "error": "wake_failed", "message": detail, "host_error": code }))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct WakeBody {
+    #[serde(default, alias = "viaHostId")]
+    via_host_id: Option<String>,
+}
+
+/// The body is optional; `{}` and no body both mean "pick the host".
+fn wake_body(raw: &[u8]) -> Result<WakeBody, Fail> {
+    if raw.iter().all(u8::is_ascii_whitespace) {
+        return Ok(WakeBody::default());
+    }
+    serde_json::from_slice(raw).map_err(|_| bad("invalid_body", "The body is {\"via_host_id\"?: string}."))
+}
+
+fn caller_label(user: &AuthUser) -> String {
+    user.name.clone().or_else(|| user.email.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Someone".to_string())
+}
+
+/// Picked in the blocking step, sent after it.
+struct WakePlan {
+    host_id: String,
+    host_name: String,
+    host_console_id: String,
+    mac: String,
+}
+
+fn plan_from(target: &LanRow, candidates: &[LanRow], via: Option<&str>) -> Result<WakePlan, Fail> {
+    let host = pick_wake_host(target, candidates, via).map_err(|e| pick_fail(e, candidates))?;
+    let mac = target.mac.as_deref().and_then(clean_mac).ok_or_else(|| pick_fail(PickError::NoLan, candidates))?;
+    Ok(WakePlan {
+        host_id: host.id.clone(),
+        host_name: host.name.clone(),
+        host_console_id: host.console_id.clone().unwrap_or_default(),
+        mac,
+    })
+}
+
+async fn blocking<T: Send + 'static>(state: &Arc<AppState>, f: impl FnOnce(&Connection) -> Result<T, Fail> + Send + 'static) -> Result<T, Fail> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.connect().map_err(dbf)?;
+        f(&conn)
+    })
+    .await
+    .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong.")))
+}
+
+fn respond(result: Result<Value, Fail>, ok: StatusCode) -> Response {
+    match result {
+        Ok(body) => (ok, Json(body)).into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
+}
+
+/// `POST /computers/:id/wake {via_host_id?}`: Wake-on-LAN through a computer
+/// on the sleeping one's network. Needs Full on Computers for its place. A
+/// cloud computer is started instead (its existing start path, unchanged).
+async fn wake_computer_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::computer_routes::ComputerKind;
+    let body = match wake_body(&body) {
+        Ok(b) => b,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let computer = match crate::computer_routes::fetch_computer(&state, &user, &id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "computer not found" }))).into_response(),
+        Err(resp) => return resp,
+    };
+    let this_device = crate::computer_routes::is_this_device(&computer);
+    if computer.kind == ComputerKind::CloudDesktop || (computer.kind == ComputerKind::Local && !this_device) {
+        return crate::computer_routes::start_computer(State(state), Extension(user), Path(id)).await.into_response();
+    }
+    if this_device {
+        return respond(Err(fail(StatusCode::CONFLICT, "already_on", "This computer is on: it answered this request.")), StatusCode::ACCEPTED);
+    }
+    let (user_id, target_id, via) = (user.user_id.clone(), id.clone(), body.via_host_id.clone());
+    let plan = blocking(&state, move |conn| {
+        if rights::resolve(conn, &user_id, Item::Computer(&target_id), Kind::Computers, Action::Manage, now()).map_err(dbf)? != Verdict::Allow {
+            return Err(forbidden("Waking a computer needs Full on Computers for its place."));
+        }
+        let sql = format!("SELECT {LAN_COLUMNS} FROM computers WHERE id = ?1 AND status != 'deleted'");
+        let target = conn
+            .query_row(&sql, params![target_id], lan_row)
+            .optional()
+            .map_err(dbf)?
+            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "computer_not_found", "computer not found"))?;
+        let candidates = wake_candidates(conn, &target.place).map_err(dbf)?;
+        plan_from(&target, &candidates, via.as_deref())
+    })
+    .await;
+    let plan = match plan {
+        Ok(p) => p,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let sent = send_wake(&headers, &user.user_id, &plan.host_console_id, &plan.mac).await;
+    let ok = sent.is_ok();
+    crate::computer_audit::log_computer_access(
+        &state.db,
+        &id,
+        &user.user_id,
+        AUDIT_WAKE,
+        &json!({ "via_host_id": plan.host_id, "mac": plan.mac, "sent": ok }).to_string(),
+    );
+    if ok {
+        crate::computer_history::record_control(
+            &state.data_dir,
+            &id,
+            crate::computer_history::ControlEvent::Woke,
+            &caller_label(&user),
+            Some(&format!("through {}", plan.host_name)),
+        );
+    }
+    respond(sent.map(|node| json!({ "sent": true, "via_host_id": plan.host_id, "change_id": node.get("changeId") })), StatusCode::ACCEPTED)
+}
+
+// ------------------------------------------------------------------ wake targets
+
+#[derive(Debug, Deserialize, Default)]
+struct WakeTargetQuery {
+    #[serde(default)]
+    org: Option<String>,
+    #[serde(default)]
+    place: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WakeTargetInput {
+    #[serde(default)]
+    place_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    mac: Option<String>,
+}
+
+fn wake_target_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, String>(0)?,
+        "place_id": r.get::<_, String>(1)?,
+        "name": r.get::<_, String>(2)?,
+        "mac": r.get::<_, String>(3)?,
+        "added_by": r.get::<_, String>(4)?,
+    }))
+}
+
+/// A wake target and its place, when the viewer can see the place.
+fn visible_wake_target(conn: &Connection, v: &Viewer, id: &str) -> Result<(Value, Owner), Fail> {
+    let target = conn
+        .query_row("SELECT id, place_id, name, mac, added_by FROM computer_wake_targets WHERE id = ?1", params![id], wake_target_json)
+        .optional()
+        .map_err(dbf)?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "wake_target_not_found", "That device isn't in Control."))?;
+    let place = target["place_id"].as_str().unwrap_or_default().to_string();
+    let (owner, _) = visible_place(conn, v, &place)
+        .map_err(|_| fail(StatusCode::NOT_FOUND, "wake_target_not_found", "That device isn't in Control."))?;
+    Ok((target, owner))
+}
+
+async fn list_wake_targets_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<WakeTargetQuery>) -> Response {
+    run(state, user, move |conn, v| {
+        let owner = match q.place.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            Some(place) => visible_place(conn, v, place)?.0,
+            None => scope(conn, v, q.org.as_deref())?,
+        };
+        let place = q.place.clone().filter(|p| !p.trim().is_empty());
+        let targets = rows_of(
+            conn,
+            "SELECT t.id, t.place_id, t.name, t.mac, t.added_by FROM computer_wake_targets t
+             JOIN computer_groups g ON g.id = t.place_id
+             WHERE g.owner_type = ?1 AND g.owner_id = ?2 AND (?3 IS NULL OR t.place_id = ?3)
+             ORDER BY t.name, t.id",
+            params![owner.owner_type(), owner.owner_id(), place],
+            wake_target_json,
+        )
+        .map_err(dbf)?;
+        done(json!({ "targets": targets }))
+    })
+    .await
+}
+
+async fn create_wake_target_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(body): Json<WakeTargetInput>) -> Response {
+    run(state, user, move |conn, v| {
+        let place_id = body.place_id.as_deref().map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| bad("invalid_place", "Pick the place the device is in."))?;
+        let (owner, _) = visible_place(conn, v, place_id)?;
+        if !may_manage(conn, v, &owner, Kind::Computers, Some(place_id))? {
+            return Err(forbidden("Adding a device to wake needs Full on Computers for the place."));
+        }
+        let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 80).ok_or_else(|| bad("invalid_name", "A device needs a name of 1 to 80 characters."))?;
+        let mac = body.mac.as_deref().and_then(clean_mac).ok_or_else(|| bad("invalid_mac", "That isn't a network card address. It looks like aa:bb:cc:dd:ee:ff."))?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM computer_wake_targets WHERE place_id = ?1", params![place_id], |r| r.get(0))
+            .map_err(dbf)?;
+        if count >= MAX_WAKE_TARGETS_PER_PLACE {
+            return Err(fail(StatusCode::CONFLICT, "too_many_wake_targets", "This place has as many devices to wake as it can hold."));
+        }
+        let id = format!("wt_{}", uuid::Uuid::new_v4().simple());
+        conn.execute(
+            "INSERT INTO computer_wake_targets (id, place_id, name, mac, added_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, place_id, name, mac, v.user_id],
+        )
+        .map_err(dbf)?;
+        let target = json!({ "id": id, "place_id": place_id, "name": name, "mac": mac, "added_by": v.user_id });
+        Ok(Done { audit: vec![Audit::new("", AUDIT_WAKE_TARGET, json!({ "action": "added", "target": target }))], body: target })
+    })
+    .await
+}
+
+async fn delete_wake_target_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+    run(state, user, move |conn, v| {
+        let (target, owner) = visible_wake_target(conn, v, &id)?;
+        let place = target["place_id"].as_str().unwrap_or_default().to_string();
+        if !may_manage(conn, v, &owner, Kind::Computers, Some(&place))? {
+            return Err(forbidden("Removing a device needs Full on Computers for the place."));
+        }
+        conn.execute("DELETE FROM computer_wake_targets WHERE id = ?1", params![id]).map_err(dbf)?;
+        Ok(Done { audit: vec![Audit::new("", AUDIT_WAKE_TARGET, json!({ "action": "removed", "target": target }))], body: json!({ "ok": true }) })
+    })
+    .await
+}
+
+/// `POST /control/wake-targets/:id/wake {via_host_id?}`: wake a device with
+/// no agent through a computer in its place. Its network is unknown, so when
+/// the place has computers on more than one network the answer is 409
+/// `choose_host` with the hosts to pick from.
+async fn wake_target_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let body = match wake_body(&body) {
+        Ok(b) => b,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let caller = user.clone();
+    let plan = blocking(&state, move |conn| {
+        let viewer = resolve_viewer(conn, &caller).map_err(dbf)?;
+        let (target, owner) = visible_wake_target(conn, &viewer, &id)?;
+        let place = target["place_id"].as_str().unwrap_or_default().to_string();
+        if !may_manage(conn, &viewer, &owner, Kind::Computers, Some(&place))? {
+            return Err(forbidden("Waking a device needs Full on Computers for its place."));
+        }
+        let row = LanRow {
+            id: id.clone(),
+            name: target["name"].as_str().unwrap_or_default().to_string(),
+            place: place.clone(),
+            online: false,
+            mac: target["mac"].as_str().map(str::to_string),
+            subnet: None,
+            public_ip: None,
+            console_id: None,
+            agentless: true,
+        };
+        let candidates = wake_candidates(conn, &place).map_err(dbf)?;
+        Ok((plan_from(&row, &candidates, body.via_host_id.as_deref())?, row.name, id))
+    })
+    .await;
+    let (plan, name, target_id) = match plan {
+        Ok(p) => p,
+        Err(f) => return respond(Err(f), StatusCode::ACCEPTED),
+    };
+    let sent = send_wake(&headers, &user.user_id, &plan.host_console_id, &plan.mac).await;
+    crate::computer_audit::log_computer_access(
+        &state.db,
+        "",
+        &user.user_id,
+        AUDIT_WAKE,
+        &json!({ "wake_target_id": target_id, "name": name, "via_host_id": plan.host_id, "mac": plan.mac, "sent": sent.is_ok() }).to_string(),
+    );
+    respond(sent.map(|node| json!({ "sent": true, "via_host_id": plan.host_id, "change_id": node.get("changeId") })), StatusCode::ACCEPTED)
+}
+
+
+#[cfg(test)]
+mod a3_tests {
+    use super::*;
+
+    const NOW: i64 = 1_765_000_000; // a moment inside some slot
+
+    fn slot(back: i64) -> i64 {
+        NOW - NOW.rem_euclid(HEALTH_SLOT_SECS) - back * HEALTH_SLOT_SECS
+    }
+
+    #[test]
+    fn health_series_is_48_slots_newest_last_with_gaps_as_null() {
+        let samples = [
+            // Current slot: two samples, 3 of 4 up then 4 of 4 up -> 7/8.
+            (slot(0), 3, 4),
+            (slot(0), 4, 4),
+            // One hour ago: nothing up.
+            (slot(2), 0, 2),
+            // The oldest slot shown.
+            (slot(47), 1, 1),
+            // Too old, in the future, or not on a slot boundary: ignored.
+            (slot(48), 5, 5),
+            (slot(-1), 5, 5),
+            (slot(1) + 7, 1, 1),
+        ];
+        let series = health_series(&samples, NOW);
+        assert_eq!(series.len(), HEALTH_SLOTS);
+        assert_eq!(series[47], Some(0.875));
+        assert_eq!(series[45], Some(0.0));
+        assert_eq!(series[0], Some(1.0));
+        assert_eq!(series[46], None, "no sample = unknown, never a made-up 100%");
+        assert_eq!(series.iter().filter(|s| s.is_some()).count(), 3);
+    }
+
+    fn alert(computer: &str, rule: &str, state: &str, at: &str) -> CloudAlert {
+        CloudAlert { computer_id: computer.into(), computer_name: format!("{computer}-name"), rule: rule.into(), state: state.into(), message: "m".into(), at: at.into() }
+    }
+
+    fn down(id: &str) -> SeenComputer {
+        SeenComputer { id: id.into(), name: format!("{id}-name"), kind: "local".into(), status: "error".into(), group_id: None, last_seen: Some("2026-12-16T09:00:00+00:00".into()) }
+    }
+
+    #[test]
+    fn needs_attention_merges_requests_first_newest_alert_wins_and_offline_once() {
+        let requests = vec![json!({ "kind": "control", "id": "handoff_1", "requester_name": "Sam", "computer_name": "Studio Mac", "reason": "fix printer", "asked_at": "2026-12-16T10:00:00+00:00" })];
+        let alerts = vec![
+            // Resolved after it fired: the newest event wins, so it drops out.
+            alert("c1", "cpu", "fired", "2026-12-16T08:00:00Z"),
+            alert("c1", "cpu", "resolved", "2026-12-16T09:00:00Z"),
+            // Still firing.
+            alert("c2", "offline", "fired", "2026-12-16T09:30:00Z"),
+        ];
+        let subs = vec![SubIssue { login_id: "l1".into(), provider: Some("Claude".into()), health: "auth_required".into(), updated_at: "2026-12-16T07:00:00Z".into() }];
+        let items = merge_attention(&requests, &alerts, &[down("c2"), down("c3")], &subs);
+        let kinds: Vec<(&str, &str)> = items.iter().map(|i| (i["kind"].as_str().unwrap(), i["ref"].as_str().unwrap())).collect();
+        assert_eq!(
+            kinds,
+            vec![("control_request", "handoff_1"), ("alert", "c2"), ("offline", "c3"), ("subscription", "l1")],
+            "c1's cpu alert resolved; c2 is listed once, as its alert",
+        );
+        assert_eq!(items[0]["title"], "Sam asks to control Studio Mac");
+        assert_eq!(items[0]["action"], "review");
+        assert_eq!(items[2]["action"], "wake");
+        assert_eq!(items[3]["action"], "sign_in");
+        for item in &items {
+            for key in ["kind", "ref", "title", "detail", "action"] {
+                assert!(item[key].is_string(), "{key} missing in {item}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod a4_tests {
+    use super::*;
+
+    fn host(id: &str, place: &str, online: bool, subnet: &str, public_ip: &str) -> LanRow {
+        LanRow {
+            id: id.into(),
+            name: id.into(),
+            place: place.into(),
+            online,
+            mac: Some(format!("02:00:00:00:00:{:02x}", id.len())),
+            subnet: Some(subnet.into()),
+            public_ip: Some(public_ip.into()),
+            console_id: Some(format!("pc_{id}")),
+            agentless: false,
+        }
+    }
+
+    /// The Wake-on-LAN host rule (Control plan D8): online, not the target,
+    /// same place, same subnet and same public IP, able to run host actions;
+    /// `via_host_id` must meet the same rule.
+    #[test]
+    fn wake_host_is_online_in_the_same_place_subnet_and_public_ip() {
+        let target = LanRow { online: false, ..host("nas", "home", false, "192.168.1.0/24", "203.0.113.7") };
+        let candidates = vec![
+            target.clone(),
+            host("asleep", "home", false, "192.168.1.0/24", "203.0.113.7"),
+            host("office", "office", true, "192.168.1.0/24", "203.0.113.7"),
+            host("neighbour", "home", true, "192.168.1.0/24", "198.51.100.4"),
+            host("guest-wifi", "home", true, "10.0.0.0/24", "203.0.113.7"),
+            LanRow { console_id: None, ..host("cloud", "home", true, "192.168.1.0/24", "203.0.113.7") },
+            host("mac", "home", true, "192.168.1.0/24", "203.0.113.7"),
+            host("linux", "home", true, "192.168.1.0/24", "203.0.113.7"),
+        ];
+        // The first that fits, in the caller's order.
+        assert_eq!(pick_wake_host(&target, &candidates, None).unwrap().id, "mac");
+        assert_eq!(pick_wake_host(&target, &candidates, Some("linux")).unwrap().id, "linux");
+        for (via, why) in [
+            ("nas", "same_computer"),
+            ("asleep", "offline"),
+            ("office", "other_place"),
+            ("cloud", "no_relay"),
+            ("neighbour", "other_network"),
+            ("guest-wifi", "other_network"),
+        ] {
+            assert_eq!(pick_wake_host(&target, &candidates, Some(via)), Err(PickError::ViaMismatch(why)), "{via}");
+        }
+        assert_eq!(pick_wake_host(&target, &candidates, Some("nobody")), Err(PickError::ViaNotFound));
+        assert_eq!(pick_wake_host(&target, &candidates[..6], None), Err(PickError::NoHost));
+        // A computer that never reported its network can't be matched.
+        let unknown = LanRow { public_ip: None, ..target.clone() };
+        assert_eq!(pick_wake_host(&unknown, &candidates, None), Err(PickError::NoLan));
+        let no_mac = LanRow { mac: None, ..target.clone() };
+        assert_eq!(pick_wake_host(&no_mac, &candidates, None), Err(PickError::NoLan));
+
+        // A device with no agent: any one network of its place; two networks = pick one.
+        let printer = LanRow { subnet: None, public_ip: None, agentless: true, ..host("printer", "home", false, "", "") };
+        assert_eq!(
+            pick_wake_host(&printer, &candidates, None),
+            Err(PickError::ChooseHost(vec!["neighbour".into(), "guest-wifi".into(), "mac".into(), "linux".into()]))
+        );
+        assert_eq!(pick_wake_host(&printer, &candidates, Some("guest-wifi")).unwrap().id, "guest-wifi");
+        let one_network = [candidates[6].clone(), candidates[7].clone()];
+        assert_eq!(pick_wake_host(&printer, &one_network, None).unwrap().id, "mac");
+    }
 }

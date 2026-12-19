@@ -317,8 +317,12 @@ final class ModelStore: ObservableObject {
             UIApplication.shared.open(OpenModelsCopy.termsURL)
             return
         }
+        let previous = selectedModelId
         selectedModelId = id
         didManuallySelectModel = true
+        if let previous, let id, previous != id, selectedModelId == id {
+            NotificationCenter.default.post(name: .init("codeBrainSelected"), object: [previous, id])
+        }
     }
 
     /// Catalog rows grouped by provider, preserving catalog order — the

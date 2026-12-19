@@ -961,6 +961,7 @@ pub(crate) fn test_schema(conn: &Connection) {
     // Org computers resolve place admins through rbac roles (control_rights).
     conn.execute_batch(include_str!("../migrations/V45__rbac_roles_and_groups.sql")).unwrap();
     conn.execute_batch(include_str!("../migrations/V346__control_consent_places_rights.sql")).unwrap();
+    conn.execute_batch(include_str!("../migrations/V347__control_grant_expiry_and_health.sql")).unwrap();
 }
 
 #[cfg(test)]

@@ -58,6 +58,7 @@ final class ACIAgentRunViewModel: ObservableObject {
     @Published private(set) var controlError: String? = nil
     /// Set once the run has its own display (Linux): frames come from `screenshot?run_id=`.
     private var displayRunId: String?
+    private var guideExpiry: Task<Void, Never>?
     private var frameTask: Task<Void, Never>?
 
     private let client: ACIAgentClient
@@ -178,7 +179,15 @@ final class ACIAgentRunViewModel: ObservableObject {
         switch event {
         case .action(let action):
             guard isThisRun(action.runId) else { return }
+            guideExpiry?.cancel()
             agentAction = action
+            if action.guide != nil {
+                guideExpiry = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    self?.agentAction = nil
+                }
+            }
             if status == .idle { status = .running }
         case .confirmationRequired(let request):
             guard isThisRun(request.runId) else { return }
@@ -311,6 +320,7 @@ final class ACIAgentRunViewModel: ObservableObject {
         attachRunId = newRun
         runId = newRun
         gate = nil
+        guideExpiry?.cancel()
         agentAction = nil
         screenshot = nil
         traceLines = []
@@ -770,24 +780,36 @@ struct ACIAgentRunView: View {
         let py = frame.minY + CGFloat(action.y / action.screenH) * frame.height
         let step = action.step.map { " · step \($0)" } ?? ""
         return ZStack(alignment: .topLeading) {
+            if action.guide != nil {
+                Circle().stroke(color, lineWidth: 3)
+                    .overlay(Circle().stroke(.white, lineWidth: 1))
+                    .frame(width: 34, height: 34)
+                    .offset(x: -17, y: -17)
+            }
             Image(systemName: "cursorarrow")
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(color)
                 .shadow(color: .white, radius: 1)
                 .shadow(color: color.opacity(0.4), radius: 4)
-            Text((action.actor?.name ?? "Bot") + step)
+            Text(action.guide ?? ((action.actor?.name ?? "Bot") + step))
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(color))
+                .lineLimit(1)
                 .fixedSize()
-                .offset(x: 14, y: 20)
+                .frame(maxWidth: action.guide == nil ? nil : min(frame.width * 0.45, 160), alignment: .leading)
+                .clipped()
+                .offset(x: action.guide != nil && px > frame.midX ? -min(frame.width * 0.45, 160) - 8 : 14,
+                        y: action.guide != nil && py > frame.midY ? -34 : 20)
         }
         .offset(x: px, y: py)
-        .animation(.easeOut(duration: 0.25), value: action)
+        .animation(action.guide == nil ? .easeOut(duration: 0.25) : nil, value: action)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(action.guide ?? ""))
+        .accessibilityHidden(action.guide == nil)
     }
 
     // MARK: - Working line

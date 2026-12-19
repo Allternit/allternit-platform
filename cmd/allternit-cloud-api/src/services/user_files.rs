@@ -129,11 +129,48 @@ pub async fn global_usage(store: &dyn ObjectStore) -> Option<u64> {
 }
 
 pub async fn used_bytes(db: &PgPool, user_id: &str) -> Result<u64, sqlx::Error> {
-    let n: Option<i64> = sqlx::query_scalar("SELECT SUM(bytes)::bigint FROM user_files WHERE user_id = $1 AND deleted_at IS NULL")
-        .bind(user_id)
-        .fetch_one(db)
-        .await?;
-    Ok(n.unwrap_or(0).max(0) as u64)
+    storage_bytes(&mut *db.acquire().await?, user_id).await
+}
+
+async fn storage_bytes(conn: &mut sqlx::PgConnection, owner: &str) -> Result<u64, sqlx::Error> {
+    let files: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(bytes),0)::bigint FROM user_files WHERE user_id = $1 AND deleted_at IS NULL")
+        .bind(owner).fetch_one(&mut *conn).await?;
+    // Some isolated route fixtures install only migration 042.
+    #[cfg(test)]
+    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('app_blob_owners') IS NOT NULL").fetch_one(&mut *conn).await? {
+        return Ok(files.max(0) as u64);
+    }
+    let bundles: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(size_bytes),0)::bigint FROM app_blob_owners WHERE owner_id = $1")
+        .bind(owner).fetch_one(&mut *conn).await?;
+    let used=(files.max(0) as u64).saturating_add(bundles.max(0) as u64);
+    #[cfg(test)]
+    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('artifact_storage') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('artifacts') AND attname='app_permission_tier')").fetch_one(&mut *conn).await? {
+        return Ok(used);
+    }
+    let personal:i64=sqlx::query_scalar(
+        "SELECT COALESCE(SUM(s.bytes),0)::bigint FROM artifact_storage s JOIN artifacts a ON s.artifact_id=a.id
+         WHERE s.scope='personal' AND s.user_id=$1 AND a.app_permission_tier IS NOT NULL"
+    ).bind(owner).fetch_one(&mut *conn).await?;
+    Ok(used.saturating_add(personal.max(0) as u64))
+}
+
+// Files and bundles take this same lock before recording bytes. No R2 I/O under the lock.
+pub(crate) async fn locked_usage(conn: &mut sqlx::PgConnection, owner: &str) -> Result<u64, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 201))").bind(owner).execute(&mut *conn).await?;
+    storage_bytes(conn, owner).await
+}
+
+async fn record_file(db: &PgPool, user_id: &str, plan: &str, id: Uuid, key: &str, name: &str, ct: &str, bytes: u64, now: DateTime<Utc>) -> Result<(), Failure> {
+    let mut tx = db.begin().await?;
+    let used = locked_usage(&mut tx, user_id).await?;
+    let caps = caps_for_plan(plan);
+    let inserted = sqlx::query("INSERT INTO user_files (id, user_id, key, name, content_type, bytes, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING")
+        .bind(id).bind(user_id).bind(key).bind(name).bind(ct).bind(bytes as i64).bind(now).execute(&mut *tx).await?;
+    if inserted.rows_affected() != 0 && (bytes > caps.file_bytes || used.saturating_add(bytes) > caps.total_bytes) {
+        return Err(refuse(413, "storage-quota-exceeded", "This upload exceeds your storage allowance.").into());
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub struct Upload {
@@ -212,16 +249,7 @@ pub async fn store_bytes(
     let key = file_key(user_id, file_id, &name);
     let ct = if content_type.trim().is_empty() { "application/octet-stream" } else { content_type.trim() };
     store.put(BUCKET, &key, data, ct).await.map_err(r2_failure)?;
-    let inserted = sqlx::query("INSERT INTO user_files (id, user_id, key, name, content_type, bytes, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-        .bind(file_id)
-        .bind(user_id)
-        .bind(&key)
-        .bind(&name)
-        .bind(ct)
-        .bind(size as i64)
-        .bind(now)
-        .execute(db)
-        .await;
+    let inserted = record_file(db, user_id, plan_id, file_id, &key, &name, ct, size, now).await;
     if let Err(e) = inserted {
         let _ = store.delete(BUCKET, &key).await;
         return Err(e.into());
@@ -236,6 +264,7 @@ pub async fn complete_upload(
     db: &PgPool,
     store: &dyn ObjectStore,
     user_id: &str,
+    plan_id: &str,
     file_id: Uuid,
     name: &str,
     content_type: &str,
@@ -255,19 +284,7 @@ pub async fn complete_upload(
         Some(_) => {}
     }
     let ct = if content_type.trim().is_empty() { "application/octet-stream" } else { content_type.trim() };
-    sqlx::query(
-        "INSERT INTO user_files (id, user_id, key, name, content_type, bytes, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) \
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(file_id)
-    .bind(user_id)
-    .bind(&key)
-    .bind(&name)
-    .bind(ct)
-    .bind(declared as i64)
-    .bind(now)
-    .execute(db)
-    .await?;
+    record_file(db, user_id, plan_id, file_id, &key, &name, ct, declared, now).await?;
     Ok(json!({ "fileId": file_id, "name": name, "contentType": ct, "bytes": declared, "createdAt": now, "linkUrl": capability_url(file_id) }))
 }
 
@@ -367,7 +384,7 @@ pub async fn ingest_remote(
     let file_id = Uuid::new_v4();
     let key = file_key(user_id, file_id, &name);
     store.put(BUCKET, &key, data, &ct).await.map_err(|e| e.to_string())?;
-    complete_upload(db, store, user_id, file_id, &name, &ct, bytes, now).await.map_err(|f| match f {
+    complete_upload(db, store, user_id, plan_id, file_id, &name, &ct, bytes, now).await.map_err(|f| match f {
         Failure::Refused(r) => r.message,
         Failure::Api(e) => e.to_string(),
     })?;
@@ -543,7 +560,7 @@ mod db_tests {
         let u = begin_upload(&state.db, store, user, plan, name, "text/plain", bytes).await?;
         assert!(u.key.starts_with(&format!("u/{user}/{}/", u.file_id)));
         store.objects.lock().unwrap().insert(u.key.clone(), bytes);
-        complete_upload(&state.db, store, user, u.file_id, name, "text/plain", bytes, Utc::now()).await
+        complete_upload(&state.db, store, user, plan, u.file_id, name, "text/plain", bytes, Utc::now()).await
     }
 
     fn refusal(r: Result<impl std::fmt::Debug, Failure>) -> (u16, &'static str) {
@@ -591,16 +608,16 @@ mod db_tests {
         let store = Fake::default();
         let u = begin_upload(&state.db, &store, "u1", "free", "n.txt", "text/plain", 100).await.unwrap();
         // Nothing uploaded yet.
-        assert_eq!(refusal(complete_upload(&state.db, &store, "u1", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "upload-missing"));
+        assert_eq!(refusal(complete_upload(&state.db, &store, "u1", "free", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "upload-missing"));
         // Uploaded a different size: refused, object discarded, no row.
         store.objects.lock().unwrap().insert(u.key.clone(), 99);
-        assert_eq!(refusal(complete_upload(&state.db, &store, "u1", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "size-mismatch"));
+        assert_eq!(refusal(complete_upload(&state.db, &store, "u1", "free", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "size-mismatch"));
         assert!(store.objects.lock().unwrap().is_empty());
         assert_eq!(used_bytes(&state.db, "u1").await.unwrap(), 0);
         // Another user cannot complete it onto their own account: the key is re-derived per user.
         store.objects.lock().unwrap().insert(u.key.clone(), 100);
-        assert_eq!(refusal(complete_upload(&state.db, &store, "u2", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "upload-missing"));
-        let done = complete_upload(&state.db, &store, "u1", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await.ok().unwrap();
+        assert_eq!(refusal(complete_upload(&state.db, &store, "u2", "free", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await), (409, "upload-missing"));
+        let done = complete_upload(&state.db, &store, "u1", "free", u.file_id, "n.txt", "text/plain", 100, Utc::now()).await.ok().unwrap();
         assert_eq!(done["bytes"], 100);
         assert_eq!(used_bytes(&state.db, "u1").await.unwrap(), 100);
     }

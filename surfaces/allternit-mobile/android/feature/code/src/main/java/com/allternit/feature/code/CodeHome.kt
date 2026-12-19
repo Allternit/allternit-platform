@@ -86,7 +86,7 @@ enum class CodeSessionStatus(val label: String) {
 }
 
 /** A Code thread as the shell knows it. */
-data class CodeSessionRow(val id: String, val title: String, val updatedMillis: Long, val status: CodeSessionStatus, val model: String? = null, val messages: Int = 0)
+data class CodeSessionRow(val id: String, val title: String, val updatedMillis: Long, val status: CodeSessionStatus, val model: String? = null, val messages: Int = 0, val snoozed: Boolean = false, val completed: Boolean = false, val settleRule: String = "manual")
 
 /** What Code mode needs from the shell. */
 class CodeHost(
@@ -138,6 +138,7 @@ sealed interface CodeRoute {
     data object Terminal : CodeRoute
     data object Files : CodeRoute
     data class Changes(val sessionId: String) : CodeRoute
+    data class PullRequests(val sessionId: String) : CodeRoute
     data class Ports(val ptyId: String) : CodeRoute
     data object Overview : CodeRoute
     data object Computer : CodeRoute
@@ -269,6 +270,7 @@ fun CodeRouteScreen(host: CodeHost, store: CodeStore, route: CodeRoute, onRoute:
         CodeRoute.Terminal -> TerminalScreen(store.terminal, host.backend, onBack = onClose, onOpenPorts = { onRoute(CodeRoute.Ports(it)) }, onConnect = { onRoute(CodeRoute.Computer) },
             runtimes = host.runtimes, installedRuntimes = host.installedRuntimes, loadRuntimes = host.loadRuntimes, onSetUp = host.openConnections)
         CodeRoute.Files -> FileBrowserScreen(host.backend, null, onBack = onClose)
+        is CodeRoute.PullRequests -> PullRequestsScreen(host.backend, route.sessionId, onClose)
         is CodeRoute.Changes -> SessionDiffScreen(host.backend, route.sessionId, onBack = onClose)
         is CodeRoute.Ports -> DevServerPortsScreen(host.backend, route.ptyId, onBack = { onRoute(CodeRoute.Terminal) })
         CodeRoute.Overview -> CodeOverviewScreen(host, store, onRoute = onRoute, onBack = onClose, onOpen = { host.openSession(it); onClose() }, onNewSession = onNewSession)
@@ -393,7 +395,25 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                         )
                     }
                 } else {
-                    overviewCells(layout, shown, { it.id }) { s, cell ->
+                    val sections = linkedMapOf(
+                        "Needs you" to setOf(CodeSessionStatus.NeedsInput, CodeSessionStatus.ReadyForReview),
+                        "Working" to setOf(CodeSessionStatus.Working),
+                        "Active" to setOf(CodeSessionStatus.Idle),
+                        "Snoozed" to emptySet<CodeSessionStatus>(),
+                        "Settled" to setOf(CodeSessionStatus.Done),
+                        "Archived" to setOf(CodeSessionStatus.Archived),
+                    )
+                    sections.forEach { (label, statuses) ->
+                        val rows = shown.filter {
+                            when {
+                                it.status in setOf(CodeSessionStatus.Archived, CodeSessionStatus.NeedsInput, CodeSessionStatus.Working) -> it.status in statuses
+                                it.completed -> label == "Settled"
+                                it.snoozed -> label == "Snoozed"
+                                else -> it.status in statuses
+                            }
+                        }
+                        if (rows.isNotEmpty()) item(key = "section-$label") { SectionLabel(label) }
+                        overviewCells(layout, rows, { it.id }) { s, cell ->
                         ThreadItem(
                             host.backend, s, card = cell != LibraryLayout.List, deck = cell == LibraryLayout.Deck,
                             armed = armed == s.id, onArm = { armed = s.id }, onDisarm = { armed = null },
@@ -407,6 +427,7 @@ internal fun CodeOverviewScreen(host: CodeHost, store: CodeStore, onRoute: (Code
                             },
                             onMore = { acting = s }, onClick = { onOpen(s.id) },
                         )
+                        }
                     }
                 }
             }
@@ -542,6 +563,23 @@ private fun ThreadActionsSheet(host: CodeHost, s: CodeSessionRow, onDismiss: () 
             error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 CodePill("Rename", testTag = "codeThreadRename", filled = true, enabled = name.isNotBlank() && name != s.title) { act { CodeApi.rename(s.id, name.trim()) } }
+                if (s.status != CodeSessionStatus.Archived) {
+                    if (!s.completed) {
+                        var choosing by remember { mutableStateOf(false) }
+                        CodePill("Auto-settle · " + when (s.settleRule) { "idle" -> "7 idle days"; "merge" -> "All PRs merged"; else -> "Off" }) { choosing = !choosing }
+                        if (choosing) {
+                            for ((key, label) in listOf("manual" to "Off", "idle" to "After 7 idle days", "merge" to "When all linked PRs merge")) {
+                                CodePill(label) { act { CodeActivity.rule(s.id, key) } }
+                            }
+                        }
+                    }
+                    if (!s.completed) CodePill(if (s.snoozed) "Wake session" else "Snooze session") {
+                        act { CodeApi.activity(s.id, !s.snoozed, false) }
+                    }
+                    CodePill(if (s.completed) "Reopen session" else "Settle session") {
+                        act { CodeApi.activity(s.id, false, !s.completed) }
+                    }
+                }
                 if (s.status == CodeSessionStatus.ReadyForReview) CodePill("Mark reviewed", testTag = "codeThreadReviewed") { act { CodeApi.markReviewed(s.id) } }
             }
             // Deleting a thread is a hold, never a dialog (the web ConfirmMorph hold mode).
@@ -619,7 +657,7 @@ internal fun CodeComputerScreen(host: CodeHost, onBack: () -> Unit) {
  * banner. The shell draws it over a Code thread.
  */
 @Composable
-fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> Unit, modifier: Modifier = Modifier) {
+fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> Unit, modifier: Modifier = Modifier, openSideChat: () -> Unit, openDevice: () -> Unit) {
     val c = AllternitTheme.colors
     var open by remember { mutableStateOf(false) }
     Column(modifier) {
@@ -633,6 +671,9 @@ fun CodeThreadTools(host: CodeHost, sessionId: String?, onRoute: (CodeRoute) -> 
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 fun go(r: CodeRoute) { open = false; onRoute(r) }
                 if (sessionId != null) {
+                    CodeRow("Side chat", "Ask in a separate thread", "codeTool-side") { open = false; openSideChat() }
+                    CodeRow("Device", "Linked phones", "codeTool-device") { open = false; openDevice() }
+                    CodeRow("Pull request", "Linked GitHub changes", "codeTool-pr") { go(CodeRoute.PullRequests(sessionId)) }
                     CodeRow("Changes", "Files this thread edited", "codeTool-changes") { go(CodeRoute.Changes(sessionId)) }
                     CodeRow("Permissions", "What this thread may do without asking", "codeTool-permissions") { go(CodeRoute.Permissions(sessionId)) }
                 }

@@ -105,6 +105,7 @@ struct AppsShelfView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 if let draft = draftNotice { deliveryDraftRow(draft) }
+                if show == .all { CatalogShelf(model: model, query: query, launch: open) }
                 if show == .all && query.isEmpty { DeliveryTextsSection(model: texts) }
                 if show != .servers {
                     section("Made by you / your org", rows: matching(model.yours), art: .apps,
@@ -410,5 +411,127 @@ struct AppsOpenedView: View {
             }
         }
         .background(Color("BgPrimary").ignoresSafeArea())
+    }
+}
+
+private struct CatalogShelf: View {
+    @ObservedObject var model: AppsShelfModel
+    let query: String
+    let launch: (AppsShelfRow) -> Void
+    @State private var entries: [AppShelfCatalogEntry]?
+    @State private var detail: AppShelfCatalogEntry?
+    @State private var jobs: [String:String] = [:]
+    @State private var message: String?
+    @State private var busy = false
+    @State private var retry = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Allternit apps").font(.headline)
+            if let message {
+                Text(message).font(.callout)
+                Button("Retry") { retry += 1 }
+            }
+            if let entries {
+                if entries.isEmpty { Text("No apps are available for this account yet.").foregroundStyle(.secondary) }
+                ForEach(entries.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(entry.name).font(.body.bold())
+                            Text(entry.blurb).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let job = jobs[entry.slug] {
+                            ProgressView().accessibilityLabel("Adding")
+                                .task(id: job) { await observe(job, slug: entry.slug) }
+                            Button("Cancel") {
+                                Task {
+                                    do {
+                                        let _: CatalogAPI.Progress = try await APIClient.shared.post(path: "apps/install-jobs/\(job)/cancel", body: [String:String]())
+                                        jobs[entry.slug] = nil
+                                        retry += 1
+                                    } catch { message = "Check the latest install status." }
+                                }
+                            }
+                        } else if let copy = entry.installed {
+                            Button("Open") {
+                                Task {
+                                    await model.refresh()
+                                    if let row = model.yours.first(where: { $0.ref == copy.artifact_id && !$0.slug.isEmpty }) {
+                                        launch(row)
+                                    } else { message = "Couldn’t open your copy." }
+                                }
+                            }
+                        } else {
+                            Button("Add") {
+                                Task {
+                                    busy = true
+                                    defer { busy = false }
+                                    do {
+                                        let item: AppShelfCatalogEntry = try await APIClient.shared.get(path: "apps/catalog/\(AppsShelfClient.escape(entry.slug))")
+                                        guard item.release != nil, item.consent != nil else { throw URLError(.badServerResponse) }
+                                        detail = item
+                                    } catch { message = "Couldn’t load permissions." }
+                                }
+                            }.disabled(busy || entry.release == nil)
+                        }
+                    }.frame(minHeight: 44)
+                }
+            } else if message == nil { ProgressView() }
+        }
+        .task(id: retry) {
+            message = nil
+            do {
+                let page: CatalogAPI.Page = try await APIClient.shared.get(path: "apps/catalog")
+                try Task.checkCancellation()
+                entries = page.items
+                jobs = Dictionary(uniqueKeysWithValues: page.items.compactMap { entry in
+                    entry.installed?.install_job.map { (entry.slug, $0.id) }
+                })
+            } catch { if !Task.isCancelled { message = "Allternit apps aren’t available right now." } }
+        }
+        .sheet(item: $detail) { item in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(item.name).font(.title2.bold())
+                    Text(item.blurb)
+                    if let release = item.release { Text("Version \(release.version) · \(release.tier)") }
+                    ForEach(item.consent?.lines ?? [], id: \.id) { line in Text(line.text) }
+                    Button("Allow and add") {
+                        detail = nil
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do { jobs[item.slug] = try await CatalogAPI.install(item) }
+                            catch { message = "Couldn’t start the install. Refresh to check its status." }
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(busy)
+                    Button("Not now") { detail = nil }
+                }.padding()
+            }
+        }
+    }
+
+    private func observe(_ job: String, slug: String) async {
+        do {
+            while !Task.isCancelled {
+                let progress: CatalogAPI.Progress = try await APIClient.shared.get(path: "apps/install-jobs/\(job)")
+                guard jobs[slug] == job else { return }
+                if progress.state == "queued" || progress.state == "copying" {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    continue
+                }
+                jobs[slug] = nil
+                if progress.state == "failed" { message = "Installation failed. Retry to refresh the catalog." }
+                else { retry += 1 }
+                await model.refresh()
+                return
+            }
+        } catch {
+            if !Task.isCancelled {
+                jobs[slug] = nil
+                message = "Couldn’t check the install. Retry to reconnect."
+            }
+        }
     }
 }

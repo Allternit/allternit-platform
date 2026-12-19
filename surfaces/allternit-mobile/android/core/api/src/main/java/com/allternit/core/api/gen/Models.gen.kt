@@ -99,15 +99,28 @@ data class ComputerSession(
     @SerialName("os") val os: String? = null,
     @SerialName("uptime_secs") val uptimeSecs: Long? = null,
     @SerialName("resolution") val resolution: String? = null,
+    @SerialName("activity") val activity: List<ControlActivity>? = null,
+)
+
+@Serializable
+data class ControlActivity(
+    @SerialName("id") val id: String,
+    @SerialName("at") val at: String,
+    @SerialName("event") val event: String? = null,
+    @SerialName("actor") val actor: String? = null,
+    @SerialName("label") val label: String,
 )
 
 @Serializable
 data class ControlAttention(
     @SerialName("kind") val kind: String,
+    /** The request id, computer id or Subscriptions login id it is about. */
     @SerialName("ref") val ref: String,
     @SerialName("title") val title: String,
     @SerialName("detail") val detail: String,
     @SerialName("action") val action: String,
+    /** When it started, when known. */
+    @SerialName("at") val at: String? = null,
 )
 
 @Serializable
@@ -188,9 +201,11 @@ data class ControlLease(
 @Serializable
 data class ControlOverview(
     @SerialName("places") val places: List<ControlPlace>,
-    /** 48 health buckets. */
+    /** 48 half-hour slots, the last 24 hours, newest last: the share (0 to 1) of counted computers that were up, or null when nothing was sampled. Stopped cloud computers are not counted. */
     @SerialName("health") val health: List<Double>,
     @SerialName("needs_attention") val needsAttention: List<ControlAttention>,
+    /** Sources that could not be read this time. */
+    @SerialName("unavailable") val unavailable: List<String>? = null,
 )
 
 @Serializable
@@ -201,6 +216,8 @@ data class ControlPlace(
     /** Per item kind. */
     @SerialName("counts") val counts: Map<String, Long>,
     @SerialName("items") val items: List<ControlPlaceItem>? = null,
+    /** Overview only: this place's 48 half-hour health slots (see ControlOverview.health). */
+    @SerialName("health") val health: List<Double>? = null,
 )
 
 @Serializable
@@ -226,15 +243,34 @@ data class ControlRequestBody(
 @Serializable
 data class ControlRequestItem(
     @SerialName("kind") val kind: String,
+    /** control: the hand-off id; pairing: `phone:<phone id>`; agent_approval: the inbox item id. */
     @SerialName("id") val id: String,
     @SerialName("computer_id") val computerId: String? = null,
+    /** control only. */
+    @SerialName("computer_name") val computerName: String? = null,
     @SerialName("requester_name") val requesterName: String? = null,
+    /** control only. */
+    @SerialName("requester_kind") val requesterKind: String? = null,
+    /** The org role of a person (owner, admin, member), `agent` for an agent. */
     @SerialName("requester_role") val requesterRole: String? = null,
     @SerialName("place") val place: String? = null,
     @SerialName("reason") val reason: String? = null,
     @SerialName("duration_secs") val durationSecs: Long? = null,
     @SerialName("scopes") val scopes: List<ControlScope>? = null,
+    /** control only. */
+    @SerialName("shared") val shared: Boolean? = null,
     @SerialName("asked_at") val askedAt: String,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    /** pairing only; answer at `POST /phones/app/pair/{phone_id}/decision`. */
+    @SerialName("phone_id") val phoneId: String? = null,
+    /** pairing only. */
+    @SerialName("platform") val platform: String? = null,
+    /** pairing only: the code the phone shows, to compare. */
+    @SerialName("code") val code: String? = null,
+    /** agent_approval only: the Needs-you item kind it opens. */
+    @SerialName("inbox_kind") val inboxKind: String? = null,
+    /** agent_approval only. */
+    @SerialName("bot_id") val botId: String? = null,
 )
 
 @Serializable
@@ -265,10 +301,12 @@ enum class ControlScope(val wire: String) {
 @Serializable
 data class ControlTool(
     @SerialName("kind") val kind: String,
+    @SerialName("id") val id: String? = null,
     /** Secrets are names only. */
     @SerialName("name") val name: String,
     @SerialName("status") val status: String,
-    @SerialName("used_by") val usedBy: List<String>,
+    /** Null when the runtime keeps no record of it. */
+    @SerialName("used_by") val usedBy: List<String>? = null,
     @SerialName("last_used_at") val lastUsedAt: String? = null,
 )
 
@@ -282,17 +320,25 @@ data class ControlViewer(
     @SerialName("id") val id: String? = null,
     @SerialName("label") val label: String? = null,
     @SerialName("kind") val kind: String? = null,
+    /** Null for an embed viewer. */
+    @SerialName("user_id") val userId: String? = null,
+    @SerialName("read_only") val readOnly: Boolean? = null,
+    @SerialName("since") val since: String? = null,
 )
 
 @Serializable
 data class ControlWakeBody(
+    /** Send through this computer (`viaHostId` is accepted too). */
     @SerialName("via_host_id") val viaHostId: String? = null,
 )
 
 @Serializable
 data class ControlWakeResult(
     @SerialName("sent") val sent: Boolean,
+    /** The computer that sent the packet. */
     @SerialName("via_host_id") val viaHostId: String? = null,
+    /** The host's change record for the `wol.send` action. */
+    @SerialName("change_id") val changeId: String? = null,
 )
 
 /** agent_session_routes.rs `CreateSessionBody`. Every field is optional on the server. */

@@ -176,6 +176,18 @@ Dropping a `LogStream` kills the child process and stops the threads.
 - Masking is best effort on free text. It is table-tested in
   `fixtures/logs/mask-cases.txt`; add a row there for any new leak.
 
+## LAN facts (`lan` module)
+
+`HostSnapshot.lan` is `{ mac, subnet, publicIp }` for the interface that
+carries the default IPv4 route, for Wake-on-LAN (Control plan D8). Linux reads
+`ip -4 route show default`, `ip -4 -o addr show dev <if>` and
+`/sys/class/net/<if>/address`; macOS `route -n get default` and
+`ifconfig <if>`; Windows one PowerShell line over `Get-NetRoute`,
+`Get-NetIPAddress` and `Get-NetAdapter`. The reading is reused for 5 minutes.
+`publicIp` is never looked up from here: the runtime passes in the address the
+cloud saw on its last heartbeat (`lan::set_public_ip`). A fact the host cannot
+report is left out.
+
 ## Actions (`actions` and `changes` modules)
 
 `POST /v1/host/actions` body `{ type, target, approval_id }` (`approvalId` is
@@ -200,6 +212,7 @@ the signature passes, so a replay is a 403.
 | `updates.install` | update id or `all-security` | `apt-get install --only-upgrade`, `dnf upgrade`, `softwareupdate --install`, Windows Update COM by KB | not undoable (the restore point is the way back) |
 | `space.clean` | `apt-cache`, `dnf-cache`, `journal-vacuum`, `docker-prune`, `brew-cleanup` (`clean_items()`) | fixed command per item | not undoable |
 | `snippet.run` | saved snippet id (`<store>/snippets/<id>.json`) | `sh -c` / PowerShell `-Command` with the snippet's script | not undoable |
+| `wol.send` | MAC of the computer to wake (`aa:bb:cc:dd:ee:ff`) | no command: a Wake-on-LAN magic packet (6 x `0xFF`, then the MAC 16 times) over UDP port 9 to this machine's LAN broadcast address and `255.255.255.255` (`lan::send_magic_packet`), no admin rights | not undoable |
 
 Order of work: unknown `type` → 400; missing, malformed or refused approval →
 403 and nothing runs; target looked up through `services` / `ports` /

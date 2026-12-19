@@ -130,6 +130,9 @@ fun artifactError(r: ApiResult<*>): String = when (r) {
 }
 
 object ArtifactsV2Client {
+    suspend fun workspace(id: String, update: JsonObject? = null): ApiResult<JsonElement> =
+        call(if (update == null) "GET" else "PUT", "artifacts/${LibraryNet.escape(id)}/workspace", update)
+
     private fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
         val base = LibraryNet.config.cloudBaseUrl.toString().trimEnd('/')
         val b = ("$base/api/v2/$path").toHttpUrlOrNull()!!.newBuilder()

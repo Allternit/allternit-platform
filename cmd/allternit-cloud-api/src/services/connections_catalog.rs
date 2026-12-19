@@ -137,6 +137,45 @@ pub struct Entry {
     /// Skills: the id of the app whose logo the skill shows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
+    /// Mail presets (Yahoo, iCloud, Proton over `generic_email`): the server
+    /// settings the connect form fills in, so the person types only the
+    /// address and an app password.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<MailPreset>,
+    /// Steps and official help links the connect form shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
+}
+
+/// IMAP/SMTP settings for a `generic_email` entry. `*Tls` is `ssl` (TLS from
+/// the first byte) or `starttls`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailPreset {
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub imap_tls: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_tls: String,
+    /// Proton Bridge only: its local certificate is self-signed, so the
+    /// connector may skip verification, and only for 127.0.0.1 / localhost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_self_signed_local: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setup {
+    #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<SetupLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLink {
+    pub label: String,
+    pub url: String,
 }
 
 /// Per-group totals after `q`.
@@ -345,6 +384,18 @@ struct SnapshotApp {
     icon_url: Option<String>,
     #[serde(default)]
     icon_source: Option<String>,
+    /// The connector this entry connects through, when it is not the entry
+    /// id (`yahoo_mail` connects through `generic_email`).
+    #[serde(default)]
+    connector_id: Option<String>,
+    #[serde(default)]
+    preset: Option<MailPreset>,
+    #[serde(default)]
+    setup: Option<Setup>,
+    /// `computer`: needs the person's own computer (Proton Mail Bridge).
+    /// Apps already run on a computer, so today this only confirms it.
+    #[serde(default)]
+    runs_on: Option<String>,
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {
@@ -421,15 +472,21 @@ fn build_items(snapshot: &str) -> Vec<Item> {
             ("", one_liner) => one_liner.to_string(),
             (blurb, _) => blurb.to_string(),
         };
+        let connector_id = non_empty(app.connector_id).unwrap_or_else(|| id.clone());
+        let runs_on = match app.runs_on.as_deref().map(str::trim) {
+            Some("computer") => "computer",
+            _ if cloud_delivery => "server",
+            _ => "computer",
+        };
         items.push(item(Entry {
-            connector_id: Some(id.clone()),
+            connector_id: Some(connector_id),
             id,
             group: "apps",
             name: app.name.trim().to_string(),
             blurb,
             category,
             ways: if cloud_delivery { vec!["open"] } else { app_ways(app.auth.trim()) },
-            runs_on: if cloud_delivery { "server" } else { "computer" },
+            runs_on,
             key_page: None,
             logo: None,
             // Set per request (see `page`).
@@ -450,6 +507,8 @@ fn build_items(snapshot: &str) -> Vec<Item> {
             icon_url: non_empty(app.icon_url),
             icon_source: non_empty(app.icon_source),
             app_id: None,
+            preset: app.preset,
+            setup: app.setup.filter(|s| !s.steps.is_empty() || !s.links.is_empty()),
         }));
     }
     // Skills show the logo of their app; one whose app is not in the catalog
@@ -879,6 +938,43 @@ mod tests {
         assert!(detail_needs_computer_fact(&app));
         assert_eq!(detail(&app, false).map(|e| e.available), Some(false));
         assert_eq!(detail(&app, true).map(|e| e.available), Some(true));
+    }
+
+    #[test]
+    fn catalog_mail_presets_connect_through_generic_email() {
+        let mail = |id: &str| detail(id, false).unwrap_or_else(|| panic!("{id} is in the snapshot"));
+        let yahoo = mail("yahoo_mail");
+        let icloud = mail("icloud_mail");
+        let proton = mail("proton_mail");
+        for e in [&yahoo, &icloud, &proton] {
+            assert_eq!((e.group, e.connector_id.as_deref()), ("apps", Some("generic_email")), "{}", e.id);
+            assert_eq!(e.ways, vec!["paste"], "{}: custom_credential is a paste", e.id);
+            let setup = e.setup.as_ref().unwrap_or_else(|| panic!("{} has setup", e.id));
+            assert!(!setup.steps.is_empty() && !setup.links.is_empty(), "{}", e.id);
+            assert!(setup.links.iter().all(|l| l.url.starts_with("https://")), "{}", e.id);
+        }
+        let p = yahoo.preset.as_ref().unwrap();
+        assert_eq!((p.imap_host.as_str(), p.imap_port, p.smtp_host.as_str(), p.smtp_port), ("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465));
+        let p = icloud.preset.as_ref().unwrap();
+        assert_eq!((p.imap_host.as_str(), p.imap_port, p.smtp_host.as_str(), p.smtp_port), ("imap.mail.me.com", 993, "smtp.mail.me.com", 587));
+        let p = proton.preset.as_ref().unwrap();
+        assert_eq!((p.imap_host.as_str(), p.imap_port, p.imap_tls.as_str()), ("127.0.0.1", 1143, "starttls"));
+        assert_eq!((p.smtp_host.as_str(), p.smtp_port, p.smtp_tls.as_str()), ("127.0.0.1", 1025, "starttls"));
+        assert_eq!(proton.runs_on, "computer");
+        assert!(p.allow_self_signed_local);
+        assert!(!yahoo.preset.as_ref().unwrap().allow_self_signed_local);
+        assert!(!icloud.preset.as_ref().unwrap().allow_self_signed_local);
+
+        // The wire shape the connect form reads.
+        let json = serde_json::to_value(&proton).unwrap();
+        assert_eq!(json["connector_id"], "generic_email");
+        assert_eq!(json["preset"]["imapPort"], 1143);
+        assert_eq!(json["preset"]["smtpTls"], "starttls");
+        assert!(json["setup"]["links"][0]["label"].is_string());
+        // An app with no preset sends neither field.
+        let plain = serde_json::to_value(mail("generic_email")).unwrap();
+        assert!(plain.get("preset").is_none() && plain.get("setup").is_none());
+        assert_eq!(plain["connector_id"], "generic_email");
     }
 
     #[test]

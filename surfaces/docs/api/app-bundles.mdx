@@ -1,0 +1,136 @@
+---
+title: App bundle uploads
+description: Upload the files of a private app and verify its manifest.
+---
+
+**In development.** These endpoints are pending deployment. Upload and publication are separate operations. Isolated serving requires the configured edge and cloud API.
+
+## Start or resume an upload
+
+Send an authenticated `POST /api/v1/app-bundles/begin` with an HTML entry path and a list of files. Each file has a relative `path`, lowercase hex `sha256`, byte `size` and `mime` matching its extension. Keep paths unique and within 512 bytes. Absolute paths, parent traversal, backslashes and NUL are invalid.
+
+The response includes `bundle_id`, `expires_at`, the count already available in `have` and a `missing` list. PUT each missing file’s raw bytes to its `put_url` with the returned headers. Keep these signed URLs private. They expire after 15 minutes. Repeat begin with the same files and entry to renew them during the 24-hour upload window.
+
+A bundle accepts up to 20,000 files and 2 GiB total. The [Files limits](/api/files) apply to individual uploads and combined storage. A catalog install reuses stored files without charging the recipient for a second copy.
+
+## Commit and inspect
+
+Send `POST /api/v1/app-bundles/:id/commit` with a `manifest` object. Include `schema` set to `allternit-app-bundle/1`, a name, a three-part version string, the same entry and files, and a permission tier of `browser`, `app` or `full`. Success returns the bundle ID, byte total, file count and manifest hash. Retrying an identical manifest is safe.
+
+| Response | Next step |
+| --- | --- |
+| 409 `bundle_incomplete` | Upload the missing hashes and retry commit. |
+| 413 `quota_exceeded` | Check available storage before retrying. |
+| 422 `manifest_invalid` | Correct the fields named in `errors`. |
+| 422 `hash_mismatch` | Check file sizes and digests against the original list. |
+| 503 `unavailable` | Retry when file storage is available. |
+
+Use `GET /api/v1/app-bundles/:id` to read your bundle. The manifest is null until commit. Expired uploads and another account’s private bundles return 404.
+
+## Publish a link-shared static page
+
+Only the page owner can publish. The app must already allow link visibility,
+link installation and browser-tier access under current organization policy.
+The committed folder must use `index.html` and the browser tier. Static hosting
+does not run jobs, provide a save bridge or open remote connections.
+
+After explicit public-file confirmation, send
+`POST /api/v2/artifacts/:id/bundle` with the following fields.
+
+```json
+{"bundle_id":"bnd_0123456789abcdef","expected_version":3,"public_files":true}
+```
+
+The response includes `artifact_id`, `version` and `host_id`. A stale version
+returns 409. Reload before retrying. This writes an `app_bundle` version whose
+metadata contains `host_id` and `bundle_id`. Each app has an isolated origin.
+Pinned releases keep their original paths. Anyone who knows the URL can
+retrieve the static files. Never put user data or credentials in them.
+
+The owner can call `DELETE /api/v2/artifacts/:id/bundle` to drop the host and
+its release mappings. Publishing again creates a different address.
+Changing the audience to private also blocks file reads. Changing it back
+can restore earlier file access unless the owner removed the host.
+
+## Operator verification
+
+Apply migration 201 before rollout. Provision the same random secret of at
+least 32 printable ASCII characters as `ALLTERNIT_BUNDLE_EDGE_KEY` on cloud-api
+and the app-host Worker through their secret stores. Keep it out of client
+settings and source control. Verify wildcard DNS, TLS and Worker routing
+before enabling the client flag `apps.bundles`. Validate rollback and costs
+before deployment. No deployment is implied by this guide.
+
+The Worker recognizes 32-character lowercase hex labels under
+`allternitusercontent.com`. The root redirects to the current release.
+Requests for `/r/<bundle_id>/<path>` use the host's release mapping. The
+proxy forwards range and ETag conditions without browser credentials. The
+origin checks the release, owner, sharing rules and kill switch on every
+request. Verify 206, 304, 416 and 404 after revocation. Files are read and
+verified in full before slicing ranges. Responses disable caching so
+revocation takes effect on the next request.
+
+## Owner-only runtime releases
+
+Apply migrations 201 and 203 and configure the edge described above. Use a
+private page app with private install scope and App or Full tier. After
+reviewing the committed folder, send the owner session to
+`POST /api/v2/artifacts/:id/bundle-private` with `bundle_id`,
+`expected_version`, `reviewed_code: true` and `grants`. A stale revision returns 409.
+Installation advances the published version on the same slug. The release
+has no runtime access by default. Select `storage`, `ai` or exact
+`connector:service/tool` names within the current and published capabilities.
+Only Full permits connector calls, `computer` and `tasks`. Review `session`
+and `interpret_sheet` separately. V204 preserves V203 mappings with empty
+grants until a reviewed install. Keep prior releases available to pinned viewers.
+The version contains a placeholder. It contains no file access credential.
+
+The signed-in workspace calls `POST /api/v2/artifacts/:id/bundle-launch`
+with the selected integer `version`. Reject mismatches. A stale selection
+returns 409 or an unavailable release. Use the returned grants as an upper
+bound. Before dispatch, POST `version`, `host_id` and the exact `grant` to
+`/api/v2/artifacts/:id/bundle-check` and require 204. A network failure
+blocks private bridge calls, including cached reads.
+Load `/p/<bundle_id>/<token>/index.html` at the returned isolated host ID
+under `allternitusercontent.com`. File URLs grant read access for 30 minutes.
+Redact paths and lease headers from logs and telemetry. The Worker sends
+the token upstream as `X-Bundle-Lease`. The origin stores only its digest.
+Verify that an expired token, a different host, a changed pin and an unrelated
+account fail. A lease only works while its release matches the effective
+installation pin or published version and hosting is enabled. This cannot stop code that is already running.
+
+Use relative file paths and include `<script src="/__allternit/runtime.js"></script>`
+before the app script. Await `window.allternit.ready` and use the declared
+storage, AI and connector methods. The host checks the iframe origin and window.
+For scheduled work use workspace Automation with authorized compute. Uploaded
+job source is never executed by the API. Keep credentials out of all files.
+
+## Operator packaging
+
+Use a dedicated signing checkout. On Windows, preview
+`surfaces/allternit-desktop/native/app-helper/windows/package.ps1` with
+`-Slug`, `-Name`, four-part `-Version` ending in zero, `-Publisher`,
+`-Thumbprint`, `-Assets`, `-Output` and `-Arch` (x64 or arm64). Supply approved
+client.ico, tile.png, small.png and store.png artwork. Review the app URL,
+signer and output before using `-Sign` with .NET 8 and Windows SDK tools.
+Verify WebView2 sign-in and access on a clean device.
+
+For shared mobile hosts use `surfaces/allternit-mobile/host-distribution/package-host.py`
+with an empty `--output` directory. Choose `ios` with `--export-options` for a
+local Xcode export, or `nativeapp` or `play` with `--cert` set to the upload
+certificate SHA-256 in hex. Configure the normal host signing environment.
+The default prints a plan. After release approval, `--sign` builds locally,
+checks the signer and writes an IPA or AAB plus SHA-256. Installation and
+store submissions require separate review. Keep customer source in its own
+workspace and use the same installed account app.
+
+
+### Linux workspace launcher
+
+Preview `surfaces/allternit-desktop/native/app-helper/linux/package-client.py`
+with `--slug`, `--name`, `--version`, `--maintainer`, `--icon` (PNG),
+`--fingerprint` (full signing fingerprint) and `--output`. On an approved
+Debian packaging machine, `--sign` creates a package, detached signature
+and SHA-256 file. Verify the signature against the approved key before
+installation. The launcher opens the account workspace via xdg-open and uses
+the user's browser session. It does not bundle the app or account credentials.

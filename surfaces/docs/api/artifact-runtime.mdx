@@ -93,7 +93,7 @@ const r = await allternit.connectors.call('github', 'list_issues', { repo: 'a/b'
 | `consent_declined` | The viewer chose **Don't allow**. |
 | `tool_off` | The viewer turned this tool off for this page. |
 | `tool_needs_approval` | The tool asks for approval before each action, so it can't run in a page. |
-| `storage_full` / `value_too_large` | 20 MB per artifact; 5 MB per value. |
+| `storage_full` / `value_too_large` | Account quota for personal app data, 20 MiB for shared app data or standalone artifacts, 5 MiB per value. |
 | `rate_limited` | More than 30 AI calls a minute for this viewer on this page, or too many requests in flight. |
 | `bad_request` / `failed` | A malformed call, or any other failure. |
 
@@ -138,8 +138,11 @@ Rules the server enforces:
 
 - A capability must be declared on the record, or the call is `409
   capability_not_declared`.
-- **Storage** is 20 MB of text per artifact across both scopes and all viewers.
-  Writes take a per-artifact lock so concurrent writes can't pass the cap.
+- **Storage** for personal app records shares an account quota and write lock
+  with Files and app bundles. Check optional `storage.account_used_bytes` and
+  `storage.account_limit_bytes` on the trusted context response. Standalone
+  artifacts retain 20 MiB across both scopes. Shared app storage has its own
+  20 MiB limit. Use conditional personal writes after offline reads.
   Personal keys are per viewer. Shared keys are visible to everyone who can
   open the artifact.
 - A **shared write or delete** needs the viewer's `storage_shared` consent
@@ -174,3 +177,194 @@ decide link sharing. See [Organization settings](/api/artifacts-v2#organization-
 - Org admin: `src/components/settings/OrgArtifactsSettings.tsx`.
 - Server: `cmd/allternit-cloud-api/src/artifacts/runtime.rs` (rules) and
   `src/routes/artifact_runtime.rs` (routes).
+
+## Trusted workspace settings
+
+The signed-in workspace uses `GET /api/v2/artifacts/:id/workspace`. The response contains
+`owner`, `installed`, `locked`, `pinned` and nullable `defaults` and `preferences`
+documents. Each document has its own `revision` and `settings`. Only the caller's
+preferences are returned. The artifact access check runs on every request.
+The app-origin session and sandbox cannot manage these preferences.
+
+Use PUT on the same route with the current revision, or zero for the first write.
+A stale revision returns 409. Reload before retrying. Unknown fields are rejected.
+Owner defaults and personal settings are separate writes.
+
+```json
+{"scope":"defaults","revision":0,"settings":{"chat":true,"browser":true,"computer":false,"dock":"right","accent":"system","layout":"list","spacing":"comfortable","corners":"rounded"}}
+```
+
+```json
+{"scope":"preferences","revision":0,"settings":{"start":"app","resume":false}}
+```
+
+Use the MCP host context's `styles.variables` at initialization and on host-context changes.
+Compatible content can consume `--allternit-app-space`, `--allternit-app-radius`,
+`--allternit-app-layout` and the optional `--allternit-app-accent`. The layout is
+`list`, `grid` or `deck`. Supply local defaults for hosts without these variables.
+These settings never change a runtime capability, install tier or consent.
+
+The signed-in shelf reads `GET /api/v2/app-sites` and writes
+`PUT /api/v2/app-sites` with `{"origin":"https://example.org","saved":true}`.
+Set `saved` to false to remove a shortcut. The service stores the normalized
+origin and never fetches the page. See [app workspace settings](/guides/app-workspaces).
+
+An owner can PATCH the workspace with `expected_name`, `expected_version`,
+`expected_export` and exactly one of `name` or `export_mcp`. Use the values
+from the owner-only `release` object. This preserves the published version,
+tool snapshot and automatic publishing setting. A stale edit returns 409.
+
+To narrow a connector grant, PATCH `/api/v2/artifact-runtime/:id/consents` with
+`{"disable_tool":"connector/tool"}`. This only adds a denial to an active
+grant. It cannot re-enable a revoked connector. Explicit denials for AI and
+shared writes take priority over initial installation consent.
+
+## Workspace client integrations
+
+The signed-in host uses the shelf's artifact reference for workspace requests.
+Native viewers read the same defaults and start preference. A missing or
+disabled pane falls back to the artifact. Browser and Computer reuse ACI.
+A pane flag never authorizes an agent run or passes page data into Chat.
+
+For servers implementing bundle support, the release client sends file metadata
+to `POST /api/v1/app-bundles/begin`, uploads missing bytes directly to signed
+R2 destinations without account credentials, then commits the browser-tier
+manifest at `POST /api/v1/app-bundles/:id/commit`. Publication is a separate
+owner action at `POST /api/v2/artifacts/:id/bundle` with `bundle_id`,
+`expected_version` and explicit `public_files: true`. Widget creation sends `app_artifact_id` and an
+`allternit-widget/1` spec to `POST /api/v1/widgets`. These routes depend on
+the corresponding services. A workspace response alone does not indicate support.
+
+Draft recovery uses a device-local non-exportable key in IndexedDB and binds
+the ciphertext to the viewer, organization and artifact. The host checks expiry
+on read, restricts recovered fields and requires manual review. Clearing site
+data removes recovery. This mechanism does not protect against scripts running
+with the host origin's privileges.
+
+## Personal save recovery and device import
+
+GET and PUT responses for a storage key include an opaque string `revision`
+(`missing` for an absent key) and an integer `artifact_version`. An authorized
+workspace can PATCH the same personal storage URL with this body.
+
+```json
+{"value":"new content","recovery":{"viewer":"user_id","organization":null,"version":3,"revision":"missing"}}
+```
+
+Use the authenticated viewer and current organization. The server checks
+access, storage policy, installation tier, identity, version and the stored
+revision under the writer lock. A repeated identical value returns the current
+receipt without rewriting the row. A conflicting value returns 409. This
+operation has no shared-scope variant. Retain the pending save on failure.
+
+The host writes a user-selected file to the personal key
+`allternit.device.inbox` only after confirmation. The value is a JSON string
+with `schema` set to `allternit-file/1`, `name`, `type` and `base64`.
+Treat all four fields as untrusted input. This one-item inbox grants no
+persistent sensor access. Apps should handle missing files and account quotas.
+
+The client enables `apps.widgets` and `apps.bundleUploads` by default. Private
+upload checks the committed bundle's ID, state, size and file count with
+`GET /api/v1/app-bundles/:id`. Enable `apps.bundles` only after configuring and verifying isolated serving.
+The browser tier, link visibility and link installation scope are required. An upload never changes the live version.
+
+## Personal settings and widgets
+
+Use the opaque workspace `binding` with the original revision for a queued
+preferences write. The server rejects a binding from another viewer, organization
+or artifact. On conflict, reload and let the viewer review their changes.
+
+`GET /api/v1/widgets` lists the caller's widgets (up to 100 per account).
+The service supports shortcuts, counters and toggles. It runs no app code.
+Read `GET /api/v1/widgets/:id/snapshot`. For counters and toggles, send
+`POST /api/v1/widgets/:id/actions/change` with `state_version` and a unique
+`Idempotency-Key`. Reuse that key for a retry of the same tap. Reload on 409.
+
+A widget spec can include `layout` with up to four `lines` (80 characters
+each), `button`, `on`, `off` (24 characters each), and counter-only integer
+`step` (1–10,000) and `goal` (1–1,000,000). The server resolves `{value}` and
+`{goal}` as plain text. No template code executes. Send `spec` and
+`expected_version` (the displayed `state_version`) to `PUT /api/v1/widgets/:id`
+to change the presentation without resetting the value. The behavior must
+stay the same. A stale version returns 409.
+
+An authenticated phone posts `app_artifact_id`, `widget_id` and a device UUID
+in `device` to `/api/v1/widgets/tokens`. The selection must belong to this
+user and app. Omitting the ID selects the latest widget for older clients. Store the returned bearer token in protected device storage. Send it
+with `X-Widget-Device` only for that widget's snapshot and change routes.
+The grant expires after 30 days. Reconnecting replaces the grant for that device.
+With an account session, use `DELETE /api/v1/widgets/:id/tokens` to disconnect
+all devices for the widget or `DELETE /api/v1/widgets/:id` to remove it and its grants.
+
+## Standalone Mac client
+
+The release operator can preview a package using
+`surfaces/allternit-desktop/native/app-helper/package-client.py` with
+`--name`, `--slug`, `--version`, `--build`, `--identity`, `--icon` and
+`--output`. Confirm the approved hosted slug, account access, icon,
+version, Developer ID Application certificate and output location. The
+helper must be current and universal. With separate signing approval, the
+`--sign` option packages and verifies a hardened Mac app. The packaged
+client ignores launch argument overrides and opens its signed HTTPS address.
+Use `--notarize-profile` with a local keychain profile to preview the archive
+name. After approval for that exact release and Apple submission, add both
+`--sign` and `--submit`. The operator tool waits for acceptance, staples and
+validates the ticket, checks Gatekeeper, then creates a ZIP and SHA-256 file.
+Test the archive on a clean Mac before separately approved distribution.
+Never embed account tokens or signing secrets.
+
+### Reading a widget metric
+
+Set `layout.metric` to 1–64 ASCII letters, numbers, underscores or hyphens.
+The snapshot reads only the owner's personal `widget.<metric>` record from
+a storage-enabled app. A missing or incompatible reading produces a null
+metric. Write a short string (100 characters), boolean, number or 1–24
+finite numbers as JSON. The source record must fit in 4096 bytes.
+`summary.metric.display` carries the latest value. An array also returns
+`chart` and `points`. Changing the metric invalidates device tokens. Keep AI
+and connector calls in the authenticated workspace with normal consent.
+
+
+### Additional widget readings and timed messages
+
+Set `layout.sources` to up to three more distinct metric names. The snapshot
+returns `summary.readings` keyed by name. Each key has the same limits and
+account checks as the primary metric. Source changes revoke phone access.
+Set `layout.timeline` to up to 24 objects with an RFC 3339 `at` and a plain
+`text` string of 1–80 characters. The latest due message appears when the
+snapshot refreshes. The spec also accepts these fields at the top level.
+Supply each field once. Remote URLs and executable actions are unsupported.
+
+### Private release controls
+
+The [private folder bridge](/api/app-bundles) receives the four
+`--allternit-app-` CSS variables for layout, space, radius and accent.
+Check `window.allternit.ready` and its capabilities before calling a method.
+Extra methods require a reviewed private release. A method name alone grants
+no authority. The host keeps account credentials, audio and chat history private.
+
+- Use `session.state()`, `setMode(mode)`, `stop()` and `resume()` on the
+  session object. `events(listener)` wraps subscribe and unsubscribe and
+  returns a cleanup function. `onTool(name, handler)` answers a user-confirmed,
+  pending host request using `session.toolResult`. Events are polled while visible.
+- Use `computer.status()` to check readiness, `computer.run(name, {}, options)`
+  to request a named job, then `computer.status(run_id)` or `computer.cancel(run_id)`.
+  Status carries no raw output. Use a stable `idempotency_key` per request.
+- Use `tasks.schedule(name, {}, at, key)` for one execution between one minute
+  and 90 days ahead. Use `tasks.list(filter)`, `tasks.cancel(id)` and
+  `tasks.retry(id, at)` for existing tasks. Only failed or missed jobs can
+  be retried. Job names resolve to owner-created instructions for this version.
+  Arbitrary page arguments and uploaded backend functions are excluded.
+- With `interpret_sheet`, `speech.status()` checks availability and
+  `speech.interpret()` opens the host experience. A successful response
+  contains only a sheet ID, elapsed time and manually shared text.
+
+The workspace sends authenticated JSON to
+`POST /api/v2/artifact-runtime/:id/control`. Use `{"op":"session.state"}`
+to read version, mode, stop status, daily limit and recent activity.
+Or use `gizzi app workspace <slug> --activity` to omit IDs and targets.
+The owner can configure a rolling 0–100 request limit. Execution starts
+disabled. Confirm mode changes, resume and each run. Reservations serialize
+per release. A repeated request key returns 409 and exhaustion returns 429.
+A reservation is separate from the scheduler. Check unknown outcomes before
+retrying. This is a request count, not a currency budget.

@@ -1656,7 +1656,7 @@ mod computer_agents_tests {
         let saved = crate::computer_history::save(
             &st.data_dir,
             "computer-1",
-            crate::computer_history::Step { id: uuid::Uuid::new_v4().to_string(), run_id: "run-f".into(), at: chrono::Utc::now().to_rfc3339(), label: "left click".into(), ok: true, thumbnail: None, snapshot: false },
+            crate::computer_history::Step { id: uuid::Uuid::new_v4().to_string(), run_id: "run-f".into(), at: chrono::Utc::now().to_rfc3339(), label: "left click".into(), ok: true, thumbnail: None, snapshot: false, event: None, actor: None },
             Some(png.into_inner()),
         )
         .unwrap();

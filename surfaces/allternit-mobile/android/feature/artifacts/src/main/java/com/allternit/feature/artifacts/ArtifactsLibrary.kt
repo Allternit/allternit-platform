@@ -311,6 +311,8 @@ fun ArtifactsLibraryScreen(
     initialArtifactId: String? = null,
     /** A studio session the composer just started (Artifacts redesign 6.2): the library opens straight into it. */
     initialStudio: StudioSession? = null,
+    appPane: (@Composable (String) -> Unit)? = null,
+    appChat: (@Composable (Boolean) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -375,7 +377,11 @@ fun ArtifactsLibraryScreen(
         if (officeOpen) { office({ officeOpen = false; reload() }); return }
     }
     openId?.let { id ->
-        V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
+        androidx.compose.runtime.key(id) {
+            AppWorkspaceHost(id, signedIn && id in appIds, appPane, appChat) {
+                V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
+            }
+        }
         return
     }
     fun startSession(kind: StudioKind, sessionKind: String? = null) {
@@ -901,6 +907,52 @@ internal fun ShelfAppDialog(link: String, name: String, onClose: () -> Unit) {
             }
             val pageUrl = if (link.startsWith("/")) ArtifactWeb.ORIGIN + link else link
             ArtifactPageWebView(PageSource.Url(pageUrl), Modifier.fillMaxSize(), appHost = android.net.Uri.parse(pageUrl).host)
+        }
+    }
+}
+
+@Composable
+private fun AppWorkspaceHost(id: String, enabled: Boolean, pane: (@Composable (String) -> Unit)?, chat: (@Composable (Boolean) -> Unit)?, app: @Composable () -> Unit) {
+    var available by remember { mutableStateOf(emptyList<String>()) }
+    var selected by remember { mutableStateOf("app") }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(enabled, attempt) {
+        failed = false
+        available = emptyList()
+        selected = "app"
+        if (!enabled || pane == null || chat == null) return@LaunchedEffect
+        when (val result = ArtifactsV2Client.workspace(id)) {
+            is ApiResult.Ok -> {
+                val snapshot = result.value.obj
+                val defaults = snapshot?.get("defaults").obj?.get("settings").obj
+                val start = snapshot?.get("preferences").obj?.get("settings").obj.str("start")
+                available = listOf("chat", "browser", "computer").filter { defaults.bool(it) == true }
+                selected = start?.takeIf { it in available } ?: "app"
+                failed = snapshot == null
+            }
+            else -> failed = true
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (failed) TextButton(onClick = { attempt++ }, modifier = Modifier.statusBarsPadding()) { Text("Retry workspace settings") }
+        if (available.isNotEmpty()) Row(Modifier.fillMaxWidth().statusBarsPadding()) {
+            for (name in listOf("app") + available) {
+                TextButton(onClick = { selected = name }, enabled = selected != name, modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text(name.replaceFirstChar { it.uppercase() })
+                }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            Box(if (selected == "app") Modifier.fillMaxSize() else Modifier.size(0.dp)) { app() }
+            if (selected != "app" && enabled && pane != null) {
+                androidx.activity.compose.BackHandler { selected = "app" }
+            }
+            if (enabled && "chat" in available && chat != null) chat(selected == "chat")
+            if (enabled && selected in available && selected != "chat" && pane != null) {
+                androidx.compose.runtime.key(selected) { pane(selected) }
+            }
         }
     }
 }

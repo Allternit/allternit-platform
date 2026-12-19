@@ -1,4 +1,5 @@
 import UIKit
+import WidgetKit
 @preconcurrency import UserNotifications
 
 /// Native push (APNs) for the iPhone app.
@@ -137,6 +138,7 @@ final class PushNotificationManager: NSObject {
         // was registered.
         SharedAccess.deleteReadToken()
         AppGroupStore.clearAll()
+        WidgetCenter.shared.reloadAllTimelines()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         // Live Activity tokens off the server, activities off the Lock Screen.
         await BotLiveActivityManager.willSignOut()

@@ -91,8 +91,10 @@ use crate::routes::runtime_relay::{
 use crate::services::audit::{write_audit_log, AuditEvent};
 use crate::{ApiError, ApiState};
 
-/// The fixed node action list (host-probe `ActionType`).
-pub const ACTION_TYPES: [&str; 7] = [
+/// The fixed node action list (host-probe `ActionType`). `wol.send` (target:
+/// a MAC) is the Wake-on-LAN packet allternit-api's `POST /computers/:id/wake`
+/// sends through a computer on the sleeping one's network (Control plan D8).
+pub const ACTION_TYPES: [&str; 8] = [
     "service.start",
     "service.stop",
     "service.restart",
@@ -100,6 +102,7 @@ pub const ACTION_TYPES: [&str; 7] = [
     "updates.install",
     "space.clean",
     "snippet.run",
+    "wol.send",
 ];
 pub const APPROVAL_PREFIX: &str = "ap1";
 pub const APPROVAL_TTL_SECS: i64 = 120;

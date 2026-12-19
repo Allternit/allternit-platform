@@ -417,6 +417,47 @@ fun ArtifactLiveWebView(
         }
     }
     val dark = c.bgPrimary.luminance() < 0.5f
+    // One system-selected document per request. No filesystem or media-library permission.
+    var pendingFile by remember { mutableStateOf<android.webkit.ValueCallback<Array<android.net.Uri>>?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var accepted by remember { mutableStateOf("*/*") }
+    fun finishFile(uri: android.net.Uri? = null) {
+        val callback = pendingFile
+        pendingFile = null
+        callback?.onReceiveValue(uri?.let { arrayOf(it) })
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        picking = false
+        if (pendingFile != null) {
+            val safe = uri?.takeIf {
+                it.scheme == "content" && android.provider.DocumentsContract.isDocumentUri(context, it) &&
+                    context.packageManager.resolveContentProvider(it.authority.orEmpty(), 0)?.applicationInfo?.uid
+                        ?.let { uid -> uid != android.os.Process.myUid() } == true
+            }
+            if (uri != null && safe == null) saveError = "Choose a file from the system document picker."
+            finishFile(safe)
+        }
+    }
+    if (pendingFile != null && !picking) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { finishFile() },
+            title = { Text("Share one file with this page?") },
+            text = { Text("The page or embedded content can read and upload the file you select. Only continue if you trust it.") },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { finishFile() }) { Text("Cancel") } },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    picking = true
+                    try {
+                        picker.launch(arrayOf(accepted))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        picking = false
+                        finishFile()
+                        saveError = "Document picker unavailable."
+                    }
+                }) { Text("Choose file") }
+            },
+        )
+    }
     val handlers = remember { LiveHandlers() }
     handlers.onClose = onClose
     handlers.onChat = onChat
@@ -429,6 +470,23 @@ fun ArtifactLiveWebView(
                     WebView(ctx).apply {
                         lockDown(js = true, domStorage = true)
                         settings.mediaPlaybackRequiresUserGesture = false
+                        webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onShowFileChooser(
+                                view: WebView,
+                                callback: android.webkit.ValueCallback<Array<android.net.Uri>>,
+                                params: android.webkit.WebChromeClient.FileChooserParams,
+                            ): Boolean {
+                                val page = android.net.Uri.parse(view.url.orEmpty())
+                                val expected = android.net.Uri.parse(route.url)
+                                if (route.editor || route.seed == null || !ArtifactWeb.isAppPage(page) ||
+                                    page.authority != expected.authority || page.encodedPath != expected.encodedPath ||
+                                    pendingFile != null || picking ||
+                                    params.mode != android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN) return false
+                                accepted = params.acceptTypes.singleOrNull()?.takeIf { it.contains('/') } ?: "*/*"
+                                pendingFile = callback
+                                return true
+                            }
+                        }
                         val origins = setOf(ArtifactWeb.ORIGIN)
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                             WebViewCompat.addWebMessageListener(this, "allternitClerk", origins) { _, _: WebMessageCompat, _, isMainFrame, reply: JavaScriptReplyProxy ->
@@ -477,6 +535,7 @@ fun ArtifactLiveWebView(
                         setDownloadListener { url, _, _, _, _ -> if (url.startsWith("https://")) openExternal(context, url) }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                finishFile()
                                 if (phase !is LivePhase.Ready) phase = LivePhase.Loading
                             }
                             override fun onPageFinished(view: WebView, url: String?) { phase = LivePhase.Ready }
@@ -506,7 +565,7 @@ fun ArtifactLiveWebView(
                         loadUrl(if (route.editor || route.url.contains("theme=")) route.url else "${route.url}${sep}theme=${if (dark) "dark" else "light"}")
                     }
                 },
-                onRelease = { it.destroy() },
+                onRelease = { finishFile(); it.destroy() },
             )
         }
         when (val p = phase) {

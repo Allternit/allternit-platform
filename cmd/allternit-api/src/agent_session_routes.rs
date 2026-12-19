@@ -16,7 +16,7 @@ use futures::Stream;
 use reqwest::Client;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tracing::warn;
 
@@ -431,6 +431,8 @@ struct GizziMessageInfo {
     model: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<GizziMessageError>,
+    #[serde(default, rename = "runtimeId", alias = "runtimeID")]
+    runtime_id: Option<String>,
     // Assistant run accounting (absent on user messages).
     #[serde(default, rename = "providerID")]
     provider_id: Option<String>,
@@ -590,6 +592,14 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
         metadata.insert(key, value);
     }
 
+    // A read-only projection keeps GET free of writes. New activity wakes an idle session.
+    if info.time.as_ref().and_then(|t| t.archived).is_none()
+        && info.time.as_ref().and_then(|t| t.updated.or(t.created)).is_some_and(|at|
+        at > 0 && chrono::Utc::now().timestamp_millis().saturating_sub(at) >= 604_800_000)
+        && crate::code_session_status::auto_settle(&mut metadata, "idle") {
+        metadata.insert("completedAt".into(), json!(updated_at));
+        metadata.insert("settleRule".into(), json!("idle"));
+    }
     crate::project_session_routes::overlay(db, &info.id, &mut metadata);
 
     json!({
@@ -908,6 +918,8 @@ fn run_telemetry(message: &GizziMessage) -> serde_json::Value {
     };
     let mut telemetry = json!({
         "modelId": model_id,
+        "runtimeId": info.runtime_id,
+        "successful": info.error.is_none() && info.time.as_ref().and_then(|t| t.completed).is_some(),
         "startedAt": started,
         "endedAt": ended,
         "usage": usage,
@@ -1594,6 +1606,15 @@ async fn update_session(
     }
     if let Some(ref s) = surface {
         payload.insert("surface".to_string(), json!(normalize_surface_for_gizzi(s)));
+    }
+    if let Some(fields) = body.metadata.as_ref().and_then(Value::as_object) {
+        let activity: serde_json::Map<String, Value> = fields.iter()
+            .filter(|(key, _)| matches!(key.as_str(), "snoozed" | "completed" | "settleRule" | "sideChatOf")
+                || key.starts_with("codeSwitch_"))
+            .map(|(key, value)| (key.clone(), value.clone())).collect();
+        if !activity.is_empty() {
+            payload.insert("codeActivity".into(), Value::Object(activity));
+        }
     }
 
     match gizzi_json::<GizziSessionInfo>(

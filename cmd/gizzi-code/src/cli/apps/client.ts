@@ -47,7 +47,7 @@ export class AppsError extends Error {
   }
 }
 
-export async function cloud<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function cloud<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
   const token = await cloudInferenceToken().catch(() => undefined)
   if (!token) throw new AppsError("unauthorized", 401, "Not signed in. Run `gizzi login`, or set ALLTERNIT_API_TOKEN.")
   let res: Response
@@ -57,6 +57,7 @@ export async function cloud<T>(method: string, path: string, body?: unknown): Pr
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${token}`,
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -146,6 +146,7 @@ private fun render(a: ArtifactV2, dark: Boolean): Render {
     val live = Render.Live(LiveRoute(ArtifactWeb.viewerUrl(a.id), ArtifactKinds.noun(a.kind).lowercase(), seed = a))
     return when (a.kind) {
         "page" -> when {
+            a.bodyFormat in setOf("app_bundle", "private_app_bundle") -> live
             trimmed.startsWith("https://") && !trimmed.contains('\n') -> Render.Page(PageSource.Url(trimmed))
             isMarkdown(a.bodyFormat) && !trimmed.startsWith("<") -> Render.Page(PageSource.Html(ArtifactHTML.markdown(body)))
             a.bodyFormat.contains("jsx") || a.bodyFormat.contains("react") || body.contains("type=\"module\"") -> live

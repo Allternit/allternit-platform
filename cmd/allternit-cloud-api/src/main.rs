@@ -307,6 +307,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("Scheduler service disabled");
     }
 
+    allternit_cloud_api::routes::apps_catalog::start_worker(state.db.clone());
+
     // Start cost tracking background task
     let cost_tracking_enabled = std::env::var("COST_TRACKING_ENABLED")
         .map(|v| v.parse::<bool>().unwrap_or(true))

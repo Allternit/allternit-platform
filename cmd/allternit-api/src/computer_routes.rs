@@ -1709,6 +1709,27 @@ fn user_holder(user: &AuthUser, headers: &axum::http::HeaderMap) -> Holder {
     }
 }
 
+/// The caller's name for Control's activity log.
+fn actor_label(user: &AuthUser) -> String {
+    user.name.clone().or_else(|| user.email.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Someone".to_string())
+}
+
+/// Write one Control event to the computer's history (Control step A3).
+fn record_control(state: &AppState, computer_id: &str, event: crate::computer_history::ControlEvent, actor: &str, detail: Option<&str>) {
+    crate::computer_history::record_control(&state.data_dir, computer_id, event, actor, detail);
+}
+
+/// "30 minutes", "2 hours".
+fn duration_words(secs: i64) -> String {
+    match secs / 60 {
+        m if m >= 60 && m % 60 == 0 => match m / 60 {
+            1 => "1 hour".to_string(),
+            h => format!("{h} hours"),
+        },
+        m => format!("{m} minutes"),
+    }
+}
+
 fn held_response(lease: &Lease) -> Response {
     (
         StatusCode::LOCKED,
@@ -1983,7 +2004,15 @@ async fn take_computer_control(
     })
     .await;
     match result {
-        Ok(Ok(Some(control))) => Json(json!({ "control": control })).into_response(),
+        Ok(Ok(Some(control))) => {
+            // Renewals keep `acquired_at`; only a fresh take is an event.
+            let fresh = chrono::DateTime::parse_from_rfc3339(&control.acquired_at)
+                .is_ok_and(|t| chrono::Utc::now().timestamp() - t.timestamp() <= 2);
+            if fresh {
+                record_control(&state, &control.computer_id, crate::computer_history::ControlEvent::Took, &actor_label(&user), None);
+            }
+            Json(json!({ "control": control })).into_response()
+        }
         Ok(Ok(None)) => ask_required_response(None),
         Ok(Err(TakeError::Held(held))) => held_response(&held),
         Ok(Err(TakeError::Db(e))) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2005,13 +2034,19 @@ async fn release_computer_control(
     }
     let releaser = user_holder(&user, &headers);
     let db = state.db.clone();
+    let computer_id = id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         lease::release(&conn, &id, &releaser, chrono::Utc::now().timestamp())
     })
     .await;
     match result {
-        Ok(Ok(released)) => Json(json!({ "released": released, "control": serde_json::Value::Null })).into_response(),
+        Ok(Ok(released)) => {
+            if released {
+                record_control(&state, &computer_id, crate::computer_history::ControlEvent::Released, &actor_label(&user), None);
+            }
+            Json(json!({ "released": released, "control": serde_json::Value::Null })).into_response()
+        }
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
@@ -2118,7 +2153,11 @@ async fn request_computer_control(
         Err(resp) => return resp,
     };
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    let asker = user_holder(&user, &headers);
+    let mut asker = user_holder(&user, &headers);
+    // Name the asker so the owner's alert and Requests say who it is.
+    if asker.label.is_none() {
+        asker.label = Some(actor_label(&user));
+    }
     let (db, user_id) = (state.db.clone(), user.user_id.clone());
     let (owner, may_ask) = {
         let (db, row, uid) = (db.clone(), computer.clone(), user_id.clone());
@@ -2167,7 +2206,12 @@ async fn request_computer_control(
         .await
     };
     match result {
-        Ok(Ok(handoff)) => Json(handoff_json(&handoff)).into_response(),
+        Ok(Ok(handoff)) => {
+            // A consent ask: history `asked` and an Allow/Decline alert to
+            // the people who answer it (owner, org and place admins).
+            crate::control_routes::announce_control_ask(state.db.clone(), state.data_dir.clone(), handoff.clone());
+            Json(handoff_json(&handoff)).into_response()
+        }
         Ok(Err(e)) => handoff_error_response(e),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
@@ -2251,13 +2295,33 @@ async fn answer_computer_handoff(
     })
     .await;
     match result {
-        Ok(Ok((handoff, grant, control))) => Json(json!({
-            "accepted": accept,
-            "handoff": handoff,
-            "grant": grant,
-            "control": control,
-        }))
-        .into_response(),
+        Ok(Ok((handoff, grant, control))) => {
+            use crate::computer_history::ControlEvent;
+            let who = actor_label(&user);
+            let asker = handoff.from.label.clone().unwrap_or_else(|| "them".to_string());
+            match (accept, handoff.is_consent()) {
+                (true, true) => {
+                    let detail = format!("{asker} for {}", duration_words(handoff.duration_secs.unwrap_or_default()));
+                    record_control(&state, &handoff.computer_id, ControlEvent::Allowed, &who, Some(&detail));
+                }
+                (false, true) => record_control(&state, &handoff.computer_id, ControlEvent::Declined, &who, Some(&asker)),
+                // A plain hand-off accepted: control changed hands.
+                (true, false) => {
+                    if let Some(lease) = &control {
+                        let taker = lease.holder.label.clone().unwrap_or_else(|| who.clone());
+                        record_control(&state, &handoff.computer_id, ControlEvent::Took, &taker, None);
+                    }
+                }
+                (false, false) => {}
+            }
+            Json(json!({
+                "accepted": accept,
+                "handoff": handoff,
+                "grant": grant,
+                "control": control,
+            }))
+            .into_response()
+        }
         Ok(Err(AnswerError::Forbidden)) => forbidden_response("Only the owner or a place admin can answer this ask."),
         Ok(Err(AnswerError::Handoff(e))) => handoff_error_response(e),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
@@ -2314,7 +2378,12 @@ async fn stop_computer_control_grant(
     })
     .await;
     match result {
-        Ok(Ok(Ok(grant))) => Json(grant).into_response(),
+        Ok(Ok(Ok(grant))) => {
+            let whose = grant.grantee_label.clone().unwrap_or_else(|| grant.grantee_id.clone());
+            let detail = format!("stopped {whose}'s control");
+            record_control(&state, &grant.computer_id, crate::computer_history::ControlEvent::Released, &actor_label(&user), Some(&detail));
+            Json(grant).into_response()
+        }
         Ok(Ok(Err(StopRefusal::Forbidden))) => forbidden_response("Only the owner, a place admin or the person it was given to can stop this."),
         Ok(Ok(Err(StopRefusal::NotFound))) => error_response(StatusCode::NOT_FOUND, "grant not found"),
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -2503,7 +2572,7 @@ async fn computer_upload_file(
         Some(id) => id,
         None => return error_response(StatusCode::BAD_REQUEST, "computer has no native_id"),
     };
-    crate::bot_desktop_input::upload_desktop_file_core(
+    let sent = crate::bot_desktop_input::upload_desktop_file_core(
         &state,
         sandbox_id,
         computer.os.as_deref().unwrap_or("linux"),
@@ -2512,7 +2581,11 @@ async fn computer_upload_file(
         file_query,
         body,
     )
-    .await
+    .await;
+    if sent.status().is_success() {
+        record_control(&state, &computer.id, crate::computer_history::ControlEvent::FilesSent, &actor_label(&user), None);
+    }
+    sent
 }
 
 /// Confirmation-policy gate shared by the `/api/v1/computers/:id/*` control
@@ -2680,7 +2753,11 @@ pub(crate) async fn start_computer(
 
     match computer.kind {
         ComputerKind::CloudDesktop | ComputerKind::Local => {
-            start_cloud_desktop(&state, &computer).await
+            let started = start_cloud_desktop(&state, &computer).await;
+            if started.status().is_success() {
+                record_control(&state, &computer.id, crate::computer_history::ControlEvent::Woke, &actor_label(&user), None);
+            }
+            started
         }
         _ => error_response(
             StatusCode::NOT_IMPLEMENTED,

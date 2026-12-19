@@ -438,6 +438,13 @@ struct ChatContentView: View {
                 messages: viewModel.messages
             )
         }
+        .overlay(alignment: .top) {
+            if voiceHost.presentation == .floating, let model = voiceHost.viewModel {
+                VoiceFloatingControls(host: voiceHost, model: model) {
+                    if let seconds = voiceHost.end() { viewModel.appendVoiceSummary(durationSeconds: seconds) }
+                }
+            }
+        }
         .voiceHostWiring(voiceHost, chat: viewModel)
         .fullScreenCover(item: $startedStudio) { session in
             ArtifactStudioView(studio: session)
@@ -575,6 +582,11 @@ struct ChatContentView: View {
         .sheet(item: $viewModel.cloudCreditsRequest) { request in
             CloudCreditsSheet(request: request)
         }
+        .onChange(of: viewModel.codeQuote) { _, quote in
+            guard let quote else { return }
+            inputText += (inputText.isEmpty ? "" : "\n") + quote + "\n"
+            viewModel.codeQuote = nil
+        }
         .onChange(of: viewModel.draftToRestore) { _, draft in
             // A send that never landed hands its text back so the user can
             // retry without retyping.
@@ -683,10 +695,20 @@ struct ChatContentView: View {
     /// One thread row (terminal or chat).
     @ViewBuilder
     private func threadRow(_ message: MessageRecord, hostedRun: PhoneTaskCardModel?) -> some View {
+        if let change = message.codeTransition, viewModel.codeSelections.isEmpty {
+            Text(change).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
         if isTerminal {
             terminalRow(message)
         } else {
             messageRow(message, hostedRun: hostedRun)
+        }
+        ForEach(viewModel.codeSelections.filter { event in
+            event.after == message.id || (!viewModel.messages.contains { $0.id == event.after } &&
+                event.position > 0 && event.position <= viewModel.messages.count &&
+                viewModel.messages[event.position - 1].id == message.id)
+        }, id: \.self) { event in
+            Text(event.label).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         }
     }
 
@@ -851,7 +873,7 @@ struct ChatContentView: View {
 
             // Quick voice bar while a voice conversation runs. It keeps its
             // place (hidden) under full voice, where the orb travels to and from.
-            if voiceHost.presentation != .none, let voiceModel = voiceHost.viewModel {
+            if voiceHost.presentation != .none, voiceHost.presentation != .floating, let voiceModel = voiceHost.viewModel {
                 VoiceQuickBar(
                     viewModel: voiceModel,
                     bot: chatBot,

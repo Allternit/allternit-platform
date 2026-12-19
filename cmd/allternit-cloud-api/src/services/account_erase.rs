@@ -52,6 +52,8 @@ pub const RETAIN: &[(&str, &str)] = &[
     ("voice_billing_periods", "finance: voice invoices, unbilled ones closed"),
     ("inference_usage", "finance: token counts and cost, no content"),
     ("platform_org_policies", "organization settings, keyed by org; the spend alert address belongs to the org"),
+    ("catalog_app_releases", "immutable release audit including the publishing staff ID (migration 202)"),
+    ("app_bundles", "published catalog dependencies only, owner cleared after private bundles are deleted"),
     ("artifact_versions", "versions of other people's artifacts, author cleared"),
     ("drive_google_cleanup", "pending revoke/delete queue: it must outlive the account so the worker can revoke the Google grant and delete the copies, then it deletes each row"),
 ];
@@ -196,6 +198,14 @@ pub const ERASE: &[(&str, &str)] = &[
     ("platform_accounts", PROJECT),
     ("platform_projects", OWNER_USER),
     // Artifacts. Comments and suggestions on other people's artifacts go too.
+    // Remove account-specific access before the parent artifacts and bundles.
+    // Receipts, private leases and the host release history cascade.
+    ("app_agent_sessions", "viewer = $1"),
+    ("app_install_jobs", USER),
+    ("catalog_requests", USER),
+    ("private_app_releases", OWNER),
+    ("app_bundle_hosts", OWNER),
+    ("app_blob_owners", OWNER),
     ("artifact_comments", "author_id = $1"),
     ("artifact_suggestions", "author_id = $1"),
     ("artifact_shares", "principal_type = 'user' AND principal_id = $1"),
@@ -383,6 +393,12 @@ pub const ERASE: &[(&str, &str)] = &[
 /// Clears the user from rows that stay: kept records, and work that belongs to
 /// someone else. Runs after [`ERASE`], in the same transaction.
 const SCRUB: &[&str] = &[
+    // Never invalidate an immutable release or another account's installed version.
+    // The private upload and its file rows go away after its host and leases.
+    "DELETE FROM app_bundles b WHERE owner_id = $1
+        AND NOT EXISTS (SELECT 1 FROM catalog_app_releases r WHERE r.bundle_id = b.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_versions v WHERE v.bundle_id = b.id)",
+    "UPDATE app_bundles SET owner_id = 'deleted' WHERE owner_id = $1",
     // Requests and corrections in another person's conversation stay readable to
     // that person; only who asked for or wrote them goes.
     "UPDATE interpret_reviews SET requester_id = 'deleted' WHERE requester_id = $1",
@@ -1035,6 +1051,22 @@ mod tests {
         erase_rows(&db, "owner_b").await.unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM hosted_sites").await, 0, "the site goes with its owner");
         assert_eq!(count(&db, "SELECT count(*) FROM svc_requests").await, 0);
+        drop_db(db, &base, &name).await;
+    }
+
+    #[tokio::test]
+    async fn erase_private_uploads_without_breaking_a_published_catalog_release() {
+        let Some((db, base, name)) = migrated_db().await else { return };
+        db.execute("INSERT INTO users(id,email,name) VALUES ('staff','staff@example.test','Staff'),('other','other@example.test','Other');
+            INSERT INTO app_bundles(id,owner_id,entry) VALUES ('private','staff','index.html'),('shared','staff','index.html'),('other','other','index.html');
+            INSERT INTO catalog_apps(id,slug,name,icon_set,category,blurb) VALUES ('cat','sample','Sample','inbox','mail','Mail');
+            INSERT INTO catalog_app_releases(app_id,version,bundle_id,tier,manifest,published_by,entry_html)
+            VALUES ('cat','1.0.0','shared','app','{}','staff','<main>Test</main>');").await.unwrap();
+        erase_rows(&db, "staff").await.unwrap();
+        erase_rows(&db, "staff").await.unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM app_bundles WHERE id='private' OR owner_id='staff'").await, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM app_bundles WHERE id='other' AND owner_id='other'").await, 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM catalog_app_releases r JOIN app_bundles b ON b.id=r.bundle_id WHERE b.owner_id='deleted'").await, 1);
         drop_db(db, &base, &name).await;
     }
 

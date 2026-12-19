@@ -1,6 +1,72 @@
 {
   "features": [
     {
+      "id": "feature:account-app-workspace",
+      "label": "Account app workspace settings",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload and private site shortcuts.",
+      "touches": [
+        "allternit-ai/src/app-host",
+        "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
+        "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
+        "allternit-ai/src/lib/artifacts/runtime/types.ts",
+        "allternit-ai/src/lib/automation-api.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_agent_control.rs",
+        "allternit-ai/src/components/artifacts/runtime/PrivateBundleFrame.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/private_app_runtime.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_bundle_serve.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/user_files.rs",
+        "allternit/surfaces/allternit-mobile/host-distribution",
+        "allternit-ai/app-host-worker/src",
+        "allternit-ai/src/components/artifacts/viewers.tsx",
+        "allternit-ai/src/lib/artifacts/bundle-url.ts",
+        "allternit-ai/src/hooks/useInstallApp.ts",
+        "allternit-ai/src/lib/artifacts/runtime/api.ts",
+        "allternit-ai/src/lib/feature-flags.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
+        "allternit/surfaces/allternit-desktop/native/app-helper",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_widgets.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/views/library",
+        "allternit-ai/src/components/ai-elements"
+      ],
+      "evidence": [
+        "allternit-ai/src/app-host/AppWorkspace.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+        "allternit/surfaces/docs/guides/app-workspaces.mdx"
+      ]
+    },
+    {
+      "id": "feature:code-session-tools",
+      "label": "Code session tools",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Review brain and runtime changes, group sessions and open side chat, device and pull request panes.",
+      "evidence": ["allternit-ai/src/views/code/SessionToolPanes.tsx", "allternit/surfaces/docs/code/session-tools.mdx"],
+      "touches": [
+        "allternit-ai/src/views/code",
+        "allternit-ai/src/lib/agents/mode-session-store.ts",
+        "allternit-ai/src/shell/rail/code-session-actions.tsx",
+        "allternit-ai/src/fabric-session/phone/screens/PhoneCodeSessionsView.tsx",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit-ai/src/views/code/session-switches.ts",
+        "allternit/cmd/allternit-api/src/code_session_status.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-activity.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/linked-prs.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/code-review.ts",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/session.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Code",
+        "allternit/surfaces/allternit-mobile/android/feature/code",
+        "allternit/surfaces/docs/api/code-session-review.mdx",
+        "allternit/surfaces/docs/code/session-tools.mdx"
+      ]
+    },
+    {
       "id": "feature:thread-subscriptions",
       "label": "Choose a coding subscription per thread",
       "product": "product:ai-allternit",
@@ -749,10 +815,15 @@
       "label": "Speech: conversation and dictation",
       "product": "product:voice",
       "status": "building",
-      "description": "Talk to agents by voice on any device, with a full-screen orb mode and an in-session call bar.",
+      "description": "Talk to agents by voice on any device, with full-screen, docked and floating voice controls.",
       "touches": [
         "allternit-ai/src/components/voice",
         "allternit-ai/src/lib/voice",
+        "allternit/surfaces/allternit-desktop/src/main/voice-float.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/Voice/VoiceHost.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/docs/guides/voice.mdx",
+        "allternit/surfaces/docs/surfaces/voice.mdx",
         "allternit/cmd/allternit-api/src/voice_*",
         "allternit/cmd/allternit-cloud-api/src/routes/voice_*",
         "allternit/services/voice",
@@ -834,6 +905,41 @@
         "allternit/surfaces/docs/guides/bot-voice-on-linked-phone.mdx",
         "allternit/surfaces/docs/guides/voice-call-runtime-routes.mdx",
         "allternit/surfaces/docs/tools/voice-calls.mdx"
+      ]
+    },
+    {
+      "id": "feature:screen-guidance",
+      "label": "Point out a control in the computer viewer",
+      "evidence": [
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit-ai/src/components/computers/AgentCursorOverlay.tsx"
+      ],
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "Show a temporary ring over a labelled zoom observation without moving the real pointer.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset/adapter.ts",
+        "allternit/cmd/gizzi-code/src/runtime/session/prompt/computer-use.txt",
+        "allternit-ai/src/components/computers/AgentCursorOverlay.tsx",
+        "allternit-ai/src/components/voice",
+        "allternit-ai/src/lib/voice",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/ViewModels/VoiceModeViewModel.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/surfaces/docs/guides/voice.mdx",
+        "allternit/surfaces/docs/surfaces/voice.mdx",
+        "allternit-ai/src/lib/agent-cursor",
+        "allternit/surfaces/allternit-mobile/ios/Features/ACI/Views/ACIAgentRunView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/computer",
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/surfaces/docs/tools/computer-use.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-16",
+          "note": "Quick and full voice can request guidance for one spoken turn. Reuse the authorized zoom path and masked step. Guidance does not grant input or change session permissions."
+        }
       ]
     },
     {

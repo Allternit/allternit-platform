@@ -162,7 +162,9 @@ struct ArtifactsLibraryView: View {
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
         .fullScreenCover(item: $openArtifact) { summary in
-            V2ArtifactView(artifactId: summary.id, initialTitle: summary.title, startOnShare: openOnShare)
+            ArtifactWorkspaceHost(id: summary.id, enabled: appIds.contains(summary.id) && !openOnShare) {
+                V2ArtifactView(artifactId: summary.id, initialTitle: summary.title, startOnShare: openOnShare)
+            }
         }
         .fullScreenCover(item: $openedApp) { app in
             AppsOpenedView(app: app) { openedApp = nil }
@@ -573,7 +575,7 @@ struct ArtifactsLibraryView: View {
 
     /// Artifact ids that are apps (the apps shelf rows made from an artifact).
     private var appIds: Set<String> {
-        Set(appsModel.yours.filter { $0.kind == "artifact" }.map(\.slug))
+        Set(appsModel.yours.filter { $0.kind == "artifact" }.map(\.ref))
     }
 
     /// The Apps chip lists only apps.
@@ -847,7 +849,7 @@ struct ArtifactsLibraryView: View {
             summary: summary,
             layout: layout,
             archived: store.archived,
-            appRow: appsModel.yours.first { $0.kind == "artifact" && $0.slug == summary.id },
+            appRow: appsModel.yours.first { $0.kind == "artifact" && $0.ref == summary.id },
             pinned: pinsStore.isPinned(summary.id),
             onOpen: {
                 Haptics.light()
@@ -858,9 +860,9 @@ struct ArtifactsLibraryView: View {
                 openOnShare = true
                 openArtifact = summary
             },
-            onInstallApp: { if let row = appsModel.yours.first(where: { $0.kind == "artifact" && $0.slug == summary.id }) { appsModel.requestInstall(row) } },
+            onInstallApp: { if let row = appsModel.yours.first(where: { $0.kind == "artifact" && $0.ref == summary.id }) { appsModel.requestInstall(row) } },
             onCopyAppLink: {
-                if let link = appsModel.yours.first(where: { $0.kind == "artifact" && $0.slug == summary.id })?.link {
+                if let link = appsModel.yours.first(where: { $0.kind == "artifact" && $0.ref == summary.id })?.link {
                     UIPasteboard.general.string = link
                     notice = "App link copied."
                 } else {
@@ -1342,6 +1344,68 @@ private struct ArtifactsIntroHero: View {
         for n in 1...3 {
             withAnimation(PolishTokens.base) { shown = n }
             try? await Task.sleep(nanoseconds: 450_000_000)
+        }
+    }
+}
+
+struct ArtifactWorkspaceHost<Content: View>: View {
+    let id: String
+    let enabled: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var panes: [String] = []
+    @State private var selected = "app"
+    @State private var session: String?
+    @State private var browserURL: URL?
+    @State private var goal: String?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if failed {
+                Button("Retry workspace settings") { attempt += 1 }
+            } else if !panes.isEmpty {
+                Picker("App workspace", selection: $selected) {
+                    ForEach(["app"] + panes, id: \.self) { pane in
+                        Text(pane.capitalized).tag(pane)
+                    }
+                }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
+            }
+            ZStack {
+                content().opacity(selected == "app" ? 1 : 0)
+                    .allowsHitTesting(selected == "app").accessibilityHidden(selected != "app")
+                switch selected {
+                case "chat":
+                    ChatView(selectedSessionId: $session, isSidebarOpen: Binding(
+                        get: { false }, set: { if $0 { selected = "app" } }))
+                case "browser":
+                    if let goal {
+                        ACIAgentRunView(goal: goal, onExit: { self.goal = nil })
+                            .onDisappear { self.goal = nil }
+                    } else if let browserURL {
+                        ACIWebBrowserView(initialURL: browserURL, onExit: { self.browserURL = nil },
+                                          onStartAgentRun: { goal = $0 })
+                    } else {
+                        ACIBrowserLanding(onOpen: { browserURL = $0 }, onRunGoal: { goal = $0 })
+                    }
+                case "computer":
+                    ACIComputersPane(onMenu: { selected = "app" })
+                default: EmptyView()
+                }
+            }
+        }
+        .task(id: "\(enabled)-\(attempt)") {
+            failed = false
+            selected = "app"
+            panes = []
+            guard enabled else { return }
+            do {
+                let value = try await ArtifactsV2Client.shared.appWorkspace(id: id)
+                guard !Task.isCancelled, let d = value.defaults?.settings else { return }
+                panes = [("chat", d.chat), ("browser", d.browser), ("computer", d.computer)]
+                    .filter { $0.1 }.map { $0.0 }
+                if let start = value.preferences?.settings.start, panes.contains(start) { selected = start }
+            } catch { if !Task.isCancelled { failed = true } }
         }
     }
 }

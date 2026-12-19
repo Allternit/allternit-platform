@@ -683,6 +683,21 @@ pub fn push_path(runtime_id: &str) -> String {
 /// of truth and every surface also reads it.
 pub fn push_to_owner(owner: &str, data: Value) {
     let secret = crate::relay_auth::process_secret();
+    let paired = crate::relay_auth::RelaySecret::paired_owner(secret.as_ref());
+    if paired.as_deref().is_some_and(|p| p != owner) {
+        let kind = data.get("kind").and_then(Value::as_str).unwrap_or("");
+        tracing::debug!(%kind, "aci push skipped: the runtime is paired to another account");
+        return;
+    }
+    push_from_runtime(data);
+}
+
+/// Send one push through cloud-api in the background, signed as this
+/// runtime (the same send as [`push_to_owner`], without its owner check).
+/// cloud-api decides who gets it: the runtime's paired owner, and for a
+/// `control_request` also the `recipients` it can verify (Control step A3).
+pub fn push_from_runtime(data: Value) {
+    let secret = crate::relay_auth::process_secret();
     let token = crate::relay_auth::RelaySecret::device_token(secret.as_ref());
     let paired = crate::relay_auth::RelaySecret::paired_owner(secret.as_ref());
     let runtime_id = crate::relay_auth::RelaySecret::runtime_id(secret.as_ref());
@@ -691,10 +706,6 @@ pub fn push_to_owner(owner: &str, data: Value) {
         tracing::debug!(%kind, "aci push skipped: this runtime isn't paired");
         return;
     };
-    if paired != owner {
-        tracing::debug!(%kind, "aci push skipped: the runtime is paired to another account");
-        return;
-    }
     let bot = data.get("run_id").and_then(Value::as_str).and_then(|r| crate::computer_toolset::run_actor(r).name);
     let Ok(body) = serde_json::to_vec(&push_payload(data, bot.as_deref())) else { return };
     let path = push_path(&runtime_id);

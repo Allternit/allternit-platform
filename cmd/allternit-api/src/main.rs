@@ -1011,6 +1011,19 @@ async fn main() {
         });
     }
 
+    // Control (A3): sample computer health for Overview every 5 minutes and
+    // write `expired` to history when a control grant's time runs out.
+    {
+        let state = Arc::clone(&state);
+        let mut shutdown_rx = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = shutdown_rx.recv() => {}
+                _ = allternit_api::control_routes::run_sampler(state) => {}
+            }
+        });
+    }
+
     // MCP Events client lifecycle: refresh subscriptions before they lapse, resume after
     // re-auth, unsubscribe when a connector is removed or its OAuth grant revoked.
     {
