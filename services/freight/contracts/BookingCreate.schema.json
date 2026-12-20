@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "plan_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Plan Id",
+      "type": "string"
+    },
+    "shipment_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Shipment Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "plan_id",
+    "shipment_id"
+  ],
+  "title": "BookingCreate",
+  "type": "object"
+}

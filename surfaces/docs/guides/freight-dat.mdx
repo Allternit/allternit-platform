@@ -1,0 +1,65 @@
+---
+title: Freight and DAT One on iPhone
+description: Operator-consented DAT sign-in and visible-load intake for the Freight MCP app. Integration in development, not a released feature.
+---
+
+<Warning>
+This integration is in development. The native bridge and standalone Freight
+service have not passed an authorized DAT account test or been released to
+TestFlight. Do not send a customer the existing App Store app expecting this flow.
+</Warning>
+
+## Intended iPhone flow
+
+1. Connect Allternit to your own computer/runtime where Freight is installed.
+   The iPhone runs the interface; route/cargo solvers run on that connected
+   runtime. No Windows installation is required to use the phone interface,
+   but a reachable, authenticated Freight runtime is required.
+2. Add the carrier runtime's explicit HTTPS Freight MCP URL and complete owner
+   OAuth consent. Open its Freight app. A loopback URL such as
+   `http://127.0.0.1:8768/mcp/` is rejected by Allternit's production connector
+   policy; it is only a standalone development endpoint. Do not relax the policy.
+3. Tap **Open DAT sign-in** and approve opening DAT in Allternit's Browser.
+   Enter your DAT credentials and complete MFA yourself. Signing into Safari
+   or the separate DAT mobile app does not sign in this browser.
+4. Open your desired load search, return to Freight and tap **Capture visible
+   results**. Approve sending the bounded fields to the connected Freight app.
+5. Inspect the captured offers and their source, freshness and missing facts.
+   Results are always partial. Unloaded rows are excluded, availability remains
+   unverified and missing cargo dimensions/terms are never inferred.
+
+Written DAT automation approval is required. The service's source policy must
+reference that approval. No DAT credentials, cookies, page HTML or screenshots
+are sent to Freight. Only recognized load ID, route, quoted rate, broker and
+equipment columns are read. There is no model extraction fallback or automatic
+search loop. Unknown layouts, sign-in pages and challenges stop intake.
+
+DAT's [browser requirements](https://one.support.dat.com/dat-system-requirements-21ccdbab)
+list Safari for iOS tablets; this is not confirmation of DAT compatibility with
+Allternit's embedded iPhone browser. That exact flow requires account testing.
+
+## Runtime setup for developers
+
+Freight's source is the separate `allternit-freight` workspace project. Use its
+locked Python environment and the API/installation guide in that project; this
+native change does not install or publish its service. Configure `dat_one` with
+`dat_browser`, an approval reference, short retention and model/export access
+disabled. Keep the service listener on loopback behind the carrier runtime's explicitly
+configured HTTPS reverse proxy. The OAuth issuer must match that HTTPS origin.
+This change does not provision hosting or enable private-address connectors;
+never use a public tunnel as a substitute for a carrier deployment.
+
+The iPhone MCP host advertises experimental capability
+`allternit.freightDat.version = 1`. Only `ui://freight/dispatch` may request
+`ui/freight-dat/open` or `ui/freight-dat/capture`; each request asks the person.
+Capture runs a fixed script in the browser's isolated content world, checks the
+HTTPS DAT origin and sends a bounded `DatSnapshot` directly through app-only
+`freight_dat_ingest_snapshot` on that connector. Source data does not become chat
+or model context. The backend validates every row before committing the batch.
+
+The capability is not a generic JavaScript evaluator or bot RPC. Other hosts
+must use their supported local-browser path; a phone host without the capability
+shows an explicit unavailable state. No synthetic fallback is used for DAT.
+
+Planning and booking remain a sandbox: real vehicle measurements, road routing,
+carrier commitments and pilot verification are still required before operations.

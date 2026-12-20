@@ -1,0 +1,5 @@
+# Preview only. Set FREIGHT_DOMAIN to the carrier-approved public hostname.
+# No access log: OAuth codes, query strings and source data must not be logged.
+{$FREIGHT_DOMAIN} {
+    reverse_proxy 127.0.0.1:8768
+}

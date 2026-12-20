@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "reference": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Reference",
+      "type": "string"
+    },
+    "confidence": {
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "status": {
+      "enum": [
+        "extracted",
+        "operator_verified",
+        "source_verified",
+        "unknown"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "reference",
+    "confidence",
+    "status"
+  ],
+  "title": "Evidence",
+  "type": "object"
+}

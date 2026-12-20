@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "DatCell": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Key",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 512,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "DatCell",
+      "type": "object"
+    },
+    "DatGrid": {
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "items": {
+            "$ref": "#/$defs/DatCell"
+          },
+          "maxItems": 30,
+          "title": "Headers",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/DatCell"
+            },
+            "maxItems": 30,
+            "type": "array"
+          },
+          "maxItems": 200,
+          "title": "Rows",
+          "type": "array"
+        },
+        "truncated": {
+          "default": true,
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "headers",
+        "rows"
+      ],
+      "title": "DatGrid",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "origin": {
+      "const": "https://one.dat.com",
+      "title": "Origin",
+      "type": "string"
+    },
+    "challenge": {
+      "title": "Challenge",
+      "type": "boolean"
+    },
+    "password": {
+      "title": "Password",
+      "type": "boolean"
+    },
+    "grids": {
+      "items": {
+        "$ref": "#/$defs/DatGrid"
+      },
+      "maxItems": 4,
+      "title": "Grids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "origin",
+    "challenge",
+    "password",
+    "grids"
+  ],
+  "title": "DatSnapshot",
+  "type": "object"
+}

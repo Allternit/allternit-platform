@@ -1,0 +1,81 @@
+{
+  "synthetic": true,
+  "vehicles": [
+    {
+      "id": "synthetic-van-1",
+      "cargo": {
+        "x_mm": 0,
+        "y_mm": 0,
+        "z_mm": 0,
+        "length_mm": 3700,
+        "width_mm": 1780,
+        "height_mm": 1900
+      },
+      "obstacles": [
+        {
+          "x_mm": 1500,
+          "y_mm": 0,
+          "z_mm": 0,
+          "length_mm": 900,
+          "width_mm": 230,
+          "height_mm": 300
+        }
+      ],
+      "door_width_mm": 1500,
+      "door_height_mm": 1800,
+      "front_axle_x_mm": -1000,
+      "rear_axle_x_mm": 2500,
+      "tare_front_g": 1400000,
+      "tare_rear_g": 1200000,
+      "front_rating_g": 1900000,
+      "rear_rating_g": 2400000,
+      "gvwr_g": 4100000,
+      "payload_g": 1400000,
+      "securement_verified": null,
+      "equipment": "cargo_van",
+      "location": null,
+      "driver_available_until": null,
+      "cost_cents_per_km": 35,
+      "labor_cents_per_hour": 2500,
+      "evidence": {}
+    },
+    {
+      "id": "synthetic-van-2",
+      "cargo": {
+        "x_mm": 0,
+        "y_mm": 0,
+        "z_mm": 0,
+        "length_mm": 3700,
+        "width_mm": 1780,
+        "height_mm": 1900
+      },
+      "obstacles": [
+        {
+          "x_mm": 1500,
+          "y_mm": 0,
+          "z_mm": 0,
+          "length_mm": 900,
+          "width_mm": 230,
+          "height_mm": 300
+        }
+      ],
+      "door_width_mm": 1500,
+      "door_height_mm": 1800,
+      "front_axle_x_mm": -1000,
+      "rear_axle_x_mm": 2500,
+      "tare_front_g": 1400000,
+      "tare_rear_g": 1200000,
+      "front_rating_g": 1900000,
+      "rear_rating_g": 2400000,
+      "gvwr_g": 4100000,
+      "payload_g": 1400000,
+      "securement_verified": null,
+      "equipment": "cargo_van",
+      "location": null,
+      "driver_available_until": null,
+      "cost_cents_per_km": 35,
+      "labor_cents_per_hour": 2500,
+      "evidence": {}
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "$defs": {
+    "SearchIntent": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/-]+$",
+          "title": "Source",
+          "type": "string"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string"
+        },
+        "equipment": {
+          "title": "Equipment",
+          "type": "string"
+        },
+        "horizon_end": {
+          "format": "date-time",
+          "title": "Horizon End",
+          "type": "string"
+        },
+        "vehicle_ids": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:@/-]+$",
+            "type": "string"
+          },
+          "title": "Vehicle Ids",
+          "type": "array"
+        },
+        "priority": {
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "deadline": {
+          "format": "date-time",
+          "title": "Deadline",
+          "type": "string"
+        },
+        "permission_profile": {
+          "title": "Permission Profile",
+          "type": "string"
+        },
+        "dedupe_key": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/-]+$",
+          "title": "Dedupe Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "region",
+        "equipment",
+        "horizon_end",
+        "vehicle_ids",
+        "priority",
+        "deadline",
+        "permission_profile",
+        "dedupe_key"
+      ],
+      "title": "SearchIntent",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "intent": {
+      "$ref": "#/$defs/SearchIntent"
+    },
+    "vehicle_state": {
+      "enum": [
+        "OFF_DUTY",
+        "AVAILABLE_TOMORROW",
+        "AVAILABLE_WITHIN_6H",
+        "AVAILABLE_WITHIN_2H",
+        "EMPTY_SEEKING",
+        "PARTIAL_SEEKING",
+        "FULL_IN_TRANSIT",
+        "NEAR_FINAL_DROP"
+      ],
+      "title": "Vehicle State",
+      "type": "string"
+    },
+    "trigger": {
+      "default": "manual",
+      "enum": [
+        "timer",
+        "manual",
+        "alert"
+      ],
+      "title": "Trigger",
+      "type": "string"
+    },
+    "source_error": {
+      "default": "none",
+      "enum": [
+        "none",
+        "transient",
+        "auth_challenge"
+      ],
+      "title": "Source Error",
+      "type": "string"
+    },
+    "resume_after_review": {
+      "default": false,
+      "title": "Resume After Review",
+      "type": "boolean"
+    },
+    "review_evidence": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Review Evidence"
+    }
+  },
+  "required": [
+    "intent",
+    "vehicle_state"
+  ],
+  "title": "PulseRequest",
+  "type": "object"
+}
