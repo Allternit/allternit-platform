@@ -1,0 +1,11 @@
+{
+  "kind": "approval",
+  "event": "consent",
+  "subject": "machine_control",
+  "machine_id": "cmp_01JF8X2M4Q",
+  "run_mode": "bare_metal",
+  "caller_kind": "human",
+  "person_proof": "desktop",
+  "presence_proof": true,
+  "presence": "verified"
+}

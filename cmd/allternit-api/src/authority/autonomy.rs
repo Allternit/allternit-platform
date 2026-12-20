@@ -27,9 +27,21 @@
 //!   and web/phone sessions). The result is on the consent receipt (`presence`) and the row
 //!   (`presence_proof` = 1 only when verified).
 //!
-//! `GET /api/v1/kernel/autonomy` answers `{ ok, level, set_at, consent_receipt_id }` for any
-//! caller of the account (read-only; a run may read the level it runs under).
+//! `GET /api/v1/kernel/autonomy` answers `{ ok, level, set_at, consent_receipt_id, machine_control }`
+//! for any caller of the account (read-only; a run may read the level it runs under).
+//!
+//! **Machine control (PLAN-2026-12-19 D9).** The same receipt, with `subject: "machine_control"`,
+//! `machine_id` and `run_mode` (`bare_metal` | `guest` | `hosted`), is the root consent "Give
+//! AllternitOS control of this machine". `PUT` with `{ "subject": "machine_control", "machine_id",
+//! "run_mode" }` writes it; `{ "subject": "machine_control", "machine_id", "event": "revoke" }`
+//! revokes it. Same person-only gates and presence rules as a level change (the presence proof is
+//! bound to [`machine_presence_bound`] instead of a level). No new table: the newest
+//! machine_control receipt for a machine in the account's chain decides ([`machine_consent`]); it
+//! is live when it is a consent, gone after a revoke. A body with no `subject` (or
+//! `autonomy_level`) is a level change, exactly as before. The lease gate that reads it is in
+//! [`super::leases`] and [`super::check::machine_control_gate`] (enforce refuses, shadow logs).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use allternit_authority::policy::is_human_only;
@@ -62,6 +74,12 @@ pub const DEFAULT_LEVEL: AutonomyLevel = AutonomyLevel::AskFirst;
 pub const ROUTE_PATH: &str = "/api/v1/kernel/autonomy";
 /// The only method that changes the level; part of the signed presence data.
 const PUT_METHOD: &str = "PUT";
+/// `subject` of a level change (also what an omitted `subject` means).
+pub const SUBJECT_AUTONOMY_LEVEL: &str = "autonomy_level";
+/// `subject` of the root consent to let AllternitOS control one machine (D9).
+pub const SUBJECT_MACHINE_CONTROL: &str = "machine_control";
+/// Longest `machine_id` a consent accepts (computer ids are far shorter).
+const MAX_MACHINE_ID: usize = 200;
 
 /// What the PUT's presence proof said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +105,17 @@ impl Presence {
 /// Read the presence header of a level change to `level`. `secret` is the per-launch Desktop
 /// human-proof secret (`None` outside Desktop, where any proof sent is `Invalid`).
 pub fn presence_for(headers: &HeaderMap, level: AutonomyLevel, secret: Option<&str>, now: i64) -> Presence {
+    presence_bound(headers, level_str(level), secret, now)
+}
+
+/// The value a machine-control consent or revoke presence proof is bound to (in place of the
+/// level): `machine_control:<consent|revoke>:<machine_id>`.
+pub fn machine_presence_bound(event: &str, machine_id: &str) -> String {
+    format!("{SUBJECT_MACHINE_CONTROL}:{event}:{machine_id}")
+}
+
+/// [`presence_for`] over any bound value (a level, or [`machine_presence_bound`]).
+fn presence_bound(headers: &HeaderMap, bound: &str, secret: Option<&str>, now: i64) -> Presence {
     let Some(raw) = headers.get(presence::PRESENCE_PROOF_HEADER) else {
         return Presence::Absent;
     };
@@ -96,7 +125,7 @@ pub fn presence_for(headers: &HeaderMap, level: AutonomyLevel, secret: Option<&s
     };
     match secret {
         _ if proof.is_empty() => Presence::Absent,
-        Some(secret) if presence::verify_autonomy(secret, proof, PUT_METHOD, ROUTE_PATH, level_str(level), now) => Presence::Verified,
+        Some(secret) if presence::verify_autonomy(secret, proof, PUT_METHOD, ROUTE_PATH, bound, now) => Presence::Verified,
         _ => Presence::Invalid,
     }
 }
@@ -233,6 +262,146 @@ pub fn set_with_consent(db: &DbHandle, signer: &ReceiptSigner, change: Change<'_
     Ok(AutonomyState { level: to, set_at: Some(set_at), consent_receipt_id: Some(receipt_id) })
 }
 
+// ---- D9: machine_control consent (CONTRACT.md 4.4) ----
+
+/// Where AllternitOS runs when it controls the machine (D9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunMode {
+    /// AllternitOS owns the hardware (the OS image).
+    BareMetal,
+    /// AllternitOS in a VM on another OS.
+    Guest,
+    /// The Desktop app on the user's own OS.
+    Hosted,
+}
+
+impl RunMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunMode::BareMetal => "bare_metal",
+            RunMode::Guest => "guest",
+            RunMode::Hosted => "hosted",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "bare_metal" => Some(RunMode::BareMetal),
+            "guest" => Some(RunMode::Guest),
+            "hosted" => Some(RunMode::Hosted),
+            _ => None,
+        }
+    }
+}
+
+/// A live machine_control consent: the newest machine_control receipt for the machine is a consent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MachineConsent {
+    pub machine_id: String,
+    pub run_mode: RunMode,
+    pub consent_receipt_id: String,
+    pub set_at: String,
+}
+
+/// Live machine_control consents in the `(user_id, tenant)` chain, newest receipt per machine
+/// first; `machine_id` narrows it to one machine. A machine whose newest receipt is a revoke has
+/// none. Reads the receipt log only (no table of its own).
+pub fn live_machine_consents(conn: &Connection, user_id: &str, tenant: &str, machine_id: Option<&str>) -> rusqlite::Result<Vec<MachineConsent>> {
+    let mut stmt = conn.prepare(
+        "SELECT receipt_id, decision, payload, created_at FROM kernel_receipts
+         WHERE principal = ?1 AND tenant = ?2 AND schema_id = ?3
+           AND json_extract(payload, '$.subject') = 'machine_control'
+           AND (?4 IS NULL OR json_extract(payload, '$.machine_id') = ?4)
+         ORDER BY idx DESC",
+    )?;
+    let rows = stmt.query_map(params![user_id, tenant, CONSENT_SCHEMA_ID, machine_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+    })?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let (receipt_id, decision, payload, set_at) = row?;
+        let p: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+        let Some(machine) = p.get("machine_id").and_then(Value::as_str) else { continue };
+        if !seen.insert(machine.to_string()) || decision != "consent" {
+            continue;
+        }
+        let Some(run_mode) = p.get("run_mode").and_then(Value::as_str).and_then(RunMode::parse) else { continue };
+        out.push(MachineConsent { machine_id: machine.to_string(), run_mode, consent_receipt_id: receipt_id, set_at });
+    }
+    Ok(out)
+}
+
+/// The live machine_control consent for one machine in the `(user_id, tenant)` chain, if any.
+pub fn machine_consent(conn: &Connection, user_id: &str, tenant: &str, machine_id: &str) -> rusqlite::Result<Option<MachineConsent>> {
+    Ok(live_machine_consents(conn, user_id, tenant, Some(machine_id))?.into_iter().next())
+}
+
+/// A person's consent to (or revoke of) machine control. The caller has already proven a
+/// person's session.
+pub struct MachineChange<'a> {
+    pub user_id: &'a str,
+    pub tenant: &'a str,
+    pub machine_id: &'a str,
+    /// `Some` = consent in this run mode; `None` = revoke the live consent.
+    pub run_mode: Option<RunMode>,
+    /// `desktop`, `session` or `dev_bypass`.
+    pub person_proof: &'a str,
+    /// True only when a presence proof bound to [`machine_presence_bound`] verified.
+    pub presence_proof: bool,
+}
+
+/// What a machine-control change did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MachineOutcome {
+    Consented(MachineConsent),
+    Revoked { machine_id: String, run_mode: RunMode, receipt_id: String },
+    /// A revoke with no live consent for that machine: nothing written.
+    NothingToRevoke,
+}
+
+/// Write a machine_control consent or revoke receipt in one `BEGIN IMMEDIATE` transaction. The
+/// receipt is the state: no receipt, no change. A revoke carries the run mode of the consent it
+/// ends.
+pub fn set_machine_consent(db: &DbHandle, signer: &ReceiptSigner, change: MachineChange<'_>, now: DateTime<Utc>) -> Result<MachineOutcome, AuthorityError> {
+    let mut conn = db.connect().map_err(|e| fail("store", &e))?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| fail("begin", &e))?;
+    let live = machine_consent(&tx, change.user_id, change.tenant, change.machine_id).map_err(|e| fail("read", &e))?;
+    let (event, run_mode) = match (change.run_mode, live) {
+        (Some(mode), _) => ("consent", mode),
+        (None, Some(l)) => ("revoke", l.run_mode),
+        (None, None) => return Ok(MachineOutcome::NothingToRevoke),
+    };
+    let receipt_id = append_in_tx(
+        &tx,
+        signer,
+        ReceiptInput {
+            run_id: CONSENT_RUN_ID,
+            principal: change.user_id,
+            tenant: change.tenant,
+            kind: ReceiptKind::Approval,
+            schema_id: CONSENT_SCHEMA_ID,
+            decision: event,
+            payload: json!({
+                "event": event, "subject": SUBJECT_MACHINE_CONTROL,
+                "machine_id": change.machine_id, "run_mode": run_mode.as_str(),
+                "caller_kind": "human", "person_proof": change.person_proof,
+                "presence_proof": change.presence_proof,
+                "presence": if change.presence_proof { Presence::Verified.as_str() } else { Presence::Absent.as_str() },
+            }),
+            idempotency_key: None,
+        },
+        now,
+    )?;
+    tx.commit().map_err(|e| fail("commit", &e))?;
+    let machine_id = change.machine_id.to_string();
+    Ok(match event {
+        "consent" => MachineOutcome::Consented(MachineConsent { machine_id, run_mode, consent_receipt_id: receipt_id, set_at: tokens::ts(now) }),
+        _ => MachineOutcome::Revoked { machine_id, run_mode, receipt_id },
+    })
+}
+
 fn proof_str(p: PersonProof) -> &'static str {
     match p {
         PersonProof::Desktop => "desktop",
@@ -253,20 +422,25 @@ fn refuse(code: StatusCode, why: &str) -> Response {
 /// nulls when nothing is stored.
 pub async fn get_handler(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>) -> Response {
     let (db, uid, tenant) = (state.db.clone(), user.user_id.clone(), super::kernel_scope(&user));
-    let out = tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<AutonomyState>> {
+    let out = tokio::task::spawn_blocking(move || -> rusqlite::Result<(Option<AutonomyState>, Vec<MachineConsent>)> {
         let conn = db.connect()?;
-        read(&conn, &uid, &tenant)
+        Ok((read(&conn, &uid, &tenant)?, live_machine_consents(&conn, &uid, &tenant, None)?))
     })
     .await;
     match out {
-        Ok(Ok(s)) => ok(s.unwrap_or_else(AutonomyState::default_level)),
+        Ok(Ok((s, machines))) => {
+            let s = s.unwrap_or_else(AutonomyState::default_level);
+            let body = json!({ "ok": true, "level": s.level, "set_at": s.set_at, "consent_receipt_id": s.consent_receipt_id, "machine_control": machines });
+            (StatusCode::OK, Json(body)).into_response()
+        }
         _ => refuse(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable"),
     }
 }
 
 /// `PUT /api/v1/kernel/autonomy` `{ "level": "ask_first" | "ask_risky" | "full" }`. Person only; a
 /// presence proof that does not verify is 403 `presence_invalid` (see [`presence_for`]);
-/// consent receipt first.
+/// consent receipt first. With `"subject": "machine_control"` it is the machine consent or revoke
+/// instead (see [`put_machine`]); any other `subject` is 400.
 pub async fn put_handler(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
@@ -279,6 +453,11 @@ pub async fn put_handler(
         tracing::warn!(kind = ?caller.kind, "kernel autonomy: refused a level change without a person's session");
         return refuse(StatusCode::FORBIDDEN, "person_required");
     };
+    match body.get("subject").and_then(Value::as_str) {
+        None | Some(SUBJECT_AUTONOMY_LEVEL) => {}
+        Some(SUBJECT_MACHINE_CONTROL) => return put_machine(&state, &user, &headers, &body, proof_str(proof)).await,
+        Some(_) => return refuse(StatusCode::BAD_REQUEST, "invalid_body"),
+    }
     let Some(level) = body.get("level").and_then(Value::as_str).and_then(parse_level) else {
         return refuse(StatusCode::BAD_REQUEST, "invalid_body");
     };
@@ -301,6 +480,63 @@ pub async fn put_handler(
     .await;
     match out {
         Ok(Ok(s)) => ok(s),
+        Ok(Err(e)) => super::routes::error_response(e),
+        Err(e) => super::routes::error_response(AuthorityError::kernel_unavailable(format!("kernel task: {e}"))),
+    }
+}
+
+/// The machine_control half of `PUT`: `{ "subject": "machine_control", "machine_id", "run_mode" }`
+/// consents, `{ ..., "event": "revoke" }` revokes. The caller is already a person. 200 with the
+/// consent or revoke, 400 `invalid_body`, 403 `presence_invalid`, 404 `no_consent` (revoke with
+/// nothing live).
+async fn put_machine(state: &Arc<AppState>, user: &AuthUser, headers: &HeaderMap, body: &Value, person_proof: &'static str) -> Response {
+    let machine_id = body.get("machine_id").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty() && m.len() <= MAX_MACHINE_ID);
+    let Some(machine_id) = machine_id.map(str::to_string) else {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    let revoke = match body.get("event").and_then(Value::as_str) {
+        None | Some("consent") => false,
+        Some("revoke") => true,
+        Some(_) => return refuse(StatusCode::BAD_REQUEST, "invalid_body"),
+    };
+    let run_mode = match (revoke, body.get("run_mode").and_then(Value::as_str).map(RunMode::parse)) {
+        (true, _) => None,
+        (false, Some(Some(mode))) => Some(mode),
+        (false, _) => return refuse(StatusCode::BAD_REQUEST, "invalid_body"),
+    };
+    let event = if revoke { "revoke" } else { "consent" };
+    let bound = machine_presence_bound(event, &machine_id);
+    let seen = presence_bound(headers, &bound, crate::subscription_routes::desktop_proof_secret(), Utc::now().timestamp());
+    if seen == Presence::Invalid {
+        tracing::warn!(event, "kernel autonomy: refused a machine-control change with a presence proof that does not verify");
+        return refuse(StatusCode::FORBIDDEN, "presence_invalid");
+    }
+    let data_dir = state.db.path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let signer = match tokens::kernel_signer(&data_dir) {
+        Ok(s) => s,
+        Err(e) => return super::routes::error_response(e),
+    };
+    let presence_proof = seen == Presence::Verified;
+    let (db, uid, tenant) = (state.db.clone(), user.user_id.clone(), super::kernel_scope(user));
+    let out = tokio::task::spawn_blocking(move || {
+        let change = MachineChange { user_id: &uid, tenant: &tenant, machine_id: &machine_id, run_mode, person_proof, presence_proof };
+        set_machine_consent(&db, &signer, change, Utc::now())
+    })
+    .await;
+    match out {
+        Ok(Ok(MachineOutcome::Consented(c))) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "subject": SUBJECT_MACHINE_CONTROL, "event": "consent", "machine_id": c.machine_id,
+                "run_mode": c.run_mode, "consent_receipt_id": c.consent_receipt_id, "set_at": c.set_at })),
+        )
+            .into_response(),
+        Ok(Ok(MachineOutcome::Revoked { machine_id, run_mode, receipt_id })) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "subject": SUBJECT_MACHINE_CONTROL, "event": "revoke", "machine_id": machine_id,
+                "run_mode": run_mode, "receipt_id": receipt_id })),
+        )
+            .into_response(),
+        Ok(Ok(MachineOutcome::NothingToRevoke)) => refuse(StatusCode::NOT_FOUND, "no_consent"),
         Ok(Err(e)) => super::routes::error_response(e),
         Err(e) => super::routes::error_response(AuthorityError::kernel_unavailable(format!("kernel task: {e}"))),
     }
@@ -542,6 +778,116 @@ mod tests {
         let p = receipt_payload(&st.db, v["consent_receipt_id"].as_str().unwrap());
         assert_eq!(p["presence"], "verified");
         assert_eq!(row_presence(&st.db), 1);
+    }
+
+    // ---- D9: machine_control consent ----
+
+    fn machine(mode: Option<RunMode>) -> MachineChange<'static> {
+        MachineChange { user_id: USER, tenant: TENANT, machine_id: "mac_1", run_mode: mode, person_proof: "session", presence_proof: false }
+    }
+
+    #[test]
+    fn a_machine_consent_is_a_receipt_written_first_and_a_revoke_ends_it() {
+        let db = DbHandle::new_memory().unwrap();
+        assert_eq!(machine_consent(&db.connect().unwrap(), USER, TENANT, "mac_1").unwrap(), None);
+        // Revoke with nothing live writes nothing.
+        assert_eq!(set_machine_consent(&db, &signer(), machine(None), t0()).unwrap(), MachineOutcome::NothingToRevoke);
+        let receipts = |db: &DbHandle| -> i64 {
+            db.connect().unwrap().query_row("SELECT COUNT(*) FROM kernel_receipts WHERE schema_id = ?1", params![CONSENT_SCHEMA_ID], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(receipts(&db), 0);
+
+        let MachineOutcome::Consented(c) = set_machine_consent(&db, &signer(), machine(Some(RunMode::Guest)), t0()).unwrap() else { panic!("expected a consent") };
+        let p = receipt_payload(&db, &c.consent_receipt_id);
+        assert_eq!(p["event"], "consent");
+        assert_eq!(p["subject"], SUBJECT_MACHINE_CONTROL);
+        assert_eq!((p["machine_id"].as_str(), p["run_mode"].as_str()), (Some("mac_1"), Some("guest")));
+        assert_eq!((p["caller_kind"].as_str(), p["presence"].as_str()), (Some("human"), Some("absent")));
+        assert!(p.get("from").is_none() && p.get("to").is_none(), "{p}");
+        let conn = db.connect().unwrap();
+        assert_eq!(machine_consent(&conn, USER, TENANT, "mac_1").unwrap(), Some(c.clone()));
+        // Another machine, account or tenant has none; the autonomy level is untouched.
+        assert_eq!(machine_consent(&conn, USER, TENANT, "mac_2").unwrap(), None);
+        assert_eq!(machine_consent(&conn, "someone_else", TENANT, "mac_1").unwrap(), None);
+        assert_eq!(machine_consent(&conn, USER, "org_other", "mac_1").unwrap(), None);
+        assert_eq!(level_for(&db, USER, TENANT), AutonomyLevel::AskFirst);
+
+        let MachineOutcome::Revoked { run_mode, receipt_id, .. } = set_machine_consent(&db, &signer(), machine(None), t0()).unwrap() else { panic!("expected a revoke") };
+        assert_eq!(run_mode, RunMode::Guest);
+        let p = receipt_payload(&db, &receipt_id);
+        assert_eq!((p["event"].as_str(), p["subject"].as_str(), p["run_mode"].as_str()), (Some("revoke"), Some("machine_control"), Some("guest")));
+        assert_eq!(machine_consent(&conn, USER, TENANT, "mac_1").unwrap(), None);
+        assert!(live_machine_consents(&conn, USER, TENANT, None).unwrap().is_empty());
+        assert_eq!(receipts(&db), 2);
+
+        // Consent again: live again, with the newest receipt.
+        let MachineOutcome::Consented(again) = set_machine_consent(&db, &signer(), machine(Some(RunMode::BareMetal)), t0()).unwrap() else { panic!() };
+        assert_eq!(machine_consent(&conn, USER, TENANT, "mac_1").unwrap().map(|c| c.consent_receipt_id), Some(again.consent_receipt_id));
+    }
+
+    #[test]
+    fn no_machine_receipt_no_machine_consent() {
+        let db = DbHandle::new_memory().unwrap();
+        let first = set_with_consent(&db, &signer(), change(AutonomyLevel::AskRisky), t0()).unwrap();
+        let c = db.connect().unwrap();
+        c.execute_batch("DROP TRIGGER kernel_receipts_no_update").unwrap();
+        c.execute("UPDATE kernel_receipts SET decision = 'tampered' WHERE receipt_id = ?1", params![first.consent_receipt_id]).unwrap();
+        assert!(set_machine_consent(&db, &signer(), machine(Some(RunMode::Hosted)), t0()).is_err());
+        assert_eq!(machine_consent(&c, USER, TENANT, "mac_1").unwrap(), None);
+    }
+
+    #[test]
+    fn run_modes_round_trip_and_machine_proofs_are_bound_to_event_and_machine() {
+        for m in [RunMode::BareMetal, RunMode::Guest, RunMode::Hosted] {
+            assert_eq!(RunMode::parse(m.as_str()), Some(m));
+        }
+        assert_eq!(RunMode::parse("vm"), None);
+        let now = Utc::now().timestamp();
+        let bound = machine_presence_bound("consent", "mac_1");
+        let proof = presence::mint_autonomy(SECRET, "PUT", ROUTE_PATH, &bound, now + 60);
+        assert_eq!(presence_bound(&with_proof(&proof), &bound, Some(SECRET), now), Presence::Verified);
+        assert_eq!(presence_bound(&with_proof(&proof), &machine_presence_bound("revoke", "mac_1"), Some(SECRET), now), Presence::Invalid);
+        assert_eq!(presence_bound(&with_proof(&proof), &machine_presence_bound("consent", "mac_2"), Some(SECRET), now), Presence::Invalid);
+        // A level proof never passes as a machine proof.
+        assert_eq!(presence_bound(&with_proof(VECTOR_FULL), &bound, Some(SECRET), VECTOR_NOW), Presence::Invalid);
+    }
+
+    #[tokio::test]
+    async fn a_machine_put_needs_a_person_and_consents_then_revokes() {
+        let body = json!({ "subject": "machine_control", "machine_id": "mac_1", "run_mode": "hosted" });
+        let (s, v, st, _d) = call("PUT", &[("x-allternit-run-id", "run_1")], Some(body.clone())).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::FORBIDDEN, Some("person_required")));
+        assert_eq!(machine_consent(&st.db.connect().unwrap(), USER, TENANT, "mac_1").unwrap(), None);
+
+        let (person, _) = desktop_person();
+        let h = [("x-allternit-human-proof", person)];
+        for bad in [
+            json!({ "subject": "machine_control", "machine_id": "mac_1" }),
+            json!({ "subject": "machine_control", "machine_id": "mac_1", "run_mode": "vm" }),
+            json!({ "subject": "machine_control", "run_mode": "hosted" }),
+            json!({ "subject": "machine_control", "machine_id": "mac_1", "event": "maybe" }),
+            json!({ "subject": "something_else", "level": "full" }),
+        ] {
+            let (s, v, st, _d) = call("PUT", &h, Some(bad.clone())).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_body")), "{bad}");
+            assert_eq!(level_for(&st.db, USER, TENANT), AutonomyLevel::AskFirst);
+        }
+        let (s, v, _, _d) = call("PUT", &h, Some(json!({ "subject": "machine_control", "machine_id": "mac_1", "event": "revoke" }))).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_FOUND, Some("no_consent")));
+
+        let (s, v, st, _d) = call("PUT", &h, Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!((v["event"].as_str(), v["run_mode"].as_str()), (Some("consent"), Some("hosted")));
+        let live = machine_consent(&st.db.connect().unwrap(), USER, TENANT, "mac_1").unwrap().expect("consent is live");
+        assert_eq!(Some(live.consent_receipt_id.as_str()), v["consent_receipt_id"].as_str());
+        // A machine consent does not change the level.
+        assert_eq!(level_for(&st.db, USER, TENANT), AutonomyLevel::AskFirst);
+    }
+
+    #[tokio::test]
+    async fn get_lists_live_machine_consents() {
+        let (_, v, _, _d) = call("GET", &[], None).await;
+        assert_eq!(v["machine_control"], json!([]));
     }
 
     #[test]
