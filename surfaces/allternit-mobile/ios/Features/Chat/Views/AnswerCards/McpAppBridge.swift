@@ -277,6 +277,9 @@ protocol McpAppBridgeHost: AnyObject {
 final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let handlerName = "allternitMcpApp"
     static let latestProtocolVersion = "2026-01-26"
+    // Keep live intake off until the carrier runtime and written DAT approval are verified.
+    private static let freightDatEnabled = false
+
     static let supportedProtocolVersions: Set<String> = ["2026-01-26", "2025-11-21"]
     /// The View must finish ui/initialize within this window (web: 20 s).
     static let initTimeoutSeconds: Double = 20
@@ -481,7 +484,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
                 "protocolVersion": .string(version),
                 "hostInfo": .object(["name": .string("allternit"), "version": .string("1.0.0")]),
                 "hostCapabilities": .object([
-                    "experimental": .object(["allternit.freightDat": .object(["version": .number(1)])]),
+                    "experimental": .object(Self.freightDatEnabled ? ["allternit.freightDat": .object(["version": .number(1)])] : [:]),
                     "openLinks": .object([:]),
                     "message": .object(["text": .object([:])]),
                     "updateModelContext": .object(["text": .object([:])]),
@@ -565,7 +568,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .object([:])
 
         case "ui/freight-dat/open", "ui/freight-dat/capture":
-            guard app.resourceUri == "ui://freight/dispatch" else { throw RPCError.notFound(method) }
+            guard Self.freightDatEnabled, app.resourceUri == "ui://freight/dispatch" else { throw RPCError.notFound(method) }
             let opening = method == "ui/freight-dat/open"
             let ask = McpAppAsk(
                 question: opening ? "Open DAT One inside Allternit?" : "Send visible DAT load rows to \(app.title)?",

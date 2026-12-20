@@ -83,7 +83,7 @@
     const dat=workspace?.status?.dat;
     $('dat-panel').hidden=offline;
     $('dat-state').textContent=phoneDat?'iPhone browser':dat?.state || 'Unavailable';
-    $('dat-message').textContent=phoneDat?'Open DAT inside Allternit, sign in yourself, and select your search. Return here and capture visible rows.':phoneBrowser?'This Allternit version has no iPhone DAT bridge. Install the Freight-enabled native build before using DAT here.':dat?.message || 'DAT is not configured in this runtime. The carrier must supply their written-approval reference in the local source policy.';
+    $('dat-message').textContent=phoneDat?'Open DAT inside Allternit, sign in yourself, and select your search. Return here and capture visible rows.':phoneBrowser?'Live DAT intake is unavailable on this iPhone. It requires an approved carrier runtime and an enabled iPhone bridge.':dat?.message || 'DAT is not configured in this runtime. The carrier must supply their written-approval reference in the local source policy.';
     const capture=phoneCapture || dat?.last_capture;
     $('dat-captured').textContent=capture?`${capture.count} visible rows captured at ${new Date(capture.at).toLocaleString()}. Partial result set; offers expire under source policy.`:'No DAT results have been captured.';
     datControls();
