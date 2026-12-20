@@ -47,7 +47,7 @@ name: os-image
 # after READY and reboots. Required serial lines: update: fetched version=2, slot: booting slot=b,
 # slot: confirmed slot=b, then (channel at version 1) update: refused reason=rollback.
 # Steps 143 + 147 (gate G-install) add the boot-install job: `mkimage --target pc --live --ci-install`
-# builds the live image (UKI command line allternit.live=1 allternit.state=none allternit.ci=1
+# builds the live image (UKI command line allternit.live=1 allternit.state=tmpfs allternit.ci=1
 # allternit.install=auto; a second UKI for the installed disk on the ESP; the installer and a static
 # mke2fs from Alpine's e2fsprogs-static as mkfs.ext4 in the slots). qemu-boot.sh --install boots it as
 # a usb-storage disk beside a blank NVMe disk with an swtpm TPM 2.0: `install: done target=/dev/nvme0n1`,

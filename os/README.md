@@ -449,7 +449,7 @@ recovery").
 Step 143: every slot carries `/usr/lib/allternit/allternit-install` (linked at `/usr/bin/`), and
 `mkimage --mkfs-ext4 F` adds a static mke2fs as `/usr/lib/allternit/mkfs.ext4` (linked at
 `/usr/sbin/`). `mkimage --target pc --live` builds the live medium (`allternit.live=1
-allternit.state=none` on the UKI, no state opened, a second UKI for the installed disk at
+allternit.state=tmpfs` on the UKI: init mounts a 50%-of-RAM tmpfs at `/state`, logs `state: tmpfs ok size=N`, never touches LUKS or the TPM, nothing persists; `allternit.live=1` alone implies it, an explicit `allternit.state=none|tmpfs` wins; a second UKI for the installed disk at
 `allternit/install/BOOTX64.EFI` on the ESP); `--ci-install` adds `allternit.ci=1
 allternit.install=auto` and an installer service. CI job `boot-install` (gate G-install, steps
 143 + 147) runs it with `qemu-boot.sh --install`: live USB + blank NVMe + swtpm, log
