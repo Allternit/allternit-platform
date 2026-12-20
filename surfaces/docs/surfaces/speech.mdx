@@ -88,16 +88,9 @@ are not a guarantee of distinct synthesized voices.
 
 ## Conversation routing
 
-The stored route `openai-tts` combines device recognition with OpenAI synthesis.
-No Realtime secret is needed. Native fallback order is device, then system.
-The browser reports unavailable local recognition without opening paid STT.
-The existing `openai` route still authorizes both roles. Connecting a key
-or accepting a QR transfer leaves the selected route unchanged.
-
-The additional routes `openai-stt` and `openai-elevenlabs` pair OpenAI
-recognition with device output and ElevenLabs respectively. The latter
-requires both credentials for conversation. Web draft dictation resolves
-only the input credential. Native draft recovery stays on device.
+The [conversation route IDs](/surfaces/voice#conversation-route-ids) specify
+which engine listens and which reads replies. Connecting a key leaves that
+selection unchanged. Web draft dictation resolves only the input credential.
 See [recovery limits](/guides/speech#recover-a-phrase).
 
 ## Channel voice notes
