@@ -31,6 +31,27 @@ pub fn apply(cfg: &mut Config, cmdline: &str) -> bool {
     changed
 }
 
+/// CI only (plan step 141): true when the command line has both `allternit.ci=1` and
+/// `allternit.ci.suspend=1`. Init then suspends once, 10 s after READY.
+pub fn ci_suspend(cmdline: &str) -> bool {
+    let has = |w: &str| cmdline.split_whitespace().any(|x| x == w);
+    has("allternit.ci=1") && has("allternit.ci.suspend=1")
+}
+
+/// CI only (plan step 149): the base URL from `allternit.ci.netupdate=<url>`, honoured only
+/// when the command line also has `allternit.ci=1`. Init then runs
+/// `allternit-update --fetch ci --base <url>` once after READY.
+pub fn ci_netupdate(cmdline: &str) -> Option<String> {
+    if !cmdline.split_whitespace().any(|x| x == "allternit.ci=1") {
+        return None;
+    }
+    cmdline
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("allternit.ci.netupdate="))
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,6 +61,25 @@ mod tests {
         let m = c.services.iter().find(|s| s.name == "model").unwrap();
         let i = m.args.iter().position(|a| a == "-m").unwrap();
         m.args[i + 1].clone()
+    }
+
+    #[test]
+    fn ci_suspend_needs_both_flags() {
+        assert!(ci_suspend("x allternit.ci=1 allternit.ci.suspend=1"));
+        assert!(!ci_suspend("allternit.ci.suspend=1"));
+        assert!(!ci_suspend("allternit.ci=1"));
+        assert!(!ci_suspend("console=ttyS0"));
+    }
+
+    #[test]
+    fn ci_netupdate_needs_ci_and_a_url() {
+        let url = Some("http://10.0.2.2:8099".to_string());
+        assert_eq!(ci_netupdate("x allternit.ci=1 allternit.ci.netupdate=http://10.0.2.2:8099 y"), url);
+        assert_eq!(ci_netupdate("allternit.ci.netupdate=http://10.0.2.2:8099 allternit.ci=1"), url);
+        assert_eq!(ci_netupdate("allternit.ci.netupdate=http://10.0.2.2:8099"), None);
+        assert_eq!(ci_netupdate("allternit.ci=10 allternit.ci.netupdate=http://h"), None);
+        assert_eq!(ci_netupdate("allternit.ci=1 allternit.ci.netupdate="), None);
+        assert_eq!(ci_netupdate("allternit.ci=1 allternit.ci.suspend=1"), None);
     }
 
     #[test]

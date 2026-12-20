@@ -18,11 +18,15 @@
 //! and the slot device is /dev/vda2 or /dev/vda3. `--device/--offset/--slot-bytes` let CI
 //! (qemu-boot.sh --bad-update) write a slot inside a raw disk image with the same code.
 //!
+//! Step 148: `--fetch <channel> [--base URL]` downloads the release itself (see fetch.rs) and
+//! goes through the same manifest check, slot write and boot-state code as the file form.
+//!
 //! The new slot's dm-verity root hash is in its signed manifest, not in the UKI, so a new
 //! slot image needs no new UKI. `--uki` is only for a kernel update; it must match the
 //! manifest's uki_sha256.
 
 mod admit;
+mod fetch;
 
 use allternit_init::manifest::{self, Manifest};
 use allternit_init::slot::{self, BootState, DEFAULT_TRIES};
@@ -49,13 +53,18 @@ struct Args {
     /// `os.update:<version>` before anything is written.
     expect_version: Option<String>,
     person_proof_fd: Option<i32>,
+    /// Step 148: release channel to fetch over the network (replaces --image/--manifest/--sig).
+    fetch: Option<String>,
+    base: Option<String>,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: allternit-update --image FILE --manifest FILE --sig FILE [--pubkey FILE] [--slot a|b]\n\
          \x20                       [--tries N] [--uki FILE] [--state FILE]\n\
-         \x20                       [--device PATH [--offset BYTES --slot-bytes N]]"
+         \x20                       [--device PATH [--offset BYTES --slot-bytes N]]\n\
+         \x20      allternit-update --fetch CHANNEL [--base URL] [--pubkey FILE] [--slot a|b] [--tries N]\n\
+         \x20                       [--state FILE] [--device PATH [--offset BYTES --slot-bytes N]]"
     );
     std::process::exit(2)
 }
@@ -75,6 +84,8 @@ fn parse_args() -> Result<Args, String> {
         slot_bytes: None,
         expect_version: None,
         person_proof_fd: None,
+        fetch: None,
+        base: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -107,11 +118,25 @@ fn parse_args() -> Result<Args, String> {
                 a.expect_version = Some(val);
             }
             "--person-proof-fd" => a.person_proof_fd = Some(val.parse::<i32>().map_err(|_| format!("{flag}: not a number: {val}"))?),
+            "--fetch" => a.fetch = Some(val),
+            "--base" => a.base = Some(val),
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
     if a.expect_version.is_some() != a.person_proof_fd.is_some() {
         return Err("--expect-version and --person-proof-fd go together: os/authority admits an update only for a person's proof of that version".into());
+    }
+    if a.fetch.is_none() && a.base.is_some() {
+        return Err("--base only goes with --fetch".into());
+    }
+    if a.fetch.is_some() {
+        if !a.image.is_empty() || !a.manifest.is_empty() || !a.sig.is_empty() || a.uki.is_some() {
+            return Err("--fetch downloads the image and manifest itself: do not give --image/--manifest/--sig/--uki".into());
+        }
+        if a.offset > 0 && a.slot_bytes.is_none() {
+            return Err("--offset needs --slot-bytes (the slot size), so the write cannot run past the slot".into());
+        }
+        return Ok(a);
     }
     if a.image.is_empty() {
         return Err("--image is required".into());
@@ -157,16 +182,22 @@ fn sha256_file(path: &str) -> Result<(String, u64), String> {
     Ok((h.finalize().iter().map(|b| format!("{b:02x}")).collect(), total))
 }
 
-/// Step 31: the update must be signed, for this slot, and describe these bytes. Returns the
-/// manifest and its raw bytes (installed on the ESP afterwards).
-fn check_release(a: &Args, target: Slot) -> Result<(Manifest, Vec<u8>, Vec<u8>), String> {
-    let pubkey = std::fs::read(&a.pubkey).map_err(|e| format!("read public key {}: {e}", a.pubkey))?;
-    let json = std::fs::read(&a.manifest).map_err(|e| format!("read manifest {}: {e}", a.manifest))?;
-    let sig = std::fs::read(&a.sig).map_err(|e| format!("read signature {}: {e}", a.sig))?;
-    let m = manifest::verified(&json, &sig, &pubkey).map_err(|e| format!("refusing the update: {e}"))?;
+/// Step 31: the manifest must be signed and for the target slot. Returns the manifest.
+fn check_manifest(pubkey_path: &str, json: &[u8], sig: &[u8], target: Slot) -> Result<Manifest, String> {
+    let pubkey = std::fs::read(pubkey_path).map_err(|e| format!("read public key {pubkey_path}: {e}"))?;
+    let m = manifest::verified(json, sig, &pubkey).map_err(|e| format!("refusing the update: {e}"))?;
     if m.slot != target.name() {
         return Err(format!("refusing the update: the manifest is for slot {}, the target is slot {}", m.slot, target.name()));
     }
+    Ok(m)
+}
+
+/// Step 31: the update must be signed, for this slot, and describe these bytes. Returns the
+/// manifest and its raw bytes (installed on the ESP afterwards).
+fn check_release(a: &Args, target: Slot) -> Result<(Manifest, Vec<u8>, Vec<u8>), String> {
+    let json = std::fs::read(&a.manifest).map_err(|e| format!("read manifest {}: {e}", a.manifest))?;
+    let sig = std::fs::read(&a.sig).map_err(|e| format!("read signature {}: {e}", a.sig))?;
+    let m = check_manifest(&a.pubkey, &json, &sig, target)?;
     let (sum, bytes) = sha256_file(&a.image)?;
     m.check_image(&sum, bytes).map_err(|e| format!("refusing the update: {e}"))?;
     if let Some(uki) = &a.uki {
@@ -178,11 +209,11 @@ fn check_release(a: &Args, target: Slot) -> Result<(Manifest, Vec<u8>, Vec<u8>),
     Ok((m, json, sig))
 }
 
-fn write_slot(image: &str, device: &str, offset: u64, room: Option<u64>) -> Result<u64, String> {
-    let mut src = File::open(image).map_err(|e| format!("open {image}: {e}"))?;
-    let len = src.metadata().map_err(|e| format!("{image}: {e}"))?.len();
-    if len == 0 {
-        return Err(format!("{image} is empty"));
+/// Copy `src` into `device` at `offset`, at most `limit` bytes (more is an error), and refuse
+/// before writing if `limit` does not fit the slot. Returns the SHA-256 and length written.
+fn write_stream(src: &mut dyn Read, label: &str, device: &str, offset: u64, room: Option<u64>, limit: u64) -> Result<(String, u64), String> {
+    if limit == 0 {
+        return Err(format!("{label} is empty"));
     }
     let mut dst = OpenOptions::new().write(true).open(device).map_err(|e| format!("open {device}: {e}"))?;
     // A block device reports its size through seek(End).
@@ -190,22 +221,61 @@ fn write_slot(image: &str, device: &str, offset: u64, room: Option<u64>) -> Resu
         Some(r) => r,
         None => dst.seek(SeekFrom::End(0)).map_err(|e| format!("size of {device}: {e}"))?,
     };
-    if len > room {
-        return Err(format!("{image} is {len} bytes, the slot holds {room}"));
+    if limit > room {
+        return Err(format!("{label} is {limit} bytes, the slot holds {room}"));
     }
     dst.seek(SeekFrom::Start(offset)).map_err(|e| format!("seek {device}: {e}"))?;
     let mut buf = vec![0u8; 1 << 20];
+    let mut h = Sha256::new();
     let mut done = 0u64;
     loop {
-        let n = src.read(&mut buf).map_err(|e| format!("read {image}: {e}"))?;
+        let n = src.read(&mut buf).map_err(|e| format!("read {label}: {e}"))?;
         if n == 0 {
             break;
         }
+        if done + n as u64 > limit {
+            return Err(format!("{label} is larger than the {limit} bytes expected"));
+        }
+        h.update(&buf[..n]);
         dst.write_all(&buf[..n]).map_err(|e| format!("write {device} at {}: {e}", offset + done))?;
         done += n as u64;
     }
     dst.sync_all().map_err(|e| format!("sync {device}: {e}"))?;
-    Ok(done)
+    Ok((h.finalize().iter().map(|b| format!("{b:02x}")).collect(), done))
+}
+
+fn write_slot(image: &str, device: &str, offset: u64, room: Option<u64>) -> Result<u64, String> {
+    let mut src = File::open(image).map_err(|e| format!("open {image}: {e}"))?;
+    let len = src.metadata().map_err(|e| format!("{image}: {e}"))?.len();
+    write_stream(&mut src, image, device, offset, room, len).map(|(_, n)| n)
+}
+
+/// Everything after the slot bytes are written: optional UKI, the manifest pair, then the boot
+/// state (new slot active, unconfirmed, N tries). Shared by the file form and `--fetch`.
+fn finish_install(a: &Args, st: BootState, target: Slot, man: &Manifest, man_json: &[u8], man_sig: &[u8]) -> Result<(), String> {
+    if let Some(uki) = &a.uki {
+        let data = std::fs::read(uki).map_err(|e| format!("read {uki}: {e}"))?;
+        let esp = Path::new(&a.state).parent().and_then(Path::parent).unwrap_or(Path::new(slot::ESP_MOUNT));
+        let dest = esp.join("EFI/BOOT/BOOTX64.EFI");
+        replace_file(&dest.to_string_lossy(), &data)?;
+        println!("update: replaced {}", dest.display());
+    }
+    // The manifest goes in last, right before the boot state: the old manifest vouches for
+    // the old image until then. A cut in between leaves a slot PID 1 refuses (verity or
+    // manifest FAIL) and falls back from.
+    let mdir = Path::new(&a.state).parent().unwrap_or(Path::new("."));
+    replace_file(&mdir.join(format!("manifest-{}.json", man.slot)).to_string_lossy(), man_json)?;
+    replace_file(&mdir.join(format!("manifest-{}.sig", man.slot)).to_string_lossy(), man_sig)?;
+    println!("update: installed manifest-{}.json + .sig in {}", man.slot, mdir.display());
+    let next = slot::pending(target, a.tries);
+    replace_file(&a.state, next.render().as_bytes())?;
+    println!(
+        "update: active={} confirmed=0 tries={} (reboot to try it; falls back to slot {} if it fails)",
+        target.name(),
+        a.tries,
+        st.active.name()
+    );
+    Ok(())
 }
 
 fn run() -> Result<(), String> {
@@ -213,6 +283,9 @@ fn run() -> Result<(), String> {
     // Step 151a: nothing else happens before os/authority admits this version for this person.
     if let (Some(v), Some(fd)) = (&a.expect_version, a.person_proof_fd) {
         admit::ask_authority(v, fd)?;
+    }
+    if let Some(channel) = a.fetch.clone() {
+        return fetch::run_fetch(&a, &channel);
     }
     let text = std::fs::read_to_string(&a.state).map_err(|e| format!("read boot state {}: {e}", a.state))?;
     let st = BootState::parse(&text).map_err(|e| format!("{}: {e}", a.state))?;
@@ -227,29 +300,7 @@ fn run() -> Result<(), String> {
     let device = a.device.clone().unwrap_or_else(|| target.device().to_string());
     let bytes = write_slot(&a.image, &device, a.offset, a.slot_bytes)?;
     println!("update: wrote slot={} bytes={bytes} to {device}", target.name());
-    if let Some(uki) = &a.uki {
-        let data = std::fs::read(uki).map_err(|e| format!("read {uki}: {e}"))?;
-        let esp = Path::new(&a.state).parent().and_then(Path::parent).unwrap_or(Path::new(slot::ESP_MOUNT));
-        let dest = esp.join("EFI/BOOT/BOOTX64.EFI");
-        replace_file(&dest.to_string_lossy(), &data)?;
-        println!("update: replaced {}", dest.display());
-    }
-    // The manifest goes in last, right before the boot state: the old manifest vouches for
-    // the old image until then. A cut in between leaves a slot PID 1 refuses (verity or
-    // manifest FAIL) and falls back from.
-    let mdir = Path::new(&a.state).parent().unwrap_or(Path::new("."));
-    replace_file(&mdir.join(format!("manifest-{}.json", man.slot)).to_string_lossy(), &man_json)?;
-    replace_file(&mdir.join(format!("manifest-{}.sig", man.slot)).to_string_lossy(), &man_sig)?;
-    println!("update: installed manifest-{}.json + .sig in {}", man.slot, mdir.display());
-    let next = slot::pending(target, a.tries);
-    replace_file(&a.state, next.render().as_bytes())?;
-    println!(
-        "update: active={} confirmed=0 tries={} (reboot to try it; falls back to slot {} if it fails)",
-        target.name(),
-        a.tries,
-        st.active.name()
-    );
-    Ok(())
+    finish_install(&a, st, target, &man, &man_json, &man_sig)
 }
 
 fn main() {

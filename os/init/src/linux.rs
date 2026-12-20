@@ -2048,6 +2048,41 @@ pub fn run() {
 
     start_control_socket();
     std::thread::spawn(watch_power_key);
+    // CI only (plan step 141): the QEMU gates cannot reach init.sock, so the CI image asks for
+    // one suspend 10 s after READY on its command line.
+    let ci_suspend = std::fs::read_to_string("/proc/cmdline")
+        .map(|c| allternit_init::cmdline::ci_suspend(&c))
+        .unwrap_or(false);
+    if ci_suspend {
+        log("ci: suspending once, 10 s after READY");
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(10));
+            set_action(Request::Suspend);
+        });
+    }
+
+    // CI only (plan step 149): `allternit.ci.netupdate=<url>` (with allternit.ci=1) makes init run
+    // the network update once after READY, then reboot into the new slot when it succeeds.
+    let ci_netupdate = std::fs::read_to_string("/proc/cmdline")
+        .ok()
+        .and_then(|c| allternit_init::cmdline::ci_netupdate(&c));
+    if let Some(base) = ci_netupdate {
+        log(&format!("ci: network update from {base}"));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            let status = Command::new("/usr/lib/allternit/allternit-update")
+                .args(["--fetch", "ci", "--base", &base])
+                .status();
+            match status {
+                Ok(s) if s.success() => {
+                    log("ci: network update installed, rebooting");
+                    set_action(Request::Reboot);
+                }
+                Ok(s) => log(&format!("ci: network update did not install ({s})")),
+                Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
+            }
+        });
+    }
 
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     // Step 158: services the heal loop stopped (never restarted until reboot), and a desktop
