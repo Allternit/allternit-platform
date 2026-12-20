@@ -1371,6 +1371,8 @@ async fn main() {
         .merge(allternit_api::kernel_ui::api_router())
         // AllternitOS authority kernel: /api/v1/kernel/approvals/{request,resolve,redeem}.
         .merge(allternit_api::authority::routes::router())
+        // AllternitOS host routes (`/api/v1/os/*`): empty unless ALLTERNIT_OS_HOST=1.
+        .merge(allternit_api::os_host::router())
         // Computers console node routes (`/v1/host/*`, host-probe). Relayed
         // calls also need the cloud's relay signature (host_routes docs).
         .merge(allternit_api::host_routes::router())
