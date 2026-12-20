@@ -97,6 +97,10 @@ do_boot() {
   if ! cargo osdk --help >/dev/null 2>&1; then
     [ -f "$AST/osdk/Cargo.toml" ] || die "no $AST/osdk (is the Asterinas checkout complete?)"
     say "installing cargo-osdk from $AST/osdk (Makefile install_osdk)"
+    # osdk/ is excluded from the Asterinas workspace, so cargo walks up past the checkout and finds
+    # our os/Cargo.toml (or the platform root) as its workspace and refuses (CI run 50580207896).
+    # Make osdk its own workspace root in this throwaway checkout.
+    grep -q '^\[workspace\]' "$AST/osdk/Cargo.toml" || printf '\n[workspace]\n' >> "$AST/osdk/Cargo.toml"
     ( cd "$AST" && OSDK_LOCAL_DEV=1 cargo install cargo-osdk --path osdk ) < /dev/null \
       || die "cargo install cargo-osdk failed"
     cargo osdk --help >/dev/null 2>&1 || die "cargo-osdk installed but 'cargo osdk' still not found"
