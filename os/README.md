@@ -214,7 +214,7 @@ drivers probe before the slot is mounted) and of the system slot (loads after th
 licences are in `/usr/share/licenses/linux-firmware`. The SBOM gets the tag + tarball sha256, one
 package per group with a hash of its file list, and each licence as a `LicenseRef` with the text.
 The tree is capped by `FW_MAX_MB` (UKI size follows it); the PC ESP is sized to the UKI.
-Not included: GuC/HuC, other AMD families, Bluetooth, `regulatory.db` (Wi-Fi uses the built-in
+Bluetooth (Intel `ibt-*`, Realtek `rtl_bt/*`) is in `MANIFEST` since step 137a. Not included: GuC/HuC, other AMD families, `regulatory.db` (Wi-Fi uses the built-in
 world regulatory domain). Add a line to `MANIFEST` for more.
 
 **Boot to the shell.** On the PC target the shell service is the same boot shell loop as the VM
@@ -228,6 +228,13 @@ in the slot (built from a pinned source, verity-covered like the rest), `tty1` w
 
 **Wi-Fi is driver + firmware only.** Nothing in the image brings a Wi-Fi link up (no wpa_supplicant
 or iwd). Wired NICs are probed (the kernel logs the link) but init only brings loopback up, as on the VM: no NIC gets an address yet.
+
+**Userland additions (step 137a, `userland/PACKAGES`).** `bluez` (the init service for
+`bluetoothd --nodetach`, root, after dbus, goes into the desktop init config in step 141; no
+service file exists on this branch), `mesa-vulkan-drivers` + `libvulkan1` (adds libllvm19: image size grows
+by roughly 100 MB or more, read `sizes.txt` from the os-userland run) and `alsa-utils` (`amixer`). Nothing runs dpkg postinst; the
+kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel gets btusb/btintel/btrtl
+(not part of this step).
 
 **GPU userland** is separate: see `image/drivers/README.md` (Vulkan Mesa first, NVIDIA optional).
 

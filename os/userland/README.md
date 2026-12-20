@@ -10,3 +10,7 @@ Pinned Debian 13 (trixie) binary set for the AllternitOS slot (plan D3).
 
 Licences: every package's `copyright` file is kept at `/usr/share/licenses/<pkg>/`.
 libudev-zero (not in Debian 13) is built from a pinned upstream tag over libudev1's library.
+
+Step 137a added: mesa-vulkan-drivers, libvulkan1, bluez (bluetoothd only), alsa-utils (`amixer`),
+and `prune udev` in case alsa-utils or bluez pull it. `packages.lock` is not hand-edited: the
+os-userland CI job writes it (resolve.sh) and uploads it as an artifact; commit that artifact.

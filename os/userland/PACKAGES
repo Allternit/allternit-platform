@@ -52,6 +52,17 @@ pkg libinput10
 pkg xkb-data
 pkg libegl-mesa0
 pkg libgl1-mesa-dri
+# Vulkan (plan 137a): ICDs (anv/radv/lvp...) ship their JSON in the package; no postinst needed.
+# mesa-vulkan-drivers Depends on libllvm19 (large; see the size note in os/README.md).
+pkg mesa-vulkan-drivers
+pkg libvulkan1
+
+# Bluetooth + audio mixer (plan 137a). bluez: only bluetoothd is used
+# (/usr/libexec/bluetooth/bluetoothd --nodetach, as root, after dbus; no systemd units, no
+# postinst). Its libudev1 Depends resolves to libudev-zero like libinput10's. alsa-utils: step 139's
+# volume route runs `amixer`; its Depends on kmod/whiptail/libfftw3 etc. resolve normally.
+pkg bluez
+pkg alsa-utils
 
 # fonts
 pkg fontconfig
@@ -77,6 +88,8 @@ prune debconf
 prune dpkg
 prune apt
 prune systemd
+prune udev
+prune libsystemd-shared
 prune systemd-sysv
 prune systemd-timesyncd
 prune init-system-helpers

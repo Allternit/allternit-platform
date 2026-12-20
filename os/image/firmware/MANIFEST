@@ -42,3 +42,8 @@ amdgpu|LICENSE.amdgpu|amdgpu/raven_*
 amdgpu|LICENSE.amdgpu|amdgpu/renoir_*
 amdgpu|LICENSE.amdgpu|amdgpu/navi10_*
 amdgpu|LICENSE.amdgpu|amdgpu/navi14_*
+
+# Bluetooth (plan 137a), for bluez. Intel: ibt-* (btintel, AX2xx/AX4xx/BE200 and older, .sfi/.ddc);
+# Realtek: rtl_bt/* (btrtl, firmware .bin and config). Licence files per WHENCE.
+bt-intel|LICENCE.ibt_firmware|intel/ibt-*
+bt-realtek|LICENCE.rtlwifi_firmware.txt|rtl_bt/*
