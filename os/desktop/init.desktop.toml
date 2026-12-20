@@ -7,7 +7,7 @@
 # `"WLR_RENDERER=pixman", ` (real GPUs use wlroots' GLES2 renderer); keep both spelled exactly so.
 #
 # Ids (mkimage writes the same table to /etc/passwd and /etc/group and checks this file against
-# it): desktop uid/gid 903; groups video 44, input 105, audio 29, seat 106; messagebus 107.
+# it): desktop uid/gid 903; groups video 44, input 105, audio 29, seat 106; messagebus 107; netdev gid 108 (desktop is a member).
 
 hostname = "allternit-os"
 state_device = "/dev/vda4"
@@ -44,15 +44,62 @@ restart = "never"
 after = ["authority", "model"]
 poweroff_on_clean_exit = false
 
-# System bus (D5: iwd and bluez need it later). Starts as root and drops to messagebus per
-# /usr/share/dbus-1/system.conf. /run is a fresh tmpfs, so /run/dbus is made first.
+# System bus (D5: iwd and bluez need it). Starts as root and drops to messagebus per
+# /usr/share/dbus-1/system.conf. Every network service starts through os/net/net-prep (installed at
+# /usr/lib/allternit/net-prep): it makes /run/dbus, /run/allternit, /run/chrony, /run/dhcpcd,
+# /state/iwd, /state/chrony and the per-device machine id (/state/machine-id, first boot), then
+# execs the real command. So no service depends on another having run its prep.
 [[service]]
 name = "dbus"
-path = "/usr/bin/dash"
-args = ["-c", "mkdir -p /run/dbus && exec /usr/bin/dbus-daemon --system --nofork --nopidfile --nosyslog"]
+path = "/usr/bin/python3"
+args = ["/usr/lib/allternit/net-prep", "/usr/bin/dbus-daemon", "--system", "--nofork", "--nopidfile", "--nosyslog"]
 uid = 0
 gid = 0
 restart = "always"
+
+# D5 networking. dhcpcd: addresses on every interface, foreground (-B) so the net-console hook's
+# `net: up iface=<i> addr=<a>` line reaches the console.
+[[service]]
+name = "dhcpcd"
+path = "/usr/bin/python3"
+args = ["/usr/lib/allternit/net-prep", "/usr/sbin/dhcpcd", "-B", "-f", "/etc/dhcpcd.conf"]
+uid = 0
+gid = 0
+restart = "always"
+after = ["dbus"]
+
+# iwd: Wi-Fi association only (EnableNetworkConfiguration=false, dhcpcd does the addresses). Root
+# holds CAP_NET_ADMIN. Known networks persist in /state/iwd. The bus policy for uid 903 is
+# /usr/share/dbus-1/system.d/allternit.conf.
+[[service]]
+name = "iwd"
+path = "/usr/bin/python3"
+args = ["/usr/lib/allternit/net-prep", "/usr/libexec/iwd"]
+uid = 0
+gid = 0
+env = ["STATE_DIRECTORY=/state/iwd"]
+restart = "always"
+after = ["dbus"]
+
+# chrony: NTP, foreground (-d logs to the console).
+[[service]]
+name = "chrony"
+path = "/usr/bin/python3"
+args = ["/usr/lib/allternit/net-prep", "/usr/sbin/chronyd", "-d", "-f", "/etc/chrony/chrony.conf"]
+uid = 0
+gid = 0
+restart = "always"
+after = ["dbus"]
+
+# One-shot: waits for chrony to sync, prints `time: synced` once, exits. Never restarted.
+[[service]]
+name = "time-console"
+path = "/usr/lib/allternit/time-console"
+args = []
+uid = 0
+gid = 0
+restart = "never"
+after = ["chrony"]
 
 # Seat broker (D4): opens DRM and input devices for cage. The socket is group seat (106).
 # SEATD_VTBOUND=0: the vm kernel has no VT (CONFIG_VT=n).

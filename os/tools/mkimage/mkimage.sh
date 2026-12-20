@@ -40,7 +40,7 @@
 # /opt/gizzi-code). /etc/allternit/init.toml in the slot is os/desktop/init.desktop.toml (pc:
 # without --disable-gpu and WLR_RENDERER=pixman). mkimage writes /etc/passwd and /etc/group
 # (no maintainer script ran in the userland): video 44, audio 29 (Debian static ids), input
-# 105, seat 106, messagebus 107, services 900-903 (desktop = 903, in video/input/audio/seat).
+# 105, seat 106, netdev 108, messagebus 107, services 900-903 (desktop = 903, in video/input/audio/seat).
 # Every slot inode is root:root with its set-id bits restored (the trees are copied as root,
 # handed to the build user for mke2fs -d, then fixed with debugfs). The slot is sized from the
 # tree: du + 1/8 + 64 MiB, inodes = files + 1/4 + 1024. The state partition gets 512 MiB more
@@ -112,7 +112,7 @@ OUT=$(cd "$OUT" && pwd)
 
 # Step 121: ids the desktop image uses. init.desktop.toml names the same numbers; checked below.
 DESKTOP_UID=903
-GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107
+GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107; GID_NETDEV=108
 DESKTOP_TOML="$OS_DIR/desktop/init.desktop.toml"
 if [ "$DESKTOP" -eq 1 ]; then
   [ -n "$USERLAND" ] && [ -d "$USERLAND/tree" ] && [ -f "$USERLAND/packages.lock" ] \
@@ -132,6 +132,13 @@ if [ "$DESKTOP" -eq 1 ]; then
   grep -qx "uid = $DESKTOP_UID" "$DESKTOP_TOML" || die "init.desktop.toml has no uid = $DESKTOP_UID"
   grep -qxF "groups = [\"$GID_VIDEO\", \"$GID_INPUT\", \"$GID_AUDIO\", \"$GID_SEAT\"]" "$DESKTOP_TOML" \
     || die "init.desktop.toml groups are not video/input/audio/seat = $GID_VIDEO/$GID_INPUT/$GID_AUDIO/$GID_SEAT"
+  # Step 128b: the net services and the files they run.
+  for n in dbus dhcpcd iwd chrony time-console; do
+    grep -qx "name = \"$n\"" "$DESKTOP_TOML" || die "init.desktop.toml has no service $n"
+  done
+  for f in dhcpcd.conf iwd.conf chrony.conf net-console time-console net-prep dbus-allternit.conf; do
+    [ -f "$OS_DIR/net/$f" ] || die "no $OS_DIR/net/$f (step 128a, 128b)"
+  done
 fi
 ROOT="$OUT/initramfs-root"
 LIST="$OUT/initramfs.list"
@@ -400,7 +407,8 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
     fi
     [ -e "$SEED/lib64" ] || [ -L "$SEED/lib64" ] || ln -s usr/lib64 "$SEED/lib64"
     [ -e "$SEED/usr/bin/sh" ] || [ -L "$SEED/usr/bin/sh" ] || ln -s dash "$SEED/usr/bin/sh"
-    for b in usr/bin/dash usr/bin/cage usr/bin/seatd usr/bin/dbus-daemon; do
+    for b in usr/bin/dash usr/bin/cage usr/bin/seatd usr/bin/dbus-daemon usr/bin/python3 \
+             usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done
     ln -sf "/opt/gizzi-code/$GIZZI_BIN" "$SEED/usr/bin/$GIZZI_BIN"
@@ -421,6 +429,7 @@ audio:x:$GID_AUDIO:desktop
 video:x:$GID_VIDEO:desktop
 input:x:$GID_INPUT:desktop
 seat:x:$GID_SEAT:desktop
+netdev:x:$GID_NETDEV:desktop
 messagebus:x:$ID_MESSAGEBUS:
 authority:x:900:
 model:x:901:
@@ -430,11 +439,27 @@ nogroup:x:65534:
 GROUP_EOF
     printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$SEED/etc/nsswitch.conf"
     printf '127.0.0.1\tlocalhost allternit-os\n::1\tlocalhost\n' > "$SEED/etc/hosts"
-    # dbus wants a machine id. Derived from the commit like the other ids: the same for every
-    # device with this image (TODO(step 146+): per-device id on /state).
-    derive machine-id 32 > "$SEED/etc/machine-id"
+    # Per-device machine id (dbus, Chromium): net-prep creates /state/machine-id on the first boot
+    # and copies it to /run/allternit/machine-id. The image only holds the links, so no two
+    # devices share an id and the commit is not part of it.
+    ln -sf /run/allternit/machine-id "$SEED/etc/machine-id"
     ln -sf /etc/machine-id "$SEED/var/lib/dbus/machine-id"
-    chmod 644 "$SEED/etc/passwd" "$SEED/etc/group" "$SEED/etc/nsswitch.conf" "$SEED/etc/hosts" "$SEED/etc/machine-id"
+    # Step 128b: os/net configs (see os/net/README.md), the bus policy, the resolver link.
+    [ -d "$OS_DIR/net" ] || die "no $OS_DIR/net"
+    mkdir -p "$SEED/etc/iwd" "$SEED/etc/chrony" "$SEED/usr/lib/allternit" "$SEED/usr/share/dbus-1/system.d" "$SEED/var/lib"
+    cp "$OS_DIR/net/dhcpcd.conf" "$SEED/etc/dhcpcd.conf"
+    cp "$OS_DIR/net/iwd.conf" "$SEED/etc/iwd/main.conf"
+    cp "$OS_DIR/net/chrony.conf" "$SEED/etc/chrony/chrony.conf"
+    cp "$OS_DIR/net/dbus-allternit.conf" "$SEED/usr/share/dbus-1/system.d/allternit.conf"
+    for f in net-console time-console net-prep; do
+      cp "$OS_DIR/net/$f" "$SEED/usr/lib/allternit/$f"
+      chmod 755 "$SEED/usr/lib/allternit/$f"
+    done
+    chmod 644 "$SEED/etc/dhcpcd.conf" "$SEED/etc/iwd/main.conf" "$SEED/etc/chrony/chrony.conf" "$SEED/usr/share/dbus-1/system.d/allternit.conf"
+    rm -rf "$SEED/etc/resolv.conf"; ln -s /run/allternit/resolv.conf "$SEED/etc/resolv.conf"
+    # dhcpcd keeps its leases and DUID under /var/lib/dhcpcd; the root is read-only, so use /run.
+    rm -rf "$SEED/var/lib/dhcpcd"; ln -s /run/dhcpcd "$SEED/var/lib/dhcpcd"
+    chmod 644 "$SEED/etc/passwd" "$SEED/etc/group" "$SEED/etc/nsswitch.conf" "$SEED/etc/hosts"
   fi
   # Mountpoints init moves its mounts onto (/proc /sys /dev /run) or mounts (/state /tmp).
   mkdir -p "$SEED/proc" "$SEED/sys" "$SEED/dev" "$SEED/run" "$SEED/state" "$SEED/tmp" \
