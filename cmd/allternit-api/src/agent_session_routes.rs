@@ -227,6 +227,9 @@ pub fn agent_session_router() -> Router<Arc<AppState>> {
         // The app's result for a `shell` tool call (AllternitOS step 13): the
         // shell executor's ShellCommandV1 result or its ShellStateV1.
         .route("/shell/:id/reply", post(reply_shell_command))
+        // Step 157: desktop-only command (open a view, focus a window) from a local OS service.
+        // Allowlist in os_host/shell_request.rs; gizzi checks it again.
+        .route("/shell/request", post(request_shell_command))
         // The app's rendered image for a media_generate (native lane) call.
         .route("/pane-render", get(list_pane_renders))
         .route("/pane-render/:id/progress", post(progress_pane_render))
@@ -2327,6 +2330,11 @@ async fn reply_pane_artifact(
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
+}
+
+async fn request_shell_command(Json(body): Json<serde_json::Value>) -> impl IntoResponse {
+    let (status, out) = crate::os_host::shell_request::run(&body).await;
+    (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), Json(out)).into_response()
 }
 
 async fn reply_shell_command(
