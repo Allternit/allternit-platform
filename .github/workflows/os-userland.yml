@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - 'os/userland/**'
+      - 'os/desktop/**'
       - '.github/workflows/os-userland.yml'
   workflow_dispatch:
 
@@ -55,3 +56,42 @@ jobs:
             ${{ runner.temp }}/userland/packages.lock
             ${{ runner.temp }}/userland/sizes.txt
             ${{ runner.temp }}/userland/denylist.txt
+
+  # Plan step 120 (D1): fetch the pinned Desktop .deb and gizzi-code tarball, verify size and
+  # sha256, unpack, report sizes. The 650 MB .deb is cached by its pinned sha256.
+  desktop-fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read deb pin
+        id: pin
+        run: echo "sha=$(sed -n 's/^SHA256=//p' os/desktop/DESKTOP | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Desktop deb
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/desktop-cache
+          key: desktop-deb-${{ steps.pin.outputs.sha }}
+
+      - name: shellcheck
+        run: shellcheck os/desktop/fetch.sh
+
+      - name: Fetch, verify, unpack
+        run: os/desktop/fetch.sh "$RUNNER_TEMP/desktop-out" "$RUNNER_TEMP/desktop-cache"
+
+      - name: Report
+        run: |
+          {
+            echo "### desktop-fetch"
+            echo '```'; cat "$RUNNER_TEMP/desktop-out/fetch.txt"; head -40 "$RUNNER_TEMP/desktop-out/sizes.txt"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload size report
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-desktop-fetch
+          path: |
+            ${{ runner.temp }}/desktop-out/fetch.txt
+            ${{ runner.temp }}/desktop-out/sizes.txt
