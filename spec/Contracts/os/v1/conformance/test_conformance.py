@@ -62,7 +62,7 @@ def test_manifest_shape():
     assert MANIFEST["package_version"] == "1.0.0"
     assert MANIFEST["status"] in ("DRAFT", "FROZEN")
     assert "open_conflicts" not in MANIFEST
-    assert sorted(SCHEMAS) == ["authority.schema.json", "inbox.schema.json", "shell.schema.json"]
+    assert sorted(SCHEMAS) == ["authority.schema.json", "device-account.schema.json", "inbox.schema.json", "shell.schema.json"]
     assert len(set(CONTRACTS)) == len(CONTRACTS)
     for f, d in CONTRACTS:
         assert d in SCHEMAS[f]["$defs"], (f, d)

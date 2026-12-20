@@ -1,0 +1,18 @@
+{
+  "kind": "approval",
+  "event": "consent",
+  "subject": "autonomy_level",
+  "from": "ask_first",
+  "to": "ask_risky",
+  "caller_kind": "human",
+  "person_proof": "session",
+  "presence_proof": false,
+  "presence": "absent",
+  "human_only_classes": [
+    "money",
+    "client_message",
+    "deploy",
+    "secret_new_host",
+    "irreversible"
+  ]
+}

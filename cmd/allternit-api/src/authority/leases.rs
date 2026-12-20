@@ -11,6 +11,14 @@
 //! Acquire needs `check_id` to name an ALLOW `check` receipt of the same account, else `denied`.
 //! Who may hold: a person's session holds as `user`; a run holds as `agent`, `bot` or `session`,
 //! never as `user`.
+//!
+//! **Machine-control consent (D9).** A lease held as `agent`, `bot` or `session` is AllternitOS
+//! controlling the machine, so acquire and heartbeat also need a live `machine_control` consent
+//! for that computer in the account's chain ([`super::autonomy::machine_consent`]). Under
+//! `ALLTERNIT_KERNEL_CHECK=enforce` no consent is `denied` with a `lease` receipt (after a revoke
+//! the next heartbeat is refused, so the lease ends within its TTL); under `shadow` (the default)
+//! the lease goes on and [`super::check::machine_control_gate`] logs what enforce would have done.
+//! A person holding as `user` is a person in control, not AllternitOS, and is not gated.
 
 use std::sync::Arc;
 
@@ -27,6 +35,7 @@ use serde_json::{json, Map, Value};
 
 use super::approvals::SqlAuthority;
 use super::audit::{append, append_in_tx, ReceiptInput};
+use super::check::{machine_control_gate, MachineGate, Mode};
 use super::tokens;
 use crate::auth::AuthUser;
 use crate::computer_control_lease::{self as ccl, Holder, HolderKind, Lease, LEASE_TTL_SECS};
@@ -146,12 +155,41 @@ fn allow_check_exists(conn: &Connection, owner: &str, check_id: &str) -> Result<
     .map_err(store)
 }
 
+/// D9 gate for one lease on `computer` held by `holder`: `None` when the holder is a person (not
+/// gated), else what [`machine_control_gate`] says. In shadow a consent read that fails counts as
+/// no consent (logged, the lease goes on); in enforce it fails closed.
+fn machine_gate(conn: &Connection, mode: Mode, owner: &str, tenant: &str, computer: &str, holder: &Holder) -> Result<Option<MachineGate>, AuthorityError> {
+    if holder.kind == HolderKind::User {
+        return Ok(None);
+    }
+    if mode == Mode::Off {
+        return Ok(Some(MachineGate::Pass));
+    }
+    let consented = match super::autonomy::machine_consent(conn, owner, tenant, computer) {
+        Ok(c) => c.is_some(),
+        Err(e) if mode == Mode::Enforce => return Err(store(e)),
+        Err(e) => {
+            tracing::debug!(error = %e, "machine consent read failed (shadow mode: treated as none)");
+            false
+        }
+    };
+    Ok(Some(machine_control_gate(mode, consented, owner, tenant, computer)))
+}
+
+const CONSENT_REQUIRED: &str = "consent_required: a person must give AllternitOS control of this machine first";
+
 fn rin<'a>(owner: &'a str, tenant: &'a str, run: &'a str, decision: &'a str, payload: Value) -> ReceiptInput<'a> {
     ReceiptInput { run_id: run, principal: owner, tenant, kind: ReceiptKind::Lease, schema_id: LEASE_SCHEMA_ID, decision, payload, idempotency_key: None }
 }
 
-/// `lease.acquire`, `lease.heartbeat`, `lease.release` over the control-lease store.
+/// `lease.acquire`, `lease.heartbeat`, `lease.release` over the control-lease store, under the
+/// kernel mode from `ALLTERNIT_KERNEL_CHECK` (default shadow).
 pub fn lease(k: &SqlAuthority, caller: &Caller, req: LeaseRequest) -> Result<LeaseResponse, AuthorityError> {
+    lease_in(k, caller, req, Mode::from_env())
+}
+
+/// [`lease`] under an explicit kernel mode (the machine-control consent gate reads it).
+pub fn lease_in(k: &SqlAuthority, caller: &Caller, req: LeaseRequest, mode: Mode) -> Result<LeaseResponse, AuthorityError> {
     let (db, signer, tenant, now_dt) = k.parts();
     let now = now_dt.timestamp();
     let owner = caller.principal.as_str();
@@ -187,13 +225,20 @@ pub fn lease(k: &SqlAuthority, caller: &Caller, req: LeaseRequest) -> Result<Lea
                     ));
                 }
             }
+            let gate = machine_gate(&conn, mode, owner, &tenant, &computer, &holder)?;
+            if gate == Some(MachineGate::Refuse) {
+                return Err(deny(
+                    ErrorCode::Denied,
+                    CONSENT_REQUIRED,
+                    json!({ "event": "acquire", "computer_id": computer, "holder": body.holder, "reason": "machine_consent_required" }),
+                ));
+            }
+            let mut acquired = json!({ "event": "acquire", "computer_id": computer, "holder": body.holder, "check_id": body.check_id });
+            if let Some(g) = gate {
+                acquired["machine_consent"] = json!(g.as_str());
+            }
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store)?;
-            append_in_tx(
-                &tx,
-                &signer,
-                receipt("lease", "acquire", json!({ "event": "acquire", "computer_id": computer, "holder": body.holder, "check_id": body.check_id })),
-                now_dt,
-            )?;
+            append_in_tx(&tx, &signer, receipt("lease", "acquire", acquired), now_dt)?;
             match ccl::take(&tx, &computer, &holder, now) {
                 Ok(l) => {
                     tx.commit().map_err(store)?;
@@ -214,6 +259,9 @@ pub fn lease(k: &SqlAuthority, caller: &Caller, req: LeaseRequest) -> Result<Lea
             };
             if body.state_version != 0 {
                 return Err(deny(ErrorCode::Conflict, "stale state_version", json!({ "event": "heartbeat", "lease_id": body.lease_id, "state_version": body.state_version })));
+            }
+            if machine_gate(&conn, mode, owner, &tenant, &computer, &live.holder)? == Some(MachineGate::Refuse) {
+                return Err(deny(ErrorCode::Denied, CONSENT_REQUIRED, json!({ "event": "heartbeat", "lease_id": body.lease_id, "reason": "machine_consent_required" })));
             }
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store)?;
             append_in_tx(&tx, &signer, receipt("lease", "heartbeat", json!({ "event": "heartbeat", "lease_id": body.lease_id })), now_dt)?;
@@ -334,5 +382,97 @@ mod tests {
         assert_eq!(lease(&k, &human(), LeaseRequest::Acquire(no_check)).unwrap_err().code, ErrorCode::Denied);
         let run = Caller { kind: CallerKind::Run, principal: USER.into() };
         assert_eq!(lease(&k, &run, LeaseRequest::Acquire(body)).unwrap_err().code, ErrorCode::ForbiddenCaller);
+    }
+
+    // ---- D9: machine-control consent gate ----
+
+    fn agent_body(db: &DbHandle, machine: &str) -> LeaseAcquireBody {
+        LeaseAcquireBody {
+            holder: "agent:agent_1".into(),
+            scope: vec![format!("computer:{machine}")],
+            host: machine.into(),
+            process_or_session: "run_1".into(),
+            heartbeat_interval_ms: 40_000,
+            expires_after_ms: 120_000,
+            reclaim_policy: allternit_authority::ReclaimPolicy::NeedsHuman,
+            check_id: allow_check(db),
+        }
+    }
+    fn run() -> Caller {
+        Caller { kind: CallerKind::Run, principal: USER.into() }
+    }
+    fn consent(db: &DbHandle, machine: &str, mode: Option<super::super::autonomy::RunMode>) -> super::super::autonomy::MachineOutcome {
+        let change = super::super::autonomy::MachineChange {
+            user_id: USER,
+            tenant: "default",
+            machine_id: machine,
+            run_mode: mode,
+            person_proof: "session",
+            presence_proof: false,
+        };
+        super::super::autonomy::set_machine_consent(db, &ReceiptSigner::from_seed([5u8; 32]), change, t0()).unwrap()
+    }
+    fn last_lease_receipt(db: &DbHandle) -> (String, Value) {
+        let (decision, payload): (String, String) = db
+            .connect()
+            .unwrap()
+            .query_row("SELECT decision, payload FROM kernel_receipts WHERE kind = 'lease' ORDER BY idx DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        (decision, serde_json::from_str(&payload).unwrap())
+    }
+
+    #[test]
+    fn enforce_refuses_a_machine_control_lease_without_consent_and_after_revoke() {
+        use super::super::autonomy::{MachineOutcome, RunMode};
+        let db = DbHandle::new_memory().unwrap();
+        let k = kernel(&db);
+
+        // No consent: denied with a lease receipt, and no lease is taken.
+        let err = lease_in(&k, &run(), LeaseRequest::Acquire(agent_body(&db, "mac_9")), Mode::Enforce).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Denied);
+        assert!(err.message.starts_with("consent_required"), "{}", err.message);
+        assert!(err.receipt_id.is_some(), "a refusal writes its receipt");
+        let (decision, p) = last_lease_receipt(&db);
+        assert_eq!((decision.as_str(), p["reason"].as_str()), ("denied", Some("machine_consent_required")));
+        assert!(ccl::current(&db.connect().unwrap(), "mac_9", t0().timestamp()).unwrap().is_none());
+
+        // A consent for another machine does not count.
+        assert!(matches!(consent(&db, "mac_other", Some(RunMode::Hosted)), MachineOutcome::Consented(_)));
+        assert_eq!(lease_in(&k, &run(), LeaseRequest::Acquire(agent_body(&db, "mac_9")), Mode::Enforce).unwrap_err().code, ErrorCode::Denied);
+
+        // Consent first, then the lease goes on and its receipt says the consent was live.
+        let MachineOutcome::Consented(c) = consent(&db, "mac_9", Some(RunMode::BareMetal)) else { panic!("expected a consent") };
+        assert_eq!(c.run_mode, RunMode::BareMetal);
+        let got = lease_in(&k, &run(), LeaseRequest::Acquire(agent_body(&db, "mac_9")), Mode::Enforce).unwrap();
+        let LeaseResponse::Lease(v) = got else { panic!("expected a lease") };
+        assert_eq!(v["lease_id"], "ccl_mac_9");
+        let (decision, p) = last_lease_receipt(&db);
+        assert_eq!((decision.as_str(), p["machine_consent"].as_str()), ("acquire", Some("live")));
+
+        // Revoke: the next acquire is refused again (the gate runs before the held-lease check).
+        let MachineOutcome::Revoked { run_mode, .. } = consent(&db, "mac_9", None) else { panic!("expected a revoke") };
+        assert_eq!(run_mode, RunMode::BareMetal, "a revoke carries the mode of the consent it ends");
+        let err = lease_in(&k, &run(), LeaseRequest::Acquire(agent_body(&db, "mac_9")), Mode::Enforce).unwrap_err();
+        assert!(err.message.starts_with("consent_required"), "{}", err.message);
+    }
+
+    #[test]
+    fn shadow_lets_a_machine_control_lease_go_on_and_records_the_missing_consent() {
+        let db = DbHandle::new_memory().unwrap();
+        let k = kernel(&db);
+        let got = lease_in(&k, &run(), LeaseRequest::Acquire(agent_body(&db, "mac_s")), Mode::Shadow).unwrap();
+        assert!(matches!(got, LeaseResponse::Lease(_)));
+        let (decision, p) = last_lease_receipt(&db);
+        assert_eq!((decision.as_str(), p["machine_consent"].as_str()), ("acquire", Some("shadow_missing")));
+    }
+
+    #[test]
+    fn a_person_holding_as_user_is_not_gated() {
+        let db = DbHandle::new_memory().unwrap();
+        let k = kernel(&db);
+        let body = LeaseAcquireBody { holder: format!("user:{USER}"), ..agent_body(&db, "mac_p") };
+        assert!(matches!(lease_in(&k, &human(), LeaseRequest::Acquire(body), Mode::Enforce).unwrap(), LeaseResponse::Lease(_)));
+        let (_, p) = last_lease_receipt(&db);
+        assert!(p.get("machine_consent").is_none(), "{p}");
     }
 }

@@ -2,9 +2,15 @@
 //! unix socket. Decisions come from the `allternit-authority` crate's policy table
 //! (`policy::class_rule`, CONTRACT.md 4.2), not from a local rule list.
 //!
-//! This service has no approval-token store, receipts or signing yet, so it serves `check` only:
-//! a human-only class is DENY (never ALLOW without a redeemed token), an `ask` row is ASK, and every
-//! other call fails closed with `kernel_unavailable`.
+//! This service has no approval-token store or receipts yet. It serves `check` (a human-only class
+//! is DENY, never ALLOW without a redeemed token; an `ask` row is ASK) and the device account calls
+//! below; every other call fails closed with `kernel_unavailable`.
+//!
+//! Device accounts (PLAN-2026-12-19 D8, `accounts.rs`), framed protocol only:
+//!   `account.list`, `account.create`, `account.verify`
+//! (spec/Contracts/os/v1/schemas/device-account.schema.json). The peer uid comes from SO_PEERCRED
+//! (`peercred.rs`); only uid 903 (desktop) and 0 may call them, anyone else gets
+//! `{"decision":"DENY","reason":"peer_not_allowed"}`. `check` stays open to every local caller.
 //!
 //! Two protocols on one socket, told apart by the first byte:
 //!  * Line protocol (init's self-check), first byte `{`. One JSON object per line.
@@ -16,6 +22,10 @@
 //!    body.extensions["x-os-v1"].action_class (the legacy key "os.v1" is still read). A missing
 //!    autonomy_level means ask_first, the strictest.
 
+mod accounts;
+mod peercred;
+
+use accounts::{Accounts, OpError};
 use allternit_authority::calls::KernelResponse;
 use allternit_authority::framing::{read_frame, write_frame, FrameError};
 use allternit_authority::policy::{class_rule, Rule};
@@ -26,6 +36,8 @@ use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Extension key the first boot shell sent, before the contract fixed it as `x-os-v1`.
 const LEGACY_EXTENSION_KEY: &str = "os.v1";
@@ -130,10 +142,71 @@ fn decide_framed(req: &Value) -> Value {
     }
 }
 
-fn serve_framed(mut reader: BufReader<UnixStream>, out: &mut UnixStream) {
+fn ok_frame(id: String, body: Map<String, Value>) -> Value {
+    to_value(KernelResponse { v: PROTOCOL_VERSION, id, ok: true, body: Some(body), error: None })
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Device accounts behind a lock: one guess at a time, so the backoff can't be raced.
+type Store = Arc<Mutex<Accounts>>;
+
+/// One `account.*` request from a peer with uid `peer` to one response envelope.
+fn decide_account(req: &Value, call: &str, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    if !peercred::may_use_accounts(peer) {
+        let mut body = Map::new();
+        body.insert("decision".into(), "DENY".into());
+        body.insert("reason".into(), peercred::PEER_NOT_ALLOWED.into());
+        return ok_frame(id, body);
+    }
+    let Some(store) = store else {
+        return error_frame(id, AuthorityError::kernel_unavailable("device accounts are off: no state directory"));
+    };
+    let Some(body) = req.get("body").and_then(Value::as_object) else {
+        return bad(id, ErrorCode::BadRequest, "missing body");
+    };
+    let text = |k: &str| body.get(k).and_then(Value::as_str);
+    let mut accounts = match store.lock() {
+        Ok(a) => a,
+        Err(_) => return error_frame(id, AuthorityError::kernel_unavailable("account store poisoned")),
+    };
+    let result = match call {
+        "account.list" => Ok(accounts.list()),
+        "account.create" => match (text("name"), text("passcode")) {
+            (Some(name), Some(passcode)) => accounts.create(name, passcode, text("person_proof"), now),
+            _ => Err(OpError::BadRequest("account.create needs name and passcode".into())),
+        },
+        "account.verify" => match (text("account_id"), text("passcode")) {
+            (Some(account), Some(passcode)) => accounts.verify(account, passcode, now),
+            _ => Err(OpError::BadRequest("account.verify needs account_id and passcode".into())),
+        },
+        other => Err(OpError::BadRequest(format!("unknown account call {other}"))),
+    };
+    match result {
+        Ok(outcome) => ok_frame(id, outcome.into_body()),
+        Err(OpError::BadRequest(m)) => bad(id, ErrorCode::BadRequest, &m),
+        Err(OpError::Storage(m)) => error_frame(id, AuthorityError::kernel_unavailable(m)),
+    }
+}
+
+/// Route one framed request: `account.*` (protocol v1) to the account store, everything else to
+/// the unchanged `check` path.
+fn handle_framed(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
+    match req.get("call").and_then(Value::as_str) {
+        Some(call) if call.starts_with("account.") && req.get("v") == Some(&json!(PROTOCOL_VERSION)) => {
+            decide_account(req, call, peer, store, now)
+        }
+        _ => decide_framed(req),
+    }
+}
+
+fn serve_framed(mut reader: BufReader<UnixStream>, out: &mut UnixStream, peer: Option<u32>, store: Option<&Store>) {
     loop {
         let reply = match read_frame::<_, Value>(&mut reader) {
-            Ok(req) => decide_framed(&req),
+            Ok(req) => handle_framed(&req, peer, store, now_secs()),
             Err(FrameError::Json(_)) => bad(String::new(), ErrorCode::BadRequest, "not json"),
             Err(FrameError::TooLarge(_)) => {
                 let _ = write_frame(out, &bad(String::new(), ErrorCode::FrameTooLarge, "max frame 1 MiB"));
@@ -148,7 +221,8 @@ fn serve_framed(mut reader: BufReader<UnixStream>, out: &mut UnixStream) {
 }
 
 /// A first byte of `{` is the line protocol (init's self-check); anything else is a length frame.
-fn serve(stream: UnixStream) {
+fn serve(stream: UnixStream, store: Option<Store>) {
+    let peer = peercred::peer_uid(&stream);
     let mut out = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
@@ -159,7 +233,7 @@ fn serve(stream: UnixStream) {
         _ => return,
     };
     if first != b'{' {
-        return serve_framed(reader, &mut out);
+        return serve_framed(reader, &mut out, peer, store.as_ref());
     }
     for line in reader.lines() {
         let Ok(line) = line else { return };
@@ -171,14 +245,41 @@ fn serve(stream: UnixStream) {
 
 fn main() {
     let mut path = "/run/allternit/authority.sock".to_string();
+    let mut state_dir = "/state/authority".to_string();
+    let mut pub_path = "/run/allternit/authority.pub".to_string();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--socket" {
-            if let Some(p) = args.next() {
-                path = p;
-            }
+        let slot = match a.as_str() {
+            "--socket" => &mut path,
+            "--state" => &mut state_dir,
+            "--pub" => &mut pub_path,
+            _ => continue,
+        };
+        if let Some(p) = args.next() {
+            *slot = p;
         }
     }
+    eprintln!("authority: peercred on");
+    // Device accounts need the state partition. Without it they stay off (calls fail closed with
+    // kernel_unavailable) and `check` is served as before.
+    let store: Option<Store> = match Accounts::open(Path::new(&state_dir), argon2::Params::default()) {
+        Ok(a) => {
+            let vk = a.verifying_key();
+            let pub_hex = format!("{}\n", accounts::hex(&vk.to_bytes()));
+            match std::fs::write(&pub_path, pub_hex) {
+                Ok(()) => {
+                    let _ = std::fs::set_permissions(&pub_path, std::fs::Permissions::from_mode(0o644));
+                    eprintln!("authority: device accounts on, key {} in {pub_path}", accounts::key_id(&vk));
+                }
+                Err(e) => eprintln!("authority: cannot write {pub_path}: {e}"),
+            }
+            Some(Arc::new(Mutex::new(a)))
+        }
+        Err(e) => {
+            eprintln!("authority: device accounts off: {state_dir}: {e}");
+            None
+        }
+    };
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
@@ -187,13 +288,14 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // Clients (shell uid 902, init) must connect. SO_PEERCRED caller binding is a later step, so
-    // the socket stays 0666 and the service holds no secrets.
+    // Clients (shell uid 902, init, desktop 903) must connect, so the socket stays 0666. Account
+    // calls are gated per connection by the SO_PEERCRED uid, not by the socket mode.
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666));
     eprintln!("authority: policy from allternit-authority, listening on {path}");
     for conn in listener.incoming() {
         if let Ok(c) = conn {
-            std::thread::spawn(move || serve(c));
+            let store = store.clone();
+            std::thread::spawn(move || serve(c, store));
         }
     }
 }
@@ -248,6 +350,34 @@ mod tests {
         assert_eq!(f("money", Some("full"))["body"]["decision"], "DENY");
         assert_eq!(f("app_install", Some("full"))["body"]["decision"], "ASK");
         assert_eq!(f("ui_layout", None)["ok"], true);
+    }
+
+    fn acct(call: &str, body: Value, peer: Option<u32>, store: &Store) -> Value {
+        let req = json!({"v":1,"id":"a1","call":call,"caller":{"kind":"service","principal":"desktop"},"body":body});
+        handle_framed(&req, peer, Some(store), accounts::tests::NOW)
+    }
+
+    #[test]
+    fn account_calls_from_other_uids_are_refused() {
+        let store: Store = Arc::new(Mutex::new(accounts::tests::store()));
+        for peer in [Some(902), Some(900), Some(1000), None] {
+            let r = acct("account.create", json!({"name":"x","passcode":"2468"}), peer, &store);
+            assert_eq!((r["ok"].as_bool(), r["body"]["decision"].as_str()), (Some(true), Some("DENY")), "{peer:?}");
+            assert_eq!(r["body"]["reason"], "peer_not_allowed");
+        }
+        assert_eq!(acct("account.list", json!({}), Some(902), &store)["body"]["reason"], "peer_not_allowed");
+        // Nothing was created by the refused calls; desktop and root get through.
+        let list = acct("account.list", json!({}), Some(903), &store);
+        assert_eq!(list["body"]["accounts"], json!([]));
+        let made = acct("account.create", json!({"name":"Eoj","passcode":"2468"}), Some(0), &store);
+        assert_eq!(made["body"]["decision"], "ALLOW");
+        let id = made["body"]["account_id"].as_str().unwrap();
+        let ok = acct("account.verify", json!({"account_id":id,"passcode":"2468"}), Some(903), &store);
+        assert_eq!(ok["body"]["person_proof"]["account_id"], id);
+        // `check` is unchanged for any peer.
+        let check = handle_framed(&json!({"v":1,"id":"c","call":"check",
+            "body":{"extensions":{"x-os-v1":{"action_class":"ui_layout"}}}}), Some(902), Some(&store), 0);
+        assert_eq!(check["body"]["decision"], "ALLOW");
     }
 
     #[test]

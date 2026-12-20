@@ -1,6 +1,6 @@
 [package]
 name = "allternit-os-authority"
-description = "AllternitOS authority service (binary `authority`): serves the check call from the allternit-authority crate's policy table."
+description = "AllternitOS authority service (binary `authority`): serves the check call from the allternit-authority crate's policy table, and device accounts (argon2id passcode, Ed25519 person proof) to the desktop uid via SO_PEERCRED."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,3 +16,11 @@ path = "src/main.rs"
 # x86_64-unknown-linux-musl like the rest of os/.
 allternit-authority = { path = "../../domains/kernel/authority" }
 serde_json = "1"
+# Device accounts (PLAN-2026-12-19 D8). All pure Rust, so they build for musl. Randomness comes
+# from /dev/urandom directly (no getrandom crate).
+# argon2id passcode hashes as PHC strings; no `rand` feature (salts come from /dev/urandom).
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+# Person proof signatures; the same crate allternit-api verifies with.
+ed25519-dalek = "2"
+# SO_PEERCRED / getpeereid (already in the lock through allternit-init).
+libc = "0.2"

@@ -57,7 +57,9 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
+import { createOsAccounts, machineIdFromSession, OS_ACCOUNT_IPC, toRendererCreate, toRendererVerify } from './os-accounts.js';
+import { createAuthorityClient } from './os-authority-client.js';
 import { officeEngineManager } from './office-engine-manager.js';
 import { factoryEngineManager, bundledGizziBinary } from './factory-engine-manager.js';
 import { fabricWorkerManager, type FabricWorkerState } from './fabric-worker-manager.js';
@@ -123,6 +125,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
+import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -348,7 +351,11 @@ let appUpdateDownloaded = false;
 // and hourly, downloads in the background and reports on app:update-status,
 // which the renderer turns into the restart prompt. null in dev builds and on
 // Linux installs that cannot update themselves.
-const appUpdater = startAppUpdater({
+// AllternitOS host (ALLTERNIT_OS_HOST=1, plan D7): kiosk window, no tray/pill/companion/cursor
+// windows, no app updater, no runtime packages. Inert (all true) everywhere else.
+const osHostPlan = resolveOsHostPlan();
+if (osHostPlan.ozonePlatform) app.commandLine.appendSwitch('ozone-platform', osHostPlan.ozonePlatform);
+const appUpdater = !osHostPlan.appUpdater ? null : startAppUpdater({
   logger: log,
   broadcast: (status) => broadcastUpdateStatus(status),
   onDownloaded: () => { appUpdateDownloaded = true; },
@@ -366,6 +373,7 @@ const RUNTIME_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 let runtimeFailures = 0;
 
 function runtimeFeed(): string | null {
+  if (!osHostPlan.runtimePackages) return null;
   const feed = process.env.ALLTERNIT_RUNTIME_FEED?.trim() || DEFAULT_RUNTIME_FEED;
   return !app.isPackaged || feed === 'off' ? null : feed;
 }
@@ -1319,6 +1327,7 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     trafficLightPosition: { x: 16, y: 16 },
     show: true, // Show immediately
     backgroundColor: '#0F0C0A', // Match the app's dark background
+    ...osHostWindowOptions(osHostPlan),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -1338,6 +1347,13 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     },
   });
 
+  if (osHostPlan.kiosk) {
+    // Created hidden; print the console line CI greps when it first shows.
+    const announce = once(() => process.stdout.write(`${OS_WINDOW_SHOWN_LINE}\n`));
+    window.once('ready-to-show', () => { window.show(); });
+    window.once('show', announce);
+  }
+
   // A cloud computer's desktop exists only to show this app.
   if (isProvisionedMode()) {
     window.maximize();
@@ -1350,8 +1366,8 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
   window.webContents.on('did-finish-load', () => {
     flushPendingOfficeDeliveries();
     // A hidden login start shows the pet when the user opens the app (leaveBackgroundMode).
-    if (!backgroundMode) desktopCompanion.start();
-    agentCursorWindow.start();
+    if (!backgroundMode && osHostPlan.companionWindow) desktopCompanion.start();
+    if (osHostPlan.cursorWindow) agentCursorWindow.start();
   });
 
   registerMainWindow(window);
@@ -1672,7 +1688,7 @@ async function initializeApp(): Promise<void> {
 
 async function initializeBundledMode(): Promise<void> {
   log.info('[Main] Bundled mode - managing local backend');
-  if (app.isPackaged) {
+  if (app.isPackaged && osHostPlan.runtimePackages) {
     // Pick the runtime package (allternit-api, gizzi-code, screens) before any of it starts.
     await runtimePackages().prepareForLaunch().catch((err) => log.warn('[Runtime] prepare failed, using bundled runtime:', err));
   }
@@ -1925,7 +1941,7 @@ async function initializeBundledMode(): Promise<void> {
         },
       });
     } catch (apiErr) {
-      if (runtimePackages().failTrial()) {
+      if (osHostPlan.runtimePackages && runtimePackages().failTrial()) {
         // The just-updated runtime would not start: it is marked bad, so relaunch on the previous one.
         log.error('[Runtime] updated runtime failed to start; rolling back and relaunching:', apiErr);
         app.relaunch();
@@ -1944,7 +1960,7 @@ async function initializeBundledMode(): Promise<void> {
     serviceState.api = { status: 'up', detail: `Connected on ${URLS.API}` };
     serviceState.gateway = { status: 'up', detail: `Connected on ${URLS.API}` };
     pushServiceState();
-    runtimePackages().confirmHealthy();
+    if (osHostPlan.runtimePackages) runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
     // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
@@ -2654,6 +2670,7 @@ function sendMenuCommand(command: AppMenuCommand): void {
 }
 
 function installAppMenu(): void {
+  if (!osHostPlan.dockAndMenu) { Menu.setApplicationMenu(null); return; }
   Menu.setApplicationMenu(buildAppMenu({
     sendCommand: sendMenuCommand,
     quickChat: () => toggleMiniWindow(),
@@ -2695,6 +2712,7 @@ function installAppMenu(): void {
  * Linux AppIndicator sends no click, so its menu has "Open Control".
  */
 function createTray(): void {
+  if (!osHostPlan.tray) return;
   const buildDir = join(__dirname, '../../build');
   // The black template only works on macOS; it vanishes on a dark Windows or
   // Linux taskbar, so those get the colour app icon.
@@ -3460,7 +3478,7 @@ app.whenReady().then(async () => {
           return presenceRefusal(presence);
         }
         const proof = backendManager.getPresenceProof(approveId);
-        if (proof) headers.set(PRESENCE_PROOF_HEADER, proof);
+        if (proof) headers.set(PRESENCE_PROOF_HEADER, withOsPersonProof(proof, presence));
       }
 
       // D2-15e: a person changing the kernel autonomy level (PUT
@@ -3484,6 +3502,26 @@ app.whenReady().then(async () => {
         }
         if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
         else log.info('[Protocol] Autonomy change sent without a presence proof: no Touch ID / Windows Hello');
+      }
+
+      // D9 (steps 126/131): giving AllternitOS control of a machine, or taking it
+      // back, gets the same prompt; the proof is bound to
+      // machine_control:<consent|revoke>:<machine_id> in the level's place.
+      const machineChange = personWindow ? kernelMachineConsentPut(request.method, url.pathname, requestBody) : null;
+      const machineSecret = machineChange ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (machineChange && machineSecret) {
+        const outcome = await machineConsentPresenceProof({
+          secret: machineSecret,
+          method: request.method,
+          pathname: url.pathname,
+          change: machineChange,
+        });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] Machine-control ${machineChange.event} refused: presence ${outcome.result.reason}`);
+          return autonomyPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] Machine-control ${machineChange.event} sent without a presence proof`);
       }
 
       deleteCheck();
@@ -3613,7 +3651,9 @@ app.whenReady().then(async () => {
   startExtensionBridge();
   startAcuExtensionRelay();
 
-  // Global hotkey: Cmd+Shift+A → Quick Chat floating window
+  // Global hotkey: Cmd+Shift+A → Quick Chat floating window. In OS host no window hotkeys:
+  // under cage a new window covers D2 (os-host.ts windowHotkeys).
+  if (osHostPlan.windowHotkeys) {
   const hotkeyRegistered = globalShortcut.register(QUICK_CHAT_HOTKEY, toggleMiniWindow);
   hudHotkeyStatus.set(QUICK_CHAT_HOTKEY, hotkeyRegistered);
   if (!hotkeyRegistered) {
@@ -3629,6 +3669,8 @@ app.whenReady().then(async () => {
     log.warn(`[Main] Failed to register global hotkey: ${HUD_HOTKEY}. On macOS this usually means Allternit needs Accessibility permission in System Settings > Privacy & Security > Accessibility.`);
   }
 
+  }
+
   // Global hotkey: ⌃⌥⌘. (Ctrl+Alt+Shift+. off macOS) → Stop all agents (stop-all-hotkey.ts, Agents wall D6).
   // Halts this computer's driver first, then calls the API; queued when the API is down.
   {
@@ -3637,6 +3679,7 @@ app.whenReady().then(async () => {
     computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
   }
 
+  if (osHostPlan.windowHotkeys) {
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
   registerTeachHotkey();
 
@@ -3650,6 +3693,7 @@ app.whenReady().then(async () => {
     log.info(`[Main] Registered fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK}`);
   } else {
     log.warn(`[Main] Failed to register fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK} (another app may own it)`);
+  }
   }
   for (const [accel, ok] of hudHotkeyStatus) noteShortcutResult(accel, ok);
   // Settings and the tray show which chords are taken by another app.
@@ -4171,6 +4215,43 @@ ipcMain.handle('app:get-info', () => ({
   manifest: PLATFORM_MANIFEST,
   buildInfo: readBuildInfo(),
 }));
+
+// OS host bridge (preload `window.allternit.os`). Answers false everywhere else.
+ipcMain.on('os:is-host', (event) => { event.returnValue = osHostPlan.osHost; });
+const announceReady = once(() => process.stdout.write(`${OS_READY_LINE}\n`));
+ipcMain.on('os:ready', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return;
+  announceReady();
+});
+ipcMain.handle('os:boot-log', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return [];
+  return readBootLog();
+});
+
+// Device accounts + os_passcode presence (plan D8, os-accounts.ts). OS host only:
+// nothing is registered elsewhere, so the channels do not exist off the image.
+// Passcodes pass through these handlers to the authority socket and are never logged;
+// person proofs stay in main (presence) and are never sent back to the renderer.
+if (osHostPlan.osHost) {
+  const osAccounts = createOsAccounts({
+    client: createAuthorityClient(),
+    requestPasscode: (req) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      mainWindow.webContents.send(OS_ACCOUNT_IPC.passcodeRequest, req);
+      return true;
+    },
+  });
+  setOsPasscodePresence((reason) => osAccounts.presence(reason));
+  const fromMain = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
+    Boolean(mainWindow && !mainWindow.isDestroyed() && BrowserWindow.fromWebContents(event.sender) === mainWindow);
+  const refused = { ok: false as const, reason: 'refused' };
+  ipcMain.handle(OS_ACCOUNT_IPC.list, (event) => (fromMain(event) ? osAccounts.list() : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.create, (event, passcode: unknown, name: unknown) => (fromMain(event) ? osAccounts.create(passcode, name).then(toRendererCreate) : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.verify, (event, passcode: unknown, accountId: unknown) => (fromMain(event) ? osAccounts.verify(passcode, accountId).then(toRendererVerify) : { ok: false }));
+  ipcMain.handle(OS_ACCOUNT_IPC.setKeyboardLayout, (event, layout: unknown) => (fromMain(event) ? osAccounts.setKeyboardLayout(layout) : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.machineId, (event) => (fromMain(event) ? machineIdFromSession(authManager.getSessionSnapshot()) : null));
+  ipcMain.on(OS_ACCOUNT_IPC.passcodeCancel, (event, id: unknown) => { if (fromMain(event)) osAccounts.cancelPasscode(id); });
+}
 
 // Auto-update control plane (renderer observes status via app:update-status)
 ipcMain.handle('app:check-for-updates', async () => {
@@ -5171,7 +5252,7 @@ const islandHotkey = createIslandHotkey({
 
 /** Hold the key only while the Desktop flag `bar.island` is on (default off). */
 function syncIslandBarWithFlag(): void {
-  if (featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
+  if (osHostPlan.windowHotkeys && featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
   else {
     islandHotkey.stop();
     islandBar.hide();
