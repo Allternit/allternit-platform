@@ -24,10 +24,14 @@ restart = "always"
 
 [[service]]
 name = "model"
-path = "/usr/lib/allternit/llama-server"
-args = ["-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
+path = "/usr/bin/dash"
+args = ["/usr/lib/allternit/model-start", "-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
 uid = 901
 gid = 901
+# Step 152: model-start picks Vulkan (video group for /dev/dri) or the static CPU build and logs
+# `model backend=<vulkan|cpu> device=<name>`. Mesa's shader cache is off (no writable HOME).
+groups = ["44"]
+env = ["HOME=/tmp", "MESA_SHADER_CACHE_DISABLE=true"]
 restart = "on-failure"
 after = ["authority"]
 

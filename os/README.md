@@ -373,6 +373,13 @@ kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel 
 
 **GPU userland** is separate: see `image/drivers/README.md` (Vulkan Mesa first, NVIDIA optional).
 
+**Vulkan model server (step 152).** The desktop image carries `llama-server-vulkan` (dynamic glibc, built in a
+debian:trixie container on the userland snapshot by `model/build-llama-vulkan.sh`) beside the static CPU build.
+The `model` service runs `model/model-start.sh`, which asks `llama-server-vulkan --list-devices` and starts the
+Vulkan build on a real GPU, else the CPU build, logging `model backend=<vulkan|cpu> device=<name>`. Software
+Vulkan (lavapipe/llvmpipe) is used only when the kernel command line has `allternit.ci=1` (CI gate: `model
+backend=vulkan device=llvmpipe`). NVIDIA is held (legal gate); real AMD/Intel GPUs: not checked.
+
 **Real hardware: not checked.** CI boots the PC image on emulated PC devices: `qemu-boot.sh
 --disk-bus ahci|nvme` (q35, e1000e, qemu-xhci + usb-kbd + usb-mouse, std VGA, OVMF Secure
 Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC runs it.
