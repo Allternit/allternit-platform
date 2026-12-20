@@ -37,7 +37,10 @@ name: os-image
 # virtio-vga + virtio keyboard/tablet and a QMP socket (qemu-boot.sh --desktop). It gates on
 # READY and on the QMP screendump d2-screendump.png having more than 64 distinct colours (the
 # Desktop window under cage). "desktop: window shown" is reported, not gated, until the Desktop
-# release from plan step 124 is pinned (step 127). The boot and boot-pc jobs are unchanged by it.
+# release from plan step 124 is pinned (step 127). Step 141 adds the hardware gates: the image is built
+# with --ci (init suspends once 10 s after READY), QEMU gets intel-hda + hda-duplex, a two-head
+# virtio-vga and an swtpm TPM 2.0; the job gates on power: resumed (QMP system_wakeup), both
+# screendumps non-blank, the four hw: lines and, last, init: power key (QMP system_powerdown). The boot and boot-pc jobs are unchanged by it.
 # Reads no repo or org secrets, deploys nothing.
 
 on:
@@ -390,7 +393,7 @@ jobs:
             build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
             systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
             cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx \
-            mmdebstrap debian-archive-keyring dpkg-dev shellcheck
+            mmdebstrap debian-archive-keyring dpkg-dev shellcheck swtpm swtpm-tools
           pipx install virt-firmware
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -462,7 +465,7 @@ jobs:
 
       - name: Build the desktop image (mkimage --desktop)
         run: |
-          sh os/tools/mkimage/mkimage.sh --desktop --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" \
+          sh os/tools/mkimage/mkimage.sh --desktop --ci --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" \
             --out "$AOS/image" --skip-repro-check \
             --llama os/target/llama/llama-server --model os/target/model/model.gguf
           ls -l "$AOS/image"
@@ -496,12 +499,12 @@ jobs:
           fi
           ls -l /dev/kvm || echo "no /dev/kvm: the boot step falls back to TCG (long limit)"
 
-      - name: Boot the desktop image in QEMU (READY, then the QMP screendump)
+      - name: Boot the desktop image in QEMU (READY, suspend and wakeup, screendumps, hw lines, power key)
         run: sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --desktop
 
-      - name: The screendump has more than 64 distinct colours (gate G4a)
+      - name: Both screendumps have more than 64 distinct colours (gate G4a, head 0 and head 1)
         run: |
-          python3 - "$AOS/image/d2-screendump.png" <<'EOF'
+          python3 - "$AOS/image/d2-screendump.png" "$AOS/image/d2-screendump-head1.png" <<'EOF'
           import struct, sys, zlib
           def colours(path):
               d = open(path, "rb").read()
@@ -529,10 +532,35 @@ jobs:
                   seen.update(bytes(line[k:k + 3]) for k in range(0, stride, bpp))
                   prev = line
               return w, h, len(seen)
-          w, h, n = colours(sys.argv[1])
-          print("d2-screendump.png: %dx%d, %d distinct colours" % (w, h, n))
-          sys.exit(0 if n > 64 else "screendump has %d distinct colours (<= 64): no Desktop window on screen" % n)
+          bad = []
+          for path in sys.argv[1:]:
+              w, h, n = colours(path)
+              print("%s: %dx%d, %d distinct colours" % (path.rsplit("/", 1)[-1], w, h, n))
+              if n <= 64:
+                  bad.append("%s has %d distinct colours (<= 64): blank" % (path, n))
+          sys.exit("; ".join(bad) if bad else 0)
           EOF
+
+      # Step 141: the serial lines the boot step already waited for, shown again as their own gate.
+      - name: Hardware lines and power lines are in the serial log (step 141)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          for l in 'hw: audio cards=1' 'hw: drm outputs=2' 'hw: input keyboard=1 pointer=1' 'hw: tpm present=1' 'power: suspending' 'power: resumed' 'init: power key'; do
+            grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; exit 1; }
+          done
+          grep -F 'hw: ' "$L" || true
+
+      - name: Summary of what the job did not check
+        if: always()
+        run: |
+          {
+            echo '### os-image boot-desktop: not checked (no PC)'
+            echo
+            echo '- battery: not checked (no PC)'
+            echo '- backlight: not checked (no PC)'
+            echo '- real Bluetooth: not checked (no PC)'
+            echo '- speakers: not checked (no PC)'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).
       - name: 'Report the "desktop: window shown" line'
@@ -552,6 +580,7 @@ jobs:
           name: os-desktop-boot
           path: |
             /mnt/aos/image/d2-screendump.png
+            /mnt/aos/image/d2-screendump-head1.png
             /mnt/aos/image/d2-screendump.txt
             /mnt/aos/image/serial-desktop.log
           if-no-files-found: warn
