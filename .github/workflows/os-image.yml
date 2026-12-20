@@ -41,6 +41,11 @@ name: os-image
 # with --ci (init suspends once 10 s after READY), QEMU gets intel-hda + hda-duplex, a two-head
 # virtio-vga and an swtpm TPM 2.0; the job gates on power: resumed (QMP system_wakeup), both
 # screendumps non-blank, the four hw: lines and, last, init: power key (QMP system_powerdown). The boot and boot-pc jobs are unchanged by it.
+# Step 149 adds the boot-netupdate job: the vm image is built with --ci-net-update (allternit.ci=1
+# allternit.ci.netupdate=http://10.0.2.2:8099) and --version 1; qemu-boot.sh --net-update serves a
+# signed version 2 channel with python http.server, the guest runs allternit-update --fetch ci once
+# after READY and reboots. Required serial lines: update: fetched version=2, slot: booting slot=b,
+# slot: confirmed slot=b, then (channel at version 1) update: refused reason=rollback.
 # Reads no repo or org secrets, deploys nothing.
 
 on:
@@ -234,6 +239,99 @@ jobs:
         with:
           name: os-provenance
           path: os/target/image/provenance/
+          if-no-files-found: warn
+
+  boot-netupdate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools qemu-system-x86 ovmf \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx qemu-utils zstd curl
+          # virt-fw-vars enrolls the test keys into a copy of the OVMF vars.
+          pipx install virt-firmware
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache kernel source and build tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            os/target/image/cache
+            os/target/image/kbuild
+          key: os-kernel-${{ hashFiles('os/image/kernel/VERSION', 'os/image/kernel/x86_64-vm.config') }}
+
+      - name: Cache static llama-server
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama/llama-server
+          key: os-llama-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama.sh') }}
+
+      - name: Build static llama-server
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama.sh
+
+      - name: Cache the model GGUF
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/model/model.gguf
+          key: os-model-${{ hashFiles('os/model/MODEL') }}
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          if [ ! -f os/target/model/model.gguf ]; then
+            curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+            mv os/target/model/model.gguf.part os/target/model/model.gguf
+          fi
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      # Step 149: the vm image with allternit.ci.netupdate on its UKI command line, version 1.
+      - name: Build the image (--ci-net-update, version 1)
+        run: |
+          sh os/tools/mkimage/mkimage.sh --version 1 --ci-net-update http://10.0.2.2:8099 \
+            --llama os/target/llama/llama-server --model os/target/model/model.gguf
+
+      - name: Check for /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "no /dev/kvm: the boot steps fall back to TCG"
+
+      # Step 149: the runner serves a signed version 2 at http://10.0.2.2:8099/ci/, the guest runs
+      # allternit-update --fetch ci once after READY, reboots into b and confirms it; then the
+      # channel serves version 1 and the update is refused as a rollback.
+      - name: Network update installs into slot b, boots, confirms; a lower version is refused (step 149)
+        run: sh os/tools/mkimage/qemu-boot.sh --net-update
+
+      - name: Upload serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-serial-log-netupdate
+          path: |
+            os/target/image/serial-net-update-1.log
+            os/target/image/serial-net-update-2.log
+            os/target/image/serial-net-update-3.log
+            os/target/image/net-update-http.log
           if-no-files-found: warn
 
   boot-pc:
