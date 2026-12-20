@@ -30,8 +30,24 @@ export interface ComputerUseDriverStatus {
 export type DriverControlState = 'running' | 'halted' | 'paused_for_person';
 export interface DriverControl {
   state: DriverControlState;
-  halt: { reason: string; since: number } | null;
+  /** `source: "escape"` = a person pressed Esc twice (the driver's listen-only tap, macOS). */
+  halt: { reason: string; since: number; source?: string } | null;
   person: { source: string; since: number } | null;
+  /** An agent is putting input on the person's screen now, or just was. */
+  acting?: boolean;
+  /** Allternit Live: apps on the agents' own hidden screen and that display. */
+  own_screen?: { apps: Array<{ pid: number; app: string }>; display: { id: number; name: string } | null };
+}
+
+/** The driver's `own_screen` answer (core.py). `reason` set = nothing moved; the run stays here. */
+export interface DriverOwnScreen {
+  mode: 'here' | 'own';
+  reason?: string;
+  message?: string;
+  moved: Array<{ pid: number; app: string }>;
+  failed: Array<{ pid?: number; app?: string; reason: string }>;
+  apps: Array<{ pid: number; app: string }>;
+  display: { id: number; name: string } | null;
 }
 
 /** What `haltAll` did: `none` = no driver running here, so nothing to halt. */
@@ -449,6 +465,26 @@ class ComputerUseDriverManager {
       const message = error instanceof Error ? error.message : String(error);
       log.warn('[AllternitDriver] halt failed:', message);
       return { result: 'failed', error: message };
+    }
+  }
+
+  /**
+   * Allternit Live: move apps to the agents' own hidden screen (`own`) or back
+   * here ("Bring it here"). macOS only; the driver fails closed (mode `here`
+   * with a reason) when a private API is missing. Never throws.
+   */
+  async ownScreen(mode: 'here' | 'own', target: { pids?: number[]; apps?: string[] } = {}): Promise<DriverOwnScreen> {
+    const here = (reason: string, message: string): DriverOwnScreen =>
+      ({ mode: 'here', reason, message, moved: [], failed: [], apps: [], display: null });
+    if (process.platform !== 'darwin') return here('unsupported', 'Agents work on their own screen only on a Mac or a cloud computer.');
+    const where = this.getAllternitDriverEndpoint();
+    if (!where) return here('driver_not_running', 'The Allternit Driver is not running.');
+    try {
+      return await driverCall<DriverOwnScreen>(where, 'own_screen', { mode, pids: target.pids ?? [], apps: target.apps ?? [] }, 15_000);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log.warn('[AllternitDriver] own_screen failed:', message);
+      return here('driver_error', message);
     }
   }
 

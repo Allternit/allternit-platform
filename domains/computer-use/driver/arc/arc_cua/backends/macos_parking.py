@@ -5,11 +5,20 @@ display where the app treats them as visible: they render, expose their
 accessibility tree and take input, while the user never sees them. ``restore``
 puts everything back as it was. Windows move only while out of sight (minimized
 or hidden), so the user never sees them travel.
+
+Allternit Live "own screen" (``WindowParking.own_screen``): with two or more
+agents, each app's open windows move onto one shared invisible display
+(``SharedDisplay``, named ``OWN_SCREEN_NAME`` so Desktop can find and preview
+it), where background input (``macos_background``) still reaches them.
+``restore`` ("Bring it here") moves them back. Every private API is checked
+first; when one is missing this raises ``TargetUnavailable`` and nothing moves
+(fail closed: the run stays on the person's screen).
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +27,10 @@ from typing import Any
 from ..errors import TargetUnavailable
 
 logger = logging.getLogger(__name__)
+
+#: The shared own-screen display's name. Desktop finds the display by it (screen label)
+#: to show "Their screen, live" and to keep agent cursor windows off it.
+OWN_SCREEN_NAME = "Allternit Agents"
 
 _CLASSES = ("CGVirtualDisplayDescriptor", "CGVirtualDisplay", "CGVirtualDisplaySettings", "CGVirtualDisplayMode")
 
@@ -80,6 +93,43 @@ class VirtualDisplay:
         self._display = None
 
 
+class SharedDisplay:
+    """The one own-screen display every app in a Live run shares, counted by user.
+
+    It is created by the first app moved onto it and released when the last one
+    comes back, so the person never has more than one extra (invisible) display.
+    """
+
+    _lock = threading.Lock()
+    _display: VirtualDisplay | None = None
+    _users = 0
+    _slots = 0
+
+    @classmethod
+    def acquire(cls) -> tuple[VirtualDisplay, int]:
+        """The display and this user's slot (windows cascade by slot). Raises RuntimeError."""
+        with cls._lock:
+            if cls._display is None:
+                cls._display = VirtualDisplay(OWN_SCREEN_NAME)
+                cls._slots = 0
+            cls._users += 1
+            slot = cls._slots
+            cls._slots += 1
+            return cls._display, slot
+
+    @classmethod
+    def release(cls) -> None:
+        with cls._lock:
+            cls._users = max(0, cls._users - 1)
+            if cls._users == 0 and cls._display is not None:
+                cls._display.close()
+                cls._display = None
+
+    @classmethod
+    def current(cls) -> VirtualDisplay | None:
+        return cls._display
+
+
 @dataclass(frozen=True, slots=True)
 class _Parked:
     window: Any
@@ -120,10 +170,16 @@ class WindowParking:
         self._parked: list[_Parked] = []
         self._unminimized: Any = None
         self._unhid = False
+        self._own = False
 
     @property
     def active(self) -> bool:
         return bool(self._parked)
+
+    @property
+    def own(self) -> bool:
+        """True while this app's windows are on the shared own-screen display."""
+        return self._own
 
     @property
     def unminimized(self) -> Any:
@@ -204,8 +260,64 @@ class WindowParking:
             self.restore()
             raise TargetUnavailable(f"{self.app_name}'s window didn't open for background control.")
 
+    def own_screen(self) -> int:
+        """Move the app's open windows onto the shared own-screen display (Allternit Live,
+        2+ agents) and return that display's id. Background input keeps working there;
+        the person's screen is left alone. Raises TargetUnavailable, with nothing moved,
+        when a private API is missing or the windows can't move."""
+        from .macos_background import BackgroundInputUnavailable, ensure_available, window_id
+
+        if self._own and (current := SharedDisplay.current()) is not None:
+            return current.id
+        try:
+            ensure_available()
+        except BackgroundInputUnavailable as e:
+            raise TargetUnavailable(f"Agents can't work on their own screen on this Mac: {e}") from e
+        if not VirtualDisplay.supported():
+            raise TargetUnavailable("This Mac can't create a hidden screen for agents, so they work here.")
+        if self._parked:
+            self.restore()  # A minimized/hidden parking ends; own screen takes the open windows.
+        windows = [window for window in self.windows() if not _bool(window, "AXMinimized")]
+        if self.hidden() or not windows:
+            raise TargetUnavailable(f"{self.app_name} has no open window to move to the agents' screen.")
+        try:
+            display, slot = SharedDisplay.acquire()
+        except Exception as e:  # Private API refused at runtime.
+            raise TargetUnavailable(f"The agents' screen couldn't be created: {e}") from e
+        self._own = True
+        if not wait_until(lambda: display.bounds[2] > 0, 3):
+            self._release_display()
+            raise TargetUnavailable("The agents' screen didn't become ready.")
+        x, y, _, _ = display.bounds
+        for index, window in enumerate(windows):
+            position = _position(window)
+            identifier = window_id(window)
+            if identifier is None or position is None:
+                continue
+            offset = 40 + ((slot + index) % 12) * 30
+            target = (x + offset, y + offset)
+            _move(window, target)
+            self._parked.append(_Parked(window, identifier, position, target))
+        if not self._parked:
+            self._release_display()
+            raise TargetUnavailable(f"{self.app_name}'s window couldn't be moved to the agents' screen.")
+        bounds = display.bounds
+
+        def landed_all() -> bool:
+            pending = [entry for entry in self._parked if not _on_display(self._frame(entry.id), bounds)]
+            for entry in pending:
+                _move(entry.window, entry.parked_at)
+            return not pending
+
+        if not wait_until(landed_all, 3):
+            self.restore()
+            raise TargetUnavailable(f"{self.app_name}'s window didn't move to the agents' screen.")
+        logger.info("own screen: windows=%d display=%s", len(self._parked), display.id)
+        return display.id
+
     def restore(self) -> None:
-        """Minimize or hide again, then move the windows back while they're out of sight."""
+        """Minimize or hide again, then move the windows back while they're out of sight.
+        For own screen ("Bring it here") the windows move straight back where they were."""
         if not self._parked:
             self._release_display()
             return
@@ -224,6 +336,9 @@ class WindowParking:
         self._release_display()
 
     def _release_display(self) -> None:
+        if self._own:
+            self._own = False
+            SharedDisplay.release()
         if self._display is not None:
             self._display.close()
             self._display = None

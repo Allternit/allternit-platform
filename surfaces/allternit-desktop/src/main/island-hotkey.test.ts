@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createDoubleEscape,
   createIslandHotkey,
+  createLiveTypeToggle,
   islandHotkeyLabel,
   toAccelerator,
   type IslandHotkeyDeps,
@@ -145,5 +147,35 @@ describe('recorder spelling → Electron accelerator', () => {
   it('labels per platform', () => {
     expect(islandHotkeyLabel('alt+shift+space', 'darwin')).toBe('⌥⇧Space');
     expect(islandHotkeyLabel('alt+shift+space', 'linux')).toBe('Alt+Shift+Space');
+  });
+});
+
+describe('Live keys', () => {
+  it('Esc twice within a second stops; slower presses and a third press start over', () => {
+    let t = 0;
+    const esc = createDoubleEscape(() => t);
+    expect(esc.press()).toBe(false);
+    t = 1500;
+    expect(esc.press()).toBe(false);
+    t = 2300;
+    expect(esc.press()).toBe(true);
+    t = 2500;
+    expect(esc.press()).toBe(false);
+  });
+
+  it('holds ⌘D only while Live is open, and never takes it from another app', () => {
+    const held = new Set<string>();
+    const toggle = createLiveTypeToggle({
+      register: (a) => { held.add(a); return true; },
+      unregister: (a) => { held.delete(a); },
+      onToggle: () => {},
+    });
+    expect(toggle.arm()).toBe(true);
+    expect([...held]).toEqual(['CommandOrControl+D']);
+    toggle.disarm();
+    expect(held.size).toBe(0);
+    const taken = createLiveTypeToggle({ register: () => false, unregister: () => {}, onToggle: () => {} });
+    expect(taken.arm()).toBe(false);
+    expect(taken.armed()).toBe(false);
   });
 });

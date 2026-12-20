@@ -13,6 +13,13 @@
  * `islandBar.reportJobs(jobs)` (IPC `island-bar:jobs`); this module unions
  * them per sender and drops a sender's list when its page goes away.
  *
+ * Allternit Live (PLAN step 7): the Island hotkey opens Live in the pill
+ * (`openLive`), which keeps the pill up with no job; ⌘D switches talking and
+ * typing (`setTyping`: the pill takes focus only while typing). The page
+ * grows the window for its drop-down (Their screen live, needs-you) through
+ * `setSize` and names the parts that take clicks through `setHitRegions`;
+ * everywhere else the window lets clicks through to the app below.
+ *
  * Placement is per OS (platform-macos.ts, platform-windows.ts,
  * platform-linux.ts). On native Wayland there is no pill window at all: the
  * job shows as a dot in the tray menu with "Open Island bar" (PLAN D14).
@@ -27,7 +34,12 @@ import { linuxIslandPillBounds, linuxIslandPillMode } from './platform-linux.js'
 export const ISLAND_PILL_WIDTH = 360;
 export const ISLAND_PILL_HEIGHT = 168;
 const PILL_MIN = { width: 120, height: 32 };
-const PILL_MAX = { width: 420, height: 240 };
+/** Live's drop-down (Their screen live + needs-you tray) is the largest state. */
+const PILL_MAX = { width: 460, height: 560 };
+/** At most this many click-taking rectangles (capsule, drop-down card, buttons). */
+const PILL_MAX_REGIONS = 8;
+/** How often the pointer is checked against the click-taking parts while the window lets clicks through. */
+export const ISLAND_PILL_HIT_POLL_MS = 50;
 /** How long the receipt stays after the last live job ends. */
 export const ISLAND_PILL_RECEIPT_MS = 4000;
 
@@ -108,6 +120,30 @@ export function clampIslandPillSize(value: unknown): { width: number; height: nu
   };
 }
 
+export interface PillRect { x: number; y: number; width: number; height: number }
+
+/** Click-taking parts from the page (window CSS px), clamped to the window; [] = the whole window takes clicks. */
+export function sanitizePillRegions(value: unknown, size: { width: number; height: number }): PillRect[] {
+  if (!Array.isArray(value)) return [];
+  const out: PillRect[] = [];
+  for (const raw of value.slice(0, PILL_MAX_REGIONS)) {
+    const r = raw as Partial<PillRect> | null;
+    const nums = [r?.x, r?.y, r?.width, r?.height];
+    if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
+    const x = Math.max(0, Math.min(size.width, r!.x!));
+    const y = Math.max(0, Math.min(size.height, r!.y!));
+    const width = Math.min(size.width - x, Math.max(0, r!.width!));
+    const height = Math.min(size.height - y, Math.max(0, r!.height!));
+    if (width > 0 && height > 0) out.push({ x, y, width, height });
+  }
+  return out;
+}
+
+/** True when a screen point (relative to the window's top-left) falls in a click-taking part. */
+export function pillPointHits(point: { x: number; y: number }, regions: PillRect[]): boolean {
+  return regions.some((r) => point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height);
+}
+
 /**
  * When the pill shows. Pure, with injected timers, so the 4 s receipt hold is
  * testable: `update(live)` after every report; `onChange(visible)` fires on
@@ -179,6 +215,17 @@ export interface IslandPillWindow {
   isFrom: (sender: WebContents) => boolean;
   /** Flag off: hide and forget every report. */
   reset: () => void;
+  /** IPC `island-bar:set-pill-hit`: the parts of the page that take clicks; the rest lets them through. */
+  setHitRegions: (sender: WebContents, regions: unknown) => void;
+  /** Island hotkey: open Live in the pill (it stays up with no job). False when there is no pill window here. */
+  openLive: () => boolean;
+  closeLive: () => void;
+  isLive: () => boolean;
+  /** ⌘D: typing on takes focus for the pill's input; off gives it back. */
+  setTyping: (typing: boolean) => void;
+  typing: () => boolean;
+  /** Send to the pill page when it exists (Live control events). */
+  send: (channel: string, payload: unknown) => void;
 }
 
 export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWindow {
@@ -186,6 +233,61 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
   let win: BrowserWindow | null = null;
   let size = { width: ISLAND_PILL_WIDTH, height: ISLAND_PILL_HEIGHT };
   let lastLiveKey = '';
+  let regions: PillRect[] = [];
+  let passThrough = false;
+  let hitTimer: ReturnType<typeof setInterval> | null = null;
+  let liveOpen = false;
+  let typingOn = false;
+
+  /** Clicks pass through outside `regions`; a light pointer poll flips it over the capsule. */
+  function applyHit(): void {
+    if (!alive()) return;
+    const w = win!;
+    const watch = regions.length > 0 && w.isVisible() && !typingOn;
+    if (!watch) {
+      if (hitTimer) { clearInterval(hitTimer); hitTimer = null; }
+      if (passThrough) { w.setIgnoreMouseEvents(false); passThrough = false; }
+      return;
+    }
+    const check = () => {
+      if (!alive() || !win!.isVisible()) return;
+      const b = win!.getBounds();
+      const p = screen.getCursorScreenPoint();
+      const over = pillPointHits({ x: p.x - b.x, y: p.y - b.y }, regions);
+      if (over === !passThrough) return;
+      passThrough = !over;
+      win!.setIgnoreMouseEvents(passThrough, passThrough ? { forward: true } : undefined);
+    };
+    check();
+    if (!hitTimer) {
+      hitTimer = setInterval(check, ISLAND_PILL_HIT_POLL_MS);
+      hitTimer.unref?.();
+    }
+  }
+
+  function setTyping(next: boolean): void {
+    if (!alive() || (next && !liveOpen)) return;
+    typingOn = next;
+    const w = win!;
+    // The pill never takes focus, except while the person types into Live.
+    w.setFocusable(next);
+    if (next) {
+      w.setIgnoreMouseEvents(false);
+      passThrough = false;
+      w.focus();
+      w.webContents.focus();
+    }
+    applyHit();
+    sendLive();
+  }
+
+  function sendLive(): void {
+    if (!alive()) return;
+    const w = win!;
+    const send = () => { if (!w.isDestroyed()) w.webContents.send('island-live:state', { open: liveOpen, typing: typingOn }); };
+    if (w.webContents.isLoading()) w.webContents.once('did-finish-load', send);
+    else send();
+  }
 
   const alive = (): boolean => win !== null && !win.isDestroyed();
   const pillUrl = () => new URL(ISLAND_PILL_ROUTE, deps.platformUrl()).toString();
@@ -231,6 +333,7 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
     onChange: (visible) => {
       if (!visible) {
         if (alive()) win!.hide();
+        applyHit();
         return;
       }
       const at = bounds();
@@ -241,6 +344,8 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       w.setBounds(at);
       pinAboveEverything(w, deps.isMac);
       w.showInactive();
+      applyHit();
+      if (liveOpen) sendLive();
     },
   });
 
@@ -252,7 +357,8 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
 
   function recompute(): void {
     const live = deps.enabled() ? liveJobs() : [];
-    if (deps.enabled()) visibility.update(live.length);
+    if (!deps.enabled()) liveOpen = false;
+    if (deps.enabled()) visibility.update(live.length + (liveOpen ? 1 : 0));
     else visibility.reset();
     const key = JSON.stringify(live);
     if (key !== lastLiveKey) {
@@ -281,7 +387,35 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
     isFrom: (sender) => alive() && sender === win!.webContents,
     reset() {
       reports.clear();
+      liveOpen = false;
+      typingOn = false;
       recompute();
+    },
+    setHitRegions(sender, value) {
+      if (!alive() || sender !== win!.webContents) return;
+      const b = win!.getBounds();
+      regions = sanitizePillRegions(value, { width: b.width, height: b.height });
+      applyHit();
+    },
+    openLive() {
+      if (!deps.enabled() || !bounds()) return false;
+      liveOpen = true;
+      recompute();
+      sendLive();
+      return alive();
+    },
+    closeLive() {
+      if (!liveOpen) return;
+      liveOpen = false;
+      if (typingOn) setTyping(false);
+      sendLive();
+      recompute();
+    },
+    isLive: () => liveOpen,
+    setTyping,
+    typing: () => typingOn,
+    send(channel, payload) {
+      if (alive()) win!.webContents.send(channel, payload);
     },
   };
 }

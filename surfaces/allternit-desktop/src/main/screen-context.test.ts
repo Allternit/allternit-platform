@@ -9,6 +9,7 @@ vi.mock('electron', () => ({
   desktopCapturer: { getSources: mocks.getSources },
   systemPreferences: { getMediaAccessStatus: () => mocks.status },
   ipcMain: { handle: vi.fn() },
+  screen: { getAllDisplays: () => [] },
 }));
 vi.mock('./window-below.js', () => ({
   enumerateWindowsFrontToBack: async () => mocks.windows,

@@ -140,6 +140,20 @@ class MacOSApp:
         """True when the app has no window on screen but a minimized one, or is hidden."""
         return not self.windows() and self._parking.needed()
 
+    def own_screen(self, on: bool) -> int | None:
+        """Allternit Live: move the app's open windows to the agents' own (hidden) screen,
+        or back here. Returns the own screen's display id, or None when here. Raises
+        TargetUnavailable (nothing moved) when this Mac can't do it."""
+        if not on:
+            if self._parking.own:
+                self._parking.restore()
+                self._made_key.clear()
+            return None
+        self.check_running()
+        display = self._parking.own_screen()
+        self._made_key.clear()
+        return display
+
     def close(self) -> None:
         """Undo ``open()``: minimize or hide parked windows again and move them back."""
         if self._parking.active:

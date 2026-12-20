@@ -257,3 +257,67 @@ function cleanSaved(saved: string | undefined): string {
   const value = typeof saved === 'string' ? saved.trim().toLowerCase() : '';
   return value && toAccelerator(value) ? value : ISLAND_HOTKEY_DEFAULT;
 }
+
+// ─── Allternit Live keys (PLAN steps 7 and 10) ────────────────────────────────
+
+/** While Live is open, ⌘D (Ctrl+D) switches between talking and typing. */
+export const LIVE_TYPE_SHORTCUT = 'mod+d';
+/** Esc twice within this long stops every agent. */
+export const DOUBLE_ESCAPE_MS = 1000;
+
+/**
+ * Esc pressed twice within DOUBLE_ESCAPE_MS. Fed one call per Esc key-down
+ * (never auto-repeat); true on the second press, and a third press starts a
+ * new pair. Pure, so the timing is testable. The macOS driver keeps the same
+ * rule in its listen-only tap (allternit_driver/live/macos.py DoubleEscape).
+ */
+export function createDoubleEscape(now: () => number = Date.now, windowMs: number = DOUBLE_ESCAPE_MS) {
+  let last = Number.NEGATIVE_INFINITY;
+  return {
+    press(): boolean {
+      const t = now();
+      if (t - last <= windowMs) {
+        last = Number.NEGATIVE_INFINITY;
+        return true;
+      }
+      last = t;
+      return false;
+    },
+    reset(): void { last = Number.NEGATIVE_INFINITY; },
+  };
+}
+
+/**
+ * ⌘D for Live's talk/type switch, held only while Live is open: ⌘D means
+ * "Don't Save", "Bookmark" or "Duplicate" in other apps, so it is released the
+ * moment Live closes. A key another app holds is never taken (`armed()` stays
+ * false and the toggle lives on the Island's own button).
+ */
+export function createLiveTypeToggle(deps: {
+  register: (accelerator: string, onPress: () => void) => boolean;
+  unregister: (accelerator: string) => void;
+  onToggle: () => void;
+  log?: (message: string) => void;
+}) {
+  const accel = toAccelerator(LIVE_TYPE_SHORTCUT)!;
+  let held = false;
+  return {
+    arm(): boolean {
+      if (held) return true;
+      try {
+        held = deps.register(accel, deps.onToggle) === true;
+      } catch (err) {
+        deps.log?.(`[Live] register ${accel} threw: ${String(err)}`);
+        held = false;
+      }
+      if (!held) deps.log?.(`[Live] ${accel} is taken; typing toggles from the Island only`);
+      return held;
+    },
+    disarm(): void {
+      if (!held) return;
+      held = false;
+      try { deps.unregister(accel); } catch { /* already gone */ }
+    },
+    armed: () => held,
+  };
+}

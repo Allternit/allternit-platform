@@ -455,6 +455,24 @@ def app_factory(hub: AXHub) -> Callable[[int], Any]:
 
 PERSON, AGENT, OTHER = "person", "agent", "other"
 POLL_S = 0.2
+ESCAPE_KEYCODE = 53  # kVK_Escape
+
+
+class DoubleEscape:
+    """Esc pressed twice within WINDOW_S (Allternit Live's keyboard Stop). Fed only
+    a person's (hardware) Esc key-downs, never auto-repeat; a third press starts over."""
+
+    WINDOW_S = 1.0
+
+    def __init__(self) -> None:
+        self.last = float("-inf")
+
+    def press(self, now: float) -> bool:
+        if now - self.last <= self.WINDOW_S:
+            self.last = float("-inf")
+            return True
+        self.last = now
+        return False
 
 
 def classify_source(source_pid: int, agent_pids: "set[int] | frozenset[int]") -> str:
@@ -501,9 +519,16 @@ class PersonWatch:
     while ``armed()`` (an agent is acting). Idle otherwise: the tap is
     disabled and the pointer is not read."""
 
-    def __init__(self, on_person: Callable[[str], Any], armed: Callable[[], bool], use_tap: bool = True) -> None:
+    def __init__(self, on_person: Callable[[str], Any], armed: Callable[[], bool], use_tap: bool = True,
+                 listening: Callable[[], bool] | None = None, on_escape: Callable[[], Any] | None = None) -> None:
         self.on_person = on_person
         self.armed = armed
+        # The tap is on while ``listening()`` (wider than ``armed``: own-screen input
+        # and a longer window), so Esc twice can stop agents; person checks still
+        # need ``armed``. Listen-only: the Esc keys always reach the person's app.
+        self.listening = listening or armed
+        self.on_escape = on_escape
+        self.escape = DoubleEscape()
         self.use_tap = use_tap
         self.pointer = PointerCheck()
         self.agent_pids = frozenset({os.getpid()})
@@ -582,9 +607,15 @@ class PersonWatch:
                     if kind in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
                         if self._tap_on and self._tap is not None:
                             Q.CGEventTapEnable(self._tap, True)
-                    elif self.armed():
+                    else:
                         pid = int(Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUnixProcessID))
-                        if classify_source(pid, self.agent_pids) == PERSON:
+                        person = classify_source(pid, self.agent_pids) == PERSON
+                        if (person and kind == Q.kCGEventKeyDown and self.on_escape is not None
+                                and int(Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)) == ESCAPE_KEYCODE
+                                and not Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventAutorepeat)
+                                and self.escape.press(time.monotonic())):
+                            self.on_escape()
+                        elif person and self.armed():
                             self.on_person("keyboard" if kind in (Q.kCGEventKeyDown, Q.kCGEventFlagsChanged) else "pointer")
                 except Exception:  # Never raise into the tap.
                     pass
@@ -616,9 +647,10 @@ class PersonWatch:
         while not self._closed.wait(POLL_S):
             try:
                 armed = self.armed()
-                if self._tap is not None and armed != self._tap_on:
-                    Q.CGEventTapEnable(self._tap, armed)
-                    self._tap_on = armed
+                listening = armed or self.listening()
+                if self._tap is not None and listening != self._tap_on:
+                    Q.CGEventTapEnable(self._tap, listening)
+                    self._tap_on = listening
                 if not armed:
                     self.pointer.reset()
                     continue
