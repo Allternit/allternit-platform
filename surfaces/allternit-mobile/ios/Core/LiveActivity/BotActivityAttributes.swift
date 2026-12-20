@@ -54,6 +54,52 @@ struct BotActivityAttributes: ActivityAttributes {
         /// True only when Approve and Deny may show on the activity.
         var approveInline: Bool? = nil
 
+        // Allternit Live (live_run.v1 relay, CONTRACT section 4). These are the
+        // `LiveRunRelay` fields and nothing else: `{runId, state, actorCount,
+        // needsYouCount, needsYouTitle?}`. No transcript, task text, screen or
+        // result values ride here (CONTRACT section 5). Absent on bot pushes.
+
+        /// The Live run id. Set means this activity shows a live run.
+        var liveRunId: String? = nil
+        /// `listening`, `working`, `away`, `needs_you`, `done`, `stopped`, `error`.
+        var liveState: String? = nil
+        var actorCount: Int? = nil
+        var needsYouCount: Int? = nil
+        /// Title of the oldest open ask ("Send the invite to the team (12 people)?").
+        var needsYouTitle: String? = nil
+
+        /// True while the activity shows a Live run.
+        var isLiveRun: Bool { liveRunId?.isEmpty == false && liveState?.isEmpty == false }
+
+        /// Island words: "3 working", "Listening", "Needs you", "Done".
+        var liveLabel: String {
+            switch liveState ?? "" {
+            case "listening": return "Listening"
+            case "needs_you": return "Needs you"
+            case "done": return "Done"
+            case "stopped": return "Stopped"
+            case "error": return "Something went wrong"
+            case "away": return "On their own computer"
+            default:
+                let n = max(actorCount ?? 1, 1)
+                return n == 1 ? "1 working" : "\(n) working"
+            }
+        }
+
+        /// Compact trailing text: the count while working, else the state word.
+        var liveCompact: String {
+            switch liveState ?? "" {
+            case "working", "away": return "\(max(actorCount ?? 1, 1))"
+            case "needs_you": return "\(max(needsYouCount ?? 1, 1))"
+            case "listening": return "Listening"
+            case "done": return "Done"
+            default: return liveLabel
+            }
+        }
+
+        /// Send / Edit show only while a run needs the person.
+        var liveNeedsYou: Bool { isLiveRun && liveState == "needs_you" && (needsYouCount ?? 0) > 0 }
+
         /// Approve / Deny buttons show only with an inline question, an
         /// inbox id and a content hash; otherwise the activity offers Open.
         var showsInlineDecision: Bool {

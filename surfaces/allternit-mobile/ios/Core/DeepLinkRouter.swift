@@ -83,6 +83,8 @@ enum DeepLink: Equatable, Sendable {
     /// (`allternit://bar?app=<kind>:<ref>&tool=<name>&bot=<id>&v.<key>=<value>`), sent
     /// by "Do with Allternit" when Siri can't ask for every value.
     case bar(BarLinkRequest)
+    /// `allternit://live/<runId>/watch`: the call with the run's local preview.
+    case liveWatch(runId: String)
 
     static let webHosts: Set<String> = ["ai.allternit.com", "m.allternit.com"]
 
@@ -239,6 +241,10 @@ enum DeepLink: Equatable, Sendable {
             return OnYourComputer.pushTarget(openUrl: components.path).map(DeepLink.liveSession)
         case "bar":
             return .bar(BarLinkRequest(query: query))
+        case "live":
+            guard segments.count >= 3, segments[2] == "watch",
+                  let id = segments[1].removingPercentEncoding, !id.isEmpty else { return nil }
+            return .liveWatch(runId: id)
         case "meetings":
             let id = segments.count >= 2 ? segments[1].removingPercentEncoding : nil
             // `allternit://meetings/calendar-connected` is the calendar consent return.
@@ -247,6 +253,11 @@ enum DeepLink: Equatable, Sendable {
             return nil
         }
     }
+}
+
+extension Notification.Name {
+    /// Posted for `allternit://live/<runId>/watch`; ChatView opens the call full screen.
+    static let liveRunWatchRequested = Notification.Name("allternit.liveRun.watchRequested")
 }
 
 /// What `allternit://bar` asks the in-app bar to show. Every field may be

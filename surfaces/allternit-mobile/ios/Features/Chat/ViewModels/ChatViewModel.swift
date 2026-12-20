@@ -336,12 +336,15 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// through `sendMessage`, so only the summary marker is appended. The
     /// row is LOCAL-ONLY (like the 👍/👎 feedback) — the backend has no
     /// summary-card message type, so a history reload drops it.
-    func appendVoiceSummary(durationSeconds: Int) {
+    func appendVoiceSummary(durationSeconds: Int, results: [LiveRunSnapshot.Result]? = nil) {
+        // The call's Live result cards ride along (the voice model parks them on end).
+        let cards = results ?? pendingLiveResults
+        pendingLiveResults = []
         messages.append(MessageRecord(
             id: UUID().uuidString,
             role: "system",
             content: "",
-            voiceSummary: VoiceSummary(durationSeconds: durationSeconds)
+            voiceSummary: VoiceSummary(durationSeconds: durationSeconds, results: cards)
         ))
     }
 
@@ -959,6 +962,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
 
     /// The live voice session, if any (set by VoiceHost); `control` events go to it.
     weak var voiceModel: VoiceModeViewModel?
+    /// Live result cards from the call that just ended, taken by `appendVoiceSummary`.
+    var pendingLiveResults: [LiveRunSnapshot.Result] = []
 
     /// Error-card "Retry": drops the failed assistant placeholder and
     /// re-streams the last sent text WITHOUT re-appending the user bubble

@@ -147,6 +147,7 @@ struct VoiceModeView: View {
                 .opacity(stageOpacity)
                 Spacer(minLength: 0)
                 Group {
+                    LiveRunDeck(viewModel: viewModel)
                     VoiceCaptionsView(you: youTalking, name: bot.botDisplayName, color: color, text: captionText, quiet: quiet, size: looks.captionSize) {
                         BotAvatarView(bot: bot, size: 18)
                     }
@@ -189,6 +190,8 @@ struct VoiceModeView: View {
                 Spacer(minLength: 0)
 
                 Group {
+
+                LiveRunDeck(viewModel: viewModel)
 
                 // Live STT transcript (Claude parity: italics, bottom).
                 Text(viewModel.liveTranscript.isEmpty ? " " : viewModel.liveTranscript)
@@ -532,5 +535,128 @@ struct VoiceMarkFace: View {
         case .thinking: return .breathing
         case .speaking: return .composing
         }
+    }
+}
+
+
+// MARK: - Allternit Live deck
+
+/// The deck under the composer while a Live run is going (Eoj's pick: the
+/// thread stays visible). Tint is blue while you talk and warm while the
+/// agent talks; the live transcript above it stays italic. Shows the run
+/// state, the "+ On it." tool line after a steer, open asks with Send /
+/// Edit / Not yet, "Watch live" when a local preview exists, result cards,
+/// and Stop. Nothing here taps or controls this iPhone.
+struct LiveRunDeck: View {
+    @ObservedObject var viewModel: VoiceModeViewModel
+    @Environment(\.openURL) private var openURL
+    @State private var editText = ""
+    @ReducedMotion private var reduceMotion
+
+    private var tint: Color {
+        viewModel.state == .speaking ? Color("AccentPrimary") : Theme.statusInfo
+    }
+
+    var body: some View {
+        if let run = viewModel.liveRun {
+            VStack(alignment: .leading, spacing: 8) {
+                header(run)
+                if let line = viewModel.toolLine, !run.isTerminal {
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundColor(Color("TextSecondary"))
+                        .accessibilityIdentifier("liveRunToolLine")
+                }
+                ForEach(run.needsYou) { ask in askRow(ask) }
+                if run.previewAvailable, !run.isTerminal { watchCard(run) }
+                if run.state == "done", let summary = run.summary, !summary.isEmpty {
+                    Text(summary).font(.subheadline).foregroundColor(Color("TextPrimary"))
+                }
+                ForEach(run.results) { result in
+                    LiveResultCardView(result: result) { action in viewModel.resultAction(result, action: action) }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: 420, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.bgPrimary))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.45)))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: viewModel.state)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("liveRunDeck")
+        }
+    }
+
+    private func header(_ run: LiveRunSnapshot) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            Text(run.label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(Color("TextPrimary"))
+            Spacer(minLength: 0)
+            if !run.isTerminal {
+                Button(role: .destructive) { viewModel.stopRun() } label: { Text("Stop") }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("liveRunStop")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func askRow(_ ask: LiveRunSnapshot.Ask) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(ask.title).font(.subheadline).foregroundColor(Color("TextPrimary"))
+            if let detail = ask.detail, !detail.isEmpty {
+                Text(detail).font(.caption).foregroundColor(Color("TextSecondary"))
+            }
+            if viewModel.editingAskId == ask.id {
+                TextField("Change it", text: $editText, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...4)
+                HStack {
+                    Button("Send changed") {
+                        viewModel.answer(ask, action: "edit", text: editText)
+                        editText = ""
+                    }
+                    .buttonStyle(.borderedProminent).tint(Theme.textPrimary)
+                    .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") { viewModel.editingAskId = nil }.buttonStyle(.bordered)
+                }
+            } else {
+                HStack {
+                    if ask.actions.contains("approve") {
+                        Button("Send") { viewModel.answer(ask, action: "approve") }
+                            .buttonStyle(.borderedProminent).tint(Theme.textPrimary)
+                    }
+                    if ask.actions.contains("edit") {
+                        Button("Edit") { viewModel.editingAskId = ask.id }.buttonStyle(.bordered)
+                    }
+                    if ask.actions.contains("not_yet") {
+                        Button("Not yet") { viewModel.answer(ask, action: "not_yet") }.buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Their screen, live": the local preview. The iPhone only hands off to
+    /// the app route; the model never gets this video.
+    private func watchCard(_ run: LiveRunSnapshot) -> some View {
+        Button {
+            if let url = URL(string: "allternit://live/\(run.runId)/watch") { openURL(url) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "rectangle.on.rectangle")
+                Text("Watch live").font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.bgTertiary))
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(Color("TextPrimary"))
+        .accessibilityLabel("Watch their screen live")
     }
 }

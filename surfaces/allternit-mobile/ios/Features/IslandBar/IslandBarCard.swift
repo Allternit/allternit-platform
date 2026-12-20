@@ -10,6 +10,7 @@ struct IslandBarCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            IslandLiveRunRow()
             if let error = model.errorText {
                 errorRow(error)
             }
@@ -390,5 +391,84 @@ extension IslandBarWording {
     /// The picker's question: "Which order?", "How much, in EUR?".
     static func question(_ blank: BarBlankInfo) -> String {
         DoWording.ask(blank)
+    }
+}
+
+
+/// Allternit Live in the in-app island: the black-capsule words ("3 working",
+/// "Listening", "Mail needs you", "Done") for the active run, with Send and
+/// Not yet on its oldest open ask. It reads the run the computer builds
+/// (`LiveRunClient`) and shows nothing when no run is active or the computer
+/// is unreachable. Nothing here controls this iPhone.
+@MainActor
+final class IslandLiveRunWatcher: ObservableObject {
+    @Published private(set) var run: LiveRunSnapshot?
+    @Published private(set) var failure: String?
+
+    func watch() async {
+        while !Task.isCancelled {
+            if let runs = try? await LiveRunClient().activeRuns() {
+                run = runs.first
+            } else {
+                run = nil
+            }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
+    }
+
+    func answer(_ ask: LiveRunSnapshot.Ask, action: String) async {
+        guard let run else { return }
+        do {
+            if let updated = try await LiveRunClient().command(
+                runId: run.runId, ["command": "answer", "needsYouId": ask.id, "action": action]) {
+                self.run = updated
+            }
+            failure = nil
+        } catch {
+            failure = (error as? IntentFailure)?.dialog ?? CalmCopy.fallback
+        }
+    }
+}
+
+struct IslandLiveRunRow: View {
+    @StateObject private var watcher = IslandLiveRunWatcher()
+
+    var body: some View {
+        Group {
+            if let run = watcher.run, !run.isTerminal {
+                VStack(spacing: 6) {
+                    Text(run.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Theme.textPrimary)
+                        .frame(maxWidth: .infinity)
+                    if let ask = run.needsYou.first {
+                        Text(ask.title)
+                            .font(.caption)
+                            .foregroundColor(Theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                        HStack(spacing: 8) {
+                            if ask.actions.contains("approve") {
+                                Button("Send") { Task { await watcher.answer(ask, action: "approve") } }
+                                    .buttonStyle(.borderedProminent).tint(Theme.textPrimary)
+                            }
+                            if ask.actions.contains("not_yet") {
+                                Button("Not yet") { Task { await watcher.answer(ask, action: "not_yet") } }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    if let failure = watcher.failure {
+                        Text(failure).font(.caption).foregroundColor(Theme.statusError)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.bgTertiary))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("islandLiveRunRow")
+            }
+        }
+        .task { await watcher.watch() }
     }
 }
