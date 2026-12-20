@@ -153,7 +153,7 @@ final class VoiceModeViewModel: ObservableObject {
                 if let notice { statusLine = notice }
                 startLegacy()
                 return
-            case .device, .openai, .elevenlabs:
+            case .device, .openai, .openaiSTT, .openaiEleven, .openaiTTS, .elevenlabs:
                 do {
                     try await startSession(route: route)
                     if let notice { statusLine = notice }
@@ -191,12 +191,19 @@ final class VoiceModeViewModel: ObservableObject {
         options.language = SettingsStore.shared.speechLanguage?.rawValue
             ?? Locale.current.language.languageCode?.identifier ?? "en"
         switch route {
+        case .openaiSTT, .openaiEleven:
+            try ByokVoiceTransport.requireKey(.openai)
+            let eleven = route == .openaiEleven
+            if eleven { try ByokVoiceTransport.requireKey(.elevenlabs) }
+            factory = { try ByokVoiceTransport.openAIListening(eleven: eleven) }
+            engineLabel = eleven ? "OpenAI listens · ElevenLabs speaks" : "OpenAI listens · Phone speaks"
         case .openai:
             options.voice = SettingsStore.shared.voiceIdentifier
             try ByokVoiceTransport.requireKey(.openai)  // no key: the router falls back now
             factory = { try ByokVoiceTransport.openAI() }
             engineLabel = "On your OpenAI account"
-        case .device, .elevenlabs:
+        case .device, .openaiTTS, .elevenlabs:
+            if route == .openaiTTS { try ByokVoiceTransport.requireKey(.openai) }
             if route == .elevenlabs { try ByokVoiceTransport.requireKey(.elevenlabs) }
             let packs = VoicePackManager.shared
             if !packs.isReady {
@@ -217,7 +224,10 @@ final class VoiceModeViewModel: ObservableObject {
             }
             options.voice = SettingsStore.shared.voiceIdentifier
             let listening = SettingsStore.shared.listening
-            if route == .elevenlabs {
+            if route == .openaiTTS {
+                factory = { try ByokVoiceTransport.localListening(paths: paths, listening: listening, vendor: .openai) }
+                engineLabel = "This phone listens · OpenAI reads replies"
+            } else if route == .elevenlabs {
                 // Your ElevenLabs account speaks; the device still listens.
                 factory = { try ByokVoiceTransport.elevenLabs(paths: paths, listening: listening) }
                 engineLabel = "Voice by your ElevenLabs account"

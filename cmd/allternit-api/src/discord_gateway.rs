@@ -17,7 +17,7 @@ use tokio::time::{interval_at, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
-use crate::channel_transports::{accounts, build_transport, dispatch_events, pick, ReqwestSend};
+use crate::channel_transports::{accounts, build_transport, dispatch_events_with_files, pick, ReqwestSend};
 use crate::AppState;
 
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
@@ -180,7 +180,8 @@ pub fn spawn_bound(state: Arc<AppState>) {
                 if events.is_empty() {
                     return;
                 }
-                handle.spawn(async move { dispatch_events(&st, &acct, tx, events).await });
+                let files = crate::channel_attachments::inbound_files("discord", &payload);
+                handle.spawn(async move { dispatch_events_with_files(&st, &acct, tx, events, files).await });
             }));
         }
     });

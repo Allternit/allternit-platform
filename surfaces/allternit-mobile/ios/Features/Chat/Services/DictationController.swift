@@ -69,12 +69,59 @@ final class DictationController: ObservableObject {
 
     /// Requests permissions (first run surfaces both system prompts), then
     /// starts capture. No-op while already recording.
-    func start() async {
+    func start() async { await start(keepForRetry: false) }
+
+    @Published private(set) var canRetry = false
+    private var recording: DraftRecording?
+    private var failed: AVAudioPCMBuffer?
+    private var language: String?
+    private var generation = 0
+
+    func discardRetry() {
+        failed = nil
+        canRetry = false
+    }
+
+    func retry() {
+        guard !isRecording, let clip = failed, let recognizer = speechRecognizer,
+              recognizer.locale.identifier == language, recognizer.isAvailable,
+              recognizer.supportsOnDeviceRecognition,
+              SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            errorMessage = "On-device recognition is unavailable for this recording."
+            return
+        }
+        discardRetry()
+        errorMessage = nil
+        generation += 1
+        let mine = generation
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        recognitionRequest = request
+        isRecording = true
+        recognitionTask = Self.startRecognition(recognizer, request: request) { [weak self] text, final, error in
+            guard let self, self.generation == mine else { return }
+            self.handleResult(text: text, isFinal: final, error: error)
+        }
+        request.append(clip)
+        request.endAudio()
+        silenceTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self, !Task.isCancelled, self.generation == mine else { return }
+            self.errorMessage = "Local retry timed out."
+            self.stop()
+        }
+    }
+
+    func start(keepForRetry: Bool) async {
         guard !isRecording else { return }
+        discardRetry()
+        generation += 1
+        let mine = generation
         errorMessage = nil
         transcript = ""
 
-        guard await requestAuthorization() else { return }
+        guard await requestAuthorization(), mine == generation else { return }
         guard let speechRecognizer else {
             errorMessage = "Speech recognition doesn't support the current language."
             return
@@ -85,7 +132,8 @@ final class DictationController: ObservableObject {
         }
 
         do {
-            try beginRecording(using: speechRecognizer)
+            language = speechRecognizer.locale.identifier
+            try beginRecording(using: speechRecognizer, keepForRetry: keepForRetry)
             isRecording = true
             scheduleSilenceStop()
         } catch {
@@ -96,6 +144,8 @@ final class DictationController: ObservableObject {
 
     /// End tap: stop capture, keep the last transcript.
     func stop() {
+        generation += 1
+        discardRetry()
         guard isRecording else { return }
         teardown()
     }
@@ -103,6 +153,9 @@ final class DictationController: ObservableObject {
     /// Shared teardown for end tap / final result / silence / error: stops
     /// the engine, ends the request, and deactivates the audio session.
     private func teardown() {
+        generation += 1
+        recording = nil
+        let hadCapture = audioEngine != nil
         silenceTask?.cancel()
         silenceTask = nil
         recognitionTask?.cancel()
@@ -114,7 +167,7 @@ final class DictationController: ObservableObject {
             engine.inputNode.removeTap(onBus: 0)
         }
         audioEngine = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if hadCapture { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         isRecording = false
     }
 
@@ -161,7 +214,7 @@ final class DictationController: ObservableObject {
 
     // MARK: - Capture
 
-    private func beginRecording(using speechRecognizer: SFSpeechRecognizer) throws {
+    private func beginRecording(using speechRecognizer: SFSpeechRecognizer, keepForRetry: Bool) throws {
         recognitionTask?.cancel()
         recognitionTask = nil
 
@@ -186,12 +239,15 @@ final class DictationController: ObservableObject {
         // appended there and ended on the MainActor — Speech's documented
         // producer pattern (Apple's own sample does the same).
         let requestBox = UncheckedSendableBox(value: request)
-        Self.installCaptureTap(on: inputNode, requestBox: requestBox)
+        recording = keepForRetry ? DraftRecording(inputNode.outputFormat(forBus: 0)) : nil
+        Self.installCaptureTap(on: inputNode, requestBox: requestBox, recording: recording)
 
         engine.prepare()
         try engine.start()
 
+        let mine = generation
         recognitionTask = Self.startRecognition(speechRecognizer, request: request) { [weak self] text, isFinal, error in
+            guard self?.generation == mine else { return }
             self?.handleResult(text: text, isFinal: isFinal, error: error)
         }
     }
@@ -202,9 +258,11 @@ final class DictationController: ObservableObject {
     /// render thread calls it (_dispatch_assert_queue_fail, 12-01 sim crash).
     nonisolated private static func installCaptureTap(
         on inputNode: AVAudioInputNode,
-        requestBox: UncheckedSendableBox<SFSpeechAudioBufferRecognitionRequest>
+        requestBox: UncheckedSendableBox<SFSpeechAudioBufferRecognitionRequest>,
+        recording: DraftRecording?
     ) {
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputNode.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+            recording?.append(buffer)
             requestBox.value.append(buffer)
             // Live mode's speaker look follows the mic.
             VoiceLevels.shared.pushMic(buffer)
@@ -247,6 +305,10 @@ final class DictationController: ObservableObject {
         // Benign assistant-domain codes from natural teardown (cancel on
         // our own stop, "no speech detected", short-utterance retry) —
         // finish silently; anything else surfaces once via `errorMessage`.
+        if let clip = recording?.take() {
+            failed = clip
+            canRetry = true
+        }
         let nsError = error as NSError
         let benignCodes: Set<Int> = [203, 209, 1110]
         if !(nsError.domain == "kAFAssistantErrorDomain" && benignCodes.contains(nsError.code)) {
@@ -272,4 +334,36 @@ final class DictationController: ObservableObject {
 /// (`endAudio`), matching Speech's documented usage.
 private struct UncheckedSendableBox<Value>: @unchecked Sendable {
     let value: Value
+}
+
+// Preallocate off the render thread. Never block capture or replay a truncated take.
+private final class DraftRecording: @unchecked Sendable {
+    private let lock = NSLock()
+    private var clip: AVAudioPCMBuffer?
+
+    init?(_ format: AVAudioFormat) {
+        guard format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
+              format.channelCount == 1, (8000...48000).contains(format.sampleRate) else { return nil }
+        clip = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate * 60))
+    }
+
+    func append(_ input: AVAudioPCMBuffer) {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        guard let clip, input.format == clip.format,
+              input.frameLength <= clip.frameCapacity - clip.frameLength,
+              let source = input.floatChannelData, let dest = clip.floatChannelData else {
+            self.clip = nil
+            return
+        }
+        dest[0].advanced(by: Int(clip.frameLength)).update(from: source[0], count: Int(input.frameLength))
+        clip.frameLength += input.frameLength
+    }
+
+    func take() -> AVAudioPCMBuffer? {
+        lock.lock()
+        defer { clip = nil; lock.unlock() }
+        guard let clip, clip.frameLength > 0 else { return nil }
+        return clip
+    }
 }

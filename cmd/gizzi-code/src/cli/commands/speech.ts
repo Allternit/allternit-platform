@@ -10,6 +10,25 @@ export const SpeechCommand = cmd({
   describe: 'Speech: dictation, conversation, translation and read-aloud',
   builder: (yargs) => yargs
     .command({
+      command: 'cache-report <sessionID>',
+      describe: 'Compare recorded cache tokens for spoken and text turns in this project',
+      builder: (args) => args.positional('sessionID', { type: 'string', demandOption: true }),
+      handler: async (args) => {
+        const { bootstrap } = await import('@/cli/bootstrap')
+        await bootstrap(process.cwd(), async () => {
+          const { Instance } = await import('@/runtime/context/project/instance')
+          const { Session } = await import('@/runtime/session')
+          const { speechCacheReport } = await import('@/runtime/speech/cache-report')
+          const sessionID = String(args.sessionID)
+          const session = await Session.get(sessionID)
+          if (session.projectID !== Instance.project.id) throw new Error('Open this session in its own project.')
+          const messages = await Session.messages({ sessionID })
+          const report = speechCacheReport(messages.map(({ info }) => info))
+          process.stdout.write(JSON.stringify(report, null, 2) + '\n')
+        })
+      },
+    })
+    .command({
       command: 'catalog',
       describe: 'Show Speech adapters and modes (catalogue, not live readiness)',
       handler: () => { process.stdout.write(JSON.stringify(SPEECH, null, 2) + '\n') },

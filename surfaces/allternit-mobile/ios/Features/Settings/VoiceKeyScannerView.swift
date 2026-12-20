@@ -136,7 +136,7 @@ struct VoiceKeyHandoffSheet: View {
                 Text("● Connected · \(label)")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
-                Text("Your \(vendor.name) key is saved on this phone, and voice now runs on your own \(vendor.name).")
+                Text("Your \(vendor.name) key is saved on this phone. Choose where voice runs in Speech settings.")
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextSecondary"))
                     .fixedSize(horizontal: false, vertical: true)

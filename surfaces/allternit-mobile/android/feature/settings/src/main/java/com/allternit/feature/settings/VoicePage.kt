@@ -103,13 +103,13 @@ internal object VoiceKeys {
     }
 
     /**
-     * A key connected on this phone (paste or QR hand-off): sealed, Where voice runs switches to it, the vendor's
+     * A key connected on this phone (paste or QR hand-off): sealed, Where voice runs stays unchanged, the vendor's
      * opt-out clears, and with "Save to my Allternit account" on it is sent up (iOS VoiceKeySync.localChanged).
      */
     fun store(context: Context, v: VoiceVendor, apiKey: String, voiceId: String?, label: String) {
         write(context, v, apiKey, voiceId, label, System.currentTimeMillis())
         // Where voice runs (iOS SettingsStore.voiceRoute). Not a secret.
-        SettingsPrefs.setString(context, "voice.route", v.id)
+        // Route selection is separate from storing credentials.
         VoiceKeySync.setOptedOut(context, v, false)
         VoiceKeySync.localChanged(context, v)
     }
@@ -333,6 +333,23 @@ internal fun VoicePage(back: () -> Unit) {
     LaunchedEffect(Unit) { if (signedIn && VoiceKeySync.sync(context)) revision++ }
 
     SPage("Speech", tag = "settingsVoice", onBack = back) {
+        SLabel("Where voice runs")
+        SNote("Saving a key does not change this choice. Providers bill you directly. Push-to-talk uses phone speech.")
+        val selectedRoute = remember(revision) { SettingsPrefs.string(context, "voice.route")?.ifEmpty { "auto" } ?: "auto" }
+        SCard {
+            listOf(
+                "auto" to "Automatic · on this phone",
+                "openai-tts" to "Phone listens · OpenAI reads replies",
+                "elevenlabs" to "Phone listens · ElevenLabs reads replies",
+                "openai-stt" to "OpenAI listens · Phone reads replies",
+                "openai-elevenlabs" to "OpenAI listens · ElevenLabs reads replies",
+                "openai" to "OpenAI listens and reads replies",
+            ).forEachIndexed { index, (id, label) ->
+                if (index > 0) SDivider()
+                SRow(label, "speech_route_$id", detail = if (selectedRoute == id) "Selected" else "Select", chevron = false,
+                    onClick = { SettingsPrefs.setString(context, "voice.route", id); revision++ })
+            }
+        }
         SLabel("Your own provider")
         SNote(
             if (sync.enabled) "Optional. For a different voice, connect your own account. Your key is kept on this phone, sealed by Android's keystore, and in your Allternit account, encrypted. Voice calls go straight to that company. You pay them directly."
@@ -477,7 +494,7 @@ internal fun VoiceKeyHandoffSheet(onClose: () -> Unit) {
                     is VoiceHandoffSession.Phase.Checking -> Text("Checking your ${phase.vendor.title} key…", color = c.textSecondary, fontSize = 14.sp)
                     is VoiceHandoffSession.Phase.Done -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("● Connected · ${phase.label}", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Your ${phase.vendor.title} key is saved on this phone, and voice now runs on your own ${phase.vendor.title}.", color = c.textSecondary, fontSize = 13.sp)
+                        Text("Your ${phase.vendor.title} key is saved on this phone. Choose where voice runs in Speech settings.", color = c.textSecondary, fontSize = 13.sp)
                     }
                     is VoiceHandoffSession.Phase.Failed -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SError(phase.message)

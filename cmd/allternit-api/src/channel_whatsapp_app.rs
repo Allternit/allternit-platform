@@ -280,6 +280,22 @@ fn cloud_send_result(resp: HttpResp) -> Result<Receipt, PostError> {
 
 #[async_trait]
 impl ChannelTransport for WhatsAppBusinessTransport {
+    async fn voice_clip(&self, channel: &str, id: &str) -> Option<Vec<u8>> {
+        if self.phone_number_id.as_deref() != Some(channel) || id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || !channel.bytes().all(|b|b.is_ascii_digit()) {return None;}
+        let url = format!("{}/api/v1/channels/whatsapp/audio?phone={channel}&media={id}",self.cloud_url);
+        let headers = vec![("Authorization".into(),format!("Bearer {}",self.cloud_token.as_deref()?))];
+        let (status,data) = self.http.get_bytes(&url,headers,crate::whatsapp_speech::LIMIT).await.ok()?;
+        (status==200).then_some(data)
+    }
+    async fn post_voice(&self, out: &Outbound, clip: &crate::channel_files::ChannelFile) -> Result<Receipt,PostError> {
+        use base64::Engine as _;
+        if self.phone_number_id.as_deref() != Some(out.channel.as_str()) {return Err(PostError::Rejected("Wrong WhatsApp number".into()));}
+        let token = self.cloud_token.as_deref().ok_or_else(||PostError::Rejected("WhatsApp credential missing".into()))?;
+        let to = out.thread.as_deref().ok_or_else(|| PostError::Rejected("Recipient missing".into()))?;
+        let body = json!({"phoneNumberId":out.channel,"to":to,"audioBase64":base64::engine::general_purpose::STANDARD.encode(&clip.data)});
+        let url = format!("{}/api/v1/channels/whatsapp/send",self.cloud_url);
+        cloud_send_result(self.http.post_json(HttpReq{url,headers:vec![("Authorization".into(),format!("Bearer {token}"))],body}).await.map_err(PostError::Uncertain)?)
+    }
     fn provider(&self) -> &'static str {
         "whatsapp"
     }

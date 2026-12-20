@@ -316,7 +316,7 @@ final class VoiceKeyHandoffSession: ObservableObject {
         }
         let label = check.savedLabel ?? "Saved, not checked"
         VoiceProviderKeys.store(vendor, apiKey: payload.apiKey, voiceId: payload.voiceId, label: label)
-        SettingsStore.shared.voiceRoute = vendor.route
+        // Saving a key does not authorize changing the speech route.
         VoiceKeySync.shared.localChanged(vendor)
         phase = .done(vendor, label: label)
     }

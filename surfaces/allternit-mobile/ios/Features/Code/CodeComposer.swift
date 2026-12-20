@@ -36,6 +36,7 @@ struct CodeLaunchComposer: View {
     @AppStorage(CodeContextBarPosition.storageKey) private var contextBarRaw = CodeContextBarPosition.bottom.rawValue
     @Environment(\.horizontalSizeClass) private var sizeClass
     @StateObject private var dictation = DictationController()
+    @State private var dictationOriginal = ""
     @State private var dictationBase = ""
     @State private var showsPairing = false
     @FocusState private var isFocused: Bool
@@ -51,6 +52,7 @@ struct CodeLaunchComposer: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            DraftAudioRecovery(dictation: dictation, inputText: text, dictationBase: dictationBase, dictationOriginal: dictationOriginal)
             ComposerOrbRow(hasActiveSession: sessionId != nil)
                 .padding(.bottom, 6)
             if contextBarRaw == CodeContextBarPosition.above.rawValue {
@@ -199,6 +201,7 @@ struct CodeLaunchComposer: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .onDisappear { dictation.stop() }
         .onChange(of: dictation.transcript) { _, transcript in
             guard dictation.isRecording || !transcript.isEmpty else { return }
             text = dictationBase + transcript
@@ -239,8 +242,9 @@ struct CodeLaunchComposer: View {
         if dictation.isRecording {
             dictation.stop()
         } else {
+            dictationOriginal = text
             dictationBase = text.isEmpty || text.hasSuffix(" ") ? text : text + " "
-            Task { await dictation.start() }
+            Task { await dictation.start(keepForRetry: true) }
         }
     }
 }
