@@ -414,6 +414,25 @@ backend=vulkan device=llvmpipe`). NVIDIA is held (legal gate); real AMD/Intel GP
 --disk-bus ahci|nvme` (q35, e1000e, qemu-xhci + usb-kbd + usb-mouse, std VGA, OVMF Secure
 Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC runs it.
 
+**Model service runs the pack (step 155).** `model/model-start.sh` reads `/state/models/registry.json`. With a
+registry it starts ONE `llama-server` in router mode (llama.cpp b12823) on the same 127.0.0.1:8080:
+`llama-server --models-preset /tmp/allternit-models.ini --models-max 4 --host 127.0.0.1 --port 8080 --jinja ...`
+(the caller's `-m` is dropped; `run_server()` still picks Vulkan or CPU). The preset has one section per pack
+role (`[router]`, `[router.fast]`, `[embedder]`, `[judge]`, `[coder]`, ...), so a request names the role:
+`"model": "router"` in `/v1/chat/completions`, `"model": "embedder"` in `/v1/embeddings`. Resident roles
+(`router.fast`, `router`, `embedder`; one per weights file, so `judge`, which shares the router file, is
+on demand) get `load-on-startup = true`; the rest are listed and load on first use (LRU, 4 at once). The
+embedder section sets `embedding = true`, so no second server is needed. No registry, an empty or unreadable
+one, or 3 failed router-mode starts in one boot: the baked Qwen2.5-0.5B serves exactly as before. After its
+boot tool call (`shell-tool-call ok`, the shell sends `"model": "router"` via `ALLTERNIT_MODEL_NAME`) the shell
+probes every resident model and logs `pack: slot <role> ok`, then `pack: embed ok dim=<n>` for the embedder;
+a failure logs `pack: slot <role> FAILED: ...` and never stops the shell. allternit-api reads
+`LOCAL_ENGINE_URL` (OpenAI-compatible local engine proxy) and `ALLTERNIT_EMBED_URL` + `ALLTERNIT_EMBED_MODEL`
+(memory index embeddings), set to the model service in `desktop/init.desktop.toml`.
+CI: `model/pack/ci-fetch.sh` downloads and hash-checks the subset (router, router.fast, embedder, about
+2.45 GB, cached by `base.toml`'s hash) and `mkimage --pack-models DIR` installs it into `/state/models/a`
+with `allternit-pack install --no-admit` (CI images only). The full pack, and a real GPU, are not checked.
+
 ## Installer (step 142)
 
 `install/` (crate and binary `allternit-install`) puts AllternitOS from the running medium
@@ -632,8 +651,9 @@ is the SHA-256 of the manifest bytes (the *digest*). Step 153 filled the real va
 defaults as listed, 2026-12-20): every model is `verified = true`, with a Hugging Face URL pinned to
 a repo commit, the exact size and the LFS sha256, all re-read from the HF API and a HEAD request.
 `allternit-pack` still refuses to install any model with `verified = false`. The manifest is not
-signed in the repo (the signature is made at image build, step 155). Not yet wired: putting `base.toml` + its signature at `/etc/allternit/pack/` in
-the image (mkimage / os-image.yml, with step 155).
+signed in the repo: `mkimage --desktop` signs it at image build (step 155) with the update-signing key
+(`OUT/keys/update-sign.pem`: the TEST key on CI images, the release key with `--release`), raw Ed25519 over the
+file's bytes, and installs `base.toml`, `base.toml.sig` and `/usr/lib/allternit/allternit-pack` in both slots.
 
 **Models in the base pack** (all Apache-2.0 except Parakeet, CC-BY-4.0; none gated):
 
