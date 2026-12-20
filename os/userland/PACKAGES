@@ -21,6 +21,9 @@ LIBUDEV_ZERO_SHA256=0bd89b657d62d019598e6c7ed726ff8fed80e8ba092a83b484d66afb80b7
 pkg libc6
 pkg libicu76
 pkg dash
+# Essential packages are never listed as Depends, so --variant=extract would leave them out:
+# scripts in the image (net-console, net-prep, package hooks) need mkdir, mv, cat, etc.
+pkg coreutils
 pkg ncurses-base
 pkg ca-certificates
 pkg tzdata
