@@ -6,6 +6,7 @@
 pub mod cmdline;
 pub mod config;
 pub mod control;
+pub mod events;
 pub mod luks;
 pub mod manifest;
 pub mod power;

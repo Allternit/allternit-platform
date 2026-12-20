@@ -397,13 +397,16 @@ system slot yet (step 143's mkimage change). Real hardware: not checked.
 | authority | 900 | owns `/run/allternit`; socket mode 0666 |
 | model | 901 | private network namespace (`CLONE_NEWNET`), unix socket only at `/run/allternit/model/model.sock` (ADR-0006) |
 | shell | 902 | home `/state/shell`; powers the machine off on a clean exit |
+| loops | 904 (+ group 903) | heal loop (step 158); desktop image only, see "Event socket and heal loop" |
 
 Service fields in `init.toml`: `name`, `path`, `args`, `uid`, `gid`, `env`
 (`KEY=VALUE` strings), `restart` (`never`, `on-failure`, `always`), `netns`,
 `after`, `poweroff_on_clean_exit`, `groups` (array of supplementary gid strings,
 for example `["5", "44"]`, set with `setgroups` before `setgid`/`setuid`) and `tty` (an
 absolute device path such as `/dev/tty1`: init opens it as the service's stdin, stdout and
-stderr and makes it the controlling terminal with `setsid` + `TIOCSCTTY`).
+stderr and makes it the controlling terminal with `setsid` + `TIOCSCTTY`) and `manual` (`true`:
+not started at boot; PID 1 starts it only on request, today only `recovery-tui` through
+`heal-desktop-fallback`).
 
 Other init duties for desktop services: init creates `/run/user/<uid>` (mode 0700, owned by
 the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmpfs at
@@ -421,9 +424,11 @@ copies its console status lines to `/run/allternit/boot.log`.
   `power: resumed` after the write returns. Services keep their processes; they are not
   stopped. If neither state is offered, init logs it and does nothing.
 - **Control socket** `/run/allternit/init.sock` (unix stream, mode 0660, owner root, group
-  903 = the desktop group). Peer uid comes from `SO_PEERCRED`; only uid 903 and uid 0 are
+  903 = the desktop group). Peer uid comes from `SO_PEERCRED`; uid 0, 903 and 904 (loops) are
   served, any other uid gets `denied`. One request line per connection: `poweroff`,
-  `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`.
+  `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`. Per verb:
+  the heal verbs (`heal-desktop-fallback`, `heal-clear-cache`, `pack-switch`) are for uid 904 and
+  root only, every other verb for uid 903 and root only; the wrong uid gets `denied`.
 - **Install verb (D10).** allternit-api runs as uid 903 and cannot write disks, so PID 1 runs
   `allternit-install` as root for it. Request: one `sendmsg` with the line
   `install <disk> <osp1 proof>` (bare disk name; the proof is bound to `os.install:<disk>`) and
@@ -603,13 +608,113 @@ ASR/TTS models; `gated` records that the person accepted the gated models' terms
 [--accept-gated]` as root through the shared `run_job`, so install, update and pack are mutually
 `busy`. `pack-pause` only signals a pack job (never an install or update); the paused job's
 connection ends `exit signal 15`, and allternit-api reads that as `paused` (not `failed`) when it
-asked for the pause. There is no `pack-switch` verb yet: rollback (`allternit-pack switch`) has no
-caller before step 157. Desktop main mints the bound proof for `POST /api/v1/os/pack/start`
+asked for the pause. Rollback is the `pack-switch <a|b>` verb (step 158, heal loop only, no proof);
+see "Event socket and heal loop". Desktop main mints the bound proof for `POST /api/v1/os/pack/start`
 (`presence.ts`, `osPackPresenceProof`).
 
 Not yet wired (later steps): putting `allternit-pack` at `/usr/lib/allternit/` and the signed
 manifest at `/etc/allternit/pack/` in the image (with step 155), the Models onboarding step and
 Control Center status (156b), and the model service reading `registry.json` (155).
+
+## Event socket and heal loop (step 158)
+
+**Event socket.** PID 1 binds `/run/allternit/events.sock` (unix stream, 0660, owner root, group
+903, like init.sock) before it starts services. Subscribers: uid 0, 903 and 904 (`SO_PEERCRED`);
+any other uid is closed without a line. Subscribers only read. PID 1 writes one JSON object per
+line (`init/src/events.rs`, unit tests there):
+
+```text
+{"v":1,"seq":<n>,"mono_ms":<ms since PID 1 start>,"at":<unix secs>,"kind":"<kind>",...}
+service_exit     name, code|null, signal|null, uptime_ms, restart     (every service exit)
+service_restart  name, pid, ok                                        (every restart attempt)
+slot             state booting|confirmed|rollback, slot, from|null, reason|null, tries|null
+disk_low         mount, free_bytes, total_bytes, free_pct    (/state < 10 % or < 512 MiB free;
+                                                              sampled every 30 s, repeated <= 10 min)
+memory_pressure  source psi|meminfo, some_avg10|null, full_avg10|null, available_bytes|null,
+                 total_bytes|null    (PSI some avg10 >= 20, else MemAvailable < 10 %; <= 5 min)
+heal             action, ok, detail  (an act PID 1 did for the heal loop)
+dropped          count               (seq 0: this subscriber fell behind and lost count lines)
+```
+
+Use `mono_ms` for time windows (`at` jumps when chrony syncs the clock). A new subscriber first
+gets the last 64 events (so the boot's slot events reach a service that starts later; dedupe by
+`seq`), then live ones. Each subscriber has its own queue of 256 lines; when it is full the oldest
+line is dropped and counted (`dropped`), so a slow reader never blocks PID 1. Publishing is a
+queue push under a mutex, with no I/O; each subscriber has its own writer thread with a 2 s send
+timeout, and a reader that hangs up or stalls is dropped. At most 8 subscribers.
+
+**allternit-loops** (`loops/`, `/usr/lib/allternit/allternit-loops`) runs as uid/gid 904 with
+supplementary group 903 (only so it can connect to the two root:903 sockets; the uid checks are
+the real gate). It cannot write anything outside `/state/loops` and `/state/inbox`; every act goes
+through PID 1. Heal decisions are pure (`loops/src/heal.rs`, unit tests there):
+
+1. **Desktop fallback.** `desktop` crashes (non-zero exit or signal) 3 times within 5 minutes ->
+   `heal-desktop-fallback`. PID 1 marks `desktop` held (never restarted until reboot), sends
+   SIGTERM to its whole process tree (dbus-run-session, cage, Electron; pids checked against their
+   start time), SIGKILL after 5 s, then starts the `manual` service `recovery-tui` and prints
+   `heal: desktop fallback <tty>` (`tty1` for `/dev/tty1`). Once per boot. The loop writes an
+   inbox item `heal.desktop_fallback`.
+2. **Low disk.** `disk_low` -> `heal-clear-cache` (at most every 30 min). PID 1 runs
+   `allternit-loops clear-cache` as root in the shared root-job slot (never beside an install,
+   update or pack download). Allowlist, nothing else is ever deleted: `.part` files older than 7
+   days in a pack slot that is not active; `/state/desktop/.cache/*`;
+   `/state/desktop/.config/<app>/{Cache,Code Cache,GPUCache,DawnCache,DawnGraphiteCache,DawnWebGPUCache,GrShaderCache,ShaderCache}`;
+   `/state/tmp/*` older than 1 day. No path with a symlink in its directory chain. The model
+   files run as root; it then drops to uid 903 for the desktop and tmp trees, so a link planted
+   there is never followed as root. Prints `heal: cache freed bytes=<n> files=<n> models=<n>
+   desktop=<n> tmp=<n>`.
+3. **Pack rollback.** Every 5 min, and when `model` crashes 3 times in 5 min: if registry.json
+   names a `previous` slot and the active slot has no `complete.json`, a role file is missing or
+   not its signed size (sizes, not hashes), or the model service is failing ->
+   `pack-switch <previous>`; PID 1 runs `allternit-pack switch --slot <previous>` as root, which
+   re-checks that slot's signature and sizes. Logs `heal: pack rollback slot=<x> from=<y>
+   reason=<r>`, then `heal: pack rollback ok slot=<x>`. Once per boot (two broken slots never
+   flap). Inbox item `heal.pack_rollback`. After the switch the model service picks the new
+   registry up on its next start (step 155 owns the reload).
+
+**Admission.** Heal actions need no `admit`: a fallback stops one installed service and starts
+another, a cache clear deletes allowlisted regenerable files, and a rollback re-activates a slot
+whose manifest was admitted at install (the same reason `allternit-pack switch` needs no proof).
+New code or weights (update, pack install, step 159's promotions) always go through os/authority
+`admit`. Every heal action still gets a receipt: `/state/loops/receipts.jsonl` (0600, uid 904),
+one JSON line `{v, seq, at, prev, source:"os.loops.heal", action, detail, result, ok, admission}`
+where `prev` is the SHA-256 of the line before (a removed or edited line shows). Not signed:
+moving them into the authority's signed ledger needs a `record` call there (later, lane A).
+
+**Inbox items.** There is no OS-side path into the Allternit inbox yet, so the loop writes one JSON
+file per item to `/state/inbox/<unix secs>-<kind>.json` (dir 0750 uid 904 group 903, files 0640):
+`{v:1, id, created_at, source:"os.loops.heal", kind, severity:"warning", title, body, read:false}`.
+allternit-api (uid 903) can read them; surfacing them in the Desktop inbox is a later step.
+
+**Service blocks** for `os/desktop/init.desktop.toml` (step 161 adds them with the binary and the
+passwd/group rows `loops:x:904:904` and `desktop:x:903:...,loops`):
+
+```toml
+[[service]]
+name = "loops"
+path = "/usr/lib/allternit/allternit-loops"
+args = ["run"]
+uid = 904
+gid = 904
+groups = ["903"]
+restart = "always"
+after = ["authority"]
+
+[[service]]
+name = "recovery-tui"
+path = "/usr/bin/dash"
+args = ["-c", "/usr/bin/gizzi-code --version; exec /usr/bin/gizzi-code"]
+uid = 903
+gid = 903
+tty = "/dev/tty1"
+env = ["HOME=/state/desktop", "TERM=linux", "LANG=C.UTF-8"]
+restart = "on-failure"
+manual = true
+```
+
+Not checked: nothing here was compiled or booted (train). The vm kernel has `CONFIG_VT=n`, so
+`/dev/tty1` does not exist there: step 161 needs a VT in the vm config (or a CI-only tty) for the
+fallback line.
 
 ## Build the image
 

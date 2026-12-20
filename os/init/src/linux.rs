@@ -1,5 +1,6 @@
 use allternit_init::config::{self, Action, Config, Exit, Service};
 use allternit_init::control::{self, Request};
+use allternit_init::events::{self, Event, Hub, SlotState};
 use allternit_init::power;
 use allternit_init::luks;
 use allternit_init::manifest;
@@ -16,8 +17,8 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CONFIG_PATH: &str = "/etc/allternit/init.toml";
 const AUTH_SOCK: &str = "/run/allternit/authority.sock";
@@ -275,6 +276,22 @@ fn prepare_run_dirs(cfg: &Config) {
             }
         }
     }
+    // Heal loop (step 158): /state/loops (receipts, 0700) and /state/inbox (inbox items, 0750,
+    // group desktop so allternit-api can read them), both owned by the loops service.
+    if std::path::Path::new("/state").is_dir() {
+        if let Some(s) = cfg.services.iter().find(|s| s.name == "loops") {
+            for (dir, mode, gid) in [("/state/loops", 0o700, s.gid), ("/state/inbox", 0o750, control::DESKTOP_GID)] {
+                if std::fs::create_dir_all(dir).is_ok() {
+                    unsafe {
+                        libc::chmod(cstr(dir).as_ptr(), mode);
+                        libc::chown(cstr(dir).as_ptr(), s.uid, gid);
+                    }
+                } else {
+                    log(&format!("cannot create {dir}"));
+                }
+            }
+        }
+    }
     // Model pack root (step 156a): allternit-pack (root) fills it, the model service (901) and
     // allternit-api (903) read it, so it is world-traversable 0755 like the pack's own dirs.
     if std::path::Path::new("/state").is_dir() && std::fs::create_dir_all("/state/models").is_ok() {
@@ -423,8 +440,14 @@ fn set_action(r: Request) {
         Request::Poweroff => ACT_POWEROFF,
         Request::Reboot => ACT_REBOOT,
         Request::Suspend => ACT_SUSPEND,
-        // Never a power action; handle_control runs it on its own thread.
-        Request::Install { .. } | Request::Update { .. } | Request::Pack { .. } | Request::PackPause => return,
+        // Never a power action; handle_control runs these itself.
+        Request::Install { .. }
+        | Request::Update { .. }
+        | Request::Pack { .. }
+        | Request::PackPause
+        | Request::HealDesktopFallback
+        | Request::HealClearCache
+        | Request::PackSwitch { .. } => return,
     };
     ACTION.store(a, Ordering::SeqCst);
 }
@@ -614,6 +637,13 @@ fn handle_control(s: UnixStream) {
         Some(Request::Update { channel, version, proof }) => start_update(s, channel, version, proof),
         Some(Request::Pack { digest, proof, optional, accept_gated }) => start_pack(s, digest, proof, optional, accept_gated),
         Some(Request::PackPause) => pause_pack(&s),
+        Some(Request::HealDesktopFallback) => request_fallback(&s),
+        Some(Request::HealClearCache) => {
+            start_root_job(s, "heal clear-cache".into(), control::LOOPS_BIN, control::clear_cache_args())
+        }
+        Some(Request::PackSwitch { slot }) => {
+            start_root_job(s, format!("pack-switch {slot}"), control::PACK_BIN, control::pack_switch_args(&slot))
+        }
         Some(r) => {
             send_line(&s, reply);
             log(&format!("control request {r:?}"));
@@ -713,7 +743,7 @@ fn start_update(s: UnixStream, channel: String, version: String, proof: String) 
     std::thread::spawn(move || {
         let _slot = InstallSlot;
         let label = format!("update {channel} {version}");
-        run_job(&s, &label, control::UPDATE_BIN, &proof, None, |_, qfd| control::update_args(&channel, &version, qfd));
+        run_job(&s, &label, control::UPDATE_BIN, Some(&proof), None, |_, qfd| control::update_args(&channel, &version, qfd));
     });
 }
 
@@ -737,7 +767,7 @@ fn start_pack(s: UnixStream, digest: String, proof: String, optional: bool, acce
     std::thread::spawn(move || {
         let _slot = InstallSlot;
         let label = format!("pack {digest}");
-        run_job(&s, &label, control::PACK_BIN, &proof, None, |_, qfd| control::pack_args(&digest, optional, accept_gated, qfd));
+        run_job(&s, &label, control::PACK_BIN, Some(&proof), None, |_, qfd| control::pack_args(&digest, optional, accept_gated, qfd));
         PACK_JOB.store(false, Ordering::SeqCst);
     });
 }
@@ -766,20 +796,21 @@ fn pause_pack(s: &UnixStream) {
 /// changes nothing: the installer runs to the end and init keeps draining its output.
 fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
     let label = format!("install /dev/{disk}");
-    run_job(s, &label, control::INSTALL_BIN, proof, Some(pass), |pfd, qfd| control::install_args(disk, pfd, qfd));
+    run_job(s, &label, control::INSTALL_BIN, Some(proof), Some(pass), |pfd, qfd| control::install_args(disk, pfd, qfd));
 }
 
-/// The shared root job: run `bin` with the person proof on its own pipe (and `pass` when given),
-/// stream its stdout back as `log` lines, then `exit`. `args` gets (passphrase fd or -1, proof fd).
-fn run_job(s: &UnixStream, label: &str, bin: &str, proof: &str, pass: Option<OwnedFd>, args: impl FnOnce(i32, i32) -> Vec<String>) {
-    let proof_fd = match filled_pipe(proof.as_bytes()) {
+/// The shared root job: run `bin` with the person proof on its own pipe when given (and `pass`
+/// when given), stream its stdout back as `log` lines, then `exit`. `args` gets (passphrase fd
+/// or -1, proof fd or -1). The heal jobs (step 158) pass no proof.
+fn run_job(s: &UnixStream, label: &str, bin: &str, proof: Option<&str>, pass: Option<OwnedFd>, args: impl FnOnce(i32, i32) -> Vec<String>) {
+    let proof_fd = match proof.map(|p| filled_pipe(p.as_bytes())).transpose() {
         Ok(fd) => fd,
         Err(e) => {
             send_line(s, &format!("failed proof pipe: {e}"));
             return;
         }
     };
-    let (pfd, qfd) = (pass.as_ref().map_or(-1, |p| p.as_raw_fd()), proof_fd.as_raw_fd());
+    let (pfd, qfd) = (pass.as_ref().map_or(-1, |p| p.as_raw_fd()), proof_fd.as_ref().map_or(-1, |q| q.as_raw_fd()));
     let mut cmd = Command::new(bin);
     cmd.args(args(pfd, qfd))
         .env_clear()
@@ -847,6 +878,304 @@ fn run_job(s: &UnixStream, label: &str, bin: &str, proof: &str, pass: Option<Own
     };
     log(&format!("{label}: {bin} ended ({line})"));
     send_line(s, &line);
+}
+
+// --- heal verbs (plan step 158) -----------------------------------------------------------
+
+fn runnable(bin: &str) -> bool {
+    std::fs::metadata(bin)
+        .map(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+/// A root job with no proof and no fd (`heal-clear-cache`, `pack-switch`), in the shared
+/// one-root-job slot, so it never runs beside an install, update or pack download.
+fn start_root_job(s: UnixStream, label: String, bin: &'static str, args: Vec<String>) {
+    if !runnable(bin) {
+        send_line(&s, "unsupported");
+        return;
+    }
+    if INSTALL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        send_line(&s, "busy");
+        return;
+    }
+    // The guard moves into the thread; if the thread cannot start, dropping the closure drops
+    // the guard and frees the slot (the client then sees EOF).
+    let slot = InstallSlot;
+    let spawned = std::thread::Builder::new().name("root-job".into()).spawn(move || {
+        let _slot = slot;
+        run_job(&s, &label, bin, None, None, move |_, _| args);
+    });
+    if let Err(e) = spawned {
+        log(&format!("root job thread: {e}"));
+    }
+}
+
+/// `heal-desktop-fallback` requests for the main loop (it owns the service table). Each waits on
+/// its own one-slot channel; the main loop answers with `try_send`, so it never blocks.
+static HEAL_REQS: Mutex<Vec<std::sync::mpsc::SyncSender<&'static str>>> = Mutex::new(Vec::new());
+
+fn request_fallback(s: &UnixStream) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    HEAL_REQS.lock().unwrap_or_else(|e| e.into_inner()).push(tx);
+    let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap_or("failed the supervisor did not answer");
+    send_line(s, reply);
+}
+
+/// A desktop fallback in progress: the desktop's process tree is stopping; the recovery TUI
+/// starts once it is gone (cage must let go of the seat and the screen first).
+struct Fallback {
+    desktop: usize,
+    tui: usize,
+    /// (pid, start time) of the desktop service and every descendant, taken when it began.
+    tree: Vec<(i32, u64)>,
+    deadline: Instant,
+    killed: bool,
+}
+
+/// (ppid, start time in clock ticks) from /proc/<pid>/stat.
+fn proc_stat(pid: i32) -> Option<(i32, u64)> {
+    let t = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = t.rfind(')')?;
+    let f: Vec<&str> = t.get(close + 1..)?.split_whitespace().collect();
+    Some((f.get(1)?.parse().ok()?, f.get(19)?.parse().ok()?))
+}
+
+/// `root` and all its descendants with their start times (so a reused pid is never signalled).
+fn process_tree(root: i32) -> Vec<(i32, u64)> {
+    let mut procs: Vec<(i32, i32, u64)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+            if let Some((ppid, st)) = proc_stat(pid) {
+                procs.push((pid, ppid, st));
+            }
+        }
+    }
+    let mut out: Vec<(i32, u64)> = procs.iter().filter(|p| p.0 == root).map(|p| (p.0, p.2)).collect();
+    let mut i = 0;
+    while i < out.len() && out.len() < 4096 {
+        let parent = out[i].0;
+        for p in procs.iter().filter(|p| p.1 == parent) {
+            if !out.iter().any(|o| o.0 == p.0) {
+                out.push((p.0, p.2));
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn same_process(pid: i32, start: u64) -> bool {
+    proc_stat(pid).map(|(_, st)| st) == Some(start)
+}
+
+fn signal_tree(tree: &[(i32, u64)], sig: c_int) {
+    for &(pid, start) in tree {
+        if pid > 1 && same_process(pid, start) {
+            // SAFETY: plain kill(2) on a pid whose start time still matches the one recorded.
+            unsafe { libc::kill(pid, sig) };
+        }
+    }
+}
+
+/// Answer a `heal-desktop-fallback` request (main loop only).
+fn begin_fallback(
+    cfg: &Config,
+    running: &[Running],
+    held: &mut Vec<usize>,
+    respawn_at: &mut Vec<(usize, Instant)>,
+    fallback: &mut Option<Fallback>,
+) -> &'static str {
+    let Some(d) = cfg.services.iter().position(|s| s.name == control::DESKTOP_SERVICE) else { return "nodesktop" };
+    let Some(t) = cfg.services.iter().position(|s| s.name == control::RECOVERY_SERVICE && s.manual) else { return "notui" };
+    if fallback.is_some() || running.iter().any(|r| r.idx == t) {
+        return "already";
+    }
+    if !held.contains(&d) {
+        held.push(d);
+    }
+    respawn_at.retain(|(i, _)| *i != d);
+    let tree = running.iter().find(|r| r.idx == d).map(|r| process_tree(r.pid)).unwrap_or_default();
+    signal_tree(&tree, libc::SIGTERM);
+    log(&format!("heal: desktop held until reboot, SIGTERM to {} process(es)", tree.len()));
+    *fallback = Some(Fallback { desktop: d, tui: t, tree, deadline: Instant::now() + Duration::from_secs(5), killed: false });
+    "ok"
+}
+
+/// Each supervisor tick: once the desktop is gone (SIGKILL after 5 s), start the recovery TUI.
+fn tick_fallback(cfg: &Config, running: &mut Vec<Running>, fallback: &mut Option<Fallback>) {
+    let Some(f) = fallback.as_mut() else { return };
+    let now = Instant::now();
+    let up = running.iter().any(|r| r.idx == f.desktop) || f.tree.iter().any(|&(p, st)| same_process(p, st));
+    if up {
+        if !f.killed && now >= f.deadline {
+            signal_tree(&f.tree, libc::SIGKILL);
+            f.killed = true;
+            log("heal: desktop did not stop in 5 s, SIGKILL");
+        }
+        if now < f.deadline + Duration::from_secs(5) {
+            return;
+        }
+        log("heal: desktop processes still present after SIGKILL, starting the recovery console anyway");
+    }
+    let t = f.tui;
+    *fallback = None;
+    let Some(svc) = cfg.services.get(t) else { return };
+    let word = control::tty_word(svc.tty.as_deref());
+    match spawn(svc) {
+        Ok(pid) => {
+            running.push(Running { idx: t, pid, started: Instant::now() });
+            say!("heal: desktop fallback {word}");
+            emit(Event::Heal { action: "desktop-fallback".into(), ok: true, detail: format!("{} on {word} pid {pid}", svc.name) });
+        }
+        Err(e) => {
+            say!("heal: desktop fallback FAIL {word} ({e})");
+            emit(Event::Heal { action: "desktop-fallback".into(), ok: false, detail: format!("{} on {word}: {e}", svc.name) });
+        }
+    }
+}
+
+// --- event socket (plan step 158) ----------------------------------------------------------
+
+static HUB: Mutex<Hub> = Mutex::new(Hub::new());
+static HUB_CV: Condvar = Condvar::new();
+static T0: OnceLock<Instant> = OnceLock::new();
+
+fn mono_ms() -> u64 {
+    u64::try_from(T0.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Publish one event. Takes the hub lock for a queue push per subscriber; no I/O, never blocks
+/// on a subscriber.
+fn emit(ev: Event) {
+    HUB.lock().unwrap_or_else(|e| e.into_inner()).publish(ev, mono_ms(), unix_secs());
+    HUB_CV.notify_all();
+}
+
+/// Whether the subscriber hung up (poll, no wait).
+fn peer_gone(s: &UnixStream) -> bool {
+    let mut p = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+    let n = unsafe { libc::poll(&mut p, 1, 0) };
+    n < 0 || (n > 0 && p.revents & (libc::POLLHUP | libc::POLLRDHUP | libc::POLLERR | libc::POLLNVAL) != 0)
+}
+
+/// One subscriber's writer thread: wait for lines, write them (2 s send timeout), leave on any
+/// error or hang-up. Only this thread ever blocks on this socket.
+fn serve_subscriber(s: UnixStream, id: u64) {
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+    loop {
+        let lines = {
+            let mut h = HUB.lock().unwrap_or_else(|e| e.into_inner());
+            if !h.pending(id) {
+                h = match HUB_CV.wait_timeout(h, Duration::from_secs(15)) {
+                    Ok((g, _)) => g,
+                    Err(e) => e.into_inner().0,
+                };
+            }
+            h.drain(id, mono_ms(), unix_secs())
+        };
+        let Some(lines) = lines else { return };
+        if lines.is_empty() {
+            if peer_gone(&s) {
+                break;
+            }
+            continue;
+        }
+        if !lines.iter().all(|l| send_line(&s, l)) {
+            break;
+        }
+    }
+    HUB.lock().unwrap_or_else(|e| e.into_inner()).unsubscribe(id);
+}
+
+/// Bind /run/allternit/events.sock (0660, owner root, group desktop: the loops service carries
+/// group 903 too) and serve subscribers, one writer thread each, at most MAX_SUBSCRIBERS.
+fn start_events_socket() {
+    let path = events::EVENTS_SOCK;
+    let _ = std::fs::remove_file(path);
+    let l = match std::os::unix::net::UnixListener::bind(path) {
+        Ok(l) => l,
+        Err(e) => {
+            log(&format!("events socket {path}: {e}"));
+            return;
+        }
+    };
+    unsafe {
+        libc::chown(cstr(path).as_ptr(), 0, control::DESKTOP_GID);
+        libc::chmod(cstr(path).as_ptr(), 0o660);
+    }
+    let spawned = std::thread::Builder::new().name("events".into()).spawn(move || {
+        for c in l.incoming().flatten() {
+            if !peer_uid(&c).map_or(false, events::may_subscribe) {
+                continue;
+            }
+            let Some(id) = HUB.lock().unwrap_or_else(|e| e.into_inner()).subscribe() else {
+                log("events: subscriber refused (full)");
+                continue;
+            };
+            if let Err(e) = std::thread::Builder::new().name("events-sub".into()).spawn(move || serve_subscriber(c, id)) {
+                log(&format!("events: subscriber thread: {e}"));
+                HUB.lock().unwrap_or_else(|e| e.into_inner()).unsubscribe(id);
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log(&format!("events socket thread: {e}"));
+    }
+}
+
+/// (free bytes for unprivileged users, total bytes) of the filesystem holding `path`.
+fn statvfs_bytes(path: &str) -> Option<(u64, u64)> {
+    let c = CString::new(path).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let f = st.f_frsize as u64;
+    Some(((st.f_bavail as u64).saturating_mul(f), (st.f_blocks as u64).saturating_mul(f)))
+}
+
+/// Every SAMPLE_SECS: /state free space and memory pressure; publish `disk_low` /
+/// `memory_pressure` while low, rate limited (monotonic seconds).
+fn sample_loop(state_mount: String, state_mounted: bool) {
+    let (mut disk_last, mut mem_last): (Option<u64>, Option<u64>) = (None, None);
+    loop {
+        std::thread::sleep(Duration::from_secs(events::SAMPLE_SECS));
+        let now = mono_ms() / 1000;
+        if state_mounted {
+            match statvfs_bytes(&state_mount).and_then(|(free, total)| events::disk_low(free, total).map(|p| (free, total, p))) {
+                Some((free_bytes, total_bytes, free_pct)) => {
+                    if events::due(disk_last, now, events::DISK_REPEAT_SECS) {
+                        disk_last = Some(now);
+                        emit(Event::DiskLow { mount: state_mount.clone(), free_bytes, total_bytes, free_pct });
+                    }
+                }
+                None => disk_last = None,
+            }
+        }
+        let psi = std::fs::read_to_string("/proc/pressure/memory").ok().and_then(|t| events::parse_psi(&t));
+        let mem = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| events::parse_meminfo(&t));
+        let (available, total) = (mem.map(|m| m.0), mem.map(|m| m.1));
+        if events::memory_pressed(psi.map(|p| p.0), available, total) {
+            if events::due(mem_last, now, events::MEM_REPEAT_SECS) {
+                mem_last = Some(now);
+                emit(Event::MemoryPressure {
+                    source: if psi.is_some() { "psi" } else { "meminfo" }.into(),
+                    some_avg10: psi.map(|p| p.0),
+                    full_avg10: psi.and_then(|p| p.1),
+                    available_bytes: available,
+                    total_bytes: total,
+                });
+            }
+        } else {
+            mem_last = None;
+        }
+    }
 }
 
 /// Bind /run/allternit/init.sock (0660, group desktop) and serve it from a thread.
@@ -1436,6 +1765,13 @@ fn save_state(esp: bool, st: &BootState) {
 
 fn print_fallback(f: &slot::Fallback) {
     say!("slot: fallback from={} to={} reason={}", f.from.name(), f.to.name(), f.reason);
+    emit(Event::Slot {
+        state: SlotState::Rollback,
+        slot: f.to.name().into(),
+        from: Some(f.from.name().into()),
+        reason: Some(f.reason.into()),
+        tries: None,
+    });
     let _ = std::io::stdout().flush();
 }
 
@@ -1516,6 +1852,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
         plan.state.confirmed as u8,
         plan.state.tries
     );
+    emit(Event::Slot { state: SlotState::Booting, slot: plan.slot.name().into(), from: None, reason: None, tries: Some(plan.state.tries) });
     let mut cur = plan.slot;
     let mut switched = plan.fallback.is_some();
     loop {
@@ -1563,6 +1900,7 @@ fn confirm_slot(b: &mut Booted) {
         Ok(()) => {
             b.confirmed_printed = true;
             say!("slot: confirmed slot={}", s.name());
+            emit(Event::Slot { state: SlotState::Confirmed, slot: s.name().into(), from: None, reason: None, tries: None });
             let _ = std::io::stdout().flush();
         }
         Err(e) => log(&format!("slot {} not confirmed: {e}", s.name())),
@@ -1623,6 +1961,7 @@ fn link_partition_aliases() {
 }
 
 pub fn run() {
+    let _ = T0.set(Instant::now());
     mount_basics();
     console_setup();
     let (cold_ok, cold_bad) = coldplug();
@@ -1663,6 +2002,15 @@ pub fn run() {
     }
     prepare_run_dirs(&cfg);
     loopback_up();
+    // Step 158: subscribers may connect from the first service on; earlier events (slot) wait
+    // in the hub's history.
+    start_events_socket();
+    {
+        let (mount, mounted) = (cfg.state_mount.clone(), state_mounted);
+        if let Err(e) = std::thread::Builder::new().name("sampler".into()).spawn(move || sample_loop(mount, mounted)) {
+            log(&format!("sampler thread: {e}"));
+        }
+    }
 
     unsafe {
         libc::signal(libc::SIGTERM, on_signal as usize);
@@ -1673,6 +2021,10 @@ pub fn run() {
     let mut running: Vec<Running> = Vec::new();
     for &i in &order {
         let svc = &cfg.services[i];
+        if svc.manual {
+            log(&format!("{} is manual: not started at boot", svc.name));
+            continue;
+        }
         match spawn(svc) {
             Ok(pid) => {
                 log(&format!("started {} (pid {pid}, uid {})", svc.name, svc.uid));
@@ -1698,6 +2050,10 @@ pub fn run() {
     std::thread::spawn(watch_power_key);
 
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
+    // Step 158: services the heal loop stopped (never restarted until reboot), and a desktop
+    // fallback in progress.
+    let mut held: Vec<usize> = Vec::new();
+    let mut fallback: Option<Fallback> = None;
     loop {
         match ACTION.swap(0, Ordering::SeqCst) {
             ACT_POWEROFF => shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF),
@@ -1719,7 +2075,19 @@ pub fn run() {
             if svc.name == HEALTH_SERVICE && exit.is_clean() {
                 confirm_slot(&mut booted);
             }
-            match config::on_exit(svc, exit) {
+            let action = if held.contains(&r.idx) { Action::Leave } else { config::on_exit(svc, exit) };
+            let (code, signal) = match exit {
+                Exit::Code(c) => (Some(c), None),
+                Exit::Signal(n) => (None, Some(n)),
+            };
+            emit(Event::ServiceExit {
+                name: svc.name.clone(),
+                code,
+                signal,
+                uptime_ms: u64::try_from(r.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                restart: action == Action::Restart,
+            });
+            match action {
                 Action::PowerOff => {
                     shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
                 }
@@ -1731,6 +2099,12 @@ pub fn run() {
                 Action::Leave => {}
             }
         }
+        let reqs: Vec<_> = std::mem::take(&mut *HEAL_REQS.lock().unwrap_or_else(|e| e.into_inner()));
+        for tx in reqs {
+            let _ = tx.try_send(begin_fallback(&cfg, &running, &mut held, &mut respawn_at, &mut fallback));
+        }
+        tick_fallback(&cfg, &mut running, &mut fallback);
+        respawn_at.retain(|(i, _)| !held.contains(i));
         let now = Instant::now();
         let due: Vec<usize> = respawn_at.iter().filter(|(_, t)| *t <= now).map(|(i, _)| *i).collect();
         respawn_at.retain(|(_, t)| *t > now);
@@ -1740,9 +2114,11 @@ pub fn run() {
                 Ok(pid) => {
                     log(&format!("restarted {} (pid {pid})", svc.name));
                     running.push(Running { idx: i, pid, started: Instant::now() });
+                    emit(Event::ServiceRestart { name: svc.name.clone(), pid, ok: true });
                 }
                 Err(e) => {
                     log(&format!("restart of {} failed: {e}", svc.name));
+                    emit(Event::ServiceRestart { name: svc.name.clone(), pid: 0, ok: false });
                     respawn_at.push((i, Instant::now() + Duration::from_secs(5)));
                 }
             }

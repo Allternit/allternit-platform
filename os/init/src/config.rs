@@ -65,6 +65,10 @@ pub struct Service {
     pub netns: bool,
     pub after: Vec<String>,
     pub poweroff_on_clean_exit: bool,
+    /// `manual = true`: not started at boot. PID 1 starts it only on request (step 158: the
+    /// `recovery-tui` service, started by `heal-desktop-fallback`). Its restart policy applies
+    /// once it runs.
+    pub manual: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +248,7 @@ fn build_service(t: &Table) -> Result<Service, String> {
         netns: get_bool(t, "netns")?,
         after: get_list(t, "after")?,
         poweroff_on_clean_exit: get_bool(t, "poweroff_on_clean_exit")?,
+        manual: get_bool(t, "manual")?,
     })
 }
 
@@ -453,7 +458,17 @@ mod tests {
             netns: false,
             after: after.iter().map(|s| s.to_string()).collect(),
             poweroff_on_clean_exit: false,
+            manual: false,
         }
+    }
+
+    #[test]
+    fn manual_services_parse() {
+        let base = "[[service]]\nname = \"recovery-tui\"\npath = \"/usr/bin/gizzi-code\"\ntty = \"/dev/tty1\"\n";
+        assert!(parse(&format!("{base}manual = true\n")).unwrap().services[0].manual);
+        assert!(!parse(base).unwrap().services[0].manual);
+        assert!(parse(&format!("{base}manual = \"yes\"\n")).is_err());
+        assert!(default_config().services.iter().all(|s| !s.manual));
     }
 
     #[test]
