@@ -4,131 +4,156 @@
 # (raw Ed25519, base.toml.sig next to it, made at image build / release, never committed).
 # Installed by `allternit-pack` into /state/models/<a|b>/ after os/authority admits
 # `os.pack.install:<sha256 of this file>`. The baked Qwen2.5-0.5B (os/model/MODEL) stays the
-# offline fallback. CI installs only `--only router,embedder`.
+# offline fallback. CI installs only `--only router,embedder` (`router` also picks `router.fast`).
 #
-# NOTHING BELOW IS VERIFIED YET. Every model has `verified = false`: source, sha256 and licence
-# are the placeholder UNVERIFIED, sizes are MODEL-STACK §10 estimates, `gated` is the expected
-# value. allternit-pack refuses to install any model with `verified = false`. Step 153 (research)
-# fills real values: licence, gated, GGUF URL pinned to a revision, sha256 (the HF LFS oid), exact
-# size; it may swap Gemma-terms rows for Apache substitutes. Never put a hash here that was not
-# read from the source.
+# Filled in step 153 from handoffs/allternit-os-2026-11-27/PACK-SOURCES-153.md; Eoj accepted the
+# defaults as listed on 2026-12-20. Every url, size and sha256 below was re-read from the Hugging
+# Face tree API (lfs.oid, lfs.size) and a HEAD request (content-length, HTTP 200) on 2026-12-20;
+# URLs are pinned to the repo commit seen then, so the bytes cannot move. No model body was
+# downloaded. Gemma-terms rows (FunctionGemma, EmbeddingGemma) were replaced by Apache-2.0 models.
+# Sizes: default pack (not optional) 10749791648 bytes, optional ASR + TTS 170504412 bytes.
 
 schema = 1
 name = "base"
-version = 1
+version = 2
 
-# Router (resident). MODEL-STACK §10: FunctionGemma 270M + Qwen3.5-2B.
+# Router, fast path (resident). Replaces FunctionGemma 270M (Gemma terms, gated: rejected in
+# PACK-SOURCES-153). Community GGUF (unsloth); Qwen publishes none. Eval of its function-calling
+# accuracy on the router intent set is still open (PACK-SOURCES-153 note 1).
 [[model]]
-name = "functiongemma-270m"
+name = "qwen3.5-0.8b"
 roles = ["router.fast"]
-file = "functiongemma-270m.gguf"
-licence = "UNVERIFIED"          # expected: Gemma terms
-gated = true                    # expected (Gemma terms); unverified
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 200000000                # estimate: 0.2 GB
+file = "qwen3.5-0.8b-q4_k_m.gguf"
+licence = "Apache-2.0"
+gated = false
+source = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf"
+sha256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+size = 532517120
 resident = true
-verified = false
+verified = true
 
+# Router + judge (resident). The judge reuses these weights (0 extra); os/loops never changes the
+# judge, so the router file is held fixed too. Community GGUF (unsloth).
 [[model]]
 name = "qwen3.5-2b"
-roles = ["router", "judge"]     # the judge reuses the router weights (0 extra)
-file = "qwen3.5-2b-q4.gguf"
-licence = "UNVERIFIED"          # expected: Apache-2.0
+roles = ["router", "judge"]
+file = "qwen3.5-2b-q4_k_m.gguf"
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 1400000000               # estimate: 1.4 GB
+source = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"
+sha256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+size = 1280835840
 resident = true
-verified = false
+verified = true
 
-# Embedder (resident).
+# Embedder (resident). Replaces EmbeddingGemma (Gemma terms, gated: rejected). Official Qwen GGUF.
+# Retrieval quality against the Allternit set is still to be evaluated.
 [[model]]
-name = "embeddinggemma-2-q8"
+name = "qwen3-embedding-0.6b"
 roles = ["embedder"]
-file = "embeddinggemma-2-q8.gguf"
-licence = "UNVERIFIED"          # expected: Gemma terms
-gated = true                    # expected; unverified
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 800000000                # estimate: 0.8 GB
+file = "qwen3-embedding-0.6b-q8_0.gguf"
+licence = "Apache-2.0"
+gated = false
+source = "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf"
+sha256 = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+size = 639150592
 resident = true
-verified = false
+verified = true
 
-# OCR (on demand).
+# OCR (on demand): the model plus its vision projector. Official PaddlePaddle GGUF; the quant level
+# is not stated in the file name (PACK-SOURCES-153 note 3).
 [[model]]
 name = "paddleocr-vl-1.5"
 roles = ["ocr"]
 file = "paddleocr-vl-1.5.gguf"
-licence = "UNVERIFIED"
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 1000000000               # estimate: 1.0 GB
+source = "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5-GGUF/resolve/cc977c16989848c264d813ec1705cb181b7a21ee/PaddleOCR-VL-1.5.gguf"
+sha256 = "299051d54faa065abc505cc39b8383ea338fd3020c775ea3e0ba514a7022328c"
+size = 935768992
 resident = false
-verified = false
+verified = true
 
-# Vision + GUI (on demand): one model, two roles, plus its mmproj.
+[[model]]
+name = "paddleocr-vl-1.5-mmproj"
+roles = ["ocr.mmproj"]
+file = "paddleocr-vl-1.5-mmproj.gguf"
+licence = "Apache-2.0"
+gated = false
+source = "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5-GGUF/resolve/cc977c16989848c264d813ec1705cb181b7a21ee/PaddleOCR-VL-1.5-mmproj.gguf"
+sha256 = "e7f1a72400fba517046f90d964e2fa0f4dac7781ee3b1bc5d2022f5f8cecbd87"
+size = 881770496
+resident = false
+verified = true
+
+# Vision + GUI (on demand): one model, two roles, plus its f16 mmproj. Community GGUF
+# (mradermacher); the official Holo GGUF is the 35B-A3B only. Licence is the Hugging Face
+# license:apache-2.0 tag only: the repo has no LICENSE file and its text was not read
+# (PACK-SOURCES-153 note 5).
 [[model]]
 name = "holo3.1-4b"
 roles = ["vision", "gui"]
-file = "holo3.1-4b-q4.gguf"
-licence = "UNVERIFIED"          # MODEL-STACK: licence not verified
+file = "holo3.1-4b-q4_k_m.gguf"
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 2400000000               # estimate: 2.8 GB together with the mmproj
+source = "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.Q4_K_M.gguf"
+sha256 = "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9"
+size = 3066386464
 resident = false
-verified = false
+verified = true
 
 [[model]]
 name = "holo3.1-4b-mmproj"
 roles = ["vision.mmproj"]
-file = "holo3.1-4b-mmproj.gguf"
-licence = "UNVERIFIED"
+file = "holo3.1-4b-mmproj-f16.gguf"
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 400000000                # estimate
+source = "https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF/resolve/72283b3ae666b79a6408dfa69d8b38643dac7fa8/Holo-3.1-4B.mmproj-f16.gguf"
+sha256 = "4eca6e6633c5384c4f6e220e1076fd6b96c53bc75baf421c553a8d8ba9649f5f"
+size = 672424256
 resident = false
-verified = false
+verified = true
 
-# Coder (on demand).
+# Coder (on demand). Community GGUF (unsloth).
 [[model]]
 name = "qwen3.5-4b"
 roles = ["coder"]
-file = "qwen3.5-4b-q4.gguf"
-licence = "UNVERIFIED"          # expected: Apache-2.0
+file = "qwen3.5-4b-q4_k_m.gguf"
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 2700000000               # estimate: 2.7 GB
+source = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
+sha256 = "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+size = 2740937888
 resident = false
-verified = false
+verified = true
 
-# ASR + TTS (optional, --optional).
+# ASR (optional, --optional). Q4_K: no Q4_K_M is published. Community GGUF (cstr); NVIDIA ships
+# NeMo only. CC-BY-4.0 needs attribution to NVIDIA (parakeet-tdt_ctc-110m); not gated.
 [[model]]
 name = "parakeet-110m"
 roles = ["asr"]
-file = "parakeet-110m-int8.bin"
-licence = "UNVERIFIED"
+file = "parakeet-tdt_ctc-110m-q4_k.gguf"
+licence = "CC-BY-4.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 150000000                # estimate
+source = "https://huggingface.co/cstr/parakeet-tdt_ctc-110m-GGUF/resolve/6432cc0f804c91dae1e8d4dacf27c02c3627a7e7/parakeet-tdt_ctc-110m-q4_k.gguf"
+sha256 = "750992a0d26614e6a0819f8e6b6cf15732d741891f8d332ea706efc27e51c0de"
+size = 78143296
 resident = false
 optional = true
-verified = false
+verified = true
 
+# TTS (optional, --optional). ONNX, not GGUF: the runtime is ONNX Runtime. Community conversion
+# (onnx-community). "int8" is inferred from the file name model_quantized.onnx, not confirmed
+# from the model card (PACK-SOURCES-153 note 3).
 [[model]]
 name = "kokoro-int8"
 roles = ["tts"]
 file = "kokoro-int8.onnx"
-licence = "UNVERIFIED"          # expected: Apache-2.0
+licence = "Apache-2.0"
 gated = false
-source = "UNVERIFIED"
-sha256 = "UNVERIFIED"
-size = 150000000                # estimate
+source = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_quantized.onnx"
+sha256 = "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+size = 92361116
 resident = false
 optional = true
-verified = false
+verified = true

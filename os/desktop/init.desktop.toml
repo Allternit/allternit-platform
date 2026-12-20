@@ -28,6 +28,10 @@ path = "/usr/bin/dash"
 args = ["/usr/lib/allternit/model-start", "-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
 uid = 901
 gid = 901
+# Step 155: with /state/models/registry.json (the signed pack, os/pack) model-start runs ONE llama-server in
+# router mode over the active slot (resident: router.fast, router, embedder; the rest on demand) and
+# ignores the -m below; without a registry it serves that baked Qwen2.5-0.5B as before. Port 8080 is
+# the one endpoint for chat (`"model": "router"`) and embeddings (`"model": "embedder"`).
 # Step 152: model-start picks Vulkan (video group for /dev/dri) or the static CPU build and logs
 # `model backend=<vulkan|cpu> device=<name>`. Mesa's shader cache is off (no writable HOME).
 groups = ["44"]
@@ -43,7 +47,7 @@ path = "/usr/lib/allternit/shell"
 args = []
 uid = 902
 gid = 902
-env = ["HOME=/state/shell", "TERM=xterm-256color", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "ALLTERNIT_MODEL_URL=http://127.0.0.1:8080"]
+env = ["HOME=/state/shell", "TERM=xterm-256color", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "ALLTERNIT_MODEL_URL=http://127.0.0.1:8080", "ALLTERNIT_MODEL_NAME=router"]
 restart = "never"
 after = ["authority", "model"]
 poweroff_on_clean_exit = false
@@ -91,6 +95,9 @@ gid = 0
 restart = "on-failure"
 after = ["dbus"]
 
+# Step 155: the Desktop's allternit-api reads LOCAL_ENGINE_URL (its OpenAI-compatible local-engine proxy:
+# /v1/models, /v1/chat/completions) and ALLTERNIT_EMBED_URL + ALLTERNIT_EMBED_MODEL (memory index,
+# POST /v1/embeddings) from the environment; all point at the model service on 127.0.0.1:8080.
 # The released Desktop under cage (D1, D2). -D: wlroots debug log on the console, which is how
 # the CI boot sees the first xdg toplevel. cage retries through init until seatd is up.
 [[service]]
@@ -100,7 +107,7 @@ args = ["-D", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "-
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]
-env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
+env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1", "LOCAL_ENGINE_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_MODEL=embedder"]
 restart = "on-failure"
 after = ["authority", "seatd", "dbus", "hwcheck"]
 

@@ -504,7 +504,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: shellcheck
-        run: shellcheck os/tools/mkimage/mkimage.sh os/tools/mkimage/qemu-boot.sh os/provenance/provenance.sh os/userland/resolve.sh os/desktop/fetch.sh os/model/build-llama-vulkan.sh os/model/model-start.sh
+        run: shellcheck os/model/pack/ci-fetch.sh os/tools/mkimage/mkimage.sh os/tools/mkimage/qemu-boot.sh os/provenance/provenance.sh os/userland/resolve.sh os/desktop/fetch.sh os/model/build-llama-vulkan.sh os/model/model-start.sh
 
       - name: Rust toolchain with the musl target
         run: |
@@ -560,6 +560,23 @@ jobs:
           fi
           echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
 
+      # Step 155: the pack's CI subset (router, router.fast, embedder; about 2.45 GB), downloaded on the
+      # runner, hash-checked against base.toml (every GGUF has its sha256 there, so base.toml's hash is
+      # the cache key), and installed into /state/models/a by mkimage --pack-models. The full pack is
+      # not loaded in CI: not checked (runner disk, Incus 4 GB cap).
+      - name: Cache the pack CI subset
+        id: pack-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AOS }}/pack-models
+          key: os-pack-ci-${{ hashFiles('os/model/pack/base.toml') }}
+
+      - name: Fetch the pack CI subset (hash-checked)
+        run: |
+          sh os/model/pack/ci-fetch.sh "$AOS/pack-models" router,router.fast,embedder
+          ls -l "$AOS/pack-models"
+          df -h /mnt
+
       # The os-userland workflow's resolve step (plan step 117), same script.
       - name: Resolve the userland
         run: |
@@ -586,7 +603,7 @@ jobs:
           sh os/tools/mkimage/mkimage.sh --desktop --ci --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" \
             --out "$AOS/image" --skip-repro-check \
             --llama os/target/llama/llama-server --llama-vulkan os/target/llama-vulkan/llama-server-vulkan \
-            --model os/target/model/model.gguf
+            --model os/target/model/model.gguf --pack-models "$AOS/pack-models" --pack-only router,embedder
           ls -l "$AOS/image"
           df -h / /mnt
 
@@ -677,6 +694,17 @@ jobs:
           for l in 'model backend=vulkan device=llvmpipe' 'shell-tool-call ok'; do
             grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; grep -F 'model backend=' "$L" || true; exit 1; }
           done
+
+      # Step 155: the model service ran the signed pack (llama-server router mode). The shell probes each
+      # resident model through the router after its boot tool call: a chat completion for router and
+      # router.fast, an embedding for the embedder. The image carries the CI subset only.
+      - name: Model service runs the pack (router mode, resident router + embedder) (step 155)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          for l in 'pack: router mode' 'pack: slot router ok' 'pack: slot embedder ok' 'pack: embed ok dim=' 'shell-tool-call ok'; do
+            grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; grep -E 'pack:|model backend=|shell:' "$L" | head -n 40 || true; exit 1; }
+          done
+          ! grep -F 'pack: slot' "$L" | grep -F 'FAILED' || { grep -F 'FAILED' "$L"; exit 1; }
 
       # Step 161: the improve and learn loops, run on the runner (not in the guest) against the very
       # musl binary mkimage put in the image (`allternit-loops`). The guest has no pack or llama

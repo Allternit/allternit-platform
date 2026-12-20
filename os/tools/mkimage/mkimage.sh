@@ -69,6 +69,12 @@
 #                   when the initramfs contents are unchanged (the initramfs is embedded).
 #   --llama-vulkan F step 152 (--desktop only): dynamic Vulkan llama-server (os/model/build-llama-vulkan.sh),
 #                   installed beside the CPU build with os/model/model-start.sh, which picks the backend
+#   --pack-models D step 155 (--desktop only): D holds the pack's GGUFs named as in os/model/pack/base.toml
+#                   (os/model/pack/ci-fetch.sh). They are checked and installed into /state/models/a
+#                   with `allternit-pack install --no-admit` (only --pack-only roles, default
+#                   router,embedder) and the registry is switched to slot a, so the model service
+#                   runs the pack. CI images only: a release image never carries models.
+#   --pack-only R   roles for --pack-models (comma list, default router,embedder)
 #   --desktop       step 121: userland + Desktop + gizzi in both slots (needs the two below)
 #   --userland DIR  os/userland/resolve.sh output (DIR/tree, DIR/packages.lock)
 #   --desktop-dir D os/desktop/fetch.sh output (D/desktop, D/gizzi)
@@ -102,6 +108,8 @@ REPRO_CHECK=1
 LLAMA=""
 LLAMA_VULKAN=""
 MODEL=""
+PACK_MODELS=""
+PACK_ONLY="router,embedder"
 DESKTOP=0
 USERLAND=""
 DESKTOP_DIR=""
@@ -126,6 +134,8 @@ while [ $# -gt 0 ]; do
     --llama) [ $# -ge 2 ] || die "--llama needs a value"; LLAMA=$2; shift 2 ;;
     --llama-vulkan) [ $# -ge 2 ] || die "--llama-vulkan needs a value"; LLAMA_VULKAN=$2; shift 2 ;;
     --model) [ $# -ge 2 ] || die "--model needs a value"; MODEL=$2; shift 2 ;;
+    --pack-models) [ $# -ge 2 ] || die "--pack-models needs a value"; PACK_MODELS=$2; shift 2 ;;
+    --pack-only) [ $# -ge 2 ] || die "--pack-only needs a value"; PACK_ONLY=$2; shift 2 ;;
     --skip-kernel) SKIP_KERNEL=1; shift ;;
     --release) RELEASE=1; shift ;;
     --skip-repro-check) REPRO_CHECK=0; shift ;;
@@ -145,6 +155,8 @@ done
 
 case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET" ;; esac
 # --skip-kernel reuses a bzImage whose embedded initramfs may carry the TEST key.
+[ -z "$PACK_MODELS" ] || { [ "$DESKTOP" -eq 1 ] && [ "$RELEASE" -eq 0 ] && [ -d "$PACK_MODELS" ]; } \
+  || die "--pack-models DIR is for --desktop CI images (not --release) and DIR must exist"
 [ "$RELEASE" = 0 ] || [ "$SKIP_KERNEL" = 0 ] || die "--release cannot reuse a kernel (--skip-kernel): its initramfs may hold the TEST key"
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
@@ -565,6 +577,17 @@ GROUP_EOF
     # Step 161: the heal/improve/learn loops (uid 904) and the fixed eval suite `improve` reads
     # (the binary also embeds it; the file is for --suite and for people).
     cp "$BIN/allternit-loops" "$SEED/usr/lib/allternit/allternit-loops"
+    # Step 155: the pack manager and the pack manifest, signed with the update-signing key (the TEST
+    # key on CI images; --release signs with the release key in OUT/keys, same as the slot manifests).
+    # Raw Ed25519 over the file's bytes, base.toml.sig beside it, checked against update-pub.key.
+    [ -x "$BIN/allternit-pack" ] || die "missing $BIN/allternit-pack"
+    cp "$BIN/allternit-pack" "$SEED/usr/lib/allternit/allternit-pack"
+    chmod 755 "$SEED/usr/lib/allternit/allternit-pack"
+    mkdir -p "$SEED/etc/allternit/pack"
+    cp "$OS_DIR/model/pack/base.toml" "$SEED/etc/allternit/pack/base.toml"
+    openssl pkeyutl -sign -inkey "$KEYS/update-sign.pem" -rawin -in "$OS_DIR/model/pack/base.toml" \
+      -out "$SEED/etc/allternit/pack/base.toml.sig" || die "could not sign base.toml"
+    chmod 644 "$SEED/etc/allternit/pack/base.toml" "$SEED/etc/allternit/pack/base.toml.sig"
     mkdir -p "$SEED/usr/lib/allternit/evals"
     cp "$OS_DIR/model/pack/evals/base.jsonl" "$SEED/usr/lib/allternit/evals/base.jsonl"
     chmod 755 "$SEED/usr/lib/allternit/allternit-loops" "$SEED/usr/lib/allternit/evals"
@@ -793,6 +816,11 @@ GROUP_EOF
   fi
   # Step 121: the Desktop's HOME (Electron profile, caches, allternit-api data) is on the state.
   [ "$DESKTOP" -eq 0 ] || STATE_DATA_MB=$((STATE_DATA_MB + 512))
+  # Step 155: the pack subset (about 2.45 GB for router + router.fast + embedder) plus slack for the ext4 overhead.
+  if [ -n "$PACK_MODELS" ]; then
+    PACK_MB=$(( $(cat "$PACK_MODELS"/*.gguf | wc -c) / 1048576 + 1 ))
+    STATE_DATA_MB=$((STATE_DATA_MB + PACK_MB + 256))
+  fi
   STATE_MB=$((STATE_DATA_MB + LUKS_MB))
   DISK="$OUT/allternit-os.img"
   ESP_OFF_MB=1
@@ -848,6 +876,24 @@ GROUP_EOF
       chmod 644 "$SEED/model/model.gguf"
     fi
     [ "$DESKTOP" -eq 0 ] || mkdir -m 700 "$SEED/desktop"
+    if [ -n "$PACK_MODELS" ]; then
+      # Step 155 (CI): the pack subset, installed like a first-setup download would (allternit-pack
+      # finds each file present and hash-checks it instead of fetching), then switched to slot a.
+      say "pack: installing $PACK_ONLY from $PACK_MODELS into /state/models/a"
+      mkdir -p "$SEED/models/a"
+      for f in "$PACK_MODELS"/*.gguf; do [ -f "$f" ] && cp "$f" "$SEED/models/a/"; done
+      PM="$PROV_OUT/../pack-install"; rm -rf "$PM"; mkdir -p "$PM"
+      cp "$OS_DIR/model/pack/base.toml" "$PM/base.toml"
+      openssl pkeyutl -sign -inkey "$KEYS/update-sign.pem" -rawin -in "$PM/base.toml" -out "$PM/base.toml.sig"
+      "$BIN/allternit-pack" install --manifest "$PM/base.toml" --sig "$PM/base.toml.sig" \
+        --pubkey "$KEYS/public/update-pub.key" --root "$SEED/models" --only "$PACK_ONLY" --slot a \
+        --no-admit --fallback /state/model/model.gguf || die "allternit-pack install failed"
+      # The registry was written with the build-time root; the model service reads /state/models.
+      sed -i "s#$SEED/models#/state/models#g" "$SEED/models/registry.json"
+      ! grep -q "$SEED" "$SEED/models/registry.json" || die "registry.json still names the build path"
+      chmod -R a+rX "$SEED/models"
+      rm -rf "$PM"
+    fi
     mke2fs -q -t ext4 -L state -E root_owner=0:0 -d "$SEED" "$PLAIN_IMG"
     rm -rf "$SEED"
     if [ "$DESKTOP" -eq 1 ]; then
