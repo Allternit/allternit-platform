@@ -22,7 +22,8 @@
   ],
   "kinds": {
     "type": "a CONTRACT.md section 3 type: schema_id + schema_version + extensions",
-    "message": "a call body, result or tool shape exactly as CONTRACT.md sections 2 and 7 give it (no schema_id, no extensions); the three '... minus server fields' bodies keep their type's schema_id, schema_version and extensions"
+    "message": "a call body, result or tool shape exactly as CONTRACT.md sections 2 and 7 give it (no schema_id, no extensions); the three '... minus server fields' bodies keep their type's schema_id, schema_version and extensions",
+    "payload": "the JSON payload of a kernel_receipts row whose schema_id is allternit.os.<def>, exactly as the kernel stores it (no schema_id or extensions: the row carries schema_id and schema_version)"
   },
   "contracts": [
     {
@@ -73,6 +74,13 @@
       "kind": "message",
       "schema_version": "1.0.0",
       "source": "CONTRACT.md 2.5 + 11.2"
+    },
+    {
+      "file": "authority.schema.json",
+      "def": "AutonomyConsentV1",
+      "kind": "payload",
+      "schema_version": "1.0.0",
+      "source": "CONTRACT.md 4.4 + PLAN-2026-12-19 D9"
     },
     {
       "file": "authority.schema.json",
@@ -273,10 +281,10 @@
   ],
   "files": {
     "generated/rust/Cargo.toml": "sha256:e88a149a9ab49dc7d3d37e6802d160c5911a074bb3cb9c051a4f82f9ca409c16",
-    "generated/rust/src/generated.rs": "sha256:be5ba015bf63f958bed12cb0254d9ff0fb7b4b22326bd25153805fff950da1c0",
+    "generated/rust/src/generated.rs": "sha256:9875d9b8f4a09ccccc7dbd509c2c2a20d731750e8b095429e6caa4355cc41cc1",
     "generated/rust/src/lib.rs": "sha256:8930074a5da91d28c2cc68a0d4a8803534f9fb26bee864bcdacc7dfd0e330750",
-    "generated/ts/os-contracts.d.ts": "sha256:a260829f42714136c3d8889ccd04a1b314e50c5e4deda6d1a0ba9a0fb53bcb3b",
-    "schemas/authority.schema.json": "sha256:054c4df8e55b357e39a3d564bd4deddab660b7718677a8e0b30678083c7bab81",
+    "generated/ts/os-contracts.d.ts": "sha256:0b16a9b56a296bc12de99e4bc4ab500d8fa4ed6ea73a341dac75fe14aeb20e8a",
+    "schemas/authority.schema.json": "sha256:ec53ff46f0bae266de8d1868b361ff26d547ab85371d2a335959bdd04570686a",
     "schemas/inbox.schema.json": "sha256:5751a69d86ff88ffaec6105c04b49d9f60af5e1a354332fabca315d4084586c1",
     "schemas/shell.schema.json": "sha256:6094f1afd393261129a6beaa47d9d01e9ea6c5ef5124b0c5b9269ee4466d9504"
   },

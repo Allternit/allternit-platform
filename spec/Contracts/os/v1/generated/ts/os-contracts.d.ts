@@ -987,3 +987,21 @@ export interface Caller {
   kind: "run" | "human" | "service";
   principal: Id;
 }
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AutonomyConsentV1".
+ */
+export interface AutonomyConsentV1 {
+  kind?: "approval";
+  event: "consent" | "revoke";
+  subject?: "autonomy_level" | "machine_control";
+  from?: AutonomyLevel;
+  to?: AutonomyLevel;
+  machine_id?: string;
+  run_mode?: "bare_metal" | "guest" | "hosted";
+  caller_kind: "human";
+  person_proof: "desktop" | "session" | "dev_bypass";
+  presence_proof?: boolean;
+  presence?: "verified" | "absent";
+  human_only_classes?: HumanOnlyActionClass[];
+}

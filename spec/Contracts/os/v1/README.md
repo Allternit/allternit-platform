@@ -20,7 +20,8 @@ hashes, so a change that touches a frozen file fails here too.
 ```
 MANIFEST.json              package metadata, version axes, contract list (file, def, kind, source), resolutions, sha256 per file
 schemas/authority.schema.json  kernel envelope, the six calls plus admit (bodies and results), ApprovalRequestV1,
-                               ApprovalTokenV1, SecretUseV1, BudgetReservationV1, DeployAdmissionV1, action classes, autonomy levels
+                               ApprovalTokenV1, SecretUseV1, BudgetReservationV1, DeployAdmissionV1, action classes, autonomy levels,
+                               AutonomyConsentV1 (consent receipt payload: autonomy_level or machine_control)
 schemas/inbox.schema.json      InboxItemV1, the inbox tool input (list, summarise, snooze, prepare; no approve) and results
 schemas/shell.schema.json      ViewDescriptorV1, ShellStateV1, ShellCommandV1, shell tool result
 conformance/               pytest suite + one valid and >=1 invalid example per contract
@@ -68,7 +69,8 @@ Freeze rules (after G0), same as the ABI:
   an error other than `bad_request`, `frame_too_large` or `unsupported_version` must carry
   a `receipt_id`; `SecretUseV1` needs `target_host` for `http_header`/`connector_call`,
   `target_process` for `env_for_process`, and `approval_token` when `new_host` is true;
-  `DeployAdmissionV1` in `admitted` needs `approval_token_id`; an `app` view needs
+  `DeployAdmissionV1` in `admitted` needs `approval_token_id`; an `AutonomyConsentV1` with
+  `subject: machine_control` needs `machine_id` and `run_mode`, any other needs `from`/`to`; an `app` view needs
   `app_id`, `entry` and an `app:` view id; each `ShellCommandV1.action` needs its fields.
 - Kernel rules a schema cannot express (the kernel enforces them): token TTL (300 s
   default, 900 s cap), the token signature, `action_hash` recomputation, a value-shaped

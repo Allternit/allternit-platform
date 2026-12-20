@@ -460,6 +460,76 @@ pub struct ApprovalTokenV1 {
     pub extensions: Option<ExtensionMap>,
 }
 
+// ---------------------------------------------------------------- consent
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentEvent {
+    Consent,
+    Revoke,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentSubject {
+    AutonomyLevel,
+    MachineControl,
+}
+
+/// D9: where AllternitOS runs when it controls the machine.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum RunMode {
+    BareMetal,
+    Guest,
+    Hosted,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonProofKind {
+    Desktop,
+    Session,
+    DevBypass,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentPresence {
+    Verified,
+    Absent,
+}
+
+/// Payload of a `kernel_receipts` row with schema_id `allternit.os.AutonomyConsentV1`.
+/// `subject` omitted = `autonomy_level`. machine_control needs `machine_id` + `run_mode`;
+/// autonomy_level needs `from` + `to` (if/then/else, enforced by schema validation).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AutonomyConsentV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub event: ConsentEvent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<ConsentSubject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<AutonomyLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<AutonomyLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_mode: Option<RunMode>,
+    /// Always "human".
+    pub caller_kind: String,
+    pub person_proof: PersonProofKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_proof: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence: Option<ConsentPresence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_only_classes: Option<Vec<HumanOnlyActionClass>>,
+}
+
 // ---------------------------------------------------------------- audit, budget, deploy
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

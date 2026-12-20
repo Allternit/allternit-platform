@@ -46,13 +46,22 @@
 //! rows (section 4.2): the five human-only classes are `HumanOnly` at every level and always need
 //! a fresh token, and a standing grant never answers them.
 //!
+//! **Machine-control consent (PLAN-2026-12-19 D9, CONTRACT.md 4.4).** A lease that gives
+//! AllternitOS control of a machine ([`super::leases`]: an agent, bot or session holder on
+//! `computer:<id>`) needs a live `machine_control` consent receipt for that machine
+//! ([`super::autonomy::machine_consent`]). [`machine_control_gate`] applies the mode: `enforce`
+//! refuses, `shadow` lets the lease go on and logs what enforce would have done (a warning once
+//! per account, tenant and machine, later ones at debug), `off` does nothing. The code default
+//! stays `shadow`; D14 turns enforce on per host by env.
+//!
 //! The older `permission_policy` gate in `tool_routes::execute_tool` still runs first on the HTTP
 //! route (its stores move onto the kernel in step 11). A call runs only when both allow it, so a
 //! kernel denial always wins.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use allternit_authority::policy::{class_rule_in, Condition, Rule};
 use allternit_authority::{
@@ -475,6 +484,73 @@ fn failure_counted(mode: Mode, e: AuthorityError, counter: &AtomicU64, what: &st
         tracing::debug!(code = ?e.code, error = %e.message, count = n, "{what} (shadow mode: tool runs)");
     }
     Decision::Allow { receipt_id: None, scope_guard: None }
+}
+
+// ---- D9: machine-control consent gate ----
+
+/// What the machine-control consent gate says about one lease on one machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineGate {
+    /// A live consent, or the kernel check is `off`.
+    Pass,
+    /// Shadow mode and no live consent: the lease goes on; enforce would have refused it.
+    ShadowWouldRefuse,
+    /// Enforce mode and no live consent: refuse the lease.
+    Refuse,
+}
+
+impl MachineGate {
+    /// For the lease receipt: `live`, `shadow_missing` or `missing`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MachineGate::Pass => "live",
+            MachineGate::ShadowWouldRefuse => "shadow_missing",
+            MachineGate::Refuse => "missing",
+        }
+    }
+}
+
+/// Shadow-mode leases that had no machine_control consent, since the process started.
+static SHADOW_NO_MACHINE_CONSENT: AtomicU64 = AtomicU64::new(0);
+/// Scopes (`tenant/principal/computer:<id>`) that already logged their shadow warning.
+static SHADOW_MACHINE_SCOPES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+/// Past this many scopes, later first misses log at debug (bounded memory).
+const MAX_SHADOW_MACHINE_SCOPES: usize = 10_000;
+
+/// Shadow-mode machine-control leases without consent since the process started.
+pub fn shadow_machine_consent_misses() -> u64 {
+    SHADOW_NO_MACHINE_CONSENT.load(Ordering::Relaxed)
+}
+
+/// True the first time `scope` misses in this process (so it gets the one warning).
+fn first_shadow_machine_miss(scope: &str) -> bool {
+    let set = SHADOW_MACHINE_SCOPES.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut seen = set.lock().unwrap_or_else(|p| p.into_inner());
+    if seen.contains(scope) || seen.len() >= MAX_SHADOW_MACHINE_SCOPES {
+        return false;
+    }
+    seen.insert(scope.to_string())
+}
+
+/// D9: may this machine-control lease go on? `consented` = a live machine_control consent for
+/// `machine_id` in the `(principal, tenant)` chain. Enforce refuses without one; shadow allows and
+/// logs once per scope what enforce would have done; off passes.
+pub fn machine_control_gate(mode: Mode, consented: bool, principal: &str, tenant: &str, machine_id: &str) -> MachineGate {
+    if consented || mode == Mode::Off {
+        return MachineGate::Pass;
+    }
+    if mode == Mode::Enforce {
+        tracing::info!(principal, tenant, machine_id, "machine-control lease refused: no live machine_control consent (enforce)");
+        return MachineGate::Refuse;
+    }
+    let n = SHADOW_NO_MACHINE_CONSENT.fetch_add(1, Ordering::Relaxed) + 1;
+    let scope = format!("{tenant}/{principal}/computer:{machine_id}");
+    if first_shadow_machine_miss(&scope) {
+        tracing::warn!(%scope, "machine-control lease without a live machine_control consent (shadow mode: the lease goes on, enforce would refuse it; logged once per scope, later ones at debug)");
+    } else {
+        tracing::debug!(%scope, count = n, "machine-control lease without consent (shadow mode: lease goes on)");
+    }
+    MachineGate::ShadowWouldRefuse
 }
 
 fn rule_str(rule: Rule) -> &'static str {
@@ -966,6 +1042,23 @@ mod tests {
         assert!(shadow_failure_counts().0 >= before + 3);
         let e = AuthorityError::kernel_unavailable("x");
         assert!(matches!(failure_counted(Mode::Enforce, e, &SHADOW_NO_KEY, "x"), Decision::Deny(_)));
+    }
+
+    #[test]
+    fn machine_gate_refuses_under_enforce_and_only_logs_under_shadow() {
+        // Unique scope per test run so the once-per-scope set starts empty for it.
+        let machine = format!("mac_gate_{}", uuid::Uuid::new_v4().simple());
+        assert_eq!(machine_control_gate(Mode::Enforce, false, "u", "default", &machine), MachineGate::Refuse);
+        assert_eq!(machine_control_gate(Mode::Enforce, true, "u", "default", &machine), MachineGate::Pass);
+        assert_eq!(machine_control_gate(Mode::Off, false, "u", "default", &machine), MachineGate::Pass);
+        let before = shadow_machine_consent_misses();
+        assert_eq!(machine_control_gate(Mode::Shadow, false, "u", "default", &machine), MachineGate::ShadowWouldRefuse);
+        assert_eq!(machine_control_gate(Mode::Shadow, false, "u", "default", &machine), MachineGate::ShadowWouldRefuse);
+        assert!(shadow_machine_consent_misses() >= before + 2);
+        assert_eq!(machine_control_gate(Mode::Shadow, true, "u", "default", &machine), MachineGate::Pass);
+        // The warning is once per scope: this scope already logged, another machine has not.
+        assert!(!first_shadow_machine_miss(&format!("default/u/computer:{machine}")));
+        assert!(first_shadow_machine_miss(&format!("default/u/computer:{machine}_other")));
     }
 
     #[tokio::test]
