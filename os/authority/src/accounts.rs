@@ -235,12 +235,19 @@ pub struct Accounts {
     ledger: Ledger,
 }
 
-/// The one irreversible action `admit` serves: installing onto a whole disk.
+/// The irreversible system actions `admit` serves: installing onto a whole disk
+/// (`os.install:<disk>`) and writing a software update into the inactive slot
+/// (`os.update:<version>`).
 pub const INSTALL_ACTION_PREFIX: &str = "os.install:";
+pub const UPDATE_ACTION_PREFIX: &str = "os.update:";
 
-/// `os.install:<disk>` with a bare kernel disk name (`nvme0n1`, never `/dev/...`): the same form
-/// allternit-api binds and allternit-install sends.
+/// `os.install:<disk>` with a bare kernel disk name (`nvme0n1`, never `/dev/...`) or
+/// `os.update:<version>` with the release's integer version (decimal digits, at most 18, no
+/// sign and no `v`): the same forms allternit-api binds and allternit-install / allternit-update send.
 pub fn admissible_action(action: &str) -> bool {
+    if let Some(v) = action.strip_prefix(UPDATE_ACTION_PREFIX) {
+        return !v.is_empty() && v.len() <= 18 && v.bytes().all(|b| b.is_ascii_digit());
+    }
     action.strip_prefix(INSTALL_ACTION_PREFIX).is_some_and(|d| {
         !d.is_empty() && d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
@@ -582,6 +589,8 @@ pub(crate) mod tests {
         assert_eq!(d(s.admit(act, None, Some(0), NOW + 1).unwrap()), ("DENY".into(), "person_proof_required".into()));
         assert_eq!(d(s.admit("os.install:/dev/nvme0n1", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
         assert_eq!(d(s.admit("os.update:a", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.update:v7", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.update:", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
         assert_eq!(d(s.admit("os.install:sdb", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "other disk");
         assert_eq!(d(s.admit(act, Some(&p), Some(0), NOW + 61).unwrap()).1, "person_proof_invalid", "older than 60 s");
         let plain = proof_of(s.verify(&id, "2468", NOW).unwrap());
@@ -591,9 +600,27 @@ pub(crate) mod tests {
         assert_eq!(ok["account_id"], id.as_str());
         assert_eq!(d(s.admit(act, Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used", "single use");
         // Every decision above left a receipt, refusals included.
-        assert_eq!(s.ledger.lines.len(), 9);
+        assert_eq!(s.ledger.lines.len(), 11);
         assert!(s.ledger.lines.iter().all(|l| l["receipt_id"].as_str().is_some_and(|r| r.starts_with("osr_"))));
         assert_eq!(s.ledger.lines.iter().filter(|l| l["decision"] == "ALLOW").count(), 1);
+    }
+
+    #[test]
+    fn admit_serves_os_update_for_its_version_only() {
+        assert!(admissible_action("os.update:7"));
+        assert!(admissible_action("os.update:1800000000"));
+        for bad in ["os.update:", "os.update:v7", "os.update:7.1", "os.update:-1", "os.update:1234567890123456789", "os.update:7\n"] {
+            assert!(!admissible_action(bad), "{bad:?}");
+        }
+        let mut s = store();
+        let id = first(&mut s);
+        let p = proof_of(s.verify_for(&id, "2468", Some("os.update:7"), NOW).unwrap());
+        let d = |m: Map<String, Value>| (m["decision"].as_str().unwrap().to_string(), m["reason"].as_str().unwrap().to_string());
+        assert_eq!(d(s.admit("os.update:8", Some(&p), Some(903), NOW + 1).unwrap()).1, "peer_not_allowed");
+        assert_eq!(d(s.admit("os.update:8", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "another version");
+        assert_eq!(d(s.admit("os.install:nvme0n1", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "an update proof never installs");
+        assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 2).unwrap()), ("ALLOW".into(), "admitted".into()));
+        assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used");
     }
 
     #[test]

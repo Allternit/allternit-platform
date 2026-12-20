@@ -15,3 +15,5 @@ path = "src/main.rs"
 allternit-init = { path = "../init" }
 # SHA-256 of the image, checked against the signed manifest before anything is written.
 sha2 = "0.10"
+# Step 151a: the os/authority admit request and reply (init already depends on it).
+serde_json = "1"

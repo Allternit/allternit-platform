@@ -24,6 +24,8 @@ import {
   mintAutonomyPresenceProof,
   osInstallPresenceProof,
   osInstallTarget,
+  osUpdatePresenceProof,
+  osUpdateVersion,
   mintPresenceProof,
   PRESENCE_CONFIRM_LIMIT,
   PRESENCE_CONFIRM_WINDOW_MS,
@@ -294,6 +296,45 @@ describe('AllternitOS install presence proof (D10)', () => {
     const cancelled = await osInstallPresenceProof({ secret: SECRET, target: 'sda', check: async () => ({ ok: false, reason: 'cancelled', detail: 'no' }) });
     expect(cancelled.kind).toBe('refused');
     const touch = await osInstallPresenceProof({ secret: SECRET, target: 'sda', check: async () => ({ ok: true, method: 'touch-id' }) });
+    expect(touch.kind).toBe('no-proof');
+  });
+});
+
+describe('AllternitOS update presence proof (step 151a)', () => {
+  const body = (o: unknown) => new TextEncoder().encode(JSON.stringify(o)).buffer as ArrayBuffer;
+  const OSP1 = `osp1.acct_0123456789abcdef.1800000000.1800000060.00112233445566778899aabbccddeeff.${'ab'.repeat(64)}`;
+
+  it('reads the integer version from the person POST to apply only', () => {
+    expect(osUpdateVersion('POST', '/api/v1/os/update/apply', body({ version: 7 }))).toBe('7');
+    expect(osUpdateVersion('POST', '/api/v1/os/update/apply', body({ version: '8', channel: 'beta' }))).toBe('8');
+    for (const bad of [{ version: 0 }, { version: -1 }, { version: 1.5 }, { version: 'v7' }, { version: '7\n1' }, { version: null }, {}]) {
+      expect(osUpdateVersion('POST', '/api/v1/os/update/apply', body(bad))).toBeNull();
+    }
+    expect(osUpdateVersion('GET', '/api/v1/os/update/apply', body({ version: 7 }))).toBeNull();
+    expect(osUpdateVersion('POST', '/api/v1/os/update/check', body({ version: 7 }))).toBeNull();
+    expect(osUpdateVersion('POST', '/api/v1/os/update/apply', undefined)).toBeNull();
+  });
+
+  it('asks for a proof bound to os.update:<version> and binds the HMAC half to the same value', async () => {
+    const seen: (string | undefined)[] = [];
+    const out = await osUpdatePresenceProof({
+      secret: SECRET,
+      version: '7',
+      check: async (_reason, bound) => { seen.push(bound); return { ok: true, method: 'os-passcode', osProof: OSP1 }; },
+      nowUnix: () => 1_800_000_000,
+    });
+    expect(seen).toEqual(['os.update:7']);
+    expect(out).toEqual({
+      kind: 'proof',
+      method: 'os-passcode',
+      proof: `${mintAutonomyPresenceProof(SECRET, 'POST', '/api/v1/os/update/apply', 'os.update:7', 1_800_000_060)}~${OSP1}`,
+    });
+  });
+
+  it('refuses on cancel, and sends no proof without the device passcode', async () => {
+    const cancelled = await osUpdatePresenceProof({ secret: SECRET, version: '7', check: async () => ({ ok: false, reason: 'cancelled', detail: 'no' }) });
+    expect(cancelled.kind).toBe('refused');
+    const touch = await osUpdatePresenceProof({ secret: SECRET, version: '7', check: async () => ({ ok: true, method: 'touch-id' }) });
     expect(touch.kind).toBe('no-proof');
   });
 });

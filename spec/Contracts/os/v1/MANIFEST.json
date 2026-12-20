@@ -289,9 +289,9 @@
     "generated/rust/Cargo.toml": "sha256:e88a149a9ab49dc7d3d37e6802d160c5911a074bb3cb9c051a4f82f9ca409c16",
     "generated/rust/src/generated.rs": "sha256:9875d9b8f4a09ccccc7dbd509c2c2a20d731750e8b095429e6caa4355cc41cc1",
     "generated/rust/src/lib.rs": "sha256:8930074a5da91d28c2cc68a0d4a8803534f9fb26bee864bcdacc7dfd0e330750",
-    "generated/ts/os-contracts.d.ts": "sha256:291138fcef14a647c8ac3b5ad976f7caed9853cd039d1de5ee1875b767ba3740",
+    "generated/ts/os-contracts.d.ts": "sha256:95b90526c71a5624deb495b599b1b1949e5b09da6a2e57b366c182b4a9be5d29",
     "schemas/authority.schema.json": "sha256:ec53ff46f0bae266de8d1868b361ff26d547ab85371d2a335959bdd04570686a",
-    "schemas/device-account.schema.json": "sha256:4af555ffdd8fa5eb0567a9fc8662f4c506e17c660ef1fd28a289b8ed51f0cfaa",
+    "schemas/device-account.schema.json": "sha256:bbcdfe33517e57496d6e40e83cfa65baabbba6bf5206de0b8b30ac1a4807bc03",
     "schemas/inbox.schema.json": "sha256:5751a69d86ff88ffaec6105c04b49d9f60af5e1a354332fabca315d4084586c1",
     "schemas/shell.schema.json": "sha256:6094f1afd393261129a6beaa47d9d01e9ea6c5ef5124b0c5b9269ee4466d9504"
   },

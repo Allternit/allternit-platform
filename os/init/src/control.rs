@@ -21,6 +21,20 @@
 //! its own pipe (`--person-proof-fd`) and the installer asks os/authority to `admit` it. The
 //! passphrase never touches argv, the environment or a log. One install at a time; the installer
 //! keeps running when the client goes away.
+//!
+//! Update verb (step 151a): allternit-api cannot write slots either, so PID 1 runs
+//! allternit-update as root for it.
+//!
+//! ```text
+//! request  one sendmsg: data "update <channel> <version> <osp1 person proof>\n"   (no fd)
+//! reply    first line: ok | denied | unknown | busy | unsupported | failed <reason>
+//!          after ok:   "log <updater stdout line>" per line, then "exit <code>" | "exit signal <n>"
+//! ```
+//!
+//! `<channel>` is `[a-z0-9._-]{1,32}` and `<version>` the release's integer version (decimal
+//! digits); the proof is bound to `os.update:<version>`. PID 1 hands the proof to the updater on
+//! its own pipe (`--person-proof-fd`) and the updater asks os/authority to `admit` it before it
+//! writes anything. An update and an install share one slot: only one root job at a time (`busy`).
 
 /// Group that owns the socket and may connect: the desktop service's gid.
 pub const DESKTOP_GID: u32 = 903;
@@ -28,6 +42,8 @@ pub const DESKTOP_GID: u32 = 903;
 pub const DESKTOP_UID: u32 = 903;
 /// The installer PID 1 runs for the install verb.
 pub const INSTALL_BIN: &str = "/usr/bin/allternit-install";
+/// The updater PID 1 runs for the update verb (it lives in the slot image).
+pub const UPDATE_BIN: &str = "/usr/lib/allternit/allternit-update";
 /// Longest request line (the proof is about 230 bytes).
 pub const MAX_LINE: usize = 1024;
 const MAX_PROOF: usize = 512;
@@ -39,6 +55,21 @@ pub enum Request {
     Suspend,
     /// Install onto `/dev/<disk>`; the passphrase fd travels beside the line.
     Install { disk: String, proof: String },
+    /// Fetch release `version` of `channel` into the inactive slot (no fd).
+    Update { channel: String, version: String, proof: String },
+}
+
+/// A release channel name: `[a-z0-9._-]`, 1-32 bytes, not starting with `.` or `-`.
+pub fn valid_channel(c: &str) -> bool {
+    !c.is_empty()
+        && c.len() <= 32
+        && !c.starts_with(['.', '-'])
+        && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// A release version: the monotonic integer, decimal digits only, at most 18.
+pub fn valid_version(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 18 && v.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A kernel whole-disk name: letters, digits, `_` and `-`, nothing that walks a path.
@@ -63,9 +94,14 @@ pub fn parse_line(line: &str) -> Option<Request> {
         _ => {}
     }
     let mut it = line.split(' ');
-    match (it.next(), it.next(), it.next(), it.next()) {
-        (Some("install"), Some(disk), Some(proof), None) if valid_disk(disk) && valid_proof(proof) => {
+    match (it.next(), it.next(), it.next(), it.next(), it.next()) {
+        (Some("install"), Some(disk), Some(proof), None, None) if valid_disk(disk) && valid_proof(proof) => {
             Some(Request::Install { disk: disk.to_string(), proof: proof.to_string() })
+        }
+        (Some("update"), Some(channel), Some(version), Some(proof), None)
+            if valid_channel(channel) && valid_version(version) && valid_proof(proof) =>
+        {
+            Some(Request::Update { channel: channel.to_string(), version: version.to_string(), proof: proof.to_string() })
         }
         _ => None,
     }
@@ -97,6 +133,18 @@ pub fn install_args(disk: &str, passphrase_fd: i32, proof_fd: i32) -> Vec<String
         format!("/dev/{disk}"),
         "--passphrase-fd".into(),
         passphrase_fd.to_string(),
+        "--person-proof-fd".into(),
+        proof_fd.to_string(),
+    ]
+}
+
+/// The updater's argv after the binary: the proof is a descriptor number, never the secret.
+pub fn update_args(channel: &str, version: &str, proof_fd: i32) -> Vec<String> {
+    vec![
+        "--fetch".into(),
+        channel.into(),
+        "--expect-version".into(),
+        version.into(),
         "--person-proof-fd".into(),
         proof_fd.to_string(),
     ]
@@ -155,6 +203,31 @@ mod tests {
         );
         assert_eq!(exit_line(Some(0), None), "exit 0");
         assert_eq!(exit_line(None, Some(9)), "exit signal 9");
+    }
+
+    #[test]
+    fn parses_update() {
+        assert_eq!(
+            parse_line(&format!("update stable 7 {PROOF}\n")),
+            Some(Request::Update { channel: "stable".into(), version: "7".into(), proof: PROOF.into() })
+        );
+        for bad in [
+            format!("update Stable 7 {PROOF}"),
+            format!("update ../x 7 {PROOF}"),
+            format!("update stable v7 {PROOF}"),
+            format!("update stable 7.1 {PROOF}"),
+            format!("update stable  7 {PROOF}"),
+            format!("update stable 7 {PROOF} extra"),
+            format!("update stable {PROOF}"),
+            format!("update stable 1234567890123456789 {PROOF}"),
+            "update stable 7 v1.1800000060.abcd".to_string(),
+            "update stable 7".to_string(),
+            format!("update -x 7 {PROOF}"),
+        ] {
+            assert_eq!(parse_line(&bad), None, "{bad}");
+        }
+        assert_eq!(answer(902, &format!("update stable 7 {PROOF}")), ("denied", None));
+        assert_eq!(update_args("stable", "7", 5), ["--fetch", "stable", "--expect-version", "7", "--person-proof-fd", "5"]);
     }
 
     #[test]
