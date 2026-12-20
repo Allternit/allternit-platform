@@ -1,0 +1,57 @@
+name: os-userland
+
+# AllternitOS plan step 117 (D3): resolve the pinned Debian 13 snapshot userland into a tree,
+# check the deny list (no dpkg, apt, perl or systemd binaries), upload packages.lock, the size
+# report and the deny-list result. Reads no secrets, deploys nothing.
+
+on:
+  pull_request:
+    paths:
+      - 'os/userland/**'
+      - '.github/workflows/os-userland.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-userland-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mmdebstrap debian-archive-keyring \
+            dpkg-dev build-essential curl shellcheck
+
+      - name: shellcheck
+        run: shellcheck os/userland/resolve.sh
+
+      - name: Resolve userland
+        run: sudo os/userland/resolve.sh "$RUNNER_TEMP/userland"
+
+      - name: Report
+        run: |
+          cat "$RUNNER_TEMP/userland/denylist.txt"
+          head -30 "$RUNNER_TEMP/userland/sizes.txt"
+          {
+            echo "### userland"
+            echo '```'; head -40 "$RUNNER_TEMP/userland/sizes.txt"; echo '```'
+            echo "lock rows: $(wc -l < "$RUNNER_TEMP/userland/packages.lock")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload lock and reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-userland
+          path: |
+            ${{ runner.temp }}/userland/packages.lock
+            ${{ runner.temp }}/userland/sizes.txt
+            ${{ runner.temp }}/userland/denylist.txt
