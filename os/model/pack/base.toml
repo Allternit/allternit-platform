@@ -1,0 +1,134 @@
+# AllternitOS base model pack: the MODEL-STACK §10 "8 GB RAM pack" (plan step 154, D13).
+#
+# Format: os/pack/src/manifest.rs. Signed byte for byte with the system update key
+# (raw Ed25519, base.toml.sig next to it, made at image build / release, never committed).
+# Installed by `allternit-pack` into /state/models/<a|b>/ after os/authority admits
+# `os.pack.install:<sha256 of this file>`. The baked Qwen2.5-0.5B (os/model/MODEL) stays the
+# offline fallback. CI installs only `--only router,embedder`.
+#
+# NOTHING BELOW IS VERIFIED YET. Every model has `verified = false`: source, sha256 and licence
+# are the placeholder UNVERIFIED, sizes are MODEL-STACK §10 estimates, `gated` is the expected
+# value. allternit-pack refuses to install any model with `verified = false`. Step 153 (research)
+# fills real values: licence, gated, GGUF URL pinned to a revision, sha256 (the HF LFS oid), exact
+# size; it may swap Gemma-terms rows for Apache substitutes. Never put a hash here that was not
+# read from the source.
+
+schema = 1
+name = "base"
+version = 1
+
+# Router (resident). MODEL-STACK §10: FunctionGemma 270M + Qwen3.5-2B.
+[[model]]
+name = "functiongemma-270m"
+roles = ["router.fast"]
+file = "functiongemma-270m.gguf"
+licence = "UNVERIFIED"          # expected: Gemma terms
+gated = true                    # expected (Gemma terms); unverified
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 200000000                # estimate: 0.2 GB
+resident = true
+verified = false
+
+[[model]]
+name = "qwen3.5-2b"
+roles = ["router", "judge"]     # the judge reuses the router weights (0 extra)
+file = "qwen3.5-2b-q4.gguf"
+licence = "UNVERIFIED"          # expected: Apache-2.0
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 1400000000               # estimate: 1.4 GB
+resident = true
+verified = false
+
+# Embedder (resident).
+[[model]]
+name = "embeddinggemma-2-q8"
+roles = ["embedder"]
+file = "embeddinggemma-2-q8.gguf"
+licence = "UNVERIFIED"          # expected: Gemma terms
+gated = true                    # expected; unverified
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 800000000                # estimate: 0.8 GB
+resident = true
+verified = false
+
+# OCR (on demand).
+[[model]]
+name = "paddleocr-vl-1.5"
+roles = ["ocr"]
+file = "paddleocr-vl-1.5.gguf"
+licence = "UNVERIFIED"
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 1000000000               # estimate: 1.0 GB
+resident = false
+verified = false
+
+# Vision + GUI (on demand): one model, two roles, plus its mmproj.
+[[model]]
+name = "holo3.1-4b"
+roles = ["vision", "gui"]
+file = "holo3.1-4b-q4.gguf"
+licence = "UNVERIFIED"          # MODEL-STACK: licence not verified
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 2400000000               # estimate: 2.8 GB together with the mmproj
+resident = false
+verified = false
+
+[[model]]
+name = "holo3.1-4b-mmproj"
+roles = ["vision.mmproj"]
+file = "holo3.1-4b-mmproj.gguf"
+licence = "UNVERIFIED"
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 400000000                # estimate
+resident = false
+verified = false
+
+# Coder (on demand).
+[[model]]
+name = "qwen3.5-4b"
+roles = ["coder"]
+file = "qwen3.5-4b-q4.gguf"
+licence = "UNVERIFIED"          # expected: Apache-2.0
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 2700000000               # estimate: 2.7 GB
+resident = false
+verified = false
+
+# ASR + TTS (optional, --optional).
+[[model]]
+name = "parakeet-110m"
+roles = ["asr"]
+file = "parakeet-110m-int8.bin"
+licence = "UNVERIFIED"
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 150000000                # estimate
+resident = false
+optional = true
+verified = false
+
+[[model]]
+name = "kokoro-int8"
+roles = ["tts"]
+file = "kokoro-int8.onnx"
+licence = "UNVERIFIED"          # expected: Apache-2.0
+gated = false
+source = "UNVERIFIED"
+sha256 = "UNVERIFIED"
+size = 150000000                # estimate
+resident = false
+optional = true
+verified = false

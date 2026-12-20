@@ -1,0 +1,31 @@
+[package]
+name = "allternit-pack"
+description = "AllternitOS signed model pack manager (step 154, D13): verify, plan, resumable fetch into A/B slots, switch, admitted by os/authority."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "allternit-pack"
+path = "src/main.rs"
+
+[dependencies]
+# The update manifest's Ed25519 check and the public key path: the pack is signed with the same
+# scheme and key as a system update (step 31), not a new one.
+allternit-init = { path = "../init" }
+# Streamed SHA-256 of every model file.
+sha2 = "0.10"
+# The manifest is TOML (os/model/pack/base.toml).
+toml = "0.8"
+# registry.json, complete.json and the os/authority admit frame (init already depends on it).
+serde_json = "1"
+# HTTPS with Range resume: the same client and features as allternit-update --fetch (step 148):
+# rustls with bundled roots, no OpenSSL, static on musl.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# statvfs for the disk check (already in the lock through allternit-init).
+libc = "0.2"
+
+[dev-dependencies]
+# Signs test manifests (init's tests use the same crate).
+ed25519-compact = "2"
