@@ -67,6 +67,11 @@
 #   --desktop-dir D os/desktop/fetch.sh output (D/desktop, D/gizzi)
 #   --ci            step 141: put allternit.ci=1 allternit.ci.suspend=1 on the UKI command line (init
 #                   suspends once, 10 s after READY, so the QEMU gates can wake it). CI images only.
+#   --ci-net-update URL  step 149: put allternit.ci=1 allternit.ci.netupdate=URL on the UKI command
+#                   line (no suspend). Init runs `allternit-update --fetch ci --base URL` once after
+#                   READY and reboots on success. CI images only; qemu-boot.sh --net-update.
+#   --version N     the manifest version as a monotonic integer (default os-<commit>, which
+#                   `allternit-update --fetch` cannot compare; the net-update image needs N).
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -81,6 +86,8 @@ DESKTOP=0
 USERLAND=""
 DESKTOP_DIR=""
 CI_FLAGS=0
+NETUPDATE_URL=""
+VERSION_OPT=""
 TARGET=x86_64-unknown-linux-musl
 IMG_TARGET=vm
 CMDLINE="console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
@@ -99,6 +106,8 @@ while [ $# -gt 0 ]; do
     --skip-repro-check) REPRO_CHECK=0; shift ;;
     --desktop) DESKTOP=1; shift ;;
     --ci) CI_FLAGS=1; shift ;;
+    --ci-net-update) NETUPDATE_URL=${2:?--ci-net-update needs a URL}; shift 2 ;;
+    --version) VERSION_OPT=${2:?--version needs an integer}; shift 2 ;;
     --userland) [ $# -ge 2 ] || die "--userland needs a value"; USERLAND=$2; shift 2 ;;
     --desktop-dir) [ $# -ge 2 ] || die "--desktop-dir needs a value"; DESKTOP_DIR=$2; shift 2 ;;
     -h|--help) sed -n '2,69p' "$0"; exit 0 ;;
@@ -111,6 +120,12 @@ case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
 [ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1"
+if [ -n "$NETUPDATE_URL" ]; then
+  [ "$CI_FLAGS" -eq 0 ] || die "--ci and --ci-net-update are separate CI images; use one"
+  case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
+  CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
+fi
+case "$VERSION_OPT" in *[!0-9]*) die "--version takes a non-negative integer" ;; esac
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 [ -z "$KSRC" ] || KSRC=$(cd "$KSRC" && pwd)
@@ -608,6 +623,7 @@ GROUP_EOF
   # 4c2. provenance: SBOM + one signed manifest per slot (image sha256, verity root, UKI and
   # SBOM sha256, version). Public files only go in OUT/provenance (that folder is uploaded).
   VERSION_ID="os-$(printf '%s' "$COMMIT" | cut -c1-12)"
+  [ -z "$VERSION_OPT" ] || VERSION_ID=$VERSION_OPT
   FW_ARG=""; [ "$IMG_TARGET" != pc ] || FW_ARG="--firmware $FW"
   if [ "$DESKTOP" -eq 1 ]; then
     # Step 121: plus one row per userland lock line and the Desktop + gizzi-code pins.
@@ -729,6 +745,7 @@ GROUP_EOF
     "$IMG_TARGET" "$OUT/allternit-os.img" "$SLOT_MB" "$ESP_OFF_MB" "$SYS_A_OFF_MB" "$SYS_B_OFF_MB" "$STATE_OFF_MB" \
     "$ROOT_a" "$ROOT_b" "$BIN/allternit-update" "$KEYS" "$PROV_OUT" "$PROV_SH" "$OUT/allternit-os-unsigned.efi" > "$OUT/boot.env"
   [ "$DESKTOP" -eq 0 ] || printf 'DESKTOP=1\n' >> "$OUT/boot.env"
+  [ -z "$NETUPDATE_URL" ] || printf 'NETUPDATE_URL=%s\n' "$NETUPDATE_URL" >> "$OUT/boot.env"
   say "UKI path: wrote $OUT/allternit-os.img"
 else
   [ "$DESKTOP" -eq 0 ] || die "--desktop needs the UKI disk path (ukify, sgdisk, mkfs.vfat, mcopy)"

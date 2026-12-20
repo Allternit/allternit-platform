@@ -119,6 +119,58 @@ allternit-update --image system-b.img --manifest manifest-b.json --sig manifest-
 `--device PATH --offset BYTES --slot-bytes N --state FILE` let CI write a slot inside a raw
 disk image with the same code (`qemu-boot.sh --bad-update`).
 
+### Updates over the network (step 148)
+
+```sh
+allternit-update --fetch stable [--base https://host/path] [--tries 3]
+```
+
+Reads `<base>/<channel>/latest.json` (default base: the GitHub releases download URL of
+`Allternit/allternit-platform`, the channel is the release tag; D12), then:
+
+1. **Rollback check first.** The version is a monotonic integer (`7` or `"v7"`). It must be
+   greater than the running version, which is the integer in the active slot's installed
+   `manifest-<slot>.json` on the ESP (the no-TPM fallback in D12; the step 146 TPM NV counter is
+   not read yet). Otherwise: `update: refused reason=rollback`, nothing downloaded or written.
+   The same check runs again on the signed manifest's version, which must equal latest.json's.
+2. Downloads the manifest and its signature, verifies them (same code as the file form).
+3. Downloads the zstd parts (each under 2 GiB, joined in order as one stream), checks each
+   part's size and SHA-256 as it streams, decompresses on the fly into the inactive slot, then
+   checks the decompressed image's sha256 and size against the signed manifest. The slot is
+   written before the last check, but the boot state is not touched until it passes, so the
+   running slot stays the fallback. The dm-verity root in the signed manifest is checked by
+   PID 1 at boot, as for the file form.
+4. Installs the manifest and sets the boot state (new slot active, unconfirmed, tries 3), then
+   prints `update: fetched version=<v>`.
+
+`latest.json`: `version`, `manifest_url`, `sig_url`, `parts: [{url, sha256, size}]`; URLs may be
+relative to `<base>/<channel>/`; `slots.<a|b>` may override the manifest and parts for one slot.
+Transport is https only. Plain http is refused unless `allternit.ci=1` is on the kernel command
+line (the CI channel at http://10.0.2.2, step 149). HTTP is `ureq` with rustls and bundled
+roots; zstd is the `zstd` crate (C library built by the musl cc). `--fetch` does not take
+`--uki`: kernel updates still use the file form.
+
+### CI gate: network update (step 149)
+
+The `boot-netupdate` job in `os-image.yml` builds the vm image with
+`mkimage --version 1 --ci-net-update http://10.0.2.2:8099` (the UKI command line gets
+`allternit.ci=1 allternit.ci.netupdate=<url>`; `--version N` sets the manifest version as the
+monotonic integer `--fetch` compares, default `os-<commit>`). Init honours `allternit.ci.netupdate`
+only together with `allternit.ci=1`: once, 5 s after READY, it runs
+`allternit-update --fetch ci --base <url>` and reboots when that succeeds. `qemu-boot.sh --net-update`
+then serves channel `ci` with `python3 -m http.server` on 127.0.0.1 (the guest sees it at
+10.0.2.2, QEMU user networking). Version 2 is slot B as built (so the dm-verity root on the UKI
+still matches) with the manifest version raised to 2 and re-signed with the TEST update key,
+zstd-compressed and split into 64 MiB parts, plus `latest.json`. Three boots of one disk copy:
+
+1. slot a active + confirmed: `update: fetched version=2`, then the guest reboots.
+2. `slot: booting slot=b`, `verity: ok slot=b`, `slot: confirmed slot=b`.
+3. the channel now serves version 1: `update: refused reason=rollback`, slot b stays active.
+
+Serial logs: `serial-net-update-{1,2,3}.log` (artifact `os-serial-log-netupdate`). Needs `zstd`,
+`jq`, `openssl`, `python3`, `curl` on the runner. Not checked: https, the TPM NV counter, real
+network hardware.
+
 ## LUKS2 state: TEST KEY WARNING
 
 **The state key is a TEST ONLY key and protects nothing.** mkimage.sh makes a random 64-byte
