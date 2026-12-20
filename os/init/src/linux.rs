@@ -1124,6 +1124,18 @@ pub fn run() {
 
     start_control_socket();
     std::thread::spawn(watch_power_key);
+    // CI only (plan step 141): the QEMU gates cannot reach init.sock, so the CI image asks for
+    // one suspend 10 s after READY on its command line.
+    let ci_suspend = std::fs::read_to_string("/proc/cmdline")
+        .map(|c| allternit_init::cmdline::ci_suspend(&c))
+        .unwrap_or(false);
+    if ci_suspend {
+        log("ci: suspending once, 10 s after READY");
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(10));
+            set_action(Request::Suspend);
+        });
+    }
 
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     loop {

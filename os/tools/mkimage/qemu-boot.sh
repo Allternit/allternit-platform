@@ -65,6 +65,14 @@
 # fails the run), then up to TIME_WAIT seconds (default 60) for `time: synced`. `time: synced`
 # needs outbound NTP (UDP 123) from the runner, which is not known to be open, so it is reported
 # (net_time=) and gates only with REQUIRE_TIME_SYNC=1.
+
+# Step 141 (hardware gates, vm target): the desktop VM also has intel-hda + hda-duplex (audio), a
+# two-head virtio-vga (max_outputs=2), and an swtpm TPM 2.0 (tpm-tis; swtpm must be installed).
+# The image is built with `mkimage --desktop --ci`, so init suspends once 10 s after READY. Gates,
+# in order: QMP system_wakeup until `power: resumed`; the head 0 screendump (above) and a head 1
+# screendump (OUT/d2-screendump-head1.png), both with more than 128 colours (judged by the CI job);
+# the serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
+# `hw: tpm present=1`; last QMP system_powerdown, which must print `init: power key`.
 #
 # KVM when /dev/kvm is usable (timeout 300 s), else TCG (timeout 1500 s).
 set -u
@@ -310,8 +318,19 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   # Step 121: a screen and input for cage, no window on the host, QMP for the screendump.
   MEM=4G; SMP=4
   DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
-  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga -device virtio-keyboard-pci -device virtio-tablet-pci"
-  rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt"
+  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
+  rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
+    "$OUT/d2-screendump-head1.png" "$OUT/d2-screendump-head1.ppm"
+  if [ "$IMG_TARGET" != pc ]; then
+    # Step 141: audio card, and a TPM 2.0 from swtpm.
+    command -v swtpm >/dev/null 2>&1 || { echo "--desktop needs swtpm (apt install swtpm)" >&2; exit 2; }
+    TPM_DIR="$OUT/tpm"; TPM_SOCK="$OUT/swtpm.sock"
+    rm -rf "$TPM_DIR" "$TPM_SOCK"; mkdir -p "$TPM_DIR"
+    swtpm socket --tpm2 --tpmstate "dir=$TPM_DIR" --ctrl "type=unixio,path=$TPM_SOCK" \
+      --daemon --pid "file=$TPM_DIR/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
+    DEVS="$DEVS -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0"
+    DEVS="$DEVS -chardev socket,id=chrtpm,path=$TPM_SOCK -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
+  fi
 fi
 if [ "$MODE" = uki ]; then
   CODE=""
@@ -386,7 +405,7 @@ write_shot_helper() {
   cat > "$1" <<'SHOT_EOF'
 import json, socket, struct, sys, zlib
 
-def shot(sock_path, out):
+def qmp(sock_path, execute, arguments=None):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(30)
     s.connect(sock_path)
@@ -405,11 +424,21 @@ def shot(sock_path, out):
     json.loads(f.readline())  # greeting
     send({"execute": "qmp_capabilities"})
     reply()
-    send({"execute": "screendump", "arguments": {"filename": out}})
+    m = {"execute": execute}
+    if arguments:
+        m["arguments"] = arguments
+    send(m)
     r = reply()
+    s.close()
+    return r
+
+def shot(sock_path, out, head=None):
+    args = {"filename": out}
+    if head is not None:
+        args["head"] = head
+    r = qmp(sock_path, "screendump", args)
     if "error" in r:
         sys.exit("qmp: screendump failed: %s" % r["error"])
-    s.close()
 
 def read_ppm(path):
     data = open(path, "rb").read()
@@ -439,8 +468,12 @@ def png(w, h, px, out):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
-if sys.argv[1] == "shot":
-    shot(sys.argv[2], sys.argv[3])
+if sys.argv[1] == "cmd":
+    r = qmp(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]) if len(sys.argv) > 4 else None)
+    if "error" in r:
+        sys.exit("qmp: %s failed: %s" % (sys.argv[3], r["error"]))
+elif sys.argv[1] == "shot":
+    shot(sys.argv[2], sys.argv[3], int(sys.argv[4]) if len(sys.argv) > 4 else None)
     w, h, px = read_ppm(sys.argv[3])
     print("%d %dx%d" % (colours(px), w, h))
 elif sys.argv[1] == "png":
@@ -475,8 +508,7 @@ net_phase() {
 }
 desktop_phase() {
   net_phase
-  HELPER="$OUT/d2-shot.py"; PPM="$OUT/d2-screendump.ppm"
-  write_shot_helper "$HELPER"
+  PPM="$OUT/d2-screendump.ppm"
   WAIT=${DESKTOP_WAIT:-180}; T2=0; SEEN=-1
   echo "boot: desktop: READY; waiting up to ${WAIT}s for the window (screendump every 5 s)"
   while [ "$T2" -le "$WAIT" ]; do
@@ -509,7 +541,71 @@ desktop_phase() {
   else
     echo "boot: desktop: no screendump"
   fi
-  rm -f "$HELPER"
+}
+
+# Step 141 gates. Each runs only while RESULT is ok and sets RESULT to the failure otherwise.
+# Waits for a line in the serial log: wait_line TEXT SECONDS.
+wait_line() {
+  W=0
+  while [ "$W" -lt "$2" ]; do
+    grep -qF "$1" "$LOG" && return 0
+    kill -0 "$QPID" 2>/dev/null || return 1
+    grep -q 'Kernel panic' "$LOG" && return 1
+    sleep 1; W=$((W + 1))
+  done
+  return 1
+}
+
+SUSPEND_GATE=skipped; HEAD1_COLOURS=0; HEAD1_SIZE=""; HW_GATE=skipped; POWER_GATE=skipped
+suspend_gate() {
+  echo "boot: hw: waiting for init's CI suspend (10 s after READY)"
+  if ! wait_line 'power: suspending' 90; then
+    SUSPEND_GATE="no power: suspending"; RESULT="no 'power: suspending' (is the image built with --ci?)"; return
+  fi
+  sleep 3
+  W=0
+  while [ "$W" -lt 90 ]; do
+    grep -qF 'power: resumed' "$LOG" && break
+    kill -0 "$QPID" 2>/dev/null || break
+    # s2idle may not leave QEMU's "suspended" state, where system_wakeup reports an error: then a
+    # key press is the wake event.
+    if ! python3 "$HELPER" cmd "$QMP_SOCK" system_wakeup >/dev/null 2>&1; then
+      python3 "$HELPER" cmd "$QMP_SOCK" send-key '{"keys":[{"type":"qcode","data":"shift"}]}' >/dev/null 2>&1 || true
+    fi
+    sleep 5; W=$((W + 5))
+  done
+  if grep -qF 'power: resumed' "$LOG"; then SUSPEND_GATE=ok; echo "boot: hw: power: resumed after a QMP wakeup"
+  else SUSPEND_GATE="no power: resumed"; RESULT="no 'power: resumed' after system_wakeup"; fi
+}
+
+# The second head: a screendump of head 1, judged like head 0.
+head1_shot() {
+  P1="$OUT/d2-screendump-head1.ppm"
+  if SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$P1" 1 2>&1); then
+    HEAD1_COLOURS=${SHOT%% *}; HEAD1_SIZE=${SHOT#* }
+    echo "boot: hw: head 1 screendump: $HEAD1_COLOURS colours, $HEAD1_SIZE"
+    python3 "$HELPER" png "$P1" "$OUT/d2-screendump-head1.png" && rm -f "$P1"
+  else
+    echo "boot: hw: head 1 screendump failed: $SHOT"
+  fi
+}
+
+hw_lines_gate() {
+  HW_GATE=ok
+  for l in 'hw: audio cards=1' 'hw: drm outputs=2' 'hw: input keyboard=1 pointer=1' 'hw: tpm present=1'; do
+    if grep -qF "$l" "$LOG"; then echo "boot: hw: $l: yes"
+    else echo "boot: hw: $l: MISSING"; HW_GATE="missing: $l"; fi
+  done
+  [ "$HW_GATE" = ok ] || RESULT="$HW_GATE"
+}
+
+# Last: the ACPI power button over QMP; init's power key thread must see it.
+power_key_gate() {
+  if python3 "$HELPER" cmd "$QMP_SOCK" system_powerdown >/dev/null 2>&1 && wait_line 'init: power key' 60; then
+    POWER_GATE=ok; echo "boot: hw: init: power key after system_powerdown"
+  else
+    POWER_GATE="no init: power key"; RESULT="no 'init: power key' after system_powerdown"
+  fi
 }
 
 : > "$LOG"
@@ -523,7 +619,19 @@ while [ "$T" -lt "$LIMIT" ]; do
   kill -0 "$QPID" 2>/dev/null || { RESULT=exited; break; }
   sleep 1; T=$((T + 1))
 done
-[ "$RESULT" != ok ] || [ "$DESKTOP_RUN" -eq 0 ] || desktop_phase
+if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
+  HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
+  # Suspend first (the screens are taken after the resume), the power key last.
+  [ "$IMG_TARGET" = pc ] || suspend_gate
+  desktop_phase
+  if [ "$IMG_TARGET" != pc ]; then
+    [ "$RESULT" != ok ] || head1_shot
+    [ "$RESULT" != ok ] || hw_lines_gate
+    [ "$RESULT" != ok ] || power_key_gate
+  fi
+  rm -f "$HELPER"
+  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+fi
 kill "$QPID" 2>/dev/null; sleep 1; kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 cat "$LOG"
 echo "boot: result=$RESULT after ${T}s"
@@ -556,16 +664,19 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   [ "$RESULT" != ok ] || [ -s "$OUT/d2-screendump.png" ] || RESULT="no screendump"
   [ "$RESULT" != ok ] || [ "$NET_UP" = yes ] || RESULT="no net: up addr=10.0.2.15"
   [ "$RESULT" != ok ] || [ "${REQUIRE_TIME_SYNC:-0}" != 1 ] || [ "$TIME_SYNCED" = yes ] || RESULT="no time: synced"
+  [ "$RESULT" != ok ] || [ "$IMG_TARGET" = pc ] || [ -s "$OUT/d2-screendump-head1.png" ] || RESULT="no head 1 screendump"
   SHOWN=no; grep -qF 'desktop: window shown' "$LOG" && SHOWN=yes
-  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nnet_up=%s\nnet_time=%s\nresult=%s\n' \
-    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$NET_UP" "$TIME_SYNCED" "$RESULT" > "$OUT/d2-screendump.txt"
+  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nresult=%s\nhead1_colours=%s\nhead1_size=%s\nnet_up=%s\nnet_time=%s\n' \
+    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$RESULT" "$HEAD1_COLOURS" "${HEAD1_SIZE:-none}" "$NET_UP" "$TIME_SYNCED" > "$OUT/d2-screendump.txt"
   echo "boot: desktop: $(tr '\n' ' ' < "$OUT/d2-screendump.txt")"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
     echo "### os-image boot-desktop (step 121)"; echo; echo "- result: $RESULT after ${T}s to READY";
-    echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
-    echo "- \`net: up ... addr=10.0.2.15\`: $NET_UP (gated); \`time: synced\`: $TIME_SYNCED (reported)";
+    echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- head 1 screendump: $HEAD1_COLOURS colours, ${HEAD1_SIZE:-none}";
+    echo "- Network: $NET_UP; time sync: $TIME_SYNCED"
+    echo "- suspend/wakeup (\`power: resumed\`): $SUSPEND_GATE"; echo "- hw lines (audio, drm outputs, input, tpm): $HW_GATE"; echo "- power key (\`init: power key\`): $POWER_GATE";
+    echo "- battery, backlight, real Bluetooth, speakers: not checked (no PC)"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
     echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
-    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|net:|time:|started |exited|failed to start' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|net:|time:|started |exited|failed to start|^hw: |^power: |^init: power' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 fi
 [ "$IMG_TARGET" != pc ] || rm -f "$DISK"
 TPS=$(grep -o 'model tok/s=[0-9.]*' "$LOG" | tail -1)

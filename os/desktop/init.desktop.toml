@@ -112,6 +112,28 @@ gid = 0
 env = ["SEATD_VTBOUND=0"]
 restart = "always"
 
+# Step 141: one-shot hardware probe (os/hwcheck). Prints the `hw:` lines to the console and exits;
+# it is not restarted and does not power off. init does coldplug before it starts any service, so
+# the sysfs it reads is populated. `desktop` runs after it.
+[[service]]
+name = "hwcheck"
+path = "/usr/lib/allternit/hwcheck"
+args = []
+uid = 0
+gid = 0
+restart = "never"
+
+# Bluetooth daemon (plan 137a, bluez from the userland): root, after the system bus. No unit files;
+# it idles when there is no controller.
+[[service]]
+name = "bluetoothd"
+path = "/usr/libexec/bluetooth/bluetoothd"
+args = ["--nodetach"]
+uid = 0
+gid = 0
+restart = "on-failure"
+after = ["dbus"]
+
 # Debian Cage has no -D flag. Init retries until seatd is up.
 [[service]]
 name = "desktop"
@@ -122,4 +144,4 @@ gid = 903
 groups = ["44", "105", "29", "106"]
 env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "GDK_BACKEND=wayland", "XDG_DATA_DIRS=/usr/share", "GSETTINGS_BACKEND=memory", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
 restart = "on-failure"
-after = ["authority", "seatd", "dbus"]
+after = ["authority", "seatd", "dbus", "hwcheck"]

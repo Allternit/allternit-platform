@@ -31,6 +31,13 @@ pub fn apply(cfg: &mut Config, cmdline: &str) -> bool {
     changed
 }
 
+/// CI only (plan step 141): true when the command line has both `allternit.ci=1` and
+/// `allternit.ci.suspend=1`. Init then suspends once, 10 s after READY.
+pub fn ci_suspend(cmdline: &str) -> bool {
+    let has = |w: &str| cmdline.split_whitespace().any(|x| x == w);
+    has("allternit.ci=1") && has("allternit.ci.suspend=1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,6 +47,14 @@ mod tests {
         let m = c.services.iter().find(|s| s.name == "model").unwrap();
         let i = m.args.iter().position(|a| a == "-m").unwrap();
         m.args[i + 1].clone()
+    }
+
+    #[test]
+    fn ci_suspend_needs_both_flags() {
+        assert!(ci_suspend("x allternit.ci=1 allternit.ci.suspend=1"));
+        assert!(!ci_suspend("allternit.ci.suspend=1"));
+        assert!(!ci_suspend("allternit.ci=1"));
+        assert!(!ci_suspend("console=ttyS0"));
     }
 
     #[test]

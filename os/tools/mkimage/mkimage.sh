@@ -65,6 +65,8 @@
 #   --desktop       step 121: userland + Desktop + gizzi in both slots (needs the two below)
 #   --userland DIR  os/userland/resolve.sh output (DIR/tree, DIR/packages.lock)
 #   --desktop-dir D os/desktop/fetch.sh output (D/desktop, D/gizzi)
+#   --ci            step 141: put allternit.ci=1 allternit.ci.suspend=1 on the UKI command line (init
+#                   suspends once, 10 s after READY, so the QEMU gates can wake it). CI images only.
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -78,6 +80,7 @@ MODEL=""
 DESKTOP=0
 USERLAND=""
 DESKTOP_DIR=""
+CI_FLAGS=0
 TARGET=x86_64-unknown-linux-musl
 IMG_TARGET=vm
 CMDLINE="console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
@@ -95,9 +98,10 @@ while [ $# -gt 0 ]; do
     --skip-kernel) SKIP_KERNEL=1; shift ;;
     --skip-repro-check) REPRO_CHECK=0; shift ;;
     --desktop) DESKTOP=1; shift ;;
+    --ci) CI_FLAGS=1; shift ;;
     --userland) [ $# -ge 2 ] || die "--userland needs a value"; USERLAND=$2; shift 2 ;;
     --desktop-dir) [ $# -ge 2 ] || die "--desktop-dir needs a value"; DESKTOP_DIR=$2; shift 2 ;;
-    -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,69p' "$0"; exit 0 ;;
     *) die "unknown flag: $1" ;;
   esac
 done
@@ -106,6 +110,7 @@ case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
+[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 [ -z "$KSRC" ] || KSRC=$(cd "$KSRC" && pwd)
@@ -179,6 +184,7 @@ cargo build --manifest-path "$OS_DIR/Cargo.toml" --target "$TARGET" --release
 [ -x "$BIN/authority" ] || die "missing $BIN/authority"
 [ -x "$BIN/shell" ] || die "missing $BIN/shell"
 [ -x "$BIN/allternit-update" ] || die "missing $BIN/allternit-update"
+[ -x "$BIN/hwcheck" ] || die "missing $BIN/hwcheck"
 if [ -n "$LLAMA" ]; then
   [ -x "$LLAMA" ] || die "no llama-server at $LLAMA"
   if command -v file >/dev/null 2>&1; then
@@ -209,6 +215,7 @@ awk '/DEFAULT_CONFIG: &str = r#"/{f=1;next} f&&/^"#;/{exit} f' "$OS_DIR/init/src
 grep -q '/usr/lib/allternit/authority' "$ROOT/etc/allternit/init.toml" || die "could not derive init.toml"
 cp "$BIN/shell" "$ROOT/usr/lib/allternit/shell"
 cp "$BIN/allternit-update" "$ROOT/usr/lib/allternit/allternit-update"
+cp "$BIN/hwcheck" "$ROOT/usr/lib/allternit/hwcheck"
 # TEST ONLY: LUKS2 volume key of the state partition, baked into the initramfs so PID 1 can
 # open the state with dm-crypt. Anyone with the image has it. TODO(hardware): a TPM-sealed
 # key (PCR 7 policy) on real hardware, then this file goes away. Step 31 checks the key
@@ -234,7 +241,7 @@ else
 fi
 [ -z "$LLAMA" ] || cp "$LLAMA" "$ROOT/usr/lib/allternit/llama-server"
 chmod 755 "$ROOT/sbin/init" "$ROOT/usr/lib/allternit/authority" "$ROOT/usr/lib/allternit/shell" \
-  "$ROOT/usr/lib/allternit/allternit-update"
+  "$ROOT/usr/lib/allternit/allternit-update" "$ROOT/usr/lib/allternit/hwcheck"
 
 # Step 32: PC firmware. Pinned linux-firmware blobs, xz-compressed, in /lib/firmware of the
 # initramfs: the built-in drivers (iwlwifi, mt7921e, amdgpu, i915, r8169) probe before PID 1
@@ -270,6 +277,7 @@ dir /usr/lib/allternit 755 0 0
 file /usr/lib/allternit/authority $ROOT/usr/lib/allternit/authority 755 0 0
 file /usr/lib/allternit/shell $ROOT/usr/lib/allternit/shell 755 0 0
 file /usr/lib/allternit/allternit-update $ROOT/usr/lib/allternit/allternit-update 755 0 0
+file /usr/lib/allternit/hwcheck $ROOT/usr/lib/allternit/hwcheck 755 0 0
 dir /etc 755 0 0
 dir /etc/allternit 755 0 0
 file /etc/allternit/init.toml $ROOT/etc/allternit/init.toml 644 0 0
