@@ -878,6 +878,29 @@ const ComputersAddCommand = cmd({
   }),
 })
 
+/**
+ * `gizzi live`: Allternit Live (live_run.v1). With no subcommand it shows the
+ * runs in progress: actors, task chips, state and what needs you.
+ */
+export const LiveCommand = cmd({
+  command: "live [action] [target]",
+  describe: "Allternit Live: status of current runs; stop [agent], approve <id>, deny <id>, here",
+  builder: (y: Argv) =>
+    y
+      .positional("action", { type: "string", choices: ["status", "stop", "approve", "deny", "here"] as const, describe: "what to do (default: status)" })
+      .positional("target", { type: "string", describe: "agent for stop, item id for approve/deny" })
+      .option("json", { type: "boolean", describe: "print JSON (status only)" }),
+  handler: (args) => guard(async () => {
+    const live = await import("@/cli/ui/ink-app/commands/live/live-run")
+    if (args.json && (!args.action || args.action === "status")) {
+      process.stdout.write(JSON.stringify({ runs: await live.listActiveRuns() }, null, 2) + "\n")
+      return
+    }
+    const argv = [args.action, args.target].filter((x): x is string => typeof x === "string")
+    process.stdout.write((await live.runLiveCommand(argv)) + "\n")
+  }),
+})
+
 export const ComputersCommand = cmd({
   command: "computers",
   describe: "your computers: list, start, stop (run a session on one with `gizzi run --on`)",

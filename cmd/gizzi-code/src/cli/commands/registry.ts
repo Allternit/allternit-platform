@@ -11,7 +11,7 @@ import { StudioCommand } from "@/cli/commands/studio"
 import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
-import { ComputersCommand } from "@/cli/commands/computers"
+import { ComputersCommand, LiveCommand } from "@/cli/commands/computers"
 import { ControlCommand } from "@/cli/commands/control"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
@@ -147,6 +147,8 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  // Allternit Live (live_run.v1): status, stop, approve, here.
+  LiveCommand,
   ControlCommand,
   KernelCommand,
   StartCommand,

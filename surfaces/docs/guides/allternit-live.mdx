@@ -1,0 +1,91 @@
+---
+title: Allternit Live
+description: "Talk or type, and one or more named agents work on your computer. Approve risky steps, stop at any time, and see the results as cards."
+---
+
+## What Live is
+
+Allternit Live lets you hand a task to agents by talking or typing, then watch them work. Each agent has its own named cursor with a short task label. When an agent is about to send, delete or pay, it stops and asks you first. When it is done, you get result cards and a one-line spoken summary.
+
+Live runs on the computer that does the work: your own computer linked to your account, or the cloud computer your plan includes. The agents use your own connected subscription for their brain, so usage notices come from that subscription's limits.
+
+## Start a run
+
+1. Press the Island hotkey on Desktop. The black Island opens in its listening state.
+2. Say what you want done. Or press Cmd+D to type instead of talk.
+3. Keep talking while it works. What you say is a steer, not a new run, so you can change course without starting over.
+
+You can also start from the chat on ai.allternit.com, the phone layout and the m.allternit.com app.
+
+## Voice and typing
+
+| You do | What happens |
+| --- | --- |
+| Talk | The Island shows a waveform while you speak. Your words appear as a live transcript. |
+| Press Cmd+D | The Island switches to typing. Press it again to go back to voice. |
+| Talk during a run | Your finished sentence steers the run. |
+
+## Named cursors
+
+Every agent gets its own coloured cursor with its name and a task chip such as "Writing the invite". Your own mouse stays yours. The chip text never contains secrets: passwords and keys are masked.
+
+## On your screen or its own
+
+- With one agent, it works on your screen.
+- With two or more agents on a Mac, they work on a hidden display named "Allternit Agents", so your screen stays free. The Island says "On their own computer", and Their screen, live previews it. Windows that their apps open later follow them onto that display.
+- Press **Bring it here** at any time to move the windows back to your screen.
+
+On Windows and Linux, own screen is unavailable on your own computer, so agents work on your screen. It is available on a cloud computer. When it is unavailable the Island shows the reason instead of moving anything.
+
+## Needs you
+
+When an agent needs a decision, the Island shows an item such as "Mail needs you" with the question. You can approve it, edit it or choose not yet.
+
+- Send, delete and pay always go through approval. A grant works once and is tied to that exact action.
+- After you approve a send, delete or pay, a countdown pause of 5 seconds runs before it happens. Choose not yet during the pause and it does not run. The pause never approves anything by itself.
+
+## Stop
+
+There are three ways to stop, and each stops every agent within a second:
+
+1. The Stop button.
+2. Press Esc twice within one second. On a Mac this works from any app. On Windows and Linux it works inside Allternit only.
+3. Move your own mouse. The Island shows "You have control" and agents on your screen pause. Agents on their own screen keep working while you use your mouse.
+
+## Results
+
+Results arrive as cards: **Held** (drafted or reserved and kept), **Done**, **Waiting** (ready, needs your Send) and **Sent**. A Send on a Waiting card goes through the same approval.
+
+## Phones
+
+- **iPhone** is a remote and handoff device. The Live Activity shows the run state, the agent count and Needs you, with Send and Edit buttons that act on the oldest ask. The voice call steers a running run with a spoken turn, and result cards appear in the call. The iPhone app does not tap or type inside other apps.
+- **Android** does the same, and also has Live on this phone. That needs the Allternit helper (`com.allternit.app.helper`) and is sideload only, not on Google Play. It shows the control level and a Stop button.
+- **Phone layout and the m.allternit.com app** have a Live remote with Approve, Edit, Not yet, Stop and Watch live. It needs a paired or cloud computer, never the browser's own host.
+
+The Live Activity and push notifications carry only counts, the state and the title of the first item that needs you.
+
+## Gizzi commands
+
+```bash
+gizzi live                 # what is running: agents, task labels, state, what needs you
+gizzi live stop            # stop every agent
+gizzi live stop Gizzi      # stop one agent by name
+gizzi live approve <id>    # approve an item that needs you
+gizzi live deny <id>       # choose not yet
+gizzi live here            # Bring it here
+```
+
+In the Gizzi terminal app, `/live` does the same, and a short line such as "Live: Gizzi working" appears under the prompt while a run is active. The sessions list is `/sessions`.
+
+## Privacy
+
+- The screen is shared with the model only while a run is active. The model sees screenshots and zoom. Live video is only the local Their screen, live preview and is never sent to the model.
+- Your live transcript is not stored. It is not written to the ledger, not sent to the cloud and not pushed to your phone.
+- Only your own devices can see your run. A shared chat does not share the run's tasks or transcript with other people.
+- Credentials are named, never shown: an agent that needs a password asks you by name and site.
+
+## Related
+
+- [Start a session from your phone](/guides/start-anywhere)
+- [Link your computer](/guides/link-your-computer)
+- [Live run API](/api/live-run)
