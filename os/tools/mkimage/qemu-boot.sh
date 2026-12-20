@@ -714,6 +714,13 @@ if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
   # Suspend first (the screens are taken after the resume), the power key last.
   [ "$IMG_TARGET" = pc ] || suspend_gate
+  if [ "$IMG_TARGET" != pc ] && [ "$RESULT" = ok ]; then
+    # Deliver real tablet activity to prompt a repaint on each resumed scanout.
+    for x in 28000 1200; do
+      python3 "$HELPER" cmd "$QMP_SOCK" input-send-event "{\"events\":[{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":$x}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":2400}}]}" || exit 1
+      sleep 1
+    done
+  fi
   desktop_phase
   if [ "$IMG_TARGET" != pc ]; then
     [ "$RESULT" != ok ] || head1_shot

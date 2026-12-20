@@ -519,7 +519,7 @@ copies its console status lines to `/run/allternit/boot.log`.
   boots QEMU with `intel-hda` + `hda-duplex`, `virtio-vga,max_outputs=2` and an swtpm TPM 2.0
   (`tpm-tis`). Services `hwcheck` (oneshot, prints the `hw:` lines, after coldplug and before cage)
   and `bluetoothd` (`--nodetach`, root, after dbus) are in `init.desktop.toml`. Gates in order:
-  1. QMP `system_wakeup` until `power: resumed` (after `power: suspending`);
+  1. QMP `system_wakeup` and a CI-only RTC alarm for s2idle until `power: resumed` (after `power: suspending`);
   2. two QMP screendumps, `head` 0 and 1 (`d2-screendump.png`, `d2-screendump-head1.png`), both with
      more than 128 colours;
   3. serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
@@ -527,8 +527,7 @@ copies its console status lines to `/run/allternit/boot.log`.
   4. last, QMP `system_powerdown` must print `init: power key`.
   Both PNGs and the serial log are uploaded as `os-desktop-boot`. Battery, backlight, real Bluetooth
   and speakers are written as "not checked (no PC)" in the job summary.
-- **Known gap:** `/etc/machine-id` is derived from the commit, so every device built from one commit
-  shares it until a per-device id is written at first boot.
+- The machine ID is generated on first boot and kept on the state partition.
 
 ## Power and control socket
 
