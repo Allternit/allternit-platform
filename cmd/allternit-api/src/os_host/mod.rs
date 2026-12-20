@@ -40,6 +40,7 @@ pub mod install;
 pub mod network;
 pub mod power;
 pub mod pack;
+pub mod shell_request;
 pub mod update;
 
 use std::path::PathBuf;
@@ -80,6 +81,9 @@ pub fn router() -> Router<Arc<AppState>> {
     if !enabled() {
         return Router::new();
     }
+    // Step 157: the boot shell's local request socket (uid 902 only), next to the HTTP route.
+    #[cfg(unix)]
+    shell_request::sock::spawn();
     router_with(HostCtx {
         bus: network::system_bus(),
         sys_root: PathBuf::from("/sys"),

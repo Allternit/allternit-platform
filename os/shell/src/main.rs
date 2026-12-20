@@ -6,6 +6,13 @@
 //! `shell-tool-call ok action=<a> decision=<allow|deny>` and `model tok/s=<n>`.
 //! 6. Exit 0 so init powers off. Any failure exits 1 and prints a reason.
 //!
+//! Desktop mode (plan step 157): when the desktop image runs (cage is installed, or
+//! ALLTERNIT_SHELL_DESKTOP=1), an `open` call is also sent to the Desktop: POST /api/v1/shell/request
+//! `{"action":"open","view_id":<id>}` over allternit-api's local socket (default
+//! /tmp/allternit-shell.sock, ALLTERNIT_SHELL_SOCK; peer uid 902 only, no token), which asks gizzi to
+//! publish `shell.command.requested` for the D2 executor. On success the shell prints
+//! `shell-tool-call ok action=open view=<id>`. Other images take the old path unchanged.
+//!
 //! std plus serde_json only: a blocking HTTP/1.1 client over TCP localhost.
 
 use serde_json::{json, Value};
@@ -16,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const ACTIONS: [&str; 8] = ["open", "close", "focus", "arrange", "start_run", "stop_run", "install_app", "fork_app"];
 const HEALTH_LIMIT: Duration = Duration::from_secs(1200);
+const DESKTOP_LIMIT: Duration = Duration::from_secs(900);
 
 /// Contract section 4.1 class map for ShellCommandV1 actions.
 fn action_class(action: &str) -> Option<&'static str> {
@@ -114,12 +122,17 @@ fn wait_health(addr: &str) -> Result<(), String> {
     Err("model /health never became ready".into())
 }
 
-/// One chat call. Returns (action, tok/s).
-fn ask_model(addr: &str, attempt: u32) -> Result<(String, f64), String> {
+/// One chat call. Returns (action, view_id, tok/s).
+fn ask_model(addr: &str, attempt: u32, desktop: bool) -> Result<(String, Option<String>, f64), String> {
+    let user = if desktop {
+        "The machine just booted. Open the Files view: call shell with action open and view_id files."
+    } else {
+        "The machine just booted. Open the Files view."
+    };
     let req = json!({
         "messages": [
             {"role": "system", "content": "You control the Allternit shell. Answer only by calling the shell tool."},
-            {"role": "user", "content": "The machine just booted. Open the Files view."}
+            {"role": "user", "content": user}
         ],
         "tools": tools(),
         "tool_choice": "required",
@@ -144,8 +157,9 @@ fn ask_model(addr: &str, attempt: u32) -> Result<(String, f64), String> {
         v => v.clone(),
     };
     let action = args["action"].as_str().ok_or("tool call has no action")?.to_string();
+    let view = args["view_id"].as_str().map(str::to_string);
     let tps = resp.pointer("/timings/predicted_per_second").and_then(Value::as_f64).unwrap_or(0.0);
-    Ok((action, tps))
+    Ok((action, view, tps))
 }
 
 fn authority_check(sock: &str, action: &str) -> Result<String, String> {
@@ -181,18 +195,82 @@ fn authority_check(sock: &str, action: &str) -> Result<String, String> {
     }
 }
 
+/// True on the desktop image (it carries cage) or when forced.
+fn desktop_mode() -> bool {
+    std::env::var("ALLTERNIT_SHELL_DESKTOP").as_deref() == Ok("1") || std::path::Path::new("/usr/bin/cage").exists()
+}
+
+/// A view id the route accepts: the same plain-id rule as os_host/shell_request.rs.
+fn view_id_ok(v: &str) -> bool {
+    let b = v.as_bytes();
+    !b.is_empty() && b.len() <= 64 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
+}
+
+/// One POST over the local socket. Returns the HTTP status and body.
+fn desktop_post(sock: &str, body: &str) -> Result<(u16, Vec<u8>), String> {
+    let mut s = UnixStream::connect(sock).map_err(|e| format!("connect {sock}: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(45))).ok();
+    s.set_write_timeout(Some(Duration::from_secs(10))).ok();
+    let req = format!(
+        "POST /api/v1/shell/request HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
+    parse_http(&raw)
+}
+
+/// Open `view` on the Desktop, retrying while the Desktop is still starting (socket missing,
+/// 502 gizzi not up, 504 no app answered yet) for up to DESKTOP_LIMIT.
+fn open_on_desktop(sock: &str, view: &str) -> Result<(), String> {
+    let body = json!({"action": "open", "view_id": view}).to_string();
+    let start = Instant::now();
+    let mut last = String::new();
+    while start.elapsed() < DESKTOP_LIMIT {
+        match desktop_post(sock, &body) {
+            Ok((200, _)) => return Ok(()),
+            // The Desktop answered and refused: retrying will not change that.
+            Ok((code @ (403 | 422), b)) => return Err(format!("desktop refused open {view}: http {code} {}", String::from_utf8_lossy(&b))),
+            Ok((code, b)) => last = format!("http {code} {}", String::from_utf8_lossy(&b)),
+            Err(e) => last = e,
+        }
+        println!("shell: waiting for the desktop ({}s): {last}", start.elapsed().as_secs());
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    Err(format!("desktop never opened {view}: {last}"))
+}
+
 fn run() -> Result<(), String> {
     let url = std::env::var("ALLTERNIT_MODEL_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
     let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
     let sock = std::env::var("ALLTERNIT_AUTHORITY_SOCK").unwrap_or_else(|_| "/run/allternit/authority.sock".into());
+    let desktop = desktop_mode();
+    let desk_sock = std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/tmp/allternit-shell.sock".into());
     wait_health(&addr)?;
     println!("shell: model is ready");
     let mut last_err = String::new();
     for attempt in 0..3 {
-        match ask_model(&addr, attempt) {
-            Ok((action, tps)) => {
+        match ask_model(&addr, attempt, desktop) {
+            Ok((action, view, tps)) => {
                 let decision = authority_check(&sock, &action)?;
                 println!("shell-tool-call ok action={action} decision={decision}");
+                // Desktop mode: an allowed `open` goes to the Desktop through allternit-api.
+                if desktop && action == "open" && decision == "allow" {
+                    let view = match view.filter(|v| view_id_ok(v)) {
+                        Some(v) => v,
+                        None => {
+                            println!("shell: model gave no usable view_id, using files");
+                            "files".to_string()
+                        }
+                    };
+                    // CI images (allternit.ci=1) hold the open so the boot gate can take a "before" screendump.
+                    let hold = if std::fs::read_to_string("/proc/cmdline").map(|c| c.split_whitespace().any(|w| w == "allternit.ci=1")).unwrap_or(false) { 90 } else { 0 };
+                    println!("shell: opening view={view} in {hold}s");
+                    std::thread::sleep(Duration::from_secs(hold));
+                    open_on_desktop(&desk_sock, &view)?;
+                    println!("shell-tool-call ok action=open view={view}");
+                }
                 println!("model tok/s={tps:.2}");
                 return Ok(());
             }
@@ -227,6 +305,12 @@ mod tests {
         assert_eq!(action_class("open"), Some("ui_layout"));
         assert_eq!(action_class("fork_app"), Some("app_install"));
         assert_eq!(action_class("rm"), None);
+    }
+
+    #[test]
+    fn view_ids_follow_the_route_rule() {
+        assert!(view_id_ok("files") && view_id_ok("model-lab") && view_id_ok("a:b.c_d"));
+        assert!(!view_id_ok("") && !view_id_ok("-x") && !view_id_ok("a b") && !view_id_ok("../x") && !view_id_ok(&"x".repeat(65)));
     }
 
     #[test]
