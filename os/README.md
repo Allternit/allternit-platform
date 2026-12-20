@@ -138,8 +138,10 @@ disk image with the same code (`qemu-boot.sh --bad-update`).
 allternit-update --fetch stable [--base https://host/path] [--tries 3]
 ```
 
-Reads `<base>/<channel>/latest.json` (default base: the GitHub releases download URL of
-`Allternit/allternit-platform`, the channel is the release tag; D12), then:
+Reads `<base>/<channel>/latest.json`. The default base is the GitHub releases download URL of
+`Allternit/allternit-platform` and the channel is the tag `os-<channel>` (a moving pointer release
+with only `latest.json`, made by `os-release.yml`, step 150; an explicit `--base` uses
+`<base>/<channel>/` as given; D12). Then:
 
 1. **Rollback check first.** The version is a monotonic integer (`7` or `"v7"`). It must be
    greater than the running version, which is the integer in the active slot's installed
