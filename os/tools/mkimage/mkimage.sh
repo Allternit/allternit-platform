@@ -75,6 +75,17 @@
 #   --ci-net-update URL  step 149: put allternit.ci=1 allternit.ci.netupdate=URL on the UKI command
 #                   line (no suspend). Init runs `allternit-update --fetch ci --base URL` once after
 #                   READY and reboots on success. CI images only; qemu-boot.sh --net-update.
+#   --live          step 143: the live-medium image (needs --target pc). UKI command line gets
+#                   allternit.live=1 allternit.state=none (no state partition is opened: nothing
+#                   persists on the medium). The installer + a second UKI for the installed
+#                   disk (allternit/install/BOOTX64.EFI on the ESP; same command line without the
+#                   live switches) are on the medium; boot.env gets LIVE=1.
+#   --ci-install    step 143/147, with --live: CI only. Live UKI gets allternit.ci=1
+#                   allternit.install=auto and the service table runs `allternit-install auto`
+#                   (powers off when it prints install: done); the installed-disk UKI gets
+#                   allternit.ci=1 (short recovery waits). Never a user image.
+#   --mkfs-ext4 F   a STATIC mke2fs (the installer needs mkfs.ext4); put in the slot as
+#                   /usr/lib/allternit/mkfs.ext4 and linked at /usr/sbin/mkfs.ext4.
 #   --version N     the manifest version as a monotonic integer (default os-<commit>, which
 #                   `allternit-update --fetch` cannot compare; the net-update image needs N).
 set -eu
@@ -92,6 +103,9 @@ DESKTOP=0
 USERLAND=""
 DESKTOP_DIR=""
 CI_FLAGS=0
+LIVE=0
+CI_INSTALL=0
+MKFS_EXT4=""
 NETUPDATE_URL=""
 VERSION_OPT=""
 TARGET=x86_64-unknown-linux-musl
@@ -113,11 +127,14 @@ while [ $# -gt 0 ]; do
     --skip-repro-check) REPRO_CHECK=0; shift ;;
     --desktop) DESKTOP=1; shift ;;
     --ci) CI_FLAGS=1; shift ;;
+    --live) LIVE=1; shift ;;
+    --ci-install) CI_INSTALL=1; shift ;;
+    --mkfs-ext4) [ $# -ge 2 ] || die "--mkfs-ext4 needs a value"; MKFS_EXT4=$2; shift 2 ;;
     --ci-net-update) NETUPDATE_URL=${2:?--ci-net-update needs a URL}; shift 2 ;;
     --version) VERSION_OPT=${2:?--version needs an integer}; shift 2 ;;
     --userland) [ $# -ge 2 ] || die "--userland needs a value"; USERLAND=$2; shift 2 ;;
     --desktop-dir) [ $# -ge 2 ] || die "--desktop-dir needs a value"; DESKTOP_DIR=$2; shift 2 ;;
-    -h|--help) sed -n '2,69p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,82p' "$0"; exit 0 ;;
     *) die "unknown flag: $1" ;;
   esac
 done
@@ -134,6 +151,20 @@ if [ -n "$NETUPDATE_URL" ]; then
   case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
   CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
 fi
+# Step 143: the live medium. INST_CMDLINE is the command line of the UKI for the installed disk.
+INST_CMDLINE="$CMDLINE"
+[ "$CI_INSTALL" -eq 0 ] || [ "$LIVE" -eq 1 ] || die "--ci-install needs --live"
+if [ "$LIVE" -eq 1 ]; then
+  [ "$IMG_TARGET" = pc ] || die "--live needs --target pc (NVMe and USB drivers)"
+  [ "$DESKTOP" -eq 0 ] || die "--live and --desktop are separate images"
+  [ "$CI_FLAGS" -eq 0 ] && [ -z "$NETUPDATE_URL" ] || die "--live cannot be combined with --ci or --ci-net-update"
+  CMDLINE="$CMDLINE allternit.live=1 allternit.state=none"
+  if [ "$CI_INSTALL" -eq 1 ]; then
+    CMDLINE="$CMDLINE allternit.ci=1 allternit.install=auto"
+    INST_CMDLINE="$INST_CMDLINE allternit.ci=1"
+  fi
+fi
+[ -z "$MKFS_EXT4" ] || [ -x "$MKFS_EXT4" ] || die "no mke2fs at $MKFS_EXT4"
 case "$VERSION_OPT" in *[!0-9]*) die "--version takes a non-negative integer" ;; esac
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -200,6 +231,7 @@ cargo build --manifest-path "$OS_DIR/Cargo.toml" --target "$TARGET" --release
 [ -x "$BIN/shell" ] || die "missing $BIN/shell"
 [ -x "$BIN/allternit-update" ] || die "missing $BIN/allternit-update"
 [ -x "$BIN/hwcheck" ] || die "missing $BIN/hwcheck"
+[ -x "$BIN/allternit-install" ] || die "missing $BIN/allternit-install"
 if [ -n "$LLAMA" ]; then
   [ -x "$LLAMA" ] || die "no llama-server at $LLAMA"
   if command -v file >/dev/null 2>&1; then
@@ -231,6 +263,36 @@ grep -q '/usr/lib/allternit/authority' "$ROOT/etc/allternit/init.toml" || die "c
 cp "$BIN/shell" "$ROOT/usr/lib/allternit/shell"
 cp "$BIN/allternit-update" "$ROOT/usr/lib/allternit/allternit-update"
 cp "$BIN/hwcheck" "$ROOT/usr/lib/allternit/hwcheck"
+# Step 143: the installer is in every slot (PID 1's install verb runs it); mkfs.ext4 comes from
+# --mkfs-ext4 (a static mke2fs). Both are slot files only: the initramfs list does not name them.
+cp "$BIN/allternit-install" "$ROOT/usr/lib/allternit/allternit-install"
+chmod 755 "$ROOT/usr/lib/allternit/allternit-install"
+if [ -n "$MKFS_EXT4" ]; then
+  if command -v file >/dev/null 2>&1; then
+    file "$MKFS_EXT4" | grep -Eqi 'statically linked|static-pie linked' || die "mke2fs is not static: $(file "$MKFS_EXT4")"
+  fi
+  cp "$MKFS_EXT4" "$ROOT/usr/lib/allternit/mkfs.ext4"
+  chmod 755 "$ROOT/usr/lib/allternit/mkfs.ext4"
+fi
+# CI install image: the service table also runs the installer once. In the installed disk's boots
+# `auto` refuses (no allternit.install=auto on that command line), exits non-zero and stays down.
+if [ "$CI_INSTALL" -eq 1 ]; then
+  [ -n "$MKFS_EXT4" ] || die "--ci-install needs --mkfs-ext4 (the installer formats the state with it)"
+  cat >> "$ROOT/etc/allternit/init.toml" <<'INSTALLER_TOML_EOF'
+
+# Step 143 (CI only): install onto the one blank internal disk, then power off.
+[[service]]
+name = "installer"
+path = "/usr/lib/allternit/allternit-install"
+args = ["auto"]
+uid = 0
+gid = 0
+env = ["PATH=/usr/lib/allternit"]
+restart = "never"
+after = ["authority"]
+poweroff_on_clean_exit = true
+INSTALLER_TOML_EOF
+fi
 # TEST ONLY: LUKS2 volume key of the state partition, baked into dev/CI initramfs images so
 # PID 1 can open the state with dm-crypt. Anyone with the image has it. Step 31 checks the key
 # against the LUKS2 digest in PID 1. Kept across runs so --skip-kernel (which reuses
@@ -498,6 +560,12 @@ GROUP_EOF
   fi
   cp "$KEYS/public/update-pub.key" "$SEED/etc/allternit/update-pub.key"
   chmod 444 "$SEED/etc/allternit/update-pub.key"
+  # Step 143: where control.rs (/usr/bin) and the installer's mkfs search (/usr/sbin) look.
+  [ -e "$SEED/usr/bin/allternit-install" ] || ln -s ../lib/allternit/allternit-install "$SEED/usr/bin/allternit-install"
+  if [ -n "$MKFS_EXT4" ]; then
+    mkdir -p "$SEED/usr/sbin"
+    [ -e "$SEED/usr/sbin/mkfs.ext4" ] || [ -L "$SEED/usr/sbin/mkfs.ext4" ] || ln -s ../lib/allternit/mkfs.ext4 "$SEED/usr/sbin/mkfs.ext4"
+  fi
   if [ "$IMG_TARGET" = pc ]; then
     mkdir -p "$SEED/lib" "$SEED/usr/share/licenses"
     cp -R "$FW/lib-firmware" "$SEED/lib/firmware"
@@ -639,6 +707,14 @@ GROUP_EOF
   # TEST db key: OVMF enrolled with the matching cert (qemu-boot.sh) accepts only this file.
   sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os.efi" "$OUT/allternit-os-unsigned.efi" \
     || die "sbsign failed"
+  if [ "$LIVE" -eq 1 ]; then
+    # Step 143: the UKI the installer puts on the installed disk (no live switches). Same slot
+    # manifests, so it needs no new verity data. The unsigned copy stays for qemu-boot.sh --install
+    # (step 147 re-signs it with a second db key).
+    ukify build --linux "$OUT/bzImage" --cmdline "$INST_CMDLINE allternit.slot=a" --output "$OUT/allternit-os-install-unsigned.efi"
+    sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os-install.efi" "$OUT/allternit-os-install-unsigned.efi" \
+      || die "sbsign failed (installed-disk UKI)"
+  fi
 
   # 4c2. provenance: SBOM + one signed manifest per slot (image sha256, verity root, UKI and
   # SBOM sha256, version). Public files only go in OUT/provenance (that folder is uploaded).
@@ -702,6 +778,10 @@ GROUP_EOF
   mkfs.vfat -F 32 -n ESP -i "$(derive esp-volume-id 8)" "$ESP_IMG" >/dev/null
   mmd -i "$ESP_IMG" ::/EFI ::/EFI/BOOT ::/allternit
   mcopy -i "$ESP_IMG" "$OUT/allternit-os.efi" ::/EFI/BOOT/BOOTX64.EFI
+  if [ "$LIVE" -eq 1 ]; then
+    mmd -i "$ESP_IMG" ::/allternit/install
+    mcopy -i "$ESP_IMG" "$OUT/allternit-os-install.efi" ::/allternit/install/BOOTX64.EFI
+  fi
   printf '# AllternitOS A/B boot state (plan step 30b). Written by PID 1 and allternit-update.\nactive=a\ntries=3\nconfirmed=0\n' \
     > "$OUT/bootstate"
   mcopy -i "$ESP_IMG" "$OUT/bootstate" ::/allternit/bootstate
@@ -765,10 +845,12 @@ GROUP_EOF
     "$IMG_TARGET" "$OUT/allternit-os.img" "$SLOT_MB" "$ESP_OFF_MB" "$SYS_A_OFF_MB" "$SYS_B_OFF_MB" "$STATE_OFF_MB" \
     "$ROOT_a" "$ROOT_b" "$BIN/allternit-update" "$KEYS" "$PROV_OUT" "$PROV_SH" "$OUT/allternit-os-unsigned.efi" > "$OUT/boot.env"
   [ "$DESKTOP" -eq 0 ] || printf 'DESKTOP=1\n' >> "$OUT/boot.env"
+  [ "$LIVE" -eq 0 ] || printf 'LIVE=1\nCI_INSTALL=%s\nINSTALL_UKI_UNSIGNED=%s\n' "$CI_INSTALL" "$OUT/allternit-os-install-unsigned.efi" >> "$OUT/boot.env"
   [ -z "$NETUPDATE_URL" ] || printf 'NETUPDATE_URL=%s\n' "$NETUPDATE_URL" >> "$OUT/boot.env"
   say "UKI path: wrote $OUT/allternit-os.img"
 else
   [ "$DESKTOP" -eq 0 ] || die "--desktop needs the UKI disk path (ukify, sgdisk, mkfs.vfat, mcopy)"
+  [ "$LIVE" -eq 0 ] || die "--live needs the UKI disk path (ukify, sgdisk, mkfs.vfat, mcopy)"
   say "ukify/sgdisk/mkfs.vfat/mcopy not all available: FALLBACK, no UKI and no disk image."
   say "no system slot either: init runs the userland from the initramfs (no dm-verity)."
   say "the bzImage (initramfs embedded) is booted directly with: -kernel bzImage -append '$CMDLINE'"
