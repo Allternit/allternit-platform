@@ -32,6 +32,7 @@ pub mod budget;
 pub mod check;
 pub mod keystore;
 pub mod leases;
+pub mod os_person;
 pub mod presence;
 pub mod relay;
 pub mod redact;

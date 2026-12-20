@@ -12,6 +12,8 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   (command line, verity table, device-mapper ioctl buffer) and its tests; `src/slot.rs` the
   A/B boot state rules and `src/luks.rs` the LUKS2 header and dm-crypt table (both with
   tests); `src/linux.rs` holds the syscalls.
+- `install/` (binary `allternit-install`, step 142): copies the running medium onto an internal
+  disk with a new LUKS2 state. Pure logic and tests in `src/disk.rs`. See "Installer (step 142)".
 - `update/` (binary `allternit-update`, step 30b): writes a system image into the inactive
   slot and sets it active, unconfirmed, with N tries. See "A/B slots and updates".
 - `shell/` (binary `shell`): the boot shell loop. Waits for the model, sends one prompt with a
@@ -22,13 +24,31 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 - `authority/` (crate `allternit-os-authority`, binary `authority`): the authority service. Decisions
   come from the `allternit-authority` crate (`domains/kernel/authority`, path dependency
   `../../domains/kernel/authority`, default features; pure Rust, so it builds for musl). It serves
-  `check` only, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
+  `check` and device accounts, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
   init's JSON line check (`{"op":"check","class":...}`, answers `allow`/`deny`; an `ask` row is deny)
   and the contract section 2.0 framed envelope (answers `ALLOW`/`ASK`/`DENY`). Class comes from
   `extensions["x-os-v1"].action_class` (the older `os.v1` key is still read); a missing
   `autonomy_level` means `ask_first`. Human-only classes are always DENY (no token store yet);
   `app_install` is ASK at every level (G0). Every other call fails closed with `kernel_unavailable`.
-  Not yet here: approval tokens, receipts, `SO_PEERCRED` caller binding. This replaced
+  Device accounts (step 125, framed protocol only): `account.list`, `account.create` (the first
+  account freely, later ones need a live person proof) and `account.verify` (argon2id passcode,
+  wrong-passcode backoff 2 s doubling to 900 s). A correct passcode returns a 60 s Ed25519 person
+  proof `osp1.<account_id>.<issued_at>.<expires_at>.<nonce>.<sig>`; allternit-api checks it with the
+  public key in `/run/allternit/authority.pub` (schema: `spec/Contracts/os/v1/schemas/device-account.schema.json`).
+  State lives in `/state/authority` (0700, uid 900, made by init; flag `--state`), the signing key in
+  `signing.key` there (0600); `--pub` sets the public key path. Every connection's peer uid is read
+  (`SO_PEERCRED`, start line `authority: peercred on`): account calls only from uid 903 (desktop) or
+  0, else `DENY peer_not_allowed`. With no state partition it logs `device accounts off` and fails
+  account calls closed. `account.verify` with `"bound":"os.install:<disk>"` returns a proof bound
+  to that one action (its signed message gets a last line `bound:<value>`; it never verifies as a
+  plain proof). **`admit`** (D10, framed, root peers only): body
+  `{"action":"os.install:<disk>","person_proof":"osp1..."}` is ALLOW only for a proof signed by
+  this authority, at most 60 s old, bound to exactly that action, from a known account, and never
+  admitted before (single use; used nonces survive a restart through the receipts). Every `admit`,
+  ALLOW or DENY, is first a signed, chained line in `/state/authority/receipts` (0600; each line
+  signs the previous line's signature) and the answer carries its `receipt_id` (`osr_...`); when the
+  receipt cannot be written nothing is admitted. Not yet here: approval tokens, receipts for the
+  other calls (step 162). This replaced
   `authority-stub/` (PR #3275); the directory was renamed because nothing outside `os/Cargo.toml`
   referenced it (init and mkimage use the binary name `authority`, unchanged).
 
@@ -37,7 +57,8 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 1. Mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run` (tmpfs).
 2. Open `/dev/console` as stdio and set `ttyS0` to 115200 8N1.
 2b. System slot (steps 30a, 30b). If the kernel command line names `allternit.slot=<a|b>`
-   (the default slot), read the TEST ONLY state key from the initramfs, mount the ESP
+   (the default slot), read the TEST ONLY state key from the initramfs (dev/CI images only;
+   not in `mkimage --release`), mount the ESP
    (`/dev/vda1`, vfat) at `/run/esp`, read the A/B boot state `/run/esp/allternit/bootstate`
    (see "A/B slots and updates") and pick the slot; print
    `secureboot: enabled|disabled|unknown` (first line, from the EFI variable) and
@@ -52,9 +73,10 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
    boot): stay on the initramfs.
 3. Read `/etc/allternit/init.toml` (compiled-in default if absent), set the hostname.
 4. Mount the state partition at `/state` if the device exists (default `/dev/vda4`, ext4).
-   When it starts with a LUKS2 header (step 30b), PID 1 parses the header, loads a
-   dm-crypt table (`/dev/mapper/state`) with the TEST ONLY volume key, checks for an ext4
-   superblock behind it, prints `state: luks open ok`, then mounts it.
+   When it starts with a LUKS2 header (step 30b), PID 1 gets the volume key (TPM unseal, the
+   TEST key in dev images, or the recovery passphrase: see "State key: TPM and recovery"),
+   checks it against the LUKS2 digest, loads a dm-crypt table (`/dev/mapper/state`), checks for
+   an ext4 superblock behind it, prints `state: luks open ok`, then mounts it.
 5. Start services in `after` order: `authority`, `model`, `shell`.
 6. Self-check: one `check` that must be allowed, one (class `money`) that must be
    denied. On success init prints `kernel-check ok`, then exactly
@@ -180,9 +202,68 @@ initramfs at `/etc/allternit/TEST-ONLY-state.key`. The initramfs is inside the U
 unencrypted ESP, so anyone with the disk image can open the state partition. Never ship an
 image built this way to a user. Step 31: PID 1 checks the key against the LUKS2 digest
 (PBKDF2-HMAC-SHA256 from the header JSON, `luks.rs`) before dm-crypt is set up and prints
-`state: luks digest ok`; the ext4 superblock check stays as a second guard. TODO(hardware):
-seal the key to the TPM (PCR 7 policy) on real hardware and remove the baked key; CI has no
-TPM, so this is documented, not built.
+`state: luks digest ok`; the ext4 superblock check stays as a second guard. Step 146:
+`mkimage --release` leaves the TEST key out (see "State key: TPM and recovery").
+
+## State key: TPM and recovery (step 146)
+
+An installed disk's state has a fresh random volume key (allternit-install). Two things open it:
+
+1. **The TPM.** After writing the LUKS2 header, the installer seals the volume key to the TPM
+   (`/dev/tpmrm0`, hand-encoded TPM2 commands in `init/src/tpm.rs`, no TSS library):
+   - storage root key from CreatePrimary under the owner hierarchy, recreated at every boot
+     from one fixed template (ECC NIST P-256, AES-128-CFB, restricted decrypt,
+     `0x00030472` attributes, empty unique), so nothing is persisted in the TPM;
+   - a trial policy session with PolicyPCR on **PCR 7** (sha256 bank: Secure Boot state);
+   - a sealed keyedhash object (fixedTPM, fixedParent, noDA, no userWithAuth, so only the
+     PCR 7 policy can unseal it) holding the volume key plus the NV counter base.
+   The blob (TPM2B private + public, with a small header: magic `ATP2`, version, SRK template,
+   PCR mask, NV index) goes on the ESP at **`allternit/state.tpm2`**. It is not secret: only
+   this TPM, with this PCR 7, can unseal it. Why a file and not a LUKS2 token: the installer
+   writes the header once and PID 1 only reads it; a file on the ESP can be replaced on its own
+   (a reseal after a db/dbx update) without rewriting both header copies and their seqid and
+   checksums, and the header JSON area stays small.
+2. **The recovery passphrase**: keyslot 0 (argon2id) that the installer always writes. Without a
+   TPM the installer says so on the console and the passphrase is the only way in.
+
+At boot PID 1 tries, in order (`tpm::unlock_order`, unit-tested):
+
+| Situation | Order |
+|---|---|
+| `allternit/state.tpm2` on the ESP and a TPM | TPM unseal, then recovery passphrase |
+| blob on the ESP, no TPM | recovery passphrase (`state: tpm not found ...`) |
+| no blob, dev/CI image (TEST key in the initramfs, no release marker) | TEST key, then recovery |
+| no blob, release image | recovery passphrase |
+
+A sealed disk never falls back to the TEST key. Console lines: `state: tpm unseal ok`; on a
+different PCR 7 (other Secure Boot keys, a changed db/dbx, Secure Boot off) `state: tpm policy
+mismatch`; any other TPM error `state: tpm unseal FAIL (tpm rc 0x...)`. Then `state: recovery
+passphrase needed (tty0, 3 tries)`: PID 1 asks on tty0 (and the console, for serial-only
+machines) with echo off, derives the argon2id slot key with the header's parameters, decrypts
+the keyslot area through a temporary read-only dm-crypt mapping, AF-merges the volume key and
+checks it against the LUKS2 digest. Each try waits 120 s for input (5 s with `allternit.ci=1`).
+After 3 failed tries: `state: recovery FAIL; running without state`. `state: luks open ok` is
+printed only after a key passed the digest and ext4 was found behind dm-crypt. The key and the
+passphrase are never printed or logged.
+
+**Rollback counter.** The installer defines an NV counter index (`0x013A7E01`, owner range,
+counter type, NV_DefineSpace / NV_Increment / NV_Read) and seals its value at install time as
+the base. After an unseal PID 1 prints `tpm: rollback floor=N` (counter minus sealed base).
+Enforcing it (refuse an older version, increment on a newer one) is the updater's job (step 148).
+If the owner hierarchy has a password or NV is full, the seal goes on without a counter.
+
+**Release images.** `mkimage --release` does not put the TEST key in the initramfs and writes
+`/etc/allternit/release`; PID 1 then never takes the TEST key path. The image's own state stays
+closed (it is formatted with the build's TEST key and has no argon2id keyslot); a release install
+writes a fresh state. `--release` refuses `--skip-kernel`. Dev and CI images keep the TEST key.
+
+**Kernel.** The TPM needs the kernel's TPM drivers (`CONFIG_TCG_TPM`, `CONFIG_TCG_TIS`,
+`CONFIG_TCG_CRB`) in `image/kernel/*.config`; they are not there yet (step 147 adds them with
+swtpm in CI). Without them there is no `/dev/tpmrm0` and both sides fall back to the passphrase.
+
+Not checked on a real TPM or swtpm yet: step 147 boots the installed disk with swtpm, expects
+`state: tpm unseal ok`, and a negative boot with a different db key expects `state: tpm policy
+mismatch` and the recovery prompt, never `state: luks open ok`.
 
 ## Provenance, Secure Boot, reproducibility (step 31)
 
@@ -296,6 +377,85 @@ kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel 
 --disk-bus ahci|nvme` (q35, e1000e, qemu-xhci + usb-kbd + usb-mouse, std VGA, OVMF Secure
 Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC runs it.
 
+## Installer (step 142)
+
+`install/` (crate and binary `allternit-install`) puts AllternitOS from the running medium
+(a live USB, step 143) onto an internal disk. Linux only. Pure logic and its unit tests are in
+`install/src/disk.rs`; `install/src/main.rs` does the I/O.
+
+```sh
+allternit-install list [--allow-removable]
+allternit-install install --target /dev/nvme0n1 [--passphrase-fd N] [--person-proof-fd M] [--allow-removable]
+allternit-install auto        # CI only, see below
+```
+
+**The live medium is never a target.** The installer finds the disks the system runs from:
+the disk under `/` (through the dm-verity device's `slaves/` in sysfs), the disk holding the
+partition mounted at `/run/esp`, the disks behind PID 1's `/dev/vda1..4` partition aliases, and
+`root=` if the command line has one. `list` and `install` skip those, plus loop, ram, zram,
+`dm-*` and optical devices, removable disks unless `--allow-removable` is given, and any disk
+with a mounted or held partition. If the running medium cannot be found at all, nothing is
+listed and every install is refused. The target is also opened with `O_EXCL`.
+
+**Order of work.** Everything that can fail is checked before the first write: target filter,
+source partitions (the ESP mounted at `/run/esp`, and `system-a`/`system-b` on the same disk by
+GPT name), the running slot (dm name of `/`, else the boot state), sizes (the target ESP and
+slots are exactly the source sizes; the state takes the rest and must hold the 16 MiB LUKS2
+area plus at least 256 MiB; any mismatch or misaligned size is a refusal), `mkfs.ext4` in the
+userland, the passphrase, and admission. Then:
+
+1. A fresh GPT: protective MBR, primary and backup headers with CRC32, partitions `esp` (EF00),
+   `system-a`, `system-b`, `state` (8300), the names and type GUIDs mkimage.sh writes, 1 MiB
+   aligned, random unique GUIDs. After `BLKRRPART` every partition must come back with its GPT
+   name and exact size, or the install stops.
+2. Raw block copies of the ESP, `system-a` and `system-b` from the running medium, each checked
+   by a read-back sha256. Each slot is copied from its own source slot, so its dm-verity root
+   hash and its signed manifest on the ESP stay valid.
+3. The new ESP's `allternit/bootstate`: the running slot, `tries=0`, `confirmed=1`. If the live
+   ESP carries `allternit/install/BOOTX64.EFI` (the UKI for an installed disk), it replaces
+   `EFI/BOOT/BOOTX64.EFI` on the target.
+4. A new LUKS2 state written by the installer itself (no cryptsetup): a fresh random 64-byte
+   volume key, aes-xts-plain64, data at 16 MiB (as mkimage.sh), a pbkdf2-sha256 digest (the one
+   PID 1's `luks.rs` checks), and keyslot 0: argon2id (time 4, memory a quarter of available RAM
+   between 64 MiB and 1 GiB, 1 lane) from the passphrase, LUKS1 AF split with 4000 stripes,
+   encrypted through a temporary dm-crypt mapping over the keyslot area and read back. Then ext4
+   through dm-crypt with the volume key (`mkfs.ext4 -L state`).
+5. `install: done target=/dev/X`.
+
+The volume key and the passphrase are never printed and are zeroed after use.
+
+**Admission (D10).** Install is irreversible and human-only, and os/authority is its kernel.
+Before writing, the installer reads the person proof from `--person-proof-fd` and sends a framed
+`admit` for `os.install:<disk>` (the bare disk name, e.g. `os.install:nvme0n1`) to
+`/run/allternit/authority.sock`; it proceeds only on `ALLOW` (it prints
+`install: authority ALLOW action=os.install:<disk>`). A missing or malformed proof, `DENY`, an
+error or no authority are refusals (`install: FAIL authority ...`). The proof is a device passcode
+proof bound to this disk (see the authority section): Desktop main asks for the passcode,
+allternit-api checks the proof and hands it to PID 1 over init.sock, and PID 1 runs the installer
+as root with the passphrase fd and the proof on its own pipe (see "Power and control socket").
+
+**CI-only bypass.** With both `allternit.install=auto` and `allternit.ci=1` on the kernel command
+line, the authority check is skipped (logged), `auto` picks the only candidate disk, and keyslot 0
+uses a fixed TEST ONLY passphrase in the source (`allternit-ci-TEST-ONLY-install`) so CI can check
+the header with `cryptsetup`. `allternit.install=` without `allternit.ci=1` is refused. Never build
+a user image with either flag.
+
+**Step 146:** after the state is written, the installer seals the volume key to the TPM when
+there is one and writes `allternit/state.tpm2` on the new ESP (or removes a copied one when there
+is none); PID 1 unseals it, or asks for this keyslot's passphrase (see "State key: TPM and
+recovery").
+Step 143: every slot carries `/usr/lib/allternit/allternit-install` (linked at `/usr/bin/`), and
+`mkimage --mkfs-ext4 F` adds a static mke2fs as `/usr/lib/allternit/mkfs.ext4` (linked at
+`/usr/sbin/`). `mkimage --target pc --live` builds the live medium (`allternit.live=1
+allternit.state=none` on the UKI, no state opened, a second UKI for the installed disk at
+`allternit/install/BOOTX64.EFI` on the ESP); `--ci-install` adds `allternit.ci=1
+allternit.install=auto` and an installer service. CI job `boot-install` (gate G-install, steps
+143 + 147) runs it with `qemu-boot.sh --install`: live USB + blank NVMe + swtpm, log
+`install: done target=/dev/nvme0n1`, `cryptsetup luksDump`, then the NVMe disk alone
+(`state: tpm unseal ok`, `slot: confirmed slot=a`) and a negative boot under another db key
+(`state: tpm policy mismatch`, recovery prompt, never `state: luks open ok`). Real hardware:
+not checked.
+
 ## Accounts
 
 | Service | uid/gid | Notes |
@@ -368,6 +528,19 @@ copies its console status lines to `/run/allternit/boot.log`.
   903 = the desktop group). Peer uid comes from `SO_PEERCRED`; only uid 903 and uid 0 are
   served, any other uid gets `denied`. One request line per connection: `poweroff`,
   `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`.
+- **Install verb (D10).** allternit-api runs as uid 903 and cannot write disks, so PID 1 runs
+  `allternit-install` as root for it. Request: one `sendmsg` with the line
+  `install <disk> <osp1 proof>` (bare disk name; the proof is bound to `os.install:<disk>`) and
+  exactly one fd in `SCM_RIGHTS`: the read end of a pipe holding the recovery passphrase. The
+  passphrase is never in argv, the environment or a log. First reply line: `ok`, `denied`,
+  `unknown` (malformed line), `nofd` (no single fd attached), `busy` (one install at a time),
+  `unsupported` (no `/usr/bin/allternit-install`) or `failed <reason>`. After `ok`: every installer
+  stdout line as `log <line>` (also on the console), then `exit <code>` or `exit signal <n>`.
+  PID 1 starts `allternit-install install --target /dev/<disk> --passphrase-fd N
+  --person-proof-fd M` (the proof on its own close-on-exec pipe; PID 1 does not judge it, the
+  installer's `admit` does). The install runs on its own thread, the waitpid loop hands it the
+  exit status, and a client that disconnects does not stop it. Code: `init/src/control.rs`
+  (protocol, unit tests) and `init/src/linux.rs` (`recv_request`, `start_install`).
 - **Device files.** At coldplug init sets group `video` (gid 44), mode 0664, on
   `/sys/class/backlight/*/brightness` and `/sys/class/rfkill/*/{soft,state}`, so the desktop
   user (in group 44) can set brightness and toggle radios. Logged as

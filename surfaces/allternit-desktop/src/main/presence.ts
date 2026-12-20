@@ -9,6 +9,11 @@
  * - macOS: Touch ID (`systemPreferences.promptTouchID`).
  * - Windows: Windows Hello (WinRT `UserConsentVerifier`, through Windows
  *   PowerShell, since Electron has no API for it).
+ * - AllternitOS host (ALLTERNIT_OS_HOST=1, PLAN-2026-12-19 D8): "os_passcode".
+ *   The person types the device passcode in the lock UI; the in-image
+ *   authority returns a 60 s Ed25519 person proof (osp1, os-accounts.ts),
+ *   which main appends to the presence header as `<v1 proof>~<osp1 proof>`.
+ *   allternit-api checks both halves in OS host (authority/os_person.rs).
  * - Anywhere neither is set up (Linux, a Mac without Touch ID, a PC without
  *   Hello): the approve is refused with a clear message. Never a silent pass.
  *   The person can approve from the web or phone app, which use their Clerk
@@ -21,6 +26,7 @@
  */
 import { execFile } from 'child_process';
 import * as crypto from 'crypto';
+import { isOsHost } from './os-host.js';
 
 export const PRESENCE_PROOF_HEADER = 'X-Allternit-Presence-Proof';
 export const KERNEL_RESOLVE_PATH = '/api/v1/kernel/approvals/resolve';
@@ -30,7 +36,29 @@ const DOMAIN = 'allternit.presence.v1';
 
 export type PresenceResult =
   | { ok: true; method: 'touch-id' | 'windows-hello' }
+  /** OS host: `osProof` is the authority's osp1 person proof (main only, never sent to a renderer). */
+  | { ok: true; method: 'os-passcode'; osProof: string }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy'; detail: string };
+
+/** Separates the presence proof and the osp1 person proof in the header (allternit-api os_person::SEPARATOR). */
+export const OS_PERSON_PROOF_SEPARATOR = '~';
+
+/** The header value for `proof` after `result`: in OS host the osp1 proof is appended. */
+export function withOsPersonProof(proof: string, result: PresenceResult): string {
+  return result.ok && result.method === 'os-passcode' ? `${proof}${OS_PERSON_PROOF_SEPARATOR}${result.osProof}` : proof;
+}
+
+/** `bound` (D10): ask the authority for an osp1 proof bound to this one action (`os.install:<disk>`). */
+type OsPasscodePresence = (reason: string, bound?: string) => Promise<
+  | { ok: true; proof: string }
+  | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy'; detail: string }
+>;
+let osPasscodePresence: OsPasscodePresence | null = null;
+
+/** OS host: main registers the passcode presence check (os-accounts.ts presence()). */
+export function setOsPasscodePresence(fn: OsPasscodePresence | null): void {
+  osPasscodePresence = fn;
+}
 
 /** `v1.<expires>.<hex HMAC-SHA256>` bound to one approval request. */
 export function mintPresenceProof(secret: string, requestId: string, expiresUnix: number): string {
@@ -101,10 +129,15 @@ function windowsHello(reason: string): Promise<PresenceResult> {
 let inflight = false;
 
 /** Ask the OS to confirm a person is here. One prompt at a time. */
-export async function checkUserPresence(reason: string): Promise<PresenceResult> {
+export async function checkUserPresence(reason: string, bound?: string): Promise<PresenceResult> {
   if (inflight) return { ok: false, reason: 'busy', detail: 'Another approval is waiting for confirmation.' };
   inflight = true;
   try {
+    if (isOsHost()) {
+      if (!osPasscodePresence) return { ok: false, reason: 'unavailable', detail: 'Device accounts are not ready on this computer.' };
+      const r = await osPasscodePresence(reason, bound);
+      return r.ok ? { ok: true, method: 'os-passcode', osProof: r.proof } : r;
+    }
     if (process.platform === 'darwin') {
       const { systemPreferences } = await import('electron');
       if (!systemPreferences.canPromptTouchID()) {
@@ -126,7 +159,8 @@ export async function checkUserPresence(reason: string): Promise<PresenceResult>
 
 /** The refusal the window gets when presence fails (same envelope as allternit-api's kernel errors). */
 export function presenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
-  const message = `${result.detail} Approving on Allternit Desktop needs Touch ID or Windows Hello; you can approve from the Allternit web or phone app instead.`;
+  const needs = isOsHost() ? 'your device passcode' : 'Touch ID or Windows Hello';
+  const message = `${result.detail} Approving on Allternit Desktop needs ${needs}; you can approve from the Allternit web or phone app instead.`;
   return new Response(
     JSON.stringify({ ok: false, error: { code: 'forbidden_caller', message, presence: result.reason } }),
     { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
@@ -162,12 +196,16 @@ export const AUTONOMY_LEVEL_LABELS: Record<AutonomyLevel, string> = {
   full: 'Hands-off',
 };
 
-/** `v1.<expires>.<hex HMAC-SHA256>` bound to one method + path + new autonomy level. */
+/**
+ * `v1.<expires>.<hex HMAC-SHA256>` bound to one method + path + new autonomy
+ * level, or (machine-control consent, D9) a `machine_control:<consent|revoke>:<machine_id>`
+ * value in the level's place.
+ */
 export function mintAutonomyPresenceProof(
   secret: string,
   method: string,
   pathname: string,
-  level: AutonomyLevel,
+  level: AutonomyLevel | string,
   expiresUnix: number,
 ): string {
   const mac = crypto
@@ -181,11 +219,50 @@ export function mintAutonomyPresenceProof(
 export function kernelAutonomyPutLevel(method: string, pathname: string, body: ArrayBuffer | undefined): AutonomyLevel | null {
   if (method.toUpperCase() !== 'PUT' || pathname !== KERNEL_AUTONOMY_PATH || !body) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { level?: unknown };
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { level?: unknown; subject?: unknown };
+    // allternit-api reads a level only with no subject or subject "autonomy_level" (machine_control is kernelMachineConsentPut).
+    if (typeof parsed.subject === 'string' && parsed.subject !== 'autonomy_level') return null;
     return (AUTONOMY_LEVELS as readonly unknown[]).includes(parsed.level) ? (parsed.level as AutonomyLevel) : null;
   } catch {
     return null;
   }
+}
+
+// ─── Machine-control consent (PLAN-2026-12-19 D9, steps 126/131) ─────────────
+// `PUT /api/v1/kernel/autonomy {subject:"machine_control", machine_id, run_mode}`
+// gives AllternitOS control of a machine; `{..., event:"revoke"}` takes it back.
+// allternit-api binds the presence proof to `machine_control:<consent|revoke>:<machine_id>`
+// in place of the level (autonomy.rs machine_presence_bound), with the same
+// domain, method and path. Same outcomes as a level change.
+
+const MAX_MACHINE_ID = 200;
+
+export interface MachineConsentChange {
+  event: 'consent' | 'revoke';
+  machineId: string;
+  /** The value the presence proof is bound to. */
+  bound: string;
+}
+
+/** The machine-control change when this is such a PUT on the autonomy route, else null. Same parse as allternit-api's put_machine. */
+export function kernelMachineConsentPut(method: string, pathname: string, body: ArrayBuffer | undefined): MachineConsentChange | null {
+  if (method.toUpperCase() !== 'PUT' || pathname !== KERNEL_AUTONOMY_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { subject?: unknown; machine_id?: unknown; event?: unknown };
+    if (parsed.subject !== 'machine_control' || typeof parsed.machine_id !== 'string') return null;
+    const machineId = parsed.machine_id.trim();
+    if (!machineId || machineId.length > MAX_MACHINE_ID) return null;
+    const event = parsed.event === undefined || parsed.event === null || parsed.event === 'consent' ? 'consent' : parsed.event === 'revoke' ? 'revoke' : null;
+    if (!event) return null;
+    return { event, machineId, bound: `machine_control:${event}:${machineId}` };
+  } catch {
+    return null;
+  }
+}
+
+/** OS prompt text for a machine-control consent or revoke. */
+export function machineConsentPresenceReason(change: MachineConsentChange): string {
+  return change.event === 'consent' ? 'give Allternit control of this computer' : 'take back Allternit\'s control of this computer';
 }
 
 /** OS prompt text ("Allternit is trying to …") naming the new level. */
@@ -206,7 +283,7 @@ const DESKTOP_HUMAN_PROOF_PREFIX = 'desktop:';
 
 export type AutonomyPresenceOutcome =
   /** Person confirmed: send this header value. */
-  | { kind: 'proof'; proof: string; method: 'touch-id' | 'windows-hello' }
+  | { kind: 'proof'; proof: string; method: 'touch-id' | 'windows-hello' | 'os-passcode' }
   /** No Touch ID / Hello on this computer: send the PUT without a proof. */
   | { kind: 'no-proof'; detail: string }
   /** The prompt was cancelled or another one is open: do not send the PUT. */
@@ -221,17 +298,107 @@ export async function autonomyPresenceProof(input: {
   check?: (reason: string) => Promise<PresenceResult>;
   nowUnix?: () => number;
 }): Promise<AutonomyPresenceOutcome> {
+  return boundPresenceProof({ ...input, bound: input.level, reason: autonomyPresenceReason(input.level) });
+}
+
+/** Run main's own OS prompt for a machine-control consent or revoke and mint the bound proof. */
+export async function machineConsentPresenceProof(input: {
+  secret: string;
+  method: string;
+  pathname: string;
+  change: MachineConsentChange;
+  check?: (reason: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  return boundPresenceProof({ ...input, bound: input.change.bound, reason: machineConsentPresenceReason(input.change) });
+}
+
+async function boundPresenceProof(input: {
+  secret: string;
+  method: string;
+  pathname: string;
+  bound: string;
+  reason: string;
+  check?: (reason: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
   const check = input.check ?? checkUserPresence;
-  const result = await check(autonomyPresenceReason(input.level));
+  const result = await check(input.reason);
   if (!result.ok) {
     return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
   }
   const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
-  return {
-    kind: 'proof',
-    method: result.method,
-    proof: mintAutonomyPresenceProof(input.secret, input.method, input.pathname, input.level, expires),
-  };
+  const proof = mintAutonomyPresenceProof(input.secret, input.method, input.pathname, input.bound, expires);
+  return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+// ─── AllternitOS install (PLAN-2026-12-19 D10, step 144a) ─────────────────────
+// `POST /api/v1/os/install {target, passphrase}` from the person window erases a
+// disk. OS host only: main asks for the device passcode, gets from the authority
+// an osp1 proof bound to `os.install:<target>` (target = the BARE disk name from
+// GET /api/v1/os/install/disks, e.g. "nvme0n1"; a "/dev/" prefix is stripped the
+// way allternit-api target_name does), and sends
+//
+//   X-Allternit-Presence-Proof: v1.<expires>.<HMAC>~osp1.<account>.<iat>.<exp>.<nonce>.<sig>
+//   HMAC data = "allternit.presence.autonomy.v1\nPOST\n/api/v1/os/install\nos.install:<target>\n<expires>"
+//   osp1 signed message ends with "\nbound:os.install:<target>"
+//
+// allternit-api checks both halves against the same bound string, then hands the
+// osp1 half to PID 1, whose installer asks os/authority to admit it once.
+
+export const OS_INSTALL_PATH = '/api/v1/os/install';
+const OS_INSTALL_DISK_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The bound value for an install onto `target` (allternit-api install.rs presence_bound). */
+export function osInstallBound(target: string): string {
+  return `os.install:${target}`;
+}
+
+/** The bare disk name when this is the person's POST to the install route with a valid target, else null. */
+export function osInstallTarget(method: string, pathname: string, body: ArrayBuffer | undefined): string | null {
+  if (method.toUpperCase() !== 'POST' || pathname !== OS_INSTALL_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { target?: unknown };
+    if (typeof parsed.target !== 'string') return null;
+    const t = parsed.target.trim();
+    const name = t.startsWith('/dev/') ? t.slice('/dev/'.length) : t;
+    return OS_INSTALL_DISK_RE.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run the device passcode prompt for an install onto `target` and mint the bound header value. */
+export async function osInstallPresenceProof(input: {
+  secret: string;
+  target: string;
+  check?: (reason: string, bound?: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const bound = osInstallBound(input.target);
+  const check = input.check ?? checkUserPresence;
+  const result = await check(`erase the disk ${input.target} and install AllternitOS on it`, bound);
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  // Only the device passcode can vouch for an install (allternit-api refuses anything else).
+  if (result.method !== 'os-passcode') return { kind: 'no-proof', detail: 'Installing needs the device passcode.' };
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  const proof = mintAutonomyPresenceProof(input.secret, 'POST', OS_INSTALL_PATH, bound, expires);
+  return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+/** The refusal the window gets when the person did not enter the passcode for an install. */
+export function osInstallPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} Nothing was installed.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
 }
 
 /** The refusal the window gets when the person did not confirm an autonomy change (flat, like D2-15d's 403). */
@@ -262,10 +429,10 @@ export const PRESENCE_IPC = {
   systemEvent: 'presence:system-event',
 } as const;
 
-export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'os-passcode' | 'none';
 
 export type PresenceConfirmResult =
-  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: true; method: 'touch-id' | 'windows-hello' | 'os-passcode' }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
 
 /** At most this many OS prompts per window, so a page cannot spam Touch ID / Hello. */
@@ -303,6 +470,7 @@ function windowsHelloAvailable(): Promise<PresenceMethod> {
 
 /** What the OS can confirm presence with on this computer (the real platform check, no prompt). */
 export async function presenceAvailability(now: number = Date.now()): Promise<PresenceMethod> {
+  if (isOsHost()) return osPasscodePresence ? 'os-passcode' : 'none';
   if (process.platform === 'darwin') {
     const { systemPreferences } = await import('electron');
     return systemPreferences.canPromptTouchID() ? 'touch-id' : 'none';

@@ -31,6 +31,7 @@ fn all_contracts_round_trip() {
     rt::<ApprovalResolveBody>("ApprovalResolveBody");
     rt::<ApprovalTokenV1>("ApprovalTokenV1");
     rt::<AuditAppendBody>("AuditAppendBody");
+    rt::<AutonomyConsentV1>("AutonomyConsentV1");
     rt::<BudgetCommitBody>("BudgetCommitBody");
     rt::<BudgetReleaseBody>("BudgetReleaseBody");
     rt::<BudgetReservationV1>("BudgetReservationV1");
