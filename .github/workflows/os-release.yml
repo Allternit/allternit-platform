@@ -1,0 +1,252 @@
+name: os-release
+
+# AllternitOS release (plan step 150, decision D12). The ONLY way an AllternitOS update channel is
+# built for release. Manual dispatch only: never on push or pull_request.
+#
+#   channel   stable | beta
+#   version   integer, must be greater than the channel's current latest.json version
+#   dry_run   true (default): TEST keys made by os/provenance/provenance.sh keygen, the release
+#             image is built, and latest.json + zstd parts + signed manifests + SBOM + provenance
+#             are uploaded as workflow artifacts. No tag, no release, no publish.
+#             false: production keys from the environment secrets, then a GitHub release
+#             `os-<channel>-<version>` with the assets and the moving pointer release
+#             `os-<channel>` that holds latest.json (what `allternit-update --fetch <channel>`
+#             reads by default).
+#
+# Both jobs run in the GitHub environment `os-release` (Eoj sets the required reviewer; this file
+# only references it). Without a reviewer on the environment nothing stops a non-dry run except
+# the missing secrets: the key import fails closed. What Eoj must create is in
+# os/provenance/README.md. This file creates no environment, secret or setting.
+#
+# SBOM: os/provenance/provenance.sh sbom (SPDX 2.3: kernel, llama.cpp, model, every Rust binary
+# with its crates from Cargo.lock, the Debian userland lock, Desktop and gizzi-code pins). Not syft.
+# Keys: files 0600 under $RUNNER_TEMP, never echoed, shredded at the end (always()).
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Update channel
+        type: choice
+        options: [stable, beta]
+        default: beta
+        required: true
+      version:
+        description: Integer version, greater than the channel's current latest.json version
+        type: string
+        required: true
+      dry_run:
+        description: Dry run (TEST keys, workflow artifacts only, no release)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-release-${{ inputs.channel }}
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ inputs.channel }}
+  VERSION: ${{ inputs.version }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  AOS: /mnt/aos
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    environment: os-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Check the inputs and the channel's current version
+        run: |
+          case "$VERSION" in ''|*[!0-9]*) echo "version must be an integer, got '$VERSION'" >&2; exit 1 ;; esac
+          case "$CHANNEL" in stable|beta) ;; *) echo "bad channel" >&2; exit 1 ;; esac
+          sh os/provenance/provenance.sh newer "$CHANNEL" "$VERSION" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/os-${CHANNEL}/latest.json"
+          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "a real release builds from main, this run is on $GITHUB_REF" >&2; exit 1
+          fi
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null || true
+          sudo mkdir -p "$AOS"
+          sudo chown "$(id -u):$(id -g)" "$AOS"
+          df -h / /mnt
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime zstd \
+            mmdebstrap debian-archive-keyring dpkg-dev shellcheck
+
+      - name: shellcheck the release scripts
+        run: shellcheck os/tools/mkimage/mkimage.sh os/provenance/provenance.sh
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Build static llama-server
+        run: sh os/model/build-llama.sh
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+          mv os/target/model/model.gguf.part os/target/model/model.gguf
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      - name: Resolve the userland
+        run: |
+          sudo os/userland/resolve.sh "$AOS/userland"
+          echo "lock rows: $(wc -l < "$AOS/userland/packages.lock")"
+
+      - name: Fetch, verify and unpack the Desktop and gizzi-code
+        run: os/desktop/fetch.sh "$AOS/desktop-out" "$AOS/desktop-cache"
+
+      # Dry run: no keys here, mkimage makes fresh TEST keys (provenance.sh keygen).
+      # Real run: the environment secrets become files in $RUNNER_TEMP/keys (0600) and
+      # $AOS/image/keys points at them, so mkimage keeps them instead of running keygen.
+      - name: Production keys from the environment secrets (real run only)
+        if: ${{ inputs.dry_run == false }}
+        env:
+          OS_UPDATE_SIGN_KEY: ${{ secrets.OS_UPDATE_SIGN_KEY }}
+          OS_SB_PK_KEY: ${{ secrets.OS_SB_PK_KEY }}
+          OS_SB_PK_CRT: ${{ secrets.OS_SB_PK_CRT }}
+          OS_SB_KEK_KEY: ${{ secrets.OS_SB_KEK_KEY }}
+          OS_SB_KEK_CRT: ${{ secrets.OS_SB_KEK_CRT }}
+          OS_SB_DB_KEY: ${{ secrets.OS_SB_DB_KEY }}
+          OS_SB_DB_CRT: ${{ secrets.OS_SB_DB_CRT }}
+        run: |
+          umask 077
+          sh os/provenance/provenance.sh import-keys "$RUNNER_TEMP/keys"
+          mkdir -p "$AOS/image"
+          ln -s "$RUNNER_TEMP/keys" "$AOS/image/keys"
+
+      - name: Build the release image (mkimage --release)
+        run: |
+          REL=""
+          if grep -q -e '--release)' os/tools/mkimage/mkimage.sh; then
+            REL=--release
+          elif [ "$DRY_RUN" != true ]; then
+            echo "mkimage has no --release (the image would carry the baked TEST state key): a real release is refused" >&2
+            exit 1
+          else
+            echo "::warning::mkimage has no --release yet: this dry-run image carries the baked TEST state key and is NOT releasable"
+          fi
+          sh os/tools/mkimage/mkimage.sh --desktop $REL --version "$VERSION" \
+            --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" --out "$AOS/image" \
+            --llama os/target/llama/llama-server --model os/target/model/model.gguf
+          ls -l "$AOS/image"
+
+      - name: Keys used for this image (real run must not be TEST keys; dry run must be)
+        run: |
+          P=$AOS/image/provenance
+          if [ "$DRY_RUN" = true ]; then
+            [ -f "$P/TEST-KEYS.txt" ] || { echo "dry run without TEST keys" >&2; exit 1; }
+          else
+            [ ! -f "$P/TEST-KEYS.txt" ] || { echo "real run with TEST keys: refused" >&2; exit 1; }
+          fi
+          for n in a b; do
+            sh os/provenance/provenance.sh verify "$P/update-pub.pem" "$P/manifest-$n.json" "$P/manifest-$n.sig"
+          done
+
+      - name: Shred the key files
+        if: ${{ always() }}
+        run: |
+          rm -f "$AOS/image/keys"
+          sh os/provenance/provenance.sh wipe-keys "$RUNNER_TEMP/keys" || true
+          # mkimage's own TEST keys (dry run) live in the image dir.
+          rm -rf "$AOS/image/keys"
+
+      - name: Package the channel (latest.json, zstd parts under 2 GiB, signed manifests, SBOM)
+        run: |
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/os-${CHANNEL}-${VERSION}"
+          sh os/provenance/provenance.sh channel "$AOS/image" "$AOS/channel" "$VERSION" "$BASE"
+          sh os/provenance/provenance.sh attest "$AOS/channel" "$CHANNEL" "$VERSION"
+          if grep -rl 'PRIVATE KEY' "$AOS/channel" 2>/dev/null; then echo 'private key material in the channel' >&2; exit 1; fi
+          ls -l "$AOS/channel"
+          jq . "$AOS/channel/provenance.json" | head -n 40
+          {
+            echo "### os-release ${CHANNEL} ${VERSION} (dry_run=${DRY_RUN})"
+            echo
+            echo '```'
+            cat "$AOS/channel/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the channel (workflow artifact)
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: os-release-${{ inputs.channel }}-${{ inputs.version }}${{ inputs.dry_run && '-dry-run' || '' }}
+          path: /mnt/aos/channel
+          retention-days: ${{ inputs.dry_run && 5 || 14 }}
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    if: ${{ inputs.dry_run == false }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: os-release
+    permissions:
+      contents: write
+    steps:
+      - name: Download the channel
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: os-release-${{ inputs.channel }}-${{ inputs.version }}
+          path: channel
+
+      - name: Check the files against SHA256SUMS
+        run: cd channel && sha256sum -c SHA256SUMS
+
+      - name: Release os-<channel>-<version> and move the os-<channel> pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="os-${CHANNEL}-${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "release $TAG already exists" >&2; exit 1; fi
+          cd channel
+          # Versioned release first: every asset latest.json points at must exist before it moves.
+          find . -type f | sed 's|^\./||' | LC_ALL=C sort > ../assets.txt
+          # shellcheck disable=SC2046
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
+            --title "AllternitOS ${CHANNEL} ${VERSION}" \
+            --notes "AllternitOS update channel ${CHANNEL}, version ${VERSION}. Built by os-release run ${GITHUB_RUN_ID} from ${GITHUB_SHA}. SHA256SUMS and provenance.json list every file." \
+            $(grep -v '^public/' ../assets.txt | sed 's|^|./|')
+          # Pointer: a release tagged os-<channel> holding only latest.json (its URLs are absolute).
+          if ! gh release view "os-${CHANNEL}" >/dev/null 2>&1; then
+            gh release create "os-${CHANNEL}" --target "$GITHUB_SHA" --latest=false \
+              --title "AllternitOS ${CHANNEL} (pointer)" \
+              --notes "Moving pointer: latest.json for channel ${CHANNEL}. The updater reads this file; the images are in the versioned os-${CHANNEL}-N releases."
+          fi
+          gh release upload "os-${CHANNEL}" latest.json --clobber
+
+      - name: Verify the published URL the updater reads
+        run: |
+          U="https://github.com/${GITHUB_REPOSITORY}/releases/download/os-${CHANNEL}/latest.json"
+          curl -fsSL "$U" -o latest.published.json
+          [ "$(jq -r .version latest.published.json)" = "$VERSION" ] || { echo "pointer serves another version" >&2; exit 1; }
+          for n in a b; do
+            P=$(jq -r ".slots.$n.parts[0].url" latest.published.json)
+            curl -fsSIL "$P" -o /dev/null
+            curl -fsSIL "$(jq -r ".slots.$n.manifest_url" latest.published.json)" -o /dev/null
+          done
+          echo "pointer ok: $U serves version $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
