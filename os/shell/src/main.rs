@@ -9,7 +9,7 @@
 //! Desktop mode (plan step 157): when the desktop image runs (cage is installed, or
 //! ALLTERNIT_SHELL_DESKTOP=1), an `open` call is also sent to the Desktop: POST /api/v1/shell/request
 //! `{"action":"open","view_id":<id>}` over allternit-api's local socket (default
-//! /tmp/allternit-shell.sock, ALLTERNIT_SHELL_SOCK; peer uid 902 only, no token), which asks gizzi to
+//! /run/allternit/shell/request.sock, ALLTERNIT_SHELL_SOCK; peer uid 902 only, no token), which asks gizzi to
 //! publish `shell.command.requested` for the D2 executor. On success the shell prints
 //! `shell-tool-call ok action=open view=<id>`. Other images take the old path unchanged.
 //!
@@ -246,7 +246,7 @@ fn run() -> Result<(), String> {
     let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
     let sock = std::env::var("ALLTERNIT_AUTHORITY_SOCK").unwrap_or_else(|_| "/run/allternit/authority.sock".into());
     let desktop = desktop_mode();
-    let desk_sock = std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/tmp/allternit-shell.sock".into());
+    let desk_sock = std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/run/allternit/shell/request.sock".into());
     wait_health(&addr)?;
     println!("shell: model is ready");
     let mut last_err = String::new();

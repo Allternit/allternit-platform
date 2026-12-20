@@ -2,10 +2,12 @@
 //!
 //! Two ways in, one allowlist:
 //! * `POST /api/v1/shell/request` on the normal API (the Desktop's own access token), and
-//! * `/tmp/allternit-shell.sock` (override `ALLTERNIT_SHELL_SOCK`), served only when
+//! * `/run/allternit/shell/request.sock` (override `ALLTERNIT_SHELL_SOCK`), served only when
 //!   `ALLTERNIT_OS_HOST=1`, for the boot shell (uid 902), which has no token and must never get a
-//!   cloud one. The socket is mode 0666 in a sticky dir; the server checks SO_PEERCRED and answers
-//!   only uid 902 (the shell service) or root. It speaks plain HTTP/1.1 and serves one route.
+//!   cloud one. init creates the directory at boot (owner 903, group 902, mode 0750) and the
+//!   socket is mode 0660, so only this service and the shell group can reach it. The server also
+//!   checks SO_PEERCRED and answers only uid 902 (the shell service) or root. It speaks plain
+//!   HTTP/1.1 and serves one route.
 //!
 //! Both forward `{action, view_id|instance_id}` to gizzi's `POST /v1/shell/request`, which builds
 //! the ShellCommandV1, publishes `shell.command.requested` and waits for the Desktop's reply.
@@ -98,13 +100,29 @@ pub mod sock {
     use tokio::net::{UnixListener, UnixStream};
 
     pub fn path() -> String {
-        std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/tmp/allternit-shell.sock".into())
+        std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/run/allternit/shell/request.sock".into())
+    }
+
+    /// The uid this process runs as, read from /proc/self (no libc call needed).
+    fn own_uid() -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(u32::MAX)
     }
 
     /// Bind and serve in the background. Failure to bind is logged and leaves the API running.
     pub fn spawn() {
         let p = path();
-        let _ = std::fs::remove_file(&p);
+        // A leftover socket from a previous run is removed only if it is a socket we own.
+        // Anything else at the path (a file, a link, someone else's socket) is left alone.
+        if let Ok(m) = std::fs::symlink_metadata(&p) {
+            use std::os::unix::fs::{FileTypeExt, MetadataExt};
+            let ours = m.file_type().is_socket() && m.uid() == own_uid();
+            if !ours {
+                tracing::warn!("shell request socket {p}: path exists and is not our socket; not binding");
+                return;
+            }
+            let _ = std::fs::remove_file(&p);
+        }
         let listener = match UnixListener::bind(&p) {
             Ok(l) => l,
             Err(e) => {
@@ -114,7 +132,7 @@ pub mod sock {
         };
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666));
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o660));
         }
         tracing::info!("shell request socket {p} (uid {SHELL_UID} and root only)");
         tokio::spawn(async move {
