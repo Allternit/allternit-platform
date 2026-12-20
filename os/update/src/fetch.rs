@@ -417,7 +417,14 @@ mod tests {
         let mut bodies = vec![p0, bad].into_iter();
         let mut open = |_: &Part| -> Result<Box<dyn Read>, String> { Ok(Box::new(io::Cursor::new(bodies.next().unwrap()))) };
         let err = stream_into_slot(&parts, &mut open, &dev_s, 0, None, image.len() as u64).unwrap_err();
-        assert!(err.contains("sha256") || err.contains("refused"), "{err}");
+        // A damaged frame may be rejected by zstd before it asks for the part EOF.
+        // The separate part_hash_mismatch_refused test checks the digest error.
+        assert!(
+            err.contains("sha256")
+                || err.contains("refused")
+                || err.starts_with("read decompressed image: Data corruption detected"),
+            "{err}"
+        );
         let _ = std::fs::remove_file(&dev);
     }
 }
