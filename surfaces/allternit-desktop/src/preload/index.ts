@@ -1842,6 +1842,14 @@ contextBridge.exposeInMainWorld('allternitAgentCursor', {
   },
 });
 
+// The Island pill page (ai IslandPill, #1818): tell Desktop when Live's card is
+// open and whether its field is typing. Open = the pill window may take focus;
+// typing = focus it now; closed = never takes focus, clicks pass through.
+// Main accepts it from the pill window's main frame only.
+contextBridge.exposeInMainWorld('allternitIslandPill', {
+  setLiveOpen: (open: boolean, typing: boolean): Promise<void> => ipcRenderer.invoke('island-live:set-open', open === true, typing === true),
+});
+
 // "Their screen, live" (lane L4 LiveTheirScreen): attach(video, {runId, computerId})
 // streams the agents' own hidden screen into `video` and returns stop. Local
 // preview only, never sent to the model. Rejects with the reason when this Mac

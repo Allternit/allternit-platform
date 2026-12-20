@@ -5295,6 +5295,9 @@ ipcMain.handle('island-bar:set-pill-size', (event, size: unknown) => {
 ipcMain.handle('island-bar:set-pill-hit', (event, regions: unknown) => {
   islandPill.setHitRegions(event.sender, regions);
 });
+ipcMain.handle('island-live:set-open', (event, open: unknown, typing: unknown) => {
+  if (event.senderFrame === event.sender.mainFrame) islandPill.setLiveOpen(event.sender, open, typing);
+});
 ipcMain.handle('island-live:close', (event) => {
   if (islandPill.isFrom(event.sender)) closeLive();
 });

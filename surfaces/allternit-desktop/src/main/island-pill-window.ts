@@ -44,7 +44,10 @@ const PILL_MAX = { width: 460, height: 560 };
 const PILL_MAX_REGIONS = 8;
 /** ai #1818 `live-run-client.ts` LIVE_ASK_EVENT: opens the Island in Live (`detail: {mode: 'voice' | 'type'}`). */
 export const LIVE_ASK_EVENT = 'allternit:live-ask';
-/** At or under this height the pill is the bare capsule: Live is collapsed (no ask card to type in). */
+/**
+ * Fallback only (an ai build that never calls `allternitIslandPill.setLiveOpen`):
+ * at or under this height the pill is the bare capsule, so Live counts as collapsed.
+ */
 export const ISLAND_PILL_COLLAPSED_MAX_H = 64;
 /** How often the pointer is checked against the click-taking parts while the window lets clicks through. */
 export const ISLAND_PILL_HIT_POLL_MS = 50;
@@ -223,6 +226,12 @@ export interface IslandPillWindow {
   isFrom: (sender: WebContents) => boolean;
   /** Flag off: hide and forget every report. */
   reset: () => void;
+  /**
+   * IPC `island-live:set-open` (pill page, `allternitIslandPill.setLiveOpen`): Live's card is
+   * open (the window may take focus) and whether its field is typing (focus it now). Closed:
+   * never takes focus, clicks pass through. Once called, the height fallback is off.
+   */
+  setLiveOpen: (sender: WebContents, open: unknown, typing: unknown) => void;
   /** IPC `island-bar:set-pill-hit`: the parts of the page that take clicks; the rest lets them through. */
   setHitRegions: (sender: WebContents, regions: unknown) => void;
   /** Island hotkey: open Live in the pill (it stays up with no job). False when there is no pill window here. */
@@ -246,6 +255,8 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
   let hitTimer: ReturnType<typeof setInterval> | null = null;
   let liveOpen = false;
   let typingOn = false;
+  /** The page's own signal (`setLiveOpen`); null until it calls, then it wins over the height check. */
+  let pageLive: { open: boolean; typing: boolean } | null = null;
 
   /** Clicks pass through outside `regions`; a light pointer poll flips it over the capsule. */
   function applyHit(): void {
@@ -280,7 +291,7 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
    */
   function syncFocusable(): void {
     if (!alive()) return;
-    const want = liveOpen && size.height > ISLAND_PILL_COLLAPSED_MAX_H;
+    const want = pageLive !== null ? pageLive.open : liveOpen && size.height > ISLAND_PILL_COLLAPSED_MAX_H;
     if (!want && typingOn) typingOn = false;
     win!.setFocusable(want);
     applyHit();
@@ -368,7 +379,9 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       event.preventDefault();
       next.hide();
     });
-    next.on('closed', () => { if (win === next) win = null; });
+    next.on('closed', () => { if (win === next) { win = null; pageLive = null; } });
+    // A new page load (an older ai build may never signal): back to the height fallback.
+    next.webContents.on('did-start-navigation', (_e, _url, inPlace, isMainFrame) => { if (isMainFrame && !inPlace) pageLive = null; });
     // A click in the Listening card's field focuses the pill: that is typing.
     next.on('focus', () => { if (liveOpen && !typingOn) { typingOn = true; applyHit(); sendLive(); } });
     next.on('blur', () => endTyping());
@@ -474,6 +487,23 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       syncFocusable();
       sendLive();
       recompute();
+    },
+    setLiveOpen(sender, open, typing) {
+      if (!alive() || sender !== win!.webContents) return;
+      const w = win!;
+      pageLive = { open: open === true, typing: open === true && typing === true };
+      if (pageLive.typing) {
+        typingOn = true;
+        w.setFocusable(true);
+        w.setIgnoreMouseEvents(false);
+        passThrough = false;
+        if (!w.isFocused()) { w.focus(); w.webContents.focus(); }
+      } else if (typingOn) {
+        typingOn = false;
+        if (w.isFocused()) w.blur(); // Keys go back to the app below.
+      }
+      syncFocusable();
+      sendLive();
     },
     isLive: () => liveOpen,
     setTyping,
