@@ -239,6 +239,22 @@ fn prepare_run_dirs(cfg: &Config) {
             log(&format!("cannot create {dir}"));
         }
     }
+    // The authority's private state (device accounts, signing key): /state/authority, 0700,
+    // owned by the authority service. Only on a mounted state partition; without one the
+    // authority logs "device accounts off" and fails account calls closed.
+    if std::path::Path::new("/state").is_dir() {
+        if let Some(s) = cfg.services.iter().find(|s| s.name == "authority") {
+            let dir = "/state/authority";
+            if std::fs::create_dir_all(dir).is_ok() {
+                unsafe {
+                    libc::chmod(cstr(dir).as_ptr(), 0o700);
+                    libc::chown(cstr(dir).as_ptr(), s.uid, s.gid);
+                }
+            } else {
+                log(&format!("cannot create {dir}"));
+            }
+        }
+    }
     // Shell home on the state partition, if present.
     if let Some(s) = cfg.services.iter().find(|s| s.name == "shell") {
         if let Some((_, home)) = s.env.iter().find(|(k, _)| k == "HOME") {
