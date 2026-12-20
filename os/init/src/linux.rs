@@ -1027,6 +1027,7 @@ fn tick_fallback(cfg: &Config, running: &mut Vec<Running>, fallback: &mut Option
         Ok(pid) => {
             running.push(Running { idx: t, pid, started: Instant::now() });
             say!("heal: desktop fallback {word}");
+            ci_mirror_vt(svc.tty.as_deref());
             emit(Event::Heal { action: "desktop-fallback".into(), ok: true, detail: format!("{} on {word} pid {pid}", svc.name) });
         }
         Err(e) => {
@@ -1034,6 +1035,42 @@ fn tick_fallback(cfg: &Config, running: &mut Vec<Running>, fallback: &mut Option
             emit(Event::Heal { action: "desktop-fallback".into(), ok: false, detail: format!("{} on {word}: {e}", svc.name) });
         }
     }
+}
+
+/// CI only (step 161): the recovery TUI draws on a virtual terminal, which the QEMU serial log
+/// cannot see. With `allternit.ci=1` PID 1 reads the VT's text through /dev/vcsaN (header: rows,
+/// cols, cursor x, y; then char+attribute per cell) for 25 s and prints every new non-blank row
+/// as `ci: tty1: <text>`, so the gate can match gizzi-code's version line. Not on release images
+/// (no allternit.ci=1 on their command line).
+fn ci_mirror_vt(tty: Option<&str>) {
+    let ci = std::fs::read_to_string("/proc/cmdline").map_or(false, |c| c.split_whitespace().any(|w| w == "allternit.ci=1"));
+    let Some(n) = tty.and_then(|t| t.strip_prefix("/dev/tty")).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) else { return };
+    if !ci {
+        return;
+    }
+    let (word, path) = (format!("tty{n}"), format!("/dev/vcsa{n}"));
+    std::thread::spawn(move || {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(500));
+            let Ok(b) = std::fs::read(&path) else { continue };
+            if b.len() < 4 {
+                continue;
+            }
+            let (rows, cols) = (b[0] as usize, b[1] as usize);
+            for r in 0..rows {
+                let line: String = (0..cols)
+                    .map(|c| b.get(4 + 2 * (r * cols + c)).copied().unwrap_or(b' '))
+                    .map(|ch| if (0x20..0x7f).contains(&ch) { ch as char } else { ' ' })
+                    .collect();
+                let line = line.trim().to_string();
+                if !line.is_empty() && !seen.contains(&line) {
+                    say!("ci: {word}: {line}");
+                    seen.push(line);
+                }
+            }
+        }
+    });
 }
 
 // --- event socket (plan step 158) ----------------------------------------------------------
@@ -1995,6 +2032,13 @@ pub fn run() {
             log("kernel command line adjusted the service table");
         }
     }
+    // CI only (step 161): allternit.test.crash=desktop makes `desktop` exit 1 at once. Ignored on
+    // release images (and without allternit.ci=1).
+    if let Ok(cl) = std::fs::read_to_string("/proc/cmdline") {
+        if allternit_init::cmdline::test_crash_desktop(&cl, release) && allternit_init::cmdline::crash_desktop(&mut cfg) {
+            log("ci: desktop replaced by a process that exits 1 (allternit.test.crash=desktop)");
+        }
+    }
     set_hostname(&cfg.hostname);
     let state_mounted = mount_state(&cfg, &keys, booted.esp);
     if let Some(k) = keys.test_key.as_mut() {
@@ -2048,6 +2092,41 @@ pub fn run() {
 
     start_control_socket();
     std::thread::spawn(watch_power_key);
+    // CI only (plan step 141): the QEMU gates cannot reach init.sock, so the CI image asks for
+    // one suspend 10 s after READY on its command line.
+    let ci_suspend = std::fs::read_to_string("/proc/cmdline")
+        .map(|c| allternit_init::cmdline::ci_suspend(&c))
+        .unwrap_or(false);
+    if ci_suspend {
+        log("ci: suspending once, 10 s after READY");
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(10));
+            set_action(Request::Suspend);
+        });
+    }
+
+    // CI only (plan step 149): `allternit.ci.netupdate=<url>` (with allternit.ci=1) makes init run
+    // the network update once after READY, then reboot into the new slot when it succeeds.
+    let ci_netupdate = std::fs::read_to_string("/proc/cmdline")
+        .ok()
+        .and_then(|c| allternit_init::cmdline::ci_netupdate(&c));
+    if let Some(base) = ci_netupdate {
+        log(&format!("ci: network update from {base}"));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            let status = Command::new("/usr/lib/allternit/allternit-update")
+                .args(["--fetch", "ci", "--base", &base])
+                .status();
+            match status {
+                Ok(s) if s.success() => {
+                    log("ci: network update installed, rebooting");
+                    set_action(Request::Reboot);
+                }
+                Ok(s) => log(&format!("ci: network update did not install ({s})")),
+                Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
+            }
+        });
+    }
 
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     // Step 158: services the heal loop stopped (never restarted until reboot), and a desktop

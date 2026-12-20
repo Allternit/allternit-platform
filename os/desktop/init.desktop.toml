@@ -1,0 +1,132 @@
+# AllternitOS desktop service table (plan step 121; D2 cage, D6 the Desktop runs allternit-api,
+# D7 ALLTERNIT_OS_HOST=1). `mkimage --desktop` installs this file as /etc/allternit/init.toml in
+# both system slots. Format: os/init/src/config.rs (path + args are separate argv entries, so the
+# space in "/opt/Allternit Desktop/allternit" is kept inside one quoted array element).
+#
+# Written for the vm target. mkimage --target pc removes `, "--disable-gpu"` and
+# `"WLR_RENDERER=pixman", ` (real GPUs use wlroots' GLES2 renderer); keep both spelled exactly so.
+#
+# Ids (mkimage writes the same table to /etc/passwd and /etc/group and checks this file against
+# it): desktop uid/gid 903; groups video 44, input 105, audio 29, seat 106; messagebus 107.
+
+hostname = "allternit-os"
+state_device = "/dev/vda4"
+state_mount = "/state"
+state_fstype = "ext4"
+
+[[service]]
+name = "authority"
+path = "/usr/lib/allternit/authority"
+args = ["--socket", "/run/allternit/authority.sock"]
+uid = 900
+gid = 900
+restart = "always"
+
+[[service]]
+name = "model"
+path = "/usr/bin/dash"
+args = ["/usr/lib/allternit/model-start", "-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
+uid = 901
+gid = 901
+# Step 152: model-start picks Vulkan (video group for /dev/dri) or the static CPU build and logs
+# `model backend=<vulkan|cpu> device=<name>`. Mesa's shader cache is off (no writable HOME).
+groups = ["44"]
+env = ["HOME=/tmp", "MESA_SHADER_CACHE_DISABLE=true"]
+restart = "on-failure"
+after = ["authority"]
+
+# As in the default table, except it does not power off when it exits cleanly: the desktop keeps
+# running. Its clean exit still confirms the boot slot (init's health service is "shell").
+[[service]]
+name = "shell"
+path = "/usr/lib/allternit/shell"
+args = []
+uid = 902
+gid = 902
+env = ["HOME=/state/shell", "TERM=xterm-256color", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "ALLTERNIT_MODEL_URL=http://127.0.0.1:8080"]
+restart = "never"
+after = ["authority", "model"]
+poweroff_on_clean_exit = false
+
+# System bus (D5: iwd and bluez need it later). Starts as root and drops to messagebus per
+# /usr/share/dbus-1/system.conf. /run is a fresh tmpfs, so /run/dbus is made first.
+[[service]]
+name = "dbus"
+path = "/usr/bin/dash"
+args = ["-c", "mkdir -p /run/dbus && exec /usr/bin/dbus-daemon --system --nofork --nopidfile --nosyslog"]
+uid = 0
+gid = 0
+restart = "always"
+
+# Seat broker (D4): opens DRM and input devices for cage. The socket is group seat (106).
+# SEATD_VTBOUND=0: cage is the only seat user; seatd does not bind to VT switching.
+[[service]]
+name = "seatd"
+path = "/usr/bin/seatd"
+args = ["-g", "seat"]
+uid = 0
+gid = 0
+env = ["SEATD_VTBOUND=0"]
+restart = "always"
+
+# Step 141: one-shot hardware probe (os/hwcheck). Prints the `hw:` lines to the console and exits;
+# it is not restarted and does not power off. init does coldplug before it starts any service, so
+# the sysfs it reads is populated. `desktop` runs after it.
+[[service]]
+name = "hwcheck"
+path = "/usr/lib/allternit/hwcheck"
+args = []
+uid = 0
+gid = 0
+restart = "never"
+
+# Bluetooth daemon (plan 137a, bluez from the userland): root, after the system bus. No unit files;
+# it idles when there is no controller.
+[[service]]
+name = "bluetoothd"
+path = "/usr/libexec/bluetooth/bluetoothd"
+args = ["--nodetach"]
+uid = 0
+gid = 0
+restart = "on-failure"
+after = ["dbus"]
+
+# The released Desktop under cage (D1, D2). -D: wlroots debug log on the console, which is how
+# the CI boot sees the first xdg toplevel. cage retries through init until seatd is up.
+[[service]]
+name = "desktop"
+path = "/usr/bin/cage"
+args = ["-D", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu"]
+uid = 903
+gid = 903
+groups = ["44", "105", "29", "106"]
+env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
+restart = "on-failure"
+after = ["authority", "seatd", "dbus", "hwcheck"]
+
+# Step 158/161: the heal, improve and learn loops. uid/gid 904, supplementary group 903 only so it
+# can reach the two root:903 sockets (init.sock, events.sock); init checks the peer uid. /state/loops
+# and /state/inbox are created for it by init. Heal acts only through PID 1.
+[[service]]
+name = "loops"
+path = "/usr/lib/allternit/allternit-loops"
+args = ["run"]
+uid = 904
+gid = 904
+groups = ["903"]
+restart = "always"
+after = ["authority"]
+
+# Step 158/161: the fallback when the desktop keeps crashing. Not started at boot: PID 1 starts it
+# on `heal-desktop-fallback` and prints `heal: desktop fallback tty1`. Prints gizzi-code's version
+# first, then the TUI. Needs a VT (CONFIG_VT=y in the vm and pc kernels).
+[[service]]
+name = "recovery-tui"
+path = "/usr/bin/dash"
+args = ["-c", "/usr/bin/gizzi-code --version; exec /usr/bin/gizzi-code"]
+uid = 903
+gid = 903
+tty = "/dev/tty1"
+env = ["HOME=/state/desktop", "TERM=linux", "LANG=C.UTF-8"]
+restart = "on-failure"
+manual = true

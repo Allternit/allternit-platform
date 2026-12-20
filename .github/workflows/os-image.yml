@@ -28,6 +28,32 @@ name: os-image
 # hardware (q35, AHCI then NVMe disk, e1000e, qemu-xhci + usb-kbd, std VGA). It requires the same
 # serial lines as the vm job plus "init: partition state: /dev/vda4 -> /dev/" (PID 1 found the
 # GPT partitions by name on the non-virtio disk). The vm job above is unchanged.
+# Step 115: the boot job converts the fresh vm disk (before any test boot) to qcow2 with zstd
+# cluster compression and uploads it as os-disk-vm (3-day retention) for the Incus test VM
+# (os/image/incus/aos-test.sh takes a .qcow2 as is).
+# Step 121 (gate G4a): the boot-desktop job resolves the pinned Debian userland
+# (os/userland/resolve.sh), fetches the pinned Desktop .deb and gizzi-code (os/desktop/fetch.sh,
+# the .deb cached by its sha256), builds `mkimage --desktop` under /mnt, and boots it in QEMU with
+# virtio-vga + virtio keyboard/tablet and a QMP socket (qemu-boot.sh --desktop). It gates on
+# READY and on the QMP screendump d2-screendump.png having more than 64 distinct colours (the
+# Desktop window under cage). "desktop: window shown" is reported, not gated, until the Desktop
+# release from plan step 124 is pinned (step 127). Step 141 adds the hardware gates: the image is built
+# with --ci (init suspends once 10 s after READY), QEMU gets intel-hda + hda-duplex, a two-head
+# virtio-vga and an swtpm TPM 2.0; the job gates on power: resumed (QMP system_wakeup), both
+# screendumps non-blank, the four hw: lines and, last, init: power key (QMP system_powerdown). The boot and boot-pc jobs are unchanged by it.
+# Step 149 adds the boot-netupdate job: the vm image is built with --ci-net-update (allternit.ci=1
+# allternit.ci.netupdate=http://10.0.2.2:8099) and --version 1; qemu-boot.sh --net-update serves a
+# signed version 2 channel with python http.server, the guest runs allternit-update --fetch ci once
+# after READY and reboots. Required serial lines: update: fetched version=2, slot: booting slot=b,
+# slot: confirmed slot=b, then (channel at version 1) update: refused reason=rollback.
+# Steps 143 + 147 (gate G-install) add the boot-install job: `mkimage --target pc --live --ci-install`
+# builds the live image (UKI command line allternit.live=1 allternit.state=none allternit.ci=1
+# allternit.install=auto; a second UKI for the installed disk on the ESP; the installer and a static
+# mke2fs from Alpine's e2fsprogs-static as mkfs.ext4 in the slots). qemu-boot.sh --install boots it as
+# a usb-storage disk beside a blank NVMe disk with an swtpm TPM 2.0: `install: done target=/dev/nvme0n1`,
+# `cryptsetup luksDump` on the installed state, then the NVMe disk alone (`slot: booting slot=a`,
+# `state: tpm unseal ok`, READY, `slot: confirmed slot=a`), then a negative boot under OVMF with a
+# different db key: `state: tpm policy mismatch` and the recovery prompt, never `state: luks open ok`.
 # Reads no repo or org secrets, deploys nothing.
 
 on:
@@ -65,7 +91,7 @@ jobs:
             musl-tools qemu-system-x86 ovmf \
             build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
             systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
-            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx qemu-utils
           # virt-fw-vars enrolls the test keys into a copy of the OVMF vars.
           pipx install virt-firmware
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -119,6 +145,32 @@ jobs:
         run: |
           sh os/tools/mkimage/mkimage.sh \
             --llama os/target/llama/llama-server --model os/target/model/model.gguf
+
+      # Step 115: the fresh disk (no test boot has touched its boot state yet), for the Incus VM.
+      - name: Convert the vm disk to qcow2 with zstd clusters (step 115)
+        run: |
+          I=os/target/image
+          qemu-img convert -f raw -O qcow2 -c -o compression_type=zstd $I/allternit-os.img $I/allternit-os.qcow2
+          qemu-img info $I/allternit-os.qcow2
+          (cd $I && sha256sum allternit-os.qcow2 > allternit-os.qcow2.sha256 && cat allternit-os.qcow2.sha256)
+
+      - name: Upload the vm disk (os-disk-vm, step 115)
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-disk-vm
+          path: |
+            os/target/image/allternit-os.qcow2
+            os/target/image/allternit-os.qcow2.sha256
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Print the desktop kernel symbols from the built .config (step 118)
+        run: |
+          C=os/target/image/kbuild/.config
+          for s in VT VT_CONSOLE FRAMEBUFFER_CONSOLE DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE; do
+            grep -x "CONFIG_$s=y" "$C" || { echo "MISSING CONFIG_$s=y in $C" >&2; exit 1; }
+          done
 
       - name: Verify provenance (signatures, reproducibility, SBOM)
         run: |
@@ -197,6 +249,99 @@ jobs:
           path: os/target/image/provenance/
           if-no-files-found: warn
 
+  boot-netupdate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools qemu-system-x86 ovmf \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx qemu-utils zstd curl
+          # virt-fw-vars enrolls the test keys into a copy of the OVMF vars.
+          pipx install virt-firmware
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache kernel source and build tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            os/target/image/cache
+            os/target/image/kbuild
+          key: os-kernel-${{ hashFiles('os/image/kernel/VERSION', 'os/image/kernel/x86_64-vm.config') }}
+
+      - name: Cache static llama-server
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama/llama-server
+          key: os-llama-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama.sh') }}
+
+      - name: Build static llama-server
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama.sh
+
+      - name: Cache the model GGUF
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/model/model.gguf
+          key: os-model-${{ hashFiles('os/model/MODEL') }}
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          if [ ! -f os/target/model/model.gguf ]; then
+            curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+            mv os/target/model/model.gguf.part os/target/model/model.gguf
+          fi
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      # Step 149: the vm image with allternit.ci.netupdate on its UKI command line, version 1.
+      - name: Build the image (--ci-net-update, version 1)
+        run: |
+          sh os/tools/mkimage/mkimage.sh --version 1 --ci-net-update http://10.0.2.2:8099 \
+            --llama os/target/llama/llama-server --model os/target/model/model.gguf
+
+      - name: Check for /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "no /dev/kvm: the boot steps fall back to TCG"
+
+      # Step 149: the runner serves a signed version 2 at http://10.0.2.2:8099/ci/, the guest runs
+      # allternit-update --fetch ci once after READY, reboots into b and confirms it; then the
+      # channel serves version 1 and the update is refused as a rollback.
+      - name: Network update installs into slot b, boots, confirms; a lower version is refused (step 149)
+        run: sh os/tools/mkimage/qemu-boot.sh --net-update
+
+      - name: Upload serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-serial-log-netupdate
+          path: |
+            os/target/image/serial-net-update-1.log
+            os/target/image/serial-net-update-2.log
+            os/target/image/serial-net-update-3.log
+            os/target/image/net-update-http.log
+          if-no-files-found: warn
+
   boot-pc:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -261,6 +406,13 @@ jobs:
           sh os/tools/mkimage/mkimage.sh --target pc --out os/target/image-pc \
             --llama os/target/llama/llama-server --model os/target/model/model.gguf
 
+      - name: Print the desktop kernel symbols from the built .config (step 118, pc)
+        run: |
+          C=os/target/image-pc/kbuild/.config
+          for s in VT VT_CONSOLE FRAMEBUFFER_CONSOLE DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE BT BT_HCIBTUSB BT_INTEL BT_RTL; do
+            grep -x "CONFIG_$s=y" "$C" || { echo "MISSING CONFIG_$s=y in $C" >&2; exit 1; }
+          done
+
       - name: Verify provenance and firmware (signatures, SBOM, licences, reproducibility)
         run: |
           P=os/target/image-pc/provenance
@@ -317,4 +469,408 @@ jobs:
             os/target/image-pc/provenance/
             os/target/image-pc/firmware/firmware.list
             os/target/image-pc/firmware/groups.tsv
+          if-no-files-found: warn
+
+  # Step 121 (gate G4a): the released Desktop under cage in the image, judged by a screendump.
+  boot-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      AOS: /mnt/aos
+    steps:
+      - uses: actions/checkout@v4
+
+      # The desktop image is about 3 GB per slot, built twice (A/B) plus the disk: work on /mnt
+      # and drop the preinstalled SDKs we never use.
+      - name: Free disk
+        run: |
+          df -h / /mnt
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null || true
+          sudo mkdir -p "$AOS"
+          sudo chown "$(id -u):$(id -g)" "$AOS"
+          df -h / /mnt
+
+      - name: Install build and boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools qemu-system-x86 ovmf \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx \
+            mmdebstrap debian-archive-keyring dpkg-dev shellcheck swtpm swtpm-tools
+          pipx install virt-firmware
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: shellcheck
+        run: shellcheck os/tools/mkimage/mkimage.sh os/tools/mkimage/qemu-boot.sh os/provenance/provenance.sh os/userland/resolve.sh os/desktop/fetch.sh os/model/build-llama-vulkan.sh os/model/model-start.sh
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache kernel source and build tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/aos/image/cache
+            /mnt/aos/image/kbuild
+          key: os-desktop-kernel-${{ hashFiles('os/image/kernel/VERSION', 'os/image/kernel/x86_64-vm.config') }}
+
+      - name: Cache static llama-server
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama/llama-server
+          key: os-llama-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama.sh') }}
+
+      - name: Build static llama-server
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama.sh
+
+      # Step 152: dynamic Vulkan llama-server, built in debian:trixie on the userland's snapshot.
+      - name: Cache the Vulkan llama-server
+        id: llama-vk-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama-vulkan/llama-server-vulkan
+          key: os-llama-vulkan-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama-vulkan.sh', 'os/userland/PACKAGES') }}
+
+      - name: Build llama-server-vulkan (container on the userland snapshot)
+        if: steps.llama-vk-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama-vulkan.sh
+
+      - name: Cache the model GGUF
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/model/model.gguf
+          key: os-model-${{ hashFiles('os/model/MODEL') }}
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          if [ ! -f os/target/model/model.gguf ]; then
+            curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+            mv os/target/model/model.gguf.part os/target/model/model.gguf
+          fi
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      # The os-userland workflow's resolve step (plan step 117), same script.
+      - name: Resolve the userland
+        run: |
+          sudo os/userland/resolve.sh "$AOS/userland"
+          cat "$AOS/userland/denylist.txt"
+          echo "lock rows: $(wc -l < "$AOS/userland/packages.lock")"
+
+      - name: Read the Desktop deb pin
+        id: pin
+        run: echo "sha=$(sed -n 's/^SHA256=//p' os/desktop/DESKTOP | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Desktop deb by its sha256
+        uses: actions/cache@v4
+        with:
+          path: /mnt/aos/desktop-cache
+          key: desktop-deb-${{ steps.pin.outputs.sha }}
+
+      # The os-userland workflow's desktop-fetch step (plan step 120), same script.
+      - name: Fetch, verify and unpack the Desktop and gizzi-code
+        run: os/desktop/fetch.sh "$AOS/desktop-out" "$AOS/desktop-cache"
+
+      - name: Build the desktop image (mkimage --desktop)
+        run: |
+          sh os/tools/mkimage/mkimage.sh --desktop --ci --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" \
+            --out "$AOS/image" --skip-repro-check \
+            --llama os/target/llama/llama-server --llama-vulkan os/target/llama-vulkan/llama-server-vulkan \
+            --model os/target/model/model.gguf
+          ls -l "$AOS/image"
+          df -h / /mnt
+
+      - name: Drop the input trees (both slots carry them now)
+        run: |
+          sudo rm -rf "$AOS/userland/tree" "$AOS/userland/debs" "$AOS/userland/work" "$AOS/desktop-out/desktop" "$AOS/desktop-out/gizzi"
+          df -h /mnt
+
+      - name: Check the SBOM rows (userland lock, Desktop and gizzi-code pins)
+        run: |
+          P=$AOS/image/provenance
+          for n in a b; do
+            sh os/provenance/provenance.sh verify "$P/update-pub.pem" "$P/manifest-$n.json" "$P/manifest-$n.sig"
+          done
+          ROWS=$(wc -l < "$AOS/userland/packages.lock")
+          jq -e --argjson r "$ROWS" '[.packages[] | select(.SPDXID | startswith("SPDXRef-deb-"))] | length == $r' "$P/sbom.spdx.json"
+          DSHA=$(sed -n 's/^SHA256=//p' os/desktop/DESKTOP | head -n1)
+          GSHA=$(sed -n 's/^SHA256=//p' os/desktop/GIZZI | head -n1)
+          jq -e --arg s "$DSHA" '.packages[] | select(.name == "allternit-desktop" and .checksums[0].checksumValue == $s)' "$P/sbom.spdx.json"
+          jq -e --arg s "$GSHA" '.packages[] | select(.name == "gizzi-code" and .checksums[0].checksumValue == $s)' "$P/sbom.spdx.json"
+          if grep -l 'PRIVATE KEY' "$P"/* 2>/dev/null; then echo 'private key material in provenance folder'; exit 1; fi
+
+      - name: Check for /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "no /dev/kvm: the boot step falls back to TCG (long limit)"
+
+      - name: Boot the desktop image in QEMU (READY, suspend and wakeup, screendumps, hw lines, power key)
+        run: sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --desktop
+
+      - name: Both screendumps have more than 64 distinct colours (gate G4a, head 0 and head 1)
+        run: |
+          python3 - "$AOS/image/d2-screendump.png" "$AOS/image/d2-screendump-head1.png" <<'EOF'
+          import struct, sys, zlib
+          def colours(path):
+              d = open(path, "rb").read()
+              assert d[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+              i, idat, w = 8, b"", 0
+              while i < len(d):
+                  n, t = struct.unpack(">I4s", d[i:i + 8]); body = d[i + 8:i + 8 + n]; i += 12 + n
+                  if t == b"IHDR":
+                      w, h, depth, ctype, _, _, inter = struct.unpack(">IIBBBBB", body)
+                      assert depth == 8 and ctype in (2, 6) and inter == 0, "need 8-bit RGB/RGBA, not interlaced"
+                      bpp = 3 if ctype == 2 else 4
+                  elif t == b"IDAT":
+                      idat += body
+              raw, stride, prev, seen, p = zlib.decompress(idat), w * bpp, bytearray(w * bpp), set(), 0
+              for _ in range(h):
+                  f, line = raw[p], bytearray(raw[p + 1:p + 1 + stride]); p += 1 + stride
+                  for x in range(stride):
+                      a = line[x - bpp] if x >= bpp else 0; b = prev[x]; c = prev[x - bpp] if x >= bpp else 0
+                      if f == 1: line[x] = (line[x] + a) & 255
+                      elif f == 2: line[x] = (line[x] + b) & 255
+                      elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+                      elif f == 4:
+                          pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                          line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+                  seen.update(bytes(line[k:k + 3]) for k in range(0, stride, bpp))
+                  prev = line
+              return w, h, len(seen)
+          bad = []
+          for path in sys.argv[1:]:
+              w, h, n = colours(path)
+              print("%s: %dx%d, %d distinct colours" % (path.rsplit("/", 1)[-1], w, h, n))
+              if n <= 64:
+                  bad.append("%s has %d distinct colours (<= 64): blank" % (path, n))
+          sys.exit("; ".join(bad) if bad else 0)
+          EOF
+
+      # Step 141: the serial lines the boot step already waited for, shown again as their own gate.
+      - name: Hardware lines and power lines are in the serial log (step 141)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          for l in 'hw: audio cards=1' 'hw: drm outputs=2' 'hw: input keyboard=1 pointer=1' 'hw: tpm present=1' 'power: suspending' 'power: resumed' 'init: power key'; do
+            grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; exit 1; }
+          done
+          grep -F 'hw: ' "$L" || true
+
+      # Step 152: --ci puts allternit.ci=1 on the command line, which makes model-start accept Mesa's
+      # lavapipe (llvmpipe) as the Vulkan device, so this proves the Vulkan path without a GPU.
+      - name: Model backend is Vulkan on lavapipe and the shell tool call works (step 152)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          for l in 'model backend=vulkan device=llvmpipe' 'shell-tool-call ok'; do
+            grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; grep -F 'model backend=' "$L" || true; exit 1; }
+          done
+
+      # Step 161: the improve and learn loops, run on the runner (not in the guest) against the very
+      # musl binary mkimage put in the image (`allternit-loops`). The guest has no pack or llama
+      # engine for improve yet (only --fake-engine runs), so nothing is lost by running it here.
+      - name: Loops improve (rejected, promoted) and learn dry-run (step 161)
+        run: |
+          B=os/target/x86_64-unknown-linux-musl/release/allternit-loops
+          test -x "$B" || { echo "no $B (mkimage builds the os workspace)"; find os/target -name allternit-loops 2>/dev/null | head; exit 1; }
+          W=$(mktemp -d)
+          "$B" improve --fake-engine --candidate worse --receipts "$W/r1.jsonl" | tee "$W/worse.txt" || true
+          grep -F 'improve: rejected' "$W/worse.txt" || { echo 'MISSING: improve: rejected'; exit 1; }
+          "$B" improve --fake-engine --candidate better --receipts "$W/r2.jsonl" | tee "$W/better.txt"
+          grep -F 'improve: promoted slot=b' "$W/better.txt" || { echo 'MISSING: improve: promoted slot=b'; exit 1; }
+          "$B" learn --dry-run --out "$W/learn" --receipts "$W/r3.jsonl" | tee "$W/learn.txt"
+          grep -F 'learn: dry-run plan ok' "$W/learn.txt" || { echo 'MISSING: learn: dry-run plan ok'; exit 1; }
+          # The loops binary and the eval suite are in the image build input too.
+          test -s os/model/pack/evals/base.jsonl
+          {
+            echo '### os-image loops CLI (step 161)'
+            echo
+            echo '- run on the runner against the musl build, not in the guest'
+            grep -hE '^(improve|learn): (rejected|promoted|dry-run)' "$W"/*.txt | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Step 161: second boot of the same disk with allternit.test.crash=desktop (a second signed UKI
+      # that mkimage --ci builds; never on a --release image). `desktop` exits 1 at once, heal sees
+      # three crashes in five minutes, holds it, starts recovery-tui on tty1 (the vm kernel has a
+      # VT since this step), and gizzi-code's version is read off the VT.
+      - name: Boot the crash image (desktop crashes, heal falls back to the Gizzi TUI) (step 161)
+        run: |
+          df -h /mnt
+          sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --crash-desktop
+
+      - name: Crash boot serial lines, in order (step 161)
+        run: |
+          L=$AOS/image/serial-crash.log
+          grep -F 'heal: desktop fallback tty1' "$L" | head -n1 || { echo 'MISSING serial line: heal: desktop fallback tty1'; exit 1; }
+          grep -E 'ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+' "$L" | head -n1 || { echo 'MISSING gizzi-code version line on tty1'; exit 1; }
+          H=$(grep -nF 'heal: desktop fallback tty1' "$L" | head -n1 | cut -d: -f1)
+          V=$(grep -nE 'ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+' "$L" | head -n1 | cut -d: -f1)
+          test "$V" -gt "$H" || { echo "version line ($V) before fallback line ($H)"; exit 1; }
+          # A release image must never carry the switch: the crash UKI is a separate file, the
+          # shipped UKI's command line does not have it.
+          strings "$AOS/image/allternit-os.efi" | grep -F 'allternit.test.crash' && { echo 'crash switch in the normal UKI'; exit 1; } || true
+
+      - name: Summary of what the job did not check
+        if: always()
+        run: |
+          {
+            echo '### os-image boot-desktop: not checked (no PC)'
+            echo
+            echo '- battery: not checked (no PC)'
+            echo '- backlight: not checked (no PC)'
+            echo '- real Bluetooth: not checked (no PC)'
+            echo '- speakers: not checked (no PC)'
+            echo '- Vulkan on a real GPU (AMD, Intel): not checked (no PC); NVIDIA: held (G-legal)'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).
+      - name: 'Report the "desktop: window shown" line'
+        if: always()
+        run: |
+          if grep -F 'desktop: window shown' "$AOS/image/serial-desktop.log"; then
+            echo "desktop: window shown = yes"
+          else
+            echo "desktop: window shown = no (expected until the step 124 Desktop release is pinned)"
+          fi
+          grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
+
+      - name: Upload the screendump and serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-desktop-boot
+          path: |
+            /mnt/aos/image/d2-screendump.png
+            /mnt/aos/image/d2-screendump-head1.png
+            /mnt/aos/image/d2-screendump.txt
+            /mnt/aos/image/serial-desktop.log
+          if-no-files-found: warn
+
+      # Public files only: SBOM (with the userland and Desktop rows), signed manifests, public keys.
+      - name: Upload provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-desktop-provenance
+          path: /mnt/aos/image/provenance/
+          if-no-files-found: warn
+
+  # Steps 143 + 147 (gate G-install): live USB image installs onto a blank NVMe disk; the TPM unseals
+  # the state key on the installed boot and refuses it under a different Secure Boot db key.
+  boot-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools qemu-system-x86 ovmf swtpm \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx util-linux
+          pipx install virt-firmware
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache kernel source, build tree and firmware tarball
+        uses: actions/cache@v4
+        with:
+          path: |
+            os/target/image-install/cache
+            os/target/image-install/kbuild
+          key: os-install-kernel-${{ hashFiles('os/image/kernel/VERSION', 'os/image/kernel/x86_64-vm.config', 'os/image/kernel/x86_64-pc.config', 'os/image/firmware/LINUX_FIRMWARE', 'os/image/firmware/MANIFEST') }}
+
+      - name: Cache static llama-server
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama/llama-server
+          key: os-llama-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama.sh') }}
+
+      - name: Build static llama-server
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama.sh
+
+      - name: Cache the model GGUF
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/model/model.gguf
+          key: os-model-${{ hashFiles('os/model/MODEL') }}
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          if [ ! -f os/target/model/model.gguf ]; then
+            curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+            mv os/target/model/model.gguf.part os/target/model/model.gguf
+          fi
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      # The installer formats the new state with mkfs.ext4; the slot is static musl only, so the
+      # binary is Alpine's statically linked mke2fs (e2fsprogs-static), taken from the alpine:3.20 image.
+      - name: Static mke2fs for the installer (mkfs.ext4)
+        run: |
+          mkdir -p os/target/mke2fs
+          docker run --rm -v "$PWD/os/target/mke2fs:/out" alpine:3.20 sh -c \
+            'apk add --no-cache e2fsprogs-static >/dev/null && f=$(apk info -L e2fsprogs-static | grep "mke2fs.static$" | head -n1) && test -n "$f" && cp "/$f" /out/mkfs.ext4 && chmod 755 /out/mkfs.ext4'
+          file os/target/mke2fs/mkfs.ext4
+          file os/target/mke2fs/mkfs.ext4 | grep -Eqi 'statically linked|static-pie linked'
+          sha256sum os/target/mke2fs/mkfs.ext4
+
+      # The live image: llama-server in the slot (the installed disk shares the slots), no GGUF on
+      # it (the installer makes a fresh state; the gate copies the model into it from the host).
+      - name: Build the live image (--live --ci-install)
+        run: |
+          sh os/tools/mkimage/mkimage.sh --target pc --out os/target/image-install --live --ci-install \
+            --mkfs-ext4 os/target/mke2fs/mkfs.ext4 --llama os/target/llama/llama-server
+          grep -E '^(LIVE|CI_INSTALL)=1' os/target/image-install/boot.env
+
+      - name: Check for /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "no /dev/kvm: the boot steps fall back to TCG (long limit)"
+
+      # Gate G-install. Phase 1: `install: done target=/dev/nvme0n1`. Then luksDump of the installed
+      # state. Phase 2: `slot: booting slot=a` ... `state: tpm unseal ok` ... READY ... `slot: confirmed
+      # slot=a` from the NVMe disk. Phase 3: different db key, `state: tpm policy mismatch` + recovery
+      # prompt, never `state: luks open ok`.
+      - name: Install from the live USB onto NVMe, boot it, TPM unseal and negative boot (steps 143, 147)
+        run: sh os/tools/mkimage/qemu-boot.sh --out os/target/image-install --install --install-model os/target/model/model.gguf
+
+      - name: Upload serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-install-serial-log
+          path: |
+            os/target/image-install/serial-install-1.log
+            os/target/image-install/serial-install-2.log
+            os/target/image-install/serial-install-3.log
+            os/target/image-install/install-luksdump.txt
           if-no-files-found: warn

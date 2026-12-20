@@ -144,6 +144,58 @@ allternit-update --image system-b.img --manifest manifest-b.json --sig manifest-
 `--device PATH --offset BYTES --slot-bytes N --state FILE` let CI write a slot inside a raw
 disk image with the same code (`qemu-boot.sh --bad-update`).
 
+### Updates over the network (step 148)
+
+```sh
+allternit-update --fetch stable [--base https://host/path] [--tries 3]
+```
+
+Reads `<base>/<channel>/latest.json` (default base: the GitHub releases download URL of
+`Allternit/allternit-platform`, the channel is the release tag; D12), then:
+
+1. **Rollback check first.** The version is a monotonic integer (`7` or `"v7"`). It must be
+   greater than the running version, which is the integer in the active slot's installed
+   `manifest-<slot>.json` on the ESP (the no-TPM fallback in D12; the step 146 TPM NV counter is
+   not read yet). Otherwise: `update: refused reason=rollback`, nothing downloaded or written.
+   The same check runs again on the signed manifest's version, which must equal latest.json's.
+2. Downloads the manifest and its signature, verifies them (same code as the file form).
+3. Downloads the zstd parts (each under 2 GiB, joined in order as one stream), checks each
+   part's size and SHA-256 as it streams, decompresses on the fly into the inactive slot, then
+   checks the decompressed image's sha256 and size against the signed manifest. The slot is
+   written before the last check, but the boot state is not touched until it passes, so the
+   running slot stays the fallback. The dm-verity root in the signed manifest is checked by
+   PID 1 at boot, as for the file form.
+4. Installs the manifest and sets the boot state (new slot active, unconfirmed, tries 3), then
+   prints `update: fetched version=<v>`.
+
+`latest.json`: `version`, `manifest_url`, `sig_url`, `parts: [{url, sha256, size}]`; URLs may be
+relative to `<base>/<channel>/`; `slots.<a|b>` may override the manifest and parts for one slot.
+Transport is https only. Plain http is refused unless `allternit.ci=1` is on the kernel command
+line (the CI channel at http://10.0.2.2, step 149). HTTP is `ureq` with rustls and bundled
+roots; zstd is the `zstd` crate (C library built by the musl cc). `--fetch` does not take
+`--uki`: kernel updates still use the file form.
+
+### CI gate: network update (step 149)
+
+The `boot-netupdate` job in `os-image.yml` builds the vm image with
+`mkimage --version 1 --ci-net-update http://10.0.2.2:8099` (the UKI command line gets
+`allternit.ci=1 allternit.ci.netupdate=<url>`; `--version N` sets the manifest version as the
+monotonic integer `--fetch` compares, default `os-<commit>`). Init honours `allternit.ci.netupdate`
+only together with `allternit.ci=1`: once, 5 s after READY, it runs
+`allternit-update --fetch ci --base <url>` and reboots when that succeeds. `qemu-boot.sh --net-update`
+then serves channel `ci` with `python3 -m http.server` on 127.0.0.1 (the guest sees it at
+10.0.2.2, QEMU user networking). Version 2 is slot B as built (so the dm-verity root on the UKI
+still matches) with the manifest version raised to 2 and re-signed with the TEST update key,
+zstd-compressed and split into 64 MiB parts, plus `latest.json`. Three boots of one disk copy:
+
+1. slot a active + confirmed: `update: fetched version=2`, then the guest reboots.
+2. `slot: booting slot=b`, `verity: ok slot=b`, `slot: confirmed slot=b`.
+3. the channel now serves version 1: `update: refused reason=rollback`, slot b stays active.
+
+Serial logs: `serial-net-update-{1,2,3}.log` (artifact `os-serial-log-netupdate`). Needs `zstd`,
+`jq`, `openssl`, `python3`, `curl` on the runner. Not checked: https, the TPM NV counter, real
+network hardware.
+
 ## LUKS2 state: TEST KEY WARNING
 
 **The state key is a TEST ONLY key and protects nothing.** mkimage.sh makes a random 64-byte
@@ -300,7 +352,7 @@ drivers probe before the slot is mounted) and of the system slot (loads after th
 licences are in `/usr/share/licenses/linux-firmware`. The SBOM gets the tag + tarball sha256, one
 package per group with a hash of its file list, and each licence as a `LicenseRef` with the text.
 The tree is capped by `FW_MAX_MB` (UKI size follows it); the PC ESP is sized to the UKI.
-Not included: GuC/HuC, other AMD families, Bluetooth, `regulatory.db` (Wi-Fi uses the built-in
+Bluetooth (Intel `ibt-*`, Realtek `rtl_bt/*`) is in `MANIFEST` since step 137a. Not included: GuC/HuC, other AMD families, `regulatory.db` (Wi-Fi uses the built-in
 world regulatory domain). Add a line to `MANIFEST` for more.
 
 **Boot to the shell.** On the PC target the shell service is the same boot shell loop as the VM
@@ -315,7 +367,21 @@ in the slot (built from a pinned source, verity-covered like the rest), `tty1` w
 **Wi-Fi is driver + firmware only.** Nothing in the image brings a Wi-Fi link up (no wpa_supplicant
 or iwd). Wired NICs are probed (the kernel logs the link) but init only brings loopback up, as on the VM: no NIC gets an address yet.
 
+**Userland additions (step 137a, `userland/PACKAGES`).** `bluez` (the init service for
+`bluetoothd --nodetach`, root, after dbus, goes into the desktop init config in step 141; no
+service file exists on this branch), `mesa-vulkan-drivers` + `libvulkan1` (adds libllvm19: image size grows
+by roughly 100 MB or more, read `sizes.txt` from the os-userland run) and `alsa-utils` (`amixer`). Nothing runs dpkg postinst; the
+kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel gets btusb/btintel/btrtl
+(not part of this step).
+
 **GPU userland** is separate: see `image/drivers/README.md` (Vulkan Mesa first, NVIDIA optional).
+
+**Vulkan model server (step 152).** The desktop image carries `llama-server-vulkan` (dynamic glibc, built in a
+debian:trixie container on the userland snapshot by `model/build-llama-vulkan.sh`) beside the static CPU build.
+The `model` service runs `model/model-start.sh`, which asks `llama-server-vulkan --list-devices` and starts the
+Vulkan build on a real GPU, else the CPU build, logging `model backend=<vulkan|cpu> device=<name>`. Software
+Vulkan (lavapipe/llvmpipe) is used only when the kernel command line has `allternit.ci=1` (CI gate: `model
+backend=vulkan device=llvmpipe`). NVIDIA is held (legal gate); real AMD/Intel GPUs: not checked.
 
 **Real hardware: not checked.** CI boots the PC image on emulated PC devices: `qemu-boot.sh
 --disk-bus ahci|nvme` (q35, e1000e, qemu-xhci + usb-kbd + usb-mouse, std VGA, OVMF Secure
@@ -387,8 +453,18 @@ a user image with either flag.
 **Step 146:** after the state is written, the installer seals the volume key to the TPM when
 there is one and writes `allternit/state.tpm2` on the new ESP (or removes a copied one when there
 is none); PID 1 unseals it, or asks for this keyslot's passphrase (see "State key: TPM and
-recovery"). The installer binary and `mkfs.ext4` are not in the
-system slot yet (step 143's mkimage change). Real hardware: not checked.
+recovery").
+Step 143: every slot carries `/usr/lib/allternit/allternit-install` (linked at `/usr/bin/`), and
+`mkimage --mkfs-ext4 F` adds a static mke2fs as `/usr/lib/allternit/mkfs.ext4` (linked at
+`/usr/sbin/`). `mkimage --target pc --live` builds the live medium (`allternit.live=1
+allternit.state=none` on the UKI, no state opened, a second UKI for the installed disk at
+`allternit/install/BOOTX64.EFI` on the ESP); `--ci-install` adds `allternit.ci=1
+allternit.install=auto` and an installer service. CI job `boot-install` (gate G-install, steps
+143 + 147) runs it with `qemu-boot.sh --install`: live USB + blank NVMe + swtpm, log
+`install: done target=/dev/nvme0n1`, `cryptsetup luksDump`, then the NVMe disk alone
+(`state: tpm unseal ok`, `slot: confirmed slot=a`) and a negative boot under another db key
+(`state: tpm policy mismatch`, recovery prompt, never `state: luks open ok`). Real hardware:
+not checked.
 
 ## Accounts
 
@@ -413,6 +489,44 @@ the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmp
 `/dev/shm`, writes `add` to every `/sys/devices/**/uevent` at boot (coldplug, so
 libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
 copies its console status lines to `/run/allternit/boot.log`.
+
+## Desktop image (steps 117–121)
+
+`mkimage --desktop --userland DIR --desktop-dir DIR` builds the image that boots into D2. Without
+`--desktop` the image is unchanged.
+
+- **Layers in both system slots:** the pinned Debian 13 userland (`os/userland/resolve.sh` output; no
+  dpkg, apt, perl or systemd; `packages.lock` pins every .deb by sha256), the released Allternit
+  Desktop for Linux (`os/desktop/DESKTOP`, installed at `/opt/Allternit Desktop/`) and gizzi-code
+  (`os/desktop/GIZZI`), both unpacked by `os/desktop/fetch.sh`. The SBOM gets one row per lock entry
+  and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
+- **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
+  so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`)
+  and `desktop` = `cage -D -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
+  (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
+- **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
+  ran): video 44, audio 29, input 105, seat 106, messagebus 107, desktop 903. mkimage stops if the
+  toml's uid or groups disagree. The state partition gets `/desktop` (HOME, owned by 903).
+- **CI:** the `boot-desktop` job in `os-image.yml` builds this image, boots it in QEMU with virtio-vga,
+  keyboard and tablet, waits for READY, then takes a QMP screendump every 5 s (up to 180 s) until the
+  screen has more than 64 colours, and uploads `d2-screendump.png` with the serial log (gate G4a).
+  The `boot` job also uploads the plain vm disk as `os-disk-vm` (qcow2) for the Incus check
+  (`os/image/incus/aos-test.sh`).
+- **Hardware gates (step 141, vm target):** the job builds with `mkimage --desktop --ci` (kernel
+  command line `allternit.ci=1 allternit.ci.suspend=1`: init suspends once, 10 s after READY) and
+  boots QEMU with `intel-hda` + `hda-duplex`, `virtio-vga,max_outputs=2` and an swtpm TPM 2.0
+  (`tpm-tis`). Services `hwcheck` (oneshot, prints the `hw:` lines, after coldplug and before cage)
+  and `bluetoothd` (`--nodetach`, root, after dbus) are in `init.desktop.toml`. Gates in order:
+  1. QMP `system_wakeup` until `power: resumed` (after `power: suspending`);
+  2. two QMP screendumps, `head` 0 and 1 (`d2-screendump.png`, `d2-screendump-head1.png`), both with
+     more than 64 colours;
+  3. serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
+     `hw: tpm present=1`;
+  4. last, QMP `system_powerdown` must print `init: power key`.
+  Both PNGs and the serial log are uploaded as `os-desktop-boot`. Battery, backlight, real Bluetooth
+  and speakers are written as "not checked (no PC)" in the job summary.
+- **Known gap:** `/etc/machine-id` is derived from the commit, so every device built from one commit
+  shares it until a per-device id is written at first boot.
 
 ## Power and control socket
 
@@ -741,9 +855,25 @@ restart = "on-failure"
 manual = true
 ```
 
-Not checked: nothing here was compiled or booted (train). The vm kernel has `CONFIG_VT=n`, so
-`/dev/tty1` does not exist there: step 161 needs a VT in the vm config (or a CI-only tty) for the
-fallback line.
+**Step 161 (CI gate).** The blocks above are in `desktop/init.desktop.toml`; `mkimage --desktop`
+installs `/usr/lib/allternit/allternit-loops` and `/usr/lib/allternit/evals/base.jsonl`, writes
+`loops:x:904:904` and `desktop:x:903:loops` to passwd/group, and init creates `/state/loops` and
+`/state/inbox`. The vm kernel now has `CONFIG_VT=y`, `VT_CONSOLE`, `FRAMEBUFFER_CONSOLE` (as the pc
+kernel already did), so `/dev/tty1` exists and the fallback TUI is what a person sees.
+
+- **Crash switch (CI only).** `mkimage --desktop --ci` (never `--release`) also builds a second
+  signed UKI, `allternit-os-crash.efi`, whose command line adds `allternit.test.crash=desktop` and
+  drops the one-shot suspend. Init honours the switch only with `allternit.ci=1` on the command line
+  and no `/etc/allternit/release` marker; then `desktop` runs `dash -c "exit 1"`, so heal sees three
+  crashes in a few seconds.
+- **Gate.** `qemu-boot.sh --crash-desktop` puts that UKI on a copy of the disk's ESP, boots it and
+  requires `heal: desktop fallback tty1`, then `ci: tty1: ...<n>.<n>.<n>` (with `allternit.ci=1`, PID 1
+  mirrors the text of the VT to the serial log through `/dev/vcsaN` for 25 s, because the TUI draws on the
+  screen, not the serial line). The loops CLI (`improve --fake-engine --candidate worse` ->
+  `improve: rejected`, `better` -> `improve: promoted slot=b`, `learn --dry-run` ->
+  `learn: dry-run plan ok`) runs on the runner against the musl build, not in the guest.
+- Not checked: nothing here was compiled or booted locally (train; PR CI runs it). `allternit-pack`
+  is not in the image yet, so `heal-clear-cache` and `pack-switch` have no binary to run.
 
 ## Build the image
 

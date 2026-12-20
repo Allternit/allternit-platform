@@ -6,6 +6,10 @@
 #   qemu-boot.sh [--out DIR] --refused-update   allternit-update refuses unsigned/mismatched updates (step 31)
 #   qemu-boot.sh [--out DIR] --unsigned-uki     enforcing Secure Boot refuses an unsigned UKI (step 31)
 #   qemu-boot.sh [--out DIR] --disk-bus ahci|nvme|usb|virtio   PC image only (boot.env TARGET=pc, step 32)
+#   qemu-boot.sh [--out DIR] --net-update       allternit-update --fetch over http, boots b, refuses a rollback (step 149)
+#   qemu-boot.sh [--out DIR] --desktop          mkimage --desktop image: READY, then a screendump (step 121)
+#   qemu-boot.sh [--out DIR] --crash-desktop    desktop image with allternit.test.crash=desktop: heal falls back to the Gizzi TUI (step 161)
+#   qemu-boot.sh [--out DIR] --install [--install-model GGUF]   live USB -> NVMe install + TPM gates (steps 143, 147)
 #
 # PC image (mkimage --target pc): the good boot runs on emulated PC hardware instead of virtio:
 # q35, the disk on AHCI (default) or NVMe or a USB stick, an e1000e NIC, qemu-xhci + usb-kbd +
@@ -49,6 +53,40 @@
 # under enforcing OVMF. Pass: firmware prints "Access Denied", PID 1 never starts ("slot:
 # booting" never appears).
 #
+# --desktop (step 121) boots the mkimage --desktop disk (boot.env DESKTOP=1) with a screen:
+# virtio-vga + virtio keyboard and tablet on vm (the PC image keeps std VGA + USB input),
+# -display none, 4 GB, 4 vCPUs, and a QMP socket. Required lines: the good-boot lines up to and
+# including READY (no shell-tool-call or slot confirm). Then it waits up to DESKTOP_WAIT seconds
+# (default 180) and takes a QMP screendump every 5 s; it stops early when the screen has more
+# than 64 colours, or 30 s after the console shows the first xdg toplevel (cage -D / wlroots
+# debug log). The last screendump is OUT/d2-screendump.png (the CI job judges its colours);
+# the log is OUT/serial-desktop.log. "desktop: window shown" is reported, not required (it comes
+# with plan step 124's Desktop build). Fails when READY is missing or no screendump was taken.
+#
+# Step 141 (hardware gates, vm target): the desktop VM also has intel-hda + hda-duplex (audio), a
+# two-head virtio-vga (max_outputs=2), and an swtpm TPM 2.0 (tpm-tis; swtpm must be installed).
+# The image is built with `mkimage --desktop --ci`, so init suspends once 10 s after READY. Gates,
+# in order: QMP system_wakeup until `power: resumed`; the head 0 screendump (above) and a head 1
+# screendump (OUT/d2-screendump-head1.png), both with more than 64 colours (judged by the CI job);
+# the serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
+# `hw: tpm present=1`; last QMP system_powerdown, which must print `init: power key`.
+#
+# --install (steps 143 + 147; needs mkimage --target pc --live --ci-install --mkfs-ext4 F; boot.env
+# LIVE=1) boots the live image as a usb-storage disk beside a blank NVMe disk and an swtpm TPM 2.0,
+# Secure Boot enforcing, in four steps (the internal --install-phase 1|2|3 re-runs this script):
+#   1  live boot, kernel command line allternit.live=1 allternit.ci=1 allternit.install=auto: the
+#      installer service must print `install: done target=/dev/nvme0n1`, then init powers off.
+#   host  `cryptsetup luksDump` on the installed state partition (LUKS2, argon2id keyslot), then the
+#      GGUF (--install-model) is copied into the opened state, so the shell can confirm the slot.
+#   2  boot the NVMe disk alone, same OVMF keys and same swtpm: `slot: booting slot=a`, manifest and
+#      verity ok, `state: tpm unseal ok`, `state: luks open ok`, READY, `shell-tool-call ok`,
+#      `slot: confirmed slot=a`; never `state: tpm policy mismatch`. The installed UKI carries
+#      allternit.ci=1 (without it a recovery try waits 120 s).
+#   3  negative: a copy of the NVMe disk, OVMF enrolled with a different PK/KEK/db, the UKI re-signed
+#      with that db key (so it boots, PCR 7 differs): `state: tpm policy mismatch`, `state: recovery
+#      passphrase needed`, `state: recovery FAIL`; never `state: luks open ok`.
+# Real hardware TPMs and USB sticks: not checked (QEMU + swtpm only).
+#
 # KVM when /dev/kvm is usable (timeout 300 s), else TCG (timeout 1500 s).
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,6 +96,13 @@ BAD_UPDATE=0
 REFUSED=0
 UNSIGNED=0
 BUS=""
+DESKTOP_RUN=0
+CRASH_RUN=0
+NET_UPDATE=0
+NET_PHASE=""
+INSTALL_RUN=0
+INSTALL_PHASE=""
+INSTALL_MODEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT=$2; shift 2 ;;
@@ -66,6 +111,13 @@ while [ $# -gt 0 ]; do
     --refused-update) REFUSED=1; shift ;;
     --unsigned-uki) UNSIGNED=1; shift ;;
     --disk-bus) BUS=$2; shift 2 ;;
+    --desktop) DESKTOP_RUN=1; shift ;;
+    --crash-desktop) DESKTOP_RUN=1; CRASH_RUN=1; shift ;;
+    --net-update) NET_UPDATE=1; shift ;;
+    --net-phase) NET_PHASE=$2; shift 2 ;;
+    --install) INSTALL_RUN=1; shift ;;
+    --install-phase) INSTALL_PHASE=$2; shift 2 ;;
+    --install-model) INSTALL_MODEL=$2; shift 2 ;;
     *) echo "unknown flag $1" >&2; exit 2 ;;
   esac
 done
@@ -120,6 +172,18 @@ fi
 SB=""
 [ "${SECUREBOOT:-0}" = 1 ] && [ "$MODE" = uki ] && SB="secureboot: enabled|"
 KEYS_PUB="${KEYS_DIR:-$OUT/keys}/public"
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  [ "$MODE" = uki ] && [ "${DESKTOP:-0}" = 1 ] || { echo "--desktop needs the mkimage --desktop disk (boot.env MODE=uki, DESKTOP=1)" >&2; exit 2; }
+  [ -z "$CORRUPT" ] && [ "$BAD_UPDATE" -eq 0 ] && [ "$REFUSED" -eq 0 ] && [ "$UNSIGNED" -eq 0 ] \
+    || { echo "--desktop is a good boot only" >&2; exit 2; }
+  command -v python3 >/dev/null 2>&1 || { echo "--desktop needs python3 (QMP screendump, PNG)" >&2; exit 2; }
+fi
+if [ "$CRASH_RUN" -eq 1 ]; then
+  # Step 161: the disk of the mkimage --desktop --ci build, with the second UKI (command line adds
+  # allternit.test.crash=desktop) put on a copy of its ESP. vm target only.
+  [ "${TARGET:-vm}" = vm ] || { echo "--crash-desktop is for the vm image" >&2; exit 2; }
+  [ -s "$OUT/allternit-os-crash.efi" ] || { echo "--crash-desktop needs allternit-os-crash.efi (mkimage --desktop --ci, not --release)" >&2; exit 2; }
+fi
 
 # --refused-update: three updates the updater must refuse. No VM.
 if [ "$REFUSED" -eq 1 ]; then
@@ -163,6 +227,143 @@ if [ "$REFUSED" -eq 1 ]; then
   exit "$FAILED"
 fi
 
+# --net-update (step 149): the image was built with `mkimage --ci-net-update http://10.0.2.2:PORT
+# --version 1` (boot.env NETUPDATE_URL). The runner serves a channel "ci" with python http.server on
+# 127.0.0.1:PORT (QEMU user networking reaches it as 10.0.2.2). N+1 is slot B as built (so its
+# dm-verity root, already on the UKI command line, still matches) with the manifest version raised
+# to 2 and re-signed with the TEST update key, zstd-compressed and split into parts. Three boots of
+# one disk copy (internal --net-phase 1|2|3):
+#   1  a active + confirmed: init runs the fetch once after READY ("update: fetched version=2"),
+#      reboots; QEMU exits (-no-reboot)
+#   2  boots b ("slot: booting slot=b", verity ok, "slot: confirmed slot=b"); the channel still
+#      serves 2, so the boot's own fetch is a no-op refusal
+#   3  the channel now serves version 1, lower than the running 2: "update: refused reason=rollback"
+if [ "$NET_UPDATE" -eq 1 ]; then
+  [ "$MODE" = uki ] || { echo "--net-update needs the UKI disk" >&2; exit 2; }
+  [ -n "${NETUPDATE_URL:-}" ] || { echo "--net-update needs an image built with mkimage --ci-net-update (boot.env NETUPDATE_URL)" >&2; exit 2; }
+  for t in zstd split jq openssl python3 curl; do
+    command -v "$t" >/dev/null 2>&1 || { echo "--net-update needs $t" >&2; exit 2; }
+  done
+  PORT=${NETUPDATE_URL##*:}; PORT=${PORT%%/*}
+  case "$PORT" in ''|*[!0-9]*) echo "cannot read a port from NETUPDATE_URL=$NETUPDATE_URL" >&2; exit 2 ;; esac
+  NDISK="$OUT/allternit-os-net-update.img"
+  NWORK="$OUT/net-update-work"; SRV="$NWORK/srv"; CH="$SRV/ci"
+  rm -rf "$NWORK"; mkdir -p "$CH"
+  copy_disk "$NDISK"
+  set_state "$NDISK" a 0 1
+  NEW_B="$NWORK/system-b.img"
+  dd if="$DISK" of="$NEW_B" bs=1M skip="$SYS_B_OFF_MB" count="$SLOT_MB" 2>/dev/null
+  truncate -s "$(jq -r .image_bytes "$PROV_DIR/manifest-b.json")" "$NEW_B"
+  IMG_SHA=$(sha256sum "$NEW_B" | cut -d' ' -f1)
+  [ "$IMG_SHA" = "$(jq -r .image_sha256 "$PROV_DIR/manifest-b.json")" ] || { echo "boot: slot B on the disk does not match manifest-b.json" >&2; exit 2; }
+  # Signed manifest, version 2 (the built one is version 1; mkimage --version 1).
+  jq -Sc '.version="2"' "$PROV_DIR/manifest-b.json" | tr -d '\n' > "$CH/manifest-b.json"
+  openssl pkeyutl -sign -inkey "${KEYS_DIR:-$OUT/keys}/update-sign.pem" -rawin -in "$CH/manifest-b.json" -out "$CH/manifest-b.sig" \
+    || { echo "boot: could not sign the version 2 manifest" >&2; exit 2; }
+  zstd -q -c "$NEW_B" | split -b 67108864 -d -a 3 - "$CH/system-b.img.zst." || { echo "boot: zstd/split failed" >&2; exit 2; }
+  rm -f "$NEW_B"
+  PARTS="[]"
+  for f in "$CH"/system-b.img.zst.*; do
+    PARTS=$(printf '%s' "$PARTS" | jq -c --arg u "$(basename "$f")" --arg h "$(sha256sum "$f" | cut -d' ' -f1)" --argjson n "$(wc -c < "$f" | tr -d ' ')" '. + [{url:$u, sha256:$h, size:$n}]')
+  done
+  write_latest() { # VERSION
+    jq -nc --argjson v "$1" --argjson p "$PARTS" '{version:$v, manifest_url:"manifest-b.json", sig_url:"manifest-b.sig", parts:$p}' > "$CH/latest.json"
+  }
+  write_latest 2
+  echo "boot: net-update channel: $(ls "$CH" | tr '\n' ' ')"
+  python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SRV" > "$NWORK/http.log" 2>&1 &
+  HPID=$!
+  T=0; until curl -fs "http://127.0.0.1:$PORT/ci/latest.json" >/dev/null 2>&1; do
+    T=$((T + 1)); [ "$T" -lt 20 ] || { echo "boot: http.server did not come up on $PORT" >&2; kill "$HPID" 2>/dev/null; exit 2; }
+    sleep 1
+  done
+  NFAIL=0
+  sh "$0" --out "$OUT" --net-phase 1 || NFAIL=1
+  [ "$NFAIL" -ne 0 ] || sh "$0" --out "$OUT" --net-phase 2 || NFAIL=1
+  if [ "$NFAIL" -eq 0 ]; then
+    write_latest 1
+    sh "$0" --out "$OUT" --net-phase 3 || NFAIL=1
+  fi
+  kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+  cp "$NWORK/http.log" "$OUT/net-update-http.log" 2>/dev/null
+  rm -rf "$NWORK" "$NDISK"
+  echo "boot: net-update verdict=$([ "$NFAIL" -eq 0 ] && echo ok || echo FAIL)"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### os-image net update (step 149): $([ "$NFAIL" -eq 0 ] && echo ok || echo FAIL)" >> "$GITHUB_STEP_SUMMARY"
+  exit "$NFAIL"
+fi
+
+# --install (steps 143, 147): see the header. The driver prepares the disks and swtpm, runs phase 1,
+# the host-side state check and fill, phase 2 and the negative phase 3, each as a re-run of this
+# script (--install-phase N) so every boot goes through the one judging loop below.
+if [ "$INSTALL_RUN" -eq 1 ]; then
+  [ "$MODE" = uki ] && [ "$IMG_TARGET" = pc ] && [ "${LIVE:-0}" = 1 ] && [ "${CI_INSTALL:-0}" = 1 ] \
+    || { echo "--install needs mkimage --target pc --live --ci-install (boot.env LIVE=1 CI_INSTALL=1)" >&2; exit 2; }
+  [ "${SECUREBOOT:-0}" = 1 ] || { echo "--install needs the Secure Boot image (boot.env SECUREBOOT=1)" >&2; exit 2; }
+  for t in swtpm sgdisk mcopy sbsign cryptsetup losetup sudo; do
+    command -v "$t" >/dev/null 2>&1 || { echo "--install needs $t" >&2; exit 2; }
+  done
+  [ -f "${INSTALL_UKI_UNSIGNED:-}" ] || { echo "no unsigned installed-disk UKI (boot.env INSTALL_UKI_UNSIGNED)" >&2; exit 2; }
+  [ -n "$INSTALL_MODEL" ] && [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
+  IW="$OUT/install-work"
+  sudo -n true 2>/dev/null || { echo "--install needs passwordless sudo (losetup, cryptsetup open)" >&2; exit 2; }
+  rm -rf "$IW"; mkdir -p "$IW/tpm"
+  copy_disk "$IW/live.img"
+  DISK_BYTES=$(wc -c < "$DISK" | tr -d ' '); MODEL_BYTES=$(wc -c < "$INSTALL_MODEL" | tr -d ' ')
+  truncate -s $((DISK_BYTES + MODEL_BYTES + 1073741824)) "$IW/nvme.img"
+  swtpm socket --tpm2 --tpmstate "dir=$IW/tpm" --ctrl "type=unixio,path=$IW/swtpm.sock" \
+    --daemon --pid "file=$IW/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
+  IFAIL=0; ISTEP=""
+  inst_fail() { IFAIL=1; ISTEP=$1; echo "boot: install: FAILED at $1"; }
+  # Step 143 phase 1: the installer runs from the live USB onto the blank NVMe.
+  sh "$0" --out "$OUT" --install-phase 1 || inst_fail "phase 1 (live install)"
+  # Host side: the installed state is LUKS2 with the argon2id recovery keyslot; fill it with the model.
+  if [ "$IFAIL" -eq 0 ]; then
+    LOOPDEV=$(sudo -n losetup -f --show -P "$IW/nvme.img") || LOOPDEV=""
+    if [ -z "$LOOPDEV" ]; then inst_fail "losetup"; else
+      W=0; until [ -b "${LOOPDEV}p4" ] || [ "$W" -ge 10 ]; do sudo -n partx -a "$LOOPDEV" 2>/dev/null; sleep 1; W=$((W + 1)); done
+      if [ ! -b "${LOOPDEV}p4" ]; then inst_fail "no state partition on the installed disk"; else
+        sudo -n cryptsetup luksDump "${LOOPDEV}p4" > "$OUT/install-luksdump.txt" 2>&1
+        cat "$OUT/install-luksdump.txt"
+        if grep -Eq '^Version:[[:space:]]+2' "$OUT/install-luksdump.txt" && grep -q 'argon2id' "$OUT/install-luksdump.txt"; then
+          echo "boot: install: luksDump ok (LUKS2, argon2id keyslot)"
+        else inst_fail "luksDump (not LUKS2 with an argon2id keyslot)"; fi
+        if [ "$IFAIL" -eq 0 ]; then
+          MAPN="allternit-install-gate-$$"; MNT="$IW/mnt"; mkdir -p "$MNT"
+          if printf '%s' 'allternit-ci-TEST-ONLY-install' | sudo -n cryptsetup open --type luks2 --key-file=- "${LOOPDEV}p4" "$MAPN" \
+             && sudo -n mount "/dev/mapper/$MAPN" "$MNT"; then
+            sudo -n mkdir -p "$MNT/model" && sudo -n cp "$INSTALL_MODEL" "$MNT/model/model.gguf" && sudo -n chmod 644 "$MNT/model/model.gguf" \
+              && echo "boot: install: model copied into the installed state" || inst_fail "copying the model into the installed state"
+            sync; sudo -n umount "$MNT"; sudo -n cryptsetup close "$MAPN"
+          else
+            inst_fail "opening the installed state with the CI keyslot passphrase"
+            sudo -n cryptsetup close "$MAPN" 2>/dev/null
+          fi
+        fi
+      fi
+      sudo -n losetup -d "$LOOPDEV"
+    fi
+  fi
+  # Step 143 phase 2: boot the installed NVMe disk. Step 147: the TPM unseals the state key.
+  [ "$IFAIL" -ne 0 ] || sh "$0" --out "$OUT" --install-phase 2 || inst_fail "phase 2 (installed boot, tpm unseal)"
+  # Step 147 negative: another Secure Boot db key changes PCR 7, so the sealed key must not release.
+  if [ "$IFAIL" -eq 0 ]; then
+    if sh "$PROV_SH" keygen "$IW/keys-alt" >/dev/null 2>&1; then
+      cp --sparse=always "$IW/nvme.img" "$IW/nvme-neg.img" 2>/dev/null || cp "$IW/nvme.img" "$IW/nvme-neg.img"
+      FIRST=$(sgdisk -i 1 "$IW/nvme-neg.img" | sed -n 's/^First sector: \([0-9]*\).*/\1/p')
+      if [ -n "$FIRST" ] \
+         && sbsign --key "$IW/keys-alt/db.key" --cert "$IW/keys-alt/public/db.crt" --output "$IW/alt-uki.efi" "$INSTALL_UKI_UNSIGNED" \
+         && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$IW/nvme-neg.img@@$((FIRST * 512))" "$IW/alt-uki.efi" ::/EFI/BOOT/BOOTX64.EFI; then
+        sh "$0" --out "$OUT" --install-phase 3 || inst_fail "phase 3 (negative boot, different db key)"
+      else inst_fail "preparing the negative disk"; fi
+    else inst_fail "keygen for the different db key"; fi
+  fi
+  [ ! -f "$IW/swtpm.pid" ] || kill "$(cat "$IW/swtpm.pid")" 2>/dev/null
+  rm -rf "$IW"
+  echo "boot: install verdict=$([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### os-image boot-install (steps 143, 147): $([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")" >> "$GITHUB_STEP_SUMMARY"
+  exit "$IFAIL"
+fi
+
 if [ "$UNSIGNED" -eq 1 ]; then
   [ "$MODE" = uki ] && [ "${SECUREBOOT:-0}" = 1 ] || { echo "--unsigned-uki needs the UKI disk with Secure Boot (boot.env)" >&2; exit 2; }
   BAD="$OUT/allternit-os-unsigned-uki.img"
@@ -189,6 +390,34 @@ elif [ -n "$CORRUPT" ]; then
   LOG="$OUT/serial-bad-$CORRUPT.log"
   REQUIRED="${SB}verity: FAIL slot=$CORRUPT|slot: fallback from=$CORRUPT to=$OTHER reason=verity|verity: ok slot=$OTHER|state: luks open ok|ALLTERNIT-OS READY kernel-interface=1"
   FORBID="verity: ok slot=$CORRUPT"
+elif [ -n "$INSTALL_PHASE" ]; then
+  # Internal: one boot of the --install flow (disks are in OUT/install-work).
+  IW="$OUT/install-work"
+  LOG="$OUT/serial-install-$INSTALL_PHASE.log"
+  case "$INSTALL_PHASE" in
+    1) DISK="$IW/live.img"
+       REQUIRED="${SB}${PCLINE}slot: booting slot=a|install: done target=/dev/nvme0n1"
+       FORBID="install: FAIL" ;;
+    2) DISK="$IW/nvme.img"
+       REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: tpm unseal ok|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok|slot: confirmed slot=a"
+       FORBID="state: tpm policy mismatch" ;;
+    3) DISK="$IW/nvme-neg.img"
+       KEYS_DIR="$IW/keys-alt"
+       REQUIRED="${SB}${PCLINE}slot: booting slot=a|state: tpm policy mismatch|state: recovery passphrase needed|state: recovery FAIL"
+       FORBID="state: luks open ok" ;;
+    *) echo "--install-phase takes 1, 2 or 3" >&2; exit 2 ;;
+  esac
+elif [ -n "$NET_PHASE" ]; then
+  # Internal: one boot of the --net-update disk (the disk persists between phases).
+  DISK="$OUT/allternit-os-net-update.img"
+  LOG="$OUT/serial-net-update-$NET_PHASE.log"
+  case "$NET_PHASE" in
+    1) REQUIRED="${SB}slot: booting slot=a|ALLTERNIT-OS READY kernel-interface=1|update: fetched version=2|ci: network update installed, rebooting" ;;
+    2) REQUIRED="${SB}slot: booting slot=b|manifest: ok slot=b|verity: ok slot=b|state: luks open ok|ALLTERNIT-OS READY kernel-interface=1|slot: confirmed slot=b" ;;
+    3) REQUIRED="${SB}slot: booting slot=b|ALLTERNIT-OS READY kernel-interface=1|update: refused reason=rollback" ;;
+    *) echo "--net-phase takes 1, 2 or 3" >&2; exit 2 ;;
+  esac
+  FORBID="verity: FAIL"
 elif [ "$BAD_UPDATE" -eq 1 ]; then
   [ "$MODE" = uki ] || { echo "--bad-update needs the UKI disk (MODE=uki)" >&2; exit 2; }
   [ -x "${UPDATE_BIN:-}" ] || { echo "no allternit-update at ${UPDATE_BIN:-<unset>} (boot.env UPDATE_BIN)" >&2; exit 2; }
@@ -235,6 +464,20 @@ elif [ "$MODE" = uki ]; then
     LOG="$OUT/serial-pc-$BUS.log"
   fi
   REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok|slot: confirmed slot=a"
+  if [ "$DESKTOP_RUN" -eq 1 ]; then
+    # Step 121: gate on READY; the screen is judged after it.
+    REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1"
+    LOG="$OUT/serial-desktop${BUS:+-$BUS}.log"
+  fi
+  if [ "$CRASH_RUN" -eq 1 ]; then
+    # A fresh copy of the disk (unconfirmed slot a, 3 tries) booting the crash UKI.
+    CRASH_DISK="$OUT/allternit-os-crash.img"
+    copy_disk "$CRASH_DISK"
+    mcopy -o -i "$(esp "$CRASH_DISK")" "$OUT/allternit-os-crash.efi" ::/EFI/BOOT/BOOTX64.EFI || { echo "boot: could not put the crash UKI on the ESP" >&2; exit 2; }
+    set_state "$CRASH_DISK" a 3 0
+    DISK=$CRASH_DISK
+    LOG="$OUT/serial-crash.log"
+  fi
 else
   # Direct boot has no disk: no slots, no boot state, no state partition.
   REQUIRED="kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok"
@@ -261,6 +504,41 @@ if [ "$IMG_TARGET" = pc ]; then
     *) echo "--disk-bus takes ahci, nvme, usb or virtio" >&2; exit 2 ;;
   esac
   DEVS="-drive if=none,id=d0,format=raw,file=$DISK $DISKDEV -netdev user,id=n0 -device e1000e,netdev=n0 -device qemu-xhci -device usb-kbd -device usb-mouse -vga std"
+fi
+if [ -n "$INSTALL_PHASE" ]; then
+  # Steps 143/147: live USB + blank NVMe (phase 1) or the NVMe alone (2, 3), always the swtpm TPM
+  # the driver started, so the sealed key survives from the install boot to the next boots.
+  MEM=4G
+  IW="$OUT/install-work"
+  INET="-netdev user,id=n0 -device e1000e,netdev=n0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 -vga std"
+  ITPM="-chardev socket,id=chrtpm,path=$IW/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
+  NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme.img -device nvme,drive=nv0,serial=allternit1"
+  [ "$INSTALL_PHASE" != 3 ] || NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme-neg.img -device nvme,drive=nv0,serial=allternit1"
+  case "$INSTALL_PHASE" in
+    1) DEVS="-device qemu-xhci,id=xhci -drive if=none,id=d0,format=raw,file=$IW/live.img -device usb-storage,bus=xhci.0,drive=d0,bootindex=0 $NVME $INET $ITPM" ;;
+    *) DEVS="-device qemu-xhci,id=xhci $NVME $INET $ITPM" ;;
+  esac
+fi
+DISPLAYOPT="-nographic"
+SMP=2
+QMP_SOCK="$OUT/qmp.sock"
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  # Step 121: a screen and input for cage, no window on the host, QMP for the screendump.
+  MEM=4G; SMP=4
+  DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
+  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
+  rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
+    "$OUT/d2-screendump-head1.png" "$OUT/d2-screendump-head1.ppm"
+  if [ "$IMG_TARGET" != pc ]; then
+    # Step 141: audio card, and a TPM 2.0 from swtpm.
+    command -v swtpm >/dev/null 2>&1 || { echo "--desktop needs swtpm (apt install swtpm)" >&2; exit 2; }
+    TPM_DIR="$OUT/tpm"; TPM_SOCK="$OUT/swtpm.sock"
+    rm -rf "$TPM_DIR" "$TPM_SOCK"; mkdir -p "$TPM_DIR"
+    swtpm socket --tpm2 --tpmstate "dir=$TPM_DIR" --ctrl "type=unixio,path=$TPM_SOCK" \
+      --daemon --pid "file=$TPM_DIR/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
+    DEVS="$DEVS -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0"
+    DEVS="$DEVS -chardev socket,id=chrtpm,path=$TPM_SOCK -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
+  fi
 fi
 if [ "$MODE" = uki ]; then
   CODE=""
@@ -294,7 +572,7 @@ if [ "$MODE" = uki ]; then
     FW="-bios $CODE"
   fi
   # shellcheck disable=SC2086
-  set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp 2 -nographic -serial mon:stdio -no-reboot \
+  set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp $SMP $DISPLAYOPT -serial mon:stdio -no-reboot \
     $FW $DEVS
 else
   # shellcheck disable=SC2086
@@ -330,6 +608,192 @@ first_missing() {
 
 forbidden() { [ -n "$FORBID" ] && grep -qF "$FORBID" "$LOG"; }
 
+# Step 121: QMP screendump (PPM), colour count, PPM -> PNG. python3 stdlib only.
+write_shot_helper() {
+  cat > "$1" <<'SHOT_EOF'
+import json, socket, struct, sys, zlib
+
+def qmp(sock_path, execute, arguments=None):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(sock_path)
+    f = s.makefile("rwb")
+    def send(m):
+        f.write((json.dumps(m) + "\n").encode())
+        f.flush()
+    def reply():
+        while True:
+            line = f.readline()
+            if not line:
+                sys.exit("qmp: connection closed")
+            m = json.loads(line)
+            if "event" not in m:
+                return m
+    json.loads(f.readline())  # greeting
+    send({"execute": "qmp_capabilities"})
+    reply()
+    m = {"execute": execute}
+    if arguments:
+        m["arguments"] = arguments
+    send(m)
+    r = reply()
+    s.close()
+    return r
+
+def shot(sock_path, out, head=None):
+    args = {"filename": out}
+    if head is not None:
+        args["head"] = head
+    r = qmp(sock_path, "screendump", args)
+    if "error" in r:
+        sys.exit("qmp: screendump failed: %s" % r["error"])
+
+def read_ppm(path):
+    data = open(path, "rb").read()
+    tok, i = [], 0
+    while len(tok) < 4:
+        while data[i:i + 1].isspace():
+            i += 1
+        j = i
+        while not data[j:j + 1].isspace():
+            j += 1
+        tok.append(data[i:j])
+        i = j
+    i += 1
+    if tok[0] != b"P6" or int(tok[3]) != 255:
+        sys.exit("not an 8-bit P6 ppm: %s" % path)
+    w, h = int(tok[1]), int(tok[2])
+    return w, h, data[i:i + w * h * 3]
+
+def colours(px):
+    return len({px[k:k + 3] for k in range(0, len(px), 3)})
+
+def png(w, h, px, out):
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    with open(out, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+if sys.argv[1] == "cmd":
+    r = qmp(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]) if len(sys.argv) > 4 else None)
+    if "error" in r:
+        sys.exit("qmp: %s failed: %s" % (sys.argv[3], r["error"]))
+elif sys.argv[1] == "shot":
+    shot(sys.argv[2], sys.argv[3], int(sys.argv[4]) if len(sys.argv) > 4 else None)
+    w, h, px = read_ppm(sys.argv[3])
+    print("%d %dx%d" % (colours(px), w, h))
+elif sys.argv[1] == "png":
+    w, h, px = read_ppm(sys.argv[2])
+    png(w, h, px, sys.argv[3])
+SHOT_EOF
+}
+
+# Step 121: after READY, wait for the Desktop's window and take the screendump.
+TOPLEVEL_RE='new xdg_surface|xdg_toplevel|desktop: window shown'
+D_COLOURS=0; D_SIZE=""; D_SEEN=""
+desktop_phase() {
+  PPM="$OUT/d2-screendump.ppm"
+  WAIT=${DESKTOP_WAIT:-180}; T2=0; SEEN=-1
+  echo "boot: desktop: READY; waiting up to ${WAIT}s for the window (screendump every 5 s)"
+  while [ "$T2" -le "$WAIT" ]; do
+    kill -0 "$QPID" 2>/dev/null || { echo "boot: desktop: QEMU exited during the wait"; break; }
+    if grep -q 'Kernel panic' "$LOG"; then break; fi
+    if [ "$SEEN" -lt 0 ] && grep -qE "$TOPLEVEL_RE" "$LOG"; then
+      SEEN=$T2; D_SEEN="${T2}s after READY"
+      echo "boot: desktop: first xdg toplevel on the console ${D_SEEN}"
+    fi
+    if [ $((T2 % 5)) -eq 0 ]; then
+      if SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$PPM" 2>&1); then
+        D_COLOURS=${SHOT%% *}; D_SIZE=${SHOT#* }
+        echo "boot: desktop: screendump +${T2}s: $D_COLOURS colours, $D_SIZE"
+        if [ "$D_COLOURS" -gt 64 ]; then break; fi
+      else
+        echo "boot: desktop: screendump failed at +${T2}s: $SHOT"
+      fi
+    fi
+    # The page gets 30 s to paint after its first toplevel.
+    if [ "$SEEN" -ge 0 ] && [ $((T2 - SEEN)) -ge 30 ]; then break; fi
+    sleep 1; T2=$((T2 + 1))
+  done
+  # The final screendump (the last one above when QEMU is gone).
+  if kill -0 "$QPID" 2>/dev/null && SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$PPM" 2>&1); then
+    D_COLOURS=${SHOT%% *}; D_SIZE=${SHOT#* }
+    echo "boot: desktop: final screendump: $D_COLOURS colours, $D_SIZE"
+  fi
+  if [ -s "$PPM" ] && python3 "$HELPER" png "$PPM" "$OUT/d2-screendump.png"; then
+    rm -f "$PPM"
+  else
+    echo "boot: desktop: no screendump"
+  fi
+}
+
+# Step 141 gates. Each runs only while RESULT is ok and sets RESULT to the failure otherwise.
+# Waits for a line in the serial log: wait_line TEXT SECONDS.
+wait_line() {
+  W=0
+  while [ "$W" -lt "$2" ]; do
+    grep -qF "$1" "$LOG" && return 0
+    kill -0 "$QPID" 2>/dev/null || return 1
+    grep -q 'Kernel panic' "$LOG" && return 1
+    sleep 1; W=$((W + 1))
+  done
+  return 1
+}
+
+SUSPEND_GATE=skipped; HEAD1_COLOURS=0; HEAD1_SIZE=""; HW_GATE=skipped; POWER_GATE=skipped
+suspend_gate() {
+  echo "boot: hw: waiting for init's CI suspend (10 s after READY)"
+  if ! wait_line 'power: suspending' 90; then
+    SUSPEND_GATE="no power: suspending"; RESULT="no 'power: suspending' (is the image built with --ci?)"; return
+  fi
+  sleep 3
+  W=0
+  while [ "$W" -lt 90 ]; do
+    grep -qF 'power: resumed' "$LOG" && break
+    kill -0 "$QPID" 2>/dev/null || break
+    # s2idle may not leave QEMU's "suspended" state, where system_wakeup reports an error: then a
+    # key press is the wake event.
+    if ! python3 "$HELPER" cmd "$QMP_SOCK" system_wakeup >/dev/null 2>&1; then
+      python3 "$HELPER" cmd "$QMP_SOCK" send-key '{"keys":[{"type":"qcode","data":"shift"}]}' >/dev/null 2>&1 || true
+    fi
+    sleep 5; W=$((W + 5))
+  done
+  if grep -qF 'power: resumed' "$LOG"; then SUSPEND_GATE=ok; echo "boot: hw: power: resumed after a QMP wakeup"
+  else SUSPEND_GATE="no power: resumed"; RESULT="no 'power: resumed' after system_wakeup"; fi
+}
+
+# The second head: a screendump of head 1, judged like head 0.
+head1_shot() {
+  P1="$OUT/d2-screendump-head1.ppm"
+  if SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$P1" 1 2>&1); then
+    HEAD1_COLOURS=${SHOT%% *}; HEAD1_SIZE=${SHOT#* }
+    echo "boot: hw: head 1 screendump: $HEAD1_COLOURS colours, $HEAD1_SIZE"
+    python3 "$HELPER" png "$P1" "$OUT/d2-screendump-head1.png" && rm -f "$P1"
+  else
+    echo "boot: hw: head 1 screendump failed: $SHOT"
+  fi
+}
+
+hw_lines_gate() {
+  HW_GATE=ok
+  for l in 'hw: audio cards=1' 'hw: drm outputs=2' 'hw: input keyboard=1 pointer=1' 'hw: tpm present=1'; do
+    if grep -qF "$l" "$LOG"; then echo "boot: hw: $l: yes"
+    else echo "boot: hw: $l: MISSING"; HW_GATE="missing: $l"; fi
+  done
+  [ "$HW_GATE" = ok ] || RESULT="$HW_GATE"
+}
+
+# Last: the ACPI power button over QMP; init's power key thread must see it.
+power_key_gate() {
+  if python3 "$HELPER" cmd "$QMP_SOCK" system_powerdown >/dev/null 2>&1 && wait_line 'init: power key' 60; then
+    POWER_GATE=ok; echo "boot: hw: init: power key after system_powerdown"
+  else
+    POWER_GATE="no init: power key"; RESULT="no 'init: power key' after system_powerdown"
+  fi
+}
+
 : > "$LOG"
 "$@" < /dev/null > "$LOG" 2>&1 &
 QPID=$!
@@ -341,6 +805,57 @@ while [ "$T" -lt "$LIMIT" ]; do
   kill -0 "$QPID" 2>/dev/null || { RESULT=exited; break; }
   sleep 1; T=$((T + 1))
 done
+if [ "$NET_PHASE" = 1 ] && [ "$RESULT" = ok ]; then
+  # init is rebooting into b: QEMU (-no-reboot) must exit by itself, so the boot state is final.
+  W=0; while kill -0 "$QPID" 2>/dev/null && [ "$W" -lt 90 ]; do sleep 1; W=$((W + 1)); done
+  kill -0 "$QPID" 2>/dev/null && RESULT="guest did not reboot after the update"
+fi
+if [ -n "$INSTALL_PHASE" ]; then
+  if [ "$RESULT" = ok ] && [ "$INSTALL_PHASE" = 1 ]; then
+    # The installer service powers the guest off after `install: done`; QEMU (-no-reboot) exits.
+    W=0; while kill -0 "$QPID" 2>/dev/null && [ "$W" -lt 120 ]; do sleep 1; W=$((W + 1)); done
+    kill -0 "$QPID" 2>/dev/null && RESULT="guest did not power off after the install"
+  fi
+fi
+# Step 161: the desktop exits 1 at once (allternit.test.crash=desktop); the heal loop must see three
+# crashes, hold the desktop, start the recovery TUI on tty1 and the TUI must print gizzi-code's
+# version. PID 1 prints the line `heal: desktop fallback tty1` itself; the version line is read from
+# the VT by PID 1 in CI (`ci: tty1: <row>`, init ci_mirror_vt), in that order.
+GIZZI_VERSION_RE='ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+'
+crash_gate() {
+  echo "boot: crash: waiting for 'heal: desktop fallback tty1'"
+  if ! wait_line 'heal: desktop fallback tty1' 150; then
+    RESULT="no 'heal: desktop fallback tty1' (desktop did not crash 3 times in 5 min, or heal did not act)"; return
+  fi
+  HN=$(grep -nF 'heal: desktop fallback tty1' "$LOG" | head -1 | cut -d: -f1)
+  echo "boot: crash: fallback line at log line $HN; waiting for gizzi-code's version on tty1"
+  W=0
+  while [ "$W" -lt 90 ]; do
+    VN=$(grep -nE "$GIZZI_VERSION_RE" "$LOG" | head -1 | cut -d: -f1)
+    [ -z "$VN" ] || break
+    kill -0 "$QPID" 2>/dev/null || break
+    sleep 1; W=$((W + 1))
+  done
+  if [ -z "$VN" ]; then RESULT="no gizzi-code version line on tty1 after the fallback"; return; fi
+  [ "$VN" -gt "$HN" ] || RESULT="gizzi version line (log line $VN) is before the fallback line ($HN)"
+  grep -E "$GIZZI_VERSION_RE" "$LOG" | head -3
+}
+if [ "$RESULT" = ok ] && [ "$CRASH_RUN" -eq 1 ]; then
+  crash_gate
+  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
+  HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
+  # Suspend first (the screens are taken after the resume), the power key last.
+  [ "$IMG_TARGET" = pc ] || suspend_gate
+  desktop_phase
+  if [ "$IMG_TARGET" != pc ]; then
+    [ "$RESULT" != ok ] || head1_shot
+    [ "$RESULT" != ok ] || hw_lines_gate
+    [ "$RESULT" != ok ] || power_key_gate
+  fi
+  rm -f "$HELPER"
+  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+fi
 kill "$QPID" 2>/dev/null; sleep 1; kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 cat "$LOG"
 echo "boot: result=$RESULT after ${T}s"
@@ -350,6 +865,29 @@ grep -q 'Kernel panic' "$LOG" && RESULT=panic
 forbidden && RESULT="forbidden ($FORBID)"
 [ "$RESULT" = ok ] || echo "boot: $(first_missing)"
 
+if [ -n "$INSTALL_PHASE" ]; then
+  echo "boot: install phase $INSTALL_PHASE verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image boot-install phase $INSTALL_PHASE (steps 143, 147)"; echo; echo "- result: $RESULT after ${T}s";
+    grep -E 'secureboot:|install:|slot:|manifest:|verity:|state:|tpm:' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
+if [ -n "$NET_PHASE" ]; then
+  if [ "$RESULT" = ok ]; then
+    AFTER=$(get_state "$DISK"); echo "boot: boot state after phase $NET_PHASE:"; echo "$AFTER"
+    case "$NET_PHASE" in
+      1) echo "$AFTER" | grep -q '^active=b' && echo "$AFTER" | grep -q '^confirmed=0' || RESULT="boot state not b active + unconfirmed" ;;
+      *) echo "$AFTER" | grep -q '^active=b' && echo "$AFTER" | grep -q '^confirmed=1' || RESULT="boot state not b active + confirmed" ;;
+    esac
+  fi
+  echo "boot: net-update phase $NET_PHASE verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image net update phase $NET_PHASE (step 149)"; echo; echo "- result: $RESULT after ${T}s";
+    grep -E 'secureboot:|manifest:|slot:|verity:|update:|ci:' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
 if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
   if [ "$BAD_UPDATE" -eq 1 ] && [ "$RESULT" = ok ]; then
     AFTER=$(get_state "$DISK")
@@ -367,6 +905,31 @@ if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|Access Denied' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
   [ "$RESULT" = ok ]
   exit
+fi
+if [ "$CRASH_RUN" -eq 1 ]; then
+  rm -f "$DISK"
+  echo "boot: crash-desktop verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image boot-desktop crash fallback (step 161)"; echo; echo "- result: $RESULT after ${T}s to READY";
+    grep -E 'heal: |ci: tty1|ci: desktop|started |exited|failed to start' "$LOG" | head -40 | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  # Step 121: colours are judged by the CI job; here only "a screendump exists".
+  [ "$RESULT" != ok ] || [ -s "$OUT/d2-screendump.png" ] || RESULT="no screendump"
+  [ "$RESULT" != ok ] || [ "$IMG_TARGET" = pc ] || [ -s "$OUT/d2-screendump-head1.png" ] || RESULT="no head 1 screendump"
+  SHOWN=no; grep -qF 'desktop: window shown' "$LOG" && SHOWN=yes
+  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nresult=%s\nhead1_colours=%s\nhead1_size=%s\n' \
+    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$RESULT" "$HEAD1_COLOURS" "${HEAD1_SIZE:-none}" > "$OUT/d2-screendump.txt"
+  echo "boot: desktop: $(tr '\n' ' ' < "$OUT/d2-screendump.txt")"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image boot-desktop (step 121)"; echo; echo "- result: $RESULT after ${T}s to READY";
+    echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- head 1 screendump: $HEAD1_COLOURS colours, ${HEAD1_SIZE:-none}";
+    echo "- suspend/wakeup (\`power: resumed\`): $SUSPEND_GATE"; echo "- hw lines (audio, drm outputs, input, tpm): $HW_GATE"; echo "- power key (\`init: power key\`): $POWER_GATE";
+    echo "- battery, backlight, real Bluetooth, speakers: not checked (no PC)"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
+    echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
+    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|started |exited|failed to start|^hw: |^power: |^init: power' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 fi
 [ "$IMG_TARGET" != pc ] || rm -f "$DISK"
 TPS=$(grep -o 'model tok/s=[0-9.]*' "$LOG" | tail -1)
