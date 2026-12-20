@@ -126,6 +126,10 @@ else
   echo "resolve.sh: fc-cache missing from tree" >&2; exit 1
 fi
 
+# The usual dpkg trigger is absent in extract mode.
+chroot "$TREE" /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas
+test -s "$TREE/usr/share/glib-2.0/schemas/gschemas.compiled"
+
 # 6. reports
 shopt -s nullglob
 {

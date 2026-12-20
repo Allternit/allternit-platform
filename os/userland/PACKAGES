@@ -46,6 +46,8 @@ pkg libasound2t64
 
 # session, input, graphics
 pkg dbus
+pkg libglib2.0-bin
+pkg gsettings-desktop-schemas
 pkg seatd
 pkg cage
 pkg libinput10

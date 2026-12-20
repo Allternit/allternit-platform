@@ -77,7 +77,7 @@ path = "/usr/bin/python3"
 args = ["/usr/lib/allternit/net-prep", "/usr/libexec/iwd"]
 uid = 0
 gid = 0
-env = ["STATE_DIRECTORY=/state/iwd"]
+env = ["STATE_DIRECTORY=/state/iwd", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"]
 restart = "always"
 after = ["dbus"]
 
@@ -115,11 +115,11 @@ restart = "always"
 # Debian Cage has no -D flag. Init retries until seatd is up.
 [[service]]
 name = "desktop"
-path = "/usr/bin/cage"
-args = ["-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu"]
+path = "/usr/bin/dbus-run-session"
+args = ["--", "/usr/bin/cage", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu", "--enable-logging=stderr"]
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]
-env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
+env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "GDK_BACKEND=wayland", "XDG_DATA_DIRS=/usr/share", "GSETTINGS_BACKEND=memory", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
 restart = "on-failure"
 after = ["authority", "seatd", "dbus"]

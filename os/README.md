@@ -277,7 +277,7 @@ copies its console status lines to `/run/allternit/boot.log`.
   and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
 - **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
   so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`, no VT in the vm kernel)
-  and `desktop` = `cage -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
+  and `desktop` = `dbus-run-session -- cage -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
   (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
 - **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
   ran): video 44, audio 29, input 105, seat 106, messagebus 107, netdev 108, _chrony 109, desktop 903. mkimage stops if the

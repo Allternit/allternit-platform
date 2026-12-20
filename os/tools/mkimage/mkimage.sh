@@ -43,7 +43,7 @@
 # 105, seat 106, netdev 108, messagebus 107, services 900-903 (desktop = 903, in video/input/audio/seat).
 # Every slot inode is root:root with its set-id bits restored (the trees are copied as root,
 # handed to the build user for mke2fs -d, then fixed with debugfs). The slot is sized from the
-# tree: du + 1/8 + 64 MiB, inodes = files + 1/4 + 1024. The state partition gets 512 MiB more
+# tree: du + 1/8 + 64 MiB, inodes = files + 1/4 + 1024. The state partition gets 3072 MiB more
 # and /desktop (uid 903, 0700) for the Desktop's HOME. The SBOM gains the userland lock rows
 # and the Desktop and gizzi-code pins. Without --desktop nothing here changes.
 #
@@ -413,7 +413,7 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
     fi
     [ -e "$SEED/lib64" ] || [ -L "$SEED/lib64" ] || ln -s usr/lib64 "$SEED/lib64"
     [ -e "$SEED/usr/bin/sh" ] || [ -L "$SEED/usr/bin/sh" ] || ln -s dash "$SEED/usr/bin/sh"
-    for b in usr/bin/dash usr/bin/cage usr/sbin/seatd usr/bin/dbus-daemon usr/bin/python3 \
+    for b in usr/bin/dash usr/bin/cage usr/bin/dbus-run-session usr/sbin/seatd usr/bin/dbus-daemon usr/bin/python3 \
              usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done
@@ -447,6 +447,8 @@ nogroup:x:65534:
 GROUP_EOF
     printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$SEED/etc/nsswitch.conf"
     printf '127.0.0.1\tlocalhost allternit-os\n::1\tlocalhost\n' > "$SEED/etc/hosts"
+    # libell and other clients can use the legacy system bus socket path.
+    if [ ! -e "$SEED/var/run" ] && [ ! -L "$SEED/var/run" ]; then ln -s ../run "$SEED/var/run"; fi
     # Per-device machine id (dbus, Chromium): net-prep creates /state/machine-id on the first boot
     # and copies it to /run/allternit/machine-id. The image only holds the links, so no two
     # devices share an id and the commit is not part of it.
@@ -668,7 +670,7 @@ GROUP_EOF
     STATE_DATA_MB=$((MODEL_MB + 128))
   fi
   # Step 121: the Desktop's HOME (Electron profile, caches, allternit-api data) is on the state.
-  [ "$DESKTOP" -eq 0 ] || STATE_DATA_MB=$((STATE_DATA_MB + 512))
+  [ "$DESKTOP" -eq 0 ] || STATE_DATA_MB=$((STATE_DATA_MB + 3072))
   STATE_MB=$((STATE_DATA_MB + LUKS_MB))
   DISK="$OUT/allternit-os.img"
   ESP_OFF_MB=1
