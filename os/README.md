@@ -16,6 +16,9 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   disk with a new LUKS2 state. Pure logic and tests in `src/disk.rs`. See "Installer (step 142)".
 - `update/` (binary `allternit-update`, step 30b): writes a system image into the inactive
   slot and sets it active, unconfirmed, with N tries. See "A/B slots and updates".
+- `pack/` (binary `allternit-pack`, step 154): the signed model pack manager (verify, plan, resumable
+  fetch into A/B model slots, switch). See "Model pack (step 154)". The pack manifest is
+  `model/pack/base.toml`.
 - `shell/` (binary `shell`): the boot shell loop. Waits for the model, sends one prompt with a
   `shell` tool, sends the tool call to the authority as a framed `check`, prints
   `shell-tool-call ok action=<a> decision=<d>` and `model tok/s=<n>`, exits 0.
@@ -466,6 +469,118 @@ PID 1 runs `/usr/lib/allternit/allternit-update --fetch <channel> --expect-versi
 os/authority to `admit` `os.update:<v>` (root only, fresh at most 60 s, single use, receipt) before it
 downloads or writes anything, refuses a release whose version is not exactly `<v>`, and prints
 `update: FAIL <reason>` on stdout when it stops. `os.update:<v>` is digits only.
+
+## Model pack (step 154)
+
+D13: the MODEL-STACK §10 8 GB pack is downloaded at first setup, not baked into the image. The
+baked Qwen2.5-0.5B (`/state/model/model.gguf`, `model/MODEL`) stays the offline fallback.
+
+**Manifest.** `model/pack/base.toml` (format in `pack/src/manifest.rs`): `schema`, `name`, integer
+`version`, and one `[[model]]` per file with `name`, `roles` (a list: one model can serve two roles,
+for example `["router", "judge"]` or `["vision", "gui"]`; each role belongs to one file),
+`file`, `licence`, `gated`, `source`, `sha256`, `size`, `resident`, `optional`, `verified`. It is
+signed exactly like a system update manifest (step 31): a raw 64-byte Ed25519 signature over the
+file's bytes in `base.toml.sig`, checked against `/etc/allternit/update-pub.key` (TEST key in CI
+images, the production key in release images). No new key and no new scheme. The pack's identity
+is the SHA-256 of the manifest bytes (the *digest*). Step 153 filled the real values (Eoj accepted the
+defaults as listed, 2026-12-20): every model is `verified = true`, with a Hugging Face URL pinned to
+a repo commit, the exact size and the LFS sha256, all re-read from the HF API and a HEAD request.
+`allternit-pack` still refuses to install any model with `verified = false`. The manifest is not
+signed in the repo (the signature is made at image build, step 155). Not yet wired: putting `base.toml` + its signature at `/etc/allternit/pack/` in
+the image (mkimage / os-image.yml, with step 155).
+
+**Models in the base pack** (all Apache-2.0 except Parakeet, CC-BY-4.0; none gated):
+
+| roles | model (file) | bytes | when |
+|---|---|---|---|
+| `router.fast` | Qwen3.5-0.8B Q4_K_M | 532517120 | resident (replaces FunctionGemma 270M) |
+| `router`, `judge` | Qwen3.5-2B Q4_K_M (the judge shares this file) | 1280835840 | resident |
+| `embedder` | Qwen3-Embedding-0.6B Q8_0 (official Qwen GGUF; replaces EmbeddingGemma) | 639150592 | resident |
+| `ocr`, `ocr.mmproj` | PaddleOCR-VL-1.5 + mmproj (official GGUF) | 935768992 + 881770496 | on demand |
+| `vision`, `gui`, `vision.mmproj` | Holo-3.1-4B Q4_K_M + mmproj-f16 (licence from the HF tag only) | 3066386464 + 672424256 | on demand |
+| `coder` | Qwen3.5-4B Q4_K_M | 2740937888 | on demand |
+| `asr` | Parakeet 110M q4_k | 78143296 | optional |
+| `tts` | Kokoro-82M int8 ONNX | 92361116 | optional |
+
+Resident 2452503552 bytes; default pack 10749791648; with ASR + TTS 10920296060. MODEL-STACK §10's
+"9-10 GB" is about 1 GB low once both projectors are counted. Not yet evaluated: the 0.8B router's
+function-calling accuracy and the embedder's retrieval quality (PACK-SOURCES-153 note 1).
+
+**CLI** (`allternit-pack`, runs as root):
+
+| verb | does |
+|---|---|
+| `verify [--json]` | signature, then schema; prints every model's source, licence, size, hash (`--json` for allternit-api, step 156a). Read-only. |
+| `plan [--only R,..] [--optional]` | verify + the disk rule for the inactive slot. Read-only. |
+| `fetch` | admission, verify, disk rule, then each model into the inactive slot, then `complete.json`. |
+| `install` | `fetch`, then `switch` to that slot (first setup). |
+| `switch [--slot a\|b]` | point `registry.json` at a complete slot (default: the other one). This is also the rollback. |
+| `status` | registry and both slots as JSON. |
+
+`--only router,embedder` picks models by role (a role also picks its sub-roles, `router` picks
+`router.fast`); CI uses that subset. `--optional` adds ASR/TTS. A `gated` model needs
+`--accept-gated` (the person accepted its terms on the Models screen).
+
+**Disk rule.** Free space on `/state` must hold the bytes still to download plus a margin of
+max(1 GiB, 10 % of those bytes), counting partial downloads already in the slot and files of an
+older pack that will be removed. Otherwise `pack: FAIL not enough disk ...` before any download.
+
+**Download.** https only (plain http only with `allternit.ci=1`), ureq + rustls like
+`allternit-update --fetch`. Each file goes to `<file>.part`; a rerun hashes the partial from disk
+and resumes with `Range: bytes=<len>-` (a server that ignores Range restarts the file from 0). The
+SHA-256 is computed while the bytes stream; a file longer than its signed size or with another
+hash is refused and its partial deleted. Only a matching file is renamed into place.
+
+**On-disk layout** (state partition, LUKS):
+
+```
+/state/models/registry.json   active slot's role map, replaced atomically (tmp, fsync, rename)
+/state/models/a/              slot a: pack.toml, pack.toml.sig, <file>s, <file>.part while
+                              downloading, fetching.json {digest}, complete.json (written last)
+/state/models/b/              slot b, same layout
+```
+
+`fetch` only writes the slot the registry does not name (slot a on first setup), so the running
+models are never touched. It removes `complete.json` first, so a cut leaves a slot `switch`
+refuses. `switch` re-verifies the slot's signed manifest, checks `complete.json` names that digest
+and every listed file has its signed size. A pack version below the active one is refused (switch
+back to the old slot instead). Directories are 0755 and files are readable by the model service
+(uid 901): the weights are not secret, and LUKS protects `/state`.
+
+**registry.json** (schema 1, read by the model service in step 155):
+
+```json
+{ "schema": 1, "active": "a", "previous": null, "switched_at": 1800000000,
+  "pack": { "name": "base", "version": 1, "digest": "<sha256 of base.toml>" },
+  "fallback": "/state/model/model.gguf",
+  "roles": { "router": { "model": "qwen3.5-2b", "path": "/state/models/a/qwen3.5-2b-q4.gguf",
+                         "resident": true, "sha256": "...", "size": 1400000000, "licence": "..." },
+             "judge":  { "...": "same model and path as router" } } }
+```
+
+A role that is not in `roles` (not installed, or left out by `--only`) uses `fallback`. No
+registry file means no pack: the model service runs the fallback alone.
+
+**Admission (D10).** `fetch` and `install` ask os/authority to `admit`
+`os.pack.install:<digest>` (64 lowercase hex) with a person proof bound to that action
+(`--expect-digest <digest> --person-proof-fd N`, the way PID 1 runs allternit-update), before
+anything is downloaded, and refuse a manifest whose digest is not the one approved. Root peers
+only, proof at most 60 s old, single use, and every ALLOW and DENY is a signed chained receipt.
+`--no-admit` is for CI and image builds and prints `pack: no authority admission`; with neither,
+the command refuses.
+
+*Why a person proof, although a pack install is not irreversible:* it downloads about 10.7 GB (10749791648 bytes; ASR + TTS add 170504412 more) over
+the person's network (possibly metered) and fills their disk, and it changes which weights act as
+the OS's router, judge and coder, which decides what tool calls get proposed. That is the same
+weight as a software update, which needs a proof. The person is at the screen anyway (first setup
+shows source, licence, size and hash of every model before "Download"), so the cost is one
+passcode prompt, and the proof binds their approval to the exact manifest they were shown: a
+different or later manifest needs a new approval. `switch` needs no proof: it only re-activates a
+slot whose manifest was already admitted and whose signature it checks again; it is root only.
+
+Not yet wired (later steps): an init.sock verb for `allternit-pack` (allternit-api runs as uid 903
+and cannot write `/state/models`), allternit-api's `os.pack.install` presence binding (156a), the
+Models onboarding step (156b), and the model service reading `registry.json` (155).
 
 ## Build the image
 

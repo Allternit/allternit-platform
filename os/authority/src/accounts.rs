@@ -235,16 +235,22 @@ pub struct Accounts {
     ledger: Ledger,
 }
 
-/// The irreversible system actions `admit` serves: installing onto a whole disk
-/// (`os.install:<disk>`) and writing a software update into the inactive slot
-/// (`os.update:<version>`).
+/// The system actions `admit` serves: installing onto a whole disk (`os.install:<disk>`),
+/// writing a software update into the inactive slot (`os.update:<version>`) and installing a
+/// signed model pack into the inactive model slot (`os.pack.install:<manifest sha256>`, step 154).
 pub const INSTALL_ACTION_PREFIX: &str = "os.install:";
 pub const UPDATE_ACTION_PREFIX: &str = "os.update:";
+pub const PACK_ACTION_PREFIX: &str = "os.pack.install:";
 
 /// `os.install:<disk>` with a bare kernel disk name (`nvme0n1`, never `/dev/...`) or
 /// `os.update:<version>` with the release's integer version (decimal digits, at most 18, no
-/// sign and no `v`): the same forms allternit-api binds and allternit-install / allternit-update send.
+/// sign and no `v`) or `os.pack.install:<digest>` with the pack manifest's SHA-256 (64 lowercase
+/// hex): the same forms allternit-api binds and allternit-install / allternit-update /
+/// allternit-pack send.
 pub fn admissible_action(action: &str) -> bool {
+    if let Some(d) = action.strip_prefix(PACK_ACTION_PREFIX) {
+        return d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    }
     if let Some(v) = action.strip_prefix(UPDATE_ACTION_PREFIX) {
         return !v.is_empty() && v.len() <= 18 && v.bytes().all(|b| b.is_ascii_digit());
     }
@@ -621,6 +627,34 @@ pub(crate) mod tests {
         assert_eq!(d(s.admit("os.install:nvme0n1", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "an update proof never installs");
         assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 2).unwrap()), ("ALLOW".into(), "admitted".into()));
         assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used");
+    }
+
+    #[test]
+    fn admit_serves_os_pack_install_for_its_manifest_only() {
+        let d = "ab".repeat(32);
+        let act = format!("os.pack.install:{d}");
+        assert!(act.len() <= BOUND_MAX && valid_bound(&act));
+        assert!(admissible_action(&act));
+        for bad in [
+            "os.pack.install:".to_string(),
+            format!("os.pack.install:{}", "AB".repeat(32)),
+            format!("os.pack.install:{}", "ab".repeat(31)),
+            format!("os.pack.install:{d}0"),
+            format!("os.pack.install:{d}\n"),
+            format!("os.pack.install:{}", "zz".repeat(32)),
+        ] {
+            assert!(!admissible_action(&bad), "{bad:?}");
+        }
+        let mut s = store();
+        let id = first(&mut s);
+        let p = proof_of(s.verify_for(&id, "2468", Some(act.as_str()), NOW).unwrap());
+        let d2 = |m: Map<String, Value>| (m["decision"].as_str().unwrap().to_string(), m["reason"].as_str().unwrap().to_string());
+        let other = format!("os.pack.install:{}", "cd".repeat(32));
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(903), NOW + 1).unwrap()).1, "peer_not_allowed");
+        assert_eq!(d2(s.admit(&other, Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "another manifest");
+        assert_eq!(d2(s.admit("os.update:7", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "a pack proof never updates");
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(0), NOW + 2).unwrap()), ("ALLOW".into(), "admitted".into()));
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used");
     }
 
     #[test]
