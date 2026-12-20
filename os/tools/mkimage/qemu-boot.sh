@@ -311,11 +311,14 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
   [ -n "$INSTALL_MODEL" ] && [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
   IW="$OUT/install-work"
   sudo -n true 2>/dev/null || { echo "--install needs passwordless sudo (losetup, cryptsetup open)" >&2; exit 2; }
-  rm -rf "$IW"; mkdir -p "$IW/tpm"
+  rm -rf "$IW"; mkdir -p "$IW"
+  ITPM_DIR=$(mktemp -d /tmp/allternit-install-tpm.XXXXXXXX) || exit 2
+  export ITPM_DIR
+  trap 'if [ -s "$ITPM_DIR/swtpm.pid" ]; then kill "$(cat "$ITPM_DIR/swtpm.pid")" 2>/dev/null || :; fi; rm -rf "$ITPM_DIR"' EXIT
   copy_disk "$IW/live.img"
   DISK_BYTES=$(wc -c < "$DISK" | tr -d ' '); MODEL_BYTES=$(wc -c < "$INSTALL_MODEL" | tr -d ' ')
   truncate -s $((DISK_BYTES + MODEL_BYTES + 1073741824)) "$IW/nvme.img"
-  swtpm socket --tpm2 --tpmstate "dir=$IW/tpm" --ctrl "type=unixio,path=$IW/swtpm.sock" \
+  swtpm socket --tpm2 --tpmstate "dir=$ITPM_DIR" --ctrl "type=unixio,path=$ITPM_DIR/swtpm.sock" \
     --daemon --pid "file=$IW/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
   IFAIL=0; ISTEP=""
   inst_fail() { IFAIL=1; ISTEP=$1; echo "boot: install: FAILED at $1"; }
@@ -327,6 +330,8 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
     if [ -z "$LOOPDEV" ]; then inst_fail "losetup"; else
       W=0; until [ -b "${LOOPDEV}p4" ] || [ "$W" -ge 10 ]; do sudo -n partx -a "$LOOPDEV" 2>/dev/null; sleep 1; W=$((W + 1)); done
       if [ ! -b "${LOOPDEV}p4" ]; then inst_fail "no state partition on the installed disk"; else
+        # The runner owns the report. Only reading the loop device needs root.
+        # shellcheck disable=SC2024
         sudo -n cryptsetup luksDump "${LOOPDEV}p4" > "$OUT/install-luksdump.txt" 2>&1
         cat "$OUT/install-luksdump.txt"
         if grep -Eq '^Version:[[:space:]]+2' "$OUT/install-luksdump.txt" && grep -q 'argon2id' "$OUT/install-luksdump.txt"; then
@@ -336,8 +341,9 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
           MAPN="allternit-install-gate-$$"; MNT="$IW/mnt"; mkdir -p "$MNT"
           if printf '%s' 'allternit-ci-TEST-ONLY-install' | sudo -n cryptsetup open --type luks2 --key-file=- "${LOOPDEV}p4" "$MAPN" \
              && sudo -n mount "/dev/mapper/$MAPN" "$MNT"; then
-            sudo -n mkdir -p "$MNT/model" && sudo -n cp "$INSTALL_MODEL" "$MNT/model/model.gguf" && sudo -n chmod 644 "$MNT/model/model.gguf" \
-              && echo "boot: install: model copied into the installed state" || inst_fail "copying the model into the installed state"
+            if sudo -n mkdir -p "$MNT/model" && sudo -n cp "$INSTALL_MODEL" "$MNT/model/model.gguf" && sudo -n chmod 644 "$MNT/model/model.gguf"
+            then echo "boot: install: model copied into the installed state"
+            else inst_fail "copying the model into the installed state"; fi
             sync; sudo -n umount "$MNT"; sudo -n cryptsetup close "$MAPN"
           else
             inst_fail "opening the installed state with the CI keyslot passphrase"
@@ -362,7 +368,6 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
       else inst_fail "preparing the negative disk"; fi
     else inst_fail "keygen for the different db key"; fi
   fi
-  [ ! -f "$IW/swtpm.pid" ] || kill "$(cat "$IW/swtpm.pid")" 2>/dev/null
   rm -rf "$IW"
   echo "boot: install verdict=$([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### os-image boot-install (steps 143, 147): $([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")" >> "$GITHUB_STEP_SUMMARY"
@@ -510,7 +515,7 @@ if [ -n "$INSTALL_PHASE" ]; then
   MEM=4G
   IW="$OUT/install-work"
   INET="-netdev user,id=n0 -device e1000e,netdev=n0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 -vga std"
-  ITPM="-chardev socket,id=chrtpm,path=$IW/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
+  ITPM="-chardev socket,id=chrtpm,path=$ITPM_DIR/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
   NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme.img -device nvme,drive=nv0,serial=allternit1"
   [ "$INSTALL_PHASE" != 3 ] || NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme-neg.img -device nvme,drive=nv0,serial=allternit1"
   case "$INSTALL_PHASE" in
