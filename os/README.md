@@ -245,7 +245,16 @@ Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC run
 
 Service fields in `init.toml`: `name`, `path`, `args`, `uid`, `gid`, `env`
 (`KEY=VALUE` strings), `restart` (`never`, `on-failure`, `always`), `netns`,
-`after`, `poweroff_on_clean_exit`.
+`after`, `poweroff_on_clean_exit`, `groups` (array of supplementary gid strings,
+for example `["5", "44"]`, set with `setgroups` before `setgid`/`setuid`) and `tty` (an
+absolute device path such as `/dev/tty1`: init opens it as the service's stdin, stdout and
+stderr and makes it the controlling terminal with `setsid` + `TIOCSCTTY`).
+
+Other init duties for desktop services: init creates `/run/user/<uid>` (mode 0700, owned by
+the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmpfs at
+`/dev/shm`, writes `add` to every `/sys/devices/**/uevent` at boot (coldplug, so
+libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
+copies its console status lines to `/run/allternit/boot.log`.
 
 ## Build the image
 
