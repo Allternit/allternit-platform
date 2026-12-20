@@ -263,6 +263,8 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                     voiceHost.start(vm, model, effort, bot = voiceBot)
                 }) else null,
             ))
+            // Allternit Live: the call view sits under the composer while a run works.
+            if (voice) com.allternit.feature.chat.voice.VoiceLiveDeckSlot(voiceHost, onEnd = endVoice)
         }
     }
 

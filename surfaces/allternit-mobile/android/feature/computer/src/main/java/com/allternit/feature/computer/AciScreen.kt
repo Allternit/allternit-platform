@@ -784,6 +784,9 @@ interface LivePhoneControl {
     val level: kotlinx.coroutines.flow.StateFlow<LivePhoneLevel>
     /** True when [computerId] is this phone (the helper's `app:<phoneId>` serial). */
     fun isThisPhone(computerId: String?): Boolean
+    /** A run now drives this phone (holds the share's idle stop). */
+    fun begin(runId: String)
+    fun end()
     fun stop()
 }
 
@@ -807,6 +810,14 @@ internal fun LiveRemote(host: AciHost, onWatch: (computerId: String, runId: Stri
     var editText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = LocalContext.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    // Bind the signed helper when it is installed; with none, [phone] stays null and the line below says so.
+    DisposableEffect(context) {
+        val bridge = if (AciLivePhone.control == null) LivePhoneBridge(context) else null
+        if (bridge != null && bridge.bind()) AciLivePhone.control = bridge
+        onDispose { if (bridge != null && AciLivePhone.control === bridge) { bridge.unbind(); AciLivePhone.control = null } }
+    }
     val phone = AciLivePhone.control
     val phoneLevel = phone?.level?.collectAsState()?.value
 
@@ -834,6 +845,9 @@ internal fun LiveRemote(host: AciHost, onWatch: (computerId: String, runId: Stri
     }
     val r = shown ?: return
     val thisPhone = phone?.isThisPhone(r.computerId) == true
+    LaunchedEffect(thisPhone, r.runId, r.isTerminal) {
+        if (thisPhone) { if (r.isTerminal) phone?.end() else phone?.begin(r.runId) }
+    }
     val wantsPhoneButMissing = r.computerId?.startsWith("app:") == true && phone == null
 
     Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
@@ -885,7 +899,7 @@ internal fun LiveRemote(host: AciHost, onWatch: (computerId: String, runId: Stri
                     if (r.displayMode == "here") "Working on the computer you're at." else "On its own screen" + (r.ownLabel?.let { ": $it" } ?: "") + ".",
                     color = c.textSecondary, fontSize = 12.sp,
                 )
-                if (wantsPhoneButMissing) Text("Live on this phone needs the sideload build. Here you can watch and stop.", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.testTag("liveNeedsHelper"))
+                if (wantsPhoneButMissing) Text("Live on this phone needs the Allternit helper (sideload build). Here you can watch and stop.", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.clickable(onClickLabel = "Learn about the helper") { runCatching { uriHandler.openUri("https://allternit.com/docs/guides/allternit-live") } }.testTag("liveNeedsHelper"))
                 note?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 12.sp) }
                 r.errorMessage?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

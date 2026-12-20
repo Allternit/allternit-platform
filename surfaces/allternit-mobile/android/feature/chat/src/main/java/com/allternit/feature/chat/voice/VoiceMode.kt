@@ -515,6 +515,16 @@ class VoiceHost(private val context: Context) {
     }
 }
 
+/**
+ * Allternit Live: the call view under the composer (Eoj's pick) while a run works; nothing when none does, so the
+ * bar and full-screen call behave as before. Place it right after the composer in the chat column.
+ */
+@Composable
+fun VoiceLiveDeckSlot(host: VoiceHost, onEnd: (Int) -> Unit) {
+    val vm = host.viewModel ?: return
+    if (vm.liveRun != null && host.presentation != VoiceHost.Presentation.None) LiveVoiceDeck(host, vm, onEnd)
+}
+
 /** iOS VoiceHostWiring: the transcript, errors and the chat feed flow into the view model. */
 @Composable
 fun VoiceHostWiring(host: VoiceHost, chat: ChatViewModel) {
@@ -842,7 +852,8 @@ fun VoiceBarSlot(host: VoiceHost, onEnd: (Int) -> Unit, bot: VoiceBot? = null) {
     if (vm != null) last[0] = vm
     val reduce = rememberReduceMotion()
     AnimatedVisibility(
-        visible = host.presentation == VoiceHost.Presentation.Bar && vm != null,
+        // While a live run works the call view is the deck under the composer (VoiceLiveDeckSlot), not this bar.
+        visible = host.presentation == VoiceHost.Presentation.Bar && vm != null && vm.liveRun == null,
         enter = if (reduce) EnterTransition.None else expandVertically(tween(200, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top) +
             slideInVertically(tween(200, easing = LinearOutSlowInEasing)) { it / 2 } + fadeIn(tween(200)),
         exit = if (reduce) ExitTransition.None else shrinkVertically(tween(200, easing = LinearOutSlowInEasing), shrinkTowards = Alignment.Top) +
@@ -979,7 +990,8 @@ fun VoiceFullSlot(host: VoiceHost, onEnd: (Int) -> Unit, bot: VoiceBot? = null) 
     if (host.presentation == VoiceHost.Presentation.Floating && vm != null) {
         VoiceFloatingControls(host, vm, onEnd)
     }
-    val visible = host.presentation == VoiceHost.Presentation.Full && vm != null
+    // A live run keeps the thread visible: the deck under the composer replaces the full-screen call.
+    val visible = host.presentation == VoiceHost.Presentation.Full && vm != null && vm.liveRun == null
     BackHandler(enabled = visible) { host.presentation = if (host.isActive) VoiceHost.Presentation.Bar else VoiceHost.Presentation.None }
     val reduce = rememberReduceMotion()
     AnimatedVisibility(
@@ -1050,8 +1062,6 @@ fun VoiceSpeakerRing(state: TurnState, muted: Boolean, level: Float, size: Int, 
  */
 @Composable
 fun VoiceQuickBar(host: VoiceHost, viewModel: VoiceModeViewModel, onEnd: (Int) -> Unit, bot: VoiceBot? = null) {
-    // A run is going: the call view is the deck (thread stays visible above it), not the plain bar.
-    if (viewModel.liveRun != null) { LiveVoiceDeck(host, viewModel, onEnd); return }
     val c = AllternitTheme.colors
     SpeakerLookStore.load(LocalContext.current)
     val state = viewModel.state

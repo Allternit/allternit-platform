@@ -605,7 +605,6 @@ fun LiveVoiceDeck(host: VoiceHost, vm: VoiceModeViewModel, onEnd: (Int) -> Unit)
                 color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             if (!run.isTerminal) LivePill("Stop", filled = false, tag = "liveStop") { vm.stopRun() }
-            BarButton(DesignR.drawable.ph_arrows_out, "Open full-screen voice", "liveExpand") { host.presentation = VoiceHost.Presentation.Full }
             BarButton(DesignR.drawable.ph_x, "End voice chat", "liveEnd") { host.end()?.let(onEnd) }
         }
     }

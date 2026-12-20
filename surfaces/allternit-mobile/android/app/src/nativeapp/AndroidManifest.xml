@@ -25,7 +25,13 @@
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
     <!-- Android 11+ package visibility: the speech recognizer and the text-to-speech engine. -->
+    <!-- Live on this phone: bind the signed helper (phonelink build). No Accessibility here. -->
+    <uses-permission android:name="com.allternit.permission.LIVE_PHONE" />
+
     <queries>
+        <intent>
+            <action android:name="com.allternit.phonelink.LIVE_PHONE" />
+        </intent>
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
