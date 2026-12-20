@@ -785,6 +785,24 @@ hw_lines_gate() {
   [ "$HW_GATE" = ok ] || RESULT="$HW_GATE"
 }
 
+# Step 157: the boot shell's `open files` reaches the Desktop through allternit-api. The shell prints
+# `shell: opening view=<id> in 90s` (CI image), a screendump is taken, then `shell-tool-call ok
+# action=open view=<id>` follows, and a second screendump must differ from the first. `d2: shell open
+# view=` is reported, not gated, until allternit-ai prints it (follow-up in the PR).
+OPEN_GATE=skipped
+open_gate() {
+  if ! wait_line 'shell: opening view=' 900; then OPEN_GATE="no shell: opening line"; RESULT="no 'shell: opening view=' line (desktop mode of the shell)"; return; fi
+  PRE="$OUT/d2-pre-open.ppm"; POST="$OUT/d2-post-open.ppm"
+  python3 "$HELPER" shot "$QMP_SOCK" "$PRE" >/dev/null 2>&1 || { OPEN_GATE="no pre-open screendump"; RESULT="$OPEN_GATE"; return; }
+  if ! wait_line 'shell-tool-call ok action=open view=' 180; then OPEN_GATE="no shell-tool-call ok action=open view="; RESULT="$OPEN_GATE"; return; fi
+  sleep 8
+  python3 "$HELPER" shot "$QMP_SOCK" "$POST" >/dev/null 2>&1 || { OPEN_GATE="no post-open screendump"; RESULT="$OPEN_GATE"; return; }
+  python3 "$HELPER" png "$POST" "$OUT/d2-screendump-open.png" || true
+  if [ "$(cksum < "$PRE")" = "$(cksum < "$POST")" ]; then OPEN_GATE="screendump unchanged after open"; RESULT="$OPEN_GATE"
+  else OPEN_GATE=ok; echo "boot: shell: open changed the screen (d2-screendump-open.png)"; fi
+  rm -f "$PRE" "$POST"
+}
+
 # Last: the ACPI power button over QMP; init's power key thread must see it.
 power_key_gate() {
   if python3 "$HELPER" cmd "$QMP_SOCK" system_powerdown >/dev/null 2>&1 && wait_line 'init: power key' 60; then
@@ -849,6 +867,7 @@ elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   [ "$IMG_TARGET" = pc ] || suspend_gate
   desktop_phase
   if [ "$IMG_TARGET" != pc ]; then
+    [ "$RESULT" != ok ] || open_gate
     [ "$RESULT" != ok ] || head1_shot
     [ "$RESULT" != ok ] || hw_lines_gate
     [ "$RESULT" != ok ] || power_key_gate
@@ -926,7 +945,7 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
     echo "### os-image boot-desktop (step 121)"; echo; echo "- result: $RESULT after ${T}s to READY";
     echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- head 1 screendump: $HEAD1_COLOURS colours, ${HEAD1_SIZE:-none}";
-    echo "- suspend/wakeup (\`power: resumed\`): $SUSPEND_GATE"; echo "- hw lines (audio, drm outputs, input, tpm): $HW_GATE"; echo "- power key (\`init: power key\`): $POWER_GATE";
+    echo "- suspend/wakeup (\`power: resumed\`): $SUSPEND_GATE"; echo "- hw lines (audio, drm outputs, input, tpm): $HW_GATE"; echo "- power key (\`init: power key\`): $POWER_GATE"; echo "- shell open (step 157): $OPEN_GATE; \`d2: shell open view=\` $(grep -cF 'd2: shell open view=' "$LOG") (reported)";
     echo "- battery, backlight, real Bluetooth, speakers: not checked (no PC)"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
     echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|started |exited|failed to start|^hw: |^power: |^init: power' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
