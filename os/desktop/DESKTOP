@@ -1,0 +1,11 @@
+# AllternitOS Desktop pin (plan step 120, D1). Read by fetch.sh; KEY=VALUE lines, not sourced.
+# The image consumes the released Linux Desktop build; nothing is compiled.
+# Checked 2026-12-19 (step 110 (d)).
+VERSION=v1.1.32
+NAME=Allternit-Desktop-1.1.32-amd64.deb
+URL=https://github.com/Allternit/desktop/releases/download/v1.1.32/Allternit-Desktop-1.1.32-amd64.deb
+SIZE=649253788
+SHA256=df6a96c7ae72ea3fbf03fc53748a3b7da7f3e5d0dc6fe33d825a4c114021c24e
+# Install dir inside the deb (contains a space; always quote) and its binary.
+INSTALL_DIR=opt/Allternit Desktop
+BINARY=allternit

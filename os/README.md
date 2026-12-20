@@ -245,7 +245,61 @@ Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC run
 
 Service fields in `init.toml`: `name`, `path`, `args`, `uid`, `gid`, `env`
 (`KEY=VALUE` strings), `restart` (`never`, `on-failure`, `always`), `netns`,
-`after`, `poweroff_on_clean_exit`.
+`after`, `poweroff_on_clean_exit`, `groups` (array of supplementary gid strings,
+for example `["5", "44"]`, set with `setgroups` before `setgid`/`setuid`) and `tty` (an
+absolute device path such as `/dev/tty1`: init opens it as the service's stdin, stdout and
+stderr and makes it the controlling terminal with `setsid` + `TIOCSCTTY`).
+
+Other init duties for desktop services: init creates `/run/user/<uid>` (mode 0700, owned by
+the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmpfs at
+`/dev/shm`, writes `add` to every `/sys/devices/**/uevent` at boot (coldplug, so
+libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
+copies its console status lines to `/run/allternit/boot.log`.
+
+## Desktop image (steps 117–121)
+
+`mkimage --desktop --userland DIR --desktop-dir DIR` builds the image that boots into D2. Without
+`--desktop` the image is unchanged.
+
+- **Layers in both system slots:** the pinned Debian 13 userland (`os/userland/resolve.sh` output; no
+  dpkg, apt, perl or systemd; `packages.lock` pins every .deb by sha256), the released Allternit
+  Desktop for Linux (`os/desktop/DESKTOP`, installed at `/opt/Allternit Desktop/`) and gizzi-code
+  (`os/desktop/GIZZI`), both unpacked by `os/desktop/fetch.sh`. The SBOM gets one row per lock entry
+  and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
+- **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
+  so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`, no VT in the vm kernel)
+  and `desktop` = `cage -D -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
+  (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
+- **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
+  ran): video 44, audio 29, input 105, seat 106, messagebus 107, netdev 108, desktop 903. mkimage stops if the
+  toml's uid or groups disagree. The state partition gets `/desktop` (HOME, owned by 903).
+- **CI:** the `boot-desktop` job in `os-image.yml` builds this image, boots it in QEMU with virtio-vga,
+  keyboard and tablet, waits for READY, then takes a QMP screendump every 5 s (up to 180 s) until the
+  screen has more than 64 colours, and uploads `d2-screendump.png` with the serial log (gate G4a).
+  The `boot` job also uploads the plain vm disk as `os-disk-vm` (qcow2) for the Incus check
+  (`os/image/incus/aos-test.sh`).
+- **Network and time (step 128b, decision D5):** configs from `os/net/` are installed at
+  `/etc/dhcpcd.conf`, `/etc/iwd/main.conf`, `/etc/chrony/chrony.conf`, with the hooks
+  `/usr/lib/allternit/net-console` and `time-console`; `/etc/resolv.conf` links to
+  `/run/allternit/resolv.conf` and `/var/lib/dhcpcd` to `/run/dhcpcd` (read-only root). Services:
+  `dhcpcd -B` (foreground, so `net: up iface=<i> addr=<a>` reaches the console), `iwd` (after
+  `dbus`; `STATE_DIRECTORY=/state/iwd`; root), `chronyd -d` (root) and the one-shot `time-console`
+  (after `chrony`, prints `time: synced`). `dbus`, `dhcpcd`, `iwd` and `chrony` start through
+  `/usr/lib/allternit/net-prep`, which makes `/run/dbus`, `/run/allternit`, `/run/chrony`,
+  `/run/dhcpcd`, `/state/iwd` (0700) and `/state/chrony`, then execs the real command.
+- **D-Bus policy for Wi-Fi:** `os/net/dbus-allternit.conf` is installed at
+  `/usr/share/dbus-1/system.d/allternit.conf`: root owns `net.connman.iwd`; the desktop user (uid 903,
+  which runs allternit-api) may call iwd and receive iwd's calls on the Agent object the Wi-Fi routes
+  register. The user is also in group `netdev` (gid 108), which iwd's own policy file is expected to
+  allow; the explicit policy does not depend on that.
+- **Machine id:** `/etc/machine-id` links to `/run/allternit/machine-id`; `net-prep` creates a random
+  32-hex id in `/state/machine-id` on the first boot (kept across reboots, never in the image) and
+  copies it there. If the state partition is not writable the id is created in `/run` and lasts until
+  reboot. `/var/lib/dbus/machine-id` links to `/etc/machine-id`.
+- **Boot gates:** after READY `qemu-boot.sh --desktop` requires `net: up iface=<i> addr=10.0.2.15`
+  (QEMU user net, up to `NET_WAIT` = 60 s). `time: synced` (up to `TIME_WAIT` = 60 s) is reported in
+  `d2-screendump.txt` (`net_time=`) and the job summary but gates only with `REQUIRE_TIME_SYNC=1`,
+  because the runner's outbound NTP is not known.
 
 ## Build the image
 
