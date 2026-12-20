@@ -66,11 +66,11 @@ describe('agent cursor window', () => {
 
   it('reports the display and follows display changes', async () => {
     const { win } = await started();
-    expect(mocks.handlers.get('agent-cursor:display')!(sender(win))).toEqual({ width: 1512, height: 982, scaleFactor: 2, id: 1, x: 0, y: 0, primary: true });
+    expect(mocks.handlers.get('agent-cursor:display')!(sender(win))).toEqual({ width: 1512, height: 982, scaleFactor: 2, id: '1', x: 0, y: 0, primary: true });
     mocks.primary.bounds = { x: 0, y: 0, width: 2560, height: 1440 };
     mocks.screenEvents.get('display-metrics-changed')!();
     expect(win.bounds).toEqual({ x: 0, y: 0, width: 2560, height: 1440 });
-    expect(win.webContents.send).toHaveBeenCalledWith('agent-cursor:display-changed', { width: 2560, height: 1440, scaleFactor: 2, id: 1, x: 0, y: 0, primary: true });
+    expect(win.webContents.send).toHaveBeenCalledWith('agent-cursor:display-changed', { width: 2560, height: 1440, scaleFactor: 2, id: '1', x: 0, y: 0, primary: true });
   });
 
   it("never blocks quitting and won't show after it starts", async () => {
@@ -92,7 +92,7 @@ describe('agent cursor window', () => {
     const { manager } = await started();
     expect(mocks.windows.map((w) => w.bounds.x)).toEqual([0, 1512]);
     const second = mocks.windows[1];
-    expect(mocks.handlers.get('agent-cursor:display')!(sender(second))).toMatchObject({ id: 2, primary: false });
+    expect(mocks.handlers.get('agent-cursor:display')!(sender(second))).toMatchObject({ id: '2', primary: false });
     expect(manager.window()).toBe(mocks.windows[0]);
     // Unplugging the second display closes its window.
     mocks.others.splice(0, 1);

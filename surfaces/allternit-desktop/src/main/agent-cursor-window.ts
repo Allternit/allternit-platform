@@ -10,8 +10,11 @@ export interface AgentCursorDisplay {
   width: number;
   height: number;
   scaleFactor: number;
-  /** Electron display id (= CGDirectDisplayID on macOS). */
-  id: number;
+  /**
+   * Electron display id as a string (= CGDirectDisplayID on macOS). Computer
+   * events name the same id in `display_id` (the driver's `window.display_id`).
+   */
+  id: string;
   /** Top-left in global screen points. */
   x: number;
   y: number;
@@ -39,7 +42,7 @@ export function personDisplays(): Display[] {
 function describe(d: Display, primaryId: number): AgentCursorDisplay {
   return {
     width: d.bounds.width, height: d.bounds.height, scaleFactor: d.scaleFactor || 1,
-    id: d.id, x: d.bounds.x, y: d.bounds.y, primary: d.id === primaryId,
+    id: String(d.id), x: d.bounds.x, y: d.bounds.y, primary: d.id === primaryId,
   };
 }
 
@@ -139,7 +142,7 @@ export function installAgentCursorWindow(options: { origin: () => string; preloa
         continue;
       }
       entry.win.setBounds(display.bounds);
-      const mine = list.find((d) => d.id === display.id);
+      const mine = list.find((d) => d.id === String(display.id));
       if (mine) entry.win.webContents.send('agent-cursor:display-changed', mine);
       entry.win.webContents.send('agent-cursor:displays-changed', list);
     }

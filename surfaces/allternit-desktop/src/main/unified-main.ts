@@ -4081,6 +4081,16 @@ ipcMain.handle('computer-use-driver:get-status', () => computerUseDriverManager.
  * local API's spawn-time secret live here. Settings → Computers → Safety
  * reads `stop-all-hotkey:status` and listens for `stop-all-hotkey:status-changed`.
  */
+/** Local allternit-api auth plus this device's headers (`this-device` resolves to this computer). */
+function localApiHeaders(): Record<string, string> {
+  const session = authManager.getSessionSnapshot();
+  return {
+    ...backendManager.getLocalAuthHeaders(session?.userId),
+    ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
+    ...coworkDeviceHeaders(coworkDevice),
+  };
+}
+
 const stopAllHotkey = createStopAllHotkey({
   platform: process.platform,
   sessionType: process.env.XDG_SESSION_TYPE,
@@ -4090,15 +4100,7 @@ const stopAllHotkey = createStopAllHotkey({
   resumeDriver: () => computerUseDriverManager.resume(),
   fetch: (url, init) => fetch(url, init),
   apiBase: () => URLS.API,
-  authHeaders: () => {
-    const session = authManager.getSessionSnapshot();
-    return {
-      ...backendManager.getLocalAuthHeaders(session?.userId),
-      ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
-      // `computer_id: "this-device"` resolves to this computer by its device id.
-      ...coworkDeviceHeaders(coworkDevice),
-    };
-  },
+  authHeaders: () => localApiHeaders(),
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
   onStatus: (status) => broadcastToMainWindows('stop-all-hotkey:status-changed', status),
   log,
@@ -5224,6 +5226,21 @@ const liveNative = installLiveNative({
   agentsActive: () => agentCursorWindow.anyVisible() || computerUseDriverManager.getControl()?.acting === true,
   isTrusted: isLiveWindow,
   broadcast: broadcastLive,
+  api: async <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T | null> => {
+    try {
+      const res = await fetch(`${URLS.API}${path}`, {
+        method,
+        headers: { ...localApiHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(3000),
+      });
+      return res.ok ? ((await res.json().catch(() => ({}))) as T) : null;
+    } catch {
+      return null;
+    }
+  },
+  deviceId: () => coworkDevice.id,
+  resumeDriver: () => stopAllHotkey.resumeLocalDriver(),
   log,
 });
 

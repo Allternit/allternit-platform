@@ -780,11 +780,31 @@ class Driver:
             self.arc.release(t.pid)
             self._labels.pop(t.pid, None)
 
+    def _display_id(self, window_id: int | None) -> str | None:
+        """macOS: the display a window is on (CGDirectDisplayID as a string, the same
+        id Desktop's per-display cursor windows report), for computer events'
+        ``display_id``. None anywhere else, or when the window server won't say."""
+        if self.os != "darwin" or not window_id:
+            return None
+        try:
+            import Quartz  # type: ignore
+
+            info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, int(window_id))
+            if not info:
+                return None
+            b = info[0]["kCGWindowBounds"]
+            center = (float(b["X"]) + float(b["Width"]) / 2, float(b["Y"]) + float(b["Height"]) / 2)
+            err, ids, count = Quartz.CGGetDisplaysWithPoint(center, 1, None, None)
+            return str(int(ids[0])) if not err and count else None
+        except Exception:
+            return None
+
     def _answer(self, t: Target, version: em.Version, info: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
         meta = version.meta
         out: dict[str, Any] = {
             "window": {"pid": t.pid, "window_id": t.window_id, "app": meta.get("app") or t.app, "title": meta.get("title"),
-                       **({"display": t.display} if t.display else {})},
+                       **({"display": t.display} if t.display else {}),
+                       **({"display_id": did} if (did := self._display_id(t.window_id)) else {})},
             "version": version.number,
             "engine": info["engine"],
             "cached": info["cached"],

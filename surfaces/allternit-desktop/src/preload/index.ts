@@ -1824,7 +1824,7 @@ contextBridge.exposeInMainWorld('allternitCompanion', {
 // One window per display (Allternit Live): getDisplay() is this window's
 // display (id, origin, primary); getDisplays() lists every display the person
 // has, so a page can tell which actors are on its screen.
-interface AgentCursorDisplay { width: number; height: number; scaleFactor: number; id: number; x: number; y: number; primary: boolean }
+interface AgentCursorDisplay { width: number; height: number; scaleFactor: number; id: string; x: number; y: number; primary: boolean }
 contextBridge.exposeInMainWorld('allternitAgentCursor', {
   show: () => ipcRenderer.send('agent-cursor:show'),
   hide: () => ipcRenderer.send('agent-cursor:hide'),
@@ -1839,6 +1839,29 @@ contextBridge.exposeInMainWorld('allternitAgentCursor', {
     const listener = (_event: IpcRendererEvent, displays: AgentCursorDisplay[]) => callback(displays);
     ipcRenderer.on('agent-cursor:displays-changed', listener);
     return () => ipcRenderer.removeListener('agent-cursor:displays-changed', listener);
+  },
+});
+
+// "Their screen, live" (lane L4 LiveTheirScreen): attach(video, {runId, computerId})
+// streams the agents' own hidden screen into `video` and returns stop. Local
+// preview only, never sent to the model. Rejects with the reason when this Mac
+// has no own screen up or Screen Recording is not granted.
+contextBridge.exposeInMainWorld('allternitLivePreview', {
+  attach: async (video: HTMLVideoElement, target: { runId: string; computerId: string }): Promise<() => void> => {
+    const armed = await ipcRenderer.invoke('live:preview-arm', { runId: target?.runId, computerId: target?.computerId }) as
+      { ok: true; displayId: number } | { ok: false; reason: string };
+    if (!armed.ok) throw new Error(armed.reason);
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    let stopped = false;
+    video.muted = true;
+    video.srcObject = stream;
+    void video.play().catch(() => {});
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      for (const track of stream.getTracks()) track.stop();
+      if (video.srcObject === stream) video.srcObject = null;
+    };
   },
 });
 
@@ -1875,7 +1898,11 @@ contextBridge.exposeInMainWorld('allternitLive', {
    * within 5 s; that one call gets the agents' own screen. Local preview only.
    */
   armPreview: (): Promise<{ ok: true; displayId: number } | { ok: false; reason: string }> => ipcRenderer.invoke('live:preview-arm'),
-  /** Stops (Esc twice, Stop all) and the person taking over ("You have control"). */
+  /**
+   * Stops (Esc twice, Stop all) and the person taking over ("You have control").
+   * A takeover pauses "here" actors and takes this computer's control lease for
+   * the person (the same lease `getComputerControl` reads); it never stops the run.
+   */
   onControl: (callback: (event: LiveControlEvent) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, event: unknown) => callback(event as LiveControlEvent);
     ipcRenderer.on('live:control', listener);

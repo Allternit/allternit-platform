@@ -45,6 +45,12 @@ export interface LiveNativeDeps {
   isTrusted: (sender: WebContents) => boolean;
   /** Send to every Allternit window that shows Live. */
   broadcast: (channel: string, payload: unknown) => void;
+  /** The local allternit-api, with this device's auth (null = no answer / refused). */
+  api: <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<T | null>;
+  /** This device's id (computers' `native_id` for this Mac's computer row). */
+  deviceId: () => string;
+  /** stop-all-hotkey `resumeLocalDriver`: clear the driver's person pause here. */
+  resumeDriver: () => Promise<unknown>;
   log: { info: (...a: unknown[]) => void; warn: (...a: unknown[]) => void };
 }
 
@@ -60,11 +66,50 @@ export function liveControlEvent(control: DriverControl | null, previous: Driver
   return null;
 }
 
+/** How often a person's takeover lease is checked for "Give back control". */
+export const TAKEOVER_CHECK_MS = 3000;
+
 export function installLiveNative(deps: LiveNativeDeps) {
   const armed = new Map<number, number>(); // webContents id → armed until (ms)
   const escape = createDoubleEscape();
   let localStopAt = 0; // An in-app Esc twice already ran Stop all; the driver's tap saw the same keys.
   const trusted = (event: IpcMainInvokeEvent) => event.senderFrame === event.sender.mainFrame && deps.isTrusted(event.sender);
+
+  // ── Mouse takeover = the control lease, never stop-run ──────────────────────
+  // The driver paused "here" input (stop-all-hotkey already records the
+  // breaker pause). The person also takes this computer's control lease, the
+  // one L4's cursors and "You have control" read (getComputerControl). When
+  // the lease leaves the person (Give back control, anywhere), the breaker
+  // pause is resumed and the driver goes on.
+  let takeover: { computerId: string; timer: ReturnType<typeof setInterval> } | null = null;
+  async function thisComputerId(): Promise<string | null> {
+    const list = await deps.api<{ computers?: Array<{ id: string; kind?: string; provider?: string; native_id?: string }> }>('GET', '/api/v1/computers');
+    return list?.computers?.find((c) => c.kind === 'local' && c.provider === 'host' && c.native_id === deps.deviceId())?.id ?? null;
+  }
+  async function takeControlForPerson(): Promise<void> {
+    if (takeover) return;
+    const id = await thisComputerId();
+    if (!id || takeover) return;
+    const took = await deps.api('POST', `/api/v1/computers/${encodeURIComponent(id)}/control/take`, {});
+    if (!took) { deps.log.warn('[Live] takeover: could not take the control lease'); return; }
+    const timer = setInterval(() => void checkGiveBack(), TAKEOVER_CHECK_MS);
+    timer.unref?.();
+    takeover = { computerId: id, timer };
+  }
+  async function checkGiveBack(): Promise<void> {
+    const held = takeover;
+    if (!held) return;
+    const state = await deps.api<{ control?: { holder?: { kind?: string } } | null }>('GET', `/api/v1/computers/${encodeURIComponent(held.computerId)}/control`);
+    if (state === null || state.control?.holder?.kind === 'user') return;
+    endTakeover();
+    deps.log.info('[Live] control given back: resuming');
+    await deps.api('POST', '/api/v1/computer-agents/breaker/resume', { computer_id: 'this-device' });
+    await deps.resumeDriver();
+  }
+  function endTakeover(): void {
+    if (takeover) clearInterval(takeover.timer);
+    takeover = null;
+  }
 
   ipcMain.handle('live:set-display', async (event, raw: unknown): Promise<DriverOwnScreen> => {
     if (!trusted(event)) throw new Error('Untrusted sender');
@@ -78,8 +123,10 @@ export function installLiveNative(deps: LiveNativeDeps) {
     return out;
   });
 
-  ipcMain.handle('live:preview-arm', async (event) => {
+  ipcMain.handle('live:preview-arm', async (event, raw: unknown) => {
     if (!trusted(event)) throw new Error('Untrusted sender');
+    const target = (raw && typeof raw === 'object' ? raw : {}) as { runId?: unknown };
+    if (typeof target.runId === 'string') deps.log.info(`[Live] preview for run ${target.runId.slice(0, 64)}`);
     const found = await ownScreenSource();
     if (found.kind !== 'source') return { ok: false, reason: found.reason };
     armed.set(event.sender.id, Date.now() + PREVIEW_ARM_MS);
@@ -116,6 +163,8 @@ export function installLiveNative(deps: LiveNativeDeps) {
       const event = liveControlEvent(control, previous);
       if (!event) return;
       deps.broadcast('live:control', event);
+      if (event.kind === 'you_have_control') void takeControlForPerson();
+      else if (event.kind === 'resumed' || event.kind === 'stopped') endTakeover();
       // Esc twice seen by the driver's tap: it already halted this computer;
       // Stop all reaches every other run through the API.
       if (event.kind === 'stopped' && event.source === 'escape' && Date.now() - localStopAt > 3000) {
