@@ -899,7 +899,7 @@ internal fun LiveRemote(host: AciHost, onWatch: (computerId: String, runId: Stri
                     if (r.displayMode == "here") "Working on the computer you're at." else "On its own screen" + (r.ownLabel?.let { ": $it" } ?: "") + ".",
                     color = c.textSecondary, fontSize = 12.sp,
                 )
-                if (wantsPhoneButMissing) Text("Live on this phone needs the Allternit helper (sideload build). Here you can watch and stop.", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.clickable(onClickLabel = "Learn about the helper") { runCatching { uriHandler.openUri("https://allternit.com/docs/guides/allternit-live") } }.testTag("liveNeedsHelper"))
+                if (wantsPhoneButMissing) Text("Live on this phone needs the Allternit helper (sideload build). Here you can watch and stop.", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.clickable(onClickLabel = "Learn about the helper") { runCatching { uriHandler.openUri("https://docs.allternit.com/guides/allternit-live") } }.testTag("liveNeedsHelper"))
                 note?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 12.sp) }
                 r.errorMessage?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

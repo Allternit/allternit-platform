@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
  * bind is refused, and the remote then shows the "needs the Allternit helper" line. Strings match LivePhoneBridgeService.
  */
 class LivePhoneBridge(private val context: Context) : LivePhoneControl {
+    private companion object { const val HELPER_PACKAGE = "com.allternit.app.helper" }
     private val _level = MutableStateFlow(LivePhoneLevel.Off)
     override val level: StateFlow<LivePhoneLevel> = _level
     private var service: Messenger? = null
@@ -36,8 +37,8 @@ class LivePhoneBridge(private val context: Context) : LivePhoneControl {
 
     fun bind(): Boolean = try {
         val i = Intent("com.allternit.phonelink.LIVE_PHONE")
-        val pkg = context.packageManager.queryIntentServices(i, 0).firstOrNull()?.serviceInfo?.packageName
-        if (pkg == null) false else context.bindService(i.setPackage(pkg), conn, Context.BIND_AUTO_CREATE)
+        // The helper has its own app id, so it installs next to this app; only our signing key may bind it.
+        context.bindService(i.setPackage(HELPER_PACKAGE), conn, Context.BIND_AUTO_CREATE)
     } catch (_: SecurityException) { false }
 
     fun unbind() { runCatching { context.unbindService(conn) }; service = null }

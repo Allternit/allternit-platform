@@ -29,6 +29,7 @@
     <uses-permission android:name="com.allternit.permission.LIVE_PHONE" />
 
     <queries>
+        <package android:name="com.allternit.app.helper" />
         <intent>
             <action android:name="com.allternit.phonelink.LIVE_PHONE" />
         </intent>

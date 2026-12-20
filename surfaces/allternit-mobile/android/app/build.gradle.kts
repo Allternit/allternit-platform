@@ -77,6 +77,10 @@ android {
         create("phonelink") {
             dimension = "dist"
             isDefault = true
+            // The helper installs next to the native app (own app id), so Live on this phone can bind it.
+            // Release id: com.allternit.app.helper. A debug build adds its own suffix on top.
+            applicationIdSuffix = ".helper"
+            resValue("string", "helper_app_id", "com.allternit.app.helper")
             // The stock androidbrowserhelper launcher (no in-app review here:
             // this build is not installed from Google Play).
             manifestPlaceholders["launcherActivity"] =

@@ -108,7 +108,7 @@
             android:foregroundServiceType="connectedDevice" />
 
         <!-- The hands and eyes. Enabled over adb with
-             settings put secure enabled_accessibility_services com.allternit.app/com.allternit.phonelink.PhoneLinkAccessibilityService -->
+             settings put secure enabled_accessibility_services com.allternit.app.helper/com.allternit.phonelink.PhoneLinkAccessibilityService -->
         <service
             android:name="com.allternit.phonelink.PhoneLinkAccessibilityService"
             android:exported="true"
