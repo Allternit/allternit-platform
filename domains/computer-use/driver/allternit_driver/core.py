@@ -43,12 +43,19 @@ COALESCE_S = 0.25  # A reader that waited on another reader reuses a map this fr
 PREWARM_WHILE_USED_S = 600.0  # Prewarm the frontmost app while a read happened this recently.
 
 # Control (Agents wall D6/D7). These always answer, halted or not.
-CONTROL_METHODS = frozenset({"ping", "status", "hello", "router", "halt", "resume", "person_activity"})
+# ``own_screen`` is here too: "Bring it here" must work after a Stop.
+CONTROL_METHODS = frozenset({"ping", "status", "hello", "router", "halt", "resume", "person_activity", "own_screen"})
 # Ops that put input on this computer. While one runs, and for
 # PERSON_WINDOW_S after, a person's own input pauses the driver.
 INPUT_METHODS = frozenset({"act", "run_batch", "safari_window"})
 PIXEL_READS = frozenset({"get_cursor_position", "get_screen_size"})
 PERSON_WINDOW_S = float(os.environ.get("ALLTERNIT_DRIVER_PERSON_WINDOW_S", "15"))
+# Esc twice (Allternit Live stop path): the listen-only tap stays on this long
+# after any agent input, here or on the agents' own screen, so a person who
+# waits for a slow step can still stop it.
+ESCAPE_WINDOW_S = float(os.environ.get("ALLTERNIT_DRIVER_ESCAPE_WINDOW_S", "120"))
+# Own screen: how often an own-screen app's windows are checked for new ones to follow.
+OWN_FOLLOW_S = 0.5
 HALTED, PAUSED_FOR_PERSON, RUNNING = "halted", "paused_for_person", "running"
 
 
@@ -101,8 +108,15 @@ class Driver:
         self._halt: dict[str, Any] | None = None  # {"reason", "since"}
         self._person: dict[str, Any] | None = None  # {"source", "since"}
         self._last_person: dict[str, Any] | None = None
-        self._inputs = 0  # Input ops in flight.
+        self._inputs = 0  # Input ops in flight on the person's screen ("here").
         self._input_end = float("-inf")  # monotonic end of the last input op
+        # Allternit Live own screen: apps whose windows are on the agents' hidden
+        # display. Their input never arms or waits on a person pause (the person's
+        # mouse is theirs), but a halt still stops it.
+        self._own_pids: dict[int, str] = {}
+        self._own_inputs = 0
+        self._own_input_end = float("-inf")
+        self._own_follow: threading.Thread | None = None
         self.person_watch: Any = None  # live.macos.PersonWatch on macOS
 
     def _observer(self) -> lv.Observer:
@@ -200,15 +214,46 @@ class Driver:
             from .live.macos import PersonWatch
 
             self.person_watch = PersonWatch(self._person_seen, self._armed,
-                                            use_tap=os.environ.get("ALLTERNIT_DRIVER_PERSON_TAP", "1") != "0")
+                                            use_tap=os.environ.get("ALLTERNIT_DRIVER_PERSON_TAP", "1") != "0",
+                                            listening=self._listening, on_escape=self._escape_twice)
             self.person_watch.start()
         except Exception as e:  # The person check is lost; halt still works.
             log.warning("person input watch unavailable: %s", e)
             self.person_watch = None
 
     def _armed(self) -> bool:
-        """An agent is acting on this computer now, or just was."""
+        """An agent is acting on the person's screen now, or just was."""
         return self._inputs > 0 or time.monotonic() - self._input_end < PERSON_WINDOW_S
+
+    def _listening(self) -> bool:
+        """Esc twice is watched: any agent input (here or own screen) in the last ESCAPE_WINDOW_S."""
+        now = time.monotonic()
+        return (self._armed() or self._own_inputs > 0 or now - self._input_end < ESCAPE_WINDOW_S
+                or now - self._own_input_end < ESCAPE_WINDOW_S)
+
+    def _escape_twice(self) -> None:
+        """A person pressed Esc twice within a second (listen-only tap: the key still
+        reaches their app). Stops every agent on this computer at once; Desktop
+        sees the halt (source ``escape``) and sends Stop all for every run."""
+        self.halt({"reason": "Esc pressed twice", "source": "escape"})
+
+    def _on_own_screen(self, p: dict[str, Any] | None) -> bool:
+        """True when an op targets an app on the agents' own screen. Any doubt is
+        False, so the op is treated as "here" and a person can still take over."""
+        if not self._own_pids or not p:
+            return False
+        try:
+            if p.get("pid"):
+                return int(p["pid"]) in self._own_pids
+            if p.get("element"):
+                key = self.maps.window_of(p["element"]) or self.vision.maps.window_of(p["element"])
+                t = self._targets.get(key) if key else None
+                return t is not None and t.pid in self._own_pids
+            app = str(p.get("app") or "").strip().lower()
+            pid = self._pids.get(app) if app else None
+            return pid is not None and pid in self._own_pids
+        except Exception:
+            return False
 
     def _person_seen(self, source: str) -> bool:
         """A person used the keyboard or pointer. Pauses the driver when an
@@ -222,25 +267,39 @@ class Driver:
         log.info("paused: person input (%s) while an agent was acting", source)
         return True
 
-    def gate(self) -> None:
-        """Raise when the driver may not act: halted or paused for a person."""
+    def gate(self, own_screen: bool = False) -> None:
+        """Raise when the driver may not act: halted, or paused for a person (only
+        for input on the person's own screen; ``own_screen`` ops keep going)."""
         halt, person = self._halt, self._person
         if halt is not None:
             raise DriverError("driver_halted", f"Stopped: {halt['reason']}. Resume to let agents use this computer again.", dict(halt))
-        if person is not None:
+        if person is not None and not own_screen:
             raise DriverError("person_active", "Paused: someone is using this computer. Resume to let agents continue.", dict(person))
 
     @contextlib.contextmanager
-    def op(self, method: str) -> Iterator[None]:
+    def op(self, method: str, params: dict[str, Any] | None = None) -> Iterator[None]:
         """Every RPC goes through here: the gate for ops, and the input count
-        that arms person detection for ops that put input on this computer."""
+        that arms person detection for ops that put input on this computer.
+        Input to an app on the agents' own screen (Allternit Live) is counted
+        apart: it never arms the person pause, so the person's mouse stays theirs."""
         if method in CONTROL_METHODS:
             yield
             return
-        self.gate()
         is_input = method in INPUT_METHODS or (method.startswith("pixel_") and method[6:] not in PIXEL_READS)
+        own = is_input and not method.startswith("pixel_") and self._on_own_screen(params)
+        self.gate(own_screen=own)
         if not is_input:
             yield
+            return
+        if own:
+            with self._ctl:
+                self._own_inputs += 1
+            try:
+                yield
+            finally:
+                with self._ctl:
+                    self._own_inputs -= 1
+                    self._own_input_end = time.monotonic()
             return
         with self._ctl:
             self._inputs += 1
@@ -262,6 +321,7 @@ class Driver:
         return {
             "state": state, "halt": self._halt, "person": self._person, "last_person": self._last_person,
             "acting": self._armed(), "person_window_s": PERSON_WINDOW_S,
+            "own_screen": self._own_screen_state(),
             "person_watch": self.person_watch.status() if self.person_watch is not None else {"mode": "off"},
         }
 
@@ -269,9 +329,11 @@ class Driver:
         """Stop all, local leg. Params: reason (shown in every refusal).
         Idempotent: a second halt keeps the first ``since``."""
         reason = str((p or {}).get("reason") or "Stop all").strip()[:200] or "Stop all"
+        source = str((p or {}).get("source") or "").strip()[:40]
         with self._ctl:
-            since = self._halt["since"] if self._halt is not None else time.time()
-            self._halt = {"reason": reason, "since": since}
+            if self._halt is not None:
+                return self.control()
+            self._halt = {"reason": reason, "since": time.time(), **({"source": source} if source else {})}
             self._stop.set()
         log.info("halted: %s", reason)
         return self.control()
@@ -292,6 +354,101 @@ class Driver:
         hotkey). Same rule as the driver's own watch."""
         paused = self._person_seen(str((p or {}).get("source") or "signal")[:40])
         return {"paused": paused, **self.control()}
+
+    # ---- Allternit Live: the agents' own screen (macOS) ---------------------------
+
+    def _own_screen_state(self) -> dict[str, Any]:
+        display = None
+        if self._own_pids:
+            try:
+                from arc_cua.backends.macos_parking import OWN_SCREEN_NAME, SharedDisplay
+
+                current = SharedDisplay.current()
+                if current is not None:
+                    display = {"id": current.id, "name": OWN_SCREEN_NAME}
+            except Exception:
+                display = None
+        return {"apps": [{"pid": pid, "app": app} for pid, app in self._own_pids.items()], "display": display}
+
+    def _start_own_follow(self) -> None:
+        """While any app is on the agents' own screen, every OWN_FOLLOW_S move the
+        windows it opens there too (the driver's own window list). Ends by itself
+        when the last app comes back here."""
+        with self._ctl:
+            if self._own_follow is not None and self._own_follow.is_alive():
+                return
+            self._own_follow = threading.Thread(target=self._own_follow_loop, name="own-screen-follow", daemon=True)
+            self._own_follow.start()
+
+    def _own_follow_loop(self) -> None:
+        while self._own_pids:
+            for pid in list(self._own_pids):
+                try:
+                    self.arc.own_screen_follow(pid)
+                except Exception as e:  # An app quitting or busy: try again next tick.
+                    log.debug("own screen follow %s: %s", pid, e)
+            time.sleep(OWN_FOLLOW_S)
+
+    def own_screen(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Move apps to the agents' own hidden screen (``mode: own``) or back here
+        (``mode: here``, "Bring it here"). Params: ``mode``, ``pids`` and/or
+        ``apps`` (names or bundle ids; ``here`` with neither = every app).
+        macOS only. Fails closed: when this Mac can't, the answer is
+        ``mode: here`` with ``reason`` and nothing moved. Never raises for that."""
+        p = p or {}
+        mode = "own" if p.get("mode") == "own" else "here"
+        pids: list[int] = []
+        for raw in (p.get("pids") or [])[:16]:
+            try:
+                pids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        names = [str(a).strip() for a in (p.get("apps") or [])[:16] if str(a).strip()]
+        failed: list[dict[str, Any]] = []
+        if self.os != "darwin" or not self._arc_ok():
+            if mode == "here":
+                return {"mode": "here", "moved": [], "failed": [], **self._own_screen_state()}
+            return {"mode": "here", "reason": "unsupported",
+                    "message": "Agents work on their own screen only on a Mac (or a cloud computer).",
+                    "moved": [], "failed": [], **self._own_screen_state()}
+        for name in names:
+            try:
+                pids.append(self._mac_pid(name))
+            except Exception as e:
+                failed.append({"app": name, "reason": str(e)[:200]})
+        if mode == "here" and not pids and not names:
+            pids = list(self._own_pids)
+        if mode == "own":
+            from arc_cua.backends.macos_background import unavailable_reason
+
+            why = unavailable_reason()
+            if why is not None:
+                return {"mode": "here", "reason": "background_input_unavailable", "message": why,
+                        "moved": [], "failed": failed, **self._own_screen_state()}
+        moved: list[dict[str, Any]] = []
+        for pid in dict.fromkeys(pids):
+            label = self._label(pid)
+            try:
+                self.arc.own_screen(pid, mode == "own")
+            except Exception as e:  # TargetUnavailable and private-API refusals: this app stays here.
+                failed.append({"pid": pid, "app": label, "reason": str(e)[:200]})
+                if mode == "own":
+                    continue
+            with self._ctl:
+                if mode == "own":
+                    self._own_pids[pid] = label
+                else:
+                    self._own_pids.pop(pid, None)
+            moved.append({"pid": pid, "app": label})
+        if self._own_pids:
+            self._start_own_follow()
+        state = self._own_screen_state()
+        out: dict[str, Any] = {"mode": "own" if self._own_pids else "here", "moved": moved, "failed": failed, **state}
+        if mode == "own" and not moved:
+            out["reason"] = "own_screen_unavailable"
+            out["message"] = failed[0]["reason"] if failed else "No app window could move to the agents' screen."
+        log.info("own_screen %s: moved=%d failed=%d", mode, len(moved), len(failed))
+        return out
 
     def _sleep(self, seconds: float) -> None:
         """A batch's wait step: wakes at once on halt or a person pause."""
@@ -623,11 +780,31 @@ class Driver:
             self.arc.release(t.pid)
             self._labels.pop(t.pid, None)
 
+    def _display_id(self, window_id: int | None) -> str | None:
+        """macOS: the display a window is on (CGDirectDisplayID as a string, the same
+        id Desktop's per-display cursor windows report), for computer events'
+        ``display_id``. None anywhere else, or when the window server won't say."""
+        if self.os != "darwin" or not window_id:
+            return None
+        try:
+            import Quartz  # type: ignore
+
+            info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, int(window_id))
+            if not info:
+                return None
+            b = info[0]["kCGWindowBounds"]
+            center = (float(b["X"]) + float(b["Width"]) / 2, float(b["Y"]) + float(b["Height"]) / 2)
+            err, ids, count = Quartz.CGGetDisplaysWithPoint(center, 1, None, None)
+            return str(int(ids[0])) if not err and count else None
+        except Exception:
+            return None
+
     def _answer(self, t: Target, version: em.Version, info: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
         meta = version.meta
         out: dict[str, Any] = {
             "window": {"pid": t.pid, "window_id": t.window_id, "app": meta.get("app") or t.app, "title": meta.get("title"),
-                       **({"display": t.display} if t.display else {})},
+                       **({"display": t.display} if t.display else {}),
+                       **({"display_id": did} if (did := self._display_id(t.window_id)) else {})},
             "version": version.number,
             "engine": info["engine"],
             "cached": info["cached"],

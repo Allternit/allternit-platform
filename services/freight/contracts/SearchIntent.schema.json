@@ -1,0 +1,69 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Source",
+      "type": "string"
+    },
+    "region": {
+      "title": "Region",
+      "type": "string"
+    },
+    "equipment": {
+      "title": "Equipment",
+      "type": "string"
+    },
+    "horizon_end": {
+      "format": "date-time",
+      "title": "Horizon End",
+      "type": "string"
+    },
+    "vehicle_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "title": "Vehicle Ids",
+      "type": "array"
+    },
+    "priority": {
+      "minimum": 0,
+      "title": "Priority",
+      "type": "integer"
+    },
+    "deadline": {
+      "format": "date-time",
+      "title": "Deadline",
+      "type": "string"
+    },
+    "permission_profile": {
+      "title": "Permission Profile",
+      "type": "string"
+    },
+    "dedupe_key": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Dedupe Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source",
+    "region",
+    "equipment",
+    "horizon_end",
+    "vehicle_ids",
+    "priority",
+    "deadline",
+    "permission_profile",
+    "dedupe_key"
+  ],
+  "title": "SearchIntent",
+  "type": "object"
+}

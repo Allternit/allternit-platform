@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="https://m.allternit.com/?allternit_open=ask"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" />
     </shortcut>
     <shortcut
@@ -21,7 +21,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="https://m.allternit.com/?allternit_open=handoff"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" />
     </shortcut>
     <shortcut
@@ -33,7 +33,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="https://m.allternit.com/?allternit_open=inbox"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" />
     </shortcut>
     <shortcut
@@ -45,7 +45,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="https://m.allternit.com/?allternit_open=call"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" />
     </shortcut>
     <shortcut
@@ -56,7 +56,7 @@
         android:shortcutLongLabel="@string/shortcut_phone_link_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.allternit.phonelink.MainActivity" />
     </shortcut>
     <shortcut
@@ -67,7 +67,7 @@
         android:shortcutLongLabel="@string/shortcut_share_screen_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.allternit.app"
+            android:targetPackage="@string/helper_app_id"
             android:targetClass="com.allternit.phonelink.ScreenShareActivity" />
     </shortcut>
 </shortcuts>

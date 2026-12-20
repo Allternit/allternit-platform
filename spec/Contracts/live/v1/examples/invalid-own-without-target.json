@@ -1,0 +1,68 @@
+{
+  "v": 1,
+  "runId": "lrun_01JFQ8Z3K2",
+  "threadId": "thr_7c41",
+  "computerId": "cmp_mac_eoj",
+  "startedAt": "2026-12-19T15:02:10Z",
+  "updatedAt": "2026-12-19T15:03:40Z",
+  "state": "away",
+  "voice": {
+    "phase": "listening",
+    "speaker": "you",
+    "partial": "and keep it under fifteen",
+    "lastLine": {
+      "who": "you",
+      "text": "Plan the Chicago offsite for 12 in March."
+    }
+  },
+  "actors": [
+    {
+      "actorId": "act_gizzi",
+      "botId": "bot_gizzi",
+      "name": "Gizzi",
+      "color": "#f97316",
+      "computerId": "cmp_mac_eoj",
+      "display": "own",
+      "task": "Finding a week everyone is free",
+      "status": "working"
+    },
+    {
+      "actorId": "act_abacus",
+      "botId": "bot_abacus",
+      "name": "Abacus",
+      "color": "#22c55e",
+      "computerId": "cmp_mac_eoj",
+      "display": "own",
+      "task": "Checking the budget",
+      "status": "working"
+    },
+    {
+      "actorId": "act_quill",
+      "botId": "bot_quill",
+      "name": "Quill",
+      "color": "#0ea5e9",
+      "computerId": "cmp_mac_eoj",
+      "display": "own",
+      "task": "Writing the invite",
+      "status": "working"
+    }
+  ],
+  "display": {
+    "mode": "own",
+    "previewAvailable": true
+  },
+  "needsYou": [],
+  "results": [],
+  "settings": {
+    "actionSpeed": "balanced",
+    "modelSpeed": "default"
+  },
+  "brain": {
+    "id": "brain_claude_sub",
+    "label": "Claude (your subscription)"
+  },
+  "usage": {
+    "pctUsed": 62,
+    "notice": "62% of this week's Claude limit used"
+  }
+}

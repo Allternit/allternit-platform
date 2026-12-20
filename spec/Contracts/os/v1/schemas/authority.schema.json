@@ -44,6 +44,125 @@
       ],
       "$comment": "CONTRACT.md 4.2."
     },
+    "AutonomyConsentV1": {
+      "title": "AutonomyConsentV1",
+      "type": "object",
+      "required": [
+        "event",
+        "caller_kind",
+        "person_proof"
+      ],
+      "properties": {
+        "kind": {
+          "const": "approval",
+          "$comment": "Set by the receipt log on every stored payload (CONTRACT.md 11.2: the frozen `approval` kind; there is no `consent` kind)."
+        },
+        "event": {
+          "enum": [
+            "consent",
+            "revoke"
+          ]
+        },
+        "subject": {
+          "enum": [
+            "autonomy_level",
+            "machine_control"
+          ],
+          "$comment": "Omitted = autonomy_level (receipts written before machine_control existed)."
+        },
+        "from": {
+          "$ref": "#/$defs/AutonomyLevel"
+        },
+        "to": {
+          "$ref": "#/$defs/AutonomyLevel"
+        },
+        "machine_id": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "The computer the consent covers: the `computer:<id>` lease scope without its prefix."
+        },
+        "run_mode": {
+          "enum": [
+            "bare_metal",
+            "guest",
+            "hosted"
+          ],
+          "$comment": "D9: bare_metal = AllternitOS owns the hardware; guest = AllternitOS in a VM on another OS; hosted = the Desktop app on the user's OS."
+        },
+        "caller_kind": {
+          "const": "human"
+        },
+        "person_proof": {
+          "enum": [
+            "desktop",
+            "session",
+            "dev_bypass"
+          ]
+        },
+        "presence_proof": {
+          "type": "boolean"
+        },
+        "presence": {
+          "enum": [
+            "verified",
+            "absent"
+          ]
+        },
+        "human_only_classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HumanOnlyActionClass"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "subject": {
+                "const": "machine_control"
+              }
+            },
+            "required": [
+              "subject"
+            ]
+          },
+          "then": {
+            "required": [
+              "machine_id",
+              "run_mode"
+            ]
+          },
+          "else": {
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "event": {
+                "const": "consent"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "machine_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "run_mode"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "$comment": "CONTRACT.md 4.4, PLAN-2026-12-19 D9. The payload of a kernel_receipts row whose schema_id is allternit.os.AutonomyConsentV1 (decision `consent` or `revoke`). subject autonomy_level: a level change (from -> to). subject machine_control: consent to let AllternitOS control one machine in a run mode, or its revoke; under ALLTERNIT_KERNEL_CHECK=enforce a lease on computer:<machine_id> needs the newest machine_control receipt for that machine in the account's chain to be a consent. Only a person's session writes one."
+    },
     "KernelCall": {
       "enum": [
         "check",

@@ -711,6 +711,9 @@ async fn main() {
     allternit_api::computer_idle::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
     // Agents wall: a run with no call for 120 s (the lease TTL) ends as done.
     allternit_api::computer_agents::spawn_idle_sweeper(state.clone(), shutdown_tx.subscribe());
+    // Allternit Live: one live_run.v1 envelope per run, joined from the Agents
+    // wall, approvals and bar jobs (`live.run.changed` on the events feed).
+    allternit_api::live_run::spawn(state.clone(), shutdown_tx.subscribe());
 
     // BYOK credential revalidation sweep (P1.7): re-probe every active
     // user/org route credential against its provider on an interval and mark
@@ -1283,6 +1286,8 @@ async fn main() {
         .merge(allternit_api::computer_toolset::router())
         // The Agents wall: /computer-agents list, frame, steps, end, SSE.
         .merge(allternit_api::computer_agents::router())
+        // Allternit Live: /live/runs (list, start), /live/runs/:run_id, /commands.
+        .merge(allternit_api::live_run::router())
         .merge(allternit_api::factory_peer_proxy::router())
         .merge(allternit_api::computer_groups::router())
         // Control (A2): places, rights, saved views, standing permissions, pairing codes.
@@ -1371,6 +1376,8 @@ async fn main() {
         .merge(allternit_api::kernel_ui::api_router())
         // AllternitOS authority kernel: /api/v1/kernel/approvals/{request,resolve,redeem}.
         .merge(allternit_api::authority::routes::router())
+        // AllternitOS host routes (`/api/v1/os/*`): empty unless ALLTERNIT_OS_HOST=1.
+        .merge(allternit_api::os_host::router())
         // Computers console node routes (`/v1/host/*`, host-probe). Relayed
         // calls also need the cloud's relay signature (host_routes docs).
         .merge(allternit_api::host_routes::router())

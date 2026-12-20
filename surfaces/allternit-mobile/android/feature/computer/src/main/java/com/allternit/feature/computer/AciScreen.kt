@@ -49,6 +49,8 @@ import com.allternit.core.design.rememberDockOffset
 import com.allternit.core.design.LocalDockOffset
 import com.allternit.core.design.PixelWordmark
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -257,6 +259,11 @@ fun AciRoot(host: AciHost, showHome: Boolean = false) {
         }
     }
     }
+    // Allternit Live: the centered island and the remote for a run on a paired or cloud computer (or this phone).
+    if (host.signedIn) LiveRemote(host, onWatch = { computerId, runId ->
+        AciNav.open(AciTab.Agent)
+        destination = AciDestination.Agent("", computerId, runId)
+    })
     if (AciNav.teachOpen) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { AciNav.teachOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             Box(Modifier.fillMaxSize()) {
@@ -756,5 +763,155 @@ fun AppAciPane(host: AciHost, computer: Boolean) {
     } else {
         var destination by remember { mutableStateOf<AciDestination>(AciDestination.Landing) }
         AciBrowserContent(host, destination) { destination = it }
+    }
+}
+
+// ── Allternit Live: remote and "Live on this phone" ──────────────────────────────────────────────
+
+/** Which phone control is on right now ("Live on this phone"). Taps need the Accessibility service on top of the screen share. */
+enum class LivePhoneLevel(val label: String) {
+    Off("Phone control is off"),
+    Watch("Watching the screen only"),
+    Tap("Taps and typing are on"),
+}
+
+/**
+ * What "Live on this phone" asks of the sideload helper (the android-screen-share lane: Accessibility + MediaProjection,
+ * the `phonelink` flavor; the Play build has no helper). [stop] ends the share and the taps at once. A build with the
+ * helper sets [AciLivePhone.control] at startup; with none, the remote still works and Live on this phone says why it can't.
+ */
+interface LivePhoneControl {
+    val level: kotlinx.coroutines.flow.StateFlow<LivePhoneLevel>
+    /** True when [computerId] is this phone (the helper's `app:<phoneId>` serial). */
+    fun isThisPhone(computerId: String?): Boolean
+    /** A run now drives this phone (holds the share's idle stop). */
+    fun begin(runId: String)
+    fun end()
+    fun stop()
+}
+
+object AciLivePhone {
+    @Volatile var control: LivePhoneControl? = null
+}
+
+/**
+ * The remote (PLAN step 16, flow.jsx Phone): the black capsule centered at the top; tap it for the panel with what is
+ * asked of you (Approve, Edit, Not yet), who is working, Watch live and Stop. Stop shows whenever a run is going, and
+ * while this phone is the actor a strip under the island names the control level that is on, with its own Stop.
+ * It reads `live_run.v1` from the computer through the relay and never approves anything itself.
+ */
+@Composable
+internal fun LiveRemote(host: AciHost, onWatch: (computerId: String, runId: String?) -> Unit) {
+    val c = AllternitTheme.colors
+    val client = remember(host.backend) { com.allternit.feature.chat.voice.LiveRunClient(host.backend) }
+    var run by remember { mutableStateOf<com.allternit.feature.chat.voice.LiveRunView?>(null) }
+    var open by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var editText by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = LocalContext.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    // Bind the signed helper when it is installed; with none, [phone] stays null and the line below says so.
+    DisposableEffect(context) {
+        val bridge = if (AciLivePhone.control == null) LivePhoneBridge(context) else null
+        if (bridge != null && bridge.bind()) AciLivePhone.control = bridge
+        onDispose { if (bridge != null && AciLivePhone.control === bridge) { bridge.unbind(); AciLivePhone.control = null } }
+    }
+    val phone = AciLivePhone.control
+    val phoneLevel = phone?.level?.collectAsState()?.value
+
+    LaunchedEffect(client) {
+        runCatching { client.active().firstOrNull { !it.isTerminal } }.getOrNull()?.let { run = it }
+        while (true) {
+            try {
+                client.events().collect { next ->
+                    val cur = run
+                    if (cur == null || cur.runId == next.runId || cur.isTerminal) run = next
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: com.allternit.feature.chat.NoComputerException) {
+                return@LaunchedEffect
+            } catch (_: Exception) {
+            }
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+    // A finished run stays up for a moment ("Done", "Stopped"), then the island leaves.
+    val shown = run
+    LaunchedEffect(shown?.runId, shown?.isTerminal) {
+        if (shown?.isTerminal == true) { kotlinx.coroutines.delay(8_000); if (run?.runId == shown.runId) { run = null; open = false } }
+    }
+    val r = shown ?: return
+    val thisPhone = phone?.isThisPhone(r.computerId) == true
+    LaunchedEffect(thisPhone, r.runId, r.isTerminal) {
+        if (thisPhone) { if (r.isTerminal) phone?.end() else phone?.begin(r.runId) }
+    }
+    val wantsPhoneButMissing = r.computerId?.startsWith("app:") == true && phone == null
+
+    Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.widthIn(max = 360.dp).padding(horizontal = 12.dp)) {
+            com.allternit.feature.chat.voice.LiveIsland(r, onClick = { open = !open })
+            if (thisPhone) {
+                // Always visible while this phone is driven: which level is on, and Stop.
+                Row(
+                    Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.82f)).padding(start = 12.dp, end = 4.dp).height(32.dp).testTag("liveControlLevel"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("This phone · ${(phoneLevel ?: LivePhoneLevel.Off).label}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Box(
+                        Modifier.height(26.dp).clip(CircleShape).background(Color.White).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Stop") {
+                            phone?.stop(); if (!r.isTerminal) scope.launch { client.stop(r.runId) }
+                        }.padding(horizontal = 12.dp).testTag("liveStopPhone"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Stop", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            if (open) Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPrimary).border(1.dp, c.borderSubtle, RoundedCornerShape(20.dp)).padding(14.dp).testTag("liveRemotePanel"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                r.needsYou.firstOrNull()?.let { item ->
+                    com.allternit.feature.chat.voice.LiveNeedsYouCard(item, onAnswer = { action ->
+                        if (action == "edit") { editing = item.id; editText = item.detail.orEmpty() }
+                        else scope.launch { note = if (client.answer(r.runId, item.id, action)) null else "Couldn't send that. Try again." }
+                    })
+                    if (editing == item.id) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(10.dp)) {
+                            BasicTextField(editText, { editText = it }, textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp), modifier = Modifier.fillMaxWidth().testTag("liveEditField"))
+                        }
+                        com.allternit.feature.chat.voice.LivePill("Done", filled = true, tag = "liveEditDone") {
+                            val text = editText
+                            editing = null
+                            scope.launch { note = if (client.answer(r.runId, item.id, "edit", text)) null else "Couldn't send that. Try again." }
+                        }
+                    }
+                }
+                r.actors.forEach { a ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(runCatching { Color(android.graphics.Color.parseColor(a.color ?: "#888888")) }.getOrDefault(c.textSecondary)))
+                        Text(a.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(a.task ?: a.status.replaceFirstChar { it.uppercase() }, color = c.textSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    }
+                }
+                Text(
+                    if (r.displayMode == "here") "Working on the computer you're at." else "On its own screen" + (r.ownLabel?.let { ": $it" } ?: "") + ".",
+                    color = c.textSecondary, fontSize = 12.sp,
+                )
+                if (wantsPhoneButMissing) Text("Live on this phone needs the Allternit helper (sideload build). Here you can watch and stop.", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.clickable(onClickLabel = "Learn about the helper") { runCatching { uriHandler.openUri("https://docs.allternit.com/guides/allternit-live") } }.testTag("liveNeedsHelper"))
+                note?.let { Text(it, color = AllternitStatic.StatusWarning, fontSize = 12.sp) }
+                r.errorMessage?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    r.computerId?.let { id ->
+                        com.allternit.feature.chat.voice.LivePill("Watch live", filled = false, tag = "liveWatch") { onWatch(id, r.runId) }
+                    }
+                    if (!r.isTerminal) com.allternit.feature.chat.voice.LivePill("Stop", filled = true, tag = "liveStop") {
+                        scope.launch { note = if (client.stop(r.runId)) null else "Couldn't stop it. Tap Stop again." }
+                        if (thisPhone) phone?.stop()
+                    }
+                }
+            }
+        }
     }
 }

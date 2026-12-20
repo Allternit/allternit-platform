@@ -93,9 +93,11 @@ jobs:
             sudo chmod 666 /dev/kvm
             KVM="--device /dev/kvm"
           fi
+          # Mount upstream outside both Allternit Cargo workspaces. Otherwise Cargo
+          # treats its standalone osdk package as an undeclared workspace member.
           # shellcheck disable=SC2086
-          docker run --rm $KVM -v "$PWD:/work" -w /work "$ASTERINAS_IMAGE" \
-            sh -c 'sh os/kernel-spike/run-asterinas.sh boot --asterinas /work/os/target/asterinas --out /work/os/target/kernel-spike'
+          docker run --rm $KVM -v "$PWD:/work" -v "$PWD/os/target/asterinas:/asterinas-src" -w /work "$ASTERINAS_IMAGE" \
+            sh -c 'sh os/kernel-spike/run-asterinas.sh boot --asterinas /asterinas-src --out /work/os/target/kernel-spike'
           sudo chown -R "$(id -u):$(id -g)" os/target/kernel-spike os/target/asterinas || true
           sh os/kernel-spike/run-asterinas.sh judge
 

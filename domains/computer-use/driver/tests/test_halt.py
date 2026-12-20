@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from allternit_driver import element_map as em  # noqa: E402
 from allternit_driver.core import Driver, DriverError  # noqa: E402
-from allternit_driver.live.macos import AGENT, OTHER, PERSON, PointerCheck, classify_source  # noqa: E402
+from allternit_driver.live.macos import AGENT, OTHER, PERSON, DoubleEscape, PointerCheck, classify_source  # noqa: E402
 from allternit_driver.server import dispatch, handle_line  # noqa: E402
 
 
@@ -137,6 +137,49 @@ class PersonInputTest(unittest.TestCase):
         self.assertFalse(p.sample((500.0, 300.0), 0.5))  # Still settling.
         self.assertFalse(p.sample((500.0, 300.0), 0.8))  # New baseline, not a person.
         self.assertTrue(p.sample((540.0, 320.0), 1.0))  # Moved with no agent input: a person.
+
+
+class LiveControlTest(unittest.TestCase):
+    """Allternit Live: Esc twice halts; a person's input pauses only "here" input."""
+
+    def test_double_escape_needs_two_presses_within_a_second(self):
+        esc = DoubleEscape()
+        self.assertFalse(esc.press(10.0))
+        self.assertFalse(esc.press(11.5))  # Too slow: starts over.
+        self.assertTrue(esc.press(12.2))
+        self.assertFalse(esc.press(12.4))  # A third press starts a new pair.
+
+    def test_escape_twice_halts_with_its_source(self):
+        d, _ = make_driver()
+        d._escape_twice()
+        control = dispatch(d, "status", {})["control"]
+        self.assertEqual(control["state"], "halted")
+        self.assertEqual(control["halt"]["source"], "escape")
+        d._escape_twice()  # Idempotent: the first halt stays.
+        self.assertEqual(dispatch(d, "status", {})["control"]["halt"]["since"], control["halt"]["since"])
+
+    def test_person_pause_spares_own_screen_input_but_halt_does_not(self):
+        d, _ = make_driver()
+        d._own_pids[42] = "Notes"
+        d._person = {"source": "pointer", "since": time.time()}
+        with self.assertRaises(DriverError):
+            with d.op("act", {"pid": 7}):  # Here: paused for the person.
+                pass
+        with d.op("act", {"pid": 42}):  # Own screen: keeps going.
+            pass
+        self.assertFalse(d._armed())  # Own-screen input never arms the person pause.
+        d.halt({"reason": "Stop all"})
+        with self.assertRaises(DriverError):
+            with d.op("act", {"pid": 42}):
+                pass
+
+    def test_own_screen_off_a_mac_fails_closed(self):
+        d, _ = make_driver()
+        out = dispatch(d, "own_screen", {"mode": "own", "apps": ["Notes"]})
+        self.assertEqual(out["mode"], "here")
+        self.assertEqual(out["reason"], "unsupported")
+        d.halt({})
+        self.assertEqual(dispatch(d, "own_screen", {"mode": "here"})["mode"], "here")  # Answers while halted.
 
 
 if __name__ == "__main__":

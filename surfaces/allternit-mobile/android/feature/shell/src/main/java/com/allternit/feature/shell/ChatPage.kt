@@ -329,6 +329,8 @@ internal fun ChatPage(
                     // R50: Code mode is Gizzi Code; its `/` menu holds the runtime's commands.
                     gizziCommands = gizziCommands,
                 )
+                // Allternit Live: the call view sits under the composer while a run works.
+                com.allternit.feature.chat.voice.VoiceLiveDeckSlot(voiceHost, onEnd = endVoice)
             },
             modifier = Modifier.weight(1f),
         )

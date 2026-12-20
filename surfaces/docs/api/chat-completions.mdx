@@ -374,6 +374,39 @@ The `402` is always a JSON body, sent before any stream starts, so a streaming c
 
 **Signed-in sessions.** A Clerk session (the Allternit apps with no computer) may call a Cloud catalog alias by its bare id, such as `glm-5.3`, with the same credits check. Other models that are not plan models stay refused for a session with `403`. The apps save these chats in the [plan chat store](/api/connections#plan-chat-store) under `allternit/<alias>`.
 
+## Zero company cost policy (Cloud API)
+
+Send `X-Allternit-Cost-Policy: zero_company_cost` to run a call only on routes that cost Allternit nothing: your own provider key ([BYOK](/api/cloud-billing)) or your own [model host](/api/model-host-relay) (`<host_id>/<model_id>`). The call never falls back to a model Allternit pays for. With no eligible route it fails before any provider is called.
+
+```bash
+curl https://api.allternit.com/v1/chat/completions \
+  -H "Authorization: Bearer $ALLTERNIT_API_KEY" \
+  -H "X-Allternit-Cost-Policy: zero_company_cost" \
+  -H "Idempotency-Key: job-42" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "my-laptop/qwen3-4b", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+- Each call reserves one request and its estimated tokens from a per-person daily quota (UTC day) before it runs. Defaults: 500 requests and 2,000,000 tokens.
+- `Idempotency-Key` (1–255 characters) is optional. A repeated key returns `409 DUPLICATE_REQUEST`; the first response is not replayed.
+- A successful response carries `X-Allternit-Route-Class: user_byok` or `user_device`.
+- `/v1/responses`, `plan/…`, `copilot/…`, linked Claude organisation models and OAuth app tokens refuse the header.
+- The usual checks still run first. A signed-in app session (no API key) keeps its session restriction, so it cannot reach a model host this way; use an API key. A project key still needs the project's spend gate to pass.
+- In Gizzi Code, set `ALLTERNIT_COST_POLICY=zero_company_cost` to send the header on Allternit Cloud calls.
+
+Errors are JSON `{"error": {"type": "zero_cost_policy_error", "code": "…"}}`:
+
+| HTTP status | Code | Meaning |
+|---|---|---|
+| 400 | `POLICY_UNSUPPORTED` | Unknown header value, or the endpoint or model does not support the policy. |
+| 403 | `NO_ELIGIBLE_ROUTE` | No own key for this model's provider and no own online host serving it. |
+| 403 | `PERMISSION_UNVERIFIED` | The route is not cleared for zero-cost use (see `reason`). |
+| 403 | `PRICE_UNVERIFIED` | The route's cost to Allternit is not recorded. |
+| 409 | `DUPLICATE_REQUEST` | This `Idempotency-Key` was already used (see `state`). |
+| 429 | `QUOTA_EXHAUSTED` | Daily quota used. `Retry-After` gives the seconds until 00:00 UTC. |
+
+Operations detail: [Zero company cost inference](/operations/zero-cost-inference).
+
 ## Error codes
 
 | HTTP status | Code | Meaning |

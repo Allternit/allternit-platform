@@ -69,7 +69,7 @@ enum class ComputeGateReason {
  * running reply survives a trip to the home and back. [dispose] cancels everything.
  */
 class ChatViewModel(
-    private val backend: ChatBackend,
+    internal val backend: ChatBackend,
     private val contentResolver: ContentResolver,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

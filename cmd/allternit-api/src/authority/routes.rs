@@ -221,7 +221,9 @@ async fn request(
 
 /// `approval.resolve`: HUMAN ONLY. A machine caller reaches the kernel as `run`/`service` and is
 /// refused there with `forbidden_caller` and a receipt.
-async fn resolve(
+/// Also Allternit Live's `answer` on a `kernel` ask (`live_run::resolve`): one
+/// approval path, with the same presence, review-hold and write-back rules.
+pub(crate) async fn resolve(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     credential: Option<Extension<CredentialContext>>,

@@ -1,0 +1,134 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "plan_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Plan Id",
+      "type": "string"
+    },
+    "manifest_version": {
+      "exclusiveMinimum": 0,
+      "title": "Manifest Version",
+      "type": "integer"
+    },
+    "expected_version": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "stop_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Stop Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "cargo_verified",
+        "stop_completed",
+        "discrepancy",
+        "document_captured",
+        "actual_cost",
+        "actual_distance",
+        "wait_time"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "parked": {
+      "const": true,
+      "title": "Parked",
+      "type": "boolean"
+    },
+    "evidence": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "piece_ids": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.:@/-]+$",
+        "type": "string"
+      },
+      "title": "Piece Ids",
+      "type": "array"
+    },
+    "distance_m": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Distance M"
+    },
+    "cost_cents": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Cents"
+    },
+    "wait_seconds": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Wait Seconds"
+    },
+    "document_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Document Sha256"
+    }
+  },
+  "required": [
+    "plan_id",
+    "manifest_version",
+    "stop_id",
+    "kind",
+    "parked",
+    "evidence",
+    "idempotency_key"
+  ],
+  "title": "DriverEvent",
+  "type": "object"
+}

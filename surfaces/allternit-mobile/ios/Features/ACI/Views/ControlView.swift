@@ -21,9 +21,11 @@ struct ControlView: View {
     @State private var toast: ACIToast.Message? = nil
     /// DEBUG `-ControlDemoAsk`: opens the Ask sheet for Simulator screenshots.
     @State private var demoAsk = false
+    /// DEBUG `-ControlDemoWake` opens Control › Computers for the wake host picker.
+    @State private var path: [ControlRoute] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !model.requests.isEmpty { requestsSection }
@@ -53,6 +55,7 @@ struct ControlView: View {
         .task {
             #if DEBUG
             if launchArgumentEnabled("ControlDemoAsk") { demoAsk = true }
+            if launchArgumentEnabled("ControlDemoWake") { path = [.computers] }
             #endif
             await model.load()
         }
@@ -304,7 +307,7 @@ private func sectionLabel(_ text: String) -> some View {
 @MainActor
 final class ControlScreenModel: ObservableObject {
     enum Phase: Equatable { case loading, notLive, failed(String), ready(ControlOverview) }
-    enum Answer: Equatable { case open, busy, allowed(ControlGrant), declined }
+    enum Answer: Equatable { case open, busy, allowed(ControlGrant), declined, paired }
 
     @Published var phase: Phase = .loading
     @Published var requests: [ControlRequestItem] = []
@@ -350,6 +353,7 @@ final class ControlScreenModel: ObservableObject {
 
     /// nil on success, else the plain reason.
     func answer(_ item: ControlRequestItem, allow: Bool) async -> String? {
+        if item.kind == "pairing" { return await answerPairing(item, allow: allow) }
         guard let computer = item.computerId else { return "Answer this one where it was asked." }
         #if DEBUG
         if launchArgumentEnabled("ControlDemo") {
@@ -373,6 +377,27 @@ final class ControlScreenModel: ObservableObject {
             answers[item.id] = .open
             return (error as? LocalizedError)?.errorDescription ?? "Try again."
         }
+    }
+
+    /// A phone waiting to pair: the same decision the Phones screen sends
+    /// (`AndroidPairing.decide`, cloud-api `app-phones/:id/pair/decision`), never the computer-code route.
+    private func answerPairing(_ item: ControlRequestItem, allow: Bool) async -> String? {
+        guard let phoneId = item.phoneId, !phoneId.isEmpty else { return "Answer this one on the phone being paired." }
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") {
+            answers[item.id] = allow ? .paired : .declined
+            if !allow { withAnimation { requests.removeAll { $0.id == item.id } } }
+            return nil
+        }
+        #endif
+        answers[item.id] = .busy
+        if let message = await AndroidPairing.decide(phoneId: phoneId, approve: allow) {
+            answers[item.id] = .open
+            return message
+        }
+        answers[item.id] = allow ? .paired : .declined
+        if !allow { withAnimation { requests.removeAll { $0.id == item.id } } }
+        return nil
     }
 
     func stop(_ item: ControlRequestItem, _ grant: ControlGrant) async -> String? {
@@ -500,6 +525,19 @@ struct ControlRequestCard: View {
                 if let why = item.reason, !why.isEmpty { line("Why", why) }
                 line("Can", ControlCopy.scopesLine(item.scopes))
                 line("Cannot", ControlCopy.cannotLine)
+            } else if item.kind == "pairing" {
+                if let model = item.reason, !model.isEmpty, model != item.requesterName { line("Phone", model) }
+                if let code = ControlCopy.pairCode(item.code) {
+                    Text("Allow only if the phone shows \(code)")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color("TextPrimary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPrimary")))
+                        .accessibilityLabel("Allow only if the phone shows \(code.filter(\.isNumber).map { String($0) }.joined(separator: " "))")
+                        .accessibilityIdentifier("controlPairingCode")
+                }
             } else if let why = item.reason, !why.isEmpty {
                 line("Why", why)
             }
@@ -530,6 +568,12 @@ struct ControlRequestCard: View {
             }
         case .declined:
             Text("Declined").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+        case .paired:
+            Text("Allowed. The phone is paired.")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Theme.statusSuccess)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(Capsule().fill(Theme.statusSuccess.opacity(0.14)))
         case .open, .busy:
             if item.canAnswerHere {
                 HStack(spacing: 8) {
@@ -550,7 +594,7 @@ struct ControlRequestCard: View {
                 }
                 .disabled(state == .busy)
             } else {
-                Text(item.kind == "pairing" ? "Answer it on the computer being paired." : "Open it in Inbox to answer.")
+                Text(item.kind == "pairing" ? "This ask has no code to compare. Answer it on the phone being paired." : "Open it in Inbox to answer.")
                     .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
             }
         }
@@ -578,9 +622,17 @@ struct ControlRequestCard: View {
 
 // MARK: - Kinds: computers
 
-/// Every paired computer; tap for its session, Ask and Wake.
+/// Every paired computer; tap for its session, Ask and Wake. Below them, the
+/// Wake-on-LAN devices: things with no agent (NAS, desk PC) that a computer in
+/// the same place can wake (`control/wake-targets`).
 struct ControlComputersList: View {
     @ObservedObject private var relay = RuntimeRelayStore.shared
+    @StateObject private var waker = ControlWaker()
+    private enum Load: Equatable { case loading, ready([ControlWakeTarget]), notLive, failed(String) }
+    @State private var targets: Load = .loading
+    @State private var places: [ControlPlace] = []
+    @State private var adding = false
+    @State private var removeError: String? = nil
 
     private var devices: [RelayRuntimeDevice] {
         #if DEBUG
@@ -591,27 +643,143 @@ struct ControlComputersList: View {
 
     var body: some View {
         List {
-            if devices.isEmpty {
-                Text("No computers paired yet. Add one from Computers.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
-            }
-            ForEach(devices) { d in
-                NavigationLink(value: ControlRoute.computer(id: d.id, name: d.displayName)) {
-                    HStack(spacing: 10) {
-                        Circle().fill(d.isOnline ? Theme.statusSuccess : Color("TextTertiary")).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(d.displayName).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                            Text(d.isOnline ? "Online" : d.status.capitalized).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Section {
+                if devices.isEmpty {
+                    Text("No computers paired yet. Add one from Computers.")
+                        .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                }
+                ForEach(devices) { d in
+                    NavigationLink(value: ControlRoute.computer(id: d.id, name: d.displayName)) {
+                        HStack(spacing: 10) {
+                            Circle().fill(d.isOnline ? Theme.statusSuccess : Color("TextTertiary")).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(d.displayName).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                                Text(d.isOnline ? "Online" : d.status.capitalized).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            }
                         }
                     }
                 }
             }
             .listRowBackground(Color("FillNeutral"))
+            wakeSection
         }
         .filesListStyle()
         .navigationTitle("Computers")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await relay.refresh() }
+        .refreshable { await relay.refresh(); await loadTargets() }
+        .task { await loadTargets() }
+        .sheet(item: $waker.pick) { pick in ControlWakeHostSheet(pick: pick, waker: waker) }
+        .sheet(isPresented: $adding) {
+            ControlAddWakeTargetSheet(places: places) { added in
+                if case .ready(let list) = targets { targets = .ready(list + [added]) } else { targets = .ready([added]) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var wakeSection: some View {
+        Section {
+            switch targets {
+            case .loading:
+                Text("Loading…").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+            case .notLive:
+                retryRow("Wake-on-LAN devices show here once Control is on your account.")
+            case .failed(let message):
+                retryRow(message)
+            case .ready(let list):
+                if list.isEmpty {
+                    Text("Add a NAS, a desk PC or anything else with Wake-on-LAN. A computer in the same place sends the wake.")
+                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(list) { t in targetRow(t) }
+                if let removeError {
+                    Text(removeError).font(.system(size: 13)).foregroundColor(Theme.statusWarning)
+                }
+                Button { Haptics.light(); adding = true } label: {
+                    Label("Add device", systemImage: "plus").font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                }
+                .accessibilityIdentifier("controlAddWakeTarget")
+            }
+        } header: {
+            Text("Wake-on-LAN")
+        }
+        .listRowBackground(Color("FillNeutral"))
+    }
+
+    private func targetRow(_ t: ControlWakeTarget) -> some View {
+        let target = ControlWaker.Target.device(t.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                    Text([t.mac, places.first { $0.id == t.placeId }?.name].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 12, design: .monospaced)).foregroundColor(Color("TextSecondary"))
+                }
+                Spacer(minLength: 8)
+                ACIPillButton(title: waker.busy == target ? "Waking…" : "Wake", accessibilityLabel: "Wake \(t.name)") {
+                    Task { await waker.wake(target, name: t.name) }
+                }
+                .disabled(waker.busy != nil)
+                Button { remove(t) } label: {
+                    Image(systemName: "trash").font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                        .frame(width: 36, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(t.name)")
+            }
+            if let note = waker.notes[target.key] { ControlWakeNoteView(note: note) }
+        }
+        .accessibilityIdentifier("controlWakeTargetRow")
+    }
+
+    private func retryRow(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Try again") { Task { await loadTargets() } }.font(.system(size: 13, weight: .semibold))
+        }
+    }
+
+    private func loadTargets() async {
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") {
+            places = ControlDemo.overview.places
+            targets = launchArgumentEnabled("ControlDemoNotLive") ? .notLive : .ready(ControlDemo.wakeTargets)
+            if launchArgumentEnabled("ControlDemoWake"), waker.pick == nil {
+                await waker.wake(.device(ControlDemo.wakeTargets[0].id), name: ControlDemo.wakeTargets[0].name)
+            }
+            return
+        }
+        #endif
+        if case .ready = targets {} else { targets = .loading }
+        do {
+            targets = .ready(try await ControlClient.shared.wakeTargets())
+            places = (try? await ControlClient.shared.overview().places) ?? places
+        } catch ControlClient.Failure.notLive {
+            targets = .notLive
+        } catch is CancellationError {
+        } catch {
+            targets = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn’t load wake devices. Try again.")
+        }
+    }
+
+    private func remove(_ t: ControlWakeTarget) {
+        NativeDeleteCenter.shared.confirm(label: AnyView(Text("Remove \(t.name) from Wake-on-LAN · can't undo")), irreversible: true) {
+            Task {
+                removeError = nil
+                do {
+                    #if DEBUG
+                    if !launchArgumentEnabled("ControlDemo") { try await ControlClient.shared.removeWakeTarget(id: t.id) }
+                    #else
+                    try await ControlClient.shared.removeWakeTarget(id: t.id)
+                    #endif
+                    if case .ready(let list) = targets { withAnimation { targets = .ready(list.filter { $0.id != t.id }) } }
+                } catch {
+                    removeError = "Couldn’t remove \(t.name). " + ((error as? LocalizedError)?.errorDescription ?? "Try again.")
+                }
+            }
+        }
     }
 }
 
@@ -632,12 +800,265 @@ struct ControlComputerPage: View {
     }
 }
 
+// MARK: - Wake (computer or Wake-on-LAN device), with the host picker
+
+/// One wake: `POST computers/:id/wake` or `POST control/wake-targets/:id/wake`.
+/// A 409 `choose_host` opens the host picker (name + network) and the pick is
+/// sent again as `via_host_id`; every other refusal (`via_host_unsuitable` with
+/// its `reason`, `no_lan_facts`, `no_wake_host`…) is shown as its plain line.
+@MainActor
+final class ControlWaker: ObservableObject {
+    enum Target: Hashable {
+        case computer(String), device(String)
+        var key: String {
+            switch self {
+            case .computer(let id): return "c:\(id)"
+            case .device(let id): return "d:\(id)"
+            }
+        }
+    }
+
+    struct Pick: Identifiable {
+        let id = UUID()
+        let target: Target
+        let name: String
+        let message: String
+        let hosts: [ControlWakeHost]
+    }
+
+    struct Note: Equatable { let ok: Bool; let text: String }
+
+    @Published var pick: Pick? = nil
+    @Published var busy: Target? = nil
+    @Published var notes: [String: Note] = [:]
+
+    func wake(_ target: Target, name: String, via host: ControlWakeHost? = nil) async {
+        busy = target
+        notes[target.key] = nil
+        defer { busy = nil }
+        do {
+            let r = try await send(target, via: host?.id)
+            if r.sent {
+                Haptics.success()
+                let through = host?.name ?? pickName(r.viaHostId)
+                notes[target.key] = Note(ok: true, text: "Wake sent\(through.map { " through \($0)" } ?? ""). \(name) should be on in a minute.")
+            } else {
+                notes[target.key] = Note(ok: false, text: "No computer on its network could send the wake.")
+            }
+        } catch ControlClient.Failure.chooseHost(let message, let hosts) {
+            lastHosts = hosts
+            if hosts.isEmpty {
+                notes[target.key] = Note(ok: false, text: message)
+            } else {
+                pick = Pick(target: target, name: name, message: message, hosts: hosts)
+            }
+        } catch ControlClient.Failure.notLive {
+            notes[target.key] = Note(ok: false, text: "Wake works once Control is on your account. Try again later.")
+        } catch is CancellationError {
+        } catch {
+            Haptics.error()
+            notes[target.key] = Note(ok: false, text: (error as? LocalizedError)?.errorDescription ?? "Couldn’t wake it. Try again.")
+        }
+    }
+
+    private var lastHosts: [ControlWakeHost] = []
+    private func pickName(_ id: String?) -> String? { id.flatMap { id in lastHosts.first { $0.id == id }?.name } }
+
+    private func send(_ target: Target, via: String?) async throws -> ControlWakeResult {
+        #if DEBUG
+        if launchArgumentEnabled("ControlDemo") {
+            if via == nil, case .device = target {
+                lastHosts = ControlDemo.wakeHosts
+                throw ControlClient.Failure.chooseHost(
+                    message: "This place has computers on more than one network. Pick the one on the same network as the device.",
+                    hosts: ControlDemo.wakeHosts)
+            }
+            return try JSONDecoder().decode(ControlWakeResult.self, from: Data(#"{"sent":true,"via_host_id":"\#(via ?? "c1")"}"#.utf8))
+        }
+        #endif
+        switch target {
+        case .computer(let id): return try await ControlClient.shared.wake(computerId: id, viaHostId: via)
+        case .device(let id): return try await ControlClient.shared.wakeTarget(id: id, viaHostId: via)
+        }
+    }
+}
+
+struct ControlWakeNoteView: View {
+    let note: ControlWaker.Note
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: note.ok ? "checkmark" : "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(note.ok ? Color("TextSecondary") : Theme.statusWarning)
+            Text(note.text).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Wake Front desk PC": the place's computers on more than one network.
+/// Pick the one on the device's network; Send wake resends with `via_host_id`.
+struct ControlWakeHostSheet: View {
+    let pick: ControlWaker.Pick
+    @ObservedObject var waker: ControlWaker
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Wake \(pick.name)")
+                .font(.system(size: 20, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                .accessibilityAddTraits(.isHeader)
+            Text(pick.message)
+                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 8) {
+                ForEach(pick.hosts) { h in
+                    let on = chosen == h.id
+                    Button { Haptics.light(); chosen = h.id } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                                .font(.system(size: 18))
+                                .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(h.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                                Text(h.networkLine).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? Color("FillNeutral") : Color("BgPrimary")))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("controlWakeHost")
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                ACIPillButton(title: "Cancel") { dismiss() }
+                Button {
+                    guard let id = chosen, let host = pick.hosts.first(where: { $0.id == id }) else { return }
+                    let target = pick.target, name = pick.name
+                    dismiss()
+                    Task { await waker.wake(target, name: name, via: host) }
+                } label: {
+                    Text("Send wake").font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(chosen == nil ? Color("TextTertiary") : Color("OnAccent"))
+                        .padding(.horizontal, 18).frame(minHeight: 44)
+                        .background(Capsule().fill(chosen == nil ? Color("FillNeutral") : Color("AccentPrimary")))
+                }
+                .buttonStyle(.plain)
+                .disabled(chosen == nil)
+                .accessibilityIdentifier("controlWakeSend")
+            }
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .padding(.top, 8)
+        .background(Color("BgPrimary"))
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear { if pick.hosts.count == 1 { chosen = pick.hosts[0].id } }
+        .accessibilityIdentifier("controlWakeHostSheet")
+    }
+}
+
+/// Add a Wake-on-LAN device: name, network card address and the place whose computers send the wake.
+struct ControlAddWakeTargetSheet: View {
+    let places: [ControlPlace]
+    let onAdded: (ControlWakeTarget) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var mac = ""
+    @State private var placeId: String? = nil
+    @State private var saving = false
+    @State private var error: String? = nil
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && mac.filter(\.isHexDigit).count == 12 && placeId != nil && !saving
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if places.isEmpty {
+                    Section {
+                        Text("Wake-on-LAN devices belong to a place. Make a place in Control on the web first.")
+                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    }
+                } else {
+                    Section {
+                        TextField("Name, like NAS", text: $name)
+                        TextField("Network card address", text: $mac)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .font(.system(size: 15, design: .monospaced))
+                    } footer: {
+                        Text("Looks like aa:bb:cc:dd:ee:ff. A computer in the place you pick sends the wake on the device’s network.")
+                    }
+                    Section("Place") {
+                        Picker("Place", selection: $placeId) {
+                            ForEach(places) { p in Text(p.name).tag(Optional(p.id)) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                    if let error {
+                        Section { Text(error).font(.system(size: 13)).foregroundColor(Theme.statusWarning) }
+                    }
+                }
+            }
+            .navigationTitle("Add device")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Adding…" : "Add") { save() }.disabled(!canSave)
+                }
+            }
+            .onAppear { if placeId == nil { placeId = places.first?.id } }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func save() {
+        guard let placeId else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                #if DEBUG
+                if launchArgumentEnabled("ControlDemo") {
+                    onAdded(ControlWakeTarget(id: UUID().uuidString, placeId: placeId, name: name, mac: mac.lowercased()))
+                    dismiss(); return
+                }
+                #endif
+                let added = try await ControlClient.shared.addWakeTarget(placeId: placeId, name: name.trimmingCharacters(in: .whitespaces), mac: mac.trimmingCharacters(in: .whitespaces))
+                Haptics.success()
+                onAdded(added)
+                dismiss()
+            } catch ControlClient.Failure.notLive {
+                error = "Wake-on-LAN devices work once Control is on your account."
+            } catch {
+                self.error = (error as? LocalizedError)?.errorDescription ?? "Couldn’t add it. Try again."
+            }
+        }
+    }
+}
+
 // MARK: - One computer: session, Ask, Wake
 
 /// Used by the computer's detail (Files drive), the console detail's
 /// Overview and Control › Computers. Session facts come from
-/// `GET computers/:id/session`; Ask opens the Ask sheet; Wake sends
-/// `POST computers/:id/wake` (Wake on LAN through a computer in the same place).
+/// `GET computers/:id/session` (who holds it, the grant's time left, who
+/// watches), with Stop for an active grant; Ask opens the Ask sheet; Wake
+/// sends `POST computers/:id/wake` and opens the host picker on `choose_host`.
 struct ControlComputerControls: View {
     let computerId: String
     let name: String
@@ -646,9 +1067,12 @@ struct ControlComputerControls: View {
     private enum Load: Equatable { case loading, ready(ComputerSession), notLive, failed(String) }
     @State private var session: Load = .loading
     @State private var asking = false
-    @State private var waking = false
+    @StateObject private var waker = ControlWaker()
     @State private var note: (ok: Bool, text: String)? = nil
     @State private var attempt = 0
+    @State private var stopping = false
+
+    private var target: ControlWaker.Target { .computer(computerId) }
 
     var body: some View {
         consoleCard {
@@ -659,22 +1083,18 @@ struct ControlComputerControls: View {
                 ACIPillButton(title: "Ask to control") { Haptics.light(); asking = true }
                     .accessibilityIdentifier("controlAskButton")
                 if !isOnline {
-                    ACIPillButton(title: waking ? "Waking…" : "Wake") { wake() }
-                        .disabled(waking)
-                        .accessibilityIdentifier("controlWakeButton")
+                    ACIPillButton(title: waker.busy == target ? "Waking…" : "Wake") {
+                        Task { await waker.wake(target, name: name) }
+                    }
+                    .disabled(waker.busy != nil)
+                    .accessibilityIdentifier("controlWakeButton")
                 }
             }
-            if let note {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: note.ok ? "checkmark" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(note.ok ? Color("TextSecondary") : Theme.statusWarning)
-                    Text(note.text).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            if let wakeNote = waker.notes[target.key] { ControlWakeNoteView(note: wakeNote) }
+            if let note { ControlWakeNoteView(note: .init(ok: note.ok, text: note.text)) }
         }
         .sheet(isPresented: $asking) { ControlAskSheet(computerId: computerId, name: name) }
+        .sheet(item: $waker.pick) { pick in ControlWakeHostSheet(pick: pick, waker: waker) }
         .task(id: attempt) { await loadSession() }
     }
 
@@ -692,30 +1112,44 @@ struct ControlComputerControls: View {
                 Button("Try again") { attempt += 1 }.font(.system(size: 13, weight: .semibold))
             }
         case .failed(let message):
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Button("Try again") { attempt += 1 }.font(.system(size: 13, weight: .semibold))
             }
         case .ready(let s):
             consoleRow("In control", s.lease?.holder.label ?? (s.lease == nil ? "Nobody" : "Someone"))
             if let g = s.grant {
-                consoleRow("Allowed", "\(g.granteeLabel ?? "Someone") until \(ControlRequestCard.time(g.endsAt))")
+                consoleRow("Allowed", "\(g.granteeLabel ?? "Someone") · \(ControlCopy.timeLeft(g.endsAt))")
+                consoleRow("Until", "\(ControlRequestCard.time(g.endsAt)) · \(ControlCopy.scopesLine(g.scopes, shared: g.shared))")
             }
-            consoleRow("Watching", s.viewers.isEmpty ? "Nobody" : s.viewers.map(\.label).joined(separator: ", "))
+            consoleRow("Watching", Self.viewersLine(s.viewers))
             if let os = s.os { consoleRow("System", os) }
             if let r = s.resolution { consoleRow("Screen", r) }
             if let up = s.uptimeSecs { consoleRow("Up for", Self.duration(up)) }
             if let v = s.agentVersion { consoleRow("Agent", v) }
             if let g = s.grant {
-                ACIPillButton(title: "Stop \(g.granteeLabel ?? "this grant")") { stop(g) }
+                ACIPillButton(title: stopping ? "Stopping…" : "Stop \(g.granteeLabel ?? "this grant")",
+                              accessibilityLabel: "Stop \(g.granteeLabel ?? "this grant")’s control") { stop(g) }
+                    .disabled(stopping)
+                    .accessibilityIdentifier("controlStopGrant")
             }
         }
     }
 
+    /// "Sam (screen), Gizzi (terminal)", or Nobody.
+    static func viewersLine(_ viewers: [ControlViewer]) -> String {
+        guard !viewers.isEmpty else { return "Nobody" }
+        return viewers.map { v in v.kind.map { "\(v.label) (\($0))" } ?? v.label }.joined(separator: ", ")
+    }
+
     private func loadSession() async {
         #if DEBUG
-        if launchArgumentEnabled("ControlDemo") { session = .notLive; return }
+        if launchArgumentEnabled("ControlDemo") {
+            session = launchArgumentEnabled("ControlDemoSession") ? .ready(ControlDemo.session) : .notLive
+            return
+        }
         #endif
         do { session = .ready(try await ControlClient.shared.session(computerId: computerId)) }
         catch ControlClient.Failure.notLive { session = .notLive }
@@ -723,32 +1157,17 @@ struct ControlComputerControls: View {
         catch { session = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn’t load this.") }
     }
 
-    private func wake() {
-        waking = true
-        note = nil
-        Task {
-            defer { waking = false }
-            do {
-                let r = try await ControlClient.shared.wake(computerId: computerId)
-                Haptics.success()
-                note = r.sent ? (true, "Wake sent. \(name) should be online in a minute.")
-                              : (false, "No computer in the same place could send the wake.")
-            } catch ControlClient.Failure.notLive {
-                note = (false, "Wake works once Control is on your account.")
-            } catch {
-                Haptics.error()
-                note = (false, (error as? LocalizedError)?.errorDescription ?? "Couldn’t wake it.")
-            }
-        }
-    }
-
     private func stop(_ g: ControlGrant) {
+        stopping = true
         Task {
+            defer { stopping = false }
             do {
                 _ = try await ControlClient.shared.stop(computerId: computerId, grantId: g.id)
+                Haptics.success()
                 note = (true, "Stopped. Control is back with you.")
                 attempt += 1
             } catch {
+                Haptics.error()
                 note = (false, (error as? LocalizedError)?.errorDescription ?? "Couldn’t stop it.")
             }
         }
@@ -1110,7 +1529,33 @@ enum ControlDemo {
         ControlRequestItem(kind: "control", id: "h1", computerId: "c1", requesterName: "Gizzi", requesterRole: "agent",
                            place: "Studio Mac", reason: "Fix the failed Xcode build from 9:12", durationSecs: 1800,
                            scopes: ["input", "terminal"], askedAt: ISO8601DateFormatter().string(from: Date())),
+        ControlRequestItem(kind: "pairing", id: "phone:p1", computerId: nil, requesterName: "Pixel 9", requesterRole: nil,
+                           place: nil, reason: "Google Pixel 9", durationSecs: nil, scopes: [],
+                           askedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90)),
+                           phoneId: "p1", code: "482913", platform: "android"),
     ]
+
+    static let wakeTargets = [
+        ControlWakeTarget(id: "w1", placeId: "g3", name: "Front desk PC", mac: "a4:83:e7:12:9c:01"),
+        ControlWakeTarget(id: "w2", placeId: "g1", name: "NAS", mac: "00:11:32:aa:bc:de"),
+    ]
+
+    static let wakeHosts = [
+        ControlWakeHost(id: "c2", name: "Mac mini", subnet: "192.168.1.0/24"),
+        ControlWakeHost(id: "c1", name: "Studio Mac", subnet: "10.0.8.0/24"),
+    ]
+
+    static let session: ComputerSession = {
+        let end = ISO8601DateFormatter().string(from: Date().addingTimeInterval(23 * 60))
+        let json = """
+        {"lease":{"computer_id":"c1","holder":{"kind":"user","id":"u2","label":"Maya Chen"},"acquired_at":"2026-12-16T09:00:00Z","expires_at":"\(end)"},
+         "grant":{"id":"g1","computer_id":"c1","grantee_kind":"user","grantee_label":"Maya Chen","reason":"Check the printer queue",
+                  "scopes":["input","files"],"shared":true,"ends_at":"\(end)"},
+         "viewers":[{"id":"v1","label":"Maya Chen","kind":"screen"},{"id":"v2","label":"You","kind":"screen"}],
+         "os":"macOS 27.1","uptime_secs":540000,"resolution":"3024×1964","agent_version":"2.4.1"}
+        """
+        return try! JSONDecoder().decode(ComputerSession.self, from: Data(json.utf8))
+    }()
 
     static let devices: [RelayRuntimeDevice] = {
         let json = """

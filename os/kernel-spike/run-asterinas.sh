@@ -60,6 +60,8 @@ do_initramfs() {
            "$R/usr/lib/allternit" "$R/etc/allternit" "$R/model"
   chmod 1777 "$R/tmp"
   cp "$BIN/init" "$R/sbin/init"
+  # The upstream run profile also sets init=/init.
+  ln -s sbin/init "$R/init"
   cp "$BIN/authority" "$R/usr/lib/allternit/authority"
   cp "$BIN/shell" "$R/usr/lib/allternit/shell"
   cp "$LLAMA" "$R/usr/lib/allternit/llama-server"
@@ -87,15 +89,37 @@ do_initramfs() {
 do_boot() {
   [ -f "$OUT/initramfs.cpio.gz" ] || die "no $OUT/initramfs.cpio.gz (run: initramfs)"
   [ -d "$AST/kernel" ] || die "no Asterinas checkout at $AST (git clone --branch v0.18.0)"
-  command -v cargo-osdk >/dev/null 2>&1 || cargo osdk --help >/dev/null 2>&1 \
-    || die "cargo-osdk not found: run inside the Asterinas Docker dev image"
+  # The dev image carries the toolchain, not OSDK: Asterinas's Makefile installs it from
+  # osdk/ in the checkout (target install_osdk). Do the same, and add the image's cargo dirs
+  # to PATH since `docker run ... sh -c` does not read a login profile.
+  PATH="$HOME/.cargo/bin:/root/.cargo/bin:/usr/local/cargo/bin:$PATH"; export PATH
+  say "PATH=$PATH"
+  say "cargo: $(command -v cargo || echo none)  cargo-osdk: $(command -v cargo-osdk || echo none)"
+  command -v cargo >/dev/null 2>&1 || die "cargo not found: run inside the Asterinas Docker dev image"
+  if ! cargo osdk --help >/dev/null 2>&1; then
+    [ -f "$AST/osdk/Cargo.toml" ] || die "no $AST/osdk (is the Asterinas checkout complete?)"
+    say "installing cargo-osdk from $AST/osdk (Makefile install_osdk)"
+    ( cd "$AST" && OSDK_LOCAL_DEV=1 cargo install cargo-osdk --path osdk ) < /dev/null \
+      || die "cargo install cargo-osdk failed"
+    cargo osdk --help >/dev/null 2>&1 || die "cargo-osdk installed but 'cargo osdk' still not found"
+  fi
+  # The upstream normal QEMU profile always attaches three test disks.
+  # Our initramfs is self-contained. Use sparse scratch disks for missing fixtures.
+  disks="$AST/test/initramfs/build"
+  mkdir -p "$disks" || die "cannot create disk directory"
+  for disk in ext2 exfat nvme0n1; do
+    [ -e "$disks/$disk.img" ] || truncate -s 128M "$disks/$disk.img" || die "cannot create $disk"
+  done
   LIMIT=${BOOT_LIMIT:-1500}
   ARGS=${KCMD_ARGS:-"console=ttyS0 rdinit=/sbin/init init=/sbin/init allternit.state=none allternit.model=/model/model.gguf"}
   LOG="$OUT/serial.log"
   : > "$LOG"
   say "cargo osdk run, initramfs $OUT/initramfs.cpio.gz, limit ${LIMIT}s"
-  ( cd "$AST/kernel" && exec cargo osdk run --target-arch x86_64 --boot-method qemu-direct \
-      --initramfs "$OUT/initramfs.cpio.gz" --kcmd-args "$ARGS" ) < /dev/null > "$LOG" 2>&1 &
+  # OSDK parses the flags, but the upstream qemu_args.sh reads the environment
+  # to choose firmware. Direct multiboot uses SeaBIOS, not the default OVMF.
+  export BOOT_METHOD=qemu-direct BOOT_PROTOCOL=multiboot OVMF=off
+  ( cd "$AST/kernel" && exec cargo osdk run --target-arch x86_64 --boot-method "$BOOT_METHOD" --grub-boot-protocol="$BOOT_PROTOCOL" \
+      --initramfs "$OUT/initramfs.cpio.gz" --kcmd-args="$ARGS" ) < /dev/null > "$LOG" 2>&1 &
   QPID=$!
   T=0; RESULT=timeout
   while [ "$T" -lt "$LIMIT" ]; do
@@ -108,6 +132,7 @@ do_boot() {
   kill "$QPID" 2>/dev/null; pkill -f qemu-system-x86_64 2>/dev/null; sleep 1
   kill -9 "$QPID" 2>/dev/null; pkill -9 -f qemu-system-x86_64 2>/dev/null; wait "$QPID" 2>/dev/null
   say "boot result=$RESULT after ${T}s"
+  if [ "$RESULT" = exited ]; then tail -n 30 "$LOG"; fi
 }
 
 do_judge() {

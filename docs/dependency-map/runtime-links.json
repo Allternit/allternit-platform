@@ -1,6 +1,11 @@
 {
   "nodes": [
-    {"id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "label": "App workspace settings", "kind": "module", "path": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"},
+    {
+      "id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "label": "App workspace settings",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+    },
     {
       "id": "allternit/cmd/allternit-cloud-api/src/routes/mcp_events.rs",
       "label": "mcp events",
@@ -922,14 +927,55 @@
       "label": "Workspace cloud client",
       "kind": "module",
       "path": "allternit-ai/src/lib/spaces"
+    },
+    {
+      "id": "allternit/services/freight",
+      "label": "Freight carrier-owned Python runtime",
+      "kind": "package",
+      "path": "allternit/services/freight"
     }
   ],
   "edges": [
-    {"source": "allternit-ai/src/views/library", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
-    {"source": "allternit/surfaces/allternit-mobile/android", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
-    {"source": "allternit/surfaces/allternit-mobile/ios", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
-    {"source": "allternit/cmd/gizzi-code/src/cli/commands", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
-    {"source": "allternit-ai/src/app-host", "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs", "kind": "authenticated account app settings", "evidence": ["allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"]},
+    {
+      "source": "allternit-ai/src/views/library",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "kind": "authenticated account app settings",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "kind": "authenticated account app settings",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "kind": "authenticated account app settings",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code/src/cli/commands",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "kind": "authenticated account app settings",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/app-host",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
+      "kind": "authenticated account app settings",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs"
+      ]
+    },
     {
       "source": "allternit/surfaces/allternit-mobile/ios",
       "target": "allternit/cmd/gizzi-code/src/runtime/session",
@@ -2689,6 +2735,26 @@
         "allternit/surfaces/allternit-desktop/src/main/device-tools.ts",
         "allternit/cmd/allternit-api/src/gateway_runner.rs",
         "allternit/docs/contracts/CONTRACT-device-mac-2026-12-11.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-api/src/mcp_*",
+      "kind": "Operator-consented Freight DAT capture: bounded native DAT grid snapshot via app-only freight_dat_ingest_snapshot on the carrier connector; service installed separately, no shipped runtime assumed",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Views/AnswerCards/McpAppBridge.swift",
+        "allternit/surfaces/docs/guides/freight-dat.mdx"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/mcp_*",
+      "target": "allternit/services/freight",
+      "kind": "OAuth streamable MCP: app-only DAT snapshot intake, dispatcher/driver resources and source-restricted planning. Explicit carrier HTTPS deployment required; no default public listener.",
+      "evidence": [
+        "allternit/services/freight/freight/mcp_server.py",
+        "allternit/services/freight/freight/oauth.py",
+        "allternit/surfaces/docs/guides/freight-dat.mdx",
+        "allternit/services/freight/deploy/README.md"
       ]
     }
   ]

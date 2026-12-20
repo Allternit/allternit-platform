@@ -1395,7 +1395,7 @@ pub async fn run_sampler(state: Arc<AppState>) {
 
 // ------------------------------------------------------------------ requests
 
-fn org_role(conn: &Connection, org_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
+fn org_member_role(conn: &Connection, org_id: &str, user_id: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT role FROM organization_members WHERE organization_id = ?1 AND user_id = ?2",
         params![org_id, user_id],
@@ -1434,7 +1434,7 @@ fn control_requests(conn: &Connection, v: &Viewer, owner: &Owner, now: i64) -> r
                 continue;
             }
             let role = match (owner_type.as_str(), h.from.kind) {
-                ("org", HolderKind::User) => org_role(conn, &owner_id, &h.from.id)?,
+                ("org", HolderKind::User) => org_member_role(conn, &owner_id, &h.from.id)?,
                 (_, HolderKind::User) => None,
                 _ => Some("agent".to_string()),
             };
@@ -1529,7 +1529,157 @@ fn all_requests(conn: &Connection, v: &Viewer, owner: &Owner, pairs: &[(Value, S
     Ok(requests)
 }
 
-async fn requests_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<OrgQuery>) -> Response {
+/// The most sent asks `GET /control/requests?direction=sent` lists.
+pub const MAX_SENT_ASKS: usize = 50;
+
+/// Where one ask the caller sent stands now (`direction=sent`):
+/// - `pending`: open, and its 10 minutes to answer have not run out;
+/// - `expired`: nobody answered in time (a pending row past `expires_at`
+///   counts too, before the next read marks it);
+/// - `declined`;
+/// - `allowed`: allowed and the grant is still running (see `ends_at`);
+/// - `stopped`: allowed, then stopped early by the owner or the asker;
+/// - `ended`: allowed, and its time ran out.
+///
+/// `grant` is the grant's `(ends_at, revoked_at)` when the ask was allowed.
+/// `None` for a status that is not shown (`cancelled`: the asker asked
+/// again, so the newer ask stands for it).
+pub fn sent_state(status: &str, expires_at: &str, grant: Option<(&str, Option<&str>)>, now: i64) -> Option<&'static str> {
+    let past = |at: &str| parse_any_ts(at).is_none_or(|t| t <= now);
+    Some(match status {
+        "pending" if past(expires_at) => "expired",
+        "pending" => "pending",
+        "expired" => "expired",
+        "declined" => "declined",
+        "accepted" => match grant {
+            Some((_, Some(revoked))) if !revoked.trim().is_empty() => "stopped",
+            Some((ends_at, _)) if !past(ends_at) => "allowed",
+            _ => "ended",
+        },
+        _ => return None,
+    })
+}
+
+/// One row of a sent ask, as read.
+struct SentRow {
+    id: String,
+    computer_id: String,
+    computer_name: Option<String>,
+    place: Option<String>,
+    status: String,
+    reason: Option<String>,
+    duration_secs: Option<i64>,
+    scopes: Option<String>,
+    created_at: String,
+    expires_at: String,
+    resolved_at: Option<String>,
+    grant_id: Option<String>,
+    ends_at: Option<String>,
+    revoked_at: Option<String>,
+    granted_by: Option<String>,
+}
+
+/// Control asks the viewer sent (newest first, at most [`MAX_SENT_ASKS`]),
+/// with where each stands, so "You asked" survives a reload. Only the
+/// viewer's own asks as a person; every computer they asked about, in any
+/// scope.
+fn sent_requests(conn: &Connection, v: &Viewer, now: i64) -> rusqlite::Result<Vec<Value>> {
+    let rows = rows_of(
+        conn,
+        "SELECT h.id, h.computer_id, c.name, g.name, h.status, h.reason, h.duration_secs, h.scopes,
+                h.created_at, h.expires_at, h.resolved_at, gr.id, gr.ends_at, gr.revoked_at, gr.granted_by
+         FROM computer_control_handoffs h
+         LEFT JOIN computers c ON c.id = h.computer_id
+         LEFT JOIN computer_groups g ON g.id = c.group_id
+         LEFT JOIN computer_control_grants gr ON gr.handoff_id = h.id
+         WHERE h.from_kind = 'user' AND h.from_id = ?1 AND h.direction = 'request' AND h.duration_secs IS NOT NULL
+           AND h.status IN ('pending', 'accepted', 'declined', 'expired')
+         ORDER BY h.created_at DESC LIMIT ?2",
+        params![v.user_id, (MAX_SENT_ASKS * 2) as i64],
+        |r| {
+            Ok(SentRow {
+                id: r.get(0)?,
+                computer_id: r.get(1)?,
+                computer_name: r.get(2)?,
+                place: r.get(3)?,
+                status: r.get(4)?,
+                reason: r.get(5)?,
+                duration_secs: r.get(6)?,
+                scopes: r.get(7)?,
+                created_at: r.get(8)?,
+                expires_at: r.get(9)?,
+                resolved_at: r.get(10)?,
+                grant_id: r.get(11)?,
+                ends_at: r.get(12)?,
+                revoked_at: r.get(13)?,
+                granted_by: r.get(14)?,
+            })
+        },
+    )?;
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for row in rows {
+        // One grant per ask; a second join row would repeat the ask.
+        if !seen.insert(row.id.clone()) {
+            continue;
+        }
+        let grant = row.ends_at.as_deref().map(|ends| (ends, row.revoked_at.as_deref()));
+        let Some(state) = sent_state(&row.status, &row.expires_at, grant, now) else { continue };
+        let (scopes, shared) = crate::computer_control_lease::parse_scopes(row.scopes.as_deref());
+        let allowed_by = match row.granted_by.as_deref() {
+            Some(uid) => person_name(conn, uid)?,
+            None => None,
+        };
+        out.push(json!({
+            "kind": "control",
+            "direction": "sent",
+            "id": row.id,
+            "state": state,
+            "computer_id": row.computer_id,
+            "computer_name": row.computer_name,
+            "place": row.place,
+            "reason": row.reason,
+            "duration_secs": row.duration_secs,
+            "scopes": scopes,
+            "shared": shared,
+            "asked_at": row.created_at,
+            "expires_at": row.expires_at,
+            "answered_at": if state == "pending" { None } else { iso_or_raw(row.resolved_at) },
+            "grant_id": row.grant_id,
+            "ends_at": row.ends_at,
+            "stopped_at": row.revoked_at,
+            "allowed_by_name": allowed_by,
+        }));
+        if out.len() >= MAX_SENT_ASKS {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RequestsQuery {
+    #[serde(default)]
+    org: Option<String>,
+    /// `received` (default): asks the caller answers; `sent`: asks the caller made.
+    #[serde(default)]
+    direction: Option<String>,
+}
+
+async fn requests_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Query(q): Query<RequestsQuery>) -> Response {
+    match q.direction.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        None | Some("received") => {}
+        Some("sent") => {
+            return run(state, user, move |conn, v| {
+                done(json!({ "requests": sent_requests(conn, v, now()).map_err(dbf)? }))
+            })
+            .await
+        }
+        Some(_) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_direction", "message": "direction is received or sent." })))
+                .into_response()
+        }
+    }
     let pairs = crate::phone_app::pending_pair_requests(&user.user_id).await;
     run(state, user, move |conn, v| {
         let owner = scope(conn, v, q.org.as_deref())?;
@@ -2749,5 +2899,35 @@ mod a4_tests {
         assert_eq!(pick_wake_host(&printer, &candidates, Some("guest-wifi")).unwrap().id, "guest-wifi");
         let one_network = [candidates[6].clone(), candidates[7].clone()];
         assert_eq!(pick_wake_host(&printer, &one_network, None).unwrap().id, "mac");
+    }
+}
+
+#[cfg(test)]
+mod sent_request_tests {
+    use super::*;
+
+    #[test]
+    fn sent_requests_only_show_the_callers_personal_asks() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("
+            CREATE TABLE computers(id, name, group_id);
+            CREATE TABLE computer_groups(id, name);
+            CREATE TABLE computer_control_grants(handoff_id, id, ends_at, revoked_at, granted_by);
+            CREATE TABLE computer_control_handoffs(
+                id, from_kind, from_id, direction, computer_id DEFAULT 'pc',
+                status DEFAULT 'pending', reason, duration_secs DEFAULT 60, scopes,
+                created_at DEFAULT '2026-01-01T00:00:00Z', expires_at DEFAULT '2027-01-01T00:00:00Z', resolved_at
+            );
+            INSERT INTO computer_control_handoffs(id,from_kind,from_id,direction) VALUES
+                ('first','user','alice','request'), ('second','user','bob','request'),
+                ('org','org','alice','request'), ('offer','user','alice','offer');
+        ").unwrap();
+        for (id, expected) in [("alice", "first"), ("bob", "second")] {
+            let viewer = Viewer { user_id: id.into(), org_id: None, is_admin: true, name: None, avatar: None };
+            let rows = sent_requests(&db, &viewer, 0).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], expected);
+            assert_eq!(rows[0]["direction"], "sent");
+        }
     }
 }

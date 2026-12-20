@@ -1,0 +1,60 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "exclusiveMinimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "evidence": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "verify",
+        "submit_for_approval",
+        "approve",
+        "request",
+        "reconcile",
+        "cancel"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "enum": [
+            "confirmed",
+            "rejected",
+            "uncertain"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Result"
+    }
+  },
+  "required": [
+    "expected_version",
+    "evidence",
+    "action",
+    "idempotency_key"
+  ],
+  "title": "BookingAction",
+  "type": "object"
+}

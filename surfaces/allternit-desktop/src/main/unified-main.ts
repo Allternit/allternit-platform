@@ -115,7 +115,8 @@ import { createStartupWindow } from './startup-window.js';
 import { notebookManager } from './notebook-manager.js';
 import { voiceManager } from './voice-manager.js';
 import { installTeachRecorder, registerTeachHotkey, abortTeach } from './teach-recorder.js';
-import { createIslandHotkey, type IslandHotkeyStatus } from './island-hotkey.js';
+import { createIslandHotkey, createLiveTypeToggle, type IslandHotkeyStatus } from './island-hotkey.js';
+import { installLiveNative } from './live-native.js';
 import { createIslandBarWindow, isIslandBarDeepLink, islandBarDeepLinkQuery } from './island-bar-window.js';
 import { clampControlBadge, controlTrayTitle, controlTrayTooltip, createControlTrayWindow, parseOpenControl, type OpenControlDetail } from './control-tray-window.js';
 import { installVoiceFloat } from './voice-float.js';
@@ -123,6 +124,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
+import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -348,7 +350,11 @@ let appUpdateDownloaded = false;
 // and hourly, downloads in the background and reports on app:update-status,
 // which the renderer turns into the restart prompt. null in dev builds and on
 // Linux installs that cannot update themselves.
-const appUpdater = startAppUpdater({
+// AllternitOS host (ALLTERNIT_OS_HOST=1, plan D7): kiosk window, no tray/pill/companion/cursor
+// windows, no app updater, no runtime packages. Inert (all true) everywhere else.
+const osHostPlan = resolveOsHostPlan();
+if (osHostPlan.ozonePlatform) app.commandLine.appendSwitch('ozone-platform', osHostPlan.ozonePlatform);
+const appUpdater = !osHostPlan.appUpdater ? null : startAppUpdater({
   logger: log,
   broadcast: (status) => broadcastUpdateStatus(status),
   onDownloaded: () => { appUpdateDownloaded = true; },
@@ -366,6 +372,7 @@ const RUNTIME_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 let runtimeFailures = 0;
 
 function runtimeFeed(): string | null {
+  if (!osHostPlan.runtimePackages) return null;
   const feed = process.env.ALLTERNIT_RUNTIME_FEED?.trim() || DEFAULT_RUNTIME_FEED;
   return !app.isPackaged || feed === 'off' ? null : feed;
 }
@@ -990,8 +997,8 @@ const desktopCompanion = installDesktopCompanion({
       const endpoint = computerUseDriverManager.getAllternitDriverEndpoint();
       return endpoint ? driverCall(endpoint, method, params) : Promise.reject(new Error('The Allternit Driver is not running.'));
     },
-    // The agent cursor badge is up while a computer-use run drives this computer.
-    computerUseActive: () => agentCursorWindow.window()?.isVisible() === true,
+    // Agent cursors are up on any display while a computer-use run drives this computer.
+    computerUseActive: () => agentCursorWindow.anyVisible(),
   },
   acceptOffer: (offer) => {
     botCarryContext = offerCarryContext(offer);
@@ -1319,6 +1326,7 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     trafficLightPosition: { x: 16, y: 16 },
     show: true, // Show immediately
     backgroundColor: '#0F0C0A', // Match the app's dark background
+    ...osHostWindowOptions(osHostPlan),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -1338,6 +1346,13 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     },
   });
 
+  if (osHostPlan.kiosk) {
+    // Created hidden; print the console line CI greps when it first shows.
+    const announce = once(() => process.stdout.write(`${OS_WINDOW_SHOWN_LINE}\n`));
+    window.once('ready-to-show', () => { window.show(); });
+    window.once('show', announce);
+  }
+
   // A cloud computer's desktop exists only to show this app.
   if (isProvisionedMode()) {
     window.maximize();
@@ -1350,8 +1365,8 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
   window.webContents.on('did-finish-load', () => {
     flushPendingOfficeDeliveries();
     // A hidden login start shows the pet when the user opens the app (leaveBackgroundMode).
-    if (!backgroundMode) desktopCompanion.start();
-    agentCursorWindow.start();
+    if (!backgroundMode && osHostPlan.companionWindow) desktopCompanion.start();
+    if (osHostPlan.cursorWindow) agentCursorWindow.start();
   });
 
   registerMainWindow(window);
@@ -1672,7 +1687,7 @@ async function initializeApp(): Promise<void> {
 
 async function initializeBundledMode(): Promise<void> {
   log.info('[Main] Bundled mode - managing local backend');
-  if (app.isPackaged) {
+  if (app.isPackaged && osHostPlan.runtimePackages) {
     // Pick the runtime package (allternit-api, gizzi-code, screens) before any of it starts.
     await runtimePackages().prepareForLaunch().catch((err) => log.warn('[Runtime] prepare failed, using bundled runtime:', err));
   }
@@ -1925,7 +1940,7 @@ async function initializeBundledMode(): Promise<void> {
         },
       });
     } catch (apiErr) {
-      if (runtimePackages().failTrial()) {
+      if (osHostPlan.runtimePackages && runtimePackages().failTrial()) {
         // The just-updated runtime would not start: it is marked bad, so relaunch on the previous one.
         log.error('[Runtime] updated runtime failed to start; rolling back and relaunching:', apiErr);
         app.relaunch();
@@ -1944,7 +1959,7 @@ async function initializeBundledMode(): Promise<void> {
     serviceState.api = { status: 'up', detail: `Connected on ${URLS.API}` };
     serviceState.gateway = { status: 'up', detail: `Connected on ${URLS.API}` };
     pushServiceState();
-    runtimePackages().confirmHealthy();
+    if (osHostPlan.runtimePackages) runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
     // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
@@ -2654,6 +2669,7 @@ function sendMenuCommand(command: AppMenuCommand): void {
 }
 
 function installAppMenu(): void {
+  if (!osHostPlan.dockAndMenu) { Menu.setApplicationMenu(null); return; }
   Menu.setApplicationMenu(buildAppMenu({
     sendCommand: sendMenuCommand,
     quickChat: () => toggleMiniWindow(),
@@ -2695,6 +2711,7 @@ function installAppMenu(): void {
  * Linux AppIndicator sends no click, so its menu has "Open Control".
  */
 function createTray(): void {
+  if (!osHostPlan.tray) return;
   const buildDir = join(__dirname, '../../build');
   // The black template only works on macOS; it vanishes on a dark Windows or
   // Linux taskbar, so those get the colour app icon.
@@ -3613,7 +3630,9 @@ app.whenReady().then(async () => {
   startExtensionBridge();
   startAcuExtensionRelay();
 
-  // Global hotkey: Cmd+Shift+A → Quick Chat floating window
+  // Global hotkey: Cmd+Shift+A → Quick Chat floating window. In OS host no window hotkeys:
+  // under cage a new window covers D2 (os-host.ts windowHotkeys).
+  if (osHostPlan.windowHotkeys) {
   const hotkeyRegistered = globalShortcut.register(QUICK_CHAT_HOTKEY, toggleMiniWindow);
   hudHotkeyStatus.set(QUICK_CHAT_HOTKEY, hotkeyRegistered);
   if (!hotkeyRegistered) {
@@ -3629,14 +3648,20 @@ app.whenReady().then(async () => {
     log.warn(`[Main] Failed to register global hotkey: ${HUD_HOTKEY}. On macOS this usually means Allternit needs Accessibility permission in System Settings > Privacy & Security > Accessibility.`);
   }
 
+  }
+
   // Global hotkey: ⌃⌥⌘. (Ctrl+Alt+Shift+. off macOS) → Stop all agents (stop-all-hotkey.ts, Agents wall D6).
   // Halts this computer's driver first, then calls the API; queued when the API is down.
   {
     const stopAll = stopAllHotkey.start();
     noteShortcutResult(stopAll.accelerator, stopAll.reason === 'ok' || stopAll.reason === 'fallback');
-    computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
+    computerUseDriverManager.onControlChange((control, previous) => {
+      stopAllHotkey.driverControlChanged(control, previous);
+      liveNative.driverControlChanged(control, previous);
+    });
   }
 
+  if (osHostPlan.windowHotkeys) {
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
   registerTeachHotkey();
 
@@ -3650,6 +3675,7 @@ app.whenReady().then(async () => {
     log.info(`[Main] Registered fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK}`);
   } else {
     log.warn(`[Main] Failed to register fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK} (another app may own it)`);
+  }
   }
   for (const [accel, ok] of hudHotkeyStatus) noteShortcutResult(accel, ok);
   // Settings and the tray show which chords are taken by another app.
@@ -4077,6 +4103,16 @@ ipcMain.handle('computer-use-driver:get-status', () => computerUseDriverManager.
  * local API's spawn-time secret live here. Settings → Computers → Safety
  * reads `stop-all-hotkey:status` and listens for `stop-all-hotkey:status-changed`.
  */
+/** Local allternit-api auth plus this device's headers (`this-device` resolves to this computer). */
+function localApiHeaders(): Record<string, string> {
+  const session = authManager.getSessionSnapshot();
+  return {
+    ...backendManager.getLocalAuthHeaders(session?.userId),
+    ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
+    ...coworkDeviceHeaders(coworkDevice),
+  };
+}
+
 const stopAllHotkey = createStopAllHotkey({
   platform: process.platform,
   sessionType: process.env.XDG_SESSION_TYPE,
@@ -4086,15 +4122,7 @@ const stopAllHotkey = createStopAllHotkey({
   resumeDriver: () => computerUseDriverManager.resume(),
   fetch: (url, init) => fetch(url, init),
   apiBase: () => URLS.API,
-  authHeaders: () => {
-    const session = authManager.getSessionSnapshot();
-    return {
-      ...backendManager.getLocalAuthHeaders(session?.userId),
-      ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
-      // `computer_id: "this-device"` resolves to this computer by its device id.
-      ...coworkDeviceHeaders(coworkDevice),
-    };
-  },
+  authHeaders: () => localApiHeaders(),
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
   onStatus: (status) => broadcastToMainWindows('stop-all-hotkey:status-changed', status),
   log,
@@ -4171,6 +4199,18 @@ ipcMain.handle('app:get-info', () => ({
   manifest: PLATFORM_MANIFEST,
   buildInfo: readBuildInfo(),
 }));
+
+// OS host bridge (preload `window.allternit.os`). Answers false everywhere else.
+ipcMain.on('os:is-host', (event) => { event.returnValue = osHostPlan.osHost; });
+const announceReady = once(() => process.stdout.write(`${OS_READY_LINE}\n`));
+ipcMain.on('os:ready', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return;
+  announceReady();
+});
+ipcMain.handle('os:boot-log', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return [];
+  return readBootLog();
+});
 
 // Auto-update control plane (renderer observes status via app:update-status)
 ipcMain.handle('app:check-for-updates', async () => {
@@ -5161,7 +5201,7 @@ const islandHotkey = createIslandHotkey({
   readNoticeShownFor: () => store.get('islandBarNoticeShownFor'),
   saveNoticeShownFor: (shortcut) => { if (shortcut) store.set('islandBarNoticeShownFor', shortcut); else store.delete('islandBarNoticeShownFor'); },
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
-  onPress: () => islandBar.toggle(),
+  onPress: () => pressIslandHotkey(),
   onChange: (status: IslandHotkeyStatus) => {
     log.info('[IslandBar] hotkey', status);
     broadcastToMainWindows('island-bar:hotkey-changed', status);
@@ -5169,11 +5209,81 @@ const islandHotkey = createIslandHotkey({
   log: (message) => log.warn(message),
 });
 
+// ─── Allternit Live (PLAN steps 5, 7, 10; live-native.ts) ────────────────────
+const liveFlagOn = () => featureFlagManager.get<boolean>('bar.island') === true && featureFlagManager.get<boolean>('live.island') === true;
+
+// ⌘D switches Live between talking and typing; held only while Live is open.
+const liveTypeToggle = createLiveTypeToggle({
+  register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
+  unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  onToggle: () => islandPill.setTyping(!islandPill.typing()),
+  log: (message) => log.warn(message),
+});
+
+function closeLive(): void {
+  liveTypeToggle.disarm();
+  islandPill.closeLive();
+}
+
+/**
+ * The Island hotkey opens Live in the pill (a second press closes it). With
+ * `live.island` turned off, on native Wayland (no pill window) or before
+ * pairing it opens the Island bar, as before.
+ */
+function pressIslandHotkey(): void {
+  if (liveFlagOn() && islandPill.hasWindow()) {
+    if (islandPill.isLive()) { closeLive(); return; }
+    if (islandPill.openLive()) { liveTypeToggle.arm(); return; }
+  }
+  islandBar.toggle();
+}
+
+/** Windows that show Live: main windows, agent cursor windows, the Island pill and bar. */
+function isLiveWindow(sender: WebContents): boolean {
+  return listMainWindows().some((entry) => entry.window.webContents === sender)
+    || agentCursorWindow.windows().some((w) => w.webContents === sender)
+    || islandPill.isFrom(sender)
+    || islandBar.isFrom(sender);
+}
+
+function broadcastLive(channel: string, payload: unknown): void {
+  broadcastToMainWindows(channel, payload);
+  for (const win of [...agentCursorWindow.windows(), islandBar.window()]) {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+  islandPill.send(channel, payload);
+}
+
+const liveNative = installLiveNative({
+  ownScreen: (mode, target) => computerUseDriverManager.ownScreen(mode, target),
+  stopAll: () => stopAllHotkey.stopAll(),
+  agentsActive: () => agentCursorWindow.anyVisible() || computerUseDriverManager.getControl()?.acting === true,
+  isTrusted: isLiveWindow,
+  broadcast: broadcastLive,
+  api: async <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T | null> => {
+    try {
+      const res = await fetch(`${URLS.API}${path}`, {
+        method,
+        headers: { ...localApiHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(3000),
+      });
+      return res.ok ? ((await res.json().catch(() => ({}))) as T) : null;
+    } catch {
+      return null;
+    }
+  },
+  deviceId: () => coworkDevice.id,
+  resumeDriver: () => stopAllHotkey.resumeLocalDriver(),
+  log,
+});
+
 /** Hold the key only while the Desktop flag `bar.island` is on (default off). */
 function syncIslandBarWithFlag(): void {
-  if (featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
+  if (osHostPlan.windowHotkeys && featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
   else {
     islandHotkey.stop();
+    liveTypeToggle.disarm();
     islandBar.hide();
     islandPill.reset();
   }
@@ -5215,6 +5325,19 @@ ipcMain.on('island-bar:jobs', (event, jobs: unknown) => {
 ipcMain.handle('island-bar:set-pill-size', (event, size: unknown) => {
   islandPill.setSize(event.sender, size);
 });
+// Live (pill page only): the parts that take clicks, closing Live, and the talk/type switch.
+ipcMain.handle('island-bar:set-pill-hit', (event, regions: unknown) => {
+  islandPill.setHitRegions(event.sender, regions);
+});
+ipcMain.handle('island-live:set-open', (event, open: unknown, typing: unknown) => {
+  if (event.senderFrame === event.sender.mainFrame) islandPill.setLiveOpen(event.sender, open, typing);
+});
+ipcMain.handle('island-live:close', (event) => {
+  if (islandPill.isFrom(event.sender)) closeLive();
+});
+ipcMain.handle('island-live:set-typing', (event, typing: unknown) => {
+  if (islandPill.isFrom(event.sender)) islandPill.setTyping(typing === true);
+});
 
 ipcMain.handle('shell:hud:get-prefs', () => hudPrefs());
 ipcMain.handle('shell:hud:set-prefs', (_event, prefs: { hideOnBlur?: unknown }) => {
@@ -5232,6 +5355,8 @@ ipcMain.handle('shell:hud:set-prefs', (_event, prefs: { hideOnBlur?: unknown }) 
 app.whenReady().then(() => {
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     const requester = request.frame ? webContents.fromFrame(request.frame) : undefined;
+    // "Their screen, live": a Live window armed this request (live:preview-arm).
+    if (liveNative.answerPreview(requester, request.videoRequested, callback)) return;
     if (!isHudAlive() || !requester || requester !== hudWindow!.webContents || !request.videoRequested) {
       callback({});
       return;

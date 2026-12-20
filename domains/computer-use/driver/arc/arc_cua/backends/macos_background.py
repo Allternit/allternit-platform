@@ -158,6 +158,16 @@ def _sl() -> _SkyLight:
     return _skylight
 
 
+def unavailable_reason() -> str | None:
+    """Why background input can't run on this Mac, or None when it can. Never raises:
+    a status check (Allternit Live own screen) reads it before moving any window."""
+    try:
+        missing = _sl().missing
+    except Exception as e:  # SkyLight itself failed to load.
+        return f"Background input is unavailable on this macOS ({e})"
+    return f"Background input is unavailable on this macOS (missing {', '.join(missing)})" if missing else None
+
+
 def ensure_available() -> None:
     missing = _sl().missing
     if missing:

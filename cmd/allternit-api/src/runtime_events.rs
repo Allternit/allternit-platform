@@ -181,6 +181,14 @@ pub fn envelope(source: &str, row: &LedgerRow) -> Option<Value> {
             }
         }
     }
+    if kind == Kind::LiveRunChanged {
+        // A Live run forwards its relay only (CONTRACT.md 4-5): never the
+        // envelope, whose tasks, transcript and results stay on this runtime.
+        data.clear();
+        if let Some(r) = p.get("relay").filter(|r| r.is_object()) {
+            data.insert("relay".into(), r.clone());
+        }
+    }
     data.insert("ledgerType".into(), json!(row.event_type));
     if let Kind::CallEnded { missed } = kind {
         data.insert("missed".into(), json!(missed));
@@ -671,6 +679,32 @@ mod tests {
             assert_eq!(ev["data"][k], v, "{k}");
         }
         assert!(ev["data"].get("secret").is_none());
+    }
+
+    /// Allternit Live privacy (CONTRACT.md 5): a `live.run.changed` row forwards
+    /// its relay only, never the run (tasks, transcript, results).
+    #[test]
+    fn a_live_run_change_forwards_only_its_relay() {
+        let relay = json!({ "v": 1, "runId": "lrun_1", "state": "needs_you", "actorCount": 2, "needsYouCount": 1, "needsYouTitle": "Send the invite?", "updatedAt": "2026-12-19T10:00:00Z" });
+        let row = LedgerRow {
+            rowid: 4,
+            id: "u-live".into(),
+            event_type: "live.run.changed".into(),
+            bot_id: None,
+            bot_name: None,
+            thread_id: Some("th-1".into()),
+            thread_title: None,
+            payload: json!({ "run": { "runId": "lrun_1", "state": "needs_you", "summary": "Booked it", "actors": [{ "task": "Typing the secret plan" }] }, "relay": relay, "title": "leak", "status": "leak" }),
+            occurred_at: "2026-12-19T10:00:00Z".into(),
+            bot_avatar: None,
+        };
+        let ev = envelope(SOURCE_USER, &row).unwrap();
+        assert_eq!(ev["type"], "live.run.changed");
+        assert_eq!(ev["data"]["relay"], relay);
+        let mut keys: Vec<&String> = ev["data"].as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["ledgerType", "relay", "threadId"], "only the relay leaves: {ev}");
+        assert!(!ev.to_string().contains("secret plan"));
     }
 
     #[test]

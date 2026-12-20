@@ -446,6 +446,15 @@ struct ChatContentView: View {
             }
         }
         .voiceHostWiring(voiceHost, chat: viewModel)
+        .onReceive(NotificationCenter.default.publisher(for: .liveRunWatchRequested)) { _ in
+            // allternit://live/<runId>/watch: the call with the run's preview.
+            if voiceHost.isActive {
+                voiceHost.present(.full)
+            } else {
+                voiceHost.start(chat: viewModel, runtimeModelId: modelStore.selectedModelId,
+                                effort: modelStore.effortForSend, bot: chatBot, presentation: .full)
+            }
+        }
         .fullScreenCover(item: $startedStudio) { session in
             ArtifactStudioView(studio: session)
                 .id(session.sessionId)
@@ -913,6 +922,15 @@ struct ChatContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
+                    .background(backdropUnderneath ? Color.clear : Color("BgPrimary"))
+            }
+
+            // Allternit Live: the deck sits under the composer during a call, so the
+            // thread stays visible. Full voice (the cover) draws its own deck.
+            if voiceHost.presentation == .bar || voiceHost.presentation == .floating,
+               let voiceModel = voiceHost.viewModel {
+                LiveRunDeck(viewModel: voiceModel)
+                    .padding(.bottom, 6)
                     .background(backdropUnderneath ? Color.clear : Color("BgPrimary"))
             }
         }

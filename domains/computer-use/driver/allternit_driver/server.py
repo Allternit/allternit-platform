@@ -26,6 +26,8 @@ METHODS = {
     "safari_window": "safari_window",
     # Control (always answered): Stop all's local leg and the person signal.
     "halt": "halt", "resume": "resume", "person_activity": "person_activity",
+    # Allternit Live: move apps to the agents' own screen and back (macOS; fails closed).
+    "own_screen": "own_screen",
 }
 
 
@@ -33,12 +35,12 @@ def dispatch(driver: Driver, method: str, params: dict[str, Any]) -> Any:
     if method == "ping":
         return {"ok": True}
     if method.startswith("pixel_") and method[6:] in PIXEL_TOOLS:
-        with driver.op(method):  # Refused while halted or paused for a person.
+        with driver.op(method, params):  # Refused while halted or paused for a person.
             return driver.pixel(method[6:], params)
     name = METHODS.get(method)
     if name is None:
         raise DriverError("method_not_found", f"unknown method {method}")
-    with driver.op(method):
+    with driver.op(method, params):
         return getattr(driver, name)(params)
 
 

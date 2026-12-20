@@ -1,0 +1,11 @@
+{
+  "command": "start",
+  "computerId": "cmp_mac_eoj",
+  "threadId": "thr_7c41",
+  "text": "Plan the Chicago offsite for 12 in March, under fifteen thousand.",
+  "botIds": [
+    "bot_gizzi",
+    "bot_abacus",
+    "bot_quill"
+  ]
+}

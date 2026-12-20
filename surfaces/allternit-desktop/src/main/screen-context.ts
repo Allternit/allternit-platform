@@ -2,7 +2,10 @@
 // chat "screen context". Never prompts: macOS needs Screen Recording already
 // granted, otherwise the answer is { kind: 'unavailable' }.
 
-import { desktopCapturer, ipcMain, systemPreferences } from 'electron';
+import { desktopCapturer, ipcMain, screen, systemPreferences, type DesktopCapturerSource, type Display } from 'electron';
+
+/** arc_cua macos_parking.py OWN_SCREEN_NAME: the agents' shared hidden display. */
+export const OWN_SCREEN_LABEL = 'Allternit Agents';
 
 import { enumerateWindowsFrontToBack, enumerationFailed } from './window-below.js';
 
@@ -56,4 +59,34 @@ export async function captureLastWindow(): Promise<ScreenContextResult> {
 
 export function registerScreenContextIpc(): void {
   ipcMain.handle('screen-context:capture-window', () => captureLastWindow());
+}
+
+// ─── Allternit Live: "Their screen, live" (PLAN step 5) ──────────────────────
+// The agents' own screen is a hidden display (arc_cua macos_parking.py,
+// "Allternit Agents"). Its live picture is only a local preview for the
+// person; the model never gets video (it sees screenshots and zoom).
+
+/** The agents' own-screen display, or null when no run is on its own screen. */
+export function ownScreenDisplay(): Display | null {
+  return screen.getAllDisplays().find((d) => String(d.label ?? '').trim() === OWN_SCREEN_LABEL) ?? null;
+}
+
+/**
+ * The capture source for the agents' own screen, for one getDisplayMedia
+ * answer. Never prompts: without Screen Recording the reason says so.
+ */
+export async function ownScreenSource(): Promise<
+  { kind: 'source'; source: DesktopCapturerSource; displayId: number } | { kind: 'unavailable'; reason: string }
+> {
+  if (process.platform !== 'darwin') return { kind: 'unavailable', reason: 'own_screen_mac_only' };
+  if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') return { kind: 'unavailable', reason: 'screen_recording_not_granted' };
+  const display = ownScreenDisplay();
+  if (!display) return { kind: 'unavailable', reason: 'no_own_screen' };
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    const source = sources.find((s) => s.display_id === String(display.id));
+    return source ? { kind: 'source', source, displayId: display.id } : { kind: 'unavailable', reason: 'capture_failed' };
+  } catch {
+    return { kind: 'unavailable', reason: 'capture_failed' };
+  }
 }

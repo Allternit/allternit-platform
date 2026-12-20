@@ -1,0 +1,113 @@
+---
+title: 'Live run API'
+description: 'The live_run.v1 envelope, the live.run.changed event, the commands that steer a run, the phone relay payload and the privacy helpers.'
+---
+
+<Note>
+**Status:** Contract `live_run.v1`, version 1.1.0. Schema: `spec/Contracts/live/v1/LiveRun.schema.json`. Rust: `cmd/allternit-api/src/live_run.rs`. TypeScript: `src/lib/live/live-run.ts` in allternit-ai. The human contract is `CONTRACT.md` in the Allternit Live handoff folder. If code and the schema disagree, fix one of them in the same change.
+</Note>
+
+A Live run is a view over streams that already exist (computer actions, bar jobs, approvals, the voice session). allternit-api on the computer that does the work builds it. There is no separate Live transport. cloud-api only relays counts to phones.
+
+Wire rules: camelCase keys, snake_case enum values, RFC 3339 times. Writers match the schema exactly. Readers ignore unknown fields. A new optional field or enum value is a minor change; a rename or removal is `v: 2`. The name is `live_run`, never `LiveSession` (that name belongs to the terminal sessions list).
+
+## Envelope
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Always `1`. |
+| `runId` | Starts with `lrun_`. |
+| `threadId` | Chat thread the run belongs to (optional). |
+| `computerId` | Computer whose allternit-api builds the run. |
+| `startedAt`, `updatedAt` | RFC 3339 times. |
+| `state` | `listening`, `working`, `away`, `needs_you`, `done`, `stopped` or `error`. |
+| `voice` | `phase` (`idle`, `listening`, `thinking`, `speaking`), `speaker`, `lastLine`, and the ephemeral `partial`. `phase` is client-local: each device sets it from its own voice session, and the server does not track it. |
+| `actors` | Up to 8 agents: `actorId`, `name`, `color`, `display` (`here` or `own`), `task`, `status`. |
+| `display` | `mode` (`here`, `own`, `mixed`), `ownTarget`, `previewAvailable`, and `ownUnavailable`. |
+| `needsYou` | Open asks, oldest first. |
+| `results` | Result cards. |
+| `summary` | The spoken one-line summary at the end. |
+| `settings` | `actionSpeed` and `modelSpeed`. |
+| `brain`, `usage`, `error` | Optional. `error` is required when `state` is `error`. |
+
+States: `needs_you` wins over `working` and `away`. `away` means every active agent is on its own screen. `done`, `stopped` and `error` are terminal.
+
+With one agent the display defaults to `here`. With two or more it defaults to `own`.
+
+### display.ownUnavailable
+
+`{ code, message }`. Set when `set_display` with `mode: own` reached the computer-use driver's `own_screen` and it refused: not a Mac, background input or the hidden display unavailable, or the driver is not running. Local agents then stay `here` until a later `own` succeeds, and the UI shows the message. Cloud agents are unaffected. On a Mac the own screen is the hidden "Allternit Agents" display; windows the agents' apps open follow them there, and `set_display` with `mode: here` brings them back.
+
+### needsYou items
+
+Each item has `id`, `actorId`, `kind` (`send`, `delete`, `pay`, `question`, `credential`, `other`), `title`, optional `detail` and `app`, the allowed `actions` (`approve`, `edit`, `not_yet`) and an `approvalRef` that says where the approval really lives: `computer`, `kernel`, `bar_job` or `mcp_elicitation`. `pauseUntil` is set 5 seconds ahead after an approve on a send, delete or pay; the action runs then unless `not_yet` arrives first. Stop cancels pending pauses.
+
+A Live run never approves anything itself. Answering resolves the item through its own store, so single-use, hash-bound grants still apply.
+
+## Event
+
+`live.run.changed` is sent to the run's owner on the events feed (`GET /api/v1/events/stream`) as a named SSE event with `{ "type": "live.run.changed", "run": LiveRun }`. Every change emits one. The event is live only: a client that reconnects reads `GET /api/v1/live/runs?active=1`. The computer action event also carries `display_id` so the Desktop draws the cursor on the right screen. The ledger copy and anything forwarded to cloud use the ledger form, which has no `voice.partial`.
+
+## Commands
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/live/runs` | Start a run. Returns the run. |
+| `POST /api/v1/live/runs/{runId}/commands` | Send one command. Returns the run. |
+| `GET /api/v1/live/runs?active=1` | `{ "runs": [...] }`, runs that have not ended. |
+| `GET /api/v1/live/runs/{runId}` | One run. |
+
+Commands carry a `command` field.
+
+| command | Fields |
+| --- | --- |
+| `start` | `computerId`, `threadId`, `text`, `botIds`, `display`, `settings` |
+| `steer` | `runId`, `text`, `actorId` (omit for the whole run) |
+| `stop` | `runId`, `actorId` (omit to stop every agent) |
+| `set_display` | `runId`, `mode` (`here` or `own`), `actorId`. Bring it here is `mode: here`. |
+| `answer` | `runId`, `needsYouId`, `action` (`approve`, `edit`, `not_yet`), `text` |
+| `result_action` | `runId`, `resultId`, `action` (`send`, `edit`, `open`) |
+
+Runs also start on their own: when an agent session begins computer use in a chat, the first agent creates a run with that chat's `threadId`, and a later agent on the same thread and computer joins it as another actor.
+
+Errors are `{ "error": "snake_case_code", "message": "..." }`. Every reply carries the run without `voice.partial`. The `runId` in a command body must match the path.
+
+| Status | Codes |
+| --- | --- |
+| 400 | `invalid_command`, `invalid_computer`, `use_start_route`, `run_id_mismatch`, `empty_steer` |
+| 401 | not signed in |
+| 403 | `not_run_owner` |
+| 404 | `run_not_found`, `needs_you_not_found`, `result_not_found`, `actor_not_found` |
+| 409 | `run_ended`, `action_not_offered`, `steer_not_accepted`, `not_waiting`, `answer_elsewhere` |
+
+`answer_elsewhere` means a `kernel` or `mcp_elicitation` approval must be answered where it was asked. `GET /api/v1/live/runs` without `active` also returns runs that ended in the last 10 minutes.
+
+Gizzi uses the same routes: `gizzi live`, `gizzi live stop [agent]`, `gizzi live approve <id>`, `gizzi live deny <id>` and `gizzi live here`.
+
+## Relay payload
+
+cloud-api relays only this to phones (Live Activity, widget, push):
+
+```json
+{ "v": 1, "runId": "lrun_8f2", "state": "needs_you", "actorCount": 2, "needsYouCount": 1, "needsYouTitle": "Send the invite?", "updatedAt": "2026-12-19T15:00:00Z" }
+```
+
+Nothing else goes through the relay.
+
+## Privacy rules
+
+1. `voice.partial` is never stored, never in the ledger, never sent to cloud, never pushed.
+2. Phone pushes carry the relay payload only: counts, state and the first needs-you title. No transcript, no task text, no screen, no result values.
+3. `actors[].task` is masked like computer action steps (vault secrets and key-shaped strings replaced) and capped at 120 characters.
+4. Credentials are named by name and domain, never by value.
+5. A run is visible only to its owner's devices.
+6. The model sees screenshots and zoom. Live video is only the local preview.
+
+## Helpers
+
+The TypeScript module exports `isTerminal(run)`, `defaultDisplayFor(actorCount)` and `liveIslandView(run)`. The Rust module has `LiveRun::for_ledger()`, `LiveRun::relay()`, `RunState::is_terminal` and `DisplayPlace::default_for()`.
+
+## Related
+
+- [Allternit Live guide](/guides/allternit-live)
+- [ACI API](/api/aci)

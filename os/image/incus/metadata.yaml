@@ -1,0 +1,10 @@
+# Incus image metadata for the AllternitOS test disk (split VM image: this file + rootfs.img).
+# aos-test.sh replaces @CREATION_DATE@ with the current epoch and packs this file into
+# metadata.tar.gz. No templates: the guest is our own PID 1, there is no distro to template.
+architecture: x86_64
+creation_date: @CREATION_DATE@
+properties:
+  description: AllternitOS test disk (UKI, secure boot off)
+  os: allternit-os
+  release: test
+  variant: uki

@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "handling_per_shipment_cents": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Handling Per Shipment Cents",
+      "type": "integer"
+    },
+    "factoring_basis_points": {
+      "default": 0,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Factoring Basis Points",
+      "type": "integer"
+    },
+    "quoted_risk_cents": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Quoted Risk Cents",
+      "type": "integer"
+    },
+    "fixed_journey_cents": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Fixed Journey Cents",
+      "type": "integer"
+    },
+    "minimum_profit_cents": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Minimum Profit Cents",
+      "type": "integer"
+    }
+  },
+  "title": "Costs",
+  "type": "object"
+}

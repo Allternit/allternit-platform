@@ -178,6 +178,11 @@ allternit-apple-vf-driver = { path = "../../drivers/apple-vf" }
 libc = "0.2"
 allternit-firecracker-driver = { path = "../../drivers/firecracker" }
 
+# AllternitOS host (os_host::network): iwd over the D-Bus system bus. tokio runtime only, no
+# async-io, so no second executor thread. Linux only; the image is the only place it runs.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
 # Windows Credential Manager (computer_v2 use_credential source "keychain").
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }

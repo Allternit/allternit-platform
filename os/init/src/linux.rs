@@ -34,10 +34,32 @@ extern "C" fn on_signal(_: c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
 
+const BOOT_LOG: &str = "/run/allternit/boot.log";
+
+/// Append one line to /run/allternit/boot.log (best effort; /run must be mounted).
+fn boot_log(line: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(BOOT_LOG) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Print one status line to the console (stdout) and tee it to boot.log. The console
+/// text is exactly what a plain println! printed before; CI gates grep it.
+fn say_line(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+    boot_log(line);
+}
+
+macro_rules! say {
+    ($($a:tt)*) => { say_line(&format!($($a)*)) };
+}
+
 fn log(msg: &str) {
     // Stdout is /dev/console once console_setup ran.
-    let _ = writeln!(std::io::stdout(), "init: {msg}");
+    let line = format!("init: {msg}");
+    let _ = writeln!(std::io::stdout(), "{line}");
     let _ = std::io::stdout().flush();
+    boot_log(&line);
 }
 
 fn cstr(s: &str) -> CString {
@@ -65,6 +87,43 @@ fn mount_basics() {
             eprintln!("init: mount {dst} failed: {}", std::io::Error::last_os_error());
         }
     }
+    let _ = std::fs::create_dir_all("/run/allternit");
+    // PTYs for terminals (Gizzi TUI, Electron) and POSIX shared memory (Chromium).
+    for (src, dst, fs, fl, data) in [
+        ("devpts", "/dev/pts", "devpts", libc::MS_NOSUID | libc::MS_NOEXEC, "newinstance,ptmxmode=0666,gid=5,mode=620"),
+        ("tmpfs", "/dev/shm", "tmpfs", nsd, "mode=1777"),
+    ] {
+        if !mount(src, dst, fs, fl as u64, data) {
+            eprintln!("init: mount {dst} failed: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
+/// Write `add` to every `uevent` file under /sys/devices so libudev-zero and libinput see
+/// the devices without udevd (plan D4). Best effort: returns (written, failed).
+fn coldplug() -> (usize, usize) {
+    fn walk(dir: &std::path::Path, ok: &mut usize, bad: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let path = e.path();
+            if ft.is_dir() {
+                walk(&path, ok, bad);
+            } else if ft.is_file() && e.file_name() == "uevent" {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|mut f| f.write_all(b"add"))
+                {
+                    Ok(()) => *ok += 1,
+                    Err(_) => *bad += 1,
+                }
+            }
+        }
+    }
+    let (mut ok, mut bad) = (0, 0);
+    walk(std::path::Path::new("/sys/devices"), &mut ok, &mut bad);
+    (ok, bad)
 }
 
 fn console_setup() {
@@ -112,17 +171,17 @@ fn mount_state(cfg: &Config, key: Option<&[u8]>) -> bool {
     let mut src = dev.clone();
     if is_luks_dev(dev) {
         let Some(key) = key else {
-            println!("state: luks open FAIL (no key at {STATE_KEY} in the initramfs)");
+            say!("state: luks open FAIL (no key at {STATE_KEY} in the initramfs)");
             return false;
         };
         match open_luks(dev, key) {
             Ok(node) => {
-                println!("state: luks open ok");
+                say!("state: luks open ok");
                 let _ = std::io::stdout().flush();
                 src = node;
             }
             Err(e) => {
-                println!("state: luks open FAIL ({e})");
+                say!("state: luks open FAIL ({e})");
                 return false;
             }
         }
@@ -166,6 +225,40 @@ fn prepare_run_dirs(cfg: &Config) {
             unsafe { libc::chown(cstr(path).as_ptr(), s.uid, s.gid) };
         }
     }
+    // XDG_RUNTIME_DIR for each non-root service uid (cage, Electron): /run/user/<uid>, 0700.
+    let _ = std::fs::create_dir_all("/run/user");
+    let mut seen: Vec<u32> = Vec::new();
+    for s in cfg.services.iter().filter(|s| s.uid != 0) {
+        if seen.contains(&s.uid) {
+            continue;
+        }
+        seen.push(s.uid);
+        let dir = format!("/run/user/{}", s.uid);
+        if std::fs::create_dir_all(&dir).is_ok() {
+            unsafe {
+                libc::chmod(cstr(&dir).as_ptr(), 0o700);
+                libc::chown(cstr(&dir).as_ptr(), s.uid, s.gid);
+            }
+        } else {
+            log(&format!("cannot create {dir}"));
+        }
+    }
+    // The authority's private state (device accounts, signing key): /state/authority, 0700,
+    // owned by the authority service. Only on a mounted state partition; without one the
+    // authority logs "device accounts off" and fails account calls closed.
+    if std::path::Path::new("/state").is_dir() {
+        if let Some(s) = cfg.services.iter().find(|s| s.name == "authority") {
+            let dir = "/state/authority";
+            if std::fs::create_dir_all(dir).is_ok() {
+                unsafe {
+                    libc::chmod(cstr(dir).as_ptr(), 0o700);
+                    libc::chown(cstr(dir).as_ptr(), s.uid, s.gid);
+                }
+            } else {
+                log(&format!("cannot create {dir}"));
+            }
+        }
+    }
     // Shell home on the state partition, if present.
     if let Some(s) = cfg.services.iter().find(|s| s.name == "shell") {
         if let Some((_, home)) = s.env.iter().find(|(k, _)| k == "HOME") {
@@ -184,12 +277,30 @@ fn spawn(svc: &Service) -> Result<i32, String> {
         cmd.env(k, v);
     }
     let (uid, gid, netns) = (svc.uid, svc.gid, svc.netns);
+    let groups: Vec<libc::gid_t> = svc.groups.clone();
+    let tty = svc.tty.as_deref().map(cstr);
     unsafe {
         cmd.pre_exec(move || {
             if netns && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::setgroups(0, std::ptr::null()) != 0
+            if let Some(t) = &tty {
+                // New session, then the tty becomes stdin/stdout/stderr and the
+                // controlling terminal. Opened as root, before the uid drop.
+                libc::setsid();
+                let fd = libc::open(t.as_ptr(), libc::O_RDWR);
+                if fd < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::ioctl(fd, libc::TIOCSCTTY as _, 0);
+                for n in 0..3 {
+                    libc::dup2(fd, n);
+                }
+                if fd > 2 {
+                    libc::close(fd);
+                }
+            }
+            if libc::setgroups(groups.len() as _, groups.as_ptr()) != 0
                 || libc::setgid(gid) != 0
                 || libc::setuid(uid) != 0
             {
@@ -302,7 +413,7 @@ fn halt() -> ! {
 
 /// The command line names no usable slot at all: nothing can boot.
 fn slot_fail(slot: &str, reason: &str) -> ! {
-    println!("verity: FAIL slot={slot} ({reason})");
+    say!("verity: FAIL slot={slot} ({reason})");
     log(&format!("slot {slot} is not booted and there is no slot to fall back to, powering off"));
     halt()
 }
@@ -440,7 +551,7 @@ fn open_luks(dev: &str, key: &[u8]) -> Result<String, String> {
     let seg = luks::parse(&hdr)?;
     // Step 31: the key must match the LUKS2 digest before dm-crypt is set up.
     luks::verify_key(&hdr, key)?;
-    println!("state: luks digest ok");
+    say!("state: luks digest ok");
     let _ = std::io::stdout().flush();
     let dev_bytes = f.seek(SeekFrom::End(0)).map_err(|e| format!("size of {dev}: {e}"))?;
     drop(f);
@@ -567,7 +678,7 @@ fn save_state(esp: bool, st: &BootState) {
 }
 
 fn print_fallback(f: &slot::Fallback) {
-    println!("slot: fallback from={} to={} reason={}", f.from.name(), f.to.name(), f.reason);
+    say!("slot: fallback from={} to={} reason={}", f.from.name(), f.to.name(), f.reason);
     let _ = std::io::stdout().flush();
 }
 
@@ -596,12 +707,12 @@ fn slot_verity(esp: bool, pubkey: Option<&[u8]>, s: Slot) -> Result<Verity, Stri
     })();
     match r {
         Ok(m) => {
-            println!("manifest: ok slot={} version={}", s.name(), m.version);
+            say!("manifest: ok slot={} version={}", s.name(), m.version);
             let _ = std::io::stdout().flush();
             verity::for_slot(&m.verity_param(), s)
         }
         Err(e) => {
-            println!("manifest: FAIL slot={} ({e})", s.name());
+            say!("manifest: FAIL slot={} ({e})", s.name());
             let _ = std::io::stdout().flush();
             Err(format!("manifest: {e}"))
         }
@@ -614,7 +725,7 @@ fn report_secure_boot() {
     let _ = std::fs::create_dir_all(secureboot::EFIVARFS_MOUNT);
     let _ = sys_mount("efivarfs", secureboot::EFIVARFS_MOUNT, "efivarfs", 0, "");
     let state = std::fs::read(secureboot::VAR_PATH).ok().and_then(|b| secureboot::parse(&b));
-    println!("{}", secureboot::line(state));
+    say!("{}", secureboot::line(state));
     let _ = std::io::stdout().flush();
 }
 
@@ -642,7 +753,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
     if plan.state != st || stored.is_none() {
         save_state(esp, &plan.state);
     }
-    println!(
+    say!(
         "slot: booting slot={} confirmed={} tries-left={}",
         plan.slot.name(),
         plan.state.confirmed as u8,
@@ -654,7 +765,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
         let opened = slot_verity(esp, pubkey, cur).and_then(|v| open_verity(&v));
         match opened {
             Ok(node) => {
-                println!("verity: ok slot={}", cur.name());
+                say!("verity: ok slot={}", cur.name());
                 let _ = std::io::stdout().flush();
                 match switch_root(&node) {
                     Ok(()) => log(&format!("root is slot {} ({node}, read-only)", cur.name())),
@@ -666,7 +777,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
                 return Booted { slot: Some(cur), esp, confirmed_printed: false };
             }
             Err(e) => {
-                println!("verity: FAIL slot={} ({e})", cur.name());
+                say!("verity: FAIL slot={} ({e})", cur.name());
                 if switched {
                     log("the other slot already failed this boot: no slot left, powering off");
                     halt()
@@ -694,7 +805,7 @@ fn confirm_slot(b: &mut Booted) {
     match write_boot_state(&slot::known_good(s)) {
         Ok(()) => {
             b.confirmed_printed = true;
-            println!("slot: confirmed slot={}", s.name());
+            say!("slot: confirmed slot={}", s.name());
             let _ = std::io::stdout().flush();
         }
         Err(e) => log(&format!("slot {} not confirmed: {e}", s.name())),
@@ -757,6 +868,8 @@ fn link_partition_aliases() {
 pub fn run() {
     mount_basics();
     console_setup();
+    let (cold_ok, cold_bad) = coldplug();
+    log(&format!("coldplug: wrote add to {cold_ok} uevent files ({cold_bad} failed)"));
     report_secure_boot();
     link_partition_aliases();
     // Read the TEST ONLY state key and the update public key while the initramfs is the root.
@@ -810,8 +923,8 @@ pub fn run() {
 
     if kernel_check() {
         log("kernel-check ok");
-        println!("kernel-check ok");
-        println!("{READY_LINE}");
+        say!("kernel-check ok");
+        say!("{READY_LINE}");
         let _ = std::io::stdout().flush();
     } else {
         log("kernel-check FAILED, not printing READY");

@@ -74,6 +74,7 @@
             "pages": [
               "guides/first-run-setup",
               "guides/start-anywhere",
+              "guides/allternit-live",
               "guides/choose-how-agents-run",
               "guides/link-your-computer",
               "guides/setup-checklist",
@@ -237,6 +238,7 @@
               "guides/interpret",
               "guides/meetings",
               "guides/mcp-apps-status",
+              "guides/freight-dat",
               "guides/mcp-events",
               "guides/event-templates",
               "guides/connected-apps",
@@ -251,6 +253,7 @@
             "group": "Runtimes, brains and bots",
             "pages": [
               "concepts/agent-model",
+              "concepts/control",
               "concepts/control-layer",
               "concepts/system-layers",
               "guides/runtimes",
@@ -461,6 +464,7 @@
               "operations/cloud-computer-network",
               "operations/company-admin",
               "operations/upstream-funding",
+              "operations/zero-cost-inference",
               "operations/open-lane-upstreams",
               "operations/claude-linked-billing",
               "operations/database-migrations",
@@ -489,6 +493,7 @@
               "dev/agents-wall-contract",
               "dev/computer-pairing",
               "dev/aci-image-jobs",
+              "dev/control-phones",
               "dev/shared-art",
               "dev/refresh-catalog",
               "dev/catalog-contract",
@@ -981,6 +986,7 @@
                 "group": "Tools & Connectors",
                 "pages": [
                   "api/aci",
+                  "api/live-run",
                   "api/connectors",
                   "api/tools",
                   "api/office",

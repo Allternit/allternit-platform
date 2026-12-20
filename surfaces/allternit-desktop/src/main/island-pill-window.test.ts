@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createIslandPillVisibility, islandPillBounds, sanitizeBarJobs } from './island-pill-window.js';
+import { createIslandPillVisibility, islandPillBounds, pillPointHits, sanitizeBarJobs, sanitizePillRegions } from './island-pill-window.js';
 
 vi.mock('electron', () => ({
   app: {},
@@ -97,5 +97,19 @@ describe('sanitizeBarJobs', () => {
       null,
     ])).toEqual([{ id: 'job_1', state: 'working', title: 'Refunding €320' }]);
     expect(sanitizeBarJobs('nope')).toEqual([]);
+  });
+});
+
+describe('Live drop-down click-through', () => {
+  it('takes clicks only on the parts the page names, clamped to the window', () => {
+    const regions = sanitizePillRegions([
+      { x: 100, y: 0, width: 260, height: 40 }, // capsule
+      { x: 20, y: 50, width: 900, height: 300 }, // drop-down, wider than the window
+      { x: 'a', y: 0, width: 1, height: 1 }, // junk is dropped
+    ], { width: 460, height: 400 });
+    expect(regions).toEqual([{ x: 100, y: 0, width: 260, height: 40 }, { x: 20, y: 50, width: 440, height: 300 }]);
+    expect(pillPointHits({ x: 150, y: 20 }, regions)).toBe(true);
+    expect(pillPointHits({ x: 10, y: 20 }, regions)).toBe(false); // beside the capsule: passes through
+    expect(pillPointHits({ x: 400, y: 380 }, regions)).toBe(false); // below the card
   });
 });

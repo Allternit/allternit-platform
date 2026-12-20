@@ -525,8 +525,25 @@ const islandBarAPI = {
   reportJobs: (jobs: Array<{ id: string; state: string; title?: string }>): void => {
     ipcRenderer.send('island-bar:jobs', jobs);
   },
-  /** Pill page only: fit the pill window to the capsule (120–420 × 32–240 px). */
+  /** Pill page only: fit the pill window to the capsule and Live's drop-down (120–460 × 32–560 px). */
   setPillSize: (size: { width: number; height: number }): Promise<void> => ipcRenderer.invoke('island-bar:set-pill-size', size),
+  /**
+   * Pill page only: the parts that take clicks (window CSS px: capsule,
+   * drop-down card). Everywhere else clicks go through to the app below.
+   * `[]` = the whole window takes clicks (the old pill).
+   */
+  setPillHitRegions: (regions: Array<{ x: number; y: number; width: number; height: number }>): Promise<void> =>
+    ipcRenderer.invoke('island-bar:set-pill-hit', regions),
+  /** Pill page only: Live opened or closed (Island hotkey) and talk/type (⌘D). */
+  onLiveState: (callback: (state: { open: boolean; typing: boolean }) => void): (() => void) => {
+    const listener = (_: IpcRendererEvent, state: unknown) => callback(state as { open: boolean; typing: boolean });
+    ipcRenderer.on('island-live:state', listener);
+    return () => ipcRenderer.removeListener('island-live:state', listener);
+  },
+  /** Pill page only: close Live (the capsule's close, or the run ended). */
+  closeLive: (): Promise<void> => ipcRenderer.invoke('island-live:close'),
+  /** Pill page only: switch Live to typing (takes focus) or back to talking. */
+  setLiveTyping: (typing: boolean): Promise<void> => ipcRenderer.invoke('island-live:set-typing', typing),
   /** Bar window only: the window was just shown; focus the input. */
   onShown: (callback: () => void): (() => void) => {
     const listener = () => callback();
@@ -1699,7 +1716,17 @@ const allternitDesktopAPI = {
   shares: sharesAPI,
 };
 
-contextBridge.exposeInMainWorld('allternit', allternitDesktopAPI);
+// OS host (plan D7): `window.allternit.os` exists only when main says it is the
+// AllternitOS host. Everywhere else the key is absent.
+const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
+  ? {
+      host: 'os' as const,
+      ready: (): void => { ipcRenderer.send('os:ready'); },
+      bootLog: (): Promise<string[]> => ipcRenderer.invoke('os:boot-log'),
+    }
+  : null;
+
+contextBridge.exposeInMainWorld('allternit', osHostAPI ? { ...allternitDesktopAPI, os: osHostAPI } : allternitDesktopAPI);
 
 // Temporary diagnostic: log a stack trace for native window.close() calls
 // (e.g. TerminalClerkPage.tsx's self-close), which bypass windowAPI.close above.
@@ -1804,14 +1831,100 @@ contextBridge.exposeInMainWorld('allternitCompanion', {
 // The agent cursor overlay (companion.html?surface=agent-cursor): show/hide
 // its click-through window and read the display it covers. Main accepts these
 // only from that window's main frame.
+// One window per display (Allternit Live): getDisplay() is this window's
+// display (id, origin, primary); getDisplays() lists every display the person
+// has, so a page can tell which actors are on its screen.
+interface AgentCursorDisplay { width: number; height: number; scaleFactor: number; id: string; x: number; y: number; primary: boolean }
 contextBridge.exposeInMainWorld('allternitAgentCursor', {
   show: () => ipcRenderer.send('agent-cursor:show'),
   hide: () => ipcRenderer.send('agent-cursor:hide'),
-  getDisplay: () => ipcRenderer.invoke('agent-cursor:display') as Promise<{ width: number; height: number; scaleFactor: number }>,
-  onDisplay: (callback: (display: { width: number; height: number; scaleFactor: number }) => void) => {
-    const listener = (_event: IpcRendererEvent, display: { width: number; height: number; scaleFactor: number }) => callback(display);
+  getDisplay: () => ipcRenderer.invoke('agent-cursor:display') as Promise<AgentCursorDisplay>,
+  onDisplay: (callback: (display: AgentCursorDisplay) => void) => {
+    const listener = (_event: IpcRendererEvent, display: AgentCursorDisplay) => callback(display);
     ipcRenderer.on('agent-cursor:display-changed', listener);
     return () => ipcRenderer.removeListener('agent-cursor:display-changed', listener);
+  },
+  getDisplays: () => ipcRenderer.invoke('agent-cursor:displays') as Promise<AgentCursorDisplay[]>,
+  onDisplays: (callback: (displays: AgentCursorDisplay[]) => void) => {
+    const listener = (_event: IpcRendererEvent, displays: AgentCursorDisplay[]) => callback(displays);
+    ipcRenderer.on('agent-cursor:displays-changed', listener);
+    return () => ipcRenderer.removeListener('agent-cursor:displays-changed', listener);
+  },
+});
+
+// The Island pill page (ai IslandPill, #1818): tell Desktop when Live's card is
+// open and whether its field is typing. Open = the pill window may take focus;
+// typing = focus it now; closed = never takes focus, clicks pass through.
+// Main accepts it from the pill window's main frame only.
+contextBridge.exposeInMainWorld('allternitIslandPill', {
+  setLiveOpen: (open: boolean, typing: boolean): Promise<void> => ipcRenderer.invoke('island-live:set-open', open === true, typing === true),
+});
+
+// "Their screen, live" (lane L4 LiveTheirScreen): attach(video, {runId, computerId})
+// streams the agents' own hidden screen into `video` and returns stop. Local
+// preview only, never sent to the model. Rejects with the reason when this Mac
+// has no own screen up or Screen Recording is not granted.
+contextBridge.exposeInMainWorld('allternitLivePreview', {
+  attach: async (video: HTMLVideoElement, target: { runId: string; computerId: string }): Promise<() => void> => {
+    const armed = await ipcRenderer.invoke('live:preview-arm', { runId: target?.runId, computerId: target?.computerId }) as
+      { ok: true; displayId: number } | { ok: false; reason: string };
+    if (!armed.ok) throw new Error(armed.reason);
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    let stopped = false;
+    video.muted = true;
+    video.srcObject = stream;
+    void video.play().catch(() => {});
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      for (const track of stream.getTracks()) track.stop();
+      if (video.srcObject === stream) video.srcObject = null;
+    };
+  },
+});
+
+// Allternit Live, native side (main/live-native.ts). Main windows, agent
+// cursor windows and the Island pill/bar only.
+type LiveControlEvent =
+  | { kind: 'stopped'; source: 'escape' | 'stop_all' }
+  | { kind: 'you_have_control'; source: string }
+  | { kind: 'resumed' };
+interface LiveOwnScreen {
+  mode: 'here' | 'own';
+  reason?: string;
+  message?: string;
+  moved: Array<{ pid: number; app: string }>;
+  failed: Array<{ pid?: number; app?: string; reason: string }>;
+  apps: Array<{ pid: number; app: string }>;
+  display: { id: number; name: string } | null;
+}
+contextBridge.exposeInMainWorld('allternitLive', {
+  /**
+   * Move the run's apps to the agents' own hidden screen (`own`) or back
+   * here ("Bring it here", `here`; no apps = every app). macOS only. A
+   * `reason` in the answer means nothing moved and the run stays here.
+   */
+  setDisplay: (mode: 'here' | 'own', target?: { apps?: string[]; pids?: number[] }): Promise<LiveOwnScreen> =>
+    ipcRenderer.invoke('live:set-display', { mode, ...(target ?? {}) }),
+  onDisplayChanged: (callback: (state: LiveOwnScreen) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: unknown) => callback(state as LiveOwnScreen);
+    ipcRenderer.on('live:display-changed', listener);
+    return () => ipcRenderer.removeListener('live:display-changed', listener);
+  },
+  /**
+   * "Their screen, live": call, then navigator.mediaDevices.getDisplayMedia({video: true})
+   * within 5 s; that one call gets the agents' own screen. Local preview only.
+   */
+  armPreview: (): Promise<{ ok: true; displayId: number } | { ok: false; reason: string }> => ipcRenderer.invoke('live:preview-arm'),
+  /**
+   * Stops (Esc twice, Stop all) and the person taking over ("You have control").
+   * A takeover pauses "here" actors and takes this computer's control lease for
+   * the person (the same lease `getComputerControl` reads); it never stops the run.
+   */
+  onControl: (callback: (event: LiveControlEvent) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, event: unknown) => callback(event as LiveControlEvent);
+    ipcRenderer.on('live:control', listener);
+    return () => ipcRenderer.removeListener('live:control', listener);
   },
 });
 

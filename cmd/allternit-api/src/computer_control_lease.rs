@@ -583,7 +583,7 @@ fn scopes_json(scopes: &[ControlScope], shared: bool) -> String {
     serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
 }
 
-fn parse_scopes(stored: Option<&str>) -> (Vec<ControlScope>, bool) {
+pub(crate) fn parse_scopes(stored: Option<&str>) -> (Vec<ControlScope>, bool) {
     let list: Vec<String> = stored.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
     let shared = list.iter().any(|s| s == "shared");
     let mut scopes: Vec<ControlScope> = list.iter().filter_map(|s| ControlScope::parse(s)).collect();

@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:@/-]+$",
+      "title": "Source",
+      "type": "string"
+    },
+    "methods": {
+      "items": {
+        "enum": [
+          "fixture",
+          "manual_json",
+          "manual_csv",
+          "manual_email",
+          "dat_browser"
+        ],
+        "type": "string"
+      },
+      "title": "Methods",
+      "type": "array"
+    },
+    "retention_seconds": {
+      "default": 3600,
+      "exclusiveMinimum": 0,
+      "title": "Retention Seconds",
+      "type": "integer"
+    },
+    "authorization_reference": {
+      "minLength": 1,
+      "title": "Authorization Reference",
+      "type": "string"
+    },
+    "export_permitted": {
+      "default": false,
+      "title": "Export Permitted",
+      "type": "boolean"
+    },
+    "model_processing_permitted": {
+      "default": false,
+      "title": "Model Processing Permitted",
+      "type": "boolean"
+    },
+    "polling_permitted": {
+      "default": false,
+      "title": "Polling Permitted",
+      "type": "boolean"
+    },
+    "query_budget_per_hour": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Query Budget Per Hour",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "source",
+    "methods",
+    "authorization_reference"
+  ],
+  "title": "SourcePolicy",
+  "type": "object"
+}

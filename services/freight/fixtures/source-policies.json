@@ -1,0 +1,12 @@
+[
+  {
+    "source": "synthetic",
+    "methods": ["fixture", "manual_json", "manual_csv", "manual_email"],
+    "retention_seconds": 3600,
+    "authorization_reference": "Allternit synthetic data only; no provider authorization implied",
+    "export_permitted": true,
+    "model_processing_permitted": true,
+    "polling_permitted": true,
+    "query_budget_per_hour": 6
+  }
+]

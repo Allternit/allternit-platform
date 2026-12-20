@@ -1,0 +1,427 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.allternit.com/live/1.1.0/LiveRun.schema.json",
+  "title": "Allternit Live run contract live_run.v1",
+  "$comment": "Human-readable contract: handoffs/allternit-live-2026-12-19/CONTRACT.md. Wire is camelCase; enum values are snake_case. Writers match this schema exactly (every object is additionalProperties:false). Readers ignore unknown fields (CONTRACT.md 6). The root validates a LiveRun; the event, commands and relay are under $defs.",
+  "$ref": "#/$defs/LiveRun",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ShortText": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "Color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "RunState": {
+      "enum": ["listening", "working", "away", "needs_you", "done", "stopped", "error"]
+    },
+    "VoicePhase": {
+      "enum": ["idle", "listening", "thinking", "speaking"]
+    },
+    "Speaker": {
+      "enum": ["you", "agent"]
+    },
+    "DisplayPlace": {
+      "$comment": "here = the person's own screen (named cursor over their windows); own = the actor's own hidden screen (Mac parking display or a cloud computer).",
+      "enum": ["here", "own"]
+    },
+    "DisplayMode": {
+      "enum": ["here", "own", "mixed"]
+    },
+    "ActorStatus": {
+      "enum": ["working", "waiting", "idle", "done", "stopped"]
+    },
+    "NeedsYouKind": {
+      "enum": ["send", "delete", "pay", "question", "credential", "other"]
+    },
+    "NeedsYouAction": {
+      "enum": ["approve", "edit", "not_yet"]
+    },
+    "ResultStatus": {
+      "enum": ["held", "done", "waiting", "sent", "failed"]
+    },
+    "ResultAction": {
+      "enum": ["send", "edit", "open"]
+    },
+    "ActionSpeed": {
+      "enum": ["deliberate", "balanced", "fast"]
+    },
+    "ModelSpeed": {
+      "enum": ["default", "fastest"]
+    },
+    "ApprovalRef": {
+      "$comment": "Where the approval really lives. The Live run never approves anything itself: answering a needs-you item resolves this approval through its own path. computer = ACI approval_store (computer.confirmation_required); kernel = authority approval.request (kernel_receipts); bar_job = bar_jobs.approval_id (cowork_approvals); mcp_elicitation = an MCP task's open elicitation requestId.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["computer", "kernel", "bar_job", "mcp_elicitation"] },
+        "id": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "AppRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "icon": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "VoiceLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["who", "text"],
+      "properties": {
+        "who": { "$ref": "#/$defs/Speaker" },
+        "actorId": { "$ref": "#/$defs/Id" },
+        "text": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "Voice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "speaker"],
+      "properties": {
+        "phase": { "$ref": "#/$defs/VoicePhase" },
+        "speaker": {
+          "oneOf": [{ "$ref": "#/$defs/Speaker" }, { "type": "null" }]
+        },
+        "partial": {
+          "$comment": "Ephemeral interim transcript (voice transcript.delta). Only on the local live stream; never written to the bot_events ledger, never in live.run.changed rows forwarded to cloud, never in the relay.",
+          "type": "string",
+          "maxLength": 2000
+        },
+        "lastLine": { "$ref": "#/$defs/VoiceLine" }
+      }
+    },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actorId", "name", "color", "computerId", "display", "status"],
+      "properties": {
+        "actorId": { "$ref": "#/$defs/Id" },
+        "botId": { "$ref": "#/$defs/Id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "color": { "$ref": "#/$defs/Color" },
+        "avatarUrl": { "type": "string", "format": "uri" },
+        "computerId": { "$ref": "#/$defs/Id" },
+        "display": { "$ref": "#/$defs/DisplayPlace" },
+        "task": {
+          "$comment": "The task chip under the named cursor. Masked like computer.action step (no secrets), max 120 chars.",
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": { "$ref": "#/$defs/ActorStatus" }
+      }
+    },
+    "OwnTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "computerId", "label"],
+      "properties": {
+        "kind": { "enum": ["parking_display", "cloud_computer"] },
+        "computerId": { "$ref": "#/$defs/Id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 }
+      }
+    },
+    "Display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "previewAvailable"],
+      "properties": {
+        "mode": { "$ref": "#/$defs/DisplayMode" },
+        "ownTarget": { "$ref": "#/$defs/OwnTarget" },
+        "previewAvailable": {
+          "$comment": "True when this device can show 'Their screen, live' (the local preview stream). The model never sees video.",
+          "type": "boolean"
+        },
+        "ownUnavailable": {
+          "$comment": "Set when this computer can't run agents on their own screen (the driver's own_screen refused: not a Mac, background input or the parking display unavailable). Actors then stay here; the UI shows the message.",
+          "$ref": "#/$defs/RunError"
+        }
+      }
+    },
+    "NeedsYou": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "actorId", "kind", "title", "actions", "approvalRef"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "actorId": { "$ref": "#/$defs/Id" },
+        "kind": { "$ref": "#/$defs/NeedsYouKind" },
+        "app": { "$ref": "#/$defs/AppRef" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/NeedsYouAction" }
+        },
+        "approvalRef": { "$ref": "#/$defs/ApprovalRef" },
+        "pauseUntil": {
+          "$comment": "Countdown after an approve on a send or delete: the action runs at this time unless the person answers not_yet first. Only set after approve; it never approves anything by itself.",
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "ResultRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "Result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "app", "status", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "actorId": { "$ref": "#/$defs/Id" },
+        "app": { "$ref": "#/$defs/AppRef" },
+        "status": { "$ref": "#/$defs/ResultStatus" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "value": { "type": "string", "maxLength": 60 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "rows": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/ResultRow" }
+        },
+        "actions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ResultAction" }
+        },
+        "receiptId": { "$ref": "#/$defs/Id" },
+        "approvalRef": { "$ref": "#/$defs/ApprovalRef" }
+      }
+    },
+    "Settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actionSpeed", "modelSpeed"],
+      "properties": {
+        "actionSpeed": { "$ref": "#/$defs/ActionSpeed" },
+        "modelSpeed": { "$ref": "#/$defs/ModelSpeed" }
+      }
+    },
+    "Brain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 }
+      }
+    },
+    "Usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pctUsed": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "notice": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "RunError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    },
+    "LiveRun": {
+      "title": "LiveRun",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "runId", "computerId", "startedAt", "updatedAt", "state", "voice", "actors", "display", "needsYou", "results", "settings"],
+      "properties": {
+        "v": { "const": 1 },
+        "runId": { "$ref": "#/$defs/Id" },
+        "threadId": { "$ref": "#/$defs/Id" },
+        "computerId": { "$ref": "#/$defs/Id" },
+        "startedAt": { "$ref": "#/$defs/Timestamp" },
+        "updatedAt": { "$ref": "#/$defs/Timestamp" },
+        "state": { "$ref": "#/$defs/RunState" },
+        "voice": { "$ref": "#/$defs/Voice" },
+        "actors": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/Actor" }
+        },
+        "display": { "$ref": "#/$defs/Display" },
+        "needsYou": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NeedsYou" }
+        },
+        "results": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Result" }
+        },
+        "summary": { "type": "string", "maxLength": 600 },
+        "settings": { "$ref": "#/$defs/Settings" },
+        "brain": { "$ref": "#/$defs/Brain" },
+        "usage": { "$ref": "#/$defs/Usage" },
+        "error": { "$ref": "#/$defs/RunError" }
+      },
+      "allOf": [
+        {
+          "$comment": "needs_you means at least one open item.",
+          "if": { "properties": { "state": { "const": "needs_you" } }, "required": ["state"] },
+          "then": { "properties": { "needsYou": { "minItems": 1 } } }
+        },
+        {
+          "$comment": "error carries the error object.",
+          "if": { "properties": { "state": { "const": "error" } }, "required": ["state"] },
+          "then": { "required": ["error"] }
+        },
+        {
+          "$comment": "own or mixed display names where the actors went.",
+          "if": { "properties": { "display": { "properties": { "mode": { "enum": ["own", "mixed"] } } } } },
+          "then": { "properties": { "display": { "required": ["ownTarget"] } } }
+        }
+      ]
+    },
+    "LiveRunChanged": {
+      "title": "LiveRunChanged",
+      "$comment": "The live.run.changed event on the events feed. Ledger and cloud copies drop voice.partial.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "run"],
+      "properties": {
+        "type": { "const": "live.run.changed" },
+        "run": { "$ref": "#/$defs/LiveRun" }
+      }
+    },
+    "StartCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "computerId"],
+      "properties": {
+        "command": { "const": "start" },
+        "computerId": { "$ref": "#/$defs/Id" },
+        "threadId": { "$ref": "#/$defs/Id" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "botIds": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/Id" }
+        },
+        "display": {
+          "$comment": "Omitted = the default for the actor count (1 actor here, 2+ own).",
+          "$ref": "#/$defs/DisplayPlace"
+        },
+        "settings": { "$ref": "#/$defs/Settings" }
+      }
+    },
+    "SteerCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId", "text"],
+      "properties": {
+        "command": { "const": "steer" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "actorId": { "$ref": "#/$defs/Id" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    "StopCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId"],
+      "properties": {
+        "command": { "const": "stop" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "actorId": {
+          "$comment": "Omitted = stop every actor.",
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "SetDisplayCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId", "mode"],
+      "properties": {
+        "command": { "const": "set_display" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "mode": { "$ref": "#/$defs/DisplayPlace" },
+        "actorId": {
+          "$comment": "Omitted = every actor. 'Bring it here' = mode here.",
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "AnswerCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId", "needsYouId", "action"],
+      "properties": {
+        "command": { "const": "answer" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "needsYouId": { "$ref": "#/$defs/Id" },
+        "action": { "$ref": "#/$defs/NeedsYouAction" },
+        "text": {
+          "$comment": "action edit: the edited text, or the answer to a question.",
+          "type": "string",
+          "maxLength": 4000
+        }
+      }
+    },
+    "ResultActionCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId", "resultId", "action"],
+      "properties": {
+        "command": { "const": "result_action" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "resultId": { "$ref": "#/$defs/Id" },
+        "action": { "$ref": "#/$defs/ResultAction" }
+      }
+    },
+    "LiveRunCommand": {
+      "title": "LiveRunCommand",
+      "oneOf": [
+        { "$ref": "#/$defs/StartCommand" },
+        { "$ref": "#/$defs/SteerCommand" },
+        { "$ref": "#/$defs/StopCommand" },
+        { "$ref": "#/$defs/SetDisplayCommand" },
+        { "$ref": "#/$defs/AnswerCommand" },
+        { "$ref": "#/$defs/ResultActionCommand" }
+      ]
+    },
+    "LiveRunRelay": {
+      "title": "LiveRunRelay",
+      "$comment": "What cloud-api relays to a phone Live Activity. Counts, state and the first needs-you title only: no transcript, no task text, no screen, no result values.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "runId", "state", "actorCount", "needsYouCount", "updatedAt"],
+      "properties": {
+        "v": { "const": 1 },
+        "runId": { "$ref": "#/$defs/Id" },
+        "state": { "$ref": "#/$defs/RunState" },
+        "actorCount": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "needsYouCount": { "type": "integer", "minimum": 0 },
+        "needsYouTitle": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    }
+  }
+}

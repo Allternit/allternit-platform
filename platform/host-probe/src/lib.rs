@@ -27,6 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod actions;
+pub mod agent_update;
 pub mod approval;
 pub mod changes;
 pub mod cmd;

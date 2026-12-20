@@ -1,0 +1,78 @@
+---
+title: "Zero company cost inference"
+description: "The opt-in policy that runs a Cloud call only on routes Allternit does not pay for: the registry, the fail-closed rules, the daily quota and the admin view"
+---
+
+**Status: BUILT, NOT DEPLOYED (internal).** cloud-api (`api.allternit.com`) can run a chat completion under a zero company cost policy. The call then runs only on the caller's own provider key or the caller's own model host, with a quota reservation, or it fails with a machine error. Allternit never pays for its tokens or GPU time. Decision record: `docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md`.
+
+Code: `cmd/allternit-cloud-api/src/services/zero_cost/` (`registry.rs`, `policy.rs`, `quota.rs`, `errors.rs`), the gate in `src/routes/model_router/zero_cost.rs`, the admin view in `src/routes/admin_zero_cost.rs`, migration `migrations_pg/173_zero_cost_quota.sql`. Client reference: [Chat completions, zero company cost policy](/api/chat-completions#zero-company-cost-policy-cloud-api).
+
+## How a call runs
+
+1. The caller sends `X-Allternit-Cost-Policy: zero_company_cost` on `POST /v1/chat/completions`. Without the header, nothing in this page applies.
+2. The usual checks run first: authentication, the session restriction, the project spend gate and the hard-line check.
+3. cloud-api finds a candidate route. It tries the caller's own key for the model's provider first, then an online model host owned by the caller that serves the model. With no candidate, it returns `NO_ELIGIBLE_ROUTE` and writes nothing.
+4. `policy::evaluate` checks the route's registry record (rules below).
+5. `quota::reserve_at` reserves one request and the estimated tokens in one database transaction.
+6. The call goes out on the existing path: `byok_chat_completions` (metered with no charge) or the model-host relay.
+7. When the response ends, the reservation is reconciled with the real usage. If the call failed before it was sent, the reservation is released.
+
+## Fail-closed rules
+
+A route is used only when every rule passes. The rules run in this order:
+
+| Check | Result when it fails |
+|---|---|
+| A route exists | `NO_ELIGIBLE_ROUTE` |
+| Class is `user_byok` or `user_device` | `PERMISSION_UNVERIFIED`. `allow_paid_fallback=true` does not change this. |
+| Route enabled | `PERMISSION_UNVERIFIED` with the stored reason |
+| Cost to Allternit recorded | `PRICE_UNVERIFIED` |
+| Cost to Allternit is 0 | `PERMISSION_UNVERIFIED` |
+| Commercial permission recorded | `PERMISSION_UNVERIFIED` |
+| Review date not passed | `PERMISSION_UNVERIFIED` ("review expired") |
+
+## The registry
+
+Route records are code constants in `registry.rs`. Each record holds the provider, the billing class, the auth reference, the cost to Allternit (integer micro-USD), the commercial permission evidence, the data policy, `verified_at`, `review_expires_at`, `enabled` and the blocked reason.
+
+- One `user_byok` record per provider that accepts a personal key. All are enabled except `google`, which waits on an owner decision about its free-tier data use and EEA/UK/CH limits.
+- One `user_device` record for the model-host relay. It is enabled.
+- One `company_funded` record per free provider tier from the 2026-12-03 review. All are disabled, each with its reason.
+
+**To turn a route on or off:** change its record in `registry.rs`, set `verified_at` to the day you checked and `review_expires_at` to at most 3 months later, and ship it through the build train. A company-funded route needs written approval of the provider's terms and an account with a real hard stop before you enable it.
+
+**When `review_expires_at` passes:** the route stops working on its own. Check the provider's pricing and terms pages again, then update the dates.
+
+## Daily quota
+
+| Setting | Env var | Default |
+|---|---|---|
+| Requests per person per UTC day | `ZERO_COST_DAILY_REQUESTS` | 500 |
+| Tokens per person per UTC day | `ZERO_COST_DAILY_TOKENS` | 2,000,000 |
+
+Tables (migration 173):
+
+- `zero_cost_quota_windows`: one row per person per UTC day, with used and reserved counters.
+- `zero_cost_reservations`: one row per call. It holds the route, the model, the estimated tokens, the real tokens, `company_cost_micro_usd` (always 0) and a state. It never holds prompt or response text.
+
+| State | Meaning |
+|---|---|
+| `RESERVED` | Quota held, call not sent yet |
+| `DISPATCHED` | Call sent |
+| `RECONCILED` | Finished; real tokens moved from reserved to used |
+| `RELEASED` | Failed before or at send; quota returned |
+| `UNKNOWN` | Sent, but the stream ended with no usage. The hold stays until 00:00 UTC. |
+
+Both tables are erased with the person's account (`account_erase.rs`).
+
+## Admin view
+
+`GET /api/v1/admin/zero-cost/routes` (admins only) returns the policy, the daily limits, and for each route whether a zero-cost call may use it today and why not. The same table shows on `platform.allternit.com/admin/funding` under **Zero-cost routes**.
+
+## Not covered yet
+
+- `/v1/responses` refuses the header with `POLICY_UNSUPPORTED`.
+- Plan, Copilot and linked Claude organisation models refuse the header.
+- The session restriction and the project spend gate run before the policy. A signed-in app session cannot reach a model host under the policy, and a project key without a card on file is still refused, even though the call would cost Allternit nothing.
+- No company-held free tier is enabled. See the ADR for the reasons per provider.
+- Calls are not routed to a person's paired computer or `allternit-node` yet. Only the model-host relay serves device models.

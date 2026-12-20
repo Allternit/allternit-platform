@@ -277,6 +277,9 @@ protocol McpAppBridgeHost: AnyObject {
 final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let handlerName = "allternitMcpApp"
     static let latestProtocolVersion = "2026-01-26"
+    // Keep live intake off until the carrier runtime and written DAT approval are verified.
+    private static let freightDatEnabled = false
+
     static let supportedProtocolVersions: Set<String> = ["2026-01-26", "2025-11-21"]
     /// The View must finish ui/initialize within this window (web: 20 s).
     static let initTimeoutSeconds: Double = 20
@@ -481,6 +484,7 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
                 "protocolVersion": .string(version),
                 "hostInfo": .object(["name": .string("allternit"), "version": .string("1.0.0")]),
                 "hostCapabilities": .object([
+                    "experimental": .object(Self.freightDatEnabled ? ["allternit.freightDat": .object(["version": .number(1)])] : [:]),
                     "openLinks": .object([:]),
                     "message": .object(["text": .object([:])]),
                     "updateModelContext": .object(["text": .object([:])]),
@@ -562,6 +566,25 @@ final class McpAppBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             let text = Self.text(of: params?.at("content"))
             guard !text.isEmpty, host?.bridgeSendToModel(text) == true else { return .object(["isError": .bool(true)]) }
             return .object([:])
+
+        case "ui/freight-dat/open", "ui/freight-dat/capture":
+            guard Self.freightDatEnabled, app.resourceUri == "ui://freight/dispatch" else { throw RPCError.notFound(method) }
+            let opening = method == "ui/freight-dat/open"
+            let ask = McpAppAsk(
+                question: opening ? "Open DAT One inside Allternit?" : "Send visible DAT load rows to \(app.title)?",
+                detail: opening
+                    ? "Sign in yourself in Allternit's Browser. Your DAT password and cookies stay on this iPhone. Return to Freight after opening your search."
+                    : "Visible load IDs, routes, quoted rates, brokers and equipment go to this app's Freight service (connector \(app.serverId)). No password, cookies, screenshot or page HTML is sent. Written DAT automation approval is required.",
+                allowLabel: opening ? "Open DAT" : "Capture visible rows")
+            guard await host?.bridgeConfirm(ask) == true else { throw RPCError.declined }
+            if opening {
+                try await ACIBrowserBridge.shared.openFreightLogin()
+                return .object(["state": .string("awaiting_sign_in")])
+            }
+            let snapshot = try await ACIBrowserBridge.shared.freightSnapshot()
+            // Direct app-only call; do not insert source data in chat/model context.
+            return try await McpAppRuntime.callTool(connectorId: app.serverId,
+                name: "freight_dat_ingest_snapshot", arguments: ["snapshot": snapshot])
 
         case "ui/open-link":
             // GAP 2: only the runtime card and the board may open allternit://connect and allternit://runtime-card.

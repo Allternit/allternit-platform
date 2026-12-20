@@ -786,6 +786,12 @@ fn vnc_viewer_identity(state: &AppState, token: &str) -> (Option<String>, &'stat
 // itself when it opens and its guard removes it when it closes; nothing is
 // stored. Embed viewers have no user.
 
+/// Registry key for screens opened through `runtime_viewer` (the runtime's
+/// own screen, "Sign in on the cloud computer"). That route has no database,
+/// so it can't name the this-device computer row; the session route of this
+/// device's computer lists these viewers too ([`open_viewers_on_this_device`]).
+pub const THIS_DEVICE_VIEWERS: &str = "this-device";
+
 pub const VIEWER_SCREEN: &str = "screen";
 pub const VIEWER_EMBED: &str = "embed";
 pub const VIEWER_TERMINAL: &str = "terminal";
@@ -849,6 +855,16 @@ pub fn open_viewers(computer_id: &str) -> Vec<OpenViewer> {
         .get(computer_id)
         .cloned()
         .unwrap_or_default()
+}
+
+/// The sockets open on this device's computer: the ones registered under its
+/// row plus the `runtime_viewer` screens ([`THIS_DEVICE_VIEWERS`]), oldest
+/// first.
+pub fn open_viewers_on_this_device(computer_id: &str) -> Vec<OpenViewer> {
+    let mut all = open_viewers(computer_id);
+    all.extend(open_viewers(THIS_DEVICE_VIEWERS));
+    all.sort_by(|a, b| a.since.cmp(&b.since));
+    all
 }
 
 /// Binary WS <-> TCP pump to the guest VNC endpoint, mirroring

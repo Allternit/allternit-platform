@@ -23,8 +23,19 @@ struct BotLiveActivityWidget: Widget {
                         .font(.caption)
                         .foregroundColor(.white)
                 }
+                DynamicIslandExpandedRegion(.center) {
+                    if context.state.isLiveRun {
+                        Text(context.state.liveLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                    }
+                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.question?.isEmpty == false {
+                    if context.state.isLiveRun {
+                        LiveRunAsk(state: context.state, onDark: true)
+                    } else if context.state.question?.isEmpty == false {
                         QuestionView(state: context.state, onDark: true)
                     } else if let displayName = context.state.displayName, !displayName.isEmpty {
                         Text(Self.botLine(context.state, name: displayName))
@@ -41,9 +52,10 @@ struct BotLiveActivityWidget: Widget {
             } compactLeading: {
                 statusIcon(context: context, size: 18)
             } compactTrailing: {
-                Text(countText(context: context))
+                Text(context.state.isLiveRun ? context.state.liveCompact : countText(context: context))
                     .font(.caption2)
                     .foregroundColor(.white)
+                    .lineLimit(1)
             } minimal: {
                 statusIcon(context: context, size: 16)
             }
@@ -67,13 +79,27 @@ struct BotLiveActivityWidget: Widget {
 
     @ViewBuilder
     private func statusIcon(context: ActivityViewContext<BotActivityAttributes>, size: CGFloat) -> some View {
-        let color = Self.statusColor(context.state.status)
-        Image(systemName: Self.statusIconName(context.state.status))
+        let status = Self.effectiveStatus(context.state)
+        let color = Self.statusColor(status)
+        Image(systemName: Self.statusIconName(status))
             .font(.system(size: size * 0.55, weight: .semibold))
             .foregroundColor(color)
             .frame(width: size, height: size)
             .background(color.opacity(0.15))
             .clipShape(Circle())
+    }
+
+    /// A Live run maps onto the bot status vocabulary so icons and colours stay shared.
+    fileprivate static func effectiveStatus(_ state: BotActivityAttributes.ContentState) -> String {
+        guard state.isLiveRun else { return state.status }
+        switch state.liveState ?? "" {
+        case "needs_you": return "waiting_approval"
+        case "done": return "completed"
+        case "error": return "failed"
+        case "stopped": return "idle"
+        case "listening": return "waiting_input"
+        default: return "working"
+        }
     }
 
     /// "Raven · Drafting the reply · +2 others"
@@ -137,8 +163,9 @@ private struct LockScreenView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            let color = BotLiveActivityWidget.statusColor(context.state.status)
-            Image(systemName: BotLiveActivityWidget.statusIconName(context.state.status))
+            let status = BotLiveActivityWidget.effectiveStatus(context.state)
+            let color = BotLiveActivityWidget.statusColor(status)
+            Image(systemName: BotLiveActivityWidget.statusIconName(status))
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundColor(color)
                 .frame(width: 40, height: 40)
@@ -146,7 +173,13 @@ private struct LockScreenView: View {
                 .clipShape(Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                if context.state.question?.isEmpty == false {
+                if context.state.isLiveRun {
+                    Text(context.state.liveLabel)
+                        .font(.system(.subheadline, design: .monospaced))
+                        .foregroundColor(Color("TextPrimary"))
+                        .lineLimit(1)
+                    LiveRunAsk(state: context.state, onDark: false)
+                } else if context.state.question?.isEmpty == false {
                     if let displayName = context.state.displayName, !displayName.isEmpty {
                         Text(displayName)
                             .font(.system(.subheadline, design: .monospaced))
@@ -250,6 +283,45 @@ private struct QuestionView: View {
             }
             .buttonStyle(.bordered)
         }
+    }
+}
+
+/// Allternit Live: the open ask with Send / Edit. The buttons are App
+/// Intents; Send answers the oldest open item through the `answer` command
+/// (the server still gates send, delete and pay). Only the relay fields are
+/// read: the first needs-you title and the counts.
+private struct LiveRunAsk: View {
+    let state: BotActivityAttributes.ContentState
+    let onDark: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if state.liveNeedsYou, let title = state.needsYouTitle, !title.isEmpty {
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(onDark ? .white.opacity(0.9) : Color("TextPrimary"))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity)
+                if let runId = state.liveRunId {
+                    HStack(spacing: 8) {
+                        Button(intent: SendNeedsYouIntent(runId: runId, expectedTitle: title)) {
+                            Text("Send").font(.caption.weight(.semibold))
+                        }
+                        .tint(.green)
+                        Button(intent: EditNeedsYouIntent(runId: runId)) {
+                            Text("Edit").font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            } else if state.liveState == "working" || state.liveState == "away" {
+                Text(state.liveLabel)
+                    .font(.caption)
+                    .foregroundColor(onDark ? .white.opacity(0.8) : Color("TextSecondary"))
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

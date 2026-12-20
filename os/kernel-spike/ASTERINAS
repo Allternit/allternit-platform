@@ -8,3 +8,6 @@ ASTERINAS_TAG=v0.18.0
 #   asterinas/asterinas:$(cat DOCKER_IMAGE_VERSION)
 # CI reads it from the clone, so the image always matches the tag.
 ASTERINAS_IMAGE_REPO=asterinas/asterinas
+# Checked 12-19: Docker Hub also has 0.18.0-20260618/0701/0702, but the v0.18.0 tag's
+# DOCKER_IMAGE_VERSION still names 0.18.0-20260603, so the pin stays (image matches tag).
+# The image has no OSDK preinstalled: run-asterinas.sh boot installs it from the checkout's osdk/.

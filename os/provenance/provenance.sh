@@ -6,6 +6,7 @@
 #       Private files stay in KEYDIR (never committed, never uploaded); KEYDIR/public/ holds
 #       the public halves (certs, update-pub.pem, update-pub.key = raw 32 bytes).
 #   provenance.sh sbom OUT.json --os-dir DIR --bin-dir DIR [--target vm|pc] [--kconfig F] [--llama F] [--model F] [--firmware DIR]
+#                      [--userland-lock F] [--desktop-pin F] [--gizzi-pin F]
 #       SPDX 2.3 JSON: kernel (version, tarball sha256, config hash), llama.cpp tag + commit,
 #       the GGUF sha256, each Rust binary (sha256) with its resolved crates from Cargo.lock
 #       (`cargo tree` per binary, so only crates that binary links).
@@ -14,6 +15,11 @@
 #       r8169, i915, amdgpu): checksum = sha256 of the group's sorted "sha256 path" lines, the
 #       file count in the comment, and the licence as a LicenseRef with its text and sha256 in
 #       hasExtractedLicensingInfos.
+#       Step 121 (mkimage --desktop): --userland-lock (os/userland/resolve.sh packages.lock) adds
+#       a debian-userland package (snapshot, checksum = the lock file) containing one package per
+#       lock row (.deb sha256, deb purl, source package, state ok|pruned|replaced; libudev-zero
+#       is the upstream tarball). --desktop-pin / --gizzi-pin (os/desktop/DESKTOP, GIZZI) add the
+#       released Desktop .deb and the gizzi-code tarball by version, URL and sha256.
 #   provenance.sh manifest OUTDIR KEY.pem VERSION UKI SBOM  A-VERITY A-SHA A-BYTES  B-VERITY B-SHA B-BYTES
 #       manifest-a.json/.sig and manifest-b.json/.sig. VERITY is root:salt:blocks. The JSON is
 #       compact with sorted keys; the Ed25519 signature (raw, 64 bytes) covers those exact bytes.
@@ -60,16 +66,19 @@ keygen)
 
 sbom)
   OUTF=${1:?sbom OUT.json}; shift
-  OS_DIR=""; BIN_DIR=""; KCONF=""; LLAMA=""; MODEL=""; ITARGET=vm; FWDIR=""
+  OS_DIR=""; BIN_DIR=""; KCONF=""; LLAMA=""; MODEL=""; ITARGET=vm; FWDIR=""; ULOCK=""; DPIN=""; GPIN=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --os-dir) OS_DIR=$2; shift 2 ;; --bin-dir) BIN_DIR=$2; shift 2 ;;
+      --userland-lock) ULOCK=$2; shift 2 ;; --desktop-pin) DPIN=$2; shift 2 ;; --gizzi-pin) GPIN=$2; shift 2 ;;
       --target) ITARGET=$2; shift 2 ;; --firmware) FWDIR=$2; shift 2 ;;
       --kconfig) KCONF=$2; shift 2 ;; --llama) LLAMA=$2; shift 2 ;; --model) MODEL=$2; shift 2 ;;
       *) die "sbom: unknown flag $1" ;;
     esac
   done
-  [ -n "$OS_DIR" ] && [ -n "$BIN_DIR" ] || die "sbom needs --os-dir and --bin-dir"
+  if [ -z "$OS_DIR" ] || [ -z "$BIN_DIR" ]; then
+    die "sbom needs --os-dir and --bin-dir"
+  fi
   SDE=${SOURCE_DATE_EPOCH:-0}
   CREATED=$(date -u -d "@$SDE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$SDE" +%Y-%m-%dT%H:%M:%SZ)
   COMMIT=$(git -C "$OS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
@@ -86,6 +95,7 @@ sbom)
   }
   rel() { jq -nc --arg a "$1" --arg t "$2" --arg b "$3" '{spdxElementId:$a, relationshipType:$t, relatedSpdxElement:$b}' >> "$TMP/rels"; }
 
+  # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
   . "$OS_DIR/image/kernel/VERSION"
   KCFG_SHA=$(sha "$OS_DIR/image/kernel/x86_64-$ITARGET.config")
   KC="config fragment sha256 $KCFG_SHA"
@@ -95,13 +105,17 @@ sbom)
 
   : > "$TMP/lics"
   if [ -n "$FWDIR" ]; then
-    [ -f "$FWDIR/firmware.list" ] && [ -f "$FWDIR/groups.tsv" ] || die "sbom: $FWDIR has no firmware.list / groups.tsv"
+    if ! [ -f "$FWDIR/firmware.list" ] || ! [ -f "$FWDIR/groups.tsv" ]; then
+      die "sbom: $FWDIR has no firmware.list / groups.tsv"
+    fi
+    # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
     ( . "$OS_DIR/image/firmware/LINUX_FIRMWARE"
       pkg SPDXRef-linux-firmware linux-firmware "$FW_TAG" "$FW_SHA256" "-" "kernel.org tarball $FW_URL; only the blobs of the groups below are in the image, xz-compressed, byte-identical to this tag before compression" )
     rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-linux-firmware
     while IFS="$(printf '\t')" read -r grp lic licsha cnt bytes; do
       gsum=$(awk -v g="$grp" '$3 == g {print $1 "  " $2}' "$FWDIR/firmware.list" | sha256sum | cut -d' ' -f1)
       lid="LicenseRef-linux-firmware-$grp"
+      # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
       pkg "SPDXRef-firmware-$grp" "linux-firmware-$grp" "$(. "$OS_DIR/image/firmware/LINUX_FIRMWARE"; echo "$FW_TAG")" "$gsum" "-" "$cnt blobs, $bytes bytes xz-compressed; checksum is sha256 of the sorted 'sha256  path' list; licence file $lic (sha256 $licsha)"
       # licence on the package: declared and concluded are the vendor's redistributable terms
       jq -c --arg id "SPDXRef-firmware-$grp" --arg l "$lid" \
@@ -112,15 +126,59 @@ sbom)
     done < "$FWDIR/groups.tsv"
   fi
 
+  # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
   . "$OS_DIR/model/LLAMA"
   LSUM="-"; [ -z "$LLAMA" ] || [ ! -f "$LLAMA" ] || LSUM=$(sha "$LLAMA")
   pkg SPDXRef-llama-cpp llama.cpp "$LLAMA_TAG" "$LSUM" "pkg:github/ggml-org/llama.cpp@$LLAMA_TAG" "commit $LLAMA_COMMIT; static llama-server build (checksum is the built binary)"
   rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-llama-cpp
 
   if [ -n "$MODEL" ]; then
+    # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
     . "$OS_DIR/model/MODEL"
     pkg SPDXRef-model-gguf "$(basename "$MODEL_URL")" "-" "$(sha "$MODEL")" "-" "GGUF model, url $MODEL_URL"
     rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-model-gguf
+  fi
+
+  # Step 121: userland lock rows and the Desktop / gizzi-code pins (pin files are KEY=VALUE, not sourced).
+  pin_kv() { sed -n "s/^$2=//p" "$1" | head -n1; }
+  # purl versions: percent-encode the characters purl reserves (epoch ':', '+', '/', '~').
+  purl_ver() { printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/+/%2B/g' -e 's|/|%2F|g' -e 's/~/%7E/g'; }
+  if [ -n "$ULOCK" ]; then
+    [ -s "$ULOCK" ] || die "sbom: no userland lock at $ULOCK"
+    USNAP=$(pin_kv "$OS_DIR/userland/PACKAGES" SNAPSHOT); USUITE=$(pin_kv "$OS_DIR/userland/PACKAGES" SUITE)
+    pkg SPDXRef-userland debian-userland "$USUITE-$USNAP" "$(sha "$ULOCK")" "-" \
+      "Debian $USUITE binaries from snapshot.debian.org/archive/debian/$USNAP (mmdebstrap --variant=extract); checksum is packages.lock; copyright files in /usr/share/licenses/<package>"
+    rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-userland
+    TAB=$(printf '\t')
+    while IFS="$TAB" read -r un uv us udsha ust; do
+      [ -n "$un" ] || continue
+      DEBID="SPDXRef-deb-$(printf '%s-%s' "$un" "$uv" | tr -c 'A-Za-z0-9.-' '-')"
+      if [ "$un" = libudev-zero ]; then
+        pkg "$DEBID" "$un" "$uv" "$udsha" "pkg:github/illiliti/libudev-zero@$(purl_ver "$uv")" "upstream tag tarball sha256; built in CI, replaces libudev1's library"
+      else
+        case "$ust" in
+          pruned) UC="source $us; .deb sha256; pruned: its files are removed from the image" ;;
+          replaced) UC="source $us; .deb sha256; replaced: its library is swapped for libudev-zero" ;;
+          *) UC="source $us; .deb sha256" ;;
+        esac
+        pkg "$DEBID" "$un" "$uv" "$udsha" "pkg:deb/debian/$un@$(purl_ver "$uv")?arch=amd64" "$UC"
+      fi
+      rel SPDXRef-userland CONTAINS "$DEBID"
+    done < "$ULOCK"
+  fi
+  if [ -n "$DPIN" ]; then
+    [ -f "$DPIN" ] || die "sbom: no Desktop pin at $DPIN"
+    DV=$(pin_kv "$DPIN" VERSION)
+    pkg SPDXRef-allternit-desktop allternit-desktop "$DV" "$(pin_kv "$DPIN" SHA256)" "pkg:github/Allternit/desktop@$(purl_ver "$DV")" \
+      "release asset $(pin_kv "$DPIN" URL) ($(pin_kv "$DPIN" SIZE) bytes), unpacked under /$(pin_kv "$DPIN" INSTALL_DIR); carries the allternit-ai bundle (commit in resources/build-info.json when the release has one) and allternit-api"
+    rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-allternit-desktop
+  fi
+  if [ -n "$GPIN" ]; then
+    [ -f "$GPIN" ] || die "sbom: no gizzi-code pin at $GPIN"
+    GV=$(pin_kv "$GPIN" VERSION)
+    pkg SPDXRef-gizzi-code gizzi-code "$GV" "$(pin_kv "$GPIN" SHA256)" "pkg:github/Allternit/allternit-platform@$(purl_ver "gizzi-code/$GV")" \
+      "release asset $(pin_kv "$GPIN" URL) ($(pin_kv "$GPIN" SIZE) bytes), unpacked under /opt/gizzi-code"
+    rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-gizzi-code
   fi
 
   # Rust binaries and the crates each one links, resolved by cargo (Cargo.lock) for the musl target.
