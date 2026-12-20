@@ -1,4 +1,4 @@
-# Allternit Live run contract `live_run.v1` (1.0.0)
+# Allternit Live run contract `live_run.v1` (1.1.0)
 
 One envelope per Live run, read by every surface (Desktop Island and cursors, web, phone layout, PWA, iOS, Android, Gizzi). The human contract, with field sources and privacy rules, is `handoffs/allternit-live-2026-12-19/CONTRACT.md`.
 

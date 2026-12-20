@@ -24,6 +24,15 @@
 //!   `completed` / `failed` / `cancelled` (the approver's ends as soon as the job stops waiting). The
 //!   approver's content state has `isOwner` true and, while waiting, the question fields under the same
 //!   rules as the bot activity. The requester's has none.
+//! - **Allternit Live** (`live.run.changed`, [`on_live_run`], not a stored event): the runtime forwards only
+//!   `LiveRun::relay()` (`{v, runId, state, actorCount, needsYouCount, needsYouTitle?, updatedAt}`);
+//!   [`live_relay`] keeps exactly those keys. The person's open Live run (one asking for them first, else the
+//!   latest) rides the bot activity's content state as `liveRunId`, `liveState`, `actorCount`,
+//!   `needsYouCount`, `needsYouTitle` (read by `BotActivityAttributes`). An open run makes the bot activity
+//!   active; one in `needs_you` makes it "needs approval", with `needsYouTitle` as the question (Open only:
+//!   no inline approve). A run that ends leaves the content state. Kept in memory per runtime and run: a
+//!   restart forgets them until the next change. Nothing else of a run (tasks, transcript, results, screen)
+//!   reaches the cloud or a phone.
 //! - **Widget** (`widget` tokens): `{"aps":{"content-changed":true}}` when the counts, `needsYouRows`,
 //!   `paused` or `lastRoutine` change, at most once per [`WIDGET_EVERY_SECS`] per device (a change inside the
 //!   window is sent when it ends).
@@ -95,6 +104,8 @@ pub struct Summary {
     pub loops_known: bool,
     /// What the widget shows; a change here is a widget push.
     pub widget: Value,
+    /// The person's open Live run as its relay ([`live_relay`]), when there is one.
+    pub live: Option<Value>,
 }
 
 /// Bot-activity phase. Start needs idle to active; "needs approval" is the priority-10 update.
@@ -186,13 +197,17 @@ pub fn summarize(snapshots: &[(String, Value)]) -> Summary {
 }
 
 pub fn phase(s: &Summary) -> Phase {
+    let live = s.live.as_ref().and_then(|l| text(l, "state"));
+    if live == Some("needs_you") {
+        return Phase::NeedsApproval;
+    }
     if let Some(f) = &s.focus {
         if text(f, "status") == Some("waiting_approval") || text(f, "inboxId").is_some() {
             return Phase::NeedsApproval;
         }
     }
     let focus_idle = s.focus.as_ref().is_none_or(|f| matches!(text(f, "status"), None | Some("idle" | "offline")));
-    if s.active_bots == 0 && s.attention_bots == 0 && s.pending_approvals == 0 && focus_idle {
+    if s.active_bots == 0 && s.attention_bots == 0 && s.pending_approvals == 0 && focus_idle && live.is_none() {
         Phase::Idle
     } else {
         Phase::Active
@@ -216,7 +231,14 @@ pub fn bot_content_state(s: &Summary) -> Value {
     let ph = phase(s);
     let empty = json!({});
     let f = s.focus.as_ref().unwrap_or(&empty);
-    let status = text(f, "status").unwrap_or(if ph == Phase::Idle { "idle" } else { "working" });
+    let live_asks = s.live.as_ref().is_some_and(|l| text(l, "state") == Some("needs_you"));
+    let status = text(f, "status").unwrap_or(if ph == Phase::Idle {
+        "idle"
+    } else if live_asks {
+        "waiting_approval"
+    } else {
+        "working"
+    });
     let mut m = Map::new();
     m.insert("status".into(), json!(status));
     if let Some(label) = s.activity_label.as_deref().or(label_for(status)) {
@@ -245,7 +267,15 @@ pub fn bot_content_state(s: &Summary) -> Value {
     if s.focus.is_some() {
         m.insert("othersCount".into(), json!((s.active_bots - 1).max(0)));
     }
-    if ph == Phase::NeedsApproval {
+    if let Some(l) = &s.live {
+        live_keys(&mut m, l);
+    }
+    // The Live run is the reason it asks (no snapshot focus that asks): its title, Open only.
+    let focus_asks = text(f, "status") == Some("waiting_approval") || text(f, "inboxId").is_some();
+    if ph == Phase::NeedsApproval && live_asks && !focus_asks {
+        let q = s.live.as_ref().and_then(|l| text(l, "needsYouTitle")).filter(|q| q.chars().count() <= QUESTION_MAX).unwrap_or(GENERIC_APPROVAL);
+        m.insert("question".into(), json!(q));
+    } else if ph == Phase::NeedsApproval {
         match inline_question(f) {
             Some(q) => {
                 m.insert("question".into(), json!(q));
@@ -259,6 +289,107 @@ pub fn bot_content_state(s: &Summary) -> Value {
         }
     }
     Value::Object(m)
+}
+
+// ---------------------------------------------------------------------------
+// Allternit Live relay
+// ---------------------------------------------------------------------------
+
+/// `live_run.v1` run states.
+pub const LIVE_STATES: [&str; 7] = ["listening", "working", "away", "needs_you", "done", "stopped", "error"];
+const LIVE_TERMINAL: [&str; 3] = ["done", "stopped", "error"];
+/// A Live run with no change for this long is forgotten (the Bot activity's own limit).
+pub const LIVE_STALE_SECS: i64 = MAX_ACTIVITY_SECS;
+
+/// The relay from a forwarded `live.run.changed` (`data.relay`), with exactly the `LiveRunRelay` keys:
+/// `v`, `runId`, `state`, `actorCount`, `needsYouCount`, `needsYouTitle?` (cut to 120), `updatedAt`.
+/// Anything else the event carries is dropped. `None` when it is not a valid relay.
+pub fn live_relay(data: &Value) -> Option<Value> {
+    let r = data.get("relay").filter(|r| r.is_object())?;
+    if r.get("v").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let run_id = text(r, "runId").filter(|s| !s.is_empty() && s.len() <= 128)?;
+    let state = text(r, "state").filter(|s| LIVE_STATES.contains(s))?;
+    let actors = r.get("actorCount").and_then(Value::as_u64).filter(|n| *n <= 255)?;
+    let needs = r.get("needsYouCount").and_then(Value::as_u64).filter(|n| *n <= 10_000)?;
+    let updated = text(r, "updatedAt").filter(|s| !s.is_empty() && s.len() <= 64)?;
+    let mut out = json!({ "v": 1, "runId": run_id, "state": state, "actorCount": actors, "needsYouCount": needs, "updatedAt": updated });
+    if let Some(t) = text(r, "needsYouTitle").filter(|t| !t.trim().is_empty()) {
+        out["needsYouTitle"] = json!(clip(t, 120));
+    }
+    Some(out)
+}
+
+/// The Live keys of `BotActivityAttributes.ContentState`, from one relay.
+fn live_keys(m: &mut Map<String, Value>, live: &Value) {
+    m.insert("liveRunId".into(), json!(clip(text(live, "runId").unwrap_or_default(), 128)));
+    m.insert("liveState".into(), json!(text(live, "state").unwrap_or("working")));
+    m.insert("actorCount".into(), json!(count(live, "actorCount")));
+    m.insert("needsYouCount".into(), json!(count(live, "needsYouCount")));
+    if let Some(t) = text(live, "needsYouTitle") {
+        m.insert("needsYouTitle".into(), json!(clip(t, QUESTION_MAX)));
+    }
+}
+
+/// `user` → `runtime\0runId` → (relay, when it came).
+fn live_mem() -> &'static Mutex<HashMap<String, HashMap<String, (Value, DateTime<Utc>)>>> {
+    static LIVE: OnceLock<Mutex<HashMap<String, HashMap<String, (Value, DateTime<Utc>)>>>> = OnceLock::new();
+    LIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The person's open Live run to show: the newest one asking for them, else the newest.
+pub fn live_focus(user: &str, now: DateTime<Utc>) -> Option<Value> {
+    let mut mem = live_mem().lock().expect("live relay state");
+    let runs = mem.get_mut(user)?;
+    runs.retain(|_, (_, at)| (now - *at).num_seconds() < LIVE_STALE_SECS);
+    runs.values()
+        .max_by_key(|(r, at)| (text(r, "state") == Some("needs_you"), *at))
+        .map(|(r, _)| r.clone())
+}
+
+/// Keep `relay` from `runtime_id` (an ended run is dropped). Answers the focus before and after.
+pub fn remember_live(user: &str, runtime_id: &str, relay: Value, now: DateTime<Utc>) -> (Option<Value>, Option<Value>) {
+    let before = live_focus(user, now);
+    {
+        let mut mem = live_mem().lock().expect("live relay state");
+        let runs = mem.entry(user.to_string()).or_default();
+        let key = format!("{runtime_id}\0{}", text(&relay, "runId").unwrap_or_default());
+        if text(&relay, "state").is_some_and(|s| LIVE_TERMINAL.contains(&s)) {
+            runs.remove(&key);
+        } else {
+            runs.insert(key, (relay, now));
+        }
+        if runs.is_empty() {
+            mem.remove(user);
+        }
+    }
+    (before, live_focus(user, now))
+}
+
+/// A `live.run.changed` came from `runtime_id`: keep its relay, then plan and send the bot activity update
+/// when what the phone shows changed. Does nothing for an invalid relay; sends nothing without APNs.
+pub async fn on_live_run(db: PgPool, user: String, runtime_id: String, data: Value) {
+    let Some(relay) = live_relay(&data) else { return };
+    let now = Utc::now();
+    let (before, after) = remember_live(&user, &runtime_id, relay, now);
+    if before == after || Apns::from_env().is_none() {
+        return;
+    }
+    // The snapshots did not change: plan against this runtime's stored one, with only the Live run moved.
+    let stored: Result<Option<(Value,)>, sqlx::Error> = sqlx::query_as("SELECT snapshot FROM status_snapshots WHERE user_id = $1 AND runtime_id = $2")
+        .bind(&user)
+        .bind(&runtime_id)
+        .fetch_optional(&db)
+        .await;
+    let previous = match stored {
+        Ok(row) => row.map(|(s,)| s),
+        Err(error) => return tracing::warn!("live activity: Live run planning failed: {error}"),
+    };
+    match plan_with(&db, &user, &runtime_id, previous.as_ref(), Some(before), now).await {
+        Ok(planned) => dispatch(&db, planned).await,
+        Err(error) => tracing::warn!("live activity: Live run planning failed: {error}"),
+    }
 }
 
 /// `LoopActivityAttributes.ContentState` (`iterationsCompleted`, `maxIterations`, `state`).
@@ -570,13 +701,20 @@ async fn fresh_snapshots(db: &PgPool, user: &str) -> Result<Vec<(String, Value)>
 /// `previous` (`None`: its first). Reads the stored snapshots, tokens, quiet hours and the throttle state;
 /// sends nothing.
 pub async fn plan(db: &PgPool, user: &str, runtime_id: &str, previous: Option<&Value>, now: DateTime<Utc>) -> Result<Vec<Planned>, sqlx::Error> {
+    plan_with(db, user, runtime_id, previous, None, now).await
+}
+
+/// [`plan`], where `live_before` is the Live run focus before this change (`None`: unchanged).
+pub async fn plan_with(db: &PgPool, user: &str, runtime_id: &str, previous: Option<&Value>, live_before: Option<Option<Value>>, now: DateTime<Utc>) -> Result<Vec<Planned>, sqlx::Error> {
     let snaps = fresh_snapshots(db, user).await?;
     let mut before: Vec<(String, Value)> = snaps.iter().filter(|(rt, _)| rt != runtime_id).cloned().collect();
     if let Some(p) = previous {
         before.push((runtime_id.to_string(), p.clone()));
         before.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    let (cur, prev) = (summarize(&snaps), summarize(&before));
+    let (mut cur, mut prev) = (summarize(&snaps), summarize(&before));
+    cur.live = live_focus(user, now);
+    prev.live = live_before.unwrap_or_else(|| cur.live.clone());
     let tokens: Vec<TokenRow> = sqlx::query_as("SELECT id, device_id, token, environment, kind, attributes_type, activity_key, created_at, last_ok_at FROM apns_activity_tokens WHERE user_id = $1 ORDER BY created_at")
         .bind(user)
         .fetch_all(db)
@@ -883,6 +1021,66 @@ mod tests {
 
     fn one(rt: &str, s: Value) -> Summary {
         summarize(&[(rt.to_string(), s)])
+    }
+
+    fn relay(run: &str, state: &str, needs: u64) -> Value {
+        json!({ "relay": { "v": 1, "runId": run, "state": state, "actorCount": 2, "needsYouCount": needs,
+            "needsYouTitle": "Send the invite to the team (12 people)?", "updatedAt": "2026-12-19T10:00:00Z" } })
+    }
+
+    /// Allternit Live privacy (CONTRACT.md 5): only the relay's own keys reach a phone.
+    #[test]
+    fn live_relay_keeps_only_the_relay_keys() {
+        let mut data = relay("lrun_1", "working", 0);
+        data["relay"]["task"] = json!("Typing the secret plan");
+        data["relay"]["partial"] = json!("keep it under fifteen");
+        data["run"] = json!({ "summary": "Booked it" });
+        let out = live_relay(&data).unwrap();
+        let mut keys: Vec<&String> = out.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["actorCount", "needsYouCount", "needsYouTitle", "runId", "state", "updatedAt", "v"]);
+        assert!(!out.to_string().contains("secret") && !out.to_string().contains("fifteen"));
+        // Not a relay: an unknown state, a wrong version, or a whole run instead of `relay`.
+        assert!(live_relay(&relay("lrun_1", "sleeping", 0)).is_none());
+        let mut v2 = relay("lrun_1", "working", 0);
+        v2["relay"]["v"] = json!(2);
+        assert!(live_relay(&v2).is_none());
+        assert!(live_relay(&json!({ "runId": "lrun_1", "state": "working" })).is_none());
+    }
+
+    /// The bot activity carries the open Live run under the keys `BotActivityAttributes` reads; a run that
+    /// asks makes it "needs approval" with the run's title (Open only), and an ended run leaves it.
+    #[test]
+    fn a_live_run_rides_the_bot_activity_and_its_ask_is_the_question() {
+        let (user, now) = ("u-live-relay", t("2026-12-19T10:00:00Z"));
+        let working = live_relay(&relay("lrun_a", "working", 0)).unwrap();
+        let (before, after) = remember_live(user, "rt_1", working, now);
+        assert_eq!(before, None);
+        let mut s = summarize(&[]);
+        s.live = after;
+        assert_eq!(phase(&s), Phase::Active, "an open Live run is activity even with idle snapshots");
+        let st = bot_content_state(&s);
+        assert_eq!((st["liveRunId"].as_str(), st["liveState"].as_str(), st["actorCount"].as_i64(), st["needsYouCount"].as_i64()), (Some("lrun_a"), Some("working"), Some(2), Some(0)));
+        assert!(st.get("question").is_none());
+
+        // A second run that asks wins the focus.
+        let (_, after) = remember_live(user, "rt_1", live_relay(&relay("lrun_b", "needs_you", 1)).unwrap(), now);
+        s.live = after;
+        assert_eq!(phase(&s), Phase::NeedsApproval);
+        let st = bot_content_state(&s);
+        assert_eq!(st["liveRunId"], "lrun_b");
+        assert_eq!(st["status"], "waiting_approval");
+        assert_eq!(st["question"], "Send the invite to the team (12 people)?");
+        assert_eq!(st["needsYouTitle"], "Send the invite to the team (12 people)?");
+        assert!(st.get("approveInline").is_none(), "a Live ask opens the app; never approved from the Lock Screen");
+
+        // Both end: nothing Live is left.
+        remember_live(user, "rt_1", live_relay(&relay("lrun_b", "done", 0)).unwrap(), now);
+        let (_, after) = remember_live(user, "rt_1", live_relay(&relay("lrun_a", "stopped", 0)).unwrap(), now);
+        assert_eq!(after, None);
+        s.live = after;
+        assert_eq!(phase(&s), Phase::Idle);
+        assert!(bot_content_state(&s).get("liveRunId").is_none());
     }
 
     #[test]

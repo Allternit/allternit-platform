@@ -103,6 +103,11 @@ pub enum Kind {
     /// ledger type `connector.event.received`). Shown on the feed as `app_event`;
     /// stays on this runtime (no registry name), since the cloud already has it.
     ConnectorEvent,
+    /// A Live run's phone-relevant part changed (`live_run`, ledger payload
+    /// `{run, relay}`). The forwarder sends only `relay`; cloud-api turns it
+    /// into a Bot Live Activity update, not a stored event. The Desktop feed
+    /// gets every change live (`live.run.changed` SSE), not from the ledger.
+    LiveRunChanged,
 }
 
 impl Kind {
@@ -153,6 +158,7 @@ impl Kind {
             Kind::FactoryRunCompleted => Some("factory.run.completed"),
             Kind::IntentionDue => Some("intention.due"),
             Kind::ConnectorEvent => None,
+            Kind::LiveRunChanged => Some(crate::live_run::LIVE_RUN_CHANGED),
         }
     }
 }
@@ -203,6 +209,7 @@ pub fn classify(event_type: &str, payload: &Value) -> Option<Kind> {
         "factory.run.completed" => Some(Kind::FactoryRunCompleted),
         "intention.due" => Some(Kind::IntentionDue),
         "connector.event.received" => Some(Kind::ConnectorEvent),
+        "live.run.changed" => Some(Kind::LiveRunChanged),
         _ => None,
     }
 }
@@ -296,23 +303,34 @@ async fn stream(
     // SSE events (`phone_app.pair_request` / `phone_app.pair_resolved`), live
     // only: a Desktop that reconnects reads GET /api/v1/phones/app/pair/pending.
     let mut app_phone_events = crate::phone_app::subscribe();
+    // Allternit Live: every change of the caller's runs, as a named SSE event
+    // `live.run.changed` with `{type, run}` (`run` is `LiveRun::for_ledger`).
+    // Live only; a client that reconnects reads GET /api/v1/live/runs?active=1.
+    let mut live_runs = crate::live_run::subscribe();
     let s: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> = Box::pin(async_stream::stream! {
         let mut cursor = start;
         // Wake on a ledger append (ledger_signal); the 30 s fallback covers a missed signal.
         let mut ledger = crate::ledger_signal::subscribe();
         let mut primed = false;
         loop {
-            let app_event = tokio::select! {
+            let pushed: Option<(String, String)> = tokio::select! {
                 _ = async {
                     if primed { ledger.wait(crate::ledger_signal::FALLBACK).await } else { primed = true }
                 } => None,
                 event = app_phone_events.recv() => match event {
-                    Ok(event) if event.account == uid => Some(event),
+                    Ok(event) if event.account == uid => Some((event.name.to_string(), event.data.to_string())),
+                    _ => continue,
+                },
+                change = live_runs.recv() => match change {
+                    Ok((owner, run)) if owner == uid => {
+                        let event = crate::live_run::LiveRunEvent::RunChanged { run: Box::new(run) };
+                        Some((crate::live_run::LIVE_RUN_CHANGED.to_string(), serde_json::to_string(&event).unwrap_or_default()))
+                    }
                     _ => continue,
                 },
             };
-            if let Some(event) = app_event {
-                yield Ok(Event::default().event(event.name).data(event.data.to_string()));
+            if let Some((name, data)) = pushed {
+                yield Ok(Event::default().event(name).data(data));
                 continue;
             }
             let (db, uid, after) = (db.clone(), uid.clone(), cursor);

@@ -244,6 +244,7 @@ pub async fn execute_v2(
                     note = crate::computer_block::continue_note(&outcome, &det);
                 }
             }
+            crate::computer_toolset::remember_run_display(run_id, &reply);
             let mut content = vec![text(serde_json::to_string(&reply).unwrap_or_else(|_| "{}".into()))];
             content.extend(note);
             Ok(ToolsetResult { is_error: false, content, browser_state: None, screen, error: None })
