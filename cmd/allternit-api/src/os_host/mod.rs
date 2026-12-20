@@ -9,6 +9,8 @@
 //! | `GET  /api/v1/os/network/wifi/networks` | scan results, strongest first |
 //! | `POST /api/v1/os/network/wifi/connect` | `{ssid, passphrase?, approval_token?}` |
 //! | `POST /api/v1/os/network/wifi/forget` | `{ssid, approval_token?}` |
+//! | `GET  /api/v1/os/install/disks` | target disks from `allternit-install list` (live boot only) |
+//! | `POST /api/v1/os/install` | `{target, passphrase, approval_token?}`: human-only, see [`install`] |
 //!
 //! **Auth.** The routes are merged into the protected router in `main.rs`, so they use the same
 //! `auth_middleware` as `/api/v1/kernel/*`: the Desktop's access token (or any credential that
@@ -17,7 +19,10 @@
 //! `os.network.wifi.forget`; the passphrase is not part of the checked arguments). Those names are
 //! not in the native action table yet, so the kernel classifies them `ask`: in `shadow` mode (the
 //! default) that writes a receipt and runs, in `enforce` mode the call needs an approval token.
+//! Install is the exception: it is class `irreversible` (human-only) and needs a person's
+//! presence proof first; see [`install`].
 
+pub mod install;
 pub mod network;
 
 use std::path::PathBuf;
@@ -52,7 +57,7 @@ pub fn router() -> Router<Arc<AppState>> {
     if !enabled() {
         return Router::new();
     }
-    router_with(network::system_bus(), PathBuf::from("/sys"))
+    router_with(network::system_bus(), PathBuf::from("/sys")).merge(install::router(install::InstallHost::system()))
 }
 
 fn router_with(bus: Arc<dyn IwdBus>, sys_root: PathBuf) -> Router<Arc<AppState>> {
