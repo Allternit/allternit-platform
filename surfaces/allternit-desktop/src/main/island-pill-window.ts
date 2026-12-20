@@ -14,8 +14,12 @@
  * them per sender and drops a sender's list when its page goes away.
  *
  * Allternit Live (PLAN step 7): the Island hotkey opens Live in the pill
- * (`openLive`), which keeps the pill up with no job; ⌘D switches talking and
- * typing (`setTyping`: the pill takes focus only while typing). The page
+ * (`openLive`, firing the page's LIVE_ASK_EVENT so it shows Listening), which
+ * keeps the pill up with no job; ⌘D switches talking and typing (`setTyping`).
+ * The pill accepts focus only while Live is open and expanded, so the
+ * Listening card's field can take typing; Esc there ends typing (the page
+ * closes its ask; Esc twice still stops every agent). Closed or collapsed to
+ * the capsule, it never takes focus and lets clicks through. The page
  * grows the window for its drop-down (Their screen live, needs-you) through
  * `setSize` and names the parts that take clicks through `setHitRegions`;
  * everywhere else the window lets clicks through to the app below.
@@ -38,6 +42,10 @@ const PILL_MIN = { width: 120, height: 32 };
 const PILL_MAX = { width: 460, height: 560 };
 /** At most this many click-taking rectangles (capsule, drop-down card, buttons). */
 const PILL_MAX_REGIONS = 8;
+/** ai #1818 `live-run-client.ts` LIVE_ASK_EVENT: opens the Island in Live (`detail: {mode: 'voice' | 'type'}`). */
+export const LIVE_ASK_EVENT = 'allternit:live-ask';
+/** At or under this height the pill is the bare capsule: Live is collapsed (no ask card to type in). */
+export const ISLAND_PILL_COLLAPSED_MAX_H = 64;
 /** How often the pointer is checked against the click-taking parts while the window lets clicks through. */
 export const ISLAND_PILL_HIT_POLL_MS = 50;
 /** How long the receipt stays after the last live job ends. */
@@ -265,18 +273,56 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
     }
   }
 
+  /**
+   * The pill takes focus only while Live is open and expanded (the Listening
+   * card with its field is showing), so a click in the field can type. Closed
+   * or collapsed: it never takes focus again and lets clicks through.
+   */
+  function syncFocusable(): void {
+    if (!alive()) return;
+    const want = liveOpen && size.height > ISLAND_PILL_COLLAPSED_MAX_H;
+    if (!want && typingOn) typingOn = false;
+    win!.setFocusable(want);
+    applyHit();
+  }
+
+  /** Fire the page's LIVE_ASK_EVENT in its own world (ai IslandPill mounts useLiveAskEvent). */
+  function dispatchAsk(mode: 'voice' | 'type'): void {
+    if (!alive()) return;
+    const w = win!;
+    const js = `window.dispatchEvent(new CustomEvent(${JSON.stringify(LIVE_ASK_EVENT)}, { detail: { mode: ${JSON.stringify(mode)} } }))`;
+    const fire = () => { if (!w.isDestroyed()) void w.webContents.executeJavaScript(js).catch(() => {}); };
+    if (w.webContents.isLoading()) {
+      // A fresh page mounts its listener after load: fire again shortly after (opening is idempotent).
+      w.webContents.once('did-finish-load', () => { fire(); setTimeout(fire, 800); });
+    } else {
+      fire();
+    }
+  }
+
+  /** ⌘D / the page: typing on takes focus for the Listening card's field; off gives it back. */
   function setTyping(next: boolean): void {
     if (!alive() || (next && !liveOpen)) return;
     typingOn = next;
     const w = win!;
-    // The pill never takes focus, except while the person types into Live.
-    w.setFocusable(next);
     if (next) {
+      w.setFocusable(true);
       w.setIgnoreMouseEvents(false);
       passThrough = false;
       w.focus();
       w.webContents.focus();
+    } else if (w.isFocused()) {
+      w.blur(); // Talking again: keys go back to the app below.
     }
+    dispatchAsk(next ? 'type' : 'voice');
+    applyHit();
+    sendLive();
+  }
+
+  /** Typing ends without touching the ask (Esc in the field, focus left): keys go back to the app below. */
+  function endTyping(): void {
+    if (!typingOn) return;
+    typingOn = false;
     applyHit();
     sendLive();
   }
@@ -323,6 +369,17 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       next.hide();
     });
     next.on('closed', () => { if (win === next) win = null; });
+    // A click in the Listening card's field focuses the pill: that is typing.
+    next.on('focus', () => { if (liveOpen && !typingOn) { typingOn = true; applyHit(); sendLive(); } });
+    next.on('blur', () => endTyping());
+    // Esc in the field ends typing (the page closes its ask); never preventDefault, so
+    // live-native still counts it toward Esc twice, which stops every agent.
+    next.webContents.on('before-input-event', (_event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && typingOn) {
+        endTyping();
+        if (next.isFocused()) next.blur();
+      }
+    });
     void next.loadURL(pillUrl());
     return next;
   }
@@ -381,6 +438,8 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       size = next;
       const at = bounds();
       if (at && win!.isVisible()) win!.setBounds(at);
+      // Live collapsed to the capsule (or expanded again): focus follows.
+      if (liveOpen) syncFocusable();
     },
     liveJobs,
     hasWindow: () => deps.platform !== 'linux' || linuxIslandPillMode(deps.linuxBackend) === 'window',
@@ -401,13 +460,18 @@ export function createIslandPillWindow(deps: IslandPillWindowDeps): IslandPillWi
       if (!deps.enabled() || !bounds()) return false;
       liveOpen = true;
       recompute();
+      // Listening: the page opens its ask; the window may take focus for the field.
+      dispatchAsk('voice');
+      syncFocusable();
       sendLive();
       return alive();
     },
     closeLive() {
       if (!liveOpen) return;
       liveOpen = false;
-      if (typingOn) setTyping(false);
+      typingOn = false;
+      if (alive() && win!.isFocused()) win!.blur();
+      syncFocusable();
       sendLive();
       recompute();
     },
