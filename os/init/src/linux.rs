@@ -424,7 +424,7 @@ fn set_action(r: Request) {
         Request::Reboot => ACT_REBOOT,
         Request::Suspend => ACT_SUSPEND,
         // Never a power action; handle_control runs it on its own thread.
-        Request::Install { .. } | Request::Update { .. } => return,
+        Request::Install { .. } | Request::Update { .. } | Request::Pack { .. } | Request::PackPause => return,
     };
     ACTION.store(a, Ordering::SeqCst);
 }
