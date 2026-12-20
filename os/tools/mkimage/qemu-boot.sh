@@ -144,7 +144,7 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   if ! [ "$MODE" = uki ] || ! [ "${DESKTOP:-0}" = 1 ]; then
     echo "--desktop needs the mkimage --desktop disk (boot.env MODE=uki, DESKTOP=1)" >&2; exit 2
   fi
-  if ! [ -z "$CORRUPT" ] || ! [ "$BAD_UPDATE" -eq 0 ] || ! [ "$REFUSED" -eq 0 ] || ! [ "$UNSIGNED" -eq 0 ]; then
+  if [ -n "$CORRUPT" ] || ! [ "$BAD_UPDATE" -eq 0 ] || ! [ "$REFUSED" -eq 0 ] || ! [ "$UNSIGNED" -eq 0 ]; then
     echo "--desktop is a good boot only" >&2; exit 2
   fi
   command -v python3 >/dev/null 2>&1 || { echo "--desktop needs python3 (QMP screendump, PNG)" >&2; exit 2; }

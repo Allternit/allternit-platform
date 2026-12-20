@@ -25,7 +25,7 @@ SNAPSHOT=$(kv SNAPSHOT); SUITE=$(kv SUITE); ARCH=$(kv ARCH)
 ZV=$(kv LIBUDEV_ZERO_VERSION); ZURL=$(kv LIBUDEV_ZERO_URL); ZSHA=$(kv LIBUDEV_ZERO_SHA256)
 PKGS=$(awk '$1=="pkg"{print $2}' "$PKGFILE" | paste -sd, -)
 PRUNE=$(awk '$1=="prune"{print $2}' "$PKGFILE")
-if ! [ -n "$SNAPSHOT" ] || ! [ -n "$PKGS" ]; then
+if [ -z "$SNAPSHOT" ] || [ -z "$PKGS" ]; then
   echo "resolve.sh: bad PACKAGES" >&2; exit 2
 fi
 

@@ -115,10 +115,10 @@ DESKTOP_UID=903
 GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107; GID_NETDEV=108
 DESKTOP_TOML="$OS_DIR/desktop/init.desktop.toml"
 if [ "$DESKTOP" -eq 1 ]; then
-  if ! [ -n "$USERLAND" ] || ! [ -d "$USERLAND/tree" ] || ! [ -f "$USERLAND/packages.lock" ]; then
+  if [ -z "$USERLAND" ] || ! [ -d "$USERLAND/tree" ] || ! [ -f "$USERLAND/packages.lock" ]; then
     die "--desktop needs --userland DIR (os/userland/resolve.sh output: DIR/tree, DIR/packages.lock)"
   fi
-  if ! [ -n "$DESKTOP_DIR" ] || ! [ -d "$DESKTOP_DIR/desktop" ] || ! [ -d "$DESKTOP_DIR/gizzi" ]; then
+  if [ -z "$DESKTOP_DIR" ] || ! [ -d "$DESKTOP_DIR/desktop" ] || ! [ -d "$DESKTOP_DIR/gizzi" ]; then
     die "--desktop needs --desktop-dir DIR (os/desktop/fetch.sh output: DIR/desktop, DIR/gizzi)"
   fi
   USERLAND=$(cd "$USERLAND" && pwd); DESKTOP_DIR=$(cd "$DESKTOP_DIR" && pwd)

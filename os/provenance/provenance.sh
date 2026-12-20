@@ -76,7 +76,7 @@ sbom)
       *) die "sbom: unknown flag $1" ;;
     esac
   done
-  if ! [ -n "$OS_DIR" ] || ! [ -n "$BIN_DIR" ]; then
+  if [ -z "$OS_DIR" ] || [ -z "$BIN_DIR" ]; then
     die "sbom needs --os-dir and --bin-dir"
   fi
   SDE=${SOURCE_DATE_EPOCH:-0}
