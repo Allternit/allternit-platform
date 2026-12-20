@@ -150,6 +150,27 @@ line (the CI channel at http://10.0.2.2, step 149). HTTP is `ureq` with rustls a
 roots; zstd is the `zstd` crate (C library built by the musl cc). `--fetch` does not take
 `--uki`: kernel updates still use the file form.
 
+### CI gate: network update (step 149)
+
+The `boot-netupdate` job in `os-image.yml` builds the vm image with
+`mkimage --version 1 --ci-net-update http://10.0.2.2:8099` (the UKI command line gets
+`allternit.ci=1 allternit.ci.netupdate=<url>`; `--version N` sets the manifest version as the
+monotonic integer `--fetch` compares, default `os-<commit>`). Init honours `allternit.ci.netupdate`
+only together with `allternit.ci=1`: once, 5 s after READY, it runs
+`allternit-update --fetch ci --base <url>` and reboots when that succeeds. `qemu-boot.sh --net-update`
+then serves channel `ci` with `python3 -m http.server` on 127.0.0.1 (the guest sees it at
+10.0.2.2, QEMU user networking). Version 2 is slot B as built (so the dm-verity root on the UKI
+still matches) with the manifest version raised to 2 and re-signed with the TEST update key,
+zstd-compressed and split into 64 MiB parts, plus `latest.json`. Three boots of one disk copy:
+
+1. slot a active + confirmed: `update: fetched version=2`, then the guest reboots.
+2. `slot: booting slot=b`, `verity: ok slot=b`, `slot: confirmed slot=b`.
+3. the channel now serves version 1: `update: refused reason=rollback`, slot b stays active.
+
+Serial logs: `serial-net-update-{1,2,3}.log` (artifact `os-serial-log-netupdate`). Needs `zstd`,
+`jq`, `openssl`, `python3`, `curl` on the runner. Not checked: https, the TPM NV counter, real
+network hardware.
+
 ## LUKS2 state: TEST KEY WARNING
 
 **The state key is a TEST ONLY key and protects nothing.** mkimage.sh makes a random 64-byte

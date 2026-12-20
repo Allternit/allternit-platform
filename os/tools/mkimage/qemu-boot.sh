@@ -6,6 +6,7 @@
 #   qemu-boot.sh [--out DIR] --refused-update   allternit-update refuses unsigned/mismatched updates (step 31)
 #   qemu-boot.sh [--out DIR] --unsigned-uki     enforcing Secure Boot refuses an unsigned UKI (step 31)
 #   qemu-boot.sh [--out DIR] --disk-bus ahci|nvme|usb|virtio   PC image only (boot.env TARGET=pc, step 32)
+#   qemu-boot.sh [--out DIR] --net-update       allternit-update --fetch over http, boots b, refuses a rollback (step 149)
 #   qemu-boot.sh [--out DIR] --desktop          mkimage --desktop image: READY, then a screendump (step 121)
 #
 # PC image (mkimage --target pc): the good boot runs on emulated PC hardware instead of virtio:
@@ -78,6 +79,8 @@ REFUSED=0
 UNSIGNED=0
 BUS=""
 DESKTOP_RUN=0
+NET_UPDATE=0
+NET_PHASE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT=$2; shift 2 ;;
@@ -87,6 +90,8 @@ while [ $# -gt 0 ]; do
     --unsigned-uki) UNSIGNED=1; shift ;;
     --disk-bus) BUS=$2; shift 2 ;;
     --desktop) DESKTOP_RUN=1; shift ;;
+    --net-update) NET_UPDATE=1; shift ;;
+    --net-phase) NET_PHASE=$2; shift 2 ;;
     *) echo "unknown flag $1" >&2; exit 2 ;;
   esac
 done
@@ -190,6 +195,71 @@ if [ "$REFUSED" -eq 1 ]; then
   exit "$FAILED"
 fi
 
+# --net-update (step 149): the image was built with `mkimage --ci-net-update http://10.0.2.2:PORT
+# --version 1` (boot.env NETUPDATE_URL). The runner serves a channel "ci" with python http.server on
+# 127.0.0.1:PORT (QEMU user networking reaches it as 10.0.2.2). N+1 is slot B as built (so its
+# dm-verity root, already on the UKI command line, still matches) with the manifest version raised
+# to 2 and re-signed with the TEST update key, zstd-compressed and split into parts. Three boots of
+# one disk copy (internal --net-phase 1|2|3):
+#   1  a active + confirmed: init runs the fetch once after READY ("update: fetched version=2"),
+#      reboots; QEMU exits (-no-reboot)
+#   2  boots b ("slot: booting slot=b", verity ok, "slot: confirmed slot=b"); the channel still
+#      serves 2, so the boot's own fetch is a no-op refusal
+#   3  the channel now serves version 1, lower than the running 2: "update: refused reason=rollback"
+if [ "$NET_UPDATE" -eq 1 ]; then
+  [ "$MODE" = uki ] || { echo "--net-update needs the UKI disk" >&2; exit 2; }
+  [ -n "${NETUPDATE_URL:-}" ] || { echo "--net-update needs an image built with mkimage --ci-net-update (boot.env NETUPDATE_URL)" >&2; exit 2; }
+  for t in zstd split jq openssl python3 curl; do
+    command -v "$t" >/dev/null 2>&1 || { echo "--net-update needs $t" >&2; exit 2; }
+  done
+  PORT=${NETUPDATE_URL##*:}; PORT=${PORT%%/*}
+  case "$PORT" in ''|*[!0-9]*) echo "cannot read a port from NETUPDATE_URL=$NETUPDATE_URL" >&2; exit 2 ;; esac
+  NDISK="$OUT/allternit-os-net-update.img"
+  NWORK="$OUT/net-update-work"; SRV="$NWORK/srv"; CH="$SRV/ci"
+  rm -rf "$NWORK"; mkdir -p "$CH"
+  copy_disk "$NDISK"
+  set_state "$NDISK" a 0 1
+  NEW_B="$NWORK/system-b.img"
+  dd if="$DISK" of="$NEW_B" bs=1M skip="$SYS_B_OFF_MB" count="$SLOT_MB" 2>/dev/null
+  truncate -s "$(jq -r .image_bytes "$PROV_DIR/manifest-b.json")" "$NEW_B"
+  IMG_SHA=$(sha256sum "$NEW_B" | cut -d' ' -f1)
+  [ "$IMG_SHA" = "$(jq -r .image_sha256 "$PROV_DIR/manifest-b.json")" ] || { echo "boot: slot B on the disk does not match manifest-b.json" >&2; exit 2; }
+  # Signed manifest, version 2 (the built one is version 1; mkimage --version 1).
+  jq -Sc '.version="2"' "$PROV_DIR/manifest-b.json" | tr -d '\n' > "$CH/manifest-b.json"
+  openssl pkeyutl -sign -inkey "${KEYS_DIR:-$OUT/keys}/update-sign.pem" -rawin -in "$CH/manifest-b.json" -out "$CH/manifest-b.sig" \
+    || { echo "boot: could not sign the version 2 manifest" >&2; exit 2; }
+  zstd -q -c "$NEW_B" | split -b 67108864 -d -a 3 - "$CH/system-b.img.zst." || { echo "boot: zstd/split failed" >&2; exit 2; }
+  rm -f "$NEW_B"
+  PARTS="[]"
+  for f in "$CH"/system-b.img.zst.*; do
+    PARTS=$(printf '%s' "$PARTS" | jq -c --arg u "$(basename "$f")" --arg h "$(sha256sum "$f" | cut -d' ' -f1)" --argjson n "$(wc -c < "$f" | tr -d ' ')" '. + [{url:$u, sha256:$h, size:$n}]')
+  done
+  write_latest() { # VERSION
+    jq -nc --argjson v "$1" --argjson p "$PARTS" '{version:$v, manifest_url:"manifest-b.json", sig_url:"manifest-b.sig", parts:$p}' > "$CH/latest.json"
+  }
+  write_latest 2
+  echo "boot: net-update channel: $(ls "$CH" | tr '\n' ' ')"
+  python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SRV" > "$NWORK/http.log" 2>&1 &
+  HPID=$!
+  T=0; until curl -fs "http://127.0.0.1:$PORT/ci/latest.json" >/dev/null 2>&1; do
+    T=$((T + 1)); [ "$T" -lt 20 ] || { echo "boot: http.server did not come up on $PORT" >&2; kill "$HPID" 2>/dev/null; exit 2; }
+    sleep 1
+  done
+  NFAIL=0
+  sh "$0" --out "$OUT" --net-phase 1 || NFAIL=1
+  [ "$NFAIL" -ne 0 ] || sh "$0" --out "$OUT" --net-phase 2 || NFAIL=1
+  if [ "$NFAIL" -eq 0 ]; then
+    write_latest 1
+    sh "$0" --out "$OUT" --net-phase 3 || NFAIL=1
+  fi
+  kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+  cp "$NWORK/http.log" "$OUT/net-update-http.log" 2>/dev/null
+  rm -rf "$NWORK" "$NDISK"
+  echo "boot: net-update verdict=$([ "$NFAIL" -eq 0 ] && echo ok || echo FAIL)"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### os-image net update (step 149): $([ "$NFAIL" -eq 0 ] && echo ok || echo FAIL)" >> "$GITHUB_STEP_SUMMARY"
+  exit "$NFAIL"
+fi
+
 if [ "$UNSIGNED" -eq 1 ]; then
   [ "$MODE" = uki ] && [ "${SECUREBOOT:-0}" = 1 ] || { echo "--unsigned-uki needs the UKI disk with Secure Boot (boot.env)" >&2; exit 2; }
   BAD="$OUT/allternit-os-unsigned-uki.img"
@@ -216,6 +286,17 @@ elif [ -n "$CORRUPT" ]; then
   LOG="$OUT/serial-bad-$CORRUPT.log"
   REQUIRED="${SB}verity: FAIL slot=$CORRUPT|slot: fallback from=$CORRUPT to=$OTHER reason=verity|verity: ok slot=$OTHER|state: luks open ok|ALLTERNIT-OS READY kernel-interface=1"
   FORBID="verity: ok slot=$CORRUPT"
+elif [ -n "$NET_PHASE" ]; then
+  # Internal: one boot of the --net-update disk (the disk persists between phases).
+  DISK="$OUT/allternit-os-net-update.img"
+  LOG="$OUT/serial-net-update-$NET_PHASE.log"
+  case "$NET_PHASE" in
+    1) REQUIRED="${SB}slot: booting slot=a|ALLTERNIT-OS READY kernel-interface=1|update: fetched version=2|ci: network update installed, rebooting" ;;
+    2) REQUIRED="${SB}slot: booting slot=b|manifest: ok slot=b|verity: ok slot=b|state: luks open ok|ALLTERNIT-OS READY kernel-interface=1|slot: confirmed slot=b" ;;
+    3) REQUIRED="${SB}slot: booting slot=b|ALLTERNIT-OS READY kernel-interface=1|update: refused reason=rollback" ;;
+    *) echo "--net-phase takes 1, 2 or 3" >&2; exit 2 ;;
+  esac
+  FORBID="verity: FAIL"
 elif [ "$BAD_UPDATE" -eq 1 ]; then
   [ "$MODE" = uki ] || { echo "--bad-update needs the UKI disk (MODE=uki)" >&2; exit 2; }
   [ -x "${UPDATE_BIN:-}" ] || { echo "no allternit-update at ${UPDATE_BIN:-<unset>} (boot.env UPDATE_BIN)" >&2; exit 2; }
@@ -580,6 +661,11 @@ while [ "$T" -lt "$LIMIT" ]; do
   kill -0 "$QPID" 2>/dev/null || { RESULT=exited; break; }
   sleep 1; T=$((T + 1))
 done
+if [ "$NET_PHASE" = 1 ] && [ "$RESULT" = ok ]; then
+  # init is rebooting into b: QEMU (-no-reboot) must exit by itself, so the boot state is final.
+  W=0; while kill -0 "$QPID" 2>/dev/null && [ "$W" -lt 90 ]; do sleep 1; W=$((W + 1)); done
+  kill -0 "$QPID" 2>/dev/null && RESULT="guest did not reboot after the update"
+fi
 if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
   # Suspend first (the screens are taken after the resume), the power key last.
@@ -602,6 +688,21 @@ grep -q 'Kernel panic' "$LOG" && RESULT=panic
 forbidden && RESULT="forbidden ($FORBID)"
 [ "$RESULT" = ok ] || echo "boot: $(first_missing)"
 
+if [ -n "$NET_PHASE" ]; then
+  if [ "$RESULT" = ok ]; then
+    AFTER=$(get_state "$DISK"); echo "boot: boot state after phase $NET_PHASE:"; echo "$AFTER"
+    case "$NET_PHASE" in
+      1) echo "$AFTER" | grep -q '^active=b' && echo "$AFTER" | grep -q '^confirmed=0' || RESULT="boot state not b active + unconfirmed" ;;
+      *) echo "$AFTER" | grep -q '^active=b' && echo "$AFTER" | grep -q '^confirmed=1' || RESULT="boot state not b active + confirmed" ;;
+    esac
+  fi
+  echo "boot: net-update phase $NET_PHASE verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image net update phase $NET_PHASE (step 149)"; echo; echo "- result: $RESULT after ${T}s";
+    grep -E 'secureboot:|manifest:|slot:|verity:|update:|ci:' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
 if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
   if [ "$BAD_UPDATE" -eq 1 ] && [ "$RESULT" = ok ]; then
     AFTER=$(get_state "$DISK")
