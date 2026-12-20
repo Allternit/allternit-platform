@@ -413,7 +413,7 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
     fi
     [ -e "$SEED/lib64" ] || [ -L "$SEED/lib64" ] || ln -s usr/lib64 "$SEED/lib64"
     [ -e "$SEED/usr/bin/sh" ] || [ -L "$SEED/usr/bin/sh" ] || ln -s dash "$SEED/usr/bin/sh"
-    for b in usr/bin/dash usr/bin/cage usr/bin/seatd usr/bin/dbus-daemon usr/bin/python3 \
+    for b in usr/bin/dash usr/bin/cage usr/sbin/seatd usr/bin/dbus-daemon usr/bin/python3 \
              usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done

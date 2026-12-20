@@ -105,7 +105,7 @@ after = ["chrony"]
 # SEATD_VTBOUND=0: the vm kernel has no VT (CONFIG_VT=n).
 [[service]]
 name = "seatd"
-path = "/usr/bin/seatd"
+path = "/usr/sbin/seatd"
 args = ["-g", "seat"]
 uid = 0
 gid = 0
