@@ -6,9 +6,21 @@ import {
   updateSettingsForSource,
 } from '../../utils/settings/settings.js'
 
-export const call: LocalCommandCall = async () => {
+import { localSpeechUrl, setSpokenReplies } from '../../services/localReplies.js'
+
+export const call: LocalCommandCall = async args => {
+  const mode = args.trim().toLowerCase()
+  if (mode === 'tts' || mode === 'text') {
+    if (mode === 'tts' && !localSpeechUrl()) return { type: 'text', value: 'Spoken replies require a loopback Speech service.' }
+    setSpokenReplies(mode === 'tts')
+    return { type: 'text', value: mode === 'tts'
+      ? 'Short replies will play aloud in this session using local Speech and ffplay. Use /voice text to stop.'
+      : 'Spoken replies off.' }
+  }
+  if (mode && mode !== 'on' && mode !== 'off') return { type: 'text', value: 'Use /voice on, off, tts or text.' }
+  if (mode === 'off') setSpokenReplies(false)
   const current = getInitialSettings().voiceEnabled === true
-  const next = !current
+  const next = mode ? mode === 'on' : !current
   const result = updateSettingsForSource('userSettings', {
     voiceEnabled: next,
   })
@@ -35,6 +47,6 @@ export const call: LocalCommandCall = async () => {
   return {
     type: 'text',
     value:
-      'Voice dictation on. Hold Ctrl+Space (or F8) to talk. Speech stays on this machine.',
+      'Voice dictation on. Hold Ctrl+Space (or F8) to talk. Speech uses the configured Speech service.',
   }
 }

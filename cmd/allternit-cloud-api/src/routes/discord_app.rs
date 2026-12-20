@@ -1191,7 +1191,7 @@ impl Card {
             if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES || total > MAX_TOTAL_FILE_BYTES {
                 return Err(SendError::Invalid("attachment_too_large"));
             }
-            decoded.push(CardFile { filename: f.filename.chars().take(100).collect(), mime: f.mime_type.clone().filter(|m| m.starts_with("image/")).unwrap_or_else(|| "application/octet-stream".into()), bytes });
+            decoded.push(CardFile { filename: f.filename.chars().take(100).collect(), mime: f.mime_type.clone().filter(|m| m.starts_with("image/") || (m == "audio/ogg" && bytes.starts_with(b"OggS"))).unwrap_or_else(|| "application/octet-stream".into()), bytes });
         }
         if components.is_none() && decoded.is_empty() {
             return Ok(None);

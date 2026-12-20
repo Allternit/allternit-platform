@@ -36,6 +36,51 @@ offline or remove phone-carrier costs.
 An unavailable model, unsupported language or exhausted allowance is reported.
 Speech does not silently substitute English or start a paid provider.
 
+## Dictating a draft
+
+In chat, thread and bot composers, press the microphone to dictate. On supported
+sessions, interim words appear in italics until the recognizer finishes a phrase.
+Finished phrases go into your editable draft. Stop to finish the last phrase.
+Cancel drops the pending phrase. If an unfinished transcript appears after a
+recognition error, choose **Add to draft** or **Discard**. Review the text before
+you send it. Older Desktop versions can transcribe only after recording stops.
+
+The Desktop composer listens locally. On the web, including the installed phone
+app, all three choices with OpenAI listening use paid transcription. **OpenAI replies only** and
+**Your own ElevenLabs** keep dictation on the device. Connecting a key alone
+does not select a paid route. Normal assistant usage still applies.
+
+### Recover a phrase
+
+When **Retry locally** appears, it runs recognition again on this device without
+opening the microphone. You may need a local model download. Desktop and web
+can keep up to 60 seconds of unfinished audio. iPhone supports one local retry
+for compatible mono captures up to 60 seconds. Android can retry a failed
+phrase up to 20 seconds when you selected the installed English Allternit pack.
+Android system recognition has no audio replay. The recovery option expires
+after five minutes. Discard it or leave the composer to release the recording.
+
+## Gizzi Code terminal
+
+Use `/voice on` for hold-to-talk dictation. Hold Ctrl+Space or F8, then release
+to transcribe with the configured Speech service. It defaults to this computer.
+Use `/voice tts` to play short assistant replies for this terminal session. Playback
+requires local Speech and `ffplay`. Text stays visible, including long replies
+and fenced code that playback skips. Use `/voice text` to silence replies or
+`/voice off` to stop both. Terminal playback leaves model instructions unchanged.
+
+## Channel voice notes
+
+An operator can [enable speech per conversation](/surfaces/speech#channel-voice-notes)
+on Telegram, Discord or WhatsApp Business. Send one English Ogg/Opus note up to
+five minutes and 16 MiB. The conversation's runtime receives the recording and
+the bot receives its transcript with any caption. If transcription fails, send
+a shorter note or type the message. Normal channel and attachment policies apply.
+
+Short replies can arrive as Telegram voice notes, playable Discord attachments
+or WhatsApp audio messages. WhatsApp Business delivery depends on the conversation
+window. Cards and longer replies stay in text.
+
 ## Existing links and settings
 
 Existing voice settings and translation links continue to work. Their stored keys,

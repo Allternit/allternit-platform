@@ -29,7 +29,7 @@ The bar shows:
 
 - **The Allternit mark**, or the bot's own avatar when you talk with a bot. It moves to show what's happening: listening, thinking, or speaking.
 - **A status line**: "Listening", "Thinking…", or while the bot talks, "Talk any time. Start speaking to interrupt."
-- **Where voice runs**: "Voice on this device", "Voice on your OpenAI account" or "Voice by your ElevenLabs account".
+- **Where voice runs**: shows who listens and who reads replies. Connecting a key leaves the current choice in place.
 - **Mute**, **Type instead** (ends voice and puts you back in the message box), the **full-screen** button, and **End voice**.
 
 While you talk, your words appear in a dashed bubble at the bottom of the thread ("Hearing you…"). When you finish, your message is sent and labeled **Spoken** in the thread.
@@ -76,10 +76,13 @@ In the phone layout's text box, the **mic** button sits to the left of the voice
 
 ### Where voice runs
 
-Allternit doesn't run voice on its own servers. Voice runs on your device, or on your own OpenAI or ElevenLabs account if you connect one.
+You don't need a paid speech API key for on-device dictation or spoken replies on supported devices. You may need a one-time model download. Normal chat usage still applies. Saving a key does not switch Automatic to a paid provider.
 
 - **Automatic (recommended)**: voice runs on this device once its voice engine is ready. It's free, and your audio stays on this device.
 - **This device**: the same, chosen on purpose. In a browser, this starts the one-time voice download if it hasn't happened yet.
+- **OpenAI replies only** keeps listening on this device. OpenAI receives the reply text and bills your account for speech.
+- **OpenAI listening only** sends audio to OpenAI for paid transcription. Replies use a local voice.
+- **OpenAI listening and ElevenLabs replies** sends audio to OpenAI and reply text to ElevenLabs. Each bills your account separately.
 - **Your own OpenAI**: OpenAI Realtime listens to you and OpenAI speech reads the replies, using your own OpenAI account. Easier on slower devices. OpenAI bills you directly.
 - **Your own ElevenLabs**: an ElevenLabs voice reads the replies, using your own ElevenLabs account. Listening stays on this device. ElevenLabs bills you directly.
 
@@ -89,7 +92,7 @@ In the Allternit iPhone app, **Automatic** and **This device** run on the phone:
 
 ### Your own provider
 
-Optional. Connect your **OpenAI** or **ElevenLabs** account, then choose **Your own OpenAI** or **Your own ElevenLabs** under **Where voice runs**. You don't type a voice ID: for ElevenLabs you pick a voice from a list with samples.
+Optional. Connect your **OpenAI** or **ElevenLabs** account, then choose the desired listening and reply combination under **Where voice runs**. You don't type a voice ID: for ElevenLabs you pick a voice from a list with samples.
 
 **Connect** (web, Desktop, the phone app at m.allternit.com and the iPhone app):
 
@@ -97,9 +100,9 @@ Optional. Connect your **OpenAI** or **ElevenLabs** account, then choose **Your 
 2. Create a key there and copy it.
 3. Back in Allternit, tap **Paste**. On iPhone this is the system Paste button, so iOS doesn't ask for permission. On Desktop and the web it is a Paste button in the app. If pasting doesn't work, tap **Type it instead**.
 4. Allternit checks the key with the vendor. You see one of three results: **Connected** with your plan; **Restricted key**, which means the key works but the vendor hides some details such as your plan; or a message that the vendor rejected the key.
-5. A successful Connect turns that voice on. For ElevenLabs, pick a voice from the list and play its sample. If the list can't load, **Enter voice ID** is still there. Without a voice, replies use Rachel, a voice every ElevenLabs account has.
+5. Connecting or scanning a key leaves your current route unchanged. Select a route in **Settings › Speech › Where voice runs** to use the key. For ElevenLabs, pick a voice from the list and play its sample. If the list can't load, **Enter voice ID** is still there. Without a voice, replies use Rachel, a voice every ElevenLabs account has.
 
-On Android, use the phone app at m.allternit.com; it works the same way.
+On Android, open **Settings › Speech** and select the listening and reply combination. Push-to-talk on Android and iPhone uses the phone’s speech system.
 
 **Send to my phone (QR code).** Set a key up once and move it to your phone without typing it:
 
@@ -111,8 +114,6 @@ On Android, use the phone app at m.allternit.com; it works the same way.
 On an older iPhone build, hold the phone on the second code that the computer shows.
 
 The key is end-to-end encrypted between your devices. It goes through Allternit only in that form, and Allternit can't read it. The 6-digit check is what keeps it safe, so don't tap **Codes match** unless the digits are the same. You need to be signed in on both devices, and the code expires after 2 minutes. Sending from the iPhone to a computer isn't available: use **Save to my Allternit account** or **Connect** on the computer instead.
-
-**Save to my Allternit account** or **Connect** on the computer instead.
 
 **Save to my Allternit account** is off by default. Turn it on and your keys are stored, encrypted, in your Allternit account, so your other signed-in devices get them without Connect or a QR code.
 
@@ -151,10 +152,10 @@ Everything in the iPhone voice is under permissive licences (Kokoro and its voic
 When voice runs on this device, **Automatic (system when available)** turns your speech into text with your device's own recognizer where it is good and private, and with Allternit's recognizer (Moonshine) everywhere else. **Allternit on-device** always uses Allternit's.
 
 - **iPhone and iPad app**: Automatic uses Apple's on-device speech recognition, in your device's language. On iOS 26 and later the first conversation may download Apple's speech model in the background; until it's ready, Allternit's recognizer listens. The first time, iOS asks to allow Speech Recognition on iOS 17 to 25. Audio never leaves the phone.
-- **Safari and iPhone/iPad browsers**: Automatic uses Safari's built-in speech recognition (Apple's speech engine) and shows your words as you talk. Apple decides whether Safari recognizes speech on the device or on Apple's servers.
+- **Safari and iPhone/iPad browsers**: Automatic uses Safari's built-in recognition only when the browser supports local processing. Otherwise Allternit's local model handles listening.
 - **Chrome, Edge, Firefox and the Desktop app** always use Allternit's recognizer. Chrome and Edge's built-in recognition sends audio to Google, so Allternit doesn't use it. The option isn't shown there.
 
-If the system recognizer is turned off, denied permission or stops working, voice switches to Allternit's recognizer for the rest of the conversation without interrupting you. Replies are always read by Allternit's own voice.
+If the system recognizer is turned off, denied permission or stops working, voice switches to Allternit's recognizer for the rest of the conversation without interrupting you. Your selected reply provider still reads replies.
 
 ### Voice
 

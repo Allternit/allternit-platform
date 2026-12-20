@@ -45,6 +45,9 @@ use crate::{ApiError, ApiState};
 
 type HmacSha256 = Hmac<Sha256>;
 
+#[path = "../../../../contracts/speech/whatsapp.rs"]
+mod whatsapp_speech;
+
 pub const GRAPH_BASE: &str = "https://graph.facebook.com/v25.0";
 /// Meta's customer service window.
 pub const WINDOW_HOURS: i64 = 24;
@@ -56,6 +59,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/channels/whatsapp/accounts", axum::routing::get(accounts))
         .route("/channels/whatsapp/signup", axum::routing::get(signup_page))
         .route("/channels/whatsapp/signup/complete", post(signup_complete))
+        .route("/api/v1/channels/whatsapp/audio", axum::routing::get(audio))
         .route("/api/v1/channels/whatsapp/send", post(send))
 }
 
@@ -653,6 +657,8 @@ pub(crate) async fn list_accounts(db: &sqlx::PgPool, cfg: &MetaConfig, user: &st
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendBody {
+    #[serde(default)]
+    audio_base64: Option<String>,
     phone_number_id: String,
     to: String,
     text: Option<String>,
@@ -720,6 +726,20 @@ pub fn message_body(to: &str, text: Option<&str>, template: Option<(&str, &str, 
     }
 }
 
+#[derive(Deserialize)]
+struct AudioQuery { phone: String, media: String }
+
+async fn audio(State(state): State<Arc<ApiState>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<AudioQuery>) -> Result<Response, ApiError> {
+    let user = crate::channels::teams_app::resolve_caller(&state, &headers).await?;
+    let (Some(cfg), Some(cipher)) = (MetaConfig::from_env(),state.credential_cipher.clone()) else { return Ok(not_configured()); };
+    let account: Option<(String,)> = sqlx::query_as("SELECT token_sealed FROM whatsapp_es_accounts WHERE user_id=$1 AND phone_number_id=$2 AND revoked_at IS NULL")
+        .bind(&user).bind(&q.phone).fetch_optional(&state.db).await?;
+    let (sealed,) = account.ok_or_else(||ApiError::NotFound("WhatsApp number not connected".into()))?;
+    let token = cipher.decrypt(&sealed).ok().or(cfg.system_token).ok_or_else(||ApiError::Internal("WhatsApp token unavailable".into()))?;
+    let bytes = whatsapp_speech::download(&q.phone,&q.media,&token).await.ok_or_else(||ApiError::NotFound("Voice note unavailable".into()))?;
+    Ok(([("content-type","audio/ogg"),("cache-control","private, no-store")],bytes).into_response())
+}
+
 async fn send(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(body): Json<SendBody>) -> Response {
     match send_inner(&state, &headers, body, &ReqwestGraph).await {
         Ok(response) => response,
@@ -763,9 +783,12 @@ async fn send_inner(state: &ApiState, headers: &HeaderMap, body: SendBody, graph
             )),
             None => None,
         };
-    let message = match plan(
+    if body.audio_base64.is_some() && (text.is_some() || interactive.is_some() || body.template.is_some()) {
+        return Err(ApiError::BadRequest("Send audio separately".into()));
+    }
+    let mut message = match plan(
         open,
-        text.is_some() || interactive.is_some(),
+        text.is_some() || interactive.is_some() || body.audio_base64.is_some(),
         body.template.is_some(),
     ) {
         Plan::Refuse => {
@@ -785,6 +808,12 @@ async fn send_inner(state: &ApiState, headers: &HeaderMap, body: SendBody, graph
         }
     };
     let token = cipher.decrypt(&token_sealed).ok().or(cfg.system_token).ok_or_else(|| ApiError::Internal("No WhatsApp token available".into()))?;
+    if let Some(encoded) = body.audio_base64 {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|ApiError::BadRequest("Invalid audio".into()))?;
+        let id = whatsapp_speech::upload(&body.phone_number_id,&token,&bytes).await.ok_or_else(||ApiError::BadRequest("Audio upload failed".into()))?;
+        message = json!({"messaging_product":"whatsapp","to":to,"type":"audio","audio":{"id":id}});
+    }
     let resp = graph
         .call(GraphReq {
             method: "POST",
