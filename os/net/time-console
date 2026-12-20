@@ -1,0 +1,11 @@
+#!/bin/sh
+# One-shot: block until chronyd is synchronised, then print `time: synced`
+# once to the console and exit 0. Run it as a oneshot service after chronyd.
+# chronyc waitsync [max-tries] [max-correction] [max-skew] [interval]:
+# max-tries 0 = unlimited, correction under 1 s, any skew, poll every 1 s.
+# While chronyd is not yet listening chronyc fails fast, so retry.
+
+until chronyc -n waitsync 0 1 0 1 >/dev/null 2>&1; do
+    sleep 2
+done
+echo "time: synced"

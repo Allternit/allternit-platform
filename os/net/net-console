@@ -1,0 +1,40 @@
+#!/bin/sh
+# dhcpcd run-hook for Allternit OS. dhcpcd calls this (config: `script`)
+# with the lease state in the environment: $reason, $interface,
+# $new_ip_address, $new_domain_name_servers, $new_dhcp6_name_servers.
+# It prints the console gate lines and writes the resolver file.
+#
+# Lines (exact, parsed by qemu-boot.sh):
+#   net: up iface=<iface> addr=<ipv4>      on BOUND, REBOOT, RENEW
+#   net: down iface=<iface>                on RELEASE, EXPIRE
+# Output goes to stdout, which our init forwards to the serial console.
+
+# shellcheck disable=SC2154 # $interface and $new_* are set by dhcpcd
+RESOLV="${ALLTERNIT_RESOLV_CONF:-/run/allternit/resolv.conf}"
+
+write_resolv() {
+    dir=${RESOLV%/*}
+    mkdir -p "$dir" || return 0
+    tmp="$RESOLV.$$"
+    {
+        if [ -n "${new_domain_name:-}" ]; then
+            echo "search $new_domain_name"
+        fi
+        for ns in ${new_domain_name_servers:-} ${new_dhcp6_name_servers:-}; do
+            echo "nameserver $ns"
+        done
+    } >"$tmp" && mv -f "$tmp" "$RESOLV"
+}
+
+case "${reason:-}" in
+BOUND | REBOOT | RENEW)
+    if [ -n "${new_ip_address:-}" ]; then
+        write_resolv
+        echo "net: up iface=${interface} addr=${new_ip_address}"
+    fi
+    ;;
+RELEASE | EXPIRE)
+    echo "net: down iface=${interface}"
+    ;;
+esac
+exit 0
