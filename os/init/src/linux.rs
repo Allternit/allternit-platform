@@ -795,29 +795,19 @@ fn suspend(ci_suspend: bool) {
         log("suspend: /sys/power/state offers neither freeze nor mem");
         return;
     };
-    // QEMU does not enter the suspended run state for Linux s2idle. Arm a real
-    // RTC wake event for that case, with ACPI S3 as a fallback on older guests.
-    let alarm = "/sys/class/rtc/rtc0/wakealarm";
-    let rtc_wake = ci_suspend && state == "freeze" && std::fs::write(alarm, "+12").is_ok();
-    let state = if ci_suspend && !rtc_wake && avail.split_whitespace().any(|s| s == "mem") { "mem" } else { state };
-    if ci_suspend {
-        log(&format!("CI suspend state={state}, RTC wake={rtc_wake}"));
-    }
+    // QMP system_wakeup wakes ACPI S3. Keep the normal policy on real devices.
+    let state = if ci_suspend && avail.split_whitespace().any(|s| s == "mem") { "mem" } else { state };
     say!("power: suspending");
     let _ = std::io::stdout().flush();
     let r = std::fs::OpenOptions::new()
         .write(true)
         .open("/sys/power/state")
         .and_then(|mut f| f.write_all(state.as_bytes()));
-    if let Err(ref e) = r {
+    if let Err(e) = r {
         log(&format!("suspend ({state}) failed: {e}"));
+        return;
     }
-    if rtc_wake {
-        let _ = std::fs::write(alarm, "0");
-    }
-    if r.is_ok() {
-        say!("power: resumed");
-    }
+    say!("power: resumed");
 }
 
 // --- system slot: dm-verity + switch root (plan step 30a), A/B state (30b) ---------------
