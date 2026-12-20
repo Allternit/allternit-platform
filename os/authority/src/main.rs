@@ -2,9 +2,24 @@
 //! unix socket. Decisions come from the `allternit-authority` crate's policy table
 //! (`policy::class_rule`, CONTRACT.md 4.2), not from a local rule list.
 //!
-//! This service has no approval-token store yet. It serves `check` (a human-only class is DENY,
-//! never ALLOW without a redeemed token; an `ask` row is ASK), the device account calls below and
-//! `admit`; every other call fails closed with `kernel_unavailable`.
+//! It serves `check` (a human-only class is DENY on this path, never ALLOW; an `ask` row is ASK),
+//! the device account calls below, `admit`, approval tokens (`token.mint` / `token.redeem`), the
+//! loops `receipt` call and `verify` (tokens.rs); every other call fails closed with
+//! `kernel_unavailable`. Every op is judged on the SO_PEERCRED uid (peercred.rs has the table);
+//! a refused peer gets `{"decision":"DENY","reason":"peer_not_allowed"}` (with a receipt for
+//! `admit`, `token.*` and `receipt`).
+//!
+//! Approval tokens (step 162, tokens.rs): `token.mint` (uid 0/903) turns an approval with a fresh
+//! person proof bound to the action into a single-use Ed25519 token (TTL 300 s, at most 900 s)
+//! bound to action, class, subject and the redeeming uid; `token.redeem` (that uid) spends it
+//! right before the act. Replays are refused across restarts. `receipt` (uid 904 only, source
+//! `os.loops.*`) puts os/loops' records in the signed ledger; `verify` walks the ledger and names
+//! the first bad line.
+//!
+//! The signing key is `<state>/signing.key` (0600, made on first start). On an installed disk
+//! `/state` is the LUKS partition, so the key, the receipts and the spent tokens persist; on a
+//! live boot with `/state` on tmpfs they are ephemeral (a reboot makes a new key, so older
+//! tokens, proofs and receipts no longer verify against `/run/allternit/authority.pub`).
 //!
 //! `admit` (D10, `accounts::Accounts::admit`), framed protocol only, root peers only:
 //!   body {"action":"os.install:<disk>","person_proof":"osp1..."}
@@ -34,6 +49,7 @@
 mod accounts;
 mod peercred;
 mod receipts;
+mod tokens;
 
 use accounts::{Accounts, OpError};
 use allternit_authority::calls::KernelResponse;
@@ -83,6 +99,14 @@ fn reason(class: ActionClass, rule: Rule) -> String {
         Rule::Ask => format!("class {c} needs an approval"),
         Rule::HumanOnly => format!("class {c} needs human approval"),
     }
+}
+
+/// The line protocol for a peer: `check` only, from the uids [`peercred::may_check`] allows.
+fn decide_line(line: &str, peer: Option<u32>, own: u32) -> Value {
+    if !peercred::may_check(peer, own) {
+        return json!({"decision":"deny","reason":peercred::PEER_NOT_ALLOWED,"rule":"human_only"});
+    }
+    decide(line)
 }
 
 fn decide(line: &str) -> Value {
@@ -233,14 +257,60 @@ fn decide_admit(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64)
     }
 }
 
-/// Route one framed request: `account.*` and `admit` (protocol v1) to the account store,
-/// everything else to the unchanged `check` path.
-fn handle_framed(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
-    match req.get("call").and_then(Value::as_str) {
-        Some("admit") if req.get("v") == Some(&json!(PROTOCOL_VERSION)) => decide_admit(req, peer, store, now),
-        Some(call) if call.starts_with("account.") && req.get("v") == Some(&json!(PROTOCOL_VERSION)) => {
-            decide_account(req, call, peer, store, now)
+/// One `token.mint`, `token.redeem`, `receipt` or `verify` request (tokens.rs). The peer checks
+/// are inside, so a refused mint, redeem or receipt has a receipt too.
+fn decide_token(req: &Value, call: &str, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let Some(store) = store else {
+        return error_frame(id, AuthorityError::kernel_unavailable("tokens and receipts are off: no state directory"));
+    };
+    let body = req.get("body").and_then(Value::as_object);
+    let mut s = match store.lock() {
+        Ok(a) => a,
+        Err(_) => return error_frame(id, AuthorityError::kernel_unavailable("account store poisoned")),
+    };
+    let result = match call {
+        "token.mint" => tokens::mint(&mut s, body, peer, now),
+        "token.redeem" => tokens::redeem(&mut s, body, peer, now),
+        "receipt" => tokens::record(&mut s, body, peer, now),
+        _ => tokens::verify(&mut s, peer, peercred::own_uid()),
+    };
+    match result {
+        Ok(body) => {
+            // Never log the token itself.
+            eprintln!(
+                "authority: {call} {} ({}) peer {} receipt {}",
+                body["decision"].as_str().unwrap_or(""),
+                body.get("reason").and_then(Value::as_str).unwrap_or(""),
+                peer.map_or("none".to_string(), |u| u.to_string()),
+                body.get("receipt_id").and_then(Value::as_str).unwrap_or("-")
+            );
+            ok_frame(id, body)
         }
+        Err(OpError::BadRequest(m)) => bad(id, ErrorCode::BadRequest, &m),
+        Err(OpError::Storage(m)) => error_frame(id, AuthorityError::kernel_unavailable(m)),
+    }
+}
+
+/// A framed `check` from a peer [`peercred::may_check`] refuses.
+fn refused_check(req: &Value) -> Value {
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut body = Map::new();
+    body.insert("decision".into(), "DENY".into());
+    body.insert("reason".into(), peercred::PEER_NOT_ALLOWED.into());
+    body.insert("receipt_id".into(), Value::Null);
+    ok_frame(id, body)
+}
+
+/// Route one framed request: `account.*`, `admit`, `token.*`, `receipt` and `verify` (protocol
+/// v1) to the account store, `check` to the policy path (peer-gated), anything else fails closed.
+fn handle_framed(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
+    let v1 = req.get("v") == Some(&json!(PROTOCOL_VERSION));
+    match req.get("call").and_then(Value::as_str) {
+        Some("admit") if v1 => decide_admit(req, peer, store, now),
+        Some(call) if call.starts_with("account.") && v1 => decide_account(req, call, peer, store, now),
+        Some(call @ ("token.mint" | "token.redeem" | "receipt" | "verify")) if v1 => decide_token(req, call, peer, store, now),
+        Some("check") if !peercred::may_check(peer, peercred::own_uid()) => refused_check(req),
         _ => decide_framed(req),
     }
 }
@@ -277,9 +347,10 @@ fn serve(stream: UnixStream, store: Option<Store>) {
     if first != b'{' {
         return serve_framed(reader, &mut out, peer, store.as_ref());
     }
+    let own = peercred::own_uid();
     for line in reader.lines() {
         let Ok(line) = line else { return };
-        if writeln!(out, "{}", decide(&line)).is_err() {
+        if writeln!(out, "{}", decide_line(&line, peer, own)).is_err() {
             return;
         }
     }
@@ -312,6 +383,11 @@ fn main() {
                 Ok(()) => {
                     let _ = std::fs::set_permissions(&pub_path, std::fs::Permissions::from_mode(0o644));
                     eprintln!("authority: device accounts on, key {} in {pub_path}", accounts::key_id(&vk));
+                    eprintln!(
+                        "authority: tokens on (ttl {} s, max {} s), receipts chain ok in {state_dir}",
+                        tokens::DEFAULT_TTL_SECS,
+                        tokens::MAX_TTL_SECS
+                    );
                 }
                 Err(e) => eprintln!("authority: cannot write {pub_path}: {e}"),
             }
@@ -330,8 +406,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // Clients (shell uid 902, init, desktop 903) must connect, so the socket stays 0666. Account
-    // calls are gated per connection by the SO_PEERCRED uid, not by the socket mode.
+    // Clients (shell uid 902, init, desktop 903, loops 904) must connect, so the socket stays
+    // 0666. Every op is gated per connection by the SO_PEERCRED uid, not by the socket mode.
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666));
     eprintln!("authority: policy from allternit-authority, listening on {path}");
     for conn in listener.incoming() {
@@ -439,6 +515,46 @@ mod tests {
         assert_eq!(acct("admit", body, Some(0), &store)["body"]["reason"], "person_proof_used");
         // No state: fail closed.
         let off = handle_framed(&json!({"v":1,"id":"x","call":"admit","body":{"action":"os.install:sda"}}), Some(0), None, 0);
+        assert_eq!(off["error"]["code"], "kernel_unavailable");
+    }
+
+    #[test]
+    fn check_is_refused_for_unknown_uids_on_both_protocols() {
+        let own = peercred::own_uid();
+        let line = r#"{"op":"check","class":"read"}"#;
+        assert_eq!(decide_line(line, Some(902), own)["decision"], "allow");
+        assert_eq!(decide_line(line, Some(0), own)["decision"], "allow");
+        for peer in [Some(4242), Some(901), None] {
+            if peer == Some(own) {
+                continue;
+            }
+            assert_eq!(decide_line(line, peer, own)["reason"], "peer_not_allowed", "{peer:?}");
+            let r = handle_framed(&json!({"v":1,"id":"c","call":"check",
+                "body":{"extensions":{"x-os-v1":{"action_class":"read"}}}}), peer, None, 0);
+            assert_eq!((r["body"]["decision"].as_str(), r["body"]["reason"].as_str()), (Some("DENY"), Some("peer_not_allowed")));
+        }
+    }
+
+    #[test]
+    fn token_calls_route_to_the_store_and_fail_closed_without_state() {
+        let store: Store = Arc::new(Mutex::new(accounts::tests::store()));
+        let made = acct("account.create", json!({"name":"Eoj","passcode":"2468"}), Some(903), &store);
+        let id = made["body"]["account_id"].as_str().unwrap().to_string();
+        let v = acct("account.verify", json!({"account_id":id,"passcode":"2468","bound":"os.update:7"}), Some(903), &store);
+        let proof = v["body"]["person_proof"]["proof"].as_str().unwrap().to_string();
+        let mint = acct("token.mint", json!({"action":"os.update:7","action_class":"irreversible","subject":"desktop",
+            "uid":903,"person_proof":proof}), Some(903), &store);
+        assert_eq!(mint["body"]["decision"], "ALLOW", "{mint}");
+        let token = mint["body"]["token"].as_str().unwrap().to_string();
+        let rb = json!({"token":token,"action":"os.update:7","action_class":"irreversible","subject":"desktop"});
+        assert_eq!(acct("token.redeem", rb.clone(), Some(903), &store)["body"]["reason"], "redeemed");
+        assert_eq!(acct("token.redeem", rb, Some(903), &store)["body"]["reason"], "token_replayed");
+        let loops = json!({"source":"os.loops.heal","action":"heal-desktop-fallback","record":"{}"});
+        assert_eq!(acct("receipt", loops.clone(), Some(904), &store)["body"]["decision"], "ALLOW");
+        assert_eq!(acct("receipt", loops, Some(903), &store)["body"]["reason"], "peer_not_allowed");
+        let ver = acct("verify", json!({}), Some(903), &store);
+        assert_eq!((ver["body"]["ok"].as_bool(), ver["body"]["lines"].as_u64()), (Some(true), Some(5)));
+        let off = handle_framed(&json!({"v":1,"id":"x","call":"token.redeem","body":{}}), Some(903), None, 0);
         assert_eq!(off["error"]["code"], "kernel_unavailable");
     }
 

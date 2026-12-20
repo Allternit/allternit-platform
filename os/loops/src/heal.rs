@@ -286,8 +286,9 @@ pub fn line_hash(line: &str) -> String {
 }
 
 /// One receipt line (JSON, no newline). The chain: each line carries the SHA-256 of the line
-/// before it, so a removed or edited line shows. Not signed: moving heal receipts into
-/// os/authority's signed ledger needs a `record` call there (a later lane A step).
+/// before it, so a removed or edited line shows. The default ledger sends this line to
+/// os/authority's `receipt` call (signed, chained there) and keeps this file as the fallback
+/// when the socket is down (main.rs `Receipts::write`).
 pub fn receipt_line(seq: u64, at: u64, prev: &str, action: &str, detail: &str, result: &str, ok: bool) -> String {
     json!({
         "v": 1, "seq": seq, "at": at, "prev": prev, "source": "os.loops.heal",

@@ -25,7 +25,7 @@ mod learn;
 use allternit_init::control;
 use allternit_init::events::{self, Envelope};
 use heal::{Action, CacheKind, Heal};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// PID 1's control socket (linux.rs `CONTROL_SOCK`).
 const CONTROL_SOCK: &str = "/run/allternit/init.sock";
 const RECEIPTS: &str = "/state/loops/receipts.jsonl";
+/// os/authority's socket; its `receipt` call (uid 904 only) signs our records into its ledger.
+const AUTHORITY_SOCK: &str = "/run/allternit/authority.sock";
 const INBOX: &str = "/state/inbox";
 const MODELS: &str = "/state/models";
 /// How often the pack slot is checked without a model crash.
@@ -219,10 +221,15 @@ fn init_request(line: &str) -> Reply {
 }
 
 /// The heal receipt chain (heal.rs `receipt_line`).
+/// Heal / improve / learn receipts. The default ledger ([`RECEIPTS`]) goes to os/authority's
+/// signed, chained ledger through its `receipt` call (step 162); when the authority socket is
+/// down or refuses, the line goes to the local hash-chained file as before. An explicit
+/// `--receipts FILE` (tests, CI) stays local only.
 struct Receipts {
     path: PathBuf,
     seq: u64,
     prev: String,
+    authority: bool,
 }
 
 impl Receipts {
@@ -234,12 +241,21 @@ impl Receipts {
             .and_then(|v| v.get("seq").and_then(serde_json::Value::as_u64))
             .unwrap_or(0);
         let prev = last.map(heal::line_hash).unwrap_or_else(|| heal::GENESIS.to_string());
-        Receipts { path: path.to_path_buf(), seq, prev }
+        Receipts { path: path.to_path_buf(), seq, prev, authority: path == Path::new(RECEIPTS) }
     }
 
     fn write(&mut self, action: &str, detail: &str, result: &str, ok: bool) {
         let seq = self.seq + 1;
         let line = heal::receipt_line(seq, now_secs(), &self.prev, action, detail, result, ok);
+        if self.authority {
+            match authority_receipt(receipt_source(action), action, &line, ok) {
+                Ok(id) => {
+                    println!("loops: receipt {action} signed {id}");
+                    return;
+                }
+                Err(e) => println!("loops: authority receipt failed ({e}); writing the local file"),
+            }
+        }
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -254,6 +270,47 @@ impl Receipts {
             // No /state (state=none boots): the console line is the only record.
             Err(e) => println!("heal: receipt not written ({e}): {line}"),
         }
+    }
+}
+
+/// The authority `source` for a loops action: `os.loops.improve`, `os.loops.learn` or
+/// `os.loops.heal`.
+fn receipt_source(action: &str) -> &'static str {
+    if action.starts_with("improve-") {
+        "os.loops.improve"
+    } else if action.starts_with("learn-") {
+        "os.loops.learn"
+    } else {
+        "os.loops.heal"
+    }
+}
+
+/// One framed `receipt` call to os/authority (4-byte big-endian length, then JSON). The record
+/// is our receipt line as a string. The authority's `receipt_id`, or why not.
+fn authority_receipt(source: &str, action: &str, record: &str, ok: bool) -> Result<String, String> {
+    let sock = std::env::var("ALLTERNIT_AUTHORITY_SOCK").unwrap_or_else(|_| AUTHORITY_SOCK.into());
+    let mut s = UnixStream::connect(&sock).map_err(|e| format!("{sock}: {e}"))?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    let req = serde_json::json!({"v": 1, "id": "loops", "call": "receipt",
+        "caller": {"kind": "service", "principal": "os.loops"},
+        "body": {"source": source, "action": action, "record": record, "ok": ok}})
+    .to_string();
+    let len = u32::try_from(req.len()).map_err(|_| "record too large".to_string())?;
+    s.write_all(&len.to_be_bytes()).and_then(|_| s.write_all(req.as_bytes())).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 4];
+    s.read_exact(&mut head).map_err(|e| e.to_string())?;
+    let n = u32::from_be_bytes(head) as usize;
+    if n > 1 << 20 {
+        return Err("reply frame too large".into());
+    }
+    let mut buf = vec![0u8; n];
+    s.read_exact(&mut buf).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
+    let body = &v["body"];
+    match (body["decision"].as_str(), body["receipt_id"].as_str()) {
+        (Some("ALLOW"), Some(id)) => Ok(id.to_string()),
+        _ => Err(body["reason"].as_str().or(v["error"]["code"].as_str()).unwrap_or("no answer").to_string()),
     }
 }
 
