@@ -41,7 +41,10 @@ printf 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://sn
   "$SNAPSHOT" > /etc/apt/sources.list
 apt() { apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 "$@"; }
 apt update
-DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends \
+# The disposable base image can contain a newer libc than the signed snapshot.
+# Select matching runtime and development packages from the sole configured source.
+printf '%s\n' 'Package: *' 'Pin: origin snapshot.debian.org' 'Pin-Priority: 1001' > /etc/apt/preferences.d/os-snapshot
+DEBIAN_FRONTEND=noninteractive apt install -y --allow-downgrades --no-install-recommends libc6 libc-bin \
   build-essential cmake git ca-certificates binutils libvulkan-dev glslc spirv-headers
 SRC="$OUT/src-$LLAMA_TAG"
 if [ ! -f "$SRC/CMakeLists.txt" ]; then

@@ -801,6 +801,10 @@ GROUP_EOF
   # pc: the UKI carries the firmware, so the ESP is its size plus room for A/B state and a
   # second UKI during an update.
   [ "$IMG_TARGET" != pc ] || ESP_MB=$(( $(wc -c < "$OUT/allternit-os.efi") * 2 / 1048576 + 64 ))
+  # Live media also carries the staged installed UKI. Atomic replacement needs a third copy.
+  if [ "$LIVE" -eq 1 ]; then
+    ESP_MB=$((ESP_MB + $(wc -c < "$OUT/allternit-os-install.efi") / 1048576 + 1))
+  fi
   if [ -n "$MODEL" ]; then
     MODEL_MB=$(( ($(wc -c < "$MODEL") / 1048576) + 1 ))
     STATE_DATA_MB=$((MODEL_MB + 128))
