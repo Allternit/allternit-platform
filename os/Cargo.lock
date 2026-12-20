@@ -11,10 +11,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "allternit-hwcheck"
+version = "0.1.0"
+
+[[package]]
 name = "allternit-init"
 version = "0.1.0"
 dependencies = [
  "ed25519-compact",
+ "libc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "allternit-install"
+version = "0.1.0"
+dependencies = [
+ "allternit-init",
+ "argon2",
  "libc",
  "serde_json",
  "sha2",

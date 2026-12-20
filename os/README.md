@@ -12,6 +12,8 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   (command line, verity table, device-mapper ioctl buffer) and its tests; `src/slot.rs` the
   A/B boot state rules and `src/luks.rs` the LUKS2 header and dm-crypt table (both with
   tests); `src/linux.rs` holds the syscalls.
+- `install/` (binary `allternit-install`, step 142): copies the running medium onto an internal
+  disk with a new LUKS2 state. Pure logic and tests in `src/disk.rs`. See "Installer (step 142)".
 - `update/` (binary `allternit-update`, step 30b): writes a system image into the inactive
   slot and sets it active, unconfirmed, with N tries. See "A/B slots and updates".
 - `shell/` (binary `shell`): the boot shell loop. Waits for the model, sends one prompt with a
@@ -252,6 +254,72 @@ kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel 
 **Real hardware: not checked.** CI boots the PC image on emulated PC devices: `qemu-boot.sh
 --disk-bus ahci|nvme` (q35, e1000e, qemu-xhci + usb-kbd + usb-mouse, std VGA, OVMF Secure
 Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC runs it.
+
+## Installer (step 142)
+
+`install/` (crate and binary `allternit-install`) puts AllternitOS from the running medium
+(a live USB, step 143) onto an internal disk. Linux only. Pure logic and its unit tests are in
+`install/src/disk.rs`; `install/src/main.rs` does the I/O.
+
+```sh
+allternit-install list [--allow-removable]
+allternit-install install --target /dev/nvme0n1 [--passphrase-fd N] [--allow-removable]
+allternit-install auto        # CI only, see below
+```
+
+**The live medium is never a target.** The installer finds the disks the system runs from:
+the disk under `/` (through the dm-verity device's `slaves/` in sysfs), the disk holding the
+partition mounted at `/run/esp`, the disks behind PID 1's `/dev/vda1..4` partition aliases, and
+`root=` if the command line has one. `list` and `install` skip those, plus loop, ram, zram,
+`dm-*` and optical devices, removable disks unless `--allow-removable` is given, and any disk
+with a mounted or held partition. If the running medium cannot be found at all, nothing is
+listed and every install is refused. The target is also opened with `O_EXCL`.
+
+**Order of work.** Everything that can fail is checked before the first write: target filter,
+source partitions (the ESP mounted at `/run/esp`, and `system-a`/`system-b` on the same disk by
+GPT name), the running slot (dm name of `/`, else the boot state), sizes (the target ESP and
+slots are exactly the source sizes; the state takes the rest and must hold the 16 MiB LUKS2
+area plus at least 256 MiB; any mismatch or misaligned size is a refusal), `mkfs.ext4` in the
+userland, the passphrase, and admission. Then:
+
+1. A fresh GPT: protective MBR, primary and backup headers with CRC32, partitions `esp` (EF00),
+   `system-a`, `system-b`, `state` (8300), the names and type GUIDs mkimage.sh writes, 1 MiB
+   aligned, random unique GUIDs. After `BLKRRPART` every partition must come back with its GPT
+   name and exact size, or the install stops.
+2. Raw block copies of the ESP, `system-a` and `system-b` from the running medium, each checked
+   by a read-back sha256. Each slot is copied from its own source slot, so its dm-verity root
+   hash and its signed manifest on the ESP stay valid.
+3. The new ESP's `allternit/bootstate`: the running slot, `tries=0`, `confirmed=1`. If the live
+   ESP carries `allternit/install/BOOTX64.EFI` (the UKI for an installed disk), it replaces
+   `EFI/BOOT/BOOTX64.EFI` on the target.
+4. A new LUKS2 state written by the installer itself (no cryptsetup): a fresh random 64-byte
+   volume key, aes-xts-plain64, data at 16 MiB (as mkimage.sh), a pbkdf2-sha256 digest (the one
+   PID 1's `luks.rs` checks), and keyslot 0: argon2id (time 4, memory a quarter of available RAM
+   between 64 MiB and 1 GiB, 1 lane) from the passphrase, LUKS1 AF split with 4000 stripes,
+   encrypted through a temporary dm-crypt mapping over the keyslot area and read back. Then ext4
+   through dm-crypt with the volume key (`mkfs.ext4 -L state`).
+5. `install: done target=/dev/X`.
+
+The volume key and the passphrase are never printed and are zeroed after use.
+
+**Admission.** Install is class `irreversible` (human-only). Before writing, the installer sends
+a framed `check` (contract section 2.0, extension `x-os-v1`) to `/run/allternit/authority.sock`
+and proceeds only on `ALLOW`; `ASK`, `DENY`, `ALLOW_WITH_LIMITS`, an error or no authority are
+refusals. Today's boot authority has no approval-token store, so it answers `DENY` for every
+human-only class: a non-CI install is refused until approvals land (step 144a adds the person
+proof on the API side).
+
+**CI-only bypass.** With both `allternit.install=auto` and `allternit.ci=1` on the kernel command
+line, the authority check is skipped (logged), `auto` picks the only candidate disk, and keyslot 0
+uses a fixed TEST ONLY passphrase in the source (`allternit-ci-TEST-ONLY-install`) so CI can check
+the header with `cryptsetup`. `allternit.install=` without `allternit.ci=1` is refused. Never build
+a user image with either flag.
+
+**Until step 146:** PID 1 opens the state with the TEST ONLY volume key baked into the initramfs,
+so it cannot open an installed state (fresh key) yet: the first boot from the disk prints `state:
+luks open FAIL` and runs without `/state`. Step 146 seals the volume key to the TPM and adds the
+recovery-passphrase prompt (this keyslot). The installer binary and `mkfs.ext4` are not in the
+system slot yet (step 143's mkimage change). Real hardware: not checked.
 
 ## Accounts
 
