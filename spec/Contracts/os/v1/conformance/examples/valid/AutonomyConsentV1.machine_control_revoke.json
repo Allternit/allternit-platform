@@ -1,0 +1,11 @@
+{
+  "kind": "approval",
+  "event": "revoke",
+  "subject": "machine_control",
+  "machine_id": "cmp_01JF8X2M4Q",
+  "run_mode": "guest",
+  "caller_kind": "human",
+  "person_proof": "session",
+  "presence_proof": false,
+  "presence": "absent"
+}
