@@ -35,11 +35,36 @@
 //! digits); the proof is bound to `os.update:<version>`. PID 1 hands the proof to the updater on
 //! its own pipe (`--person-proof-fd`) and the updater asks os/authority to `admit` it before it
 //! writes anything. An update and an install share one slot: only one root job at a time (`busy`).
+//!
+//! Heal verbs (step 158): the allternit-loops service (uid 904) asks PID 1 to act; it never
+//! acts as root itself. Only uid 904 and root may send them (the desktop uid gets `denied`), and
+//! the loops uid may send nothing else.
+//!
+//! ```text
+//! heal-desktop-fallback\n   stop the `desktop` service (held: not restarted until reboot), then
+//!                           start the manual `recovery-tui` service (the Gizzi TUI on its tty)
+//!   reply: ok | already | nodesktop | notui | denied | unknown | failed <reason>
+//! heal-clear-cache\n        run `allternit-loops clear-cache` as root (shared root-job slot)
+//! pack-switch <a|b>\n       run `allternit-pack switch --slot <slot>` as root (shared slot, no
+//!                           proof: it only re-activates a slot whose signed manifest was admitted
+//!                           at install and whose signature and sizes `switch` checks again)
+//!   reply (both): ok | busy | unsupported | denied | unknown | failed <reason>
+//!   after ok:     "log <stdout line>" per line, then "exit <code>" | "exit signal <n>"
+//! ```
 
 /// Group that owns the socket and may connect: the desktop service's gid.
 pub const DESKTOP_GID: u32 = 903;
 /// The desktop service's uid, the only non-root peer allowed.
 pub const DESKTOP_UID: u32 = 903;
+/// uid (and gid) of the allternit-loops service (step 158). It also carries supplementary group
+/// 903 so it can connect to init.sock and events.sock; the uid checks here are the real gate.
+pub const LOOPS_UID: u32 = 904;
+/// The loops binary; PID 1 runs its `clear-cache` subcommand as root for `heal-clear-cache`.
+pub const LOOPS_BIN: &str = "/usr/lib/allternit/allternit-loops";
+/// The service `heal-desktop-fallback` stops.
+pub const DESKTOP_SERVICE: &str = "desktop";
+/// The manual service `heal-desktop-fallback` starts (the Gizzi TUI on a tty).
+pub const RECOVERY_SERVICE: &str = "recovery-tui";
 /// The installer PID 1 runs for the install verb.
 pub const INSTALL_BIN: &str = "/usr/bin/allternit-install";
 /// The updater PID 1 runs for the update verb (it lives in the slot image).
@@ -63,6 +88,19 @@ pub enum Request {
     Pack { digest: String, proof: String, optional: bool, accept_gated: bool },
     /// Stop the running pack job (SIGTERM); the download resumes with a new `pack`.
     PackPause,
+    /// Heal (step 158): stop the desktop service and start the recovery TUI.
+    HealDesktopFallback,
+    /// Heal: clear known cache paths (root job).
+    HealClearCache,
+    /// Heal: point the model pack registry back at `slot` (root job, no proof).
+    PackSwitch { slot: String },
+}
+
+impl Request {
+    /// Verbs only the loops service (and root) may send.
+    pub fn is_heal(&self) -> bool {
+        matches!(self, Request::HealDesktopFallback | Request::HealClearCache | Request::PackSwitch { .. })
+    }
 }
 
 /// A manifest digest: 64 lowercase hex.
@@ -103,6 +141,10 @@ pub fn parse_line(line: &str) -> Option<Request> {
         "reboot" => return Some(Request::Reboot),
         "suspend" => return Some(Request::Suspend),
         "pack-pause" => return Some(Request::PackPause),
+        "heal-desktop-fallback" => return Some(Request::HealDesktopFallback),
+        "heal-clear-cache" => return Some(Request::HealClearCache),
+        "pack-switch a" => return Some(Request::PackSwitch { slot: "a".into() }),
+        "pack-switch b" => return Some(Request::PackSwitch { slot: "b".into() }),
         _ => {}
     }
     if let Some(rest) = line.strip_prefix("pack ") {
@@ -138,9 +180,20 @@ pub fn parse_line(line: &str) -> Option<Request> {
     }
 }
 
-/// Whether the peer (SO_PEERCRED uid) may send requests: the desktop uid and root only.
+/// Whether the peer (SO_PEERCRED uid) may send any request: root, the desktop uid and the
+/// loops uid. [`verb_allowed`] then decides per verb.
 pub fn peer_allowed(uid: u32) -> bool {
-    uid == 0 || uid == DESKTOP_UID
+    uid == 0 || uid == DESKTOP_UID || uid == LOOPS_UID
+}
+
+/// Per verb: heal verbs for root and the loops uid; every other verb for root and the desktop uid.
+pub fn verb_allowed(uid: u32, r: &Request) -> bool {
+    match uid {
+        0 => true,
+        LOOPS_UID => r.is_heal(),
+        DESKTOP_UID => !r.is_heal(),
+        _ => false,
+    }
 }
 
 /// The reply line for a request line from a peer with `uid`. Returns the reply and the
@@ -151,8 +204,27 @@ pub fn answer(uid: u32, line: &str) -> (&'static str, Option<Request>) {
         return ("denied", None);
     }
     match parse_line(line) {
-        Some(r) => ("ok", Some(r)),
+        Some(r) if verb_allowed(uid, &r) => ("ok", Some(r)),
+        Some(_) => ("denied", None),
         None => ("unknown", None),
+    }
+}
+
+/// `allternit-loops clear-cache` argv after the binary (PID 1 runs it as root).
+pub fn clear_cache_args() -> Vec<String> {
+    vec!["clear-cache".into()]
+}
+
+/// `allternit-pack switch` argv after the binary.
+pub fn pack_switch_args(slot: &str) -> Vec<String> {
+    vec!["switch".into(), "--slot".into(), slot.into()]
+}
+
+/// The console word for a recovery tty: `/dev/tty1` -> `tty1`, none -> `console`.
+pub fn tty_word(tty: Option<&str>) -> &str {
+    match tty {
+        Some(t) => t.rsplit('/').next().filter(|w| !w.is_empty()).unwrap_or("console"),
+        None => "console",
     }
 }
 
@@ -305,8 +377,33 @@ mod tests {
     fn peer_check() {
         assert!(peer_allowed(0));
         assert!(peer_allowed(903));
+        assert!(peer_allowed(904));
         assert!(!peer_allowed(902));
         assert!(!peer_allowed(1000));
+    }
+
+    #[test]
+    fn heal_verbs_only_for_loops_and_root() {
+        assert_eq!(parse_line("heal-desktop-fallback\n"), Some(Request::HealDesktopFallback));
+        assert_eq!(parse_line("heal-clear-cache"), Some(Request::HealClearCache));
+        assert_eq!(parse_line("pack-switch a"), Some(Request::PackSwitch { slot: "a".into() }));
+        assert_eq!(parse_line(" pack-switch b \r\n"), Some(Request::PackSwitch { slot: "b".into() }));
+        for bad in ["pack-switch", "pack-switch c", "pack-switch ../a", "pack-switch a b", "pack-switch  a", "heal-desktop-fallback now", "heal"] {
+            assert_eq!(parse_line(bad), None, "{bad}");
+        }
+        assert_eq!(answer(904, "heal-desktop-fallback"), ("ok", Some(Request::HealDesktopFallback)));
+        assert_eq!(answer(0, "pack-switch a"), ("ok", Some(Request::PackSwitch { slot: "a".into() })));
+        // The desktop uid may not drive heal; the loops uid may not power off or install.
+        assert_eq!(answer(903, "heal-clear-cache"), ("denied", None));
+        assert_eq!(answer(903, "pack-switch a"), ("denied", None));
+        assert_eq!(answer(904, "reboot"), ("denied", None));
+        assert_eq!(answer(904, &format!("install sda {PROOF}")), ("denied", None));
+        assert_eq!(answer(904, "pack-pause"), ("denied", None));
+        assert_eq!(answer(904, "halt"), ("unknown", None));
+        assert_eq!(answer(902, "heal-clear-cache"), ("denied", None));
+        assert_eq!(clear_cache_args(), ["clear-cache"]);
+        assert_eq!(pack_switch_args("a"), ["switch", "--slot", "a"]);
+        assert_eq!((tty_word(Some("/dev/tty1")), tty_word(None), tty_word(Some("/dev/"))), ("tty1", "console", "console"));
     }
 
     #[test]

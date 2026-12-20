@@ -37,6 +37,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "allternit-loops"
+version = "0.1.0"
+dependencies = [
+ "allternit-init",
+ "libc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "allternit-os-authority"
 version = "0.1.0"
 dependencies = [
