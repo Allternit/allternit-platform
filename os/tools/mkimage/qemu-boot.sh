@@ -55,7 +55,7 @@
 # -display none, 4 GB, 4 vCPUs, and a QMP socket. Required lines: the good-boot lines up to and
 # including READY (no shell-tool-call or slot confirm). Then it waits up to DESKTOP_WAIT seconds
 # (default 180) and takes a QMP screendump every 5 s; it stops early when the screen has more
-# than 64 colours, or 30 s after the console shows the first xdg toplevel (cage -D / wlroots
+# than 128 colours, or 30 s after the console shows the first xdg toplevel (wlroots
 # debug log). The last screendump is OUT/d2-screendump.png (the CI job judges its colours);
 # the log is OUT/serial-desktop.log. "desktop: window shown" is reported, not required (it comes
 # with plan step 124's Desktop build). Fails when READY is missing or no screendump was taken.
@@ -490,7 +490,7 @@ desktop_phase() {
       if SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$PPM" 2>&1); then
         D_COLOURS=${SHOT%% *}; D_SIZE=${SHOT#* }
         echo "boot: desktop: screendump +${T2}s: $D_COLOURS colours, $D_SIZE"
-        if [ "$D_COLOURS" -gt 64 ]; then break; fi
+        if [ "$D_COLOURS" -gt 128 ]; then break; fi
       else
         echo "boot: desktop: screendump failed at +${T2}s: $SHOT"
       fi

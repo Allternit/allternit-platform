@@ -7,7 +7,7 @@ The init service table starts every service that needs these directories or the 
 through this wrapper, so none of them depends on another service having run first. It is
 idempotent and safe to run concurrently (the machine id is created with an atomic link).
 
-Makes: /run/dbus, /run/allternit, /run/chrony, /run/dhcpcd (all root, 0755), /state/iwd (0700) and
+Makes: /run/dbus, /run/allternit, /run/chrony, /run/dhcpcd (0755, chrony dirs owned by _chrony), /state/iwd (0700) and
 /state/chrony (0755) when /state is mounted, and the machine id:
   /state/machine-id          random 32 hex, created on first boot, persistent
   /run/allternit/machine-id  copy of it (0444), always readable; the image's /etc/machine-id links
@@ -23,8 +23,14 @@ STATE_ID = "/state/machine-id"
 
 def mkdir(path, mode):
     os.makedirs(path, exist_ok=True)
-    os.chown(path, 0, 0)
-    os.chmod(path, mode)
+    # mkimage assigns the chronyd service account uid/gid 109.
+    owner = 109 if path in ("/state/chrony", "/run/chrony") else 0
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, owner, owner)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
 
 
 def read_id(path):

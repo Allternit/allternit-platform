@@ -277,14 +277,14 @@ copies its console status lines to `/run/allternit/boot.log`.
   and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
 - **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
   so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`, no VT in the vm kernel)
-  and `desktop` = `cage -D -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
+  and `desktop` = `cage -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
   (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
 - **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
-  ran): video 44, audio 29, input 105, seat 106, messagebus 107, netdev 108, desktop 903. mkimage stops if the
+  ran): video 44, audio 29, input 105, seat 106, messagebus 107, netdev 108, _chrony 109, desktop 903. mkimage stops if the
   toml's uid or groups disagree. The state partition gets `/desktop` (HOME, owned by 903).
 - **CI:** the `boot-desktop` job in `os-image.yml` builds this image, boots it in QEMU with virtio-vga,
   keyboard and tablet, waits for READY, then takes a QMP screendump every 5 s (up to 180 s) until the
-  screen has more than 64 colours, and uploads `d2-screendump.png` with the serial log (gate G4a).
+  screen has more than 128 colours (the firmware logo alone has 66), and uploads `d2-screendump.png` with the serial log (gate G4a).
   The `boot` job also uploads the plain vm disk as `os-disk-vm` (qcow2) for the Incus check
   (`os/image/incus/aos-test.sh`).
 - **Network and time (step 128b, decision D5):** configs from `os/net/` are installed at

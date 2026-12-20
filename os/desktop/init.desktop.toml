@@ -112,12 +112,11 @@ gid = 0
 env = ["SEATD_VTBOUND=0"]
 restart = "always"
 
-# The released Desktop under cage (D1, D2). -D: wlroots debug log on the console, which is how
-# the CI boot sees the first xdg toplevel. cage retries through init until seatd is up.
+# Debian Cage has no -D flag. Init retries until seatd is up.
 [[service]]
 name = "desktop"
 path = "/usr/bin/cage"
-args = ["-D", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu"]
+args = ["-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu"]
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]

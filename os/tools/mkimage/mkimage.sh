@@ -112,7 +112,7 @@ OUT=$(cd "$OUT" && pwd)
 
 # Step 121: ids the desktop image uses. init.desktop.toml names the same numbers; checked below.
 DESKTOP_UID=903
-GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107; GID_NETDEV=108
+GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107; GID_NETDEV=108; ID_CHRONY=109
 DESKTOP_TOML="$OS_DIR/desktop/init.desktop.toml"
 if [ "$DESKTOP" -eq 1 ]; then
   if [ -z "$USERLAND" ] || ! [ -d "$USERLAND/tree" ] || ! [ -f "$USERLAND/packages.lock" ]; then
@@ -422,6 +422,7 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
     mkdir -p "$SEED/etc" "$SEED/var/lib/dbus"
     cat > "$SEED/etc/passwd" <<PASSWD_EOF
 root:x:0:0:root:/root:/usr/sbin/nologin
+_chrony:x:$ID_CHRONY:$ID_CHRONY:chrony:/nonexistent:/usr/sbin/nologin
 messagebus:x:$ID_MESSAGEBUS:$ID_MESSAGEBUS:system bus:/nonexistent:/usr/sbin/nologin
 authority:x:900:900:allternit authority:/nonexistent:/usr/sbin/nologin
 model:x:901:901:allternit model:/nonexistent:/usr/sbin/nologin
@@ -437,6 +438,7 @@ input:x:$GID_INPUT:desktop
 seat:x:$GID_SEAT:desktop
 netdev:x:$GID_NETDEV:desktop
 messagebus:x:$ID_MESSAGEBUS:
+_chrony:x:$ID_CHRONY:
 authority:x:900:
 model:x:901:
 shell:x:902:

@@ -35,7 +35,7 @@ name: os-image
 # (os/userland/resolve.sh), fetches the pinned Desktop .deb and gizzi-code (os/desktop/fetch.sh,
 # the .deb cached by its sha256), builds `mkimage --desktop` under /mnt, and boots it in QEMU with
 # virtio-vga + virtio keyboard/tablet and a QMP socket (qemu-boot.sh --desktop). It gates on
-# READY and on the QMP screendump d2-screendump.png having more than 64 distinct colours (the
+# READY and on the QMP screendump d2-screendump.png having more than 128 distinct colours (the
 # Desktop window under cage). "desktop: window shown" is reported, not gated, until the Desktop
 # release from plan step 124 is pinned (step 127). The boot and boot-pc jobs are unchanged by it.
 # Reads no repo or org secrets, deploys nothing.
@@ -499,7 +499,7 @@ jobs:
       - name: Boot the desktop image in QEMU (READY, then the QMP screendump)
         run: sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --desktop
 
-      - name: The screendump has more than 64 distinct colours (gate G4a)
+      - name: The screendump has more than 128 distinct colours (gate G4a)
         run: |
           python3 - "$AOS/image/d2-screendump.png" <<'EOF'
           import struct, sys, zlib
@@ -531,7 +531,7 @@ jobs:
               return w, h, len(seen)
           w, h, n = colours(sys.argv[1])
           print("d2-screendump.png: %dx%d, %d distinct colours" % (w, h, n))
-          sys.exit(0 if n > 64 else "screendump has %d distinct colours (<= 64): no Desktop window on screen" % n)
+          sys.exit(0 if n > 128 else "screendump has %d distinct colours (<= 128): no Desktop window on screen" % n)
           EOF
 
       # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).
