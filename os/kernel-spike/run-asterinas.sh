@@ -101,6 +101,13 @@ do_boot() {
       || die "cargo install cargo-osdk failed"
     cargo osdk --help >/dev/null 2>&1 || die "cargo-osdk installed but 'cargo osdk' still not found"
   fi
+  # The upstream normal QEMU profile always attaches three test disks.
+  # Our initramfs is self-contained. Use sparse scratch disks for missing fixtures.
+  disks="$AST/test/initramfs/build"
+  mkdir -p "$disks" || die "cannot create disk directory"
+  for disk in ext2 exfat nvme0n1; do
+    [ -e "$disks/$disk.img" ] || truncate -s 128M "$disks/$disk.img" || die "cannot create $disk"
+  done
   LIMIT=${BOOT_LIMIT:-1500}
   ARGS=${KCMD_ARGS:-"console=ttyS0 rdinit=/sbin/init init=/sbin/init allternit.state=none allternit.model=/model/model.gguf"}
   LOG="$OUT/serial.log"

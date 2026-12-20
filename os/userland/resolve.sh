@@ -11,7 +11,7 @@
 # Why --variant=extract: it unpacks the .debs (and their Depends, resolved by apt against the
 # snapshot) with dpkg-deb semantics and runs no maintainer scripts. custom/essential variants
 # bootstrap dpkg, apt, perl-base and debconf into the tree as essential packages, which D3 forbids.
-# The debs stay in the apt cache until the customize hook copies them out; the lock is built
+# The debs stay in the apt cache until we move them out after extraction; the lock is built
 # from those exact files, so every row is a .deb sha256 of what was unpacked.
 set -euo pipefail
 
@@ -45,15 +45,14 @@ KEYRING=$OUT/work/trixie.gpg
 install -m 0644 "$OUT/work/keys/usr/share/keyrings/debian-archive-keyring.gpg" "$KEYRING"
 
 # 1. resolve + unpack
-# shellcheck disable=SC2016  # $1 must expand inside the hook, not here
 mmdebstrap --mode=root --keyring="$KEYRING" --variant=extract --architectures="$ARCH" \
   --aptopt='Acquire::Check-Valid-Until "false"' \
   --aptopt='APT::Install-Recommends "false"' \
   --aptopt='Acquire::Retries "5"' \
   --include="$PKGS" \
-  --customize-hook='cp "$1"/var/cache/apt/archives/*.deb "'"$OUT"'/debs/' \
+  --skip=cleanup/apt/cache \
   "$SUITE" "$TREE" "$APTOUT"
-ls "$OUT"/debs/*.deb >/dev/null
+mv "$TREE"/var/cache/apt/archives/*.deb "$OUT/debs/"
 
 # 2. lock rows from the debs; harvest licences before docs are stripped
 LOCK=$OUT/packages.lock
@@ -108,6 +107,18 @@ rm -rf "$TREE"/usr/share/doc "$TREE"/usr/share/man "$TREE"/usr/share/info \
        "$TREE"/usr/share/doc-base "$TREE"/var/cache/apt "$TREE"/var/lib/apt "$TREE"/var/lib/dpkg
 # keep ICU/NSS/terminfo/zoneinfo/fonts/xkb data; only message catalogues are dropped
 
+# Extract mode skips base-files setup. Supply the merged-/usr paths before chroot.
+for dir in bin sbin lib lib64; do
+  if [ ! -e "$TREE/$dir" ] && [ ! -L "$TREE/$dir" ]; then
+    ln -s "usr/$dir" "$TREE/$dir"
+  fi
+done
+mkdir -p "$TREE/usr/lib64"
+loader=ld-linux-x86-64.so.2
+if [ ! -L "$TREE/usr/lib64/$loader" ] && [ ! -e "$TREE/usr/lib64/$loader" ]; then
+  ln -s "../lib/x86_64-linux-gnu/$loader" "$TREE/usr/lib64/$loader"
+fi
+
 # 5. font cache, inside the tree so it matches the tree's fontconfig
 if [ -x "$TREE/usr/bin/fc-cache" ]; then
   chroot "$TREE" /usr/bin/fc-cache -f -s
@@ -116,6 +127,7 @@ else
 fi
 
 # 6. reports
+shopt -s nullglob
 {
   echo "# KiB per top dir"; du -sk "$TREE"/* "$TREE"/.[!.]* 2>/dev/null | sed "s|$TREE||" | sort -rn
   echo; echo "# KiB per /usr subdir"; du -sk "$TREE"/usr/* | sed "s|$TREE||" | sort -rn
