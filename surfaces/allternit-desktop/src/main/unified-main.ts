@@ -1698,8 +1698,8 @@ async function initializeBundledMode(): Promise<void> {
   // they always skip straight to the loading screen and into the platform —
   // otherwise they'd sit at "Waiting for browser login..." forever.
   const selfHosted = isSelfHostedBuild();
-  const showStartupWizard = !selfHosted && !HEADLESS && (!store.get('startupWizardCompleted') || !authManager.hasSession());
-  log.info(`[Main] Startup window: ${showStartupWizard ? 'onboarding wizard' : 'loading only'}${selfHosted ? ' (self-hosted)' : ''}`);
+  const showStartupWizard = osHostPlan.startupWizard && !selfHosted && !HEADLESS && (!store.get('startupWizardCompleted') || !authManager.hasSession());
+  log.info(`[Main] Startup window: ${showStartupWizard ? 'onboarding wizard' : 'loading only'}${selfHosted ? ' (self-hosted)' : ''}${osHostPlan.osHost ? ' (OS host)' : ''}`);
   splashWindow = keepHiddenWhileInBackground(keepHiddenIfHeadless(createStartupWindow({ initialStep: showStartupWizard ? 'welcome' : 'loading' })));
   appWindowOpened = true;
   // Device pairing is independent of local service readiness. Start waiting

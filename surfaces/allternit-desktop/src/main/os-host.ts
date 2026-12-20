@@ -35,6 +35,12 @@ export interface OsHostPlan {
   runtimePackages: boolean;
   /** Forced Ozone platform (cage provides Wayland); null = untouched. */
   ozonePlatform: 'wayland' | null;
+  /**
+   * The bundled-mode startup wizard (welcome → browser sign-in) that holds the main window until
+   * sign-in. Off in OS host: D2's own onboarding owns sign-in (device session, "sign in later"), and
+   * a held main window under cage leaves the screen blank.
+   */
+  startupWizard: boolean;
 }
 
 export function isOsHost(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -55,6 +61,7 @@ export function resolveOsHostPlan(env: NodeJS.ProcessEnv = process.env): OsHostP
     windowHotkeys: !os,
     runtimePackages: !os,
     ozonePlatform: os ? 'wayland' : null,
+    startupWizard: !os,
   };
 }
 

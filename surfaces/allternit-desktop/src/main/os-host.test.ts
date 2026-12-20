@@ -11,7 +11,7 @@ describe('resolveOsHostPlan', () => {
       const plan = resolveOsHostPlan(env);
       expect(plan).toEqual({
         osHost: false, kiosk: false, tray: true, pillWindow: true, companionWindow: true,
-        cursorWindow: true, dockAndMenu: true, appUpdater: true, windowHotkeys: true, runtimePackages: true, ozonePlatform: null,
+        cursorWindow: true, dockAndMenu: true, appUpdater: true, windowHotkeys: true, runtimePackages: true, ozonePlatform: null, startupWizard: true,
       });
       expect(osHostWindowOptions(plan)).toEqual({});
     }
@@ -26,6 +26,9 @@ describe('resolveOsHostPlan', () => {
     expect(plan.windowHotkeys).toBe(false);
     expect(plan.runtimePackages).toBe(false);
     expect(plan.ozonePlatform).toBe('wayland');
+    // Regression (train 20261220-0400 boot-desktop): the startup wizard held the main window until a
+    // browser sign-in, so cage showed nothing. D2 onboarding owns sign-in in OS host.
+    expect(plan.startupWizard).toBe(false);
     expect(osHostWindowOptions(plan)).toMatchObject({ fullscreen: true, kiosk: true, frame: false, show: false });
   });
 });
