@@ -55,6 +55,11 @@ pub struct Service {
     pub args: Vec<String>,
     pub uid: u32,
     pub gid: u32,
+    /// Supplementary group ids, set with setgroups before setgid/setuid.
+    pub groups: Vec<u32>,
+    /// Optional tty path: opened as the service's stdin/stdout/stderr and made its
+    /// controlling terminal.
+    pub tty: Option<String>,
     pub env: Vec<(String, String)>,
     pub restart: Restart,
     pub netns: bool,
@@ -213,12 +218,27 @@ fn build_service(t: &Table) -> Result<Service, String> {
         env.push((k.to_string(), v.to_string()));
     }
     let uid = get_u32(t, "uid")?.unwrap_or(0);
+    let mut groups = Vec::new();
+    for g in get_list(t, "groups")? {
+        let gid = g
+            .parse::<u32>()
+            .map_err(|_| format!("service {name}: groups entry {g} is not a group id"))?;
+        groups.push(gid);
+    }
+    let tty = get_str(t, "tty")?;
+    if let Some(p) = &tty {
+        if !p.starts_with('/') || p.len() < 2 || p.contains('\0') {
+            return Err(format!("service {name}: tty {p} must be an absolute device path"));
+        }
+    }
     Ok(Service {
         name,
         path,
         args: get_list(t, "args")?,
         uid,
         gid: get_u32(t, "gid")?.unwrap_or(uid),
+        groups,
+        tty,
         env,
         restart,
         netns: get_bool(t, "netns")?,
@@ -396,6 +416,29 @@ mod tests {
         assert!(parse("x = \"open\n").is_err());
     }
 
+    #[test]
+    fn parses_groups_and_tty() {
+        let c = parse(
+            "[[service]]\nname = \"a\"\npath = \"/x\"\ngroups = [\"5\", \"44\"]\ntty = \"/dev/tty1\"\n[[service]]\nname = \"b\"\npath = \"/y\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.services[0].groups, [5, 44]);
+        assert_eq!(c.services[0].tty.as_deref(), Some("/dev/tty1"));
+        assert!(c.services[1].groups.is_empty());
+        assert_eq!(c.services[1].tty, None);
+    }
+
+    #[test]
+    fn rejects_bad_groups_and_tty() {
+        let base = "[[service]]\nname = \"a\"\npath = \"/x\"\n";
+        assert!(parse(&format!("{base}groups = [\"video\"]\n")).is_err());
+        assert!(parse(&format!("{base}groups = [\"-1\"]\n")).is_err());
+        assert!(parse(&format!("{base}groups = 5\n")).is_err());
+        assert!(parse(&format!("{base}tty = \"tty1\"\n")).is_err());
+        assert!(parse(&format!("{base}tty = \"\"\n")).is_err());
+        assert!(parse(&format!("{base}tty = 1\n")).is_err());
+    }
+
     fn svc(name: &str, after: &[&str]) -> Service {
         Service {
             name: name.into(),
@@ -403,6 +446,8 @@ mod tests {
             args: vec![],
             uid: 1,
             gid: 1,
+            groups: vec![],
+            tty: None,
             env: vec![],
             restart: Restart::Never,
             netns: false,
