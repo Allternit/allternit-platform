@@ -62,7 +62,9 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 7. Supervise: reap zombies, restart per policy. A clean (code 0) `shell` exit means the
    shell answered its first tool call (`shell-tool-call ok`): PID 1 writes the running slot
    as confirmed and prints `slot: confirmed slot=<x>`. On SIGTERM/SIGINT or that clean
-   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`.
+   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`. The same clean path
+   runs on a power key press (prints `init: power key`) and on a `poweroff` or `reboot`
+   request from the control socket; see "Power and control socket".
 
 ## Disk layout (UKI disk)
 
@@ -214,7 +216,7 @@ drivers probe before the slot is mounted) and of the system slot (loads after th
 licences are in `/usr/share/licenses/linux-firmware`. The SBOM gets the tag + tarball sha256, one
 package per group with a hash of its file list, and each licence as a `LicenseRef` with the text.
 The tree is capped by `FW_MAX_MB` (UKI size follows it); the PC ESP is sized to the UKI.
-Not included: GuC/HuC, other AMD families, Bluetooth, `regulatory.db` (Wi-Fi uses the built-in
+Bluetooth (Intel `ibt-*`, Realtek `rtl_bt/*`) is in `MANIFEST` since step 137a. Not included: GuC/HuC, other AMD families, `regulatory.db` (Wi-Fi uses the built-in
 world regulatory domain). Add a line to `MANIFEST` for more.
 
 **Boot to the shell.** On the PC target the shell service is the same boot shell loop as the VM
@@ -228,6 +230,13 @@ in the slot (built from a pinned source, verity-covered like the rest), `tty1` w
 
 **Wi-Fi is driver + firmware only.** Nothing in the image brings a Wi-Fi link up (no wpa_supplicant
 or iwd). Wired NICs are probed (the kernel logs the link) but init only brings loopback up, as on the VM: no NIC gets an address yet.
+
+**Userland additions (step 137a, `userland/PACKAGES`).** `bluez` (the init service for
+`bluetoothd --nodetach`, root, after dbus, goes into the desktop init config in step 141; no
+service file exists on this branch), `mesa-vulkan-drivers` + `libvulkan1` (adds libllvm19: image size grows
+by roughly 100 MB or more, read `sizes.txt` from the os-userland run) and `alsa-utils` (`amixer`). Nothing runs dpkg postinst; the
+kernel config has no `CONFIG_BT` yet, so Bluetooth stays inert until the kernel gets btusb/btintel/btrtl
+(not part of this step).
 
 **GPU userland** is separate: see `image/drivers/README.md` (Vulkan Mesa first, NVIDIA optional).
 
@@ -278,8 +287,42 @@ copies its console status lines to `/run/allternit/boot.log`.
   screen has more than 64 colours, and uploads `d2-screendump.png` with the serial log (gate G4a).
   The `boot` job also uploads the plain vm disk as `os-disk-vm` (qcow2) for the Incus check
   (`os/image/incus/aos-test.sh`).
+- **Hardware gates (step 141, vm target):** the job builds with `mkimage --desktop --ci` (kernel
+  command line `allternit.ci=1 allternit.ci.suspend=1`: init suspends once, 10 s after READY) and
+  boots QEMU with `intel-hda` + `hda-duplex`, `virtio-vga,max_outputs=2` and an swtpm TPM 2.0
+  (`tpm-tis`). Services `hwcheck` (oneshot, prints the `hw:` lines, after coldplug and before cage)
+  and `bluetoothd` (`--nodetach`, root, after dbus) are in `init.desktop.toml`. Gates in order:
+  1. QMP `system_wakeup` until `power: resumed` (after `power: suspending`);
+  2. two QMP screendumps, `head` 0 and 1 (`d2-screendump.png`, `d2-screendump-head1.png`), both with
+     more than 64 colours;
+  3. serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
+     `hw: tpm present=1`;
+  4. last, QMP `system_powerdown` must print `init: power key`.
+  Both PNGs and the serial log are uploaded as `os-desktop-boot`. Battery, backlight, real Bluetooth
+  and speakers are written as "not checked (no PC)" in the job summary.
 - **Known gap:** `/etc/machine-id` is derived from the commit, so every device built from one commit
   shares it until a per-device id is written at first boot.
+
+## Power and control socket
+
+- **Power key.** A thread opens every `/dev/input/event*` device that reports `KEY_POWER`
+  (code 116; the ACPI button driver delivers it as an input event) and polls them without
+  blocking. A press prints `init: power key`, then the clean shutdown path above.
+- **Suspend.** On a `suspend` request init writes `freeze` (s2idle) to `/sys/power/state`,
+  or `mem` if `freeze` is not offered, and prints `power: suspending` before and
+  `power: resumed` after the write returns. Services keep their processes; they are not
+  stopped. If neither state is offered, init logs it and does nothing.
+- **Control socket** `/run/allternit/init.sock` (unix stream, mode 0660, owner root, group
+  903 = the desktop group). Peer uid comes from `SO_PEERCRED`; only uid 903 and uid 0 are
+  served, any other uid gets `denied`. One request line per connection: `poweroff`,
+  `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`.
+- **Device files.** At coldplug init sets group `video` (gid 44), mode 0664, on
+  `/sys/class/backlight/*/brightness` and `/sys/class/rfkill/*/{soft,state}`, so the desktop
+  user (in group 44) can set brightness and toggle radios. Logged as
+  `init: coldplug: gave group video <n> backlight/rfkill files`.
+
+No existing serial line changes and the READY gate is unchanged. Real power key, suspend,
+backlight and rfkill hardware is unverified until a PC runs it (QEMU gates: plan step 141).
 
 ## Build the image
 

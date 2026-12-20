@@ -1,0 +1,18 @@
+[package]
+name = "allternit-hwcheck"
+description = "AllternitOS one-shot hardware probe (reads sysfs/procfs, prints `hw:` lines)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "allternit_hwcheck"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hwcheck"
+path = "src/main.rs"
+
+# No dependencies: std only.
+[dependencies]
