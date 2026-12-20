@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Boot-time prep for the dbus and network services (plan step 128b), then exec the real command.
+
+    net-prep COMMAND [ARG...]
+
+The init service table starts every service that needs these directories or the machine id
+through this wrapper, so none of them depends on another service having run first. It is
+idempotent and safe to run concurrently (the machine id is created with an atomic link).
+
+Makes: /run/dbus, /run/allternit, /run/chrony, /run/dhcpcd (all root, 0755), /state/iwd (0700) and
+/state/chrony (0755) when /state is mounted, and the machine id:
+  /state/machine-id          random 32 hex, created on first boot, persistent
+  /run/allternit/machine-id  copy of it (0444), always readable; the image's /etc/machine-id links
+                             here. If /state is not writable the id is created here instead and
+                             lasts until reboot.
+"""
+import os
+import sys
+
+RUN_ID = "/run/allternit/machine-id"
+STATE_ID = "/state/machine-id"
+
+
+def mkdir(path, mode):
+    os.makedirs(path, exist_ok=True)
+    os.chown(path, 0, 0)
+    os.chmod(path, mode)
+
+
+def read_id(path):
+    try:
+        with open(path, encoding="ascii") as f:
+            v = f.read().strip()
+    except OSError:
+        return None
+    ok = len(v) == 32 and all(c in "0123456789abcdef" for c in v)
+    return v if ok else None
+
+
+def persist_id(path):
+    """Return the id stored at path, creating it (atomically) if missing; None if unwritable."""
+    have = read_id(path)
+    if have:
+        return have
+    tmp = "%s.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write(os.urandom(16).hex() + "\n")
+        os.chmod(tmp, 0o444)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(tmp)
+    except OSError:
+        return None
+    return read_id(path)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit("usage: net-prep COMMAND [ARG...]")
+    for d, m in (("/run/dbus", 0o755), ("/run/allternit", 0o755), ("/run/chrony", 0o755),
+                 ("/run/dhcpcd", 0o755)):
+        mkdir(d, m)
+    for d, m in (("/state/iwd", 0o700), ("/state/chrony", 0o755)):
+        try:
+            mkdir(d, m)
+        except OSError as e:
+            print("net-prep: %s: %s" % (d, e), file=sys.stderr)
+    mid = persist_id(STATE_ID) or persist_id(RUN_ID)
+    if mid is None:
+        print("net-prep: no machine id could be created", file=sys.stderr)
+    elif read_id(RUN_ID) != mid:
+        tmp = "%s.%d" % (RUN_ID, os.getpid())
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write(mid + "\n")
+        os.chmod(tmp, 0o444)
+        os.replace(tmp, RUN_ID)
+    os.execv(sys.argv[1], sys.argv[1:])
+
+
+main()

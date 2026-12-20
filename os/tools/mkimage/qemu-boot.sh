@@ -60,6 +60,12 @@
 # the log is OUT/serial-desktop.log. "desktop: window shown" is reported, not required (it comes
 # with plan step 124's Desktop build). Fails when READY is missing or no screendump was taken.
 #
+# Network gates (step 128b; QEMU user net gives the guest 10.0.2.15): after READY the script waits
+# up to NET_WAIT seconds (default 60) for `net: up iface=<i> addr=10.0.2.15` (gates: a missing line
+# fails the run), then up to TIME_WAIT seconds (default 60) for `time: synced`. `time: synced`
+# needs outbound NTP (UDP 123) from the runner, which is not known to be open, so it is reported
+# (net_time=) and gates only with REQUIRE_TIME_SYNC=1.
+#
 # KVM when /dev/kvm is usable (timeout 300 s), else TCG (timeout 1500 s).
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -435,7 +441,29 @@ SHOT_EOF
 # Step 121: after READY, wait for the Desktop's window and take the screendump.
 TOPLEVEL_RE='new xdg_surface|xdg_toplevel|desktop: window shown'
 D_COLOURS=0; D_SIZE=""; D_SEEN=""
+NET_UP=no; TIME_SYNCED=no
+# Wait up to $2 s for the fixed string $1 in the log; stop early on a panic or a dead QEMU.
+wait_log() {
+  W=0
+  while [ "$W" -lt "$2" ]; do
+    grep -qF "$1" "$LOG" && return 0
+    grep -q 'Kernel panic' "$LOG" && return 1
+    kill -0 "$QPID" 2>/dev/null || return 1
+    sleep 1; W=$((W + 1))
+  done
+  grep -qF "$1" "$LOG"
+}
+net_phase() {
+  if wait_log 'addr=10.0.2.15' "${NET_WAIT:-60}" && grep -E 'net: up iface=[^ ]+ addr=10\.0\.2\.15' "$LOG" >/dev/null; then
+    NET_UP=yes; echo "boot: net: up with addr=10.0.2.15"
+  else
+    echo "boot: net: no 'net: up iface=... addr=10.0.2.15' line"
+  fi
+  if wait_log 'time: synced' "${TIME_WAIT:-60}"; then TIME_SYNCED=yes; echo "boot: time: synced"
+  else echo "boot: time: not synced (reported; gates only with REQUIRE_TIME_SYNC=1)"; fi
+}
 desktop_phase() {
+  net_phase
   HELPER="$OUT/d2-shot.py"; PPM="$OUT/d2-screendump.ppm"
   write_shot_helper "$HELPER"
   WAIT=${DESKTOP_WAIT:-180}; T2=0; SEEN=-1
@@ -515,15 +543,18 @@ fi
 if [ "$DESKTOP_RUN" -eq 1 ]; then
   # Step 121: colours are judged by the CI job; here only "a screendump exists".
   [ "$RESULT" != ok ] || [ -s "$OUT/d2-screendump.png" ] || RESULT="no screendump"
+  [ "$RESULT" != ok ] || [ "$NET_UP" = yes ] || RESULT="no net: up addr=10.0.2.15"
+  [ "$RESULT" != ok ] || [ "${REQUIRE_TIME_SYNC:-0}" != 1 ] || [ "$TIME_SYNCED" = yes ] || RESULT="no time: synced"
   SHOWN=no; grep -qF 'desktop: window shown' "$LOG" && SHOWN=yes
-  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nresult=%s\n' \
-    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$RESULT" > "$OUT/d2-screendump.txt"
+  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nnet_up=%s\nnet_time=%s\nresult=%s\n' \
+    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$NET_UP" "$TIME_SYNCED" "$RESULT" > "$OUT/d2-screendump.txt"
   echo "boot: desktop: $(tr '\n' ' ' < "$OUT/d2-screendump.txt")"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
     echo "### os-image boot-desktop (step 121)"; echo; echo "- result: $RESULT after ${T}s to READY";
     echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
+    echo "- \`net: up ... addr=10.0.2.15\`: $NET_UP (gated); \`time: synced\`: $TIME_SYNCED (reported)";
     echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
-    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|started |exited|failed to start' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|net:|time:|started |exited|failed to start' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 fi
 [ "$IMG_TARGET" != pc ] || rm -f "$DISK"
 TPS=$(grep -o 'model tok/s=[0-9.]*' "$LOG" | tail -1)

@@ -1,8 +1,9 @@
 # os/net
 
 Network and time configs for the Allternit OS userland (decision D5). Plan step
-128a. Step 128b installs them in `mkimage.sh` and adds the services to
-`os/init/init.desktop.toml`; nothing here is wired yet.
+128a. Step 128b installs them in `mkimage.sh` (desktop image) and runs the services from
+`os/desktop/init.desktop.toml`. Also here: `net-prep` (boot-time dirs and machine id, then exec) and
+`dbus-allternit.conf` (D-Bus policy for uid 903). See `os/README.md`, Desktop image.
 
 | File | Installed at | Used by (init service) | What it does |
 | --- | --- | --- | --- |
