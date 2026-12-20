@@ -681,6 +681,35 @@ one JSON line `{v, seq, at, prev, source:"os.loops.heal", action, detail, result
 where `prev` is the SHA-256 of the line before (a removed or edited line shows). Not signed:
 moving them into the authority's signed ledger needs a `record` call there (later, lane A).
 
+**Improve loop (step 159, `loops/src/improve.rs`).** One-shot verb, not part of `run`:
+`allternit-loops improve --fake-engine [--candidate better|worse|flaky] [--shadow N] [--suite F]
+[--receipts F]`. A candidate is a new pack slot (B) or a config change. The loop verifies the
+slot, evaluates active and candidate on the fixed suite `model/pack/evals/base.jsonl` (30 items:
+shell tool calls, role routing, JSON; each scores 1 or 0 by `exact`/`contains`/`json` rules,
+documented in improve.rs), shadows N requests (default 50, prompts cycled from the suite) on both,
+asks for os/authority admission, switches the pack through PID 1 (`pack-switch`), then re-checks
+the live slot and switches back on regression. Gates: suite `>= base + 0.02` and `>= 0.5`, no
+category more than 0.10 below base, shadow and post-promotion no more than 0.02 below. It never
+changes the Evaluator: a candidate whose `judge` file differs (the judge reuses the router
+weights, so a changed router is refused too) or a `judge*`/`evaluator*` config key is refused.
+Log lines: `improve: eval ...`, `improve: shadow ...`, then one of `improve: rejected (...)`,
+`improve: refused (...)`, `improve: held (...)`, `improve: promoted slot=b ...`,
+`improve: rolled back slot=a (...)`. Receipts `improve-promote`, `improve-reject`,
+`improve-rollback` go in the heal chain (the note reads "required"; the `source` field still says
+`os.loops.heal`). Status: only `--fake-engine` runs (in-memory registry, no real switch). The real
+engine (one llama-server per slot behind `127.0.0.1:8080`) and the authority `admit` call for the
+loop are stubs that return "unsupported" / "held".
+
+**Learn loop (step 160, `loops/src/learn.rs`).** `allternit-loops learn --dry-run [--traces DIR]
+[--out DIR] [--receipts F]` reads traces, curates them (drop unparsable, low-scored, oversize,
+PII or secret-looking lines, exact duplicates; keep the newest 2000), writes the curated JSONL and a
+LoRA job spec under `/state/loops/learn/`, runs the plan with the fake trainer only and prints
+`learn: dry-run plan ok`. Nothing trains and no weights are read or downloaded; without
+`--dry-run` it refuses. With no traces it uses a built-in sample (CI). Trace contract (the writer
+does not exist yet; allternit-api does not log requests today): `/state/traces/YYYY-MM-DD.jsonl`,
+dir 0750 group 903, one `{"v":1,"at","role","prompt","response","ok"?,"score"?}` per line, only
+for requests the person allowed to be kept.
+
 **Inbox items.** There is no OS-side path into the Allternit inbox yet, so the loop writes one JSON
 file per item to `/state/inbox/<unix secs>-<kind>.json` (dir 0750 uid 904 group 903, files 0640):
 `{v:1, id, created_at, source:"os.loops.heal", kind, severity:"warning", title, body, read:false}`.
