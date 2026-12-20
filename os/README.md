@@ -563,6 +563,31 @@ copies its console status lines to `/run/allternit/boot.log`.
 No existing serial line changes and the READY gate is unchanged. Real power key, suspend,
 backlight and rfkill hardware is unverified until a PC runs it (QEMU gates: plan step 141).
 
+## Software update through init.sock and authority (step 151a)
+
+allternit-api (uid 903) cannot write slots, so an update is applied as root by PID 1, the same
+way an install is (D10). Routes (`cmd/allternit-api/src/os_host/update.rs`):
+
+- `GET /api/v1/os/update`: `{ current_version, slot, confirmed, tries, channel, last_check, apply }`
+  (`apply` is `{ state: idle|running|done|failed, version, channel, started_at, finished_at, slot,
+  log, error }`). Running version and slot are read from the ESP (`bootstate`, `manifest-<slot>.json`).
+- `POST /api/v1/os/update/check` `{ channel? }`: read-only; allternit-api fetches
+  `<base>/<channel>/latest.json` (https only, http on `allternit.ci=1`), no proof, no root.
+  200 `{ channel, current_version, latest_version, update_available, checked_at }`.
+- `POST /api/v1/os/update/apply` `{ version, channel? }`: human-only. Needs
+  `X-Allternit-Presence-Proof: v1.<expires>.<hmac>~osp1...` bound to `os.update:<version>` (Desktop
+  main mints it after the passcode prompt). 202 `{ accepted, version, channel, receipt_id }`, then
+  poll `GET /api/v1/os/update`. 403 `person_required` / `presence_invalid`, 409 `busy` / `not_newer`,
+  501 `unsupported`. Every refusal writes a signed receipt. Restart stays `POST /api/v1/os/power/restart`.
+
+init.sock verb: `update <channel> <version> <osp1 proof>\n` (no fd). Reply `ok | denied | unknown |
+busy | unsupported | failed <reason>`, then `log <line>` per updater stdout line and `exit <code>`.
+PID 1 runs `/usr/lib/allternit/allternit-update --fetch <channel> --expect-version <v>
+--person-proof-fd N`; install and update share one root job (`busy`). The updater asks
+os/authority to `admit` `os.update:<v>` (root only, fresh at most 60 s, single use, receipt) before it
+downloads or writes anything, refuses a release whose version is not exactly `<v>`, and prints
+`update: FAIL <reason>` on stdout when it stops. `os.update:<v>` is digits only.
+
 ## Build the image
 
 Step 27. CI does this in `.github/workflows/os-image.yml` (path-filtered to

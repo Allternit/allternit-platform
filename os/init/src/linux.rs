@@ -419,7 +419,7 @@ fn set_action(r: Request) {
         Request::Reboot => ACT_REBOOT,
         Request::Suspend => ACT_SUSPEND,
         // Never a power action; handle_control runs it on its own thread.
-        Request::Install { .. } => return,
+        Request::Install { .. } | Request::Update { .. } => return,
     };
     ACTION.store(a, Ordering::SeqCst);
 }
@@ -606,6 +606,7 @@ fn handle_control(s: UnixStream) {
     let (reply, act) = control::answer(uid, &line);
     match act {
         Some(Request::Install { disk, proof }) => start_install(s, disk, proof, fd),
+        Some(Request::Update { channel, version, proof }) => start_update(s, channel, version, proof),
         Some(r) => {
             send_line(&s, reply);
             log(&format!("control request {r:?}"));
@@ -689,10 +690,37 @@ fn start_install(s: UnixStream, disk: String, proof: String, pass: Option<OwnedF
     });
 }
 
+/// The update verb (step 151a): same one-root-job slot as the install, no passphrase fd.
+fn start_update(s: UnixStream, channel: String, version: String, proof: String) {
+    let runnable = std::fs::metadata(control::UPDATE_BIN)
+        .map(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+        .unwrap_or(false);
+    if !runnable {
+        send_line(&s, "unsupported");
+        return;
+    }
+    if INSTALL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        send_line(&s, "busy");
+        return;
+    }
+    std::thread::spawn(move || {
+        let _slot = InstallSlot;
+        let label = format!("update {channel} {version}");
+        run_job(&s, &label, control::UPDATE_BIN, &proof, None, |_, qfd| control::update_args(&channel, &version, qfd));
+    });
+}
+
 /// Run allternit-install as root with the passphrase fd from the client and the person proof
 /// on its own pipe; stream its stdout back as `log` lines, then `exit`. A client that goes away
 /// changes nothing: the installer runs to the end and init keeps draining its output.
 fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
+    let label = format!("install /dev/{disk}");
+    run_job(s, &label, control::INSTALL_BIN, proof, Some(pass), |pfd, qfd| control::install_args(disk, pfd, qfd));
+}
+
+/// The shared root job: run `bin` with the person proof on its own pipe (and `pass` when given),
+/// stream its stdout back as `log` lines, then `exit`. `args` gets (passphrase fd or -1, proof fd).
+fn run_job(s: &UnixStream, label: &str, bin: &str, proof: &str, pass: Option<OwnedFd>, args: impl FnOnce(i32, i32) -> Vec<String>) {
     let proof_fd = match filled_pipe(proof.as_bytes()) {
         Ok(fd) => fd,
         Err(e) => {
@@ -700,9 +728,9 @@ fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
             return;
         }
     };
-    let (pfd, qfd) = (pass.as_raw_fd(), proof_fd.as_raw_fd());
-    let mut cmd = Command::new(control::INSTALL_BIN);
-    cmd.args(control::install_args(disk, pfd, qfd))
+    let (pfd, qfd) = (pass.as_ref().map_or(-1, |p| p.as_raw_fd()), proof_fd.as_raw_fd());
+    let mut cmd = Command::new(bin);
+    cmd.args(args(pfd, qfd))
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .stdin(std::process::Stdio::null())
@@ -713,6 +741,9 @@ fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
     unsafe {
         cmd.pre_exec(move || {
             for fd in [pfd, qfd] {
+                if fd < 0 {
+                    continue;
+                }
                 let flags = libc::fcntl(fd, libc::F_GETFD);
                 if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
                     return Err(std::io::Error::last_os_error());
@@ -740,7 +771,7 @@ fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
             return;
         }
     };
-    log(&format!("install: started allternit-install for /dev/{disk} (pid {})", child.id()));
+    log(&format!("{label}: started {bin} (pid {})", child.id()));
     send_line(s, "ok");
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines() {
@@ -763,7 +794,7 @@ fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
         Some(Exit::Signal(n)) => control::exit_line(None, Some(n)),
         None => control::exit_line(None, None),
     };
-    log(&format!("install: allternit-install for /dev/{disk} ended ({line})"));
+    log(&format!("{label}: {bin} ended ({line})"));
     send_line(s, &line);
 }
 

@@ -388,6 +388,65 @@ export async function osInstallPresenceProof(input: {
   return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
 }
 
+// ─── AllternitOS software update (step 151a) ──────────────────────────────────
+// `POST /api/v1/os/update/apply {version}` replaces the system in the inactive slot.
+// Same shape as the install: the device passcode prompt, an osp1 proof bound to
+// `os.update:<version>` (the release's integer version, decimal digits), and an HMAC half
+// bound to method POST, path /api/v1/os/update/apply and the same value
+// (allternit-api update.rs presence_bound).
+
+export const OS_UPDATE_APPLY_PATH = '/api/v1/os/update/apply';
+const OS_UPDATE_VERSION_RE = /^[0-9]{1,18}$/;
+
+/** The bound value for an update to `version` (allternit-api update.rs presence_bound). */
+export function osUpdateBound(version: string): string {
+  return `os.update:${version}`;
+}
+
+/** The version (digits) when this is the person's POST to the apply route with a valid version, else null. */
+export function osUpdateVersion(method: string, pathname: string, body: ArrayBuffer | undefined): string | null {
+  if (method.toUpperCase() !== 'POST' || pathname !== OS_UPDATE_APPLY_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { version?: unknown };
+    const v = typeof parsed.version === 'number' && Number.isSafeInteger(parsed.version) && parsed.version > 0 ? String(parsed.version) : parsed.version;
+    return typeof v === 'string' && OS_UPDATE_VERSION_RE.test(v) && Number(v) > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run the device passcode prompt for an update to `version` and mint the bound header value. */
+export async function osUpdatePresenceProof(input: {
+  secret: string;
+  version: string;
+  check?: (reason: string, bound?: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const bound = osUpdateBound(input.version);
+  const check = input.check ?? checkUserPresence;
+  const result = await check(`update AllternitOS to version ${input.version}`, bound);
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  if (result.method !== 'os-passcode') return { kind: 'no-proof', detail: 'Updating needs the device passcode.' };
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  const proof = mintAutonomyPresenceProof(input.secret, 'POST', OS_UPDATE_APPLY_PATH, bound, expires);
+  return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+/** The refusal the window gets when the person did not enter the passcode for an update. */
+export function osUpdatePresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} Nothing was updated.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
+}
+
 /** The refusal the window gets when the person did not enter the passcode for an install. */
 export function osInstallPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
   return new Response(

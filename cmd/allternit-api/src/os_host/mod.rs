@@ -39,6 +39,7 @@ pub mod devices;
 pub mod install;
 pub mod network;
 pub mod power;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -85,6 +86,7 @@ pub fn router() -> Router<Arc<AppState>> {
         mixer: Arc::new(devices::AmixerBinary),
         bluez: bluetooth::system_bus(),
     }).merge(install::router(install::InstallHost::system()))
+        .merge(update::router(update::UpdateHost::system()))
 }
 
 fn router_with(ctx: HostCtx) -> Router<Arc<AppState>> {

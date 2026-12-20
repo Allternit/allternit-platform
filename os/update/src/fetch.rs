@@ -282,6 +282,11 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
     let man_json = http_bytes(&agent, &latest.manifest_url, MAX_MANIFEST_BYTES)?;
     let man_sig = http_bytes(&agent, &latest.sig_url, 4096)?;
     let man = check_manifest(&a.pubkey, &man_json, &man_sig, target)?;
+    if let Some(v) = &a.expect_version {
+        if !admit::version_matches(&man.version, v) {
+            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
+        }
+    }
     let signed = parse_version(&man.version).map_err(|e| format!("refusing the update: manifest {e}"))?;
     if signed != latest.version {
         return Err(format!("refusing the update: latest.json says version {} but the signed manifest says {signed}", latest.version));

@@ -20,4 +20,5 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 # Step 148: zstd streaming decode of the slot image parts (C zstd, built by the musl cc).
 zstd = { version = "0.13", default-features = false }
 # latest.json (init already depends on it).
+# Step 151a: the os/authority admit request and reply (init already depends on it).
 serde_json = "1"

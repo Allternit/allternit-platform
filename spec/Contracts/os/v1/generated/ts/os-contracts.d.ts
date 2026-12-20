@@ -562,6 +562,10 @@ export interface PersonProof {
   expires_at: UnixSeconds;
   nonce: string;
   key_id: string;
+  /**
+   * The one system action this proof is good for, e.g. os.install:<disk> or os.update:<version>. When set, the proof verifies only for exactly that action (os/authority admit); an unbound proof never admits a system action.
+   */
+  bound?: string;
 }
 /**
  * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
@@ -589,6 +593,10 @@ export interface Caller {
 export interface AccountVerifyBody {
   account_id: AccountId;
   passcode: Passcode;
+  /**
+   * The one system action this proof is good for, e.g. os.install:<disk> or os.update:<version>. When set, the proof verifies only for exactly that action (os/authority admit); an unbound proof never admits a system action.
+   */
+  bound?: string;
 }
 /**
  * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
