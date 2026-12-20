@@ -96,7 +96,7 @@ export function FundingPage() {
     try {
       setZeroCost((await request("/api/v1/admin/zero-cost/routes")) as ZeroCostResponse);
     } catch (err) {
-      setZeroCostError(formatApiError(err, "Unable to load zero-cost routes"));
+      setZeroCostError(errorText(err, "Unable to load zero-cost routes"));
     } finally {
       setZeroCostLoading(false);
     }
@@ -281,7 +281,7 @@ export function FundingPage() {
         {zeroCostError && <p className="text-[13px] text-[var(--status-error)]">{zeroCostError}</p>}
 
         {zeroCostLoading && !zeroCost ? (
-          <SkeletonRow lines={3} />
+          <Skeleton lines={3} />
         ) : (
           zeroCost && (
             <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">

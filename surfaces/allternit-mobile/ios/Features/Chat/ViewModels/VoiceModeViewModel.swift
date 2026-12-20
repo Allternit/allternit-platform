@@ -685,7 +685,7 @@ final class VoiceModeViewModel: ObservableObject {
     func answer(_ ask: LiveRunSnapshot.Ask, action: String, text: String? = nil) {
         guard let run = liveRun else { return }
         Haptics.selection()
-        var body: [String: Any] = ["command": "answer", "needsYouId": ask.id, "action": action]
+        var body: [String: String] = ["command": "answer", "needsYouId": ask.id, "action": action]
         if let text, !text.isEmpty { body["text"] = text }
         Task { [weak self] in
             do {

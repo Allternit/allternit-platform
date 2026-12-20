@@ -131,6 +131,17 @@ class ScreenShareSessionTest {
         assertTrue(s.shouldStopForIdle(60 * minute + 10 * minute))
     }
 
+    @Test fun endingLiveWithAViewerDoesNotStartTheIdleTimer() {
+        val s = ScreenShareSession()
+        s.start(portrait, 0)
+        s.beginLive("lrun_1")
+        s.control("resume", minute)
+        s.endLive(60 * minute)
+        assertFalse(s.shouldStopForIdle(80 * minute))
+        s.control("pause", 81 * minute)
+        assertTrue(s.shouldStopForIdle(91 * minute))
+    }
+
     @Test fun stopLiveEndsTheShareAndReportsTheLevel() {
         val s = ScreenShareSession()
         s.start(portrait, 0)

@@ -110,9 +110,13 @@ fn coldplug() -> (usize, usize) {
             if ft.is_dir() {
                 walk(&path, ok, bad);
             } else if ft.is_file() && e.file_name() == "uevent" {
-                match std::fs::OpenOptions::new().write(true).open(&path) {
-                    Ok(mut f) if f.write_all(b"add").is_ok() => *ok += 1,
-                    _ => *bad += 1,
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|mut f| f.write_all(b"add"))
+                {
+                    Ok(()) => *ok += 1,
+                    Err(_) => *bad += 1,
                 }
             }
         }

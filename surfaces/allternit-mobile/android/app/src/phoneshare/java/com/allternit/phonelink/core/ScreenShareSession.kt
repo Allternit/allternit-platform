@@ -163,7 +163,7 @@ class ScreenShareSession(private val idleLimitMs: Long = IDLE_LIMIT_MS) {
     fun endLive(nowMs: Long) {
         if (liveRunId == null) return
         liveRunId = null
-        if (phase != SharePhase.OFF && idleSince == null) idleSince = nowMs
+        if (phase == SharePhase.PAUSED) idleSince = nowMs
     }
 
     /** Stop for a Live run: ends the share (so the capture and taps both go) and the run's hold at once. */

@@ -2901,3 +2901,33 @@ mod a4_tests {
         assert_eq!(pick_wake_host(&printer, &one_network, None).unwrap().id, "mac");
     }
 }
+
+#[cfg(test)]
+mod sent_request_tests {
+    use super::*;
+
+    #[test]
+    fn sent_requests_only_show_the_callers_personal_asks() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("
+            CREATE TABLE computers(id, name, group_id);
+            CREATE TABLE computer_groups(id, name);
+            CREATE TABLE computer_control_grants(handoff_id, id, ends_at, revoked_at, granted_by);
+            CREATE TABLE computer_control_handoffs(
+                id, from_kind, from_id, direction, computer_id DEFAULT 'pc',
+                status DEFAULT 'pending', reason, duration_secs DEFAULT 60, scopes,
+                created_at DEFAULT '2026-01-01T00:00:00Z', expires_at DEFAULT '2027-01-01T00:00:00Z', resolved_at
+            );
+            INSERT INTO computer_control_handoffs(id,from_kind,from_id,direction) VALUES
+                ('first','user','alice','request'), ('second','user','bob','request'),
+                ('org','org','alice','request'), ('offer','user','alice','offer');
+        ").unwrap();
+        for (id, expected) in [("alice", "first"), ("bob", "second")] {
+            let viewer = Viewer { user_id: id.into(), org_id: None, is_admin: true, name: None, avatar: None };
+            let rows = sent_requests(&db, &viewer, 0).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], expected);
+            assert_eq!(rows[0]["direction"], "sent");
+        }
+    }
+}
