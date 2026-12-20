@@ -399,7 +399,7 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   # Step 121: a screen and input for cage, no window on the host, QMP for the screendump.
   MEM=4G; SMP=4
   DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
-  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
+  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,id=display0,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
   rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
     "$OUT/d2-screendump-head1.png" "$OUT/d2-screendump-head1.ppm"
   if [ "$IMG_TARGET" != pc ]; then
@@ -446,6 +446,8 @@ if [ "$MODE" = uki ]; then
   else
     FW="-bios $CODE"
   fi
+  # With virtio input already attached, omit the emulated PS/2 pair.
+  if [ "$DESKTOP_RUN" -eq 1 ] && [ "$IMG_TARGET" != pc ]; then MACHINE="$MACHINE,i8042=off"; fi
   # shellcheck disable=SC2086
   set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp $SMP $DISPLAYOPT -serial mon:stdio -no-reboot \
     $FW $DEVS
@@ -518,6 +520,7 @@ def qmp(sock_path, execute, arguments=None):
 def shot(sock_path, out, head=None):
     args = {"filename": out}
     if head is not None:
+        args["device"] = "display0"
         args["head"] = head
     r = qmp(sock_path, "screendump", args)
     if "error" in r:

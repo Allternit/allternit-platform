@@ -128,7 +128,7 @@ case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
-[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1"
+[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1 mem_sleep_default=deep video=Virtual-2:1280x800e"
 if [ -n "$NETUPDATE_URL" ]; then
   [ "$CI_FLAGS" -eq 0 ] || die "--ci and --ci-net-update are separate CI images; use one"
   case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
@@ -461,6 +461,8 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
              usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done
+    # The API and PID 1 independently require live mode and person approval.
+    install -m 0755 "$BIN/allternit-install" "$SEED/usr/bin/allternit-install"
     ln -sf "/opt/gizzi-code/$GIZZI_BIN" "$SEED/usr/bin/$GIZZI_BIN"
     # Accounts: no maintainer script ran, so the ids are written here (see the header).
     mkdir -p "$SEED/etc" "$SEED/var/lib/dbus"
