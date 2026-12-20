@@ -314,16 +314,43 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
   rm -rf "$IW"; mkdir -p "$IW"
   ITPM_DIR=$(mktemp -d /tmp/allternit-install-tpm.XXXXXXXX) || exit 2
   export ITPM_DIR
-  trap 'if [ -s "$ITPM_DIR/swtpm.pid" ]; then kill "$(cat "$ITPM_DIR/swtpm.pid")" 2>/dev/null || :; fi; rm -rf "$ITPM_DIR"' EXIT
+  ITPM_PID=""
+  stop_install_tpm() {
+    if [ -n "$ITPM_PID" ]; then
+      kill "$ITPM_PID" 2>/dev/null || :
+      wait "$ITPM_PID" 2>/dev/null || :
+      ITPM_PID=""
+    fi
+  }
+  trap 'stop_install_tpm; rm -rf "$ITPM_DIR"' EXIT
   copy_disk "$IW/live.img"
   DISK_BYTES=$(wc -c < "$DISK" | tr -d ' '); MODEL_BYTES=$(wc -c < "$INSTALL_MODEL" | tr -d ' ')
   truncate -s $((DISK_BYTES + MODEL_BYTES + 1073741824)) "$IW/nvme.img"
-  swtpm socket --tpm2 --tpmstate "dir=$ITPM_DIR" --ctrl "type=unixio,path=$ITPM_DIR/swtpm.sock" \
-    --daemon --pid "file=$IW/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
+  # QEMU shuts the emulator down when the VM exits. Keep its persistent state
+  # across boots, but give each VM a fresh control socket and child process.
+  install_boot() {
+    rm -f "$ITPM_DIR/swtpm.sock"
+    swtpm socket --tpm2 --tpmstate "dir=$ITPM_DIR" --ctrl "type=unixio,path=$ITPM_DIR/swtpm.sock" &
+    ITPM_PID=$!
+    tries=0
+    until [ -S "$ITPM_DIR/swtpm.sock" ]; do
+      if ! kill -0 "$ITPM_PID" 2>/dev/null || [ "$tries" -ge 50 ]; then
+        echo "swtpm did not start" >&2
+        stop_install_tpm
+        return 1
+      fi
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    status=0
+    sh "$0" --out "$OUT" --install-phase "$1" || status=$?
+    stop_install_tpm
+    return "$status"
+  }
   IFAIL=0; ISTEP=""
   inst_fail() { IFAIL=1; ISTEP=$1; echo "boot: install: FAILED at $1"; }
   # Step 143 phase 1: the installer runs from the live USB onto the blank NVMe.
-  sh "$0" --out "$OUT" --install-phase 1 || inst_fail "phase 1 (live install)"
+  install_boot 1 || inst_fail "phase 1 (live install)"
   # Host side: the installed state is LUKS2 with the argon2id recovery keyslot; fill it with the model.
   if [ "$IFAIL" -eq 0 ]; then
     LOOPDEV=$(sudo -n losetup -f --show -P "$IW/nvme.img") || LOOPDEV=""
@@ -355,7 +382,7 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
     fi
   fi
   # Step 143 phase 2: boot the installed NVMe disk. Step 147: the TPM unseals the state key.
-  [ "$IFAIL" -ne 0 ] || sh "$0" --out "$OUT" --install-phase 2 || inst_fail "phase 2 (installed boot, tpm unseal)"
+  [ "$IFAIL" -ne 0 ] || install_boot 2 || inst_fail "phase 2 (installed boot, tpm unseal)"
   # Step 147 negative: another Secure Boot db key changes PCR 7, so the sealed key must not release.
   if [ "$IFAIL" -eq 0 ]; then
     if sh "$PROV_SH" keygen "$IW/keys-alt" >/dev/null 2>&1; then
@@ -364,7 +391,7 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
       if [ -n "$FIRST" ] \
          && sbsign --key "$IW/keys-alt/db.key" --cert "$IW/keys-alt/public/db.crt" --output "$IW/alt-uki.efi" "$INSTALL_UKI_UNSIGNED" \
          && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$IW/nvme-neg.img@@$((FIRST * 512))" "$IW/alt-uki.efi" ::/EFI/BOOT/BOOTX64.EFI; then
-        sh "$0" --out "$OUT" --install-phase 3 || inst_fail "phase 3 (negative boot, different db key)"
+        install_boot 3 || inst_fail "phase 3 (negative boot, different db key)"
       else inst_fail "preparing the negative disk"; fi
     else inst_fail "keygen for the different db key"; fi
   fi
