@@ -32,9 +32,18 @@
 #   provenance.sh enroll VARS_IN VARS_OUT KEYDIR
 #       OVMF vars with PK/KEK/db enrolled from the TEST certs and Secure Boot on (virt-fw-vars).
 #
-# Nothing here reads a secret from the environment or the repo. Keys come from keygen, which
-# CI runs fresh in every run. Real release keys are a later decision (TODO: GitHub Actions
-# secret or an offline signer, with the public key replacing update-pub.key at image build).
+#   provenance.sh import-keys KEYDIR | wipe-keys KEYDIR
+#       Release (step 150, os-release.yml): production keys from OS_* environment variables
+#       into KEYDIR (0600, nothing printed), and shred them afterwards.
+#   provenance.sh newer CHANNEL VERSION LATEST_URL
+#       exit 0 only when VERSION is greater than the channel's current latest.json version.
+#   provenance.sh channel IMGDIR OUTDIR VERSION ASSET_BASE
+#       zstd parts (< 2 GiB) of both slots, copied signed manifests, latest.json.
+#   provenance.sh attest OUTDIR CHANNEL VERSION
+#       SHA256SUMS and provenance.json (commit, workflow run).
+#
+# Only import-keys reads secrets from the environment. Otherwise nothing here reads a secret. Keys come from keygen, which
+# CI runs fresh in every run. Release keys are GitHub environment secrets (import-keys).
 set -eu
 
 die() { echo "provenance: $*" >&2; exit 1; }
@@ -252,5 +261,128 @@ enroll)
   say "enrolled TEST PK/KEK/db into $VOUT (Secure Boot on)"
   ;;
 
-*) sed -n '2,30p' "$0"; exit 2 ;;
+import-keys)
+  # Release keys from the environment (GitHub environment secrets) into KEYDIR, files 0600, in
+  # the layout keygen makes. Nothing is printed: no key text, no hash of it. Public halves are
+  # derived from the private ones. Needs OS_UPDATE_SIGN_KEY, OS_SB_PK_KEY, OS_SB_PK_CRT,
+  # OS_SB_KEK_KEY, OS_SB_KEK_CRT, OS_SB_DB_KEY, OS_SB_DB_CRT (PEM text).
+  KD=${1:?import-keys KEYDIR}
+  umask 077
+  mkdir -p "$KD/public"
+  put() { # VAR FILE
+    eval "v=\${$1:-}"
+    [ -n "$v" ] || die "secret $1 is not set (environment os-release, see os/provenance/README.md)"
+    printf '%s\n' "$v" > "$2"
+  }
+  put OS_UPDATE_SIGN_KEY "$KD/update-sign.pem"
+  put OS_SB_PK_KEY "$KD/PK.key";   put OS_SB_PK_CRT "$KD/public/PK.crt"
+  put OS_SB_KEK_KEY "$KD/KEK.key"; put OS_SB_KEK_CRT "$KD/public/KEK.crt"
+  put OS_SB_DB_KEY "$KD/db.key";   put OS_SB_DB_CRT "$KD/public/db.crt"
+  openssl pkey -in "$KD/update-sign.pem" -noout -text 2>/dev/null | head -n1 | grep -qi 'ED25519' \
+    || die "OS_UPDATE_SIGN_KEY is not an Ed25519 private key"
+  openssl pkey -in "$KD/update-sign.pem" -pubout -out "$KD/public/update-pub.pem"
+  openssl pkey -in "$KD/update-sign.pem" -pubout -outform DER | tail -c 32 > "$KD/public/update-pub.key"
+  [ "$(wc -c < "$KD/public/update-pub.key")" -eq 32 ] || die "raw public key is not 32 bytes"
+  # Each Secure Boot key must match its certificate (public key halves equal).
+  for n in PK KEK db; do
+    a=$(openssl pkey -in "$KD/$n.key" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+    b=$(openssl x509 -in "$KD/public/$n.crt" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+    [ "$a" = "$b" ] || die "$n key does not match its certificate"
+  done
+  sha256sum "$KD/public/PK.crt" | cut -c1-32 | sed 's/\(........\)\(....\)\(....\)\(....\)\(....\)/\1-\2-\3-\4-\5/' > "$KD/owner.guid"
+  cp "$KD/owner.guid" "$KD/public/owner.guid"
+  say "release keys imported into $KD (private files 0600; nothing printed)"
+  ;;
+
+wipe-keys)
+  KD=${1:?wipe-keys KEYDIR}
+  [ -d "$KD" ] || exit 0
+  find "$KD" -type f ! -path "$KD/public/*" -exec sh -c 'shred -u "$@" 2>/dev/null || rm -f "$@"' sh {} +
+  rm -rf "$KD"
+  say "private key files shredded"
+  ;;
+
+newer)
+  # newer CHANNEL VERSION LATEST_URL: the channel's current latest.json must be older than VERSION.
+  CH=${1:?newer CHANNEL}; VER=${2:?VERSION}; URL=${3:?LATEST_URL}
+  case "$VER" in ''|*[!0-9]*) die "version must be an integer, got '$VER'" ;; esac
+  TMPF="${TMPDIR:-/tmp}/latest-cur.$$"
+  CODE=$(curl -sL -o "$TMPF" -w '%{http_code}' "$URL" || true)
+  case "$CODE" in
+    404) say "channel $CH has no latest.json yet ($URL): first release, version $VER accepted"; rm -f "$TMPF"; exit 0 ;;
+    200) ;;
+    *) rm -f "$TMPF"; die "could not read $URL (HTTP $CODE): refusing to guess the current version" ;;
+  esac
+  CUR=$(jq -r '.version | tostring | ltrimstr("v")' "$TMPF" 2>/dev/null || true)
+  rm -f "$TMPF"
+  case "$CUR" in ''|*[!0-9]*) die "current latest.json version '$CUR' is not an integer" ;; esac
+  [ "$VER" -gt "$CUR" ] || die "version $VER is not greater than the current $CH version $CUR (rollback refused)"
+  say "channel $CH is at $CUR; $VER accepted"
+  ;;
+
+channel)
+  # channel IMGDIR OUTDIR VERSION ASSET_BASE: the static channel from a built image.
+  #   OUTDIR gets system-{a,b}.img.zst.NNN (each part < 2 GiB), manifest-{a,b}.json/.sig copied
+  #   from IMGDIR/provenance, the SBOM, public keys, and latest.json (slots.a / slots.b). URLs in
+  #   latest.json are ASSET_BASE/<file> (absolute, so the same file works from the moving
+  #   pointer release). Every slot image is checked against its signed manifest first.
+  IMGD=${1:?channel IMGDIR}; OUTD=${2:?OUTDIR}; VER=${3:?VERSION}; ABASE=${4:?ASSET_BASE}
+  case "$VER" in ''|*[!0-9]*) die "version must be an integer" ;; esac
+  for t in zstd split jq sha256sum dd; do command -v "$t" >/dev/null 2>&1 || die "channel needs $t"; done
+  [ -f "$IMGD/boot.env" ] || die "no boot.env in $IMGD (not a UKI image build)"
+  # shellcheck disable=SC1091
+  . "$IMGD/boot.env"
+  PD="$IMGD/provenance"
+  PARTSZ=1073741824   # 1 GiB, well under the 2 GiB the updater accepts
+  mkdir -p "$OUTD"
+  for n in a b; do
+    [ "$(jq -r .version "$PD/manifest-$n.json")" = "$VER" ] \
+      || die "manifest-$n.json has version $(jq -r .version "$PD/manifest-$n.json"), the image was not built with --version $VER"
+    case $n in a) OFF=$SYS_A_OFF_MB ;; b) OFF=$SYS_B_OFF_MB ;; esac
+    IMG="$OUTD/system-$n.img.tmp"
+    dd if="$DISK" of="$IMG" bs=1M skip="$OFF" count="$SLOT_MB" 2>/dev/null
+    truncate -s "$(jq -r .image_bytes "$PD/manifest-$n.json")" "$IMG"
+    [ "$(sha "$IMG")" = "$(jq -r .image_sha256 "$PD/manifest-$n.json")" ] || die "slot $n on the disk does not match manifest-$n.json"
+    zstd -q -c -19 --long=27 "$IMG" | split -b "$PARTSZ" -d -a 3 - "$OUTD/system-$n.img.zst." || die "zstd/split failed for slot $n"
+    rm -f "$IMG"
+    cp "$PD/manifest-$n.json" "$PD/manifest-$n.sig" "$OUTD/"
+  done
+  cp "$PD/sbom.spdx.json" "$OUTD/"
+  mkdir -p "$OUTD/public"; cp "$PD"/*.crt "$PD"/update-pub.* "$PD/owner.guid" "$OUTD/public/" 2>/dev/null || true
+  SLOTS='{}'
+  for n in a b; do
+    PARTS='[]'
+    for f in "$OUTD"/system-"$n".img.zst.*; do
+      sz=$(wc -c < "$f" | tr -d ' ')
+      [ "$sz" -lt 2147483648 ] || die "part $f is $sz bytes, not under 2 GiB"
+      PARTS=$(printf '%s' "$PARTS" | jq -c --arg u "$ABASE/$(basename "$f")" --arg h "$(sha "$f")" --argjson s "$sz" '. + [{url:$u, sha256:$h, size:$s}]')
+    done
+    SLOTS=$(printf '%s' "$SLOTS" | jq -c --arg n "$n" --arg m "$ABASE/manifest-$n.json" --arg g "$ABASE/manifest-$n.sig" --argjson p "$PARTS" \
+      '. + {($n): {manifest_url:$m, sig_url:$g, parts:$p}}')
+  done
+  jq -nSc --argjson v "$VER" --argjson s "$SLOTS" '{version:$v, slots:$s}' > "$OUTD/latest.json"
+  jq -e '.slots.a.parts[0].url and .slots.b.parts[0].url and (.version|type=="number")' "$OUTD/latest.json" >/dev/null || die "latest.json is malformed"
+  say "channel in $OUTD: $(find "$OUTD" -name 'system-*.img.zst.*' | wc -l | tr -d ' ') parts, latest.json version $VER"
+  ;;
+
+attest)
+  # attest OUTDIR CHANNEL VERSION: SHA256SUMS + provenance.json (sha256 of every artifact, git
+  # commit, workflow run). Reads GITHUB_SHA / GITHUB_RUN_ID / GITHUB_REPOSITORY / GITHUB_SERVER_URL
+  # and DRY_RUN from the environment.
+  OUTD=${1:?attest OUTDIR}; CHN=${2:?CHANNEL}; VER=${3:?VERSION}
+  cd "$OUTD"
+  rm -f SHA256SUMS provenance.json
+  find . -type f ! -name SHA256SUMS ! -name provenance.json | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > ../sums.$$
+  mv ../sums.$$ SHA256SUMS
+  jq -nS --arg ch "$CHN" --argjson v "$VER" --arg commit "${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}" \
+    --arg run "${GITHUB_RUN_ID:-local}" --arg repo "${GITHUB_REPOSITORY:-}" \
+    --arg url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}" \
+    --arg dry "${DRY_RUN:-true}" --rawfile sums SHA256SUMS \
+    '{channel:$ch, version:$v, git_commit:$commit, workflow_run_id:$run, workflow_run_url:$url, repository:$repo,
+      dry_run:($dry=="true"),
+      artifacts:($sums | split("\n") | map(select(length>0) | capture("^(?<sha256>[0-9a-f]{64})  (?<name>.+)$")))}' > provenance.json
+  say "SHA256SUMS ($(wc -l < SHA256SUMS | tr -d ' ') files) and provenance.json in $OUTD"
+  ;;
+
+*) sed -n '2,45p' "$0"; exit 2 ;;
 esac

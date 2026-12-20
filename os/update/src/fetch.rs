@@ -37,6 +37,10 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const DEFAULT_BASE: &str = "https://github.com/Allternit/allternit-platform/releases/download";
+/// With the default base the channel is a moving pointer release tagged `os-<channel>` (it holds
+/// only latest.json, whose URLs point at the versioned release `os-<channel>-<version>`; step 150,
+/// os-release.yml). An explicit `--base` keeps `<base>/<channel>/` as before (the CI channel).
+const DEFAULT_CHANNEL_PREFIX: &str = "os-";
 pub const MAX_PART_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PARTS: usize = 256;
 const MAX_LATEST_BYTES: u64 = 1 << 20;
@@ -257,7 +261,8 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
     }
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let base = a.base.as_deref().unwrap_or(DEFAULT_BASE).trim_end_matches('/');
-    let dir = format!("{base}/{channel}/");
+    let prefix = if a.base.is_some() { "" } else { DEFAULT_CHANNEL_PREFIX };
+    let dir = format!("{base}/{prefix}{channel}/");
     let latest_url = format!("{dir}latest.json");
     check_url(&latest_url, &cmdline)?;
 
