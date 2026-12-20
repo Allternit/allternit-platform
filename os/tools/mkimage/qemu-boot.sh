@@ -387,7 +387,7 @@ elif [ -n "$INSTALL_PHASE" ]; then
   LOG="$OUT/serial-install-$INSTALL_PHASE.log"
   case "$INSTALL_PHASE" in
     1) DISK="$IW/live.img"
-       REQUIRED="${SB}${PCLINE}slot: booting slot=a|install: done target=/dev/nvme0n1"
+       REQUIRED="${SB}${PCLINE}slot: booting slot=a|state: tmpfs ok|install: done target=/dev/nvme0n1"
        FORBID="install: FAIL" ;;
     2) DISK="$IW/nvme.img"
        REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: tpm unseal ok|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok|slot: confirmed slot=a"
