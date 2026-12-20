@@ -12,7 +12,11 @@
 //! system slots byte for byte from the running medium (dm-verity root hashes and the signed
 //! per-slot manifests stay valid), writes the boot state (the running slot, confirmed), and
 //! makes a new LUKS2 state with a fresh random 64-byte volume key: one argon2id keyslot from
-//! the passphrase, ext4 inside. It prints `install: done target=/dev/X`.
+//! the passphrase, ext4 inside. Step 146: when `/dev/tpmrm0` exists, the volume key is then
+//! sealed to the TPM under a PCR 7 policy (plus the NV rollback counter base) and the sealed
+//! blob goes on the new ESP at `allternit/state.tpm2`; PID 1 unseals it at boot. The
+//! passphrase keyslot stays as the recovery path; without a TPM it is the only one and the
+//! console says so. It prints `install: done target=/dev/X`.
 //!
 //! CI only: with `allternit.install=auto` AND `allternit.ci=1` on the kernel command line,
 //! the authority check is skipped and `auto` installs onto the only candidate disk with a
@@ -35,6 +39,7 @@ fn main() {
 mod sys {
     use allternit_init::luks;
     use allternit_init::slot::{self, BootState};
+    use allternit_init::tpm;
     use allternit_init::verity::{self, Slot};
     use allternit_install::disk::{self, Admission, Layout, TargetFacts};
     use sha2::{Digest as _, Sha256};
@@ -380,8 +385,8 @@ mod sys {
                 println!("install: keyslot passphrase is the CI TEST ONLY passphrase (allternit.ci=1)");
                 Ok(CI_PASSPHRASE.to_vec())
             }
-            None => Err("--passphrase-fd N is required: until TPM sealing (step 146) the passphrase is the only way \
-                         to open the new state"
+            None => Err("--passphrase-fd N is required: the passphrase is the recovery key of the new state \
+                         (the TPM seal, when there is a TPM, comes on top of it)"
                 .into()),
         }
     }
@@ -540,8 +545,10 @@ mod sys {
         copy_partition("esp", &src.esp, &parts[0])?;
         copy_partition("system-a", &src.sys_a, &parts[1])?;
         copy_partition("system-b", &src.sys_b, &parts[2])?;
-        write_esp(&parts[0], running)?;
-        make_state(&parts[3], mkfs, pass, kdf)
+        let (sealing, blob) = make_state(&parts[3], mkfs, pass, kdf)?;
+        write_esp(&parts[0], running, blob.as_deref())?;
+        println!("{}", disk::sealing_line(&sealing));
+        Ok(())
     }
 
     fn blk_ioctl(f: &File, req: u64) -> Result<(), String> {
@@ -661,13 +668,26 @@ mod sys {
         Ok(())
     }
 
-    /// On the new ESP: the boot state (running slot, confirmed). A live medium can carry the
-    /// UKI for the installed disk at `allternit/install/BOOTX64.EFI`; it replaces the live UKI.
-    fn write_esp(esp: &str, running: Slot) -> Result<(), String> {
+    /// On the new ESP: the boot state (running slot, confirmed) and the TPM-sealed state key
+    /// (`allternit/state.tpm2`, step 146; removed when there is none, so a copied blob from
+    /// the source ESP can never stand in). A live medium can carry the UKI for the installed
+    /// disk at `allternit/install/BOOTX64.EFI`; it replaces the live UKI.
+    fn write_esp(esp: &str, running: Slot, sealed: Option<&[u8]>) -> Result<(), String> {
         let mnt = format!("{WORK}/esp");
         mount_vfat(esp, &mnt)?;
         let r = (|| -> Result<(), String> {
             replace_file(&format!("{mnt}/{}", slot::STATE_FILE), disk::install_bootstate(running).as_bytes())?;
+            let blob_path = format!("{mnt}/{}", disk::STATE_TPM2);
+            match sealed {
+                Some(b) => {
+                    fs::create_dir_all(format!("{mnt}/allternit")).map_err(|e| format!("mkdir allternit on the ESP: {e}"))?;
+                    replace_file(&blob_path, b)?;
+                }
+                None => match fs::remove_file(&blob_path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("remove {blob_path}: {e}")),
+                    _ => {}
+                },
+            }
             let staged = format!("{mnt}/allternit/install/BOOTX64.EFI");
             if Path::new(&staged).is_file() {
                 let uki = fs::read(&staged).map_err(|e| format!("read {staged}: {e}"))?;
@@ -763,12 +783,29 @@ mod sys {
     /// New LUKS2 state on `part`: fresh random volume key, header (two copies), keyslot 0
     /// (AF-split key encrypted under the argon2id key, written through dm-crypt and read back),
     /// then ext4 inside through dm-crypt with the volume key.
-    fn make_state(part: &str, mkfs: &str, pass: &[u8], kdf: disk::KdfParams) -> Result<(), String> {
+    /// Step 146: once the state is written, the volume key is sealed to the TPM (if any);
+    /// returns what happened and the encoded blob for the ESP.
+    fn make_state(part: &str, mkfs: &str, pass: &[u8], kdf: disk::KdfParams) -> Result<(disk::Sealing, Option<Vec<u8>>), String> {
         let dev_bytes = dev_size(part)?;
         let mut vk = rand_bytes(disk::KEY_BYTES)?;
-        let r = make_state_with(part, dev_bytes, mkfs, pass, kdf, &vk);
+        let r = make_state_with(part, dev_bytes, mkfs, pass, kdf, &vk).map(|_| seal_state_key(&vk));
         vk.fill(0);
         r
+    }
+
+    /// Seal `vk` under PCR 7 (and the NV counter base). No TPM or a TPM error: passphrase only.
+    fn seal_state_key(vk: &[u8]) -> (disk::Sealing, Option<Vec<u8>>) {
+        if !Path::new(tpm::DEVICE).exists() {
+            return (disk::Sealing::NoTpm, None);
+        }
+        let sealed = tpm::Device::open().and_then(|mut dev| {
+            let nonce = rand_bytes(32).map_err(tpm::Error::Io)?;
+            tpm::seal_key(&mut dev, vk, &nonce)
+        });
+        match sealed {
+            Ok((blob, counter)) => (disk::Sealing::Sealed { counter }, Some(blob.encode())),
+            Err(e) => (disk::Sealing::Failed(e.to_string()), None),
+        }
     }
 
     fn make_state_with(part: &str, dev_bytes: u64, mkfs: &str, pass: &[u8], kdf: disk::KdfParams, vk: &[u8]) -> Result<(), String> {

@@ -379,15 +379,10 @@ pub fn kdf_params(avail_kib: u64) -> KdfParams {
     KdfParams { time: 4, memory_kib: kdf_memory_kib(avail_kib), cpus: 1 }
 }
 
-/// The keyslot key from the passphrase (argon2id, v1.3, 64 bytes).
+/// The keyslot key from the passphrase (argon2id, v1.3, 64 bytes). Same function PID 1 uses
+/// to check the recovery passphrase (step 146).
 pub fn derive_slot_key(passphrase: &[u8], salt: &[u8], k: KdfParams) -> Result<Vec<u8>, String> {
-    use argon2::{Algorithm, Argon2, Params, Version};
-    let params = Params::new(k.memory_kib, k.time, k.cpus, Some(KEY_BYTES)).map_err(|e| format!("argon2 params: {e}"))?;
-    let mut out = vec![0u8; KEY_BYTES];
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(passphrase, salt, &mut out)
-        .map_err(|e| format!("argon2id: {e}"))?;
-    Ok(out)
+    luks::argon2id(passphrase, salt, k.time, k.memory_kib, k.cpus, KEY_BYTES)
 }
 
 /// Standard base64 with padding (LUKS2 salts and digests).
@@ -412,18 +407,6 @@ pub fn uuid_string(mut b: [u8; 16]) -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
-/// LUKS1 AF diffusion: each 32-byte chunk i becomes sha256(be32(i) || chunk), truncated.
-fn diffuse(block: &mut [u8]) {
-    for (i, chunk) in block.chunks_mut(32).enumerate() {
-        let mut h = Sha256::new();
-        h.update((i as u32).to_be_bytes());
-        h.update(&*chunk);
-        let d = h.finalize();
-        let n = chunk.len();
-        chunk.copy_from_slice(&d[..n]);
-    }
-}
-
 /// Anti-forensic split of `key` into `stripes` stripes. `random` supplies the first
 /// `stripes - 1` stripes (key.len() * (stripes - 1) bytes).
 pub fn af_split(key: &[u8], stripes: usize, random: &[u8]) -> Result<Vec<u8>, String> {
@@ -438,7 +421,7 @@ pub fn af_split(key: &[u8], stripes: usize, random: &[u8]) -> Result<Vec<u8>, St
         for (a, b) in d.iter_mut().zip(s) {
             *a ^= b;
         }
-        diffuse(&mut d);
+        luks::diffuse(&mut d);
     }
     for (a, b) in d.iter_mut().zip(key) {
         *a ^= b;
@@ -448,24 +431,8 @@ pub fn af_split(key: &[u8], stripes: usize, random: &[u8]) -> Result<Vec<u8>, St
     Ok(out)
 }
 
-/// Inverse of `af_split` (used to read the keyslot back after writing it).
-pub fn af_merge(material: &[u8], key_len: usize, stripes: usize) -> Result<Vec<u8>, String> {
-    if material.len() < key_len * stripes || stripes < 2 {
-        return Err("af_merge: short material".into());
-    }
-    let mut d = vec![0u8; key_len];
-    for s in material[..key_len * (stripes - 1)].chunks(key_len) {
-        for (a, b) in d.iter_mut().zip(s) {
-            *a ^= b;
-        }
-        diffuse(&mut d);
-    }
-    let last = &material[key_len * (stripes - 1)..key_len * stripes];
-    for (a, b) in d.iter_mut().zip(last) {
-        *a ^= b;
-    }
-    Ok(d)
-}
+/// Inverse of `af_split` (the installer reads the keyslot back; PID 1 opens it for recovery).
+pub use luks::af_merge;
 
 /// Everything random or chosen in a new LUKS2 header. The volume key itself never goes in
 /// the header: only its PBKDF2 digest.
@@ -551,6 +518,35 @@ pub fn luks2_header(p: &Luks2Params) -> Result<Vec<u8>, String> {
 pub fn keyslot_table(dev: &str, slot_key: &[u8]) -> (u64, String) {
     let hex: String = slot_key.iter().map(|b| format!("{b:02x}")).collect();
     (AREA_SIZE / 512, format!("{CIPHER} {hex} 0 {dev} {}", KEYSLOTS_OFFSET / 512))
+}
+
+// --- TPM sealing (step 146) -----------------------------------------------------------------
+
+/// Where the sealed state key goes on the new ESP (shared with PID 1).
+pub const STATE_TPM2: &str = allternit_init::tpm::BLOB_PATH;
+
+/// What the installer did with the TPM, as one console line (never the key).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sealing {
+    /// Sealed under PCR 7; `counter` = the NV rollback counter is in use.
+    Sealed { counter: bool },
+    /// No /dev/tpmrm0: the passphrase is the only way to open the state.
+    NoTpm,
+    /// A TPM is there but sealing failed: passphrase only.
+    Failed(String),
+}
+
+pub fn sealing_line(s: &Sealing) -> String {
+    match s {
+        Sealing::Sealed { counter: true } => {
+            format!("install: state key sealed to the TPM (PCR 7, {STATE_TPM2}, rollback counter on); passphrase kept for recovery")
+        }
+        Sealing::Sealed { counter: false } => {
+            format!("install: state key sealed to the TPM (PCR 7, {STATE_TPM2}, no rollback counter); passphrase kept for recovery")
+        }
+        Sealing::NoTpm => "install: no TPM found: the state opens with the passphrase only (asked at every boot)".into(),
+        Sealing::Failed(e) => format!("install: TPM sealing failed ({e}): the state opens with the passphrase only"),
+    }
 }
 
 // --- admission ------------------------------------------------------------------------------
@@ -816,6 +812,13 @@ mod tests {
         assert_eq!(j["keyslots"]["0"]["area"]["size"], AREA_SIZE.to_string());
         assert!(KEYSLOTS_OFFSET + AREA_SIZE <= LUKS_DATA_OFFSET);
         assert_eq!(j["config"]["keyslots_size"], (LUKS_DATA_OFFSET - KEYSLOTS_OFFSET).to_string());
+        // PID 1's recovery path (step 146) reads the same keyslot and maps the same area.
+        let ks = luks::keyslot(primary).unwrap();
+        assert_eq!((ks.time, ks.memory_kib, ks.cpus), (4, 65536, 1));
+        assert_eq!(ks.salt, [4u8; 32]);
+        assert_eq!((ks.stripes, ks.key_size, ks.area_key_size), (STRIPES, KEY_BYTES, KEY_BYTES));
+        assert_eq!((ks.area_offset, ks.area_size), (KEYSLOTS_OFFSET, AREA_SIZE));
+        assert_eq!(ks.table("/dev/nvme0n1p4", &[0xab; KEY_BYTES]).unwrap(), keyslot_table("/dev/nvme0n1p4", &[0xab; KEY_BYTES]));
         assert!(luks2_header(&params(&key[..32])).is_err());
     }
 
@@ -882,6 +885,13 @@ mod tests {
         let err = json!({"v":1,"id":"install-1","ok":false,"error":{"code":"kernel_unavailable","message":"m"}});
         assert!(authority_admits(&err, "install-1").is_err());
         assert!(authority_admits(&json!({"ok":true,"id":"install-1","body":{}}), "install-1").is_err());
+    }
+
+    #[test]
+    fn sealing_lines_say_what_opens_the_state() {
+        assert!(sealing_line(&Sealing::Sealed { counter: true }).contains("allternit/state.tpm2"));
+        assert!(sealing_line(&Sealing::NoTpm).contains("passphrase only"));
+        assert!(sealing_line(&Sealing::Failed("tpm rc 0x9a2".into())).contains("passphrase only"));
     }
 
     #[test]
