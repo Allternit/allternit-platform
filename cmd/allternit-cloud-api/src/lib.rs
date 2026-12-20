@@ -710,6 +710,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::admin_funding::routes())
         .merge(routes::admin_open_lane::routes())
         .merge(routes::admin_voice_billing::routes())
+        .merge(routes::admin_zero_cost::routes())
         // Dispatch handoff verifies the Clerk session per-request, like the
         // pairing routes (the token only ever means "this user, that
         // runtime" — it is not itself a credential).
@@ -936,6 +937,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 // Delivery crew: the workspace picker and order revision checks.
                 header::HeaderName::from_static("x-delivery-workspace"),
                 header::IF_MATCH,
+                // Zero company cost policy on /v1/chat/completions (ADR-0045).
+                header::HeaderName::from_static("x-allternit-cost-policy"),
             ])
             .allow_credentials(true)
             .max_age(std::time::Duration::from_secs(3600))

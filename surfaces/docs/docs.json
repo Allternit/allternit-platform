@@ -461,6 +461,7 @@
               "operations/cloud-computer-network",
               "operations/company-admin",
               "operations/upstream-funding",
+              "operations/zero-cost-inference",
               "operations/open-lane-upstreams",
               "operations/claude-linked-billing",
               "operations/database-migrations",
