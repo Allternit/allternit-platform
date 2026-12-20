@@ -34,9 +34,19 @@ TREE=$OUT/tree
 APTOUT=$OUT/work/sources.list
 echo "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/$SNAPSHOT/ $SUITE main" > "$APTOUT"
 
+# Ubuntu 24.04 ships a pre-trixie archive keyring. Verify Debian's pinned
+# package before extracting only its public archive keys into the build area.
+# https://packages.debian.org/trixie/all/debian-archive-keyring/download
+KEY_DEB=$OUT/work/debian-archive-keyring.deb
+curl -fsSL --retry 5 -o "$KEY_DEB" https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/debian-archive-keyring_2025.1_all.deb
+echo "9ea7778e443144ca490668737a8ab22dd3e748bb99e805e22ec055abeb3c7fac  $KEY_DEB" | sha256sum -c -
+dpkg-deb -x "$KEY_DEB" "$OUT/work/keys"
+KEYRING=$OUT/work/trixie.gpg
+install -m 0644 "$OUT/work/keys/usr/share/keyrings/debian-archive-keyring.gpg" "$KEYRING"
+
 # 1. resolve + unpack
 # shellcheck disable=SC2016  # $1 must expand inside the hook, not here
-mmdebstrap --mode=root --variant=extract --architectures="$ARCH" \
+mmdebstrap --mode=root --keyring="$KEYRING" --variant=extract --architectures="$ARCH" \
   --aptopt='Acquire::Check-Valid-Until "false"' \
   --aptopt='APT::Install-Recommends "false"' \
   --aptopt='Acquire::Retries "5"' \

@@ -107,7 +107,7 @@ do_boot() {
   : > "$LOG"
   say "cargo osdk run, initramfs $OUT/initramfs.cpio.gz, limit ${LIMIT}s"
   ( cd "$AST/kernel" && exec cargo osdk run --target-arch x86_64 --boot-method qemu-direct \
-      --initramfs "$OUT/initramfs.cpio.gz" --kcmd-args "$ARGS" ) < /dev/null > "$LOG" 2>&1 &
+      --initramfs "$OUT/initramfs.cpio.gz" --kcmd-args="$ARGS" ) < /dev/null > "$LOG" 2>&1 &
   QPID=$!
   T=0; RESULT=timeout
   while [ "$T" -lt "$LIMIT" ]; do
@@ -120,6 +120,7 @@ do_boot() {
   kill "$QPID" 2>/dev/null; pkill -f qemu-system-x86_64 2>/dev/null; sleep 1
   kill -9 "$QPID" 2>/dev/null; pkill -9 -f qemu-system-x86_64 2>/dev/null; wait "$QPID" 2>/dev/null
   say "boot result=$RESULT after ${T}s"
+  if [ "$RESULT" = exited ]; then tail -n 30 "$LOG"; fi
 }
 
 do_judge() {
