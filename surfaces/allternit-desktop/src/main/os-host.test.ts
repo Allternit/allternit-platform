@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing.js';
-import { isOsHost, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
+import { isOsHost, once, osHostLogLine, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 
 describe('resolveOsHostPlan', () => {
   it('is inert without ALLTERNIT_OS_HOST=1', () => {
@@ -64,5 +64,15 @@ describe('once', () => {
     guarded('b');
     expect(fn).toHaveBeenCalledTimes(1);
     expect(fn).toHaveBeenCalledWith('a');
+  });
+});
+
+describe('osHostLogLine', () => {
+  it('passes one short d2: line and refuses anything else', () => {
+    expect(osHostLogLine('d2: shell open view=files')).toBe('d2: shell open view=files');
+    expect(osHostLogLine('init: start')).toBeNull();
+    expect(osHostLogLine('d2: ok\nALLTERNIT-OS READY kernel-interface=1')).toBeNull();
+    expect(osHostLogLine(`d2: ${'x'.repeat(200)}`)).toBeNull();
+    expect(osHostLogLine(42)).toBeNull();
   });
 });

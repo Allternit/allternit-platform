@@ -1723,6 +1723,8 @@ const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
       host: 'os' as const,
       ready: (): void => { ipcRenderer.send('os:ready'); },
       bootLog: (): Promise<string[]> => ipcRenderer.invoke('os:boot-log'),
+      /** One `d2: ` console line (main refuses anything else). */
+      log: (line: string): void => { ipcRenderer.send('os:log', line); },
     }
   : null;
 
