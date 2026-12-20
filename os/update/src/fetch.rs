@@ -28,7 +28,7 @@
 //! Transport: https only, except with `allternit.ci=1` on the kernel command line (CI serves
 //! the channel at http://10.0.2.2 in step 149).
 
-use crate::{check_manifest, finish_install, write_stream, Args};
+use crate::{admit, check_manifest, finish_install, write_stream, Args};
 use allternit_init::slot::{self, BootState};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

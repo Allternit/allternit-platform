@@ -445,8 +445,18 @@ a user image with either flag.
 **Step 146:** after the state is written, the installer seals the volume key to the TPM when
 there is one and writes `allternit/state.tpm2` on the new ESP (or removes a copied one when there
 is none); PID 1 unseals it, or asks for this keyslot's passphrase (see "State key: TPM and
-recovery"). The installer binary and `mkfs.ext4` are not in the
-system slot yet (step 143's mkimage change). Real hardware: not checked.
+recovery").
+Step 143: every slot carries `/usr/lib/allternit/allternit-install` (linked at `/usr/bin/`), and
+`mkimage --mkfs-ext4 F` adds a static mke2fs as `/usr/lib/allternit/mkfs.ext4` (linked at
+`/usr/sbin/`). `mkimage --target pc --live` builds the live medium (`allternit.live=1
+allternit.state=none` on the UKI, no state opened, a second UKI for the installed disk at
+`allternit/install/BOOTX64.EFI` on the ESP); `--ci-install` adds `allternit.ci=1
+allternit.install=auto` and an installer service. CI job `boot-install` (gate G-install, steps
+143 + 147) runs it with `qemu-boot.sh --install`: live USB + blank NVMe + swtpm, log
+`install: done target=/dev/nvme0n1`, `cryptsetup luksDump`, then the NVMe disk alone
+(`state: tpm unseal ok`, `slot: confirmed slot=a`) and a negative boot under another db key
+(`state: tpm policy mismatch`, recovery prompt, never `state: luks open ok`). Real hardware:
+not checked.
 
 ## Accounts
 

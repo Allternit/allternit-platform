@@ -46,6 +46,14 @@ name: os-image
 # signed version 2 channel with python http.server, the guest runs allternit-update --fetch ci once
 # after READY and reboots. Required serial lines: update: fetched version=2, slot: booting slot=b,
 # slot: confirmed slot=b, then (channel at version 1) update: refused reason=rollback.
+# Steps 143 + 147 (gate G-install) add the boot-install job: `mkimage --target pc --live --ci-install`
+# builds the live image (UKI command line allternit.live=1 allternit.state=none allternit.ci=1
+# allternit.install=auto; a second UKI for the installed disk on the ESP; the installer and a static
+# mke2fs from Alpine's e2fsprogs-static as mkfs.ext4 in the slots). qemu-boot.sh --install boots it as
+# a usb-storage disk beside a blank NVMe disk with an swtpm TPM 2.0: `install: done target=/dev/nvme0n1`,
+# `cryptsetup luksDump` on the installed state, then the NVMe disk alone (`slot: booting slot=a`,
+# `state: tpm unseal ok`, READY, `slot: confirmed slot=a`), then a negative boot under OVMF with a
+# different db key: `state: tpm policy mismatch` and the recovery prompt, never `state: luks open ok`.
 # Reads no repo or org secrets, deploys nothing.
 
 on:
@@ -690,4 +698,112 @@ jobs:
         with:
           name: os-desktop-provenance
           path: /mnt/aos/image/provenance/
+          if-no-files-found: warn
+
+  # Steps 143 + 147 (gate G-install): live USB image installs onto a blank NVMe disk; the TPM unseals
+  # the state key on the installed boot and refuses it under a different Secure Boot db key.
+  boot-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools qemu-system-x86 ovmf swtpm \
+            build-essential cmake git bc bison flex libelf-dev libssl-dev xz-utils cpio curl file \
+            systemd-ukify systemd-boot-efi python3-pefile gdisk dosfstools mtools e2fsprogs \
+            cryptsetup-bin sbsigntool jq openssl uuid-runtime pipx util-linux
+          pipx install virt-firmware
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Rust toolchain with the musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache kernel source, build tree and firmware tarball
+        uses: actions/cache@v4
+        with:
+          path: |
+            os/target/image-install/cache
+            os/target/image-install/kbuild
+          key: os-install-kernel-${{ hashFiles('os/image/kernel/VERSION', 'os/image/kernel/x86_64-vm.config', 'os/image/kernel/x86_64-pc.config', 'os/image/firmware/LINUX_FIRMWARE', 'os/image/firmware/MANIFEST') }}
+
+      - name: Cache static llama-server
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama/llama-server
+          key: os-llama-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama.sh') }}
+
+      - name: Build static llama-server
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama.sh
+
+      - name: Cache the model GGUF
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/model/model.gguf
+          key: os-model-${{ hashFiles('os/model/MODEL') }}
+
+      - name: Download and verify the model GGUF
+        run: |
+          . os/model/MODEL
+          mkdir -p os/target/model
+          if [ ! -f os/target/model/model.gguf ]; then
+            curl -fsSL -o os/target/model/model.gguf.part "$MODEL_URL"
+            mv os/target/model/model.gguf.part os/target/model/model.gguf
+          fi
+          echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
+
+      # The installer formats the new state with mkfs.ext4; the slot is static musl only, so the
+      # binary is Alpine's statically linked mke2fs (e2fsprogs-static), taken from the alpine:3.20 image.
+      - name: Static mke2fs for the installer (mkfs.ext4)
+        run: |
+          mkdir -p os/target/mke2fs
+          docker run --rm -v "$PWD/os/target/mke2fs:/out" alpine:3.20 sh -c \
+            'apk add --no-cache e2fsprogs-static >/dev/null && f=$(apk info -L e2fsprogs-static | grep "mke2fs.static$" | head -n1) && test -n "$f" && cp "/$f" /out/mkfs.ext4 && chmod 755 /out/mkfs.ext4'
+          file os/target/mke2fs/mkfs.ext4
+          file os/target/mke2fs/mkfs.ext4 | grep -Eqi 'statically linked|static-pie linked'
+          sha256sum os/target/mke2fs/mkfs.ext4
+
+      # The live image: llama-server in the slot (the installed disk shares the slots), no GGUF on
+      # it (the installer makes a fresh state; the gate copies the model into it from the host).
+      - name: Build the live image (--live --ci-install)
+        run: |
+          sh os/tools/mkimage/mkimage.sh --target pc --out os/target/image-install --live --ci-install \
+            --mkfs-ext4 os/target/mke2fs/mkfs.ext4 --llama os/target/llama/llama-server
+          grep -E '^(LIVE|CI_INSTALL)=1' os/target/image-install/boot.env
+
+      - name: Check for /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || echo "no /dev/kvm: the boot steps fall back to TCG (long limit)"
+
+      # Gate G-install. Phase 1: `install: done target=/dev/nvme0n1`. Then luksDump of the installed
+      # state. Phase 2: `slot: booting slot=a` ... `state: tpm unseal ok` ... READY ... `slot: confirmed
+      # slot=a` from the NVMe disk. Phase 3: different db key, `state: tpm policy mismatch` + recovery
+      # prompt, never `state: luks open ok`.
+      - name: Install from the live USB onto NVMe, boot it, TPM unseal and negative boot (steps 143, 147)
+        run: sh os/tools/mkimage/qemu-boot.sh --out os/target/image-install --install --install-model os/target/model/model.gguf
+
+      - name: Upload serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-install-serial-log
+          path: |
+            os/target/image-install/serial-install-1.log
+            os/target/image-install/serial-install-2.log
+            os/target/image-install/serial-install-3.log
+            os/target/image-install/install-luksdump.txt
           if-no-files-found: warn
