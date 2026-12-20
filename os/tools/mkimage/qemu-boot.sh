@@ -6,6 +6,7 @@
 #   qemu-boot.sh [--out DIR] --refused-update   allternit-update refuses unsigned/mismatched updates (step 31)
 #   qemu-boot.sh [--out DIR] --unsigned-uki     enforcing Secure Boot refuses an unsigned UKI (step 31)
 #   qemu-boot.sh [--out DIR] --disk-bus ahci|nvme|usb|virtio   PC image only (boot.env TARGET=pc, step 32)
+#   qemu-boot.sh [--out DIR] --desktop          mkimage --desktop image: READY, then a screendump (step 121)
 #
 # PC image (mkimage --target pc): the good boot runs on emulated PC hardware instead of virtio:
 # q35, the disk on AHCI (default) or NVMe or a USB stick, an e1000e NIC, qemu-xhci + usb-kbd +
@@ -49,6 +50,16 @@
 # under enforcing OVMF. Pass: firmware prints "Access Denied", PID 1 never starts ("slot:
 # booting" never appears).
 #
+# --desktop (step 121) boots the mkimage --desktop disk (boot.env DESKTOP=1) with a screen:
+# virtio-vga + virtio keyboard and tablet on vm (the PC image keeps std VGA + USB input),
+# -display none, 4 GB, 4 vCPUs, and a QMP socket. Required lines: the good-boot lines up to and
+# including READY (no shell-tool-call or slot confirm). Then it waits up to DESKTOP_WAIT seconds
+# (default 180) and takes a QMP screendump every 5 s; it stops early when the screen has more
+# than 64 colours, or 30 s after the console shows the first xdg toplevel (cage -D / wlroots
+# debug log). The last screendump is OUT/d2-screendump.png (the CI job judges its colours);
+# the log is OUT/serial-desktop.log. "desktop: window shown" is reported, not required (it comes
+# with plan step 124's Desktop build). Fails when READY is missing or no screendump was taken.
+#
 # KVM when /dev/kvm is usable (timeout 300 s), else TCG (timeout 1500 s).
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,6 +69,7 @@ BAD_UPDATE=0
 REFUSED=0
 UNSIGNED=0
 BUS=""
+DESKTOP_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT=$2; shift 2 ;;
@@ -66,6 +78,7 @@ while [ $# -gt 0 ]; do
     --refused-update) REFUSED=1; shift ;;
     --unsigned-uki) UNSIGNED=1; shift ;;
     --disk-bus) BUS=$2; shift 2 ;;
+    --desktop) DESKTOP_RUN=1; shift ;;
     *) echo "unknown flag $1" >&2; exit 2 ;;
   esac
 done
@@ -120,6 +133,12 @@ fi
 SB=""
 [ "${SECUREBOOT:-0}" = 1 ] && [ "$MODE" = uki ] && SB="secureboot: enabled|"
 KEYS_PUB="${KEYS_DIR:-$OUT/keys}/public"
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  [ "$MODE" = uki ] && [ "${DESKTOP:-0}" = 1 ] || { echo "--desktop needs the mkimage --desktop disk (boot.env MODE=uki, DESKTOP=1)" >&2; exit 2; }
+  [ -z "$CORRUPT" ] && [ "$BAD_UPDATE" -eq 0 ] && [ "$REFUSED" -eq 0 ] && [ "$UNSIGNED" -eq 0 ] \
+    || { echo "--desktop is a good boot only" >&2; exit 2; }
+  command -v python3 >/dev/null 2>&1 || { echo "--desktop needs python3 (QMP screendump, PNG)" >&2; exit 2; }
+fi
 
 # --refused-update: three updates the updater must refuse. No VM.
 if [ "$REFUSED" -eq 1 ]; then
@@ -235,6 +254,11 @@ elif [ "$MODE" = uki ]; then
     LOG="$OUT/serial-pc-$BUS.log"
   fi
   REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok|slot: confirmed slot=a"
+  if [ "$DESKTOP_RUN" -eq 1 ]; then
+    # Step 121: gate on READY; the screen is judged after it.
+    REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1"
+    LOG="$OUT/serial-desktop${BUS:+-$BUS}.log"
+  fi
 else
   # Direct boot has no disk: no slots, no boot state, no state partition.
   REQUIRED="kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok"
@@ -261,6 +285,16 @@ if [ "$IMG_TARGET" = pc ]; then
     *) echo "--disk-bus takes ahci, nvme, usb or virtio" >&2; exit 2 ;;
   esac
   DEVS="-drive if=none,id=d0,format=raw,file=$DISK $DISKDEV -netdev user,id=n0 -device e1000e,netdev=n0 -device qemu-xhci -device usb-kbd -device usb-mouse -vga std"
+fi
+DISPLAYOPT="-nographic"
+SMP=2
+QMP_SOCK="$OUT/qmp.sock"
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  # Step 121: a screen and input for cage, no window on the host, QMP for the screendump.
+  MEM=4G; SMP=4
+  DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
+  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga -device virtio-keyboard-pci -device virtio-tablet-pci"
+  rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt"
 fi
 if [ "$MODE" = uki ]; then
   CODE=""
@@ -294,7 +328,7 @@ if [ "$MODE" = uki ]; then
     FW="-bios $CODE"
   fi
   # shellcheck disable=SC2086
-  set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp 2 -nographic -serial mon:stdio -no-reboot \
+  set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp $SMP $DISPLAYOPT -serial mon:stdio -no-reboot \
     $FW $DEVS
 else
   # shellcheck disable=SC2086
@@ -330,6 +364,115 @@ first_missing() {
 
 forbidden() { [ -n "$FORBID" ] && grep -qF "$FORBID" "$LOG"; }
 
+# Step 121: QMP screendump (PPM), colour count, PPM -> PNG. python3 stdlib only.
+write_shot_helper() {
+  cat > "$1" <<'SHOT_EOF'
+import json, socket, struct, sys, zlib
+
+def shot(sock_path, out):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(sock_path)
+    f = s.makefile("rwb")
+    def send(m):
+        f.write((json.dumps(m) + "\n").encode())
+        f.flush()
+    def reply():
+        while True:
+            line = f.readline()
+            if not line:
+                sys.exit("qmp: connection closed")
+            m = json.loads(line)
+            if "event" not in m:
+                return m
+    json.loads(f.readline())  # greeting
+    send({"execute": "qmp_capabilities"})
+    reply()
+    send({"execute": "screendump", "arguments": {"filename": out}})
+    r = reply()
+    if "error" in r:
+        sys.exit("qmp: screendump failed: %s" % r["error"])
+    s.close()
+
+def read_ppm(path):
+    data = open(path, "rb").read()
+    tok, i = [], 0
+    while len(tok) < 4:
+        while data[i:i + 1].isspace():
+            i += 1
+        j = i
+        while not data[j:j + 1].isspace():
+            j += 1
+        tok.append(data[i:j])
+        i = j
+    i += 1
+    if tok[0] != b"P6" or int(tok[3]) != 255:
+        sys.exit("not an 8-bit P6 ppm: %s" % path)
+    w, h = int(tok[1]), int(tok[2])
+    return w, h, data[i:i + w * h * 3]
+
+def colours(px):
+    return len({px[k:k + 3] for k in range(0, len(px), 3)})
+
+def png(w, h, px, out):
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    with open(out, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+if sys.argv[1] == "shot":
+    shot(sys.argv[2], sys.argv[3])
+    w, h, px = read_ppm(sys.argv[3])
+    print("%d %dx%d" % (colours(px), w, h))
+elif sys.argv[1] == "png":
+    w, h, px = read_ppm(sys.argv[2])
+    png(w, h, px, sys.argv[3])
+SHOT_EOF
+}
+
+# Step 121: after READY, wait for the Desktop's window and take the screendump.
+TOPLEVEL_RE='new xdg_surface|xdg_toplevel|desktop: window shown'
+D_COLOURS=0; D_SIZE=""; D_SEEN=""
+desktop_phase() {
+  HELPER="$OUT/d2-shot.py"; PPM="$OUT/d2-screendump.ppm"
+  write_shot_helper "$HELPER"
+  WAIT=${DESKTOP_WAIT:-180}; T2=0; SEEN=-1
+  echo "boot: desktop: READY; waiting up to ${WAIT}s for the window (screendump every 5 s)"
+  while [ "$T2" -le "$WAIT" ]; do
+    kill -0 "$QPID" 2>/dev/null || { echo "boot: desktop: QEMU exited during the wait"; break; }
+    if grep -q 'Kernel panic' "$LOG"; then break; fi
+    if [ "$SEEN" -lt 0 ] && grep -qE "$TOPLEVEL_RE" "$LOG"; then
+      SEEN=$T2; D_SEEN="${T2}s after READY"
+      echo "boot: desktop: first xdg toplevel on the console ${D_SEEN}"
+    fi
+    if [ $((T2 % 5)) -eq 0 ]; then
+      if SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$PPM" 2>&1); then
+        D_COLOURS=${SHOT%% *}; D_SIZE=${SHOT#* }
+        echo "boot: desktop: screendump +${T2}s: $D_COLOURS colours, $D_SIZE"
+        if [ "$D_COLOURS" -gt 64 ]; then break; fi
+      else
+        echo "boot: desktop: screendump failed at +${T2}s: $SHOT"
+      fi
+    fi
+    # The page gets 30 s to paint after its first toplevel.
+    if [ "$SEEN" -ge 0 ] && [ $((T2 - SEEN)) -ge 30 ]; then break; fi
+    sleep 1; T2=$((T2 + 1))
+  done
+  # The final screendump (the last one above when QEMU is gone).
+  if kill -0 "$QPID" 2>/dev/null && SHOT=$(python3 "$HELPER" shot "$QMP_SOCK" "$PPM" 2>&1); then
+    D_COLOURS=${SHOT%% *}; D_SIZE=${SHOT#* }
+    echo "boot: desktop: final screendump: $D_COLOURS colours, $D_SIZE"
+  fi
+  if [ -s "$PPM" ] && python3 "$HELPER" png "$PPM" "$OUT/d2-screendump.png"; then
+    rm -f "$PPM"
+  else
+    echo "boot: desktop: no screendump"
+  fi
+  rm -f "$HELPER"
+}
+
 : > "$LOG"
 "$@" < /dev/null > "$LOG" 2>&1 &
 QPID=$!
@@ -341,6 +484,7 @@ while [ "$T" -lt "$LIMIT" ]; do
   kill -0 "$QPID" 2>/dev/null || { RESULT=exited; break; }
   sleep 1; T=$((T + 1))
 done
+[ "$RESULT" != ok ] || [ "$DESKTOP_RUN" -eq 0 ] || desktop_phase
 kill "$QPID" 2>/dev/null; sleep 1; kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 cat "$LOG"
 echo "boot: result=$RESULT after ${T}s"
@@ -367,6 +511,19 @@ if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|Access Denied' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
   [ "$RESULT" = ok ]
   exit
+fi
+if [ "$DESKTOP_RUN" -eq 1 ]; then
+  # Step 121: colours are judged by the CI job; here only "a screendump exists".
+  [ "$RESULT" != ok ] || [ -s "$OUT/d2-screendump.png" ] || RESULT="no screendump"
+  SHOWN=no; grep -qF 'desktop: window shown' "$LOG" && SHOWN=yes
+  printf 'colours=%s\nsize=%s\ntoplevel=%s\nwindow_shown=%s\nresult=%s\n' \
+    "$D_COLOURS" "${D_SIZE:-none}" "${D_SEEN:-not seen}" "$SHOWN" "$RESULT" > "$OUT/d2-screendump.txt"
+  echo "boot: desktop: $(tr '\n' ' ' < "$OUT/d2-screendump.txt")"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image boot-desktop (step 121)"; echo; echo "- result: $RESULT after ${T}s to READY";
+    echo "- screendump: $D_COLOURS colours, ${D_SIZE:-none}"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
+    echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
+    grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|started |exited|failed to start' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 fi
 [ "$IMG_TARGET" != pc ] || rm -f "$DISK"
 TPS=$(grep -o 'model tok/s=[0-9.]*' "$LOG" | tail -1)

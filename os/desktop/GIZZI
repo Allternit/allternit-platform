@@ -1,0 +1,13 @@
+# AllternitOS gizzi-code pin (plan step 120). Read by fetch.sh; KEY=VALUE lines, not sourced.
+# Standalone linux-x64 release of gizzi-code, published by Allternit/allternit-platform
+# (tag gizzi-code/v<version>, workflow publish-gizzi-code-npm.yml). Checked 2026-12-19.
+# Plan text said v2.31.0; v2.32.0 was the latest release on 12-19 and is pinned instead.
+# Note: the Desktop .deb also ships resources/bin/gizzi-code (its own version, step 110 (d));
+# this pin is the standalone CLI for the image's PATH. Drop it if D2 settles on the bundled one.
+VERSION=v2.32.0
+NAME=gizzi-code-v2.32.0-linux-x64.tar.gz
+URL=https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v2.32.0/gizzi-code-v2.32.0-linux-x64.tar.gz
+SIZE=85951392
+SHA256=526881ccc9bdb3e7d9b778103865712d7039d7b86a998d58da966cb40490b00b
+# Tarball members: gizzi-code allternit-factory allternit-files-mount (flat, no top dir).
+BINARY=gizzi-code
