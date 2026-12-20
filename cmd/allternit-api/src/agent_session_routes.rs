@@ -2156,18 +2156,19 @@ async fn reply_mcp_elicitation(
     Path(request_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let Some(payload) = mcp_elicitation_payload(&body) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "action must be accept, decline or cancel" })),
-        )
-            .into_response();
-    };
-    let client = gizzi_client(&headers);
-    match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &mcp_elicitation_path(&request_id), Some(payload)).await {
+    match engine_reply_elicitation(&gizzi_client(&headers), &request_id, &body).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
+}
+
+/// Answer one MCP elicitation in the engine (`{action: accept|decline|cancel,
+/// content?}`): the route above and Allternit Live's `answer` (`live_run`).
+pub(crate) async fn engine_reply_elicitation(client: &Client, request_id: &str, body: &serde_json::Value) -> Result<serde_json::Value, Response> {
+    let Some(payload) = mcp_elicitation_payload(body) else {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "action must be accept, decline or cancel" }))).into_response());
+    };
+    gizzi_json::<serde_json::Value>(client, reqwest::Method::POST, &mcp_elicitation_path(request_id), Some(payload)).await
 }
 
 /// `{sessionID, server, tool, args?, meta?}` -> engine `POST /v1/mcp/tool/call`.

@@ -94,6 +94,9 @@ pub const MAX_DATA_BYTES: usize = 250 * 1024;
 pub const STATUS_SNAPSHOT: &str = "status.snapshot";
 /// An Island bar job changed state. Not stored: planned as a Live Activity push ([`super::live_activity::on_bar_job`]).
 pub const BAR_JOB_CHANGED: &str = "bar_job.changed";
+/// A Live run changed (`live_run.v1`). Not stored: only its relay is read, for the Bot Live Activity
+/// ([`super::live_activity::on_live_run`]).
+pub const LIVE_RUN_CHANGED: &str = "live.run.changed";
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new().route(PATH, post(ingest_route))
@@ -267,6 +270,18 @@ pub async fn ingest(db: &PgPool, user_id: &str, runtime_id: &str, events: Vec<Va
                 continue;
             }
             tokio::spawn(super::live_activity::on_bar_job(db.clone(), user_id.to_string(), runtime_id.to_string(), data));
+            accepted += 1;
+            results.push(json!({ "id": ev.id, "status": "accepted" }));
+            continue;
+        }
+        if ev.kind == LIVE_RUN_CHANGED {
+            // Not a stored event: the relay's counts go to the Bot Live Activity for this runtime's owner.
+            if super::live_activity::live_relay(&data).is_none() {
+                rejected += 1;
+                results.push(json!({ "id": ev.id, "status": "invalid" }));
+                continue;
+            }
+            tokio::spawn(super::live_activity::on_live_run(db.clone(), user_id.to_string(), runtime_id.to_string(), data));
             accepted += 1;
             results.push(json!({ "id": ev.id, "status": "accepted" }));
             continue;

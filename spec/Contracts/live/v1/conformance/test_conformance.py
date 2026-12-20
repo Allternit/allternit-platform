@@ -55,7 +55,7 @@ INVALID = sorted(glob.glob(os.path.join(EXAMPLES, "invalid-*.json")))
 
 def test_schema_is_valid_2020_12():
     Draft202012Validator.check_schema(SCHEMA)
-    assert SCHEMA["$id"] == "https://schemas.allternit.com/live/1.0.0/LiveRun.schema.json"
+    assert SCHEMA["$id"] == "https://schemas.allternit.com/live/1.1.0/LiveRun.schema.json"
 
 
 def test_required_examples_exist():

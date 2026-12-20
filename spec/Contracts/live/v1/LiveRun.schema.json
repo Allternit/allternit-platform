@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.allternit.com/live/1.0.0/LiveRun.schema.json",
+  "$id": "https://schemas.allternit.com/live/1.1.0/LiveRun.schema.json",
   "title": "Allternit Live run contract live_run.v1",
   "$comment": "Human-readable contract: handoffs/allternit-live-2026-12-19/CONTRACT.md. Wire is camelCase; enum values are snake_case. Writers match this schema exactly (every object is additionalProperties:false). Readers ignore unknown fields (CONTRACT.md 6). The root validates a LiveRun; the event, commands and relay are under $defs.",
   "$ref": "#/$defs/LiveRun",
@@ -145,6 +145,10 @@
         "previewAvailable": {
           "$comment": "True when this device can show 'Their screen, live' (the local preview stream). The model never sees video.",
           "type": "boolean"
+        },
+        "ownUnavailable": {
+          "$comment": "Set when this computer can't run agents on their own screen (the driver's own_screen refused: not a Mac, background input or the parking display unavailable). Actors then stay here; the UI shows the message.",
+          "$ref": "#/$defs/RunError"
         }
       }
     },

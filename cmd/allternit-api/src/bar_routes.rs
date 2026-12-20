@@ -1556,7 +1556,7 @@ pub fn past_tense_receipt(label: &str, amount: Option<&str>) -> String {
 
 /// Short money text for the compact Live Activity slot ("€320"), from the
 /// job's `amount` + `currency` args. `None` when the job has no amount.
-fn short_amount(args: &Value) -> Option<String> {
+pub(crate) fn short_amount(args: &Value) -> Option<String> {
     let n = match &args["amount"] {
         Value::Number(n) => n.to_string(),
         Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),

@@ -679,13 +679,16 @@ impl ActionActor {
     }
 
     /// The event's `actor`: the request's agent, else the computer's bot;
-    /// null when neither an id nor a name is known.
-    fn to_json(&self, bot_id: Option<&str>) -> Value {
+    /// null when neither an id nor a name is known. `task` is the masked
+    /// step (the cursor's chip) and `display` where the actor works in its
+    /// Live run (`here` | `own`, null outside one), so cursors draw both
+    /// without reading the `live_run.v1` envelope.
+    fn to_json(&self, bot_id: Option<&str>, display: Option<crate::live_run::DisplayPlace>) -> Value {
         let agent_id = self.agent_id.as_deref().or(bot_id.map(str::trim).filter(|b| !b.is_empty()));
         if agent_id.is_none() && self.name.is_none() {
             return Value::Null;
         }
-        json!({ "agent_id": agent_id, "name": self.name })
+        json!({ "agent_id": agent_id, "name": self.name, "display": display, "task": self.step })
     }
 }
 
@@ -702,6 +705,31 @@ pub(crate) fn remember_run_actor(run_id: &str, actor: &ActionActor) {
     let mut map = RUN_ACTORS.lock().unwrap_or_else(|p| p.into_inner());
     map.retain(|_, (_, at)| at.elapsed() < RUN_ACTOR_TTL);
     map.insert(run_id.to_string(), (ActionActor { step: None, ..actor.clone() }, Instant::now()));
+}
+
+/// The macOS display each run last acted on, from the driver's read answers
+/// (`window.display_id`), so `computer.action` names it (`display_id`) and the
+/// Desktop draws that run's cursor on the right screen (the agents' own
+/// hidden display or the person's).
+static RUN_DISPLAYS: Lazy<Mutex<HashMap<String, (String, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Keep the display a driver answer names for `run_id` (`window.display_id`,
+/// else a top-level `display_id`). An answer that names none keeps the last.
+pub(crate) fn remember_run_display(run_id: &str, reply: &Value) {
+    let id = reply.pointer("/window/display_id").or_else(|| reply.get("display_id"));
+    let id = match id {
+        Some(Value::String(s)) if !s.trim().is_empty() && s.len() <= 64 => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => return,
+    };
+    let mut map = RUN_DISPLAYS.lock().unwrap_or_else(|p| p.into_inner());
+    map.retain(|_, (_, at)| at.elapsed() < RUN_ACTOR_TTL);
+    map.insert(run_id.to_string(), (id, Instant::now()));
+}
+
+fn run_display(run_id: Option<&str>) -> Option<String> {
+    let run = run_id?;
+    RUN_DISPLAYS.lock().unwrap_or_else(|p| p.into_inner()).get(run).map(|(d, _)| d.clone())
 }
 
 pub(crate) fn run_actor(run_id: &str) -> ActionActor {
@@ -721,6 +749,9 @@ pub(crate) fn emit_action(
 ) {
     let screen = map.map(|m| m.screen);
     let guide = guide_label(member, actor);
+    // A cloud computer is always the actor's own screen (live_run display rule).
+    let cloud = !matches!(computer.kind, crate::computer_routes::ComputerKind::Local | crate::computer_routes::ComputerKind::Browser);
+    let place = crate::live_run::actor_place(&computer.owner_id, run_id, cloud);
     let point = if guide.is_some() && !ok { None } else { point };
     let mut event = json!({
         "type": "computer.action",
@@ -734,7 +765,9 @@ pub(crate) fn emit_action(
             "screen_h": screen.map(|s| s.height),
             "run_id": run_id,
             "ok": ok,
-            "actor": actor.to_json(computer.bot_id.as_deref()),
+            "actor": actor.to_json(computer.bot_id.as_deref(), place),
+            // The macOS display this run acts on (the driver's `window.display_id`), null when unknown.
+            "display_id": run_display(run_id),
             "step": actor.step,
             "rerun_of": run_id.and_then(crate::computer_block::rerun_of),
         }
@@ -2070,6 +2103,22 @@ pub fn lease_gate(conn: &rusqlite::Connection, computer_id: &str, this_device: b
     }
 }
 
+/// [`lease_gate`] for one actor. `own_screen`: the actor is a local Live actor
+/// on the agents' own hidden screen (`live_run::lane_is_own`). The owner's
+/// mouse takeover (a person lease held by the owner) then spares it: it acts on
+/// the hidden display, not under the person's hand, so it keeps going without
+/// taking the lease. "Here" actors stay blocked as before, and a lease held by
+/// anyone else still refuses an own-screen actor too.
+pub fn actor_lease_gate(conn: &rusqlite::Connection, computer_id: &str, this_device: bool, owner_id: &str, caller: &Holder, own_screen: bool, now: i64) -> Result<(), LeaseRefusal> {
+    if own_screen {
+        let held = lease::current(conn, computer_id, now).map_err(|e| LeaseRefusal::Db(e.to_string()))?;
+        if held.is_some_and(|l| l.holder.kind == HolderKind::User && l.holder.id == owner_id) {
+            return Ok(());
+        }
+    }
+    lease_gate(conn, computer_id, this_device, owner_id, caller, now)
+}
+
 /// Why an agent asks for control: the run's current step (its goal while
 /// it starts) and who runs it, from the Agents wall row.
 fn run_reason(conn: &rusqlite::Connection, owner: &str, run_id: Option<&str>) -> String {
@@ -2634,6 +2683,10 @@ pub(crate) async fn lease_check(
     let (db, cid, owner, this_device) = (state.db.clone(), computer.id.clone(), user.user_id.clone(), matches!(target, Target::ThisDevice));
     let row = computer.clone();
     let run = run_id.map(str::to_string);
+    // A local Live actor on the agents' own screen keeps going through the
+    // owner's mouse takeover (`actor_lease_gate`).
+    let own_screen = matches!(computer.kind, crate::computer_routes::ComputerKind::Local)
+        && run_id.is_some_and(|r| crate::live_run::lane_is_own(&user.user_id, r));
     let verdict = tokio::task::spawn_blocking(move || {
         let conn = db.connect().map_err(|e| LeaseRefusal::Db(e.to_string()))?;
         let now = chrono::Utc::now().timestamp();
@@ -2665,7 +2718,7 @@ pub(crate) async fn lease_check(
                 }
             };
         }
-        lease_gate(&conn, &cid, this_device, &owner, &caller, now)
+        actor_lease_gate(&conn, &cid, this_device, &owner, &caller, own_screen, now)
     })
     .await
     .unwrap_or_else(|_| Err(LeaseRefusal::Db("internal error".into())));
@@ -2843,6 +2896,9 @@ pub(crate) async fn execute_step(
         }
         Target::Browser { .. } => Err(Fail::from(format!("{member} can't run inside a subtask on the browser toolset"))),
     };
+    if let Ok(reply) = &outcome {
+        remember_run_display(run_id, reply);
+    }
     // The subtask's steps carry the agent its parent call named.
     let actor = run_actor(run_id);
     emit_action(computer, Toolset::Computer, member, None, None, Some(run_id), &actor, outcome.is_ok());
@@ -3590,6 +3646,28 @@ mod tests {
         conn
     }
 
+    /// Allternit Live: the owner's mouse takeover holds the lease for the
+    /// person; an actor on the agents' own hidden screen keeps going, a
+    /// "here" actor stays blocked, and another person's lease blocks both.
+    #[test]
+    fn takeover_spares_own_screen_actors_only() {
+        let conn = lease_db();
+        let now = chrono::Utc::now().timestamp();
+        let agent = Holder { kind: HolderKind::Agent, id: "run-1".into(), label: Some("Agent".into()), device_id: None };
+        let owner = Holder { kind: HolderKind::User, id: "u1".into(), label: Some("Eoj".into()), device_id: Some("mac".into()) };
+        lease::take(&conn, "mac-2", &owner, now).unwrap();
+        // A computer the agent must take the lease on: "here" is refused, "own" goes on.
+        assert_eq!(actor_lease_gate(&conn, "mac-2", false, "u1", &agent, false, now), Err(LeaseRefusal::Held("Eoj".into())));
+        assert_eq!(actor_lease_gate(&conn, "mac-2", false, "u1", &agent, true, now), Ok(()));
+        assert_eq!(lease::current(&conn, "mac-2", now).unwrap().map(|l| l.holder.id), Some("u1".into()), "the person keeps the lease");
+        // Someone else's lease: an own-screen actor is refused too.
+        let other = Holder { kind: HolderKind::User, id: "u2".into(), label: Some("Sam".into()), device_id: None };
+        lease::take(&conn, "mac-3", &other, now).unwrap();
+        assert_eq!(actor_lease_gate(&conn, "mac-3", false, "u1", &agent, true, now), Err(LeaseRefusal::Held("Sam".into())));
+        // No takeover on this device: the exemption grants nothing.
+        assert_eq!(actor_lease_gate(&conn, "me", true, "u1", &agent, true, now), Err(LeaseRefusal::TakeControlFirst));
+    }
+
     #[test]
     fn lease_gate_refuses_when_someone_else_controls() {
         let conn = lease_db();
@@ -3777,7 +3855,7 @@ mod tests {
     fn action_event_actor_falls_back_to_bot_then_null() {
         let none = ActionActor::default();
         let ev = emitted(&action_computer("actor-test-2", Some("bot_9")), &none);
-        assert_eq!(ev["data"]["actor"], json!({ "agent_id": "bot_9", "name": null }));
+        assert_eq!(ev["data"]["actor"], json!({ "agent_id": "bot_9", "name": null, "display": null, "task": null }));
         assert!(ev["data"]["step"].is_null());
         let ev = emitted(&action_computer("actor-test-3", None), &none);
         assert!(ev["data"]["actor"].is_null(), "no agent and no bot: no actor");
