@@ -24,6 +24,7 @@
 
 pub mod install;
 pub mod network;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,6 +59,7 @@ pub fn router() -> Router<Arc<AppState>> {
         return Router::new();
     }
     router_with(network::system_bus(), PathBuf::from("/sys")).merge(install::router(install::InstallHost::system()))
+        .merge(update::router(update::UpdateHost::system()))
 }
 
 fn router_with(bus: Arc<dyn IwdBus>, sys_root: PathBuf) -> Router<Arc<AppState>> {

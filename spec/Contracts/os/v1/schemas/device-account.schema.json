@@ -70,6 +70,11 @@
         },
         "passcode": {
           "$ref": "#/$defs/Passcode"
+        },
+        "bound": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,96}$",
+          "description": "The one system action this proof is good for, e.g. os.install:<disk> or os.update:<version>. When set, the proof verifies only for exactly that action (os/authority admit); an unbound proof never admits a system action."
         }
       },
       "additionalProperties": false
@@ -124,6 +129,11 @@
         "key_id": {
           "type": "string",
           "pattern": "^ed25519:[0-9a-f]{16}$"
+        },
+        "bound": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,96}$",
+          "description": "The one system action this proof is good for, e.g. os.install:<disk> or os.update:<version>. When set, the proof verifies only for exactly that action (os/authority admit); an unbound proof never admits a system action."
         }
       },
       "additionalProperties": false,
