@@ -46,7 +46,17 @@
         </intent>
     </queries>
 
+    <!-- Live on this phone: only apps signed with our key can bind the bridge. Never in the play flavor. -->
+    <permission android:name="com.allternit.permission.LIVE_PHONE" android:protectionLevel="signature" />
+
     <application>
+        <service
+            android:name="com.allternit.phonelink.LivePhoneBridgeService"
+            android:exported="true"
+            android:permission="com.allternit.permission.LIVE_PHONE">
+            <intent-filter><action android:name="com.allternit.phonelink.LIVE_PHONE" /></intent-filter>
+        </service>
+
         <!-- Adds the "Phone Link" long-press shortcut to the shared launcher. -->
         <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity">
             <meta-data
@@ -98,7 +108,7 @@
             android:foregroundServiceType="connectedDevice" />
 
         <!-- The hands and eyes. Enabled over adb with
-             settings put secure enabled_accessibility_services com.allternit.app/com.allternit.phonelink.PhoneLinkAccessibilityService -->
+             settings put secure enabled_accessibility_services com.allternit.app.helper/com.allternit.phonelink.PhoneLinkAccessibilityService -->
         <service
             android:name="com.allternit.phonelink.PhoneLinkAccessibilityService"
             android:exported="true"
