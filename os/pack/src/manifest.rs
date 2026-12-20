@@ -533,18 +533,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_shipped_base_pack_parses_and_is_not_installable_until_verified() {
+    fn the_shipped_base_pack_parses_and_every_model_is_verified() {
         let p = parse(include_bytes!("../../model/pack/base.toml")).unwrap();
         assert_eq!(p.name, "base");
-        for role in ["router", "router.fast", "judge", "embedder", "ocr", "vision", "vision.mmproj", "gui", "coder", "asr", "tts"] {
+        for role in ["router", "router.fast", "judge", "embedder", "ocr", "ocr.mmproj", "vision", "vision.mmproj", "gui", "coder", "asr", "tts"] {
             assert!(p.models.iter().any(|m| m.roles.iter().any(|r| r == role)), "{role}");
         }
-        // The CI subset (D13): router + embedder, all resident.
+        // Step 153 filled real values (Eoj accepted the defaults 2026-12-20): a real hash and an
+        // https source pinned to a revision for every model, none gated.
+        for m in &p.models {
+            assert!(m.verified && !m.gated, "{}", m.name);
+            assert!(valid_digest(&m.sha256) && m.source.starts_with("https://") && !m.source.contains("/resolve/main/"), "{}", m.name);
+            assert!(!m.licence.contains(PLACEHOLDER), "{}", m.name);
+        }
+        // The judge shares the router's file (the Evaluator rule in os/loops), and only ASR + TTS are optional.
+        let router = p.models.iter().find(|m| m.roles.iter().any(|r| r == "router")).unwrap();
+        assert!(router.roles.iter().any(|r| r == "judge"));
+        assert!(p.models.iter().filter(|m| m.optional).all(|m| m.roles == ["asr"] || m.roles == ["tts"]));
+        // The CI subset (D13): router + embedder, all resident, and installable now.
         let ci = p.select(&["router".into(), "embedder".into()], false).unwrap();
         assert!(ci.iter().all(|m| m.resident));
-        // Step 153 has not filled real values: nothing may be installed from it yet.
-        assert!(p.models.iter().all(|m| !m.verified && m.sha256 == "unverified"));
-        assert!(check_installable(&ci, true).is_err());
+        assert_eq!(ci.len(), 3);
+        assert!(check_installable(&ci, false).is_ok());
+        // Default pack (no optional) and the optional extras, exact bytes from PACK-SOURCES-153.
+        assert_eq!(total_bytes(&p.select(&[], false).unwrap()), 10_749_791_648);
+        assert_eq!(total_bytes(&p.select(&["asr".into(), "tts".into()], true).unwrap()), 170_504_412);
     }
 
     #[test]
