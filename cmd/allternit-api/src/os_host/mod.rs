@@ -39,6 +39,7 @@ pub mod devices;
 pub mod install;
 pub mod network;
 pub mod power;
+pub mod pack;
 pub mod update;
 
 use std::path::PathBuf;
@@ -87,6 +88,7 @@ pub fn router() -> Router<Arc<AppState>> {
         bluez: bluetooth::system_bus(),
     }).merge(install::router(install::InstallHost::system()))
         .merge(update::router(update::UpdateHost::system()))
+        .merge(pack::router(pack::PackHost::system()))
 }
 
 fn router_with(ctx: HostCtx) -> Router<Arc<AppState>> {
