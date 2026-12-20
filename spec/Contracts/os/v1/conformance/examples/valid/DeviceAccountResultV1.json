@@ -1,0 +1,12 @@
+{
+  "decision": "ALLOW",
+  "account_id": "acct_0123456789abcdef",
+  "person_proof": {
+    "proof": "osp1.acct_0123456789abcdef.1800000000.1800000060.0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f.abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+    "account_id": "acct_0123456789abcdef",
+    "issued_at": 1800000000,
+    "expires_at": 1800000060,
+    "nonce": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "key_id": "ed25519:3d4017c3e843895a"
+  }
+}

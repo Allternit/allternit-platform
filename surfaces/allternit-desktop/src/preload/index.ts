@@ -928,9 +928,9 @@ const meetingsAPI = {
 // The renderer never receives a presence proof; main mints and attaches those
 // itself. Renderer type: allternit-ai src/lib/globals.d.ts `window.allternit.presence`.
 
-export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'os-passcode' | 'none';
 export type PresenceConfirmResult =
-  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: true; method: 'touch-id' | 'windows-hello' | 'os-passcode' }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
 export type PresenceSystemEvent = { type: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'; at: number };
 export interface PresenceBridge {
@@ -1699,7 +1699,42 @@ const allternitDesktopAPI = {
   shares: sharesAPI,
 };
 
-contextBridge.exposeInMainWorld('allternit', allternitDesktopAPI);
+// OS host (plan D7): `window.allternit.os` exists only when main says it is the
+// AllternitOS host. Everywhere else the key is absent.
+// Device accounts (plan D8, main/os-accounts.ts): the passcode goes to main
+// and on to the in-image authority. The osp1 person proof stays in main (it
+// is attached to approvals and consents there); verify answers only
+// {ok, locked?, retryAfterSecs?}. onPasscodeRequest: main asks the lock UI for the passcode when an
+// approve or consent needs a person; answer with account.verify(passcode),
+// or cancelPasscode(id) when the person dismisses the prompt.
+type OsAccountFailure = { ok: false; reason: string; retry_after_secs?: number };
+type OsAccountSummary = { account_id: string; name: string; created_at: number };
+const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
+  ? {
+      host: 'os' as const,
+      ready: (): void => { ipcRenderer.send('os:ready'); },
+      bootLog: (): Promise<string[]> => ipcRenderer.invoke('os:boot-log'),
+      account: {
+        list: (): Promise<{ ok: true; accounts: OsAccountSummary[] } | OsAccountFailure> => ipcRenderer.invoke('os:account-list'),
+        create: (passcode: string, name?: string): Promise<({ ok: true; signedIn: boolean } & OsAccountSummary) | OsAccountFailure> =>
+          ipcRenderer.invoke('os:account-create', passcode, name),
+        verify: (passcode: string, accountId?: string): Promise<{ ok: boolean; locked?: boolean; retryAfterSecs?: number }> =>
+          ipcRenderer.invoke('os:account-verify', passcode, accountId),
+      },
+      setKeyboardLayout: (layout: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
+        ipcRenderer.invoke('os:set-keyboard-layout', layout),
+      /** The paired runtime id that computer:<id> control leases name; null before pairing. */
+      machineId: (): Promise<string | null> => ipcRenderer.invoke('os:machine-id'),
+      onPasscodeRequest: (callback: (request: { id: string; reason: string }) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, request: { id: string; reason: string }) => callback(request);
+        ipcRenderer.on('os:passcode-request', listener);
+        return () => { ipcRenderer.removeListener('os:passcode-request', listener); };
+      },
+      cancelPasscode: (id: string): void => { ipcRenderer.send('os:passcode-cancel', id); },
+    }
+  : null;
+
+contextBridge.exposeInMainWorld('allternit', osHostAPI ? { ...allternitDesktopAPI, os: osHostAPI } : allternitDesktopAPI);
 
 // Temporary diagnostic: log a stack trace for native window.close() calls
 // (e.g. TerminalClerkPage.tsx's self-close), which bypass windowAPI.close above.
