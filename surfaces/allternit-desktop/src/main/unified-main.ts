@@ -115,7 +115,8 @@ import { createStartupWindow } from './startup-window.js';
 import { notebookManager } from './notebook-manager.js';
 import { voiceManager } from './voice-manager.js';
 import { installTeachRecorder, registerTeachHotkey, abortTeach } from './teach-recorder.js';
-import { createIslandHotkey, type IslandHotkeyStatus } from './island-hotkey.js';
+import { createIslandHotkey, createLiveTypeToggle, type IslandHotkeyStatus } from './island-hotkey.js';
+import { installLiveNative } from './live-native.js';
 import { createIslandBarWindow, isIslandBarDeepLink, islandBarDeepLinkQuery } from './island-bar-window.js';
 import { clampControlBadge, controlTrayTitle, controlTrayTooltip, createControlTrayWindow, parseOpenControl, type OpenControlDetail } from './control-tray-window.js';
 import { installVoiceFloat } from './voice-float.js';
@@ -990,8 +991,8 @@ const desktopCompanion = installDesktopCompanion({
       const endpoint = computerUseDriverManager.getAllternitDriverEndpoint();
       return endpoint ? driverCall(endpoint, method, params) : Promise.reject(new Error('The Allternit Driver is not running.'));
     },
-    // The agent cursor badge is up while a computer-use run drives this computer.
-    computerUseActive: () => agentCursorWindow.window()?.isVisible() === true,
+    // Agent cursors are up on any display while a computer-use run drives this computer.
+    computerUseActive: () => agentCursorWindow.anyVisible(),
   },
   acceptOffer: (offer) => {
     botCarryContext = offerCarryContext(offer);
@@ -3634,7 +3635,10 @@ app.whenReady().then(async () => {
   {
     const stopAll = stopAllHotkey.start();
     noteShortcutResult(stopAll.accelerator, stopAll.reason === 'ok' || stopAll.reason === 'fallback');
-    computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
+    computerUseDriverManager.onControlChange((control, previous) => {
+      stopAllHotkey.driverControlChanged(control, previous);
+      liveNative.driverControlChanged(control, previous);
+    });
   }
 
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
@@ -4077,6 +4081,16 @@ ipcMain.handle('computer-use-driver:get-status', () => computerUseDriverManager.
  * local API's spawn-time secret live here. Settings → Computers → Safety
  * reads `stop-all-hotkey:status` and listens for `stop-all-hotkey:status-changed`.
  */
+/** Local allternit-api auth plus this device's headers (`this-device` resolves to this computer). */
+function localApiHeaders(): Record<string, string> {
+  const session = authManager.getSessionSnapshot();
+  return {
+    ...backendManager.getLocalAuthHeaders(session?.userId),
+    ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
+    ...coworkDeviceHeaders(coworkDevice),
+  };
+}
+
 const stopAllHotkey = createStopAllHotkey({
   platform: process.platform,
   sessionType: process.env.XDG_SESSION_TYPE,
@@ -4086,15 +4100,7 @@ const stopAllHotkey = createStopAllHotkey({
   resumeDriver: () => computerUseDriverManager.resume(),
   fetch: (url, init) => fetch(url, init),
   apiBase: () => URLS.API,
-  authHeaders: () => {
-    const session = authManager.getSessionSnapshot();
-    return {
-      ...backendManager.getLocalAuthHeaders(session?.userId),
-      ...(session?.userEmail ? { 'x-allternit-user-email': session.userEmail } : {}),
-      // `computer_id: "this-device"` resolves to this computer by its device id.
-      ...coworkDeviceHeaders(coworkDevice),
-    };
-  },
+  authHeaders: () => localApiHeaders(),
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
   onStatus: (status) => broadcastToMainWindows('stop-all-hotkey:status-changed', status),
   log,
@@ -5161,7 +5167,7 @@ const islandHotkey = createIslandHotkey({
   readNoticeShownFor: () => store.get('islandBarNoticeShownFor'),
   saveNoticeShownFor: (shortcut) => { if (shortcut) store.set('islandBarNoticeShownFor', shortcut); else store.delete('islandBarNoticeShownFor'); },
   notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
-  onPress: () => islandBar.toggle(),
+  onPress: () => pressIslandHotkey(),
   onChange: (status: IslandHotkeyStatus) => {
     log.info('[IslandBar] hotkey', status);
     broadcastToMainWindows('island-bar:hotkey-changed', status);
@@ -5169,11 +5175,81 @@ const islandHotkey = createIslandHotkey({
   log: (message) => log.warn(message),
 });
 
+// ─── Allternit Live (PLAN steps 5, 7, 10; live-native.ts) ────────────────────
+const liveFlagOn = () => featureFlagManager.get<boolean>('bar.island') === true && featureFlagManager.get<boolean>('live.island') === true;
+
+// ⌘D switches Live between talking and typing; held only while Live is open.
+const liveTypeToggle = createLiveTypeToggle({
+  register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
+  unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  onToggle: () => islandPill.setTyping(!islandPill.typing()),
+  log: (message) => log.warn(message),
+});
+
+function closeLive(): void {
+  liveTypeToggle.disarm();
+  islandPill.closeLive();
+}
+
+/**
+ * The Island hotkey opens Live in the pill (a second press closes it). With
+ * `live.island` turned off, on native Wayland (no pill window) or before
+ * pairing it opens the Island bar, as before.
+ */
+function pressIslandHotkey(): void {
+  if (liveFlagOn() && islandPill.hasWindow()) {
+    if (islandPill.isLive()) { closeLive(); return; }
+    if (islandPill.openLive()) { liveTypeToggle.arm(); return; }
+  }
+  islandBar.toggle();
+}
+
+/** Windows that show Live: main windows, agent cursor windows, the Island pill and bar. */
+function isLiveWindow(sender: WebContents): boolean {
+  return listMainWindows().some((entry) => entry.window.webContents === sender)
+    || agentCursorWindow.windows().some((w) => w.webContents === sender)
+    || islandPill.isFrom(sender)
+    || islandBar.isFrom(sender);
+}
+
+function broadcastLive(channel: string, payload: unknown): void {
+  broadcastToMainWindows(channel, payload);
+  for (const win of [...agentCursorWindow.windows(), islandBar.window()]) {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+  islandPill.send(channel, payload);
+}
+
+const liveNative = installLiveNative({
+  ownScreen: (mode, target) => computerUseDriverManager.ownScreen(mode, target),
+  stopAll: () => stopAllHotkey.stopAll(),
+  agentsActive: () => agentCursorWindow.anyVisible() || computerUseDriverManager.getControl()?.acting === true,
+  isTrusted: isLiveWindow,
+  broadcast: broadcastLive,
+  api: async <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T | null> => {
+    try {
+      const res = await fetch(`${URLS.API}${path}`, {
+        method,
+        headers: { ...localApiHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(3000),
+      });
+      return res.ok ? ((await res.json().catch(() => ({}))) as T) : null;
+    } catch {
+      return null;
+    }
+  },
+  deviceId: () => coworkDevice.id,
+  resumeDriver: () => stopAllHotkey.resumeLocalDriver(),
+  log,
+});
+
 /** Hold the key only while the Desktop flag `bar.island` is on (default off). */
 function syncIslandBarWithFlag(): void {
   if (featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
   else {
     islandHotkey.stop();
+    liveTypeToggle.disarm();
     islandBar.hide();
     islandPill.reset();
   }
@@ -5215,6 +5291,19 @@ ipcMain.on('island-bar:jobs', (event, jobs: unknown) => {
 ipcMain.handle('island-bar:set-pill-size', (event, size: unknown) => {
   islandPill.setSize(event.sender, size);
 });
+// Live (pill page only): the parts that take clicks, closing Live, and the talk/type switch.
+ipcMain.handle('island-bar:set-pill-hit', (event, regions: unknown) => {
+  islandPill.setHitRegions(event.sender, regions);
+});
+ipcMain.handle('island-live:set-open', (event, open: unknown, typing: unknown) => {
+  if (event.senderFrame === event.sender.mainFrame) islandPill.setLiveOpen(event.sender, open, typing);
+});
+ipcMain.handle('island-live:close', (event) => {
+  if (islandPill.isFrom(event.sender)) closeLive();
+});
+ipcMain.handle('island-live:set-typing', (event, typing: unknown) => {
+  if (islandPill.isFrom(event.sender)) islandPill.setTyping(typing === true);
+});
 
 ipcMain.handle('shell:hud:get-prefs', () => hudPrefs());
 ipcMain.handle('shell:hud:set-prefs', (_event, prefs: { hideOnBlur?: unknown }) => {
@@ -5232,6 +5321,8 @@ ipcMain.handle('shell:hud:set-prefs', (_event, prefs: { hideOnBlur?: unknown }) 
 app.whenReady().then(() => {
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     const requester = request.frame ? webContents.fromFrame(request.frame) : undefined;
+    // "Their screen, live": a Live window armed this request (live:preview-arm).
+    if (liveNative.answerPreview(requester, request.videoRequested, callback)) return;
     if (!isHudAlive() || !requester || requester !== hudWindow!.webContents || !request.videoRequested) {
       callback({});
       return;

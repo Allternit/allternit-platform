@@ -5,11 +5,23 @@ display where the app treats them as visible: they render, expose their
 accessibility tree and take input, while the user never sees them. ``restore``
 puts everything back as it was. Windows move only while out of sight (minimized
 or hidden), so the user never sees them travel.
+
+Allternit Live "own screen" (``WindowParking.own_screen``): with two or more
+agents, each app's open windows move onto one shared invisible display
+(``SharedDisplay``, named ``OWN_SCREEN_NAME`` so Desktop can find and preview
+it), where background input (``macos_background``) still reaches them.
+``restore`` ("Bring it here") moves them back. While a run is there,
+``WindowParking.follow`` moves windows the app opens later onto it too. The
+display touches the person's arrangement at one corner only, and a pointer
+guard warps the pointer back if it still wanders onto it. Every private API is checked
+first; when one is missing this raises ``TargetUnavailable`` and nothing moves
+(fail closed: the run stays on the person's screen).
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +30,10 @@ from typing import Any
 from ..errors import TargetUnavailable
 
 logger = logging.getLogger(__name__)
+
+#: The shared own-screen display's name. Desktop finds the display by it (screen label)
+#: to show "Their screen, live" and to keep agent cursor windows off it.
+OWN_SCREEN_NAME = "Allternit Agents"
 
 _CLASSES = ("CGVirtualDisplayDescriptor", "CGVirtualDisplay", "CGVirtualDisplaySettings", "CGVirtualDisplayMode")
 
@@ -80,6 +96,162 @@ class VirtualDisplay:
         self._display = None
 
 
+Rect = tuple[float, float, float, float]  # x, y, width, height (global points)
+#: How often the pointer guard checks that the person's pointer is not on the agents' screen.
+POINTER_GUARD_S = 0.1
+
+
+def _overlaps(a: Rect, b: Rect) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def corner_origin(person: list[Rect], size: tuple[float, float]) -> tuple[float, float] | None:
+    """Where the agents' display goes so it touches the person's displays at one
+    corner only: off a display's bottom-right corner, the one farthest out, with no
+    other display on that spot or sharing an edge with it. None when no corner is free."""
+    width, height = size
+    for x, y, w, h in sorted(person, key=lambda r: (r[0] + r[2]) + (r[1] + r[3]), reverse=True):
+        spot = (x + w, y + h, width, height)
+        # Grown by one point: a display that only shares an edge would let the pointer through.
+        grown = (spot[0] - 1, spot[1] - 1, width + 1, height + 1)
+        if not any(_overlaps(grown, other) for other in person if other != (x, y, w, h)):
+            return spot[0], spot[1]
+    return None
+
+
+def nearest_point(point: tuple[float, float], person: list[Rect]) -> tuple[float, float] | None:
+    """The closest point on the person's displays (inside by one point), for the pointer guard."""
+    best: tuple[float, tuple[float, float]] | None = None
+    for x, y, w, h in person:
+        px = min(max(point[0], x), x + w - 1)
+        py = min(max(point[1], y), y + h - 1)
+        d = (px - point[0]) ** 2 + (py - point[1]) ** 2
+        if best is None or d < best[0]:
+            best = (d, (px, py))
+    return best[1] if best else None
+
+
+def _person_rects(own_id: int) -> list[Rect]:
+    import Quartz  # type: ignore
+
+    err, ids, count = Quartz.CGGetActiveDisplayList(16, None, None)
+    if err:
+        return []
+    rects = []
+    for display in list(ids)[:count]:
+        if int(display) == own_id:
+            continue
+        r = Quartz.CGDisplayBounds(display)
+        rects.append((float(r.origin.x), float(r.origin.y), float(r.size.width), float(r.size.height)))
+    return rects
+
+
+def _place_at_corner(display: VirtualDisplay) -> bool:
+    """Move the agents' display so it meets the person's arrangement at one corner.
+    False (display left where macOS put it) when any call fails: the pointer guard still runs."""
+    try:
+        import Quartz  # type: ignore
+
+        _, _, width, height = display.bounds
+        origin = corner_origin(_person_rects(display.id), (width, height))
+        if origin is None:
+            return False
+        err, config = Quartz.CGBeginDisplayConfiguration(None)
+        if err or config is None:
+            return False
+        Quartz.CGConfigureDisplayOrigin(config, display.id, int(origin[0]), int(origin[1]))
+        if Quartz.CGCompleteDisplayConfiguration(config, Quartz.kCGConfigureForSession):
+            return False
+        return wait_until(lambda: display.bounds[:2] == origin, 1)
+    except Exception as e:
+        logger.info("own screen: corner placement unavailable: %s", e)
+        return False
+
+
+class PointerGuard:
+    """Warps the person's pointer back onto their own displays when it lands on the
+    agents' screen. Agents there use background input, so they never need the pointer."""
+
+    def __init__(self, display: VirtualDisplay) -> None:
+        self._display = display
+        self._stop = threading.Event()
+        threading.Thread(target=self._run, name="own-screen-pointer-guard", daemon=True).start()
+
+    def close(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        try:
+            import Quartz  # type: ignore
+        except Exception:
+            return
+        while not self._stop.wait(POINTER_GUARD_S):
+            try:
+                bounds = self._display.bounds
+                loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+                point = (float(loc.x), float(loc.y))
+                if not _on_display((point[0], point[1], 0, 0), bounds):
+                    continue
+                target = nearest_point(point, _person_rects(self._display.id))
+                if target is not None:
+                    Quartz.CGWarpMouseCursorPosition(Quartz.CGPointMake(*target))
+                    Quartz.CGAssociateMouseAndMouseCursorPosition(True)
+            except Exception as e:  # A failed check never stops the run; try again next tick.
+                logger.debug("own screen pointer guard: %s", e)
+
+
+class SharedDisplay:
+    """The one own-screen display every app in a Live run shares, counted by user.
+
+    It is created by the first app moved onto it and released when the last one
+    comes back, so the person never has more than one extra (invisible) display.
+    """
+
+    _lock = threading.Lock()
+    _display: VirtualDisplay | None = None
+    _guard: PointerGuard | None = None
+    _users = 0
+    _slots = 0
+
+    @classmethod
+    def acquire(cls) -> tuple[VirtualDisplay, int]:
+        """The display and this user's slot (windows cascade by slot). Raises RuntimeError."""
+        with cls._lock:
+            if cls._display is None:
+                cls._display = VirtualDisplay(OWN_SCREEN_NAME)
+                cls._slots = 0
+            cls._users += 1
+            slot = cls._slots
+            cls._slots += 1
+            return cls._display, slot
+
+    @classmethod
+    def release(cls) -> None:
+        with cls._lock:
+            cls._users = max(0, cls._users - 1)
+            if cls._users == 0 and cls._display is not None:
+                if cls._guard is not None:
+                    cls._guard.close()
+                    cls._guard = None
+                cls._display.close()
+                cls._display = None
+
+    @classmethod
+    def settle(cls) -> None:
+        """Once the display is up: corner placement, then the pointer guard (once per display)."""
+        with cls._lock:
+            display = cls._display
+            if display is None or cls._guard is not None:
+                return
+            placed = _place_at_corner(display)
+            cls._guard = PointerGuard(display)
+        logger.info("own screen: display=%s corner=%s", display.id, placed)
+
+    @classmethod
+    def current(cls) -> VirtualDisplay | None:
+        return cls._display
+
+
 @dataclass(frozen=True, slots=True)
 class _Parked:
     window: Any
@@ -120,10 +292,16 @@ class WindowParking:
         self._parked: list[_Parked] = []
         self._unminimized: Any = None
         self._unhid = False
+        self._own = False
 
     @property
     def active(self) -> bool:
         return bool(self._parked)
+
+    @property
+    def own(self) -> bool:
+        """True while this app's windows are on the shared own-screen display."""
+        return self._own
 
     @property
     def unminimized(self) -> Any:
@@ -204,8 +382,101 @@ class WindowParking:
             self.restore()
             raise TargetUnavailable(f"{self.app_name}'s window didn't open for background control.")
 
+    def own_screen(self) -> int:
+        """Move the app's open windows onto the shared own-screen display (Allternit Live,
+        2+ agents) and return that display's id. Background input keeps working there;
+        the person's screen is left alone. Raises TargetUnavailable, with nothing moved,
+        when a private API is missing or the windows can't move."""
+        from .macos_background import BackgroundInputUnavailable, ensure_available, window_id
+
+        if self._own and (current := SharedDisplay.current()) is not None:
+            return current.id
+        try:
+            ensure_available()
+        except BackgroundInputUnavailable as e:
+            raise TargetUnavailable(f"Agents can't work on their own screen on this Mac: {e}") from e
+        if not VirtualDisplay.supported():
+            raise TargetUnavailable("This Mac can't create a hidden screen for agents, so they work here.")
+        if self._parked:
+            self.restore()  # A minimized/hidden parking ends; own screen takes the open windows.
+        windows = [window for window in self.windows() if not _bool(window, "AXMinimized")]
+        if self.hidden() or not windows:
+            raise TargetUnavailable(f"{self.app_name} has no open window to move to the agents' screen.")
+        try:
+            display, slot = SharedDisplay.acquire()
+        except Exception as e:  # Private API refused at runtime.
+            raise TargetUnavailable(f"The agents' screen couldn't be created: {e}") from e
+        self._own = True
+        if not wait_until(lambda: display.bounds[2] > 0, 3):
+            self._release_display()
+            raise TargetUnavailable("The agents' screen didn't become ready.")
+        SharedDisplay.settle()
+        x, y, _, _ = display.bounds
+        for index, window in enumerate(windows):
+            position = _position(window)
+            identifier = window_id(window)
+            if identifier is None or position is None:
+                continue
+            offset = 40 + ((slot + index) % 12) * 30
+            target = (x + offset, y + offset)
+            _move(window, target)
+            self._parked.append(_Parked(window, identifier, position, target))
+        if not self._parked:
+            self._release_display()
+            raise TargetUnavailable(f"{self.app_name}'s window couldn't be moved to the agents' screen.")
+        bounds = display.bounds
+
+        def landed_all() -> bool:
+            pending = [entry for entry in self._parked if not _on_display(self._frame(entry.id), bounds)]
+            for entry in pending:
+                _move(entry.window, entry.parked_at)
+            return not pending
+
+        if not wait_until(landed_all, 3):
+            self.restore()
+            raise TargetUnavailable(f"{self.app_name}'s window didn't move to the agents' screen.")
+        logger.info("own screen: windows=%d display=%s", len(self._parked), display.id)
+        return display.id
+
+    def follow(self) -> int:
+        """Own screen: move windows the app opened since onto the agents' screen too
+        (a new document, a dialog). Returns how many moved. "Bring it here" puts
+        each one where it first opened."""
+        from .macos_background import window_id
+
+        display = SharedDisplay.current()
+        if not self._own or display is None:
+            return 0
+        bounds = display.bounds
+        known = {entry.id for entry in self._parked}
+        moved = 0
+        for window in self.windows():
+            if _bool(window, "AXMinimized"):
+                continue
+            identifier = window_id(window)
+            if identifier is None or identifier in known:
+                continue
+            position = _position(window)
+            if position is None:
+                continue
+            if _on_display(self._frame(identifier), bounds):
+                # Opened on the agents' screen already: back here it goes beside the first window.
+                home = self._parked[0].position if self._parked else (bounds[0], bounds[1])
+                position = (home[0] + 30, home[1] + 30) if self._parked else position
+                self._parked.append(_Parked(window, identifier, position, _position(window) or position))
+                continue
+            offset = 40 + (len(self._parked) % 12) * 30
+            target = (bounds[0] + offset, bounds[1] + offset)
+            _move(window, target)
+            self._parked.append(_Parked(window, identifier, position, target))
+            moved += 1
+        if moved:
+            logger.info("own screen: followed %d new window(s) of %s", moved, self.app_name)
+        return moved
+
     def restore(self) -> None:
-        """Minimize or hide again, then move the windows back while they're out of sight."""
+        """Minimize or hide again, then move the windows back while they're out of sight.
+        For own screen ("Bring it here") the windows move straight back where they were."""
         if not self._parked:
             self._release_display()
             return
@@ -224,6 +495,9 @@ class WindowParking:
         self._release_display()
 
     def _release_display(self) -> None:
+        if self._own:
+            self._own = False
+            SharedDisplay.release()
         if self._display is not None:
             self._display.close()
             self._display = None
