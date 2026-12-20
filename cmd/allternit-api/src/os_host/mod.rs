@@ -21,13 +21,13 @@
 //! produces an [`AuthUser`]). They are not human-only. Connect and forget run the authority
 //! kernel `check` first (source `native`, tools `os.network.wifi.connect` and
 //! `os.network.wifi.forget`; the passphrase is not part of the checked arguments). Those names are
+//! not in the native action table yet, so the kernel classifies them `ask`: in `shadow` mode (the
+//! default) that writes a receipt and runs, in `enforce` mode the call needs an approval token.
+//!
 //! Step 139 adds the device routes above. Their mutating calls run the same check with tools
 //! `os.power.{shutdown,restart,suspend}`, `os.display.brightness.set`, `os.audio.volume.set` and
 //! `os.bluetooth.{scan,pair,remove}`. Missing hardware or services answer 501 `unsupported`
 //! (Bluetooth `GET` answers 200 with `available: false`).
-//!
-//! The Wi-Fi tool names are not in the native action table yet, so the kernel classifies them `ask`: in `shadow` mode (the
-//! default) that writes a receipt and runs, in `enforce` mode the call needs an approval token.
 
 pub mod bluetooth;
 pub mod devices;
