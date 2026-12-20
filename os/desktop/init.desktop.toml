@@ -14,10 +14,14 @@ state_device = "/dev/vda4"
 state_mount = "/state"
 state_fstype = "ext4"
 
+# Step 163 (PLAN-2026-12-19 D14): the image is where enforcement turns on, and only here, by this
+# table. `--enforce` makes every framed `check` answer a signed receipt first and fail closed without
+# /state; the code default (no flag) stays shadow. The Desktop service below sets
+# ALLTERNIT_KERNEL_CHECK=enforce for its allternit-api for the same reason.
 [[service]]
 name = "authority"
 path = "/usr/lib/allternit/authority"
-args = ["--socket", "/run/allternit/authority.sock"]
+args = ["--socket", "/run/allternit/authority.sock", "--enforce"]
 uid = 900
 gid = 900
 restart = "always"
@@ -98,6 +102,8 @@ after = ["dbus"]
 # Step 155: the Desktop's allternit-api reads LOCAL_ENGINE_URL (its OpenAI-compatible local-engine proxy:
 # /v1/models, /v1/chat/completions) and ALLTERNIT_EMBED_URL + ALLTERNIT_EMBED_MODEL (memory index,
 # POST /v1/embeddings) from the environment; all point at the model service on 127.0.0.1:8080.
+# Step 163: ALLTERNIT_KERNEL_CHECK=enforce reaches allternit-api through the Desktop's environment
+# (backend-manager passes process.env through); ask and human-only tool calls then need a token.
 # The released Desktop under cage (D1, D2). -D: wlroots debug log on the console, which is how
 # the CI boot sees the first xdg toplevel. cage retries through init until seatd is up.
 [[service]]
@@ -107,7 +113,7 @@ args = ["-D", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "-
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]
-env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1", "LOCAL_ENGINE_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_MODEL=embedder"]
+env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1", "ALLTERNIT_KERNEL_CHECK=enforce", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "LOCAL_ENGINE_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_MODEL=embedder"]
 restart = "on-failure"
 after = ["authority", "seatd", "dbus", "hwcheck"]
 
@@ -137,3 +143,19 @@ tty = "/dev/tty1"
 env = ["HOME=/state/desktop", "TERM=linux", "LANG=C.UTF-8"]
 restart = "on-failure"
 manual = true
+
+# Step 163 (CI only): the enforce probe (os/authority/src/probe.rs). uid 903 like the Desktop and its
+# allternit-api, so the authority's peer allow-lists are the real ones. On every image except a CI
+# image (allternit.ci=1, no /etc/allternit/release) that carries the CI seed
+# /run/esp/allternit/ci-enforce (written only by qemu-boot.sh --enforce on a throwaway disk copy) it
+# prints `enforce-probe: off` and exits. Otherwise: money DENY, approval_required, passcode, token
+# mint, redeem + act, replay DENY, chain verify, each a serial line.
+[[service]]
+name = "enforce-probe"
+path = "/usr/lib/allternit/authority"
+args = ["ci-enforce-probe"]
+uid = 903
+gid = 903
+env = ["HOME=/state/desktop"]
+restart = "never"
+after = ["authority", "desktop"]

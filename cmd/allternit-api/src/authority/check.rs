@@ -54,6 +54,13 @@
 //! per account, tenant and machine, later ones at debug), `off` does nothing. The code default
 //! stays `shadow`; D14 turns enforce on per host by env.
 //!
+//! **AllternitOS device-passcode tokens (D10, step 163).** In the image (`ALLTERNIT_OS_HOST=1`,
+//! where the init table sets `ALLTERNIT_KERNEL_CHECK=enforce`) an `ask` refusal also carries
+//! `os_approval` (what to mint), and a presented `ost1.` token is redeemed at os/authority
+//! (`token.redeem` from uid 903) inside this check, before the allow receipt; see
+//! [`super::os_tokens`]. A passcode token never answers a human-only class, and off the OS host
+//! it is refused. The code default stays `shadow` everywhere (D14).
+//!
 //! The older `permission_policy` gate in `tool_routes::execute_tool` still runs first on the HTTP
 //! route (its stores move onto the kernel in step 11). A call runs only when both allow it, so a
 //! kernel denial always wins.
@@ -65,8 +72,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use allternit_authority::policy::{class_rule_in, Condition, Rule};
 use allternit_authority::{
-    ActionClass, ApprovalRedeemBody, ApprovalRequestV1, AuthorityError, AutonomyLevel, Caller, CallerKind, ReceiptKind,
-    SourceStore,
+    ActionClass, ApprovalRedeemBody, ApprovalRequestV1, AuthorityError, AutonomyLevel, Caller, CallerKind, ErrorCode,
+    ReceiptKind, SourceStore,
 };
 use allternit_factory_engine::receipts::sign::ReceiptSigner;
 use chrono::{DateTime, Duration, Utc};
@@ -411,7 +418,15 @@ pub enum Decision {
     /// Do not run it.
     Deny(AuthorityError),
     /// Do not run it: a person has to approve this exact action first.
-    NeedsToken { request_id: Option<String>, action_hash: String, action_class: ActionClass, receipt_id: String, scope_root: Option<PathBuf> },
+    NeedsToken {
+        request_id: Option<String>,
+        action_hash: String,
+        action_class: ActionClass,
+        receipt_id: String,
+        scope_root: Option<PathBuf>,
+        /// AllternitOS image, `ask` rule only: what to mint at os/authority ([`super::os_tokens::approval_hint`]).
+        os_approval: Option<Value>,
+    },
 }
 
 fn enum_str<T: Serialize>(v: T) -> String {
@@ -432,7 +447,7 @@ impl Decision {
                 "code": enum_str(e.code), "error": "denied by the authority kernel", "message": e.message,
                 "receipt_id": e.receipt_id,
             })),
-            Decision::NeedsToken { request_id, action_hash, action_class, receipt_id, scope_root } => {
+            Decision::NeedsToken { request_id, action_hash, action_class, receipt_id, scope_root, os_approval } => {
                 let message = match request_id {
                     Some(id) => format!("This action needs a person's approval. Approve request {id} in Allternit, then retry the same call with approval_token set to the token it returns."),
                     None => "This action needs a person's approval. Request one with POST /api/v1/kernel/approvals/request for this action_hash, then retry with approval_token.".to_string(),
@@ -441,7 +456,7 @@ impl Decision {
                     "code": APPROVAL_REQUIRED, "error": APPROVAL_REQUIRED, "message": message,
                     "approval_request_id": request_id, "action_hash": action_hash, "action_class": enum_str(*action_class),
                     "receipt_id": receipt_id, "retry_with": "approval_token",
-                    "scope_root": scope_root,
+                    "scope_root": scope_root, "os_approval": os_approval,
                 }))
             }
         }
@@ -648,6 +663,52 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
 
     // ask or human-only: a token for this exact payload, redeemed now, or nothing runs.
     if let Some(token) = ctx.approval_token.clone() {
+        if super::os_tokens::is_os_token(&token) {
+            // D10, step 163: a device-passcode token from os/authority, spent here, right before
+            // the allow receipt (no gap between redeem and act).
+            receipt["token_kind"] = json!("os");
+            let class_name = enum_str(cl.class);
+            let outcome: Result<(String, String), (ErrorCode, String, Option<String>)> = if !super::os_person::os_host() {
+                Err((ErrorCode::TokenInvalid, "os_token_off_host".into(), None))
+            } else if rule == Rule::HumanOnly {
+                Err((ErrorCode::Denied, "os_token_not_for_human_only".into(), None))
+            } else {
+                let body = super::os_tokens::RedeemBody {
+                    token: &token,
+                    action: &action.tool,
+                    action_class: &class_name,
+                    subject: &ctx.user_id,
+                    action_hash: &hash,
+                };
+                match super::os_tokens::redeem(&super::os_tokens::socket_path(), &body) {
+                    Ok(super::os_tokens::Redeemed::Allow { receipt_id, approved_by, .. }) => Ok((receipt_id, approved_by)),
+                    Ok(super::os_tokens::Redeemed::Deny { reason, receipt_id }) => {
+                        Err((super::os_tokens::deny_code(&reason), reason, receipt_id))
+                    }
+                    Err(e) => return failure(mode, AuthorityError::kernel_unavailable(format!("os authority token.redeem: {e}"))),
+                }
+            };
+            return match outcome {
+                Ok((os_receipt, approved_by)) => {
+                    receipt["os_redeem_receipt_id"] = json!(os_receipt);
+                    receipt["approved_by"] = json!(format!("os_account:{approved_by}"));
+                    allow("allow", receipt)
+                }
+                Err((code, reason, os_receipt)) => {
+                    receipt["os_redeem_receipt_id"] = json!(os_receipt);
+                    receipt["os_deny_reason"] = json!(reason);
+                    if mode == Mode::Enforce {
+                        match write("denied", receipt) {
+                            Ok(rid) => Decision::Deny(AuthorityError::new(code, format!("device passcode token refused: {reason}"), Some(rid))),
+                            Err(e) => Decision::Deny(e),
+                        }
+                    } else {
+                        receipt["would_deny"] = json!(enum_str(code));
+                        allow("shadow_deny", receipt)
+                    }
+                }
+            };
+        }
         return match kernel.redeem(&caller, ApprovalRedeemBody { token, action_hash: hash.clone() }) {
             Ok(r) => {
                 receipt["approval_request_id"] = json!(r.request_id);
@@ -706,7 +767,21 @@ pub fn check_blocking(ctx: &CheckCtx, action: &Action, mode: Mode, signer: Arc<R
     };
     receipt["approval_request_id"] = json!(request_id);
     match write(APPROVAL_REQUIRED, receipt) {
-        Ok(receipt_id) => Decision::NeedsToken { request_id, action_hash: hash, action_class: cl.class, receipt_id, scope_root: ctx.scope.as_ref().map(|s| s.root.clone()) },
+        Ok(receipt_id) => {
+            // In the AllternitOS image an `ask` action can also be approved with the device
+            // passcode (os/authority token); human-only classes keep the approval card only.
+            let os_approval = (rule == Rule::Ask && super::os_person::os_host())
+                .then(|| super::os_tokens::approval_hint(&action.tool, &enum_str(cl.class), &ctx.user_id, &hash))
+                .flatten();
+            Decision::NeedsToken {
+                request_id,
+                action_hash: hash,
+                action_class: cl.class,
+                receipt_id,
+                scope_root: ctx.scope.as_ref().map(|s| s.root.clone()),
+                os_approval,
+            }
+        }
         Err(e) => Decision::Deny(e),
     }
 }
@@ -754,6 +829,30 @@ mod tests {
 
     fn write_action() -> Action {
         Action::new(Source::Native, "file.write", &json!({ "path": "/etc/hosts", "content": "x" }))
+    }
+
+    /// Step 163: an `ost1.` token off the OS host (tests run without ALLTERNIT_OS_HOST) is refused
+    /// in enforce with a check receipt, runs as `shadow_deny` in shadow, and never reaches the
+    /// SqlAuthority redeem. No `os_approval` hint off the OS host.
+    #[test]
+    fn os_passcode_tokens_are_refused_off_the_os_host() {
+        if super::super::os_person::os_host() {
+            return; // the env is process-wide; this test is about the default host
+        }
+        let db = DbHandle::new_memory().unwrap();
+        let c = ctx(&db).with_token(Some("ost1.eyJmYWtlIjp0cnVlfQ".into()));
+        let d = check_blocking(&c, &write_action(), Mode::Enforce, signer(), t0());
+        let Decision::Deny(e) = &d else { panic!("expected a denial, got {d:?}") };
+        assert_eq!(e.code, ErrorCode::TokenInvalid);
+        assert!(e.receipt_id.is_some(), "a denial has a check receipt");
+        assert_eq!(last_decision(&db), "denied");
+        let shadow = check_blocking(&c, &write_action(), Mode::Shadow, signer(), t0());
+        assert!(shadow.allowed(), "shadow never blocks");
+        assert_eq!(last_decision(&db), "shadow_deny");
+        let none = check_blocking(&ctx(&db), &write_action(), Mode::Enforce, signer(), t0());
+        let refusal = none.refusal().expect("approval_required");
+        assert_eq!(refusal["code"], APPROVAL_REQUIRED);
+        assert_eq!(refusal["os_approval"], Value::Null, "the passcode route exists only in the image");
     }
 
     #[test]
