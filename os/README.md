@@ -482,10 +482,29 @@ for example `["router", "judge"]` or `["vision", "gui"]`; each role belongs to o
 signed exactly like a system update manifest (step 31): a raw 64-byte Ed25519 signature over the
 file's bytes in `base.toml.sig`, checked against `/etc/allternit/update-pub.key` (TEST key in CI
 images, the production key in release images). No new key and no new scheme. The pack's identity
-is the SHA-256 of the manifest bytes (the *digest*). Today every model has `verified = false` with
-`UNVERIFIED` placeholders; step 153 fills real values, and `allternit-pack` refuses to install any
-unverified model. Not yet wired: putting `base.toml` + its signature at `/etc/allternit/pack/` in
+is the SHA-256 of the manifest bytes (the *digest*). Step 153 filled the real values (Eoj accepted the
+defaults as listed, 2026-12-20): every model is `verified = true`, with a Hugging Face URL pinned to
+a repo commit, the exact size and the LFS sha256, all re-read from the HF API and a HEAD request.
+`allternit-pack` still refuses to install any model with `verified = false`. The manifest is not
+signed in the repo (the signature is made at image build, step 155). Not yet wired: putting `base.toml` + its signature at `/etc/allternit/pack/` in
 the image (mkimage / os-image.yml, with step 155).
+
+**Models in the base pack** (all Apache-2.0 except Parakeet, CC-BY-4.0; none gated):
+
+| roles | model (file) | bytes | when |
+|---|---|---|---|
+| `router.fast` | Qwen3.5-0.8B Q4_K_M | 532517120 | resident (replaces FunctionGemma 270M) |
+| `router`, `judge` | Qwen3.5-2B Q4_K_M (the judge shares this file) | 1280835840 | resident |
+| `embedder` | Qwen3-Embedding-0.6B Q8_0 (official Qwen GGUF; replaces EmbeddingGemma) | 639150592 | resident |
+| `ocr`, `ocr.mmproj` | PaddleOCR-VL-1.5 + mmproj (official GGUF) | 935768992 + 881770496 | on demand |
+| `vision`, `gui`, `vision.mmproj` | Holo-3.1-4B Q4_K_M + mmproj-f16 (licence from the HF tag only) | 3066386464 + 672424256 | on demand |
+| `coder` | Qwen3.5-4B Q4_K_M | 2740937888 | on demand |
+| `asr` | Parakeet 110M q4_k | 78143296 | optional |
+| `tts` | Kokoro-82M int8 ONNX | 92361116 | optional |
+
+Resident 2452503552 bytes; default pack 10749791648; with ASR + TTS 10920296060. MODEL-STACK §10's
+"9-10 GB" is about 1 GB low once both projectors are counted. Not yet evaluated: the 0.8B router's
+function-calling accuracy and the embedder's retrieval quality (PACK-SOURCES-153 note 1).
 
 **CLI** (`allternit-pack`, runs as root):
 
@@ -550,7 +569,7 @@ only, proof at most 60 s old, single use, and every ALLOW and DENY is a signed c
 `--no-admit` is for CI and image builds and prints `pack: no authority admission`; with neither,
 the command refuses.
 
-*Why a person proof, although a pack install is not irreversible:* it downloads about 9-10 GB over
+*Why a person proof, although a pack install is not irreversible:* it downloads about 10.7 GB (10749791648 bytes; ASR + TTS add 170504412 more) over
 the person's network (possibly metered) and fills their disk, and it changes which weights act as
 the OS's router, judge and coder, which decides what tool calls get proposed. That is the same
 weight as a software update, which needs a proof. The person is at the screen anyway (first setup
