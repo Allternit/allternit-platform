@@ -1,0 +1,8 @@
+{
+  "kind": "approval",
+  "event": "consent",
+  "subject": "machine_control",
+  "machine_id": "cmp_01JF8X2M4Q",
+  "caller_kind": "human",
+  "person_proof": "desktop"
+}

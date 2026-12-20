@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "id": "req-8",
+  "call": "account.create",
+  "caller": {
+    "kind": "service",
+    "principal": "desktop"
+  },
+  "body": {
+    "name": "Eoj",
+    "passcode": "12"
+  }
+}
