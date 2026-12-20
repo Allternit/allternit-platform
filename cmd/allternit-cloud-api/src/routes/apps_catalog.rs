@@ -138,7 +138,11 @@ fn consent(m: &Value) -> Value {
     if m["served_from"]["kind"] == "site" {
         add(
             "game.site",
-            "Play from the game’s own site. Saves stay on this device for now.",
+            if m["served_from"]["save_protocol"] == 1 {
+                "Play the pinned game. Turn on account saves in the game to sync progress and settings."
+            } else {
+                "Play from the game’s own site. Saves stay on this device."
+            },
         );
     }
     if c["speech"]["interpret"] == true || m["host_view"] == "interpret" {
@@ -338,6 +342,55 @@ async fn policy(db: &mut PgConnection, org: Option<&str>, m: &Value) -> Result<(
     Ok(())
 }
 
+// Release metadata cannot opt unrelated local storage into account sync.
+fn game_save_keys(slug: &str) -> Result<Value> {
+    match slug {
+        "gizzi-rpg" => Ok(json!([
+            "gizzi-slot",
+            "gizzi-unregistered-v1",
+            "gizzi-unregistered-v1.backup",
+            "gizzi-slot-2",
+            "gizzi-slot-2.backup",
+            "gizzi-slot-3",
+            "gizzi-slot-3.backup"
+        ])),
+        "gizzi-brawl" => Ok(json!([
+            "stickmanSettings",
+            "brawl.ink",
+            "brawl.calm",
+            "gizzi-brawl.story.v1",
+            "gizzi-brawl.story.v1.backup",
+            "gizzi-brawl.cup.v1",
+            "gizzi-brawl.cup.v1.backup",
+            "gizzi-brawl.practice.v1.player",
+            "gizzi-brawl.practice.v1.clawd",
+            "gizzi-brawl.practice.v1.opencode",
+            "gizzi-brawl.practice.v1.kimi",
+            "gizzi-brawl.practice.v1.qwen",
+            "gizzi-brawl.practice.v1.deepseek",
+            "gizzi-brawl.practice.v1.gemini",
+            "gizzi-brawl.practice.v1.openclaw",
+            "gizzi-brawl.practice.v1.hermes",
+            "gizzi-brawl.practice.v1.husk",
+            "gizzi-brawl.practice.v1.nemotron",
+            "gizzi-brawl.practice.v1.muse",
+            "gizzi-brawl.practice.v1.glm",
+            "gizzi-brawl.practice.v1.ollama",
+            "gizzi-brawl.practice.v1.omp",
+            "gizzi-brawl.practice.v1.codex",
+            "gizzi-brawl.practice.v1.grok",
+            "gizzi-brawl.practice.v1.dot",
+            "gizzi-brawl.practice.v1.coda",
+            "gizzi-brawl.practice.v1.gems",
+            "gizzi-brawl.practice.v1.grokbot",
+            "gizzi-brawl.practice.v1.pi",
+            "gizzi-brawl.practice.v1.rogue",
+            "gizzi-brawl.practice.v1.zest"
+        ])),
+        _ => Err(denied()),
+    }
+}
+
 // Only allow the two approved first-party game sites. A deployment alias
 // also needs a configured Pages project, never a caller-selected project.
 fn site_manifest(slug: &str, version: &str, site: &Value) -> Result<Value> {
@@ -365,6 +418,18 @@ fn site_manifest(slug: &str, version: &str, site: &Value) -> Result<Value> {
             return Err(denied());
         }
         source["pinned_url"] = value.clone();
+    }
+    if let Some(protocol) = site.get("save_protocol") {
+        if protocol != &json!(1) || source.get("pinned_url").is_none() {
+            return Err(bad("Account saves require a supported pinned release."));
+        }
+        let keys = game_save_keys(slug)?;
+        source["save_protocol"] = json!(1);
+        source["save_keys"] = keys.clone();
+        return Ok(json!({
+            "version":version, "tier":"app", "served_from":source, "capabilities":{"storage":true},
+            "saves":{"localStorage":keys}, "frame_allow":["fullscreen","gamepad","autoplay"]
+        }));
     }
     Ok(
         json!({"version":version,"tier":"app","served_from":source,"capabilities":{},"frame_allow":["fullscreen","gamepad","autoplay"]}),
@@ -826,6 +891,21 @@ mod tests {
         assert!(site_manifest("gizzi-rpg", "1.0.0", &site).is_err());
         assert!(site_manifest("other", "1.0.0", &site).is_err());
     }
+    #[test]
+    fn game_saves_require_a_pin_and_an_explicit_storage_grant() {
+        let site = json!({"kind":"site","origin":"https://brawl.allternit.com","release":"v1","save_protocol":1});
+        assert!(site_manifest("gizzi-brawl", "1.0.0", &site).is_err());
+        let mut m = manifest();
+        m["served_from"] = site;
+        assert!(verify_consent(&m, &accepted()).is_err());
+        let mut approval = accepted();
+        approval["capabilities"] = json!(["storage", "game.site"]);
+        assert!(verify_consent(&m, &approval).is_ok());
+        assert_eq!(game_save_keys("gizzi-rpg").unwrap().as_array().unwrap().len(), 7);
+        assert_eq!(game_save_keys("gizzi-brawl").unwrap().as_array().unwrap().len(), 31);
+        assert!(game_save_keys("unknown").is_err());
+    }
+
     #[test]
     fn permission_changes_require_review() {
         let m = manifest();
