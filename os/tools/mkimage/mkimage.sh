@@ -1,8 +1,8 @@
 #!/bin/sh
 # AllternitOS image builder (plan step 27). POSIX sh plus common tools.
 #
-#              [--desktop --userland DIR --desktop-dir DIR]
 #   mkimage.sh [--target vm|pc] [--out DIR] [--kernel-src DIR] [--skip-kernel] [--release] [--llama F --model F]
+#              [--desktop --userland DIR --desktop-dir DIR]
 #
 # Steps: static musl build of os/ -> initramfs file list -> kernel (tinyconfig +
 # image/kernel/x86_64-vm.config, initramfs embedded) -> two read-only system slot images

@@ -252,7 +252,7 @@ if [ "$NET_UPDATE" -eq 1 ]; then
     jq -nc --argjson v "$1" --argjson p "$PARTS" '{version:$v, manifest_url:"manifest-b.json", sig_url:"manifest-b.sig", parts:$p}' > "$CH/latest.json"
   }
   write_latest 2
-  echo "boot: net-update channel: $(ls "$CH" | tr '\n' ' ')"
+  echo "boot: net-update channel: $(find "$CH" -mindepth 1 -maxdepth 1 -printf "%f\n" | tr '\n' ' ')"
   python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SRV" > "$NWORK/http.log" 2>&1 &
   HPID=$!
   T=0; until curl -fs "http://127.0.0.1:$PORT/ci/latest.json" >/dev/null 2>&1; do
