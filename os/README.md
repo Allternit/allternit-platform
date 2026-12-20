@@ -62,7 +62,9 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 7. Supervise: reap zombies, restart per policy. A clean (code 0) `shell` exit means the
    shell answered its first tool call (`shell-tool-call ok`): PID 1 writes the running slot
    as confirmed and prints `slot: confirmed slot=<x>`. On SIGTERM/SIGINT or that clean
-   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`.
+   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`. The same clean path
+   runs on a power key press (prints `init: power key`) and on a `poweroff` or `reboot`
+   request from the control socket; see "Power and control socket".
 
 ## Disk layout (UKI disk)
 
@@ -255,6 +257,27 @@ the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmp
 `/dev/shm`, writes `add` to every `/sys/devices/**/uevent` at boot (coldplug, so
 libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
 copies its console status lines to `/run/allternit/boot.log`.
+
+## Power and control socket
+
+- **Power key.** A thread opens every `/dev/input/event*` device that reports `KEY_POWER`
+  (code 116; the ACPI button driver delivers it as an input event) and polls them without
+  blocking. A press prints `init: power key`, then the clean shutdown path above.
+- **Suspend.** On a `suspend` request init writes `freeze` (s2idle) to `/sys/power/state`,
+  or `mem` if `freeze` is not offered, and prints `power: suspending` before and
+  `power: resumed` after the write returns. Services keep their processes; they are not
+  stopped. If neither state is offered, init logs it and does nothing.
+- **Control socket** `/run/allternit/init.sock` (unix stream, mode 0660, owner root, group
+  903 = the desktop group). Peer uid comes from `SO_PEERCRED`; only uid 903 and uid 0 are
+  served, any other uid gets `denied`. One request line per connection: `poweroff`,
+  `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`.
+- **Device files.** At coldplug init sets group `video` (gid 44), mode 0664, on
+  `/sys/class/backlight/*/brightness` and `/sys/class/rfkill/*/{soft,state}`, so the desktop
+  user (in group 44) can set brightness and toggle radios. Logged as
+  `init: coldplug: gave group video <n> backlight/rfkill files`.
+
+No existing serial line changes and the READY gate is unchanged. Real power key, suspend,
+backlight and rfkill hardware is unverified until a PC runs it (QEMU gates: plan step 141).
 
 ## Build the image
 
