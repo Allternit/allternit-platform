@@ -106,7 +106,9 @@ do_boot() {
     cargo osdk --help >/dev/null 2>&1 || die "cargo-osdk installed but 'cargo osdk' still not found"
   fi
   LIMIT=${BOOT_LIMIT:-1500}
-  ARGS=${KCMD_ARGS:-"console=ttyS0 rdinit=/sbin/init init=/sbin/init allternit.state=none allternit.model=/model/model.gguf"}
+  # ostd.log_level: Asterinas prints no kernel log at all without it (ostd/src/log/mod.rs: unset = Off),
+  # which is why boot log round 0 showed zero guest lines. info keeps boot, mount and init-exit lines.
+  ARGS=${KCMD_ARGS:-"ostd.log_level=info console=ttyS0 rdinit=/sbin/init init=/sbin/init allternit.state=none allternit.model=/model/model.gguf"}
   LOG="$OUT/serial.log"
   : > "$LOG"
   say "cargo osdk run, initramfs $OUT/initramfs.cpio.gz, limit ${LIMIT}s"
@@ -124,6 +126,22 @@ do_boot() {
   kill "$QPID" 2>/dev/null; pkill -f qemu-system-x86_64 2>/dev/null; sleep 1
   kill -9 "$QPID" 2>/dev/null; pkill -9 -f qemu-system-x86_64 2>/dev/null; wait "$QPID" 2>/dev/null
   say "boot result=$RESULT after ${T}s"
+  # Guest serial: the QEMU args (tools/qemu_args.sh) mux the serial port onto stdio, so it is in
+  # $LOG, and also in qemu.log in the cwd of cargo osdk run. Keep both and show the tail in the
+  # job log, so the guest output is readable without downloading the artifact.
+  [ -f "$AST/kernel/qemu.log" ] && cp "$AST/kernel/qemu.log" "$OUT/qemu.log"
+  if grep -q '\[kernel\]\|ALLTERNIT\|allternit-init\|Kernel panic\|panicked' "$LOG"; then
+    say "guest output present in serial.log"
+  else
+    say "no guest lines in serial.log (only cargo/qemu output): kernel never wrote to the serial console"
+  fi
+  say "---- tail of serial.log (80 lines) ----"
+  tail -n 80 "$LOG" | cut -c1-300
+  if [ -f "$OUT/qemu.log" ]; then
+    say "---- tail of qemu.log (60 lines) ----"
+    tail -n 60 "$OUT/qemu.log" | cut -c1-300
+  fi
+  say "---- end of guest output ----"
 }
 
 do_judge() {
