@@ -504,7 +504,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: shellcheck
-        run: shellcheck os/tools/mkimage/mkimage.sh os/tools/mkimage/qemu-boot.sh os/provenance/provenance.sh os/userland/resolve.sh os/desktop/fetch.sh
+        run: shellcheck os/tools/mkimage/mkimage.sh os/tools/mkimage/qemu-boot.sh os/provenance/provenance.sh os/userland/resolve.sh os/desktop/fetch.sh os/model/build-llama-vulkan.sh os/model/model-start.sh
 
       - name: Rust toolchain with the musl target
         run: |
@@ -530,6 +530,18 @@ jobs:
       - name: Build static llama-server
         if: steps.llama-cache.outputs.cache-hit != 'true'
         run: sh os/model/build-llama.sh
+
+      # Step 152: dynamic Vulkan llama-server, built in debian:trixie on the userland's snapshot.
+      - name: Cache the Vulkan llama-server
+        id: llama-vk-cache
+        uses: actions/cache@v4
+        with:
+          path: os/target/llama-vulkan/llama-server-vulkan
+          key: os-llama-vulkan-${{ hashFiles('os/model/LLAMA', 'os/model/build-llama-vulkan.sh', 'os/userland/PACKAGES') }}
+
+      - name: Build llama-server-vulkan (container on the userland snapshot)
+        if: steps.llama-vk-cache.outputs.cache-hit != 'true'
+        run: sh os/model/build-llama-vulkan.sh
 
       - name: Cache the model GGUF
         id: model-cache
@@ -573,7 +585,8 @@ jobs:
         run: |
           sh os/tools/mkimage/mkimage.sh --desktop --ci --userland "$AOS/userland" --desktop-dir "$AOS/desktop-out" \
             --out "$AOS/image" --skip-repro-check \
-            --llama os/target/llama/llama-server --model os/target/model/model.gguf
+            --llama os/target/llama/llama-server --llama-vulkan os/target/llama-vulkan/llama-server-vulkan \
+            --model os/target/model/model.gguf
           ls -l "$AOS/image"
           df -h / /mnt
 
@@ -656,6 +669,15 @@ jobs:
           done
           grep -F 'hw: ' "$L" || true
 
+      # Step 152: --ci puts allternit.ci=1 on the command line, which makes model-start accept Mesa's
+      # lavapipe (llvmpipe) as the Vulkan device, so this proves the Vulkan path without a GPU.
+      - name: Model backend is Vulkan on lavapipe and the shell tool call works (step 152)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          for l in 'model backend=vulkan device=llvmpipe' 'shell-tool-call ok'; do
+            grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; grep -F 'model backend=' "$L" || true; exit 1; }
+          done
+
       - name: Summary of what the job did not check
         if: always()
         run: |
@@ -666,6 +688,7 @@ jobs:
             echo '- backlight: not checked (no PC)'
             echo '- real Bluetooth: not checked (no PC)'
             echo '- speakers: not checked (no PC)'
+            echo '- Vulkan on a real GPU (AMD, Intel): not checked (no PC); NVIDIA: held (G-legal)'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).

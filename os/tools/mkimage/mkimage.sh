@@ -67,6 +67,8 @@
 #                   CI images (no --release) keep the TEST key. Not with --skip-kernel.
 #   --skip-kernel   do not run make; reuse OUT/bzImage from an earlier run. Valid only
 #                   when the initramfs contents are unchanged (the initramfs is embedded).
+#   --llama-vulkan F step 152 (--desktop only): dynamic Vulkan llama-server (os/model/build-llama-vulkan.sh),
+#                   installed beside the CPU build with os/model/model-start.sh, which picks the backend
 #   --desktop       step 121: userland + Desktop + gizzi in both slots (needs the two below)
 #   --userland DIR  os/userland/resolve.sh output (DIR/tree, DIR/packages.lock)
 #   --desktop-dir D os/desktop/fetch.sh output (D/desktop, D/gizzi)
@@ -98,6 +100,7 @@ SKIP_KERNEL=0
 RELEASE=0
 REPRO_CHECK=1
 LLAMA=""
+LLAMA_VULKAN=""
 MODEL=""
 DESKTOP=0
 USERLAND=""
@@ -121,6 +124,7 @@ while [ $# -gt 0 ]; do
     --target) [ $# -ge 2 ] || die "--target needs vm or pc"; IMG_TARGET=$2; shift 2 ;;
     --kernel-src) [ $# -ge 2 ] || die "--kernel-src needs a value"; KSRC=$2; shift 2 ;;
     --llama) [ $# -ge 2 ] || die "--llama needs a value"; LLAMA=$2; shift 2 ;;
+    --llama-vulkan) [ $# -ge 2 ] || die "--llama-vulkan needs a value"; LLAMA_VULKAN=$2; shift 2 ;;
     --model) [ $# -ge 2 ] || die "--model needs a value"; MODEL=$2; shift 2 ;;
     --skip-kernel) SKIP_KERNEL=1; shift ;;
     --release) RELEASE=1; shift ;;
@@ -232,6 +236,8 @@ cargo build --manifest-path "$OS_DIR/Cargo.toml" --target "$TARGET" --release
 [ -x "$BIN/allternit-update" ] || die "missing $BIN/allternit-update"
 [ -x "$BIN/hwcheck" ] || die "missing $BIN/hwcheck"
 [ -x "$BIN/allternit-install" ] || die "missing $BIN/allternit-install"
+[ -z "$LLAMA_VULKAN" ] || [ "$DESKTOP" -eq 1 ] || die "--llama-vulkan is for --desktop only"
+[ -z "$LLAMA_VULKAN" ] || [ -x "$LLAMA_VULKAN" ] || die "no llama-server-vulkan at $LLAMA_VULKAN"
 if [ -n "$LLAMA" ]; then
   [ -x "$LLAMA" ] || die "no llama-server at $LLAMA"
   if command -v file >/dev/null 2>&1; then
@@ -545,6 +551,15 @@ GROUP_EOF
   mkdir -p "$SEED/proc" "$SEED/sys" "$SEED/dev" "$SEED/run" "$SEED/state" "$SEED/tmp" \
            "$SEED/usr/bin" "$SEED/usr/lib/allternit" "$SEED/etc/allternit"
   cp -p "$ROOT/usr/lib/allternit/"* "$SEED/usr/lib/allternit/"
+  if [ "$DESKTOP" -eq 1 ]; then
+    # Step 152: the model service runs model-start, which prefers the Vulkan build when a device exists.
+    cp "$OS_DIR/model/model-start.sh" "$SEED/usr/lib/allternit/model-start"
+    chmod 755 "$SEED/usr/lib/allternit/model-start"
+    if [ -n "$LLAMA_VULKAN" ]; then
+      cp "$LLAMA_VULKAN" "$SEED/usr/lib/allternit/llama-server-vulkan"
+      chmod 755 "$SEED/usr/lib/allternit/llama-server-vulkan"
+    fi
+  fi
   if [ "$DESKTOP" -eq 1 ]; then
     # The desktop service table. It is written for the vm target (virtio-gpu 2D has no render
     # node); real GPUs take wlroots' GLES2 renderer and Electron's GPU process.
