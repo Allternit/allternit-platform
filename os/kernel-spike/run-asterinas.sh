@@ -87,8 +87,20 @@ do_initramfs() {
 do_boot() {
   [ -f "$OUT/initramfs.cpio.gz" ] || die "no $OUT/initramfs.cpio.gz (run: initramfs)"
   [ -d "$AST/kernel" ] || die "no Asterinas checkout at $AST (git clone --branch v0.18.0)"
-  command -v cargo-osdk >/dev/null 2>&1 || cargo osdk --help >/dev/null 2>&1 \
-    || die "cargo-osdk not found: run inside the Asterinas Docker dev image"
+  # The dev image carries the toolchain, not OSDK: Asterinas's Makefile installs it from
+  # osdk/ in the checkout (target install_osdk). Do the same, and add the image's cargo dirs
+  # to PATH since `docker run ... sh -c` does not read a login profile.
+  PATH="$HOME/.cargo/bin:/root/.cargo/bin:/usr/local/cargo/bin:$PATH"; export PATH
+  say "PATH=$PATH"
+  say "cargo: $(command -v cargo || echo none)  cargo-osdk: $(command -v cargo-osdk || echo none)"
+  command -v cargo >/dev/null 2>&1 || die "cargo not found: run inside the Asterinas Docker dev image"
+  if ! cargo osdk --help >/dev/null 2>&1; then
+    [ -f "$AST/osdk/Cargo.toml" ] || die "no $AST/osdk (is the Asterinas checkout complete?)"
+    say "installing cargo-osdk from $AST/osdk (Makefile install_osdk)"
+    ( cd "$AST" && OSDK_LOCAL_DEV=1 cargo install cargo-osdk --path osdk ) < /dev/null \
+      || die "cargo install cargo-osdk failed"
+    cargo osdk --help >/dev/null 2>&1 || die "cargo-osdk installed but 'cargo osdk' still not found"
+  fi
   LIMIT=${BOOT_LIMIT:-1500}
   ARGS=${KCMD_ARGS:-"console=ttyS0 rdinit=/sbin/init init=/sbin/init allternit.state=none allternit.model=/model/model.gguf"}
   LOG="$OUT/serial.log"
