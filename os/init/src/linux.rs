@@ -1414,24 +1414,6 @@ pub fn run() {
     let ci_netupdate = std::fs::read_to_string("/proc/cmdline")
         .ok()
         .and_then(|c| allternit_init::cmdline::ci_netupdate(&c));
-    if let Some(base) = ci_netupdate {
-        log(&format!("ci: network update from {base}"));
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(5));
-            let status = Command::new("/usr/lib/allternit/allternit-update")
-                .args(["--fetch", "ci", "--base", &base])
-                .status();
-            match status {
-                Ok(s) if s.success() => {
-                    log("ci: network update installed, rebooting");
-                    set_action(Request::Reboot);
-                }
-                Ok(s) => log(&format!("ci: network update did not install ({s})")),
-                Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
-            }
-        });
-    }
-
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     loop {
         match ACTION.swap(0, Ordering::SeqCst) {
@@ -1450,6 +1432,22 @@ pub fn run() {
             log(&format!("{} exited ({exit:?})", svc.name));
             if svc.name == HEALTH_SERVICE && exit.is_clean() {
                 confirm_slot(&mut booted);
+                // In the CI image the shell requests power-off on exit. Wait for the
+                // updater here so PID 1 cannot power off or reap its child first.
+                if let Some(base) = ci_netupdate.as_deref().filter(|_| booted.confirmed_printed) {
+                    log(&format!("ci: network update from {base}"));
+                    match Command::new("/usr/lib/allternit/allternit-update")
+                        .args(["--fetch", "ci", "--base", base])
+                        .status()
+                    {
+                        Ok(s) if s.success() => {
+                            log("ci: network update installed, rebooting");
+                            shutdown(&running, state_mounted, &cfg, libc::RB_AUTOBOOT);
+                        }
+                        Ok(s) => log(&format!("ci: network update did not install ({s})")),
+                        Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
+                    }
+                }
             }
             match config::on_exit(svc, exit) {
                 Action::PowerOff => {

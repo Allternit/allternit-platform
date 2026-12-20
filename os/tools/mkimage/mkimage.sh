@@ -132,7 +132,8 @@ case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET
 if [ -n "$NETUPDATE_URL" ]; then
   [ "$CI_FLAGS" -eq 0 ] || die "--ci and --ci-net-update are separate CI images; use one"
   case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
-  CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
+  # This minimal test image has no DHCP daemon. Use the QEMU user network.
+  CMDLINE="$CMDLINE ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
 fi
 case "$VERSION_OPT" in *[!0-9]*) die "--version takes a non-negative integer" ;; esac
 mkdir -p "$OUT"

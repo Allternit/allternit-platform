@@ -405,8 +405,10 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   if [ "$IMG_TARGET" != pc ]; then
     # Step 141: audio card, and a TPM 2.0 from swtpm.
     command -v swtpm >/dev/null 2>&1 || { echo "--desktop needs swtpm (apt install swtpm)" >&2; exit 2; }
-    TPM_DIR="$OUT/tpm"; TPM_SOCK="$OUT/swtpm.sock"
-    rm -rf "$TPM_DIR" "$TPM_SOCK"; mkdir -p "$TPM_DIR"
+    # Ubuntu confines swtpm to supported state and socket directories.
+    TPM_DIR=$(mktemp -d /tmp/allternit-swtpm.XXXXXXXX) || exit 2
+    TPM_SOCK="$TPM_DIR/swtpm.sock"
+    trap 'if [ -s "$TPM_DIR/swtpm.pid" ]; then kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null || :; fi; rm -rf "$TPM_DIR"' EXIT
     swtpm socket --tpm2 --tpmstate "dir=$TPM_DIR" --ctrl "type=unixio,path=$TPM_SOCK" \
       --daemon --pid "file=$TPM_DIR/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
     DEVS="$DEVS -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0"
@@ -716,7 +718,7 @@ if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
     [ "$RESULT" != ok ] || power_key_gate
   fi
   rm -f "$HELPER"
-  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+
 fi
 kill "$QPID" 2>/dev/null; sleep 1; kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 cat "$LOG"
