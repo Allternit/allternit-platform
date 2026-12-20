@@ -252,6 +252,7 @@
             "group": "Runtimes, brains and bots",
             "pages": [
               "concepts/agent-model",
+              "concepts/control",
               "concepts/control-layer",
               "concepts/system-layers",
               "guides/runtimes",
@@ -491,6 +492,7 @@
               "dev/agents-wall-contract",
               "dev/computer-pairing",
               "dev/aci-image-jobs",
+              "dev/control-phones",
               "dev/shared-art",
               "dev/refresh-catalog",
               "dev/catalog-contract",

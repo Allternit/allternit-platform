@@ -1,0 +1,65 @@
+---
+title: "Control on the phones"
+description: "How the iOS and Android apps show Control requests, pairing asks, Wake-on-LAN and live session facts."
+---
+
+The iPhone (SwiftUI) and Android (Jetpack Compose) apps build on the [Control contract](/dev/control-contract). Both apps show the same things and call the same routes. Each one uses its platform's own controls.
+
+| Where | iOS | Android |
+|---|---|---|
+| Requests | Control screen (Computers header › Control) | Computers pane and the Control screen |
+| Wake-on-LAN devices | Control › Computers, section "Wake-on-LAN" | Computers pane, section "Wake-on-LAN" |
+| Session facts | The Control card on a computer's detail and the console Overview | The Control card on a computer's detail |
+
+## Requests
+
+`GET /control/requests` lists three kinds.
+
+- `control`: Allow and Decline call `POST /computers/{id}/control/handoffs/{hid}/accept|decline`. After Allow the card shows "Allowed until 10:11" and a Stop button.
+- `pairing`: a phone waiting to pair. The row carries `phone_id` and the 6-digit `code`. The card says "Allow only if the phone shows 482 913". Allow and Decline use the decision the apps already send from Phones: cloud-api `POST /api/v1/app-phones/{phone_id}/pair/decision {approve}`, which relays to the runtime's `POST /phones/app/pair/{phone_id}/decision`. On iOS that is `AndroidPairing.decide`. Android sends the same call through `ControlApi.pairDecision`. Neither app uses the computer pairing-code route here. A pairing row with no 6-digit code shows no buttons, because there is nothing to compare.
+- `agent_approval`: opens where it is answered today.
+
+## Wake
+
+`POST /computers/{id}/wake` wakes a computer, and `POST /control/wake-targets/{id}/wake` wakes a device with no agent. Both take an optional `{via_host_id}`.
+
+- **409 `choose_host`** carries `hosts: [{id, name, subnet}]`. The app opens a picker titled "Wake Front desk PC", with one row per computer showing its name and "Network 192.168.1.0/24". Send wake sends the call again with `via_host_id`.
+- **409 `via_host_unsuitable`** carries a `reason` (`same_computer`, `offline`, `other_place`, `no_relay`, `other_network`). The app shows the server's `message` under the row. When there is no message, it shows its own sentence for that reason.
+- `no_lan_facts`, `no_wake_host`, `already_on`, `host_offline` and `wake_failed` are shown the same way.
+- 202 shows "Wake sent through Mac mini. Front desk PC should be on in a minute."
+
+iOS: `ControlWaker` and `ControlWakeHostSheet` in `Features/ACI/Views/ControlView.swift`, and `ControlClient.failure` decodes `hosts`. Android: `WakeApi`, `WakeFlow` and `WakeHostPicker` in `feature/computer/ControlScreen.kt`. Android reads the wake answer raw, because `ApiResult.HttpError` keeps only `error` and `message`.
+
+## Wake-on-LAN devices
+
+`GET /control/wake-targets` lists the devices. Each row has the name, the MAC address and the place, then Wake and Remove.
+
+- **Add device** asks for a name, a network card address (`aa:bb:cc:dd:ee:ff`) and a place, and sends `POST /control/wake-targets {place_id, name, mac}`. The places come from `GET /control/overview`. With no places, the sheet says to make one in Control on the web first.
+- **Remove** sends `DELETE /control/wake-targets/{id}`. It goes through each app's delete confirmation: `NativeDeleteCenter` on iOS, `RecordDeleteAction` on Android.
+
+## Session facts
+
+`GET /computers/{id}/session` fills the Control card:
+
+- **In control**: the lease holder's label.
+- **Allowed**: the grantee and the time left ("23 min left"). The next line shows the end time, the scopes and whether control is shared.
+- **Watching**: each viewer and its kind, for example "Maya Chen (screen)".
+- **System, Screen, Up for, Agent**: shown only when the runtime knows them.
+
+While a grant is live, **Stop** (for example "Stop Maya Chen") calls `POST /computers/{id}/control/grants/{gid}/stop`. The card also has Ask to control and, for a computer that is offline, Wake.
+
+## Not live yet
+
+A Control route that answers 404, 405 or 501 is not on that server yet. Each section then shows one plain line with Try again, and no data is made up. Debug builds of iOS have demo flags for Simulator screenshots only:
+
+- `-ControlDemo`
+- `-ControlDemoOpen`
+- `-ControlDemoWake`: Control › Computers with the host picker open
+- `-ControlDemoSession`
+- `-ControlDemoNotLive`
+
+## Phone web and installed PWA
+
+[Control](/concepts/control) opens in the ACI phone shell. A push with `kind=control_request` at the top level or under `data` reaches an open client through `OPEN_FROM_NOTIFICATION`. A cold start passes `source=notification&kind=control_request` in the URL. Both paths open the list and require a new user decision.
+
+The web client requires a six-digit comparison code for a pairing approval. Decline remains available without a code. The Desktop tray at `/tray/control` filters control handoffs to the local host matched by native device ID. It never falls back to all computers when the lookup fails. Pairing is account-wide. The phone card keeps the grant ID after the last pending handoff leaves the list so Stop can still target that grant.
