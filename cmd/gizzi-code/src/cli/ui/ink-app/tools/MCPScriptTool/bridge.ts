@@ -175,6 +175,7 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
 
         // PostToolUse hooks may rewrite an MCP tool's output, as in toolExecution.
         let data: unknown = result.data
+        let rewritten = false
         for await (const r of runPostToolUseHooks(
           context,
           tool,
@@ -186,13 +187,12 @@ export function bridgeMcpTools(input: BridgeInput): ScriptSandbox.Bridge[] {
           serverType,
           serverBaseUrl,
         )) {
-          if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput }
+          if ('updatedMCPToolOutput' in r) { data = r.updatedMCPToolOutput; rewritten = true }
         }
-        // The script reads the (hook-rewritten) result as data, so it gets the
-        // content, not the model-facing block (whose untrusted-content fence
-        // would turn JSON into prose). Raw structuredContent is display
-        // metadata and must not bypass PostToolUse rewrites, so it is not used.
-        return scriptValueOf(data, undefined)
+        // The script gets the tool's own value (Code Mode reads structured
+        // results). A PostToolUse rewrite wins: structuredContent is dropped so
+        // it cannot bypass the rewrite. The sandbox caps every value in and out.
+        return scriptValueOf(data, rewritten ? undefined : result.mcpMeta?.structuredContent)
       },
     }
   })
