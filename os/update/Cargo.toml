@@ -15,3 +15,9 @@ path = "src/main.rs"
 allternit-init = { path = "../init" }
 # SHA-256 of the image, checked against the signed manifest before anything is written.
 sha2 = "0.10"
+# Step 148 (--fetch): HTTPS client, rustls with bundled roots, no OpenSSL, static on musl.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# Step 148: zstd streaming decode of the slot image parts (C zstd, built by the musl cc).
+zstd = { version = "0.13", default-features = false }
+# latest.json (init already depends on it).
+serde_json = "1"
