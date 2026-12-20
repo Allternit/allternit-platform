@@ -22,13 +22,22 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 - `authority/` (crate `allternit-os-authority`, binary `authority`): the authority service. Decisions
   come from the `allternit-authority` crate (`domains/kernel/authority`, path dependency
   `../../domains/kernel/authority`, default features; pure Rust, so it builds for musl). It serves
-  `check` only, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
+  `check` and device accounts, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
   init's JSON line check (`{"op":"check","class":...}`, answers `allow`/`deny`; an `ask` row is deny)
   and the contract section 2.0 framed envelope (answers `ALLOW`/`ASK`/`DENY`). Class comes from
   `extensions["x-os-v1"].action_class` (the older `os.v1` key is still read); a missing
   `autonomy_level` means `ask_first`. Human-only classes are always DENY (no token store yet);
   `app_install` is ASK at every level (G0). Every other call fails closed with `kernel_unavailable`.
-  Not yet here: approval tokens, receipts, `SO_PEERCRED` caller binding. This replaced
+  Device accounts (step 125, framed protocol only): `account.list`, `account.create` (the first
+  account freely, later ones need a live person proof) and `account.verify` (argon2id passcode,
+  wrong-passcode backoff 2 s doubling to 900 s). A correct passcode returns a 60 s Ed25519 person
+  proof `osp1.<account_id>.<issued_at>.<expires_at>.<nonce>.<sig>`; allternit-api checks it with the
+  public key in `/run/allternit/authority.pub` (schema: `spec/Contracts/os/v1/schemas/device-account.schema.json`).
+  State lives in `/state/authority` (0700, uid 900, made by init; flag `--state`), the signing key in
+  `signing.key` there (0600); `--pub` sets the public key path. Every connection's peer uid is read
+  (`SO_PEERCRED`, start line `authority: peercred on`): account calls only from uid 903 (desktop) or
+  0, else `DENY peer_not_allowed`. With no state partition it logs `device accounts off` and fails
+  account calls closed. Not yet here: approval tokens, receipts (step 162). This replaced
   `authority-stub/` (PR #3275); the directory was renamed because nothing outside `os/Cargo.toml`
   referenced it (init and mkimage use the binary name `authority`, unchanged).
 
