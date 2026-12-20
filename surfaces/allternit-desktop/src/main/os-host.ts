@@ -26,6 +26,11 @@ export interface OsHostPlan {
   dockAndMenu: boolean;
   /** electron-updater / app-updater. */
   appUpdater: boolean;
+  /**
+   * Global hotkeys that open their own windows (Quick Chat, HUD, Teach record bar, Island bar).
+   * Under cage every new toplevel covers D2, and D2 has its own Spotlight. Stop all stays on.
+   */
+  windowHotkeys: boolean;
   /** Downloaded runtime packages; false = bundled resources only. */
   runtimePackages: boolean;
   /** Forced Ozone platform (cage provides Wayland); null = untouched. */
@@ -47,6 +52,7 @@ export function resolveOsHostPlan(env: NodeJS.ProcessEnv = process.env): OsHostP
     cursorWindow: !os,
     dockAndMenu: !os,
     appUpdater: !os,
+    windowHotkeys: !os,
     runtimePackages: !os,
     ozonePlatform: os ? 'wayland' : null,
   };

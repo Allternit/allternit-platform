@@ -3629,7 +3629,9 @@ app.whenReady().then(async () => {
   startExtensionBridge();
   startAcuExtensionRelay();
 
-  // Global hotkey: Cmd+Shift+A → Quick Chat floating window
+  // Global hotkey: Cmd+Shift+A → Quick Chat floating window. In OS host no window hotkeys:
+  // under cage a new window covers D2 (os-host.ts windowHotkeys).
+  if (osHostPlan.windowHotkeys) {
   const hotkeyRegistered = globalShortcut.register(QUICK_CHAT_HOTKEY, toggleMiniWindow);
   hudHotkeyStatus.set(QUICK_CHAT_HOTKEY, hotkeyRegistered);
   if (!hotkeyRegistered) {
@@ -3645,6 +3647,8 @@ app.whenReady().then(async () => {
     log.warn(`[Main] Failed to register global hotkey: ${HUD_HOTKEY}. On macOS this usually means Allternit needs Accessibility permission in System Settings > Privacy & Security > Accessibility.`);
   }
 
+  }
+
   // Global hotkey: ⌃⌥⌘. (Ctrl+Alt+Shift+. off macOS) → Stop all agents (stop-all-hotkey.ts, Agents wall D6).
   // Halts this computer's driver first, then calls the API; queued when the API is down.
   {
@@ -3653,6 +3657,7 @@ app.whenReady().then(async () => {
     computerUseDriverManager.onControlChange((control, previous) => stopAllHotkey.driverControlChanged(control, previous));
   }
 
+  if (osHostPlan.windowHotkeys) {
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
   registerTeachHotkey();
 
@@ -3666,6 +3671,7 @@ app.whenReady().then(async () => {
     log.info(`[Main] Registered fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK}`);
   } else {
     log.warn(`[Main] Failed to register fallback global HUD hotkey: ${HUD_HOTKEY_FALLBACK} (another app may own it)`);
+  }
   }
   for (const [accel, ok] of hudHotkeyStatus) noteShortcutResult(accel, ok);
   // Settings and the tray show which chords are taken by another app.
@@ -5199,7 +5205,7 @@ const islandHotkey = createIslandHotkey({
 
 /** Hold the key only while the Desktop flag `bar.island` is on (default off). */
 function syncIslandBarWithFlag(): void {
-  if (featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
+  if (osHostPlan.windowHotkeys && featureFlagManager.get<boolean>('bar.island') === true) islandHotkey.start();
   else {
     islandHotkey.stop();
     islandBar.hide();

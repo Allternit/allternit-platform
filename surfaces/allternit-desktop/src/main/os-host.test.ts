@@ -11,7 +11,7 @@ describe('resolveOsHostPlan', () => {
       const plan = resolveOsHostPlan(env);
       expect(plan).toEqual({
         osHost: false, kiosk: false, tray: true, pillWindow: true, companionWindow: true,
-        cursorWindow: true, dockAndMenu: true, appUpdater: true, runtimePackages: true, ozonePlatform: null,
+        cursorWindow: true, dockAndMenu: true, appUpdater: true, windowHotkeys: true, runtimePackages: true, ozonePlatform: null,
       });
       expect(osHostWindowOptions(plan)).toEqual({});
     }
@@ -23,6 +23,7 @@ describe('resolveOsHostPlan', () => {
     expect(plan.kiosk).toBe(true);
     expect([plan.tray, plan.pillWindow, plan.companionWindow, plan.cursorWindow, plan.dockAndMenu]).toEqual([false, false, false, false, false]);
     expect(plan.appUpdater).toBe(false);
+    expect(plan.windowHotkeys).toBe(false);
     expect(plan.runtimePackages).toBe(false);
     expect(plan.ozonePlatform).toBe('wayland');
     expect(osHostWindowOptions(plan)).toMatchObject({ fullscreen: true, kiosk: true, frame: false, show: false });
