@@ -48,7 +48,8 @@ export function withOsPersonProof(proof: string, result: PresenceResult): string
   return result.ok && result.method === 'os-passcode' ? `${proof}${OS_PERSON_PROOF_SEPARATOR}${result.osProof}` : proof;
 }
 
-type OsPasscodePresence = (reason: string) => Promise<
+/** `bound` (D10): ask the authority for an osp1 proof bound to this one action (`os.install:<disk>`). */
+type OsPasscodePresence = (reason: string, bound?: string) => Promise<
   | { ok: true; proof: string }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy'; detail: string }
 >;
@@ -128,13 +129,13 @@ function windowsHello(reason: string): Promise<PresenceResult> {
 let inflight = false;
 
 /** Ask the OS to confirm a person is here. One prompt at a time. */
-export async function checkUserPresence(reason: string): Promise<PresenceResult> {
+export async function checkUserPresence(reason: string, bound?: string): Promise<PresenceResult> {
   if (inflight) return { ok: false, reason: 'busy', detail: 'Another approval is waiting for confirmation.' };
   inflight = true;
   try {
     if (isOsHost()) {
       if (!osPasscodePresence) return { ok: false, reason: 'unavailable', detail: 'Device accounts are not ready on this computer.' };
-      const r = await osPasscodePresence(reason);
+      const r = await osPasscodePresence(reason, bound);
       return r.ok ? { ok: true, method: 'os-passcode', osProof: r.proof } : r;
     }
     if (process.platform === 'darwin') {
@@ -329,6 +330,75 @@ async function boundPresenceProof(input: {
   const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
   const proof = mintAutonomyPresenceProof(input.secret, input.method, input.pathname, input.bound, expires);
   return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+// ─── AllternitOS install (PLAN-2026-12-19 D10, step 144a) ─────────────────────
+// `POST /api/v1/os/install {target, passphrase}` from the person window erases a
+// disk. OS host only: main asks for the device passcode, gets from the authority
+// an osp1 proof bound to `os.install:<target>` (target = the BARE disk name from
+// GET /api/v1/os/install/disks, e.g. "nvme0n1"; a "/dev/" prefix is stripped the
+// way allternit-api target_name does), and sends
+//
+//   X-Allternit-Presence-Proof: v1.<expires>.<HMAC>~osp1.<account>.<iat>.<exp>.<nonce>.<sig>
+//   HMAC data = "allternit.presence.autonomy.v1\nPOST\n/api/v1/os/install\nos.install:<target>\n<expires>"
+//   osp1 signed message ends with "\nbound:os.install:<target>"
+//
+// allternit-api checks both halves against the same bound string, then hands the
+// osp1 half to PID 1, whose installer asks os/authority to admit it once.
+
+export const OS_INSTALL_PATH = '/api/v1/os/install';
+const OS_INSTALL_DISK_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The bound value for an install onto `target` (allternit-api install.rs presence_bound). */
+export function osInstallBound(target: string): string {
+  return `os.install:${target}`;
+}
+
+/** The bare disk name when this is the person's POST to the install route with a valid target, else null. */
+export function osInstallTarget(method: string, pathname: string, body: ArrayBuffer | undefined): string | null {
+  if (method.toUpperCase() !== 'POST' || pathname !== OS_INSTALL_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { target?: unknown };
+    if (typeof parsed.target !== 'string') return null;
+    const t = parsed.target.trim();
+    const name = t.startsWith('/dev/') ? t.slice('/dev/'.length) : t;
+    return OS_INSTALL_DISK_RE.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run the device passcode prompt for an install onto `target` and mint the bound header value. */
+export async function osInstallPresenceProof(input: {
+  secret: string;
+  target: string;
+  check?: (reason: string, bound?: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const bound = osInstallBound(input.target);
+  const check = input.check ?? checkUserPresence;
+  const result = await check(`erase the disk ${input.target} and install AllternitOS on it`, bound);
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  // Only the device passcode can vouch for an install (allternit-api refuses anything else).
+  if (result.method !== 'os-passcode') return { kind: 'no-proof', detail: 'Installing needs the device passcode.' };
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  const proof = mintAutonomyPresenceProof(input.secret, 'POST', OS_INSTALL_PATH, bound, expires);
+  return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+/** The refusal the window gets when the person did not enter the passcode for an install. */
+export function osInstallPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} Nothing was installed.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
 }
 
 /** The refusal the window gets when the person did not confirm an autonomy change (flat, like D2-15d's 403). */

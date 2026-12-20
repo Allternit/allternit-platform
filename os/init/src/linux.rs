@@ -14,7 +14,9 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CONFIG_PATH: &str = "/etc/allternit/init.toml";
@@ -416,6 +418,8 @@ fn set_action(r: Request) {
         Request::Poweroff => ACT_POWEROFF,
         Request::Reboot => ACT_REBOOT,
         Request::Suspend => ACT_SUSPEND,
+        // Never a power action; handle_control runs it on its own thread.
+        Request::Install { .. } => return,
     };
     ACTION.store(a, Ordering::SeqCst);
 }
@@ -531,22 +535,236 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
     if r == 0 { Some(cred.uid) } else { None }
 }
 
-fn handle_control(mut s: UnixStream) {
-    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-    let (reply, act) = match peer_uid(&s) {
-        Some(uid) => {
-            let mut line = String::new();
-            let _ = BufReader::new((&s).take(256)).read_line(&mut line);
-            control::answer(uid, &line)
+/// Write one reply line. MSG_NOSIGNAL: a client that went away is an EPIPE, never a signal.
+fn send_line(s: &UnixStream, line: &str) -> bool {
+    let data = format!("{line}\n");
+    let mut off = 0;
+    while off < data.len() {
+        let n = unsafe {
+            libc::send(s.as_raw_fd(), data[off..].as_ptr() as *const c_void, data.len() - off, libc::MSG_NOSIGNAL)
+        };
+        if n <= 0 {
+            return false;
         }
-        None => ("denied", None),
-    };
-    let _ = writeln!(s, "{reply}");
-    let _ = s.flush();
-    if let Some(r) = act {
-        log(&format!("control request {r:?}"));
-        set_action(r);
+        off += n as usize;
     }
+    true
+}
+
+/// One request: its line and, when exactly one descriptor came with it (SCM_RIGHTS), that fd
+/// (close-on-exec). More than one fd: all are closed and none is returned.
+fn recv_request(s: &UnixStream) -> (String, Option<OwnedFd>) {
+    let mut buf = vec![0u8; control::MAX_LINE];
+    // Room for one cmsghdr with a few ints, 8-byte aligned.
+    let mut cbuf = [0u64; 8];
+    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut c_void, iov_len: buf.len() };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.as_mut_ptr() as *mut c_void;
+    msg.msg_controllen = std::mem::size_of_val(&cbuf) as _;
+    let n = unsafe { libc::recvmsg(s.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    let mut fds: Vec<OwnedFd> = Vec::new();
+    if n > 0 {
+        // SAFETY: walking the control buffer recvmsg just filled, with the libc CMSG macros.
+        unsafe {
+            let mut c = libc::CMSG_FIRSTHDR(&msg);
+            while !c.is_null() {
+                if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
+                    let data = libc::CMSG_DATA(c) as *const c_int;
+                    let count = ((*c).cmsg_len as usize).saturating_sub(libc::CMSG_LEN(0) as usize) / std::mem::size_of::<c_int>();
+                    for i in 0..count {
+                        fds.push(OwnedFd::from_raw_fd(std::ptr::read_unaligned(data.add(i))));
+                    }
+                }
+                c = libc::CMSG_NXTHDR(&msg, c);
+            }
+        }
+    }
+    let mut data: Vec<u8> = if n > 0 { buf[..n as usize].to_vec() } else { Vec::new() };
+    // A line split over two reads: the rest comes without ancillary data.
+    while n > 0 && !data.contains(&b'\n') && data.len() < control::MAX_LINE {
+        let mut more = [0u8; 256];
+        match (&*s).read(&mut more) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => data.extend_from_slice(&more[..k]),
+        }
+    }
+    let end = data.iter().position(|b| *b == b'\n').unwrap_or(data.len());
+    let line = String::from_utf8_lossy(&data[..end]).into_owned();
+    let fd = if fds.len() == 1 { fds.pop() } else { None };
+    (line, fd)
+}
+
+fn handle_control(s: UnixStream) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let Some(uid) = peer_uid(&s) else {
+        send_line(&s, "denied");
+        return;
+    };
+    let (line, fd) = recv_request(&s);
+    let (reply, act) = control::answer(uid, &line);
+    match act {
+        Some(Request::Install { disk, proof }) => start_install(s, disk, proof, fd),
+        Some(r) => {
+            send_line(&s, reply);
+            log(&format!("control request {r:?}"));
+            set_action(r);
+        }
+        None => {
+            send_line(&s, reply);
+        }
+    }
+}
+
+// --- install verb (PLAN-2026-12-19 D10) --------------------------------------------------
+
+/// True while an install runs (one at a time).
+static INSTALL_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// The running installer's pid and, once the reap loop saw it end, how it ended. The reap loop
+/// (waitpid(-1)) owns every child, so this is how the install thread learns the exit.
+struct InstallRun {
+    pid: i32,
+    exit: Option<Exit>,
+}
+static INSTALL: Mutex<Option<InstallRun>> = Mutex::new(None);
+
+/// Called by the reap loop for a pid that is not a service.
+fn record_install_exit(pid: i32, exit: Exit) {
+    let mut g = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(run) = g.as_mut() {
+        if run.pid == pid {
+            run.exit = Some(exit);
+        }
+    }
+}
+
+/// Frees the install slot when the install thread ends, however it ends.
+struct InstallSlot;
+impl Drop for InstallSlot {
+    fn drop(&mut self) {
+        *INSTALL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        INSTALL_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The read end (close-on-exec) of a pipe that holds `data`, write end closed.
+fn filled_pipe(data: &[u8]) -> std::io::Result<OwnedFd> {
+    let mut fds = [0 as c_int; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: pipe2 just returned these two descriptors and nothing else owns them.
+    let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let mut w = std::fs::File::from(w);
+    w.write_all(data)?;
+    Ok(r)
+}
+
+/// Check what can be checked at once, answer the refusals, else run the install on its own
+/// thread (the control socket keeps serving power requests meanwhile).
+fn start_install(s: UnixStream, disk: String, proof: String, pass: Option<OwnedFd>) {
+    let Some(pass) = pass else {
+        send_line(&s, "nofd");
+        return;
+    };
+    // A regular, executable file: std's spawn waits for a child whose exec failed, and the
+    // waitpid(-1) loop could reap it first (ECHILD, a panic, and PID 1 aborts). Same risk as
+    // service spawns; checked up front so exec does not fail for the obvious reason.
+    let runnable = std::fs::metadata(control::INSTALL_BIN)
+        .map(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+        .unwrap_or(false);
+    if !runnable {
+        send_line(&s, "unsupported");
+        return;
+    }
+    if INSTALL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        send_line(&s, "busy");
+        return;
+    }
+    std::thread::spawn(move || {
+        let _slot = InstallSlot;
+        run_install(&s, &disk, &proof, pass);
+    });
+}
+
+/// Run allternit-install as root with the passphrase fd from the client and the person proof
+/// on its own pipe; stream its stdout back as `log` lines, then `exit`. A client that goes away
+/// changes nothing: the installer runs to the end and init keeps draining its output.
+fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
+    let proof_fd = match filled_pipe(proof.as_bytes()) {
+        Ok(fd) => fd,
+        Err(e) => {
+            send_line(s, &format!("failed proof pipe: {e}"));
+            return;
+        }
+    };
+    let (pfd, qfd) = (pass.as_raw_fd(), proof_fd.as_raw_fd());
+    let mut cmd = Command::new(control::INSTALL_BIN);
+    cmd.args(control::install_args(disk, pfd, qfd))
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    // SAFETY: only async-signal-safe calls (fcntl) between fork and exec. Clears close-on-exec
+    // on exactly the two descriptors the installer is told about.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in [pfd, qfd] {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    // Hold the lock across spawn so the reap loop cannot see the pid before it is recorded.
+    let spawned = {
+        let mut g = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cmd.spawn();
+        if let Ok(c) = &c {
+            *g = Some(InstallRun { pid: c.id() as i32, exit: None });
+        }
+        c
+    };
+    // The child has its copies; ours must not linger (the passphrase pipe hits EOF only then).
+    drop(pass);
+    drop(proof_fd);
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            send_line(s, &format!("failed {e}"));
+            return;
+        }
+    };
+    log(&format!("install: started allternit-install for /dev/{disk} (pid {})", child.id()));
+    send_line(s, "ok");
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            say!("{line}");
+            send_line(s, &format!("log {line}"));
+        }
+    }
+    // Stdout closed: the installer is exiting. The reap loop records how.
+    let end = Instant::now() + Duration::from_secs(600);
+    let exit = loop {
+        let e = INSTALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.exit);
+        if e.is_some() || Instant::now() > end {
+            break e;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let line = match exit {
+        Some(Exit::Code(c)) => control::exit_line(Some(c), None),
+        Some(Exit::Signal(n)) => control::exit_line(None, Some(n)),
+        None => control::exit_line(None, None),
+    };
+    log(&format!("install: allternit-install for /dev/{disk} ended ({line})"));
+    send_line(s, &line);
 }
 
 /// Bind /run/allternit/init.sock (0660, group desktop) and serve it from a thread.
@@ -1409,7 +1627,10 @@ pub fn run() {
             shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
         }
         for (pid, exit) in reap() {
-            let Some(pos) = running.iter().position(|r| r.pid == pid) else { continue };
+            let Some(pos) = running.iter().position(|r| r.pid == pid) else {
+                record_install_exit(pid, exit);
+                continue;
+            };
             let r = running.remove(pos);
             let svc = &cfg.services[r.idx];
             log(&format!("{} exited ({exit:?})", svc.name));

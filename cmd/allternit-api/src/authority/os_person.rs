@@ -21,6 +21,12 @@
 //! bound to the one request (approval id, or method + path + level / machine-consent value); the
 //! osp1 half says a person unlocked a device account in the last 60 s. [`super::presence`] checks
 //! both in OS host and refuses either half alone; off OS host any `~osp1` half is refused.
+//!
+//! **Bound proofs (D10).** For one irreversible system action the authority signs one more line,
+//! `bound:<value>` (today only `os.install:<bare disk name>`), when `account.verify` is called with
+//! `bound`. [`verify_bound`] checks such a proof; a bound proof never passes [`verify`] and a plain
+//! proof never passes [`verify_bound`]. os/authority redeems it once (`admit`); this side only
+//! checks it before handing it to PID 1.
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -81,9 +87,31 @@ pub fn message(account_id: &str, issued_at: i64, expires_at: i64, nonce: &str) -
     format!("{DOMAIN}\n{account_id}\n{issued_at}\n{expires_at}\n{nonce}")
 }
 
+/// The signed message of a proof bound to `bound` (os/authority `accounts::proof_message`).
+pub fn message_bound(account_id: &str, issued_at: i64, expires_at: i64, nonce: &str, bound: &str) -> String {
+    format!("{}\nbound:{bound}", message(account_id, issued_at, expires_at, nonce))
+}
+
+/// A bound value: 1-96 bytes of `[A-Za-z0-9_.:-]` (os/authority `accounts::valid_bound`).
+pub fn valid_bound(b: &str) -> bool {
+    !b.is_empty() && b.len() <= 96 && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
+}
+
 /// The proof when `proof` is a well-formed osp1 string, live at `now` under the time rules, and
 /// signed by `key` (verify_strict). Anything else is `None`.
 pub fn verify(proof: &str, key: &VerifyingKey, now: i64) -> Option<OsPerson> {
+    verify_with(proof, key, now, None)
+}
+
+/// [`verify`] for a proof bound to exactly `bound`.
+pub fn verify_bound(proof: &str, key: &VerifyingKey, now: i64, bound: &str) -> Option<OsPerson> {
+    if !valid_bound(bound) {
+        return None;
+    }
+    verify_with(proof, key, now, Some(bound))
+}
+
+fn verify_with(proof: &str, key: &VerifyingKey, now: i64, bound: Option<&str>) -> Option<OsPerson> {
     let parts: Vec<&str> = proof.trim().split('.').collect();
     let [tag, account_id, issued, expires, nonce, sig] = parts.as_slice() else {
         return None;
@@ -103,8 +131,11 @@ pub fn verify(proof: &str, key: &VerifyingKey, now: i64) -> Option<OsPerson> {
         return None;
     }
     let sig: [u8; 64] = hex::decode(sig).ok()?.try_into().ok()?;
-    key.verify_strict(message(account_id, issued_at, expires_at, nonce).as_bytes(), &Signature::from_bytes(&sig))
-        .ok()?;
+    let msg = match bound {
+        None => message(account_id, issued_at, expires_at, nonce),
+        Some(b) => message_bound(account_id, issued_at, expires_at, nonce, b),
+    };
+    key.verify_strict(msg.as_bytes(), &Signature::from_bytes(&sig)).ok()?;
     Some(OsPerson { account_id: account_id.to_string(), issued_at, expires_at, nonce: nonce.to_string() })
 }
 
@@ -125,6 +156,24 @@ pub(crate) mod tests {
     pub(crate) fn mint(sk: &SigningKey, issued_at: i64, expires_at: i64) -> String {
         let sig = sk.sign(message(ACCT, issued_at, expires_at, NONCE).as_bytes());
         format!("{TAG}.{ACCT}.{issued_at}.{expires_at}.{NONCE}.{}", hex::encode(sig.to_bytes()))
+    }
+
+    /// A bound osp1 string the way os/authority mints it for `account.verify` with `bound`.
+    pub(crate) fn mint_bound(sk: &SigningKey, issued_at: i64, expires_at: i64, bound: &str) -> String {
+        let sig = sk.sign(message_bound(ACCT, issued_at, expires_at, NONCE, bound).as_bytes());
+        format!("{TAG}.{ACCT}.{issued_at}.{expires_at}.{NONCE}.{}", hex::encode(sig.to_bytes()))
+    }
+
+    #[test]
+    fn a_bound_proof_verifies_only_for_its_value() {
+        let sk = key(7);
+        let vk = sk.verifying_key();
+        let b = mint_bound(&sk, NOW, NOW + 60, "os.install:nvme0n1");
+        assert!(verify_bound(&b, &vk, NOW + 1, "os.install:nvme0n1").is_some());
+        assert!(verify_bound(&b, &vk, NOW + 1, "os.install:sdb").is_none());
+        assert!(verify(&b, &vk, NOW + 1).is_none(), "bound is not plain");
+        assert!(verify_bound(&mint(&sk, NOW, NOW + 60), &vk, NOW + 1, "os.install:nvme0n1").is_none(), "plain is not bound");
+        assert!(verify_bound(&b, &vk, NOW + 61, "os.install:nvme0n1").is_none(), "expired");
     }
 
     #[test]
