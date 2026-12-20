@@ -59,7 +59,7 @@ gid = 0
 restart = "always"
 
 # Seat broker (D4): opens DRM and input devices for cage. The socket is group seat (106).
-# SEATD_VTBOUND=0: the vm kernel has no VT (CONFIG_VT=n).
+# SEATD_VTBOUND=0: cage is the only seat user; seatd does not bind to VT switching.
 [[service]]
 name = "seatd"
 path = "/usr/bin/seatd"
@@ -103,3 +103,30 @@ groups = ["44", "105", "29", "106"]
 env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
 restart = "on-failure"
 after = ["authority", "seatd", "dbus", "hwcheck"]
+
+# Step 158/161: the heal, improve and learn loops. uid/gid 904, supplementary group 903 only so it
+# can reach the two root:903 sockets (init.sock, events.sock); init checks the peer uid. /state/loops
+# and /state/inbox are created for it by init. Heal acts only through PID 1.
+[[service]]
+name = "loops"
+path = "/usr/lib/allternit/allternit-loops"
+args = ["run"]
+uid = 904
+gid = 904
+groups = ["903"]
+restart = "always"
+after = ["authority"]
+
+# Step 158/161: the fallback when the desktop keeps crashing. Not started at boot: PID 1 starts it
+# on `heal-desktop-fallback` and prints `heal: desktop fallback tty1`. Prints gizzi-code's version
+# first, then the TUI. Needs a VT (CONFIG_VT=y in the vm and pc kernels).
+[[service]]
+name = "recovery-tui"
+path = "/usr/bin/dash"
+args = ["-c", "/usr/bin/gizzi-code --version; exec /usr/bin/gizzi-code"]
+uid = 903
+gid = 903
+tty = "/dev/tty1"
+env = ["HOME=/state/desktop", "TERM=linux", "LANG=C.UTF-8"]
+restart = "on-failure"
+manual = true

@@ -52,6 +52,29 @@ pub fn ci_netupdate(cmdline: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// CI only (plan step 161): true when the command line has `allternit.ci=1` and
+/// `allternit.test.crash=desktop` and this is not a release image (the marker file exists).
+/// Release images ignore the switch whatever the command line says.
+pub fn test_crash_desktop(cmdline: &str, release: bool) -> bool {
+    if release {
+        return false;
+    }
+    let has = |w: &str| cmdline.split_whitespace().any(|x| x == w);
+    has("allternit.ci=1") && has("allternit.test.crash=desktop")
+}
+
+/// Makes the `desktop` service run a shell that exits 1 at once (so the heal loop sees three
+/// crashes in a few seconds). Returns true if a service was changed.
+pub fn crash_desktop(cfg: &mut Config) -> bool {
+    let mut changed = false;
+    for svc in cfg.services.iter_mut().filter(|s| s.name == "desktop") {
+        svc.path = "/usr/bin/dash".to_string();
+        svc.args = vec!["-c".to_string(), "exit 1".to_string()];
+        changed = true;
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +127,29 @@ mod tests {
         assert_eq!(model_path(&c), "/state/model/model.gguf");
         assert!(apply(&mut c, "allternit.model=/model/model.gguf"));
         assert_eq!(model_path(&c), "/model/model.gguf");
+    }
+
+    #[test]
+    fn test_crash_needs_ci_and_not_release() {
+        let cl = "allternit.ci=1 allternit.test.crash=desktop";
+        assert!(test_crash_desktop(cl, false));
+        assert!(!test_crash_desktop(cl, true));
+        assert!(!test_crash_desktop("allternit.test.crash=desktop", false));
+        assert!(!test_crash_desktop("allternit.ci=1", false));
+        assert!(!test_crash_desktop("allternit.ci=1 allternit.test.crash=desktopx", false));
+    }
+
+    #[test]
+    fn crash_desktop_replaces_only_the_desktop() {
+        let mut c = default_config();
+        assert!(!crash_desktop(&mut c));
+        let mut c = crate::config::parse(
+            "[[service]]\nname = \"desktop\"\npath = \"/usr/bin/cage\"\nargs = [\"-D\"]\n[[service]]\nname = \"other\"\npath = \"/x\"\n",
+        )
+        .unwrap();
+        assert!(crash_desktop(&mut c));
+        assert_eq!(c.services[0].path, "/usr/bin/dash");
+        assert_eq!(c.services[0].args, vec!["-c", "exit 1"]);
+        assert_eq!(c.services[1].path, "/x");
     }
 }

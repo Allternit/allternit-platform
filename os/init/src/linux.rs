@@ -1027,6 +1027,7 @@ fn tick_fallback(cfg: &Config, running: &mut Vec<Running>, fallback: &mut Option
         Ok(pid) => {
             running.push(Running { idx: t, pid, started: Instant::now() });
             say!("heal: desktop fallback {word}");
+            ci_mirror_vt(svc.tty.as_deref());
             emit(Event::Heal { action: "desktop-fallback".into(), ok: true, detail: format!("{} on {word} pid {pid}", svc.name) });
         }
         Err(e) => {
@@ -1034,6 +1035,42 @@ fn tick_fallback(cfg: &Config, running: &mut Vec<Running>, fallback: &mut Option
             emit(Event::Heal { action: "desktop-fallback".into(), ok: false, detail: format!("{} on {word}: {e}", svc.name) });
         }
     }
+}
+
+/// CI only (step 161): the recovery TUI draws on a virtual terminal, which the QEMU serial log
+/// cannot see. With `allternit.ci=1` PID 1 reads the VT's text through /dev/vcsaN (header: rows,
+/// cols, cursor x, y; then char+attribute per cell) for 25 s and prints every new non-blank row
+/// as `ci: tty1: <text>`, so the gate can match gizzi-code's version line. Not on release images
+/// (no allternit.ci=1 on their command line).
+fn ci_mirror_vt(tty: Option<&str>) {
+    let ci = std::fs::read_to_string("/proc/cmdline").map_or(false, |c| c.split_whitespace().any(|w| w == "allternit.ci=1"));
+    let Some(n) = tty.and_then(|t| t.strip_prefix("/dev/tty")).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) else { return };
+    if !ci {
+        return;
+    }
+    let (word, path) = (format!("tty{n}"), format!("/dev/vcsa{n}"));
+    std::thread::spawn(move || {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(500));
+            let Ok(b) = std::fs::read(&path) else { continue };
+            if b.len() < 4 {
+                continue;
+            }
+            let (rows, cols) = (b[0] as usize, b[1] as usize);
+            for r in 0..rows {
+                let line: String = (0..cols)
+                    .map(|c| b.get(4 + 2 * (r * cols + c)).copied().unwrap_or(b' '))
+                    .map(|ch| if (0x20..0x7f).contains(&ch) { ch as char } else { ' ' })
+                    .collect();
+                let line = line.trim().to_string();
+                if !line.is_empty() && !seen.contains(&line) {
+                    say!("ci: {word}: {line}");
+                    seen.push(line);
+                }
+            }
+        }
+    });
 }
 
 // --- event socket (plan step 158) ----------------------------------------------------------
@@ -1993,6 +2030,13 @@ pub fn run() {
     if let Ok(cl) = std::fs::read_to_string("/proc/cmdline") {
         if allternit_init::cmdline::apply(&mut cfg, &cl) {
             log("kernel command line adjusted the service table");
+        }
+    }
+    // CI only (step 161): allternit.test.crash=desktop makes `desktop` exit 1 at once. Ignored on
+    // release images (and without allternit.ci=1).
+    if let Ok(cl) = std::fs::read_to_string("/proc/cmdline") {
+        if allternit_init::cmdline::test_crash_desktop(&cl, release) && allternit_init::cmdline::crash_desktop(&mut cfg) {
+            log("ci: desktop replaced by a process that exits 1 (allternit.test.crash=desktop)");
         }
     }
     set_hostname(&cfg.hostname);

@@ -501,7 +501,7 @@ copies its console status lines to `/run/allternit/boot.log`.
   (`os/desktop/GIZZI`), both unpacked by `os/desktop/fetch.sh`. The SBOM gets one row per lock entry
   and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
 - **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
-  so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`, no VT in the vm kernel)
+  so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`)
   and `desktop` = `cage -D -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
   (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
 - **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
@@ -855,9 +855,25 @@ restart = "on-failure"
 manual = true
 ```
 
-Not checked: nothing here was compiled or booted (train). The vm kernel has `CONFIG_VT=n`, so
-`/dev/tty1` does not exist there: step 161 needs a VT in the vm config (or a CI-only tty) for the
-fallback line.
+**Step 161 (CI gate).** The blocks above are in `desktop/init.desktop.toml`; `mkimage --desktop`
+installs `/usr/lib/allternit/allternit-loops` and `/usr/lib/allternit/evals/base.jsonl`, writes
+`loops:x:904:904` and `desktop:x:903:loops` to passwd/group, and init creates `/state/loops` and
+`/state/inbox`. The vm kernel now has `CONFIG_VT=y`, `VT_CONSOLE`, `FRAMEBUFFER_CONSOLE` (as the pc
+kernel already did), so `/dev/tty1` exists and the fallback TUI is what a person sees.
+
+- **Crash switch (CI only).** `mkimage --desktop --ci` (never `--release`) also builds a second
+  signed UKI, `allternit-os-crash.efi`, whose command line adds `allternit.test.crash=desktop` and
+  drops the one-shot suspend. Init honours the switch only with `allternit.ci=1` on the command line
+  and no `/etc/allternit/release` marker; then `desktop` runs `dash -c "exit 1"`, so heal sees three
+  crashes in a few seconds.
+- **Gate.** `qemu-boot.sh --crash-desktop` puts that UKI on a copy of the disk's ESP, boots it and
+  requires `heal: desktop fallback tty1`, then `ci: tty1: ...<n>.<n>.<n>` (with `allternit.ci=1`, PID 1
+  mirrors the text of the VT to the serial log through `/dev/vcsaN` for 25 s, because the TUI draws on the
+  screen, not the serial line). The loops CLI (`improve --fake-engine --candidate worse` ->
+  `improve: rejected`, `better` -> `improve: promoted slot=b`, `learn --dry-run` ->
+  `learn: dry-run plan ok`) runs on the runner against the musl build, not in the guest.
+- Not checked: nothing here was compiled or booted locally (train; PR CI runs it). `allternit-pack`
+  is not in the image yet, so `heal-clear-cache` and `pack-switch` have no binary to run.
 
 ## Build the image
 

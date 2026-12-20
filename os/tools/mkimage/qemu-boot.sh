@@ -8,6 +8,7 @@
 #   qemu-boot.sh [--out DIR] --disk-bus ahci|nvme|usb|virtio   PC image only (boot.env TARGET=pc, step 32)
 #   qemu-boot.sh [--out DIR] --net-update       allternit-update --fetch over http, boots b, refuses a rollback (step 149)
 #   qemu-boot.sh [--out DIR] --desktop          mkimage --desktop image: READY, then a screendump (step 121)
+#   qemu-boot.sh [--out DIR] --crash-desktop    desktop image with allternit.test.crash=desktop: heal falls back to the Gizzi TUI (step 161)
 #   qemu-boot.sh [--out DIR] --install [--install-model GGUF]   live USB -> NVMe install + TPM gates (steps 143, 147)
 #
 # PC image (mkimage --target pc): the good boot runs on emulated PC hardware instead of virtio:
@@ -96,6 +97,7 @@ REFUSED=0
 UNSIGNED=0
 BUS=""
 DESKTOP_RUN=0
+CRASH_RUN=0
 NET_UPDATE=0
 NET_PHASE=""
 INSTALL_RUN=0
@@ -110,6 +112,7 @@ while [ $# -gt 0 ]; do
     --unsigned-uki) UNSIGNED=1; shift ;;
     --disk-bus) BUS=$2; shift 2 ;;
     --desktop) DESKTOP_RUN=1; shift ;;
+    --crash-desktop) DESKTOP_RUN=1; CRASH_RUN=1; shift ;;
     --net-update) NET_UPDATE=1; shift ;;
     --net-phase) NET_PHASE=$2; shift 2 ;;
     --install) INSTALL_RUN=1; shift ;;
@@ -174,6 +177,12 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   [ -z "$CORRUPT" ] && [ "$BAD_UPDATE" -eq 0 ] && [ "$REFUSED" -eq 0 ] && [ "$UNSIGNED" -eq 0 ] \
     || { echo "--desktop is a good boot only" >&2; exit 2; }
   command -v python3 >/dev/null 2>&1 || { echo "--desktop needs python3 (QMP screendump, PNG)" >&2; exit 2; }
+fi
+if [ "$CRASH_RUN" -eq 1 ]; then
+  # Step 161: the disk of the mkimage --desktop --ci build, with the second UKI (command line adds
+  # allternit.test.crash=desktop) put on a copy of its ESP. vm target only.
+  [ "${TARGET:-vm}" = vm ] || { echo "--crash-desktop is for the vm image" >&2; exit 2; }
+  [ -s "$OUT/allternit-os-crash.efi" ] || { echo "--crash-desktop needs allternit-os-crash.efi (mkimage --desktop --ci, not --release)" >&2; exit 2; }
 fi
 
 # --refused-update: three updates the updater must refuse. No VM.
@@ -459,6 +468,15 @@ elif [ "$MODE" = uki ]; then
     # Step 121: gate on READY; the screen is judged after it.
     REQUIRED="${SB}${PCLINE}slot: booting slot=a|manifest: ok slot=a|verity: ok slot=a|state: luks digest ok|state: luks open ok|kernel-check ok|ALLTERNIT-OS READY kernel-interface=1"
     LOG="$OUT/serial-desktop${BUS:+-$BUS}.log"
+  fi
+  if [ "$CRASH_RUN" -eq 1 ]; then
+    # A fresh copy of the disk (unconfirmed slot a, 3 tries) booting the crash UKI.
+    CRASH_DISK="$OUT/allternit-os-crash.img"
+    copy_disk "$CRASH_DISK"
+    mcopy -o -i "$(esp "$CRASH_DISK")" "$OUT/allternit-os-crash.efi" ::/EFI/BOOT/BOOTX64.EFI || { echo "boot: could not put the crash UKI on the ESP" >&2; exit 2; }
+    set_state "$CRASH_DISK" a 3 0
+    DISK=$CRASH_DISK
+    LOG="$OUT/serial-crash.log"
   fi
 else
   # Direct boot has no disk: no slots, no boot state, no state partition.
@@ -799,7 +817,33 @@ if [ -n "$INSTALL_PHASE" ]; then
     kill -0 "$QPID" 2>/dev/null && RESULT="guest did not power off after the install"
   fi
 fi
-if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
+# Step 161: the desktop exits 1 at once (allternit.test.crash=desktop); the heal loop must see three
+# crashes, hold the desktop, start the recovery TUI on tty1 and the TUI must print gizzi-code's
+# version. PID 1 prints the line `heal: desktop fallback tty1` itself; the version line is read from
+# the VT by PID 1 in CI (`ci: tty1: <row>`, init ci_mirror_vt), in that order.
+GIZZI_VERSION_RE='ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+'
+crash_gate() {
+  echo "boot: crash: waiting for 'heal: desktop fallback tty1'"
+  if ! wait_line 'heal: desktop fallback tty1' 150; then
+    RESULT="no 'heal: desktop fallback tty1' (desktop did not crash 3 times in 5 min, or heal did not act)"; return
+  fi
+  HN=$(grep -nF 'heal: desktop fallback tty1' "$LOG" | head -1 | cut -d: -f1)
+  echo "boot: crash: fallback line at log line $HN; waiting for gizzi-code's version on tty1"
+  W=0
+  while [ "$W" -lt 90 ]; do
+    VN=$(grep -nE "$GIZZI_VERSION_RE" "$LOG" | head -1 | cut -d: -f1)
+    [ -z "$VN" ] || break
+    kill -0 "$QPID" 2>/dev/null || break
+    sleep 1; W=$((W + 1))
+  done
+  if [ -z "$VN" ]; then RESULT="no gizzi-code version line on tty1 after the fallback"; return; fi
+  [ "$VN" -gt "$HN" ] || RESULT="gizzi version line (log line $VN) is before the fallback line ($HN)"
+  grep -E "$GIZZI_VERSION_RE" "$LOG" | head -3
+}
+if [ "$RESULT" = ok ] && [ "$CRASH_RUN" -eq 1 ]; then
+  crash_gate
+  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
   # Suspend first (the screens are taken after the resume), the power key last.
   [ "$IMG_TARGET" = pc ] || suspend_gate
@@ -859,6 +903,15 @@ if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
     echo "### os-image $NAME (steps 30b, 31)"; echo; echo "- result: $RESULT after ${T}s";
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|Access Denied' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
+if [ "$CRASH_RUN" -eq 1 ]; then
+  rm -f "$DISK"
+  echo "boot: crash-desktop verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image boot-desktop crash fallback (step 161)"; echo; echo "- result: $RESULT after ${T}s to READY";
+    grep -E 'heal: |ci: tty1|ci: desktop|started |exited|failed to start' "$LOG" | head -40 | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
   [ "$RESULT" = ok ]
   exit
 fi

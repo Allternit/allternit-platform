@@ -168,7 +168,7 @@ jobs:
       - name: Print the desktop kernel symbols from the built .config (step 118)
         run: |
           C=os/target/image/kbuild/.config
-          for s in DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE; do
+          for s in VT VT_CONSOLE FRAMEBUFFER_CONSOLE DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE; do
             grep -x "CONFIG_$s=y" "$C" || { echo "MISSING CONFIG_$s=y in $C" >&2; exit 1; }
           done
 
@@ -409,7 +409,7 @@ jobs:
       - name: Print the desktop kernel symbols from the built .config (step 118, pc)
         run: |
           C=os/target/image-pc/kbuild/.config
-          for s in DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE BT BT_HCIBTUSB BT_INTEL BT_RTL; do
+          for s in VT VT_CONSOLE FRAMEBUFFER_CONSOLE DRM DRM_VIRTIO_GPU DRM_SIMPLEDRM DRM_BOCHS DRM_FBDEV_EMULATION FB INPUT_EVDEV VIRTIO_INPUT HID_GENERIC USB_HID USER_NS NAMESPACES PID_NS NET_NS IPC_NS UTS_NS SECCOMP SECCOMP_FILTER SHMEM TMPFS_POSIX_ACL INOTIFY_USER SYSVIPC POSIX_MQUEUE UNIX98_PTYS SND SND_HDA_INTEL SND_HDA_GENERIC SND_USB_AUDIO TCG_TPM TCG_TIS TCG_CRB SCSI_VIRTIO PM_SLEEP SUSPEND ACPI_BUTTON ACPI_BATTERY ACPI_VIDEO BACKLIGHT_CLASS_DEVICE BT BT_HCIBTUSB BT_INTEL BT_RTL; do
             grep -x "CONFIG_$s=y" "$C" || { echo "MISSING CONFIG_$s=y in $C" >&2; exit 1; }
           done
 
@@ -677,6 +677,50 @@ jobs:
           for l in 'model backend=vulkan device=llvmpipe' 'shell-tool-call ok'; do
             grep -F "$l" "$L" | head -n1 || { echo "MISSING serial line: $l"; grep -F 'model backend=' "$L" || true; exit 1; }
           done
+
+      # Step 161: the improve and learn loops, run on the runner (not in the guest) against the very
+      # musl binary mkimage put in the image (`allternit-loops`). The guest has no pack or llama
+      # engine for improve yet (only --fake-engine runs), so nothing is lost by running it here.
+      - name: Loops improve (rejected, promoted) and learn dry-run (step 161)
+        run: |
+          B=os/target/x86_64-unknown-linux-musl/release/allternit-loops
+          test -x "$B" || { echo "no $B (mkimage builds the os workspace)"; find os/target -name allternit-loops 2>/dev/null | head; exit 1; }
+          W=$(mktemp -d)
+          "$B" improve --fake-engine --candidate worse --receipts "$W/r1.jsonl" | tee "$W/worse.txt" || true
+          grep -F 'improve: rejected' "$W/worse.txt" || { echo 'MISSING: improve: rejected'; exit 1; }
+          "$B" improve --fake-engine --candidate better --receipts "$W/r2.jsonl" | tee "$W/better.txt"
+          grep -F 'improve: promoted slot=b' "$W/better.txt" || { echo 'MISSING: improve: promoted slot=b'; exit 1; }
+          "$B" learn --dry-run --out "$W/learn" --receipts "$W/r3.jsonl" | tee "$W/learn.txt"
+          grep -F 'learn: dry-run plan ok' "$W/learn.txt" || { echo 'MISSING: learn: dry-run plan ok'; exit 1; }
+          # The loops binary and the eval suite are in the image build input too.
+          test -s os/model/pack/evals/base.jsonl
+          {
+            echo '### os-image loops CLI (step 161)'
+            echo
+            echo '- run on the runner against the musl build, not in the guest'
+            grep -hE '^(improve|learn): (rejected|promoted|dry-run)' "$W"/*.txt | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Step 161: second boot of the same disk with allternit.test.crash=desktop (a second signed UKI
+      # that mkimage --ci builds; never on a --release image). `desktop` exits 1 at once, heal sees
+      # three crashes in five minutes, holds it, starts recovery-tui on tty1 (the vm kernel has a
+      # VT since this step), and gizzi-code's version is read off the VT.
+      - name: Boot the crash image (desktop crashes, heal falls back to the Gizzi TUI) (step 161)
+        run: |
+          df -h /mnt
+          sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --crash-desktop
+
+      - name: Crash boot serial lines, in order (step 161)
+        run: |
+          L=$AOS/image/serial-crash.log
+          grep -F 'heal: desktop fallback tty1' "$L" | head -n1 || { echo 'MISSING serial line: heal: desktop fallback tty1'; exit 1; }
+          grep -E 'ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+' "$L" | head -n1 || { echo 'MISSING gizzi-code version line on tty1'; exit 1; }
+          H=$(grep -nF 'heal: desktop fallback tty1' "$L" | head -n1 | cut -d: -f1)
+          V=$(grep -nE 'ci: tty1: .*[0-9]+\.[0-9]+\.[0-9]+' "$L" | head -n1 | cut -d: -f1)
+          test "$V" -gt "$H" || { echo "version line ($V) before fallback line ($H)"; exit 1; }
+          # A release image must never carry the switch: the crash UKI is a separate file, the
+          # shipped UKI's command line does not have it.
+          strings "$AOS/image/allternit-os.efi" | grep -F 'allternit.test.crash' && { echo 'crash switch in the normal UKI'; exit 1; } || true
 
       - name: Summary of what the job did not check
         if: always()

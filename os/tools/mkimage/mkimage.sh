@@ -193,6 +193,10 @@ if [ "$DESKTOP" -eq 1 ]; then
   [ -f "$DESKTOP_TOML" ] || die "no $DESKTOP_TOML"
   # The service table and this script must agree on the binary, the uid and the groups.
   grep -qF "\"/$DESK_INSTALL/$DESK_BIN\"" "$DESKTOP_TOML" || die "init.desktop.toml does not start /$DESK_INSTALL/$DESK_BIN"
+  grep -qx "uid = 904" "$DESKTOP_TOML" && grep -qx 'groups = \["903"\]' "$DESKTOP_TOML" \
+    || die "init.desktop.toml has no loops service (uid 904, groups 903)"
+  grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" && grep -qx 'manual = true' "$DESKTOP_TOML" \
+    || die "init.desktop.toml has no manual recovery-tui service"
   grep -qx "uid = $DESKTOP_UID" "$DESKTOP_TOML" || die "init.desktop.toml has no uid = $DESKTOP_UID"
   grep -qxF "groups = [\"$GID_VIDEO\", \"$GID_INPUT\", \"$GID_AUDIO\", \"$GID_SEAT\"]" "$DESKTOP_TOML" \
     || die "init.desktop.toml groups are not video/input/audio/seat = $GID_VIDEO/$GID_INPUT/$GID_AUDIO/$GID_SEAT"
@@ -236,6 +240,7 @@ cargo build --manifest-path "$OS_DIR/Cargo.toml" --target "$TARGET" --release
 [ -x "$BIN/allternit-update" ] || die "missing $BIN/allternit-update"
 [ -x "$BIN/hwcheck" ] || die "missing $BIN/hwcheck"
 [ -x "$BIN/allternit-install" ] || die "missing $BIN/allternit-install"
+[ "$DESKTOP" -eq 0 ] || [ -x "$BIN/allternit-loops" ] || die "missing $BIN/allternit-loops"
 [ -z "$LLAMA_VULKAN" ] || [ "$DESKTOP" -eq 1 ] || die "--llama-vulkan is for --desktop only"
 [ -z "$LLAMA_VULKAN" ] || [ -x "$LLAMA_VULKAN" ] || die "no llama-server-vulkan at $LLAMA_VULKAN"
 if [ -n "$LLAMA" ]; then
@@ -524,6 +529,7 @@ authority:x:900:900:allternit authority:/nonexistent:/usr/sbin/nologin
 model:x:901:901:allternit model:/nonexistent:/usr/sbin/nologin
 shell:x:902:902:allternit shell:/state/shell:/usr/sbin/nologin
 desktop:x:$DESKTOP_UID:$DESKTOP_UID:allternit desktop:/state/desktop:/usr/sbin/nologin
+loops:x:904:904:allternit loops:/nonexistent:/usr/sbin/nologin
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
 PASSWD_EOF
     cat > "$SEED/etc/group" <<GROUP_EOF
@@ -536,7 +542,8 @@ messagebus:x:$ID_MESSAGEBUS:
 authority:x:900:
 model:x:901:
 shell:x:902:
-desktop:x:$DESKTOP_UID:
+desktop:x:$DESKTOP_UID:loops
+loops:x:904:
 nogroup:x:65534:
 GROUP_EOF
     printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$SEED/etc/nsswitch.conf"
@@ -555,6 +562,13 @@ GROUP_EOF
     # Step 152: the model service runs model-start, which prefers the Vulkan build when a device exists.
     cp "$OS_DIR/model/model-start.sh" "$SEED/usr/lib/allternit/model-start"
     chmod 755 "$SEED/usr/lib/allternit/model-start"
+    # Step 161: the heal/improve/learn loops (uid 904) and the fixed eval suite `improve` reads
+    # (the binary also embeds it; the file is for --suite and for people).
+    cp "$BIN/allternit-loops" "$SEED/usr/lib/allternit/allternit-loops"
+    mkdir -p "$SEED/usr/lib/allternit/evals"
+    cp "$OS_DIR/model/pack/evals/base.jsonl" "$SEED/usr/lib/allternit/evals/base.jsonl"
+    chmod 755 "$SEED/usr/lib/allternit/allternit-loops" "$SEED/usr/lib/allternit/evals"
+    chmod 644 "$SEED/usr/lib/allternit/evals/base.jsonl"
     if [ -n "$LLAMA_VULKAN" ]; then
       cp "$LLAMA_VULKAN" "$SEED/usr/lib/allternit/llama-server-vulkan"
       chmod 755 "$SEED/usr/lib/allternit/llama-server-vulkan"
@@ -722,6 +736,18 @@ GROUP_EOF
   # TEST db key: OVMF enrolled with the matching cert (qemu-boot.sh) accepts only this file.
   sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os.efi" "$OUT/allternit-os-unsigned.efi" \
     || die "sbsign failed"
+  # Step 161 (CI only): a second signed UKI whose command line adds allternit.test.crash=desktop
+  # (and drops the one-shot suspend), for qemu-boot.sh --crash-desktop to put on a copy of the
+  # disk. Only --ci images get it; --release never does, and init ignores the switch on a release
+  # image anyway.
+  rm -f "$OUT/allternit-os-crash.efi" "$OUT/allternit-os-crash-unsigned.efi"
+  if [ "$DESKTOP" -eq 1 ] && [ "$CI_FLAGS" -ne 0 ] && [ "$RELEASE" = 0 ]; then
+    CRASH_CMDLINE="$(printf '%s' "$UKI_CMDLINE" | sed 's/ allternit\.ci\.suspend=1//') allternit.test.crash=desktop"
+    ukify build --linux "$OUT/bzImage" --cmdline "$CRASH_CMDLINE" --output "$OUT/allternit-os-crash-unsigned.efi"
+    sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os-crash.efi" "$OUT/allternit-os-crash-unsigned.efi" \
+      || die "sbsign failed (crash UKI)"
+    rm -f "$OUT/allternit-os-crash-unsigned.efi"
+  fi
   if [ "$LIVE" -eq 1 ]; then
     # Step 143: the UKI the installer puts on the installed disk (no live switches). Same slot
     # manifests, so it needs no new verity data. The unsigned copy stays for qemu-boot.sh --install
