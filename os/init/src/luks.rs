@@ -3,9 +3,10 @@
 //!
 //! PID 1 has no cryptsetup. It reads the LUKS2 header (binary header + JSON area), takes the
 //! data segment (offset, cipher, sector size, IV tweak), and loads a `crypt` device-mapper
-//! table with the volume key. The key source for now is a TEST ONLY volume key file baked into
-//! the initramfs by mkimage.sh (`/etc/allternit/TEST-ONLY-state.key`).
-//! TODO(31): bind the key to the TPM / Secure Boot state and drop the baked key file.
+//! table with the volume key. Key sources (step 146, see `tpm::unlock_order`): the TPM-sealed
+//! key on the ESP, the TEST ONLY key file baked into dev/CI initramfs images
+//! (`/etc/allternit/TEST-ONLY-state.key`, never in `mkimage --release`), and the recovery
+//! passphrase, checked here through keyslot 0 (argon2id, LUKS1 AF, `keyslot_table`).
 //! Step 31: the volume key is checked against the LUKS2 digest (PBKDF2-HMAC-SHA256 over the
 //! key, as cryptsetup stores it in the header JSON) before dm-crypt is set up; the ext4
 //! superblock read behind the new device stays as a second check.
@@ -247,6 +248,143 @@ pub fn verify_key(hdr: &[u8], key: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Keyslot 0 as the installer writes it (step 142): argon2id KDF, LUKS1 AF over sha256, raw
+/// area encrypted with the slot key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyslot {
+    pub time: u32,
+    pub memory_kib: u32,
+    pub cpus: u32,
+    pub salt: Vec<u8>,
+    pub stripes: usize,
+    /// Volume key length (what AF merge gives back).
+    pub key_size: usize,
+    pub area_offset: u64,
+    pub area_size: u64,
+    pub area_encryption: String,
+    /// Slot key length (the argon2id output and the area cipher key).
+    pub area_key_size: usize,
+}
+
+/// The argon2id keyslot that unlocks data segment 0 (the first one the digest lists).
+pub fn keyslot(hdr: &[u8]) -> Result<Keyslot, String> {
+    let json = header_json(hdr)?;
+    let digests = json["digests"].as_object().ok_or("no digests in the LUKS2 header")?;
+    let ids: Vec<String> = digests
+        .values()
+        .filter(|d| d["segments"].as_array().map_or(false, |s| s.iter().any(|x| x.as_str() == Some("0"))))
+        .filter_map(|d| d["keyslots"].as_array().cloned())
+        .flatten()
+        .filter_map(|k| k.as_str().map(str::to_string))
+        .collect();
+    let ks = ids
+        .iter()
+        .find_map(|id| json["keyslots"].get(id.as_str()).filter(|k| k["kdf"]["type"].as_str() == Some("argon2id")))
+        .ok_or("no argon2id keyslot for data segment 0")?;
+    if ks["type"].as_str() != Some("luks2") || ks["af"]["type"].as_str() != Some("luks1") || ks["af"]["hash"].as_str() != Some("sha256") {
+        return Err("keyslot is not luks2 / AF luks1 sha256".into());
+    }
+    if ks["area"]["type"].as_str() != Some("raw") {
+        return Err("keyslot area is not raw".into());
+    }
+    let small = |v: &Value, what: &str, max: u64| -> Result<u64, String> {
+        let n = num(v, what)?;
+        if n == 0 || n > max {
+            return Err(format!("bad {what} {n}"));
+        }
+        Ok(n)
+    };
+    let kdf = &ks["kdf"];
+    let k = Keyslot {
+        time: small(&kdf["time"], "argon2 time", 64)? as u32,
+        memory_kib: small(&kdf["memory"], "argon2 memory", 4 << 20)? as u32,
+        cpus: small(&kdf["cpus"], "argon2 cpus", 64)? as u32,
+        salt: b64_decode(kdf["salt"].as_str().ok_or("keyslot has no salt")?)?,
+        stripes: small(&ks["af"]["stripes"], "AF stripes", 64_000)? as usize,
+        key_size: small(&ks["key_size"], "keyslot key_size", 128)? as usize,
+        area_offset: num(&ks["area"]["offset"], "keyslot area offset")?,
+        area_size: num(&ks["area"]["size"], "keyslot area size")?,
+        area_encryption: ks["area"]["encryption"].as_str().ok_or("keyslot area has no encryption")?.to_string(),
+        area_key_size: small(&ks["area"]["key_size"], "keyslot area key_size", 128)? as usize,
+    };
+    if k.salt.is_empty() || k.area_encryption.is_empty() || k.area_encryption.contains(char::is_whitespace) {
+        return Err("bad keyslot salt or cipher".into());
+    }
+    if k.area_offset == 0 || k.area_offset % 512 != 0 || k.area_size % 512 != 0 {
+        return Err("keyslot area is not sector aligned".into());
+    }
+    if (k.key_size * k.stripes) as u64 > k.area_size {
+        return Err("AF material does not fit the keyslot area".into());
+    }
+    Ok(k)
+}
+
+impl Keyslot {
+    /// Bytes of AF material to read from the decrypted area.
+    pub fn material_len(&self) -> usize {
+        self.key_size * self.stripes
+    }
+
+    /// dm-crypt table for the keyslot area (IV sectors counted from the start of the area,
+    /// as cryptsetup and the installer do): (length in 512-byte sectors, params). The caller
+    /// wipes the params.
+    pub fn table(&self, dev: &str, slot_key: &[u8]) -> Result<(u64, String), String> {
+        if slot_key.len() != self.area_key_size {
+            return Err(format!("slot key is {} bytes, the keyslot wants {}", slot_key.len(), self.area_key_size));
+        }
+        let hex: String = slot_key.iter().map(|b| format!("{b:02x}")).collect();
+        Ok((self.area_size / 512, format!("{} {hex} 0 {dev} {}", self.area_encryption, self.area_offset / 512)))
+    }
+
+    /// The slot key from the passphrase (argon2id v1.3, this keyslot's parameters).
+    pub fn derive(&self, passphrase: &[u8]) -> Result<Vec<u8>, String> {
+        argon2id(passphrase, &self.salt, self.time, self.memory_kib, self.cpus, self.area_key_size)
+    }
+}
+
+/// argon2id v1.3 (`len` bytes). Used by the installer to write keyslot 0 and by PID 1 to
+/// check the recovery passphrase.
+pub fn argon2id(passphrase: &[u8], salt: &[u8], time: u32, memory_kib: u32, cpus: u32, len: usize) -> Result<Vec<u8>, String> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    let params = Params::new(memory_kib, time, cpus, Some(len)).map_err(|e| format!("argon2 params: {e}"))?;
+    let mut out = vec![0u8; len];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(passphrase, salt, &mut out)
+        .map_err(|e| format!("argon2id: {e}"))?;
+    Ok(out)
+}
+
+/// LUKS1 AF diffusion: each 32-byte chunk i becomes sha256(be32(i) || chunk), truncated.
+pub fn diffuse(block: &mut [u8]) {
+    for (i, chunk) in block.chunks_mut(32).enumerate() {
+        let mut h = Sha256::new();
+        h.update((i as u32).to_be_bytes());
+        h.update(&*chunk);
+        let d = h.finalize();
+        let n = chunk.len();
+        chunk.copy_from_slice(&d[..n]);
+    }
+}
+
+/// LUKS1 AF merge: the key back from `stripes` stripes of `key_len` bytes.
+pub fn af_merge(material: &[u8], key_len: usize, stripes: usize) -> Result<Vec<u8>, String> {
+    if material.len() < key_len * stripes || stripes < 2 {
+        return Err("af_merge: short material".into());
+    }
+    let mut d = vec![0u8; key_len];
+    for s in material[..key_len * (stripes - 1)].chunks(key_len) {
+        for (a, b) in d.iter_mut().zip(s) {
+            *a ^= b;
+        }
+        diffuse(&mut d);
+    }
+    let last = &material[key_len * (stripes - 1)..key_len * stripes];
+    for (a, b) in d.iter_mut().zip(last) {
+        *a ^= b;
+    }
+    Ok(d)
+}
+
 /// True when `start` (the first 2 KiB of a device) holds an ext4 superblock.
 pub fn has_ext4_magic(start: &[u8]) -> bool {
     start.len() >= 1024 + 58 && start[1024 + 56] == 0x53 && start[1024 + 57] == 0xEF
@@ -334,6 +472,45 @@ mod tests {
         assert!(verify_key(&header(JSON), &[0xab; 64]).is_err(), "no digest = no open");
         assert_eq!(b64_decode("aGk=").unwrap(), b"hi");
         assert!(b64_decode("a*b").is_err());
+    }
+
+    const SLOT_JSON: &str = r#"{"keyslots":{"0":{"type":"luks2","key_size":64,
+        "af":{"type":"luks1","stripes":4000,"hash":"sha256"},
+        "area":{"type":"raw","offset":"32768","size":"258048","encryption":"aes-xts-plain64","key_size":64},
+        "kdf":{"type":"argon2id","time":4,"memory":65536,"cpus":1,"salt":"c2FsdHNhbHRzYWx0c2FsdHNhbHRzYWx0c2FsdHNhbHQ="}}},
+        "segments":{"0":{"type":"crypt","offset":"16777216","size":"dynamic","iv_tweak":"0",
+        "encryption":"aes-xts-plain64","sector_size":512}},
+        "digests":{"0":{"type":"pbkdf2","keyslots":["0"],"segments":["0"],"hash":"sha256",
+        "iterations":1000,"salt":"c2FsdHNhbHRzYWx0c2FsdHNhbHRzYWx0c2FsdHNhbHQ=",
+        "digest":"0MZkAr02zp2LA/WFQ5u1m+Nydos09ZFXHUIk/s746ro="}},"config":{}}"#;
+
+    #[test]
+    fn reads_the_installer_keyslot() {
+        let k = keyslot(&header(SLOT_JSON)).unwrap();
+        assert_eq!((k.time, k.memory_kib, k.cpus, k.stripes, k.key_size), (4, 65536, 1, 4000, 64));
+        assert_eq!(k.salt, b"saltsaltsaltsaltsaltsaltsaltsalt");
+        assert_eq!(k.material_len(), 256_000);
+        let (sectors, p) = k.table("/dev/nvme0n1p4", &[0xab; 64]).unwrap();
+        assert_eq!(sectors, 258_048 / 512);
+        assert_eq!(p, format!("aes-xts-plain64 {} 0 /dev/nvme0n1p4 64", "ab".repeat(64)));
+        assert!(k.table("/dev/nvme0n1p4", &[0xab; 32]).is_err());
+        // mkimage's pbkdf2 keyslot (dev images) is not a recovery keyslot.
+        assert!(keyslot(&header(&SLOT_JSON.replace("argon2id", "pbkdf2"))).is_err());
+        assert!(keyslot(&header(&SLOT_JSON.replace("\"size\":\"258048\"", "\"size\":\"4096\""))).is_err());
+        assert!(keyslot(&header(DIGEST_JSON)).is_err(), "no kdf = no keyslot");
+    }
+
+    #[test]
+    fn af_merge_inverts_a_known_split() {
+        // Two stripes: s0 random, s1 = diffuse(s0) ^ key.
+        let s0 = [0x11u8; 64];
+        let key = [0x5au8; 64];
+        let mut d = s0;
+        diffuse(&mut d);
+        let mut m = s0.to_vec();
+        m.extend(d.iter().zip(key.iter()).map(|(a, b)| a ^ b));
+        assert_eq!(af_merge(&m, 64, 2).unwrap(), key);
+        assert!(af_merge(&m[..100], 64, 2).is_err());
     }
 
     #[test]

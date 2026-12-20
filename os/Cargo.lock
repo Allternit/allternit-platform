@@ -14,6 +14,7 @@ dependencies = [
 name = "allternit-init"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "ed25519-compact",
  "libc",
  "serde_json",

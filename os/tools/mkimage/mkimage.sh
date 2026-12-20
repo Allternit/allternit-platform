@@ -1,7 +1,7 @@
 #!/bin/sh
 # AllternitOS image builder (plan step 27). POSIX sh plus common tools.
 #
-#   mkimage.sh [--target vm|pc] [--out DIR] [--kernel-src DIR] [--skip-kernel] [--llama F --model F]
+#   mkimage.sh [--target vm|pc] [--out DIR] [--kernel-src DIR] [--skip-kernel] [--release] [--llama F --model F]
 #
 # Steps: static musl build of os/ -> initramfs file list -> kernel (tinyconfig +
 # image/kernel/x86_64-vm.config, initramfs embedded) -> two read-only system slot images
@@ -9,7 +9,7 @@
 # hash) -> UKI with ukify when present, both slots' verity params on its command line (else
 # bzImage is booted directly) -> GPT raw disk (UKI path only):
 #   p1 esp (UKI + A/B boot state /allternit/bootstate) | p2 system-a | p3 system-b
-#   | p4 state (LUKS2, TEST ONLY key baked into the initramfs; step 30b)
+#   | p4 state (LUKS2, TEST ONLY key baked into the initramfs; step 30b; not with --release)
 #
 # Step 31 (provenance, Secure Boot, reproducibility):
 #   - TEST keys are generated fresh in OUT/keys by os/provenance/provenance.sh keygen (Ed25519
@@ -46,6 +46,11 @@
 #   --llama FILE    static llama-server (os/model/build-llama.sh). With --model it is put in the image.
 #   --model FILE    the GGUF named in os/model/MODEL (sha256 checked); goes on the state partition.
 #   --skip-repro-check  do not build slot A twice to compare sha256
+#   --release       step 146: do NOT bake the TEST ONLY state key into the initramfs; write
+#                   /etc/allternit/release instead, so PID 1 never takes the TEST key path. The
+#                   state then opens only with the TPM-sealed key or the recovery passphrase
+#                   that allternit-install writes (the image's own state stays closed). Dev and
+#                   CI images (no --release) keep the TEST key. Not with --skip-kernel.
 #   --skip-kernel   do not run make; reuse OUT/bzImage from an earlier run. Valid only
 #                   when the initramfs contents are unchanged (the initramfs is embedded).
 set -eu
@@ -55,6 +60,7 @@ OS_DIR=$(cd "$SCRIPT_DIR/../.." && pwd)
 OUT="$OS_DIR/target/image"
 KSRC=""
 SKIP_KERNEL=0
+RELEASE=0
 REPRO_CHECK=1
 LLAMA=""
 MODEL=""
@@ -73,6 +79,7 @@ while [ $# -gt 0 ]; do
     --llama) [ $# -ge 2 ] || die "--llama needs a value"; LLAMA=$2; shift 2 ;;
     --model) [ $# -ge 2 ] || die "--model needs a value"; MODEL=$2; shift 2 ;;
     --skip-kernel) SKIP_KERNEL=1; shift ;;
+    --release) RELEASE=1; shift ;;
     --skip-repro-check) REPRO_CHECK=0; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) die "unknown flag: $1" ;;
@@ -80,6 +87,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET" ;; esac
+# --skip-kernel reuses a bzImage whose embedded initramfs may carry the TEST key.
+[ "$RELEASE" = 0 ] || [ "$SKIP_KERNEL" = 0 ] || die "--release cannot reuse a kernel (--skip-kernel): its initramfs may hold the TEST key"
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
@@ -153,17 +162,23 @@ awk '/DEFAULT_CONFIG: &str = r#"/{f=1;next} f&&/^"#;/{exit} f' "$OS_DIR/init/src
 grep -q '/usr/lib/allternit/authority' "$ROOT/etc/allternit/init.toml" || die "could not derive init.toml"
 cp "$BIN/shell" "$ROOT/usr/lib/allternit/shell"
 cp "$BIN/allternit-update" "$ROOT/usr/lib/allternit/allternit-update"
-# TEST ONLY: LUKS2 volume key of the state partition, baked into the initramfs so PID 1 can
-# open the state with dm-crypt. Anyone with the image has it. TODO(hardware): a TPM-sealed
-# key (PCR 7 policy) on real hardware, then this file goes away. Step 31 checks the key
+# TEST ONLY: LUKS2 volume key of the state partition, baked into dev/CI initramfs images so
+# PID 1 can open the state with dm-crypt. Anyone with the image has it. Step 31 checks the key
 # against the LUKS2 digest in PID 1. Kept across runs so --skip-kernel (which reuses
 # the bzImage with its embedded initramfs) still matches the state partition.
+# Step 146: --release leaves it out of the initramfs (it still formats this image's state, which
+# a release install replaces with a fresh key sealed to the TPM) and writes the release marker.
 STATE_KEY="$OUT/TEST-ONLY-state.key"
 if [ ! -s "$STATE_KEY" ] || [ "$(wc -c < "$STATE_KEY")" -ne 64 ]; then
   dd if=/dev/urandom of="$STATE_KEY" bs=64 count=1 2>/dev/null
 fi
-cp "$STATE_KEY" "$ROOT/etc/allternit/TEST-ONLY-state.key"
-chmod 400 "$ROOT/etc/allternit/TEST-ONLY-state.key"
+if [ "$RELEASE" = 1 ]; then
+  echo "release" > "$ROOT/etc/allternit/release"
+  say "release: no TEST ONLY state key in the initramfs"
+else
+  cp "$STATE_KEY" "$ROOT/etc/allternit/TEST-ONLY-state.key"
+  chmod 400 "$ROOT/etc/allternit/TEST-ONLY-state.key"
+fi
 # Step 31: TEST signing keys (fresh per OUT, kept across runs so --skip-kernel still matches
 # the bzImage's embedded initramfs). The public half goes into the initramfs (PID 1 checks the
 # slot manifests with it; Secure Boot signs it into the UKI) and into the slot image.
@@ -215,8 +230,13 @@ file /usr/lib/allternit/allternit-update $ROOT/usr/lib/allternit/allternit-updat
 dir /etc 755 0 0
 dir /etc/allternit 755 0 0
 file /etc/allternit/init.toml $ROOT/etc/allternit/init.toml 644 0 0
-file /etc/allternit/TEST-ONLY-state.key $ROOT/etc/allternit/TEST-ONLY-state.key 400 0 0
 LIST_EOF
+if [ "$RELEASE" = 1 ]; then
+  echo "file /etc/allternit/release $ROOT/etc/allternit/release 444 0 0" >> "$LIST"
+  ! grep -q 'TEST-ONLY-state.key' "$LIST" || die "release initramfs list names the TEST key"
+else
+  echo "file /etc/allternit/TEST-ONLY-state.key $ROOT/etc/allternit/TEST-ONLY-state.key 400 0 0" >> "$LIST"
+fi
 [ ! -f "$ROOT/etc/allternit/update-pub.key" ] || \
   echo "file /etc/allternit/update-pub.key $ROOT/etc/allternit/update-pub.key 444 0 0" >> "$LIST"
 if [ "$IMG_TARGET" = pc ]; then
