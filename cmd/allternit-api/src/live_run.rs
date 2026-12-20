@@ -18,6 +18,14 @@
 //!   `bar_job` waiting_approval (`bar_routes::subscribe_jobs`) give `needsYou`.
 //!   Answers resolve through the owning store: `aci_routes::aci_handoff_*`
 //!   (which also runs the kernel decision) or `cowork_routes::decide_from_inbox`.
+//! * Kernel approvals (`authority::approvals::pending_requests`, read each
+//!   tick; money = the locked "Payments always need approval" rule, a `pay`
+//!   ask) join the run whose actor lane or thread is their `runId`, and are
+//!   answered through `authority::routes::resolve`. MCP elicitations (the
+//!   engine's `/v1/event` stream) join the run whose thread is their chat
+//!   session and are answered through `engine_reply_elicitation`. An ask that
+//!   matches no run stays off every run (its own card answers it); one
+//!   approval mirrored in two stores is listed once, from the specific store.
 //! * Finished bar jobs and finished agent runs give `results`.
 //!
 //! Every change sends `live.run.changed` ([`subscribe`], read by
@@ -30,10 +38,9 @@
 //! `set_display`). A cloud computer is always `own`; off macOS a local actor
 //! is always `here` (background input is Mac-only).
 //!
-//! Not joined yet: the voice session (`services/voice`) does not reach this
-//! process, so `voice.phase` stays `idle` and `voice.lastLine` comes from
-//! `start` / `steer` text. Kernel and MCP-elicitation asks are not listed (a
-//! computer approval already runs the kernel decision).
+//! `voice.phase` is client-local: the voice session (`services/voice`) runs in
+//! the client, so this process leaves it `idle` and clients overlay their own
+//! voice state; `voice.lastLine` comes from `start` / `steer` text.
 //!
 //! Wire is camelCase; enum values are snake_case. Optional fields are left out
 //! when empty, so a value survives a JSON round trip unchanged.
@@ -588,6 +595,8 @@ struct Entry {
     launching: usize,
     /// needs-you id → countdown token (see [`PAUSE_SECS`]).
     pauses: HashMap<String, u64>,
+    /// MCP elicitation parts by needs-you id (the form the answer fills).
+    forms: HashMap<String, Value>,
     /// The envelope last sent, to send only on change.
     sent: Option<LiveRun>,
     /// The relay last written to the ledger (`updatedAt` blanked).
@@ -725,6 +734,7 @@ impl Entry {
             own_blocked: None,
             launching: 0,
             pauses: HashMap::new(),
+            forms: HashMap::new(),
             sent: None,
             ledgered: None,
             ended: None,
@@ -1015,7 +1025,7 @@ fn on_confirmation(owner: &str, d: &Value) -> Vec<Emit> {
     let actor_id = slot.map(|s| s.actor.actor_id.clone()).unwrap_or_else(|| "agent".into());
     let app = slot.and_then(|s| s.app.clone()).map(|name| AppRef { name, icon: None });
     let class = d["action_class"].as_str().or(d["confirmation_class"].as_str()).or(d["member"].as_str());
-    e.run.needs_you.push(NeedsYou {
+    let item = NeedsYou {
         id,
         actor_id,
         kind: needs_kind(d["kind"].as_str().unwrap_or("action"), class),
@@ -1025,7 +1035,10 @@ fn on_confirmation(owner: &str, d: &Value) -> Vec<Emit> {
         actions: vec![NeedsYouAction::Approve, NeedsYouAction::NotYet],
         approval_ref: ApprovalRef { kind: ApprovalKind::Computer, id: approval.to_string() },
         pause_until: None,
-    });
+    };
+    if !add_ask(e, item) {
+        return Vec::new();
+    }
     e.commit().into_iter().collect()
 }
 
@@ -1052,7 +1065,7 @@ fn on_bar_job(job: &Value) -> Vec<Emit> {
             if had {
                 return Vec::new();
             }
-            e.run.needs_you.push(NeedsYou {
+            let item = NeedsYou {
                 id: ny,
                 actor_id,
                 kind,
@@ -1062,7 +1075,10 @@ fn on_bar_job(job: &Value) -> Vec<Emit> {
                 actions: vec![NeedsYouAction::Approve, NeedsYouAction::NotYet],
                 approval_ref: ApprovalRef { kind: ApprovalKind::BarJob, id: approval.to_string() },
                 pause_until: None,
-            });
+            };
+            if !add_ask(e, item) {
+                return Vec::new();
+            }
         }
         "completed" | "failed" => {
             e.run.needs_you.retain(|n| n.id != ny);
@@ -1103,6 +1119,203 @@ fn on_bar_job(job: &Value) -> Vec<Emit> {
 
 /// Every [`TICK`]: drop asks answered elsewhere (another card, expiry), let
 /// working actors go idle, end runs nobody joined, forget old ended runs.
+/// Add `item` unless the run already lists that approval. The same approval
+/// can surface in two stores (a computer or bar ask is mirrored into the
+/// kernel under the same id): the specific store wins, the kernel copy goes.
+fn add_ask(e: &mut Entry, item: NeedsYou) -> bool {
+    if let Some(i) = e.run.needs_you.iter().position(|n| n.approval_ref.id == item.approval_ref.id) {
+        if item.approval_ref.kind == ApprovalKind::Kernel || e.run.needs_you[i].approval_ref.kind != ApprovalKind::Kernel {
+            return false;
+        }
+        let old = e.run.needs_you.remove(i);
+        e.pauses.remove(&old.id);
+    }
+    e.run.needs_you.push(item);
+    true
+}
+
+/// The ask kind for a kernel action class (`allternit_authority::ActionClass`).
+/// `money` is the locked "Payments always need approval" rule: a `pay` ask,
+/// approved only by the person and after the 5 s pause.
+pub fn kernel_kind(class: &str) -> NeedsYouKind {
+    match class {
+        "money" => NeedsYouKind::Pay,
+        "client_message" => NeedsYouKind::Send,
+        "irreversible" => NeedsYouKind::Delete,
+        "secret_new_host" => NeedsYouKind::Credential,
+        other => needs_kind("action", Some(other)),
+    }
+}
+
+/// The actor that raised an ask from `rid` (an ACI lane), else the run's first.
+fn ask_actor(e: &Entry, rid: Option<&str>) -> String {
+    rid.and_then(|r| e.slots.iter().find(|s| s.lanes.contains_key(r)))
+        .or(e.slots.first())
+        .map(|s| s.actor.actor_id.clone())
+        .unwrap_or_else(|| "agent".into())
+}
+
+/// The owner's open kernel approvals (`authority::approvals::pending_requests`
+/// rows). Each joins the run whose actor lane or thread raised it (`runId`);
+/// one that matches no run stays off every run. A kernel ask that left the
+/// pending list (answered, withdrawn, expired) leaves its run.
+fn on_kernel_pending(owner: &str, rows: &[Value]) -> Vec<Emit> {
+    let open: HashSet<&str> = rows.iter().filter_map(|r| r["requestId"].as_str()).collect();
+    let mut map = runs();
+    let mut touched: HashSet<String> = HashSet::new();
+    for (k, e) in map.iter_mut().filter(|(_, e)| e.owner == owner && !e.run.state.is_terminal()) {
+        let before = e.run.needs_you.len();
+        e.run.needs_you.retain(|n| n.approval_ref.kind != ApprovalKind::Kernel || n.pause_until.is_some() || open.contains(n.approval_ref.id.as_str()));
+        if e.run.needs_you.len() != before {
+            touched.insert(k.clone());
+        }
+    }
+    for r in rows {
+        let (Some(id), Some(rid)) = (r["requestId"].as_str().filter(|i| !i.is_empty()), r["runId"].as_str().filter(|i| !i.is_empty())) else { continue };
+        let target = map
+            .iter()
+            .filter(|(_, e)| e.owner == owner && !e.run.state.is_terminal())
+            .find(|(_, e)| e.slots.iter().any(|s| s.lanes.contains_key(rid)))
+            .or_else(|| map.iter().filter(|(_, e)| e.owner == owner && !e.run.state.is_terminal()).find(|(_, e)| e.run.thread_id.as_deref() == Some(rid)))
+            .map(|(k, _)| k.clone());
+        let Some(k) = target else { continue };
+        let Some(e) = map.get_mut(&k) else { continue };
+        let human_only = r["humanOnly"].as_bool().unwrap_or(true);
+        let kind = kernel_kind(r["actionClass"].as_str().unwrap_or_default());
+        let item = NeedsYou {
+            id: format!("ny_k_{}", clip(id, ID_MAX - 5)),
+            actor_id: ask_actor(e, Some(rid)),
+            kind,
+            app: None,
+            title: clip(r["actionSummary"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Approve this action?"), TITLE_MAX),
+            detail: (kind == NeedsYouKind::Pay).then(|| "Payments always need your approval.".to_string()).or_else(|| human_only.then(|| "Only you can approve this.".to_string())),
+            actions: vec![NeedsYouAction::Approve, NeedsYouAction::NotYet],
+            approval_ref: ApprovalRef { kind: ApprovalKind::Kernel, id: id.to_string() },
+            pause_until: None,
+        };
+        if add_ask(e, item) {
+            touched.insert(k);
+        }
+    }
+    touched.into_iter().filter_map(|k| map.get_mut(&k).and_then(Entry::commit)).collect()
+}
+
+/// The text field an MCP form answer fills: its only string property, else
+/// its only required string property.
+fn form_text_field(part: &Value) -> Option<String> {
+    let props = part["requestedSchema"]["properties"].as_object()?;
+    let strings: Vec<&String> = props.iter().filter(|(_, v)| v["type"] == "string").map(|(k, _)| k).collect();
+    if strings.len() == 1 {
+        return Some(strings[0].clone());
+    }
+    let required: Vec<&str> = part["requestedSchema"]["required"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let req_strings: Vec<&&String> = strings.iter().filter(|k| required.contains(&k.as_str())).collect();
+    (req_strings.len() == 1).then(|| (*req_strings[0]).clone())
+}
+
+/// The `content` an accept sends for an MCP elicitation `part`: none for a
+/// URL ask; for a form, `text` goes into its text field. `Err((code, why))`:
+/// `text_required` when the form's text field is empty, `answer_elsewhere`
+/// when it needs more than one answer (it is answered on its own card).
+pub fn elicitation_content(part: &Value, text: Option<&str>) -> Result<Option<Value>, (&'static str, &'static str)> {
+    if part["mode"] == "url" {
+        return Ok(None);
+    }
+    let field = form_text_field(part);
+    let required: Vec<&str> = part["requestedSchema"]["required"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let text = text.map(str::trim).filter(|t| !t.is_empty());
+    match (field, text) {
+        (Some(f), Some(t)) if required.iter().all(|r| *r == f) => Ok(Some(json!({ f: t }))),
+        (_, None) if required.is_empty() => Ok(Some(json!({}))),
+        (Some(f), None) if required.iter().all(|r| *r == f) => Err(("text_required", "This ask needs a typed answer. Send it with text.")),
+        _ => Err(("answer_elsewhere", "This form needs more than one answer. Answer it on its own card.")),
+    }
+}
+
+/// One engine MCP event (`agent_session_routes::mcp_bus_event` shape). An
+/// elicitation joins the open run whose thread is its chat session (bar jobs'
+/// `bar:` sessions answer on the bar card); a resolved one leaves every run.
+fn on_mcp_event(ev: &Value) -> Vec<Emit> {
+    let mut map = runs();
+    match ev["type"].as_str() {
+        Some("mcp_elicitation") => {
+            let part = &ev["part"];
+            let (Some(session), Some(id)) = (ev["session_id"].as_str().filter(|s| !s.is_empty() && !s.starts_with("bar:")), part["id"].as_str().filter(|i| !i.is_empty())) else {
+                return Vec::new();
+            };
+            let hits: Vec<String> = map.iter().filter(|(_, e)| !e.run.state.is_terminal() && e.run.thread_id.as_deref() == Some(session)).map(|(k, _)| k.clone()).collect();
+            let [k] = hits.as_slice() else { return Vec::new() };
+            let k = k.clone();
+            let Some(e) = map.get_mut(&k) else { return Vec::new() };
+            let ny = format!("ny_m_{}", clip(id, ID_MAX - 5));
+            let mut actions = vec![NeedsYouAction::Approve, NeedsYouAction::NotYet];
+            if part["mode"] != "url" && form_text_field(part).is_some() {
+                actions.insert(1, NeedsYouAction::Edit);
+            }
+            let source = part["source"].as_str().filter(|s| !s.is_empty());
+            let item = NeedsYou {
+                id: ny.clone(),
+                actor_id: ask_actor(e, None),
+                kind: NeedsYouKind::Question,
+                app: source.map(|s| AppRef { name: clip(s, 60), icon: None }),
+                title: clip(part["message"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or("A connected app has a question"), TITLE_MAX),
+                detail: None,
+                actions,
+                approval_ref: ApprovalRef { kind: ApprovalKind::McpElicitation, id: id.to_string() },
+                pause_until: None,
+            };
+            if !add_ask(e, item) {
+                return Vec::new();
+            }
+            e.forms.insert(ny, part.clone());
+            e.commit().into_iter().collect()
+        }
+        Some("mcp_elicitation_resolved") => {
+            let Some(id) = ev["request_id"].as_str() else { return Vec::new() };
+            let mut out = Vec::new();
+            for e in map.values_mut() {
+                let gone: Vec<String> = e.run.needs_you.iter().filter(|n| n.approval_ref.kind == ApprovalKind::McpElicitation && n.approval_ref.id == id).map(|n| n.id.clone()).collect();
+                if gone.is_empty() {
+                    continue;
+                }
+                e.run.needs_you.retain(|n| !gone.contains(&n.id));
+                gone.iter().for_each(|g| {
+                    e.forms.remove(g);
+                });
+                out.extend(e.commit());
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Owners with an open run, for the kernel poll.
+fn open_owners() -> Vec<String> {
+    let set: HashSet<String> = runs().values().filter(|e| !e.run.state.is_terminal()).map(|e| e.owner.clone()).collect();
+    set.into_iter().collect()
+}
+
+/// Read each owner's pending kernel approvals (the kernel store, read-only).
+async fn kernel_poll(state: &AppState) -> Vec<Emit> {
+    let owners = open_owners();
+    if owners.is_empty() {
+        return Vec::new();
+    }
+    let db = state.db.clone();
+    let rows = tokio::task::spawn_blocking(move || {
+        let Ok(conn) = db.connect() else { return Vec::new() };
+        let now = chrono::Utc::now();
+        owners
+            .into_iter()
+            .filter_map(|o| crate::authority::approvals::pending_requests(&conn, &o, now).ok().map(|r| (o, r)))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    rows.iter().flat_map(|(o, r)| on_kernel_pending(o, r)).collect()
+}
+
 fn sweep(state: &AppState) -> Vec<Emit> {
     let asks: Vec<(String, String, String)> = runs()
         .iter()
@@ -1156,6 +1369,7 @@ pub fn spawn(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receive
     let mut agents = crate::computer_agents::AGENT_EVENTS.subscribe();
     let mut actions = crate::computer_toolset::ACTION_EVENTS.subscribe();
     let mut jobs = crate::bar_routes::subscribe_jobs();
+    spawn_mcp(state.clone(), shutdown.resubscribe());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1183,9 +1397,42 @@ pub fn spawn(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receive
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },
-                _ = tick.tick() => sweep(&state),
+                _ = tick.tick() => {
+                    let mut out = sweep(&state);
+                    out.extend(kernel_poll(&state).await);
+                    out
+                }
             };
             send(&state, emits);
+        }
+    });
+}
+
+/// Follow the engine's MCP events (the stream `/agent-sessions/sync` reads)
+/// for elicitations asked in a Live run's chat. Reconnects with backoff while
+/// the engine is down.
+fn spawn_mcp(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receiver<()>) {
+    tokio::spawn(async move {
+        let mut wait = Duration::from_secs(5);
+        loop {
+            let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
+            if let Ok(mut events) = crate::agent_session_routes::engine_mcp_events(&client).await {
+                wait = Duration::from_secs(5);
+                loop {
+                    tokio::select! {
+                        _ = shutdown.recv() => return,
+                        ev = futures::StreamExt::next(&mut events) => match ev {
+                            Some(ev) => send(&state, on_mcp_event(&ev)),
+                            None => break,
+                        },
+                    }
+                }
+            }
+            tokio::select! {
+                _ = shutdown.recv() => return,
+                _ = tokio::time::sleep(wait) => {}
+            }
+            wait = (wait * 2).min(Duration::from_secs(60));
         }
     });
 }
@@ -1611,7 +1858,8 @@ async fn set_display(state: &Arc<AppState>, user: &AuthUser, c: SetDisplayComman
 /// Resolve an ask in the store that owns it. Never approves anything itself:
 /// the store's own checks (owner, person proof, kernel decision, single-use
 /// hash-bound grants) all run.
-async fn resolve(state: &Arc<AppState>, user: &AuthUser, credential: Option<Extension<CredentialContext>>, headers: &HeaderMap, r: &ApprovalRef, approve: bool) -> Result<(), Response> {
+/// `content`: an MCP accept's form answer ([`elicitation_content`]).
+async fn resolve(state: &Arc<AppState>, user: &AuthUser, credential: Option<Extension<CredentialContext>>, headers: &HeaderMap, r: &ApprovalRef, approve: bool, content: Option<Value>) -> Result<(), Response> {
     match r.kind {
         ApprovalKind::Computer => {
             let resp = if approve {
@@ -1626,20 +1874,39 @@ async fn resolve(state: &Arc<AppState>, user: &AuthUser, credential: Option<Exte
             }
         }
         ApprovalKind::BarJob => crate::cowork_routes::decide_from_inbox(state, user, credential, headers, &r.id, approve).await.map(|_| ()),
-        ApprovalKind::Kernel | ApprovalKind::McpElicitation => Err(fail(StatusCode::CONFLICT, "answer_elsewhere", "Answer this ask on its own card.")),
+        ApprovalKind::Kernel => {
+            let body = json!({ "request_id": r.id, "decision": if approve { "approve" } else { "deny" } });
+            let resp = crate::authority::routes::resolve(State(state.clone()), Extension(user.clone()), credential, headers.clone(), Json(body)).await;
+            if resp.status().is_success() {
+                Ok(())
+            } else {
+                Err(resp)
+            }
+        }
+        ApprovalKind::McpElicitation => {
+            let mut body = json!({ "action": if approve { "accept" } else { "decline" } });
+            if let (true, Some(c)) = (approve, content) {
+                body["content"] = c;
+            }
+            let client = crate::agent_session_routes::gizzi_client(headers);
+            crate::agent_session_routes::engine_reply_elicitation(&client, &r.id, &body).await.map(|_| ())
+        }
     }
 }
 
 /// Resolve, then take the ask off the run (or, when the store refused, end
 /// its countdown and leave it open).
 #[allow(clippy::too_many_arguments)]
-async fn finish(state: &Arc<AppState>, user: &AuthUser, credential: Option<Extension<CredentialContext>>, headers: &HeaderMap, run_id: &str, ny: &str, r: &ApprovalRef, approve: bool) -> Result<(), Response> {
-    let out = resolve(state, user, credential, headers, r, approve).await;
+async fn finish(state: &Arc<AppState>, user: &AuthUser, credential: Option<Extension<CredentialContext>>, headers: &HeaderMap, run_id: &str, ny: &str, r: &ApprovalRef, approve: bool, content: Option<Value>) -> Result<(), Response> {
+    let out = resolve(state, user, credential, headers, r, approve, content).await;
     let emit = {
         let mut map = runs();
         map.get_mut(run_id).and_then(|e| {
             match &out {
-                Ok(()) => e.run.needs_you.retain(|n| n.id != ny),
+                Ok(()) => {
+                    e.run.needs_you.retain(|n| n.id != ny);
+                    e.forms.remove(ny);
+                }
                 Err(_) => {
                     if let Some(n) = e.run.needs_you.iter_mut().find(|n| n.id == ny) {
                         n.pause_until = None;
@@ -1655,7 +1922,7 @@ async fn finish(state: &Arc<AppState>, user: &AuthUser, credential: Option<Exten
 
 enum Next {
     Nothing,
-    Resolve(ApprovalRef, bool),
+    Resolve(ApprovalRef, bool, Option<Value>),
     Pause(ApprovalRef, u64),
 }
 
@@ -1685,13 +1952,21 @@ async fn answer(state: &Arc<AppState>, user: &AuthUser, credential: Option<Exten
                 e.pauses.insert(c.needs_you_id.clone(), token);
                 Next::Pause(r, token)
             }
-            NeedsYouAction::Approve => Next::Resolve(item.approval_ref.clone(), true),
+            // An MCP question: `approve` / `edit` accept with the form filled from `text`.
+            NeedsYouAction::Approve | NeedsYouAction::Edit if item.approval_ref.kind == ApprovalKind::McpElicitation => {
+                let part = e.forms.get(&c.needs_you_id).cloned().unwrap_or(Value::Null);
+                match elicitation_content(&part, c.text.as_deref()) {
+                    Ok(content) => Next::Resolve(item.approval_ref.clone(), true, content),
+                    Err((code, why)) => return fail(StatusCode::CONFLICT, code, why),
+                }
+            }
+            NeedsYouAction::Approve => Next::Resolve(item.approval_ref.clone(), true, None),
             NeedsYouAction::NotYet if item.pause_until.is_some() => {
                 item.pause_until = None;
                 e.pauses.remove(&c.needs_you_id);
                 Next::Nothing
             }
-            NeedsYouAction::NotYet => Next::Resolve(item.approval_ref.clone(), false),
+            NeedsYouAction::NotYet => Next::Resolve(item.approval_ref.clone(), false, None),
             NeedsYouAction::Edit => return fail(StatusCode::CONFLICT, "action_not_offered", "That answer isn't offered on this ask."),
         };
         (next, e.commit())
@@ -1714,14 +1989,14 @@ async fn answer(state: &Arc<AppState>, user: &AuthUser, credential: Option<Exten
                     }
                 };
                 if due {
-                    if let Err(resp) = finish(&state, &user, credential, &headers, &run_id, &ny, &r, true).await {
+                    if let Err(resp) = finish(&state, &user, credential, &headers, &run_id, &ny, &r, true, None).await {
                         tracing::warn!(run_id = %run_id, status = %resp.status(), "live answer: the store refused the approve after the countdown");
                     }
                 }
             });
         }
-        Next::Resolve(r, approve) => {
-            if let Err(resp) = finish(state, user, credential, headers, &c.run_id, &c.needs_you_id, &r, approve).await {
+        Next::Resolve(r, approve, content) => {
+            if let Err(resp) = finish(state, user, credential, headers, &c.run_id, &c.needs_you_id, &r, approve, content).await {
                 return resp;
             }
         }
@@ -1747,7 +2022,7 @@ async fn result_action(state: &Arc<AppState>, user: &AuthUser, credential: Optio
             (ResultAction::Edit | ResultAction::Open, _, _) => return reply(e),
         }
     };
-    if let Err(resp) = resolve(state, user, credential, headers, &r, true).await {
+    if let Err(resp) = resolve(state, user, credential, headers, &r, true, None).await {
         return resp;
     }
     let emit = {
@@ -1928,6 +2203,70 @@ mod tests {
         let step = on_agent_event(owner, &serde_json::json!({ "type": "agent.step", "data": { "run_id": "aci-9", "step": "Typing the subject" } }));
         assert_eq!(step[0].run.actors[0].task.as_deref(), Some("Typing the subject"));
         assert!(step[0].ledger.is_none());
+    }
+
+    fn kernel_row(id: &str, run: &str, class: &str) -> Value {
+        serde_json::json!({ "requestId": id, "runId": run, "actionClass": class, "actionSummary": "Pay $40 to Acme", "humanOnly": true })
+    }
+
+    /// Kernel asks join the run whose lane or thread raised them, never an
+    /// unrelated run; the computer store's copy of the same approval wins.
+    #[test]
+    fn live_run_joins_kernel_asks_by_lane_or_thread_only() {
+        let owner = "u-live-kernel";
+        on_agent_row(owner, &row("aci-k1", "bot-a", Some("th-k"), "this_device", "working"));
+        let run_id = runs_of(owner)[0].run_id.clone();
+
+        // Unmatched (another run id, another thread): stays off the run.
+        assert!(on_kernel_pending(owner, &[kernel_row("kr-x", "elsewhere", "money")]).is_empty());
+
+        // By lane: a payment, under the locked "Payments always need approval" rule.
+        let out = on_kernel_pending(owner, &[kernel_row("kr-1", "aci-k1", "money")]);
+        let item = &out[0].run.needs_you[0];
+        assert_eq!((item.kind, item.actor_id.as_str()), (NeedsYouKind::Pay, "bot-a"));
+        assert_eq!(item.approval_ref, ApprovalRef { kind: ApprovalKind::Kernel, id: "kr-1".into() });
+        assert_eq!(item.detail.as_deref(), Some("Payments always need your approval."));
+        assert_eq!(out[0].run.state, RunState::NeedsYou);
+
+        // By thread (a chat session's ask), next to the first.
+        let out = on_kernel_pending(owner, &[kernel_row("kr-1", "aci-k1", "money"), kernel_row("kr-2", "th-k", "client_message")]);
+        assert_eq!(out[0].run.needs_you.iter().map(|n| n.kind).collect::<Vec<_>>(), [NeedsYouKind::Pay, NeedsYouKind::Send]);
+
+        // The computer store raises kr-2 too: its copy replaces the kernel one.
+        let ask = serde_json::json!({ "approval_id": "kr-2", "run_id": "aci-k1", "kind": "action", "action_class": "mail.send", "message": "Send it?" });
+        let out = on_confirmation(owner, &ask);
+        let refs: Vec<ApprovalKind> = out[0].run.needs_you.iter().map(|n| n.approval_ref.kind).collect();
+        assert_eq!(refs, [ApprovalKind::Kernel, ApprovalKind::Computer]);
+
+        // kr-1 answered elsewhere: it leaves the run; the computer ask stays.
+        let out = on_kernel_pending(owner, &[kernel_row("kr-2", "aci-k1", "client_message")]);
+        assert_eq!(out[0].run.run_id, run_id);
+        assert_eq!(out[0].run.needs_you.len(), 1);
+        assert_eq!(out[0].run.needs_you[0].approval_ref.kind, ApprovalKind::Computer);
+    }
+
+    #[test]
+    fn live_run_joins_an_mcp_question_by_thread_and_fills_its_form() {
+        let owner = "u-live-mcp";
+        on_agent_row(owner, &row("aci-m1", "bot-a", Some("th-mcp-1"), "this_device", "working"));
+        let part = serde_json::json!({ "type": "mcp-elicitation", "mode": "form", "id": "task-1:k", "sessionID": "th-mcp-1", "source": "Linear",
+            "message": "Which project?", "requestedSchema": { "type": "object", "properties": { "project": { "type": "string" } }, "required": ["project"] } });
+        assert!(on_mcp_event(&serde_json::json!({ "type": "mcp_elicitation", "session_id": "bar:job-1", "part": part })).is_empty(), "bar asks stay on the bar card");
+        assert!(on_mcp_event(&serde_json::json!({ "type": "mcp_elicitation", "session_id": "th-other", "part": part })).is_empty(), "no run for that chat");
+        let out = on_mcp_event(&serde_json::json!({ "type": "mcp_elicitation", "session_id": "th-mcp-1", "part": part }));
+        let item = &out[0].run.needs_you[0];
+        assert_eq!((item.kind, item.title.as_str()), (NeedsYouKind::Question, "Which project?"));
+        assert_eq!(item.approval_ref, ApprovalRef { kind: ApprovalKind::McpElicitation, id: "task-1:k".into() });
+        assert_eq!(item.actions, [NeedsYouAction::Approve, NeedsYouAction::Edit, NeedsYouAction::NotYet]);
+
+        assert_eq!(elicitation_content(&part, Some(" Website ")), Ok(Some(serde_json::json!({ "project": "Website" }))));
+        assert_eq!(elicitation_content(&part, None).unwrap_err().0, "text_required");
+        let two = serde_json::json!({ "mode": "form", "requestedSchema": { "properties": { "a": { "type": "string" }, "b": { "type": "number" } }, "required": ["a", "b"] } });
+        assert_eq!(elicitation_content(&two, Some("x")).unwrap_err().0, "answer_elsewhere");
+        assert_eq!(elicitation_content(&serde_json::json!({ "mode": "url" }), None), Ok(None));
+
+        let out = on_mcp_event(&serde_json::json!({ "type": "mcp_elicitation_resolved", "session_id": "th-mcp-1", "request_id": "task-1:k", "action": "accept" }));
+        assert!(out[0].run.needs_you.is_empty());
     }
 
     #[test]
