@@ -74,7 +74,7 @@
 # LIVE=1) boots the live image as a usb-storage disk beside a blank NVMe disk and an swtpm TPM 2.0,
 # Secure Boot enforcing, in four steps (the internal --install-phase 1|2|3 re-runs this script):
 #   1  live boot, kernel command line allternit.live=1 allternit.ci=1 allternit.install=auto: the
-#      installer service must print `install: done target=/dev/nvme0n1`, then init powers off.
+#      live state is a tmpfs (`state: tmpfs ok`); the installer service must print `install: done target=/dev/nvme0n1`, then init powers off.
 #   host  `cryptsetup luksDump` on the installed state partition (LUKS2, argon2id keyslot), then the
 #      GGUF (--install-model) is copied into the opened state, so the shell can confirm the slot.
 #   2  boot the NVMe disk alone, same OVMF keys and same swtpm: `slot: booting slot=a`, manifest and
