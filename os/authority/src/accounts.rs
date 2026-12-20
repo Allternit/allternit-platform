@@ -316,7 +316,7 @@ impl Accounts {
         let key = load_key(&dir.join(KEY_FILE))?;
         let accounts = load_accounts(&dir.join(ACCOUNTS_FILE))?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let ledger = Ledger::open(dir, now)?;
+        let ledger = Ledger::open(dir, now, &key.verifying_key())?;
         Ok(Self { dir: Some(dir.to_path_buf()), params, key, accounts, fails: HashMap::new(), ledger })
     }
 
@@ -328,6 +328,12 @@ impl Accounts {
 
     pub fn verifying_key(&self) -> VerifyingKey {
         self.key.verifying_key()
+    }
+
+    /// The signing key, the receipt ledger and the accounts, for the token and receipt calls
+    /// (tokens.rs). Same key, same ledger and same used-nonce set as `admit`.
+    pub(crate) fn parts(&mut self) -> (&SigningKey, &mut Ledger, &[Account]) {
+        (&self.key, &mut self.ledger, &self.accounts)
     }
 
     fn save(&self) -> Result<(), OpError> {

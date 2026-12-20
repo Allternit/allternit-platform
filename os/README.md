@@ -31,7 +31,7 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   init's JSON line check (`{"op":"check","class":...}`, answers `allow`/`deny`; an `ask` row is deny)
   and the contract section 2.0 framed envelope (answers `ALLOW`/`ASK`/`DENY`). Class comes from
   `extensions["x-os-v1"].action_class` (the older `os.v1` key is still read); a missing
-  `autonomy_level` means `ask_first`. Human-only classes are always DENY (no token store yet);
+  `autonomy_level` means `ask_first`. Human-only classes are always DENY on `check` (a token is spent with `token.redeem`, below);
   `app_install` is ASK at every level (G0). Every other call fails closed with `kernel_unavailable`.
   Device accounts (step 125, framed protocol only): `account.list`, `account.create` (the first
   account freely, later ones need a live person proof) and `account.verify` (argon2id passcode,
@@ -50,8 +50,35 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   admitted before (single use; used nonces survive a restart through the receipts). Every `admit`,
   ALLOW or DENY, is first a signed, chained line in `/state/authority/receipts` (0600; each line
   signs the previous line's signature) and the answer carries its `receipt_id` (`osr_...`); when the
-  receipt cannot be written nothing is admitted. Not yet here: approval tokens, receipts for the
-  other calls (step 162). This replaced
+  receipt cannot be written nothing is admitted. **Approval tokens** (step 162, `tokens.rs`):
+  `token.mint` (uid 0/903) takes `{action, action_class, [autonomy_level], subject, uid,
+  [ttl_secs], [action_hash], [request_id], person_proof}`; it is ALLOW only for an `ask` or
+  human-only class (an allow-class action gets `not_ask_class`) and a fresh, unused person proof
+  bound to exactly `action`, and returns a single-use token
+  `ost1.<base64url(JSON of ApprovalTokenV1 fields + Ed25519 signature)>` bound to action, class,
+  subject, optional `action_hash` and the redeeming `uid` (0, 902, 903 or 904). TTL 300 s by
+  default, `ttl_secs` clamped to 1-900 s (CONTRACT 12.1). The service about to act calls
+  `token.redeem {token, action, action_class, subject, [action_hash]}` from that uid; DENY
+  reasons `token_invalid`, `token_expired`, `token_replayed`, `hash_mismatch` (any binding
+  differs), `token_wrong_peer`. Spent token ids come back from the receipts at start, so a replay
+  is refused after a restart too. **`receipt`** (uid 904 only, `source` must start `os.loops.`)
+  appends one os/loops record `{source, action, record (string, at most 8 KiB), ok}`; anything
+  else is `DENY peer_not_allowed` / `source_not_allowed`. **`verify`** (uid 0, 903, the
+  authority's own uid) walks `/state/authority/receipts` and answers
+  `{ok, lines, first_bad: null|{line, seq, reason}}` (reasons `not_json`, `no_signature`,
+  `receipt_id_mismatch`, `seq_gap`, `chain_broken`, `bad_signature`). The authority verifies the
+  chain at start and serves no accounts, admissions or tokens when it is broken (it never extends
+  a broken chain; `check` stays up). Every `token.mint`, `token.redeem` and `receipt` decision,
+  ALLOW or DENY, is a receipt before the answer. Peer uids per op (`SO_PEERCRED`): `check` 0,
+  900, 902, 903, 904 (and the authority's own uid); `account.*` 0, 903; `admit` 0;
+  `token.mint` 0, 903; `token.redeem` 0, 902, 903, 904 and only the token's uid; `receipt` 904;
+  `verify` 0, 903; anyone else gets `peer_not_allowed` (unknown peer included). The signing key
+  `/state/authority/signing.key` (0600, made on first start) signs proofs, tokens and receipts
+  under separate domain lines. On an installed disk `/state` is LUKS, so key, receipts and spent
+  tokens persist; on a live boot with tmpfs `/state` all three are ephemeral and a reboot makes
+  a new key. Not here yet: enforce mode in the image (step 163), the `check` call redeeming a
+  token inline, receipts for `check`. These ops are os-local like `admit`, not in
+  `spec/Contracts/os/v1`. This replaced
   `authority-stub/` (PR #3275); the directory was renamed because nothing outside `os/Cargo.toml`
   referenced it (init and mkimage use the binary name `authority`, unchanged).
 
@@ -792,8 +819,12 @@ whose manifest was admitted at install (the same reason `allternit-pack switch` 
 New code or weights (update, pack install, step 159's promotions) always go through os/authority
 `admit`. Every heal action still gets a receipt: `/state/loops/receipts.jsonl` (0600, uid 904),
 one JSON line `{v, seq, at, prev, source:"os.loops.heal", action, detail, result, ok, admission}`
-where `prev` is the SHA-256 of the line before (a removed or edited line shows). Not signed:
-moving them into the authority's signed ledger needs a `record` call there (later, lane A).
+where `prev` is the SHA-256 of the line before (a removed or edited line shows). Since step 162
+the default ledger goes to os/authority's `receipt` call first (signed and chained in
+`/state/authority/receipts`, log line `loops: receipt <action> signed osr_...`, source
+`os.loops.heal` / `os.loops.improve` / `os.loops.learn`); this file is the fallback when the
+authority socket is down or refuses (`loops: authority receipt failed (...)`). An explicit
+`--receipts FILE` stays local only.
 
 **Improve loop (step 159, `loops/src/improve.rs`).** One-shot verb, not part of `run`:
 `allternit-loops improve --fake-engine [--candidate better|worse|flaky] [--shadow N] [--suite F]
