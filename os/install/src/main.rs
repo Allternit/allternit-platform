@@ -2,12 +2,15 @@
 //! disk. Linux only; the pure logic and its tests are in `disk.rs`.
 //!
 //!   allternit-install list [--allow-removable]
-//!   allternit-install install --target /dev/X [--passphrase-fd N] [--allow-removable]
+//!   allternit-install install --target /dev/X [--passphrase-fd N] [--person-proof-fd M] [--allow-removable]
 //!   allternit-install auto                       (CI only, see below)
 //!
 //! `install` refuses the disk the system runs from, then, before writing anything, checks
-//! every size, finds mkfs.ext4, reads the passphrase and asks os/authority for class
-//! `irreversible` (human-only); only ALLOW proceeds. Then it writes a fresh GPT (esp,
+//! every size, finds mkfs.ext4, reads the passphrase and asks os/authority to `admit`
+//! `os.install:<disk>` with the person proof read from fd M (D10: a fresh, single-use device
+//! passcode proof bound to this disk); only ALLOW proceeds. In the image PID 1 runs it as root
+//! from the init.sock `install` verb and hands both descriptors over; neither secret is ever in
+//! argv or the environment. Then it writes a fresh GPT (esp,
 //! system-a, system-b, state; mkimage.sh's names and type GUIDs), copies the ESP and both
 //! system slots byte for byte from the running medium (dm-verity root hashes and the signed
 //! per-slot manifests stay valid), writes the boot state (the running slot, confirmed), and
@@ -75,13 +78,14 @@ mod sys {
         cmd: Cmd,
         target: Option<String>,
         passphrase_fd: Option<i32>,
+        person_proof_fd: Option<i32>,
         allow_removable: bool,
     }
 
     fn usage() -> ! {
         eprintln!(
             "usage: allternit-install list [--allow-removable]\n\
-             \x20      allternit-install install --target /dev/X [--passphrase-fd N] [--allow-removable]\n\
+             \x20      allternit-install install --target /dev/X [--passphrase-fd N] [--person-proof-fd M] [--allow-removable]\n\
              \x20      allternit-install auto   (CI only: needs allternit.install=auto allternit.ci=1)"
         );
         std::process::exit(2)
@@ -95,13 +99,17 @@ mod sys {
             Some("auto") => Cmd::Auto,
             _ => usage(),
         };
-        let mut a = Args { cmd, target: None, passphrase_fd: None, allow_removable: false };
+        let mut a = Args { cmd, target: None, passphrase_fd: None, person_proof_fd: None, allow_removable: false };
         while let Some(flag) = it.next() {
             match flag.as_str() {
                 "--target" => a.target = Some(it.next().unwrap_or_else(|| usage())),
                 "--passphrase-fd" => {
                     let v = it.next().unwrap_or_else(|| usage());
                     a.passphrase_fd = Some(v.parse::<i32>().unwrap_or_else(|_| usage()));
+                }
+                "--person-proof-fd" => {
+                    let v = it.next().unwrap_or_else(|| usage());
+                    a.person_proof_fd = Some(v.parse::<i32>().unwrap_or_else(|_| usage()));
                 }
                 "--allow-removable" => a.allow_removable = true,
                 _ => usage(),
@@ -391,10 +399,28 @@ mod sys {
         }
     }
 
-    fn authority_check(target: &str) -> Result<(), String> {
+    /// The person proof PID 1 handed over on `--person-proof-fd` (D10).
+    fn read_person_proof(fd: Option<i32>) -> Result<String, String> {
+        match fd {
+            Some(fd) if fd >= 0 => {
+                // SAFETY: the caller handed us this descriptor for the proof; we own it now.
+                let f = unsafe { File::from_raw_fd(fd) };
+                let mut buf = Vec::new();
+                f.take(1024).read_to_end(&mut buf).map_err(|e| format!("read person proof fd {fd}: {e}"))?;
+                disk::parse_person_proof(&buf)
+            }
+            Some(fd) => Err(format!("bad --person-proof-fd {fd}")),
+            None => Err("--person-proof-fd M is required: os/authority admits an install only on a device passcode \
+                         proof for this disk"
+                .into()),
+        }
+    }
+
+    fn authority_check(target: &str, proof_fd: Option<i32>) -> Result<(), String> {
+        let proof = read_person_proof(proof_fd)?;
         let sock = std::env::var("ALLTERNIT_AUTHORITY_SOCK").unwrap_or_else(|_| "/run/allternit/authority.sock".into());
         let id = format!("install-{}", std::process::id());
-        let req = disk::authority_request(&id, target).to_string().into_bytes();
+        let req = disk::authority_request(&id, target, &proof).to_string().into_bytes();
         let mut s = UnixStream::connect(&sock).map_err(|e| format!("authority {sock}: {e}; refusing"))?;
         s.set_read_timeout(Some(Duration::from_secs(30))).ok();
         s.write_all(&(req.len() as u32).to_be_bytes())
@@ -410,7 +436,7 @@ mod sys {
         s.read_exact(&mut buf).map_err(|e| format!("authority read: {e}; refusing"))?;
         let resp: serde_json::Value = serde_json::from_slice(&buf).map_err(|e| format!("authority reply: {e}; refusing"))?;
         disk::authority_admits(&resp, &id)?;
-        println!("install: authority ALLOW class=irreversible");
+        println!("install: authority ALLOW action={}", disk::install_action(target));
         Ok(())
     }
 
@@ -463,7 +489,7 @@ mod sys {
         let mut pass = read_passphrase(a.passphrase_fd, adm)?;
         let kdf = disk::kdf_params(mem_available_kib());
         let admitted = match adm {
-            Admission::Authority => authority_check(&target),
+            Admission::Authority => authority_check(&target, a.person_proof_fd),
             Admission::CiAuto => {
                 println!("install: authority check skipped (CI only: allternit.install=auto + allternit.ci=1)");
                 Ok(())

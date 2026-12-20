@@ -2,9 +2,18 @@
 //! unix socket. Decisions come from the `allternit-authority` crate's policy table
 //! (`policy::class_rule`, CONTRACT.md 4.2), not from a local rule list.
 //!
-//! This service has no approval-token store or receipts yet. It serves `check` (a human-only class
-//! is DENY, never ALLOW without a redeemed token; an `ask` row is ASK) and the device account calls
-//! below; every other call fails closed with `kernel_unavailable`.
+//! This service has no approval-token store yet. It serves `check` (a human-only class is DENY,
+//! never ALLOW without a redeemed token; an `ask` row is ASK), the device account calls below and
+//! `admit`; every other call fails closed with `kernel_unavailable`.
+//!
+//! `admit` (D10, `accounts::Accounts::admit`), framed protocol only, root peers only:
+//!   body {"action":"os.install:<disk>","person_proof":"osp1..."}
+//!   -> {"decision":"ALLOW"|"DENY","reason":..,"receipt_id":"osr_..."[,"account_id"]}
+//! The one irreversible system action it admits is an install onto `<disk>` (bare kernel name),
+//! on a person proof from `account.verify` with `"bound":"os.install:<disk>"`, at most 60 s old
+//! and used once. Every decision is a signed, chained receipt in `<state>/receipts`
+//! (`receipts.rs`). allternit-install asks it after PID 1 started it from the init.sock
+//! `install` verb.
 //!
 //! Device accounts (PLAN-2026-12-19 D8, `accounts.rs`), framed protocol only:
 //!   `account.list`, `account.create`, `account.verify`
@@ -24,6 +33,7 @@
 
 mod accounts;
 mod peercred;
+mod receipts;
 
 use accounts::{Accounts, OpError};
 use allternit_authority::calls::KernelResponse;
@@ -180,7 +190,7 @@ fn decide_account(req: &Value, call: &str, peer: Option<u32>, store: Option<&Sto
             _ => Err(OpError::BadRequest("account.create needs name and passcode".into())),
         },
         "account.verify" => match (text("account_id"), text("passcode")) {
-            (Some(account), Some(passcode)) => accounts.verify(account, passcode, now),
+            (Some(account), Some(passcode)) => accounts.verify_for(account, passcode, text("bound"), now),
             _ => Err(OpError::BadRequest("account.verify needs account_id and passcode".into())),
         },
         other => Err(OpError::BadRequest(format!("unknown account call {other}"))),
@@ -192,10 +202,42 @@ fn decide_account(req: &Value, call: &str, peer: Option<u32>, store: Option<&Sto
     }
 }
 
-/// Route one framed request: `account.*` (protocol v1) to the account store, everything else to
-/// the unchanged `check` path.
+/// One `admit` request (D10). The peer check is inside `Accounts::admit`, so a refused peer gets
+/// a receipt too.
+fn decide_admit(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let Some(store) = store else {
+        return error_frame(id, AuthorityError::kernel_unavailable("admissions are off: no state directory"));
+    };
+    let body = req.get("body").and_then(Value::as_object);
+    let text = |k: &str| body.and_then(|b| b.get(k)).and_then(Value::as_str);
+    let Some(action) = text("action") else {
+        return bad(id, ErrorCode::BadRequest, "admit needs body.action");
+    };
+    let mut accounts = match store.lock() {
+        Ok(a) => a,
+        Err(_) => return error_frame(id, AuthorityError::kernel_unavailable("account store poisoned")),
+    };
+    match accounts.admit(action, text("person_proof"), peer, now) {
+        Ok(body) => {
+            eprintln!(
+                "authority: admit {action} {} ({}) receipt {}",
+                body["decision"].as_str().unwrap_or(""),
+                body["reason"].as_str().unwrap_or(""),
+                body["receipt_id"].as_str().unwrap_or("")
+            );
+            ok_frame(id, body)
+        }
+        Err(OpError::BadRequest(m)) => bad(id, ErrorCode::BadRequest, &m),
+        Err(OpError::Storage(m)) => error_frame(id, AuthorityError::kernel_unavailable(m)),
+    }
+}
+
+/// Route one framed request: `account.*` and `admit` (protocol v1) to the account store,
+/// everything else to the unchanged `check` path.
 fn handle_framed(req: &Value, peer: Option<u32>, store: Option<&Store>, now: u64) -> Value {
     match req.get("call").and_then(Value::as_str) {
+        Some("admit") if req.get("v") == Some(&json!(PROTOCOL_VERSION)) => decide_admit(req, peer, store, now),
         Some(call) if call.starts_with("account.") && req.get("v") == Some(&json!(PROTOCOL_VERSION)) => {
             decide_account(req, call, peer, store, now)
         }
@@ -378,6 +420,26 @@ mod tests {
         let check = handle_framed(&json!({"v":1,"id":"c","call":"check",
             "body":{"extensions":{"x-os-v1":{"action_class":"ui_layout"}}}}), Some(902), Some(&store), 0);
         assert_eq!(check["body"]["decision"], "ALLOW");
+    }
+
+    #[test]
+    fn admit_goes_to_the_store_and_only_root_is_admitted() {
+        let store: Store = Arc::new(Mutex::new(accounts::tests::store()));
+        let made = acct("account.create", json!({"name":"Eoj","passcode":"2468"}), Some(903), &store);
+        let id = made["body"]["account_id"].as_str().unwrap().to_string();
+        let v = acct("account.verify", json!({"account_id":id,"passcode":"2468","bound":"os.install:nvme0n1"}), Some(903), &store);
+        assert_eq!(v["body"]["person_proof"]["bound"], "os.install:nvme0n1");
+        let proof = v["body"]["person_proof"]["proof"].as_str().unwrap().to_string();
+        let body = json!({"action":"os.install:nvme0n1","person_proof":proof});
+        let desk = acct("admit", body.clone(), Some(903), &store);
+        assert_eq!((desk["body"]["decision"].as_str(), desk["body"]["reason"].as_str()), (Some("DENY"), Some("peer_not_allowed")));
+        assert!(desk["body"]["receipt_id"].as_str().is_some(), "a refusal has a receipt");
+        let root = acct("admit", body.clone(), Some(0), &store);
+        assert_eq!(root["body"]["decision"], "ALLOW");
+        assert_eq!(acct("admit", body, Some(0), &store)["body"]["reason"], "person_proof_used");
+        // No state: fail closed.
+        let off = handle_framed(&json!({"v":1,"id":"x","call":"admit","body":{"action":"os.install:sda"}}), Some(0), None, 0);
+        assert_eq!(off["error"]["code"], "kernel_unavailable");
     }
 
     #[test]

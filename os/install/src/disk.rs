@@ -570,17 +570,33 @@ pub fn admission(cmdline: &str) -> Result<Admission, String> {
 }
 
 /// The framed `check` request (contract section 2.0) for the install.
-pub fn authority_request(id: &str, target: &str) -> Value {
+/// The action an install is admitted for: `os.install:<bare disk name>` (D10). allternit-api binds
+/// the person proof to the same string, and os/authority compares it byte for byte.
+pub fn install_action(target: &str) -> String {
+    format!("os.install:{target}")
+}
+
+/// The os/authority `admit` request (D10) for installing onto `target` (a bare disk name) with
+/// the person proof PID 1 passed on `--person-proof-fd`.
+pub fn authority_request(id: &str, target: &str, person_proof: &str) -> Value {
     json!({
-        "v": 1, "id": id, "call": "check",
+        "v": 1, "id": id, "call": "admit",
         "caller": {"kind": "service", "principal": "allternit-install"},
-        "body": {
-            "action": "os.install",
-            "resource": format!("disk:{target}"),
-            "extensions": {"x-os-v1": {"action_class": "irreversible", "action_hash": null,
-                                        "approval_token": null, "autonomy_level": "ask_first"}}
-        }
+        "body": {"action": install_action(target), "person_proof": person_proof}
     })
+}
+
+/// A person proof read from a file descriptor: one `osp1.` line, at most 512 bytes, nothing but
+/// `[a-z0-9_.]`. Anything else is refused before the authority is asked.
+pub fn parse_person_proof(buf: &[u8]) -> Result<String, String> {
+    let p = trim_passphrase(buf);
+    let ok = p.starts_with(b"osp1.")
+        && p.len() <= 512
+        && p.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'.');
+    if !ok {
+        return Err("the person proof on --person-proof-fd is not an osp1 proof".into());
+    }
+    Ok(String::from_utf8_lossy(p).into_owned())
 }
 
 /// Only an `ok` reply for this request with decision exactly ALLOW admits the install.
@@ -593,7 +609,7 @@ pub fn authority_admits(resp: &Value, id: &str) -> Result<(), String> {
         Some("ALLOW") => Ok(()),
         Some(d) => {
             let why = resp.pointer("/body/reason").and_then(Value::as_str).unwrap_or("");
-            Err(format!("authority decision {d} for class irreversible ({why}); the install needs a human approval"))
+            Err(format!("authority decision {d} for os.install ({why}); the install needs a fresh device passcode proof for this disk"))
         }
         None => Err("authority reply has no decision".into()),
     }
@@ -873,9 +889,14 @@ mod tests {
 
     #[test]
     fn authority_only_allow_admits() {
-        let req = authority_request("install-1", "nvme0n1");
-        assert_eq!(req["body"]["extensions"]["x-os-v1"]["action_class"], "irreversible");
-        assert_eq!(req["call"], "check");
+        let req = authority_request("install-1", "nvme0n1", "osp1.x");
+        assert_eq!(req["call"], "admit");
+        assert_eq!(req["body"]["action"], "os.install:nvme0n1", "bare disk name, never /dev/");
+        assert_eq!(req["body"]["person_proof"], "osp1.x");
+        assert!(parse_person_proof(b"osp1.acct_0123456789abcdef.1.2.ab.cd\n").is_ok());
+        assert!(parse_person_proof(b"v1.1.ab").is_err());
+        assert!(parse_person_proof(b"osp1.a b").is_err());
+        assert!(parse_person_proof(b"").is_err());
         let ok = |d: &str| json!({"v":1,"id":"install-1","ok":true,"body":{"decision":d,"reason":"r"}});
         assert!(authority_admits(&ok("ALLOW"), "install-1").is_ok());
         for d in ["DENY", "ASK", "ALLOW_WITH_LIMITS"] {

@@ -22,6 +22,8 @@ import {
   KERNEL_RESOLVE_PATH,
   kernelAutonomyPutLevel,
   mintAutonomyPresenceProof,
+  osInstallPresenceProof,
+  osInstallTarget,
   mintPresenceProof,
   PRESENCE_CONFIRM_LIMIT,
   PRESENCE_CONFIRM_WINDOW_MS,
@@ -256,5 +258,42 @@ describe('autonomy level change presence proof (D2-15e)', () => {
     expect(presenceSecretFromHumanProof('desktop:')).toBeNull();
     expect(presenceSecretFromHumanProof(SECRET)).toBeNull();
     expect(presenceSecretFromHumanProof(null)).toBeNull();
+  });
+});
+
+describe('AllternitOS install presence proof (D10)', () => {
+  const body = (o: unknown) => new TextEncoder().encode(JSON.stringify(o)).buffer as ArrayBuffer;
+  const OSP1 = `osp1.acct_0123456789abcdef.1800000000.1800000060.00112233445566778899aabbccddeeff.${'ab'.repeat(64)}`;
+
+  it('reads the bare disk name from the person POST only', () => {
+    expect(osInstallTarget('POST', '/api/v1/os/install', body({ target: 'nvme0n1', passphrase: 'x' }))).toBe('nvme0n1');
+    expect(osInstallTarget('POST', '/api/v1/os/install', body({ target: '/dev/sdb' }))).toBe('sdb');
+    expect(osInstallTarget('POST', '/api/v1/os/install', body({ target: '../sda' }))).toBeNull();
+    expect(osInstallTarget('GET', '/api/v1/os/install', body({ target: 'nvme0n1' }))).toBeNull();
+    expect(osInstallTarget('POST', '/api/v1/os/install/disks', body({ target: 'nvme0n1' }))).toBeNull();
+    expect(osInstallTarget('POST', '/api/v1/os/install', undefined)).toBeNull();
+  });
+
+  it('asks for a proof bound to os.install:<disk> and binds the HMAC half to the same value', async () => {
+    const seen: (string | undefined)[] = [];
+    const out = await osInstallPresenceProof({
+      secret: SECRET,
+      target: 'nvme0n1',
+      check: async (_reason, bound) => { seen.push(bound); return { ok: true, method: 'os-passcode', osProof: OSP1 }; },
+      nowUnix: () => 1_800_000_000,
+    });
+    expect(seen).toEqual(['os.install:nvme0n1']);
+    expect(out).toEqual({
+      kind: 'proof',
+      method: 'os-passcode',
+      proof: `${mintAutonomyPresenceProof(SECRET, 'POST', '/api/v1/os/install', 'os.install:nvme0n1', 1_800_000_060)}~${OSP1}`,
+    });
+  });
+
+  it('refuses on cancel, and sends no proof without the device passcode', async () => {
+    const cancelled = await osInstallPresenceProof({ secret: SECRET, target: 'sda', check: async () => ({ ok: false, reason: 'cancelled', detail: 'no' }) });
+    expect(cancelled.kind).toBe('refused');
+    const touch = await osInstallPresenceProof({ secret: SECRET, target: 'sda', check: async () => ({ ok: true, method: 'touch-id' }) });
+    expect(touch.kind).toBe('no-proof');
   });
 });

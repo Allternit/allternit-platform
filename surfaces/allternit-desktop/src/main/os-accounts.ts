@@ -95,8 +95,11 @@ export interface OsAccounts {
   list(): Promise<AccountResult<{ accounts: AccountSummary[] }>>;
   create(passcode: unknown, name?: unknown): Promise<AccountResult<{ account_id: string; name: string; created_at: number; person_proof: PersonProof | null }>>;
   verify(passcode: unknown, accountId?: unknown): Promise<AccountResult<{ account_id: string; person_proof: PersonProof }>>;
-  /** A live osp1 proof for one presence check: cached, or asked of the person. */
-  presence(reason: string): Promise<OsPasscodePresence>;
+  /**
+   * A live osp1 proof for one presence check: cached, or asked of the person. With `bound`
+   * (D10, `os.install:<disk>`) the person is always asked and the proof is bound to that value.
+   */
+  presence(reason: string, bound?: string): Promise<OsPasscodePresence>;
   /** The renderer dismissed passcode prompt `id`. */
   cancelPasscode(id: unknown): void;
   setKeyboardLayout(layout: unknown): { ok: true } | { ok: false; reason: string };
@@ -114,21 +117,22 @@ export function createOsAccounts(deps: {
   const keyboardFile = deps.keyboardFile ?? OS_KEYBOARD_FILE;
   const waitMs = deps.waitMs ?? PASSCODE_WAIT_MS;
   let cached: PersonProof | null = null;
-  let waiting: { id: string; resolve: (r: OsPasscodePresence) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let waiting: { id: string; bound?: string; resolve: (r: OsPasscodePresence) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   let seq = 0;
 
   const live = (p: PersonProof | null): p is PersonProof => !!p && p.expires_at - nowSecs() >= PROOF_MIN_LEFT_SECS;
 
   /** A new proof: hand it to a waiting presence check, else keep it for the next one. */
-  const offer = (p: PersonProof) => {
-    if (waiting) {
+  const offer = (p: PersonProof, bound?: string) => {
+    if (waiting && waiting.bound === bound) {
       const w = waiting;
       waiting = null;
       clearTimeout(w.timer);
       w.resolve({ ok: true, proof: p.proof });
       return;
     }
-    cached = p;
+    // A bound proof is good for its one action only: never kept for another check.
+    if (!bound) cached = p;
   };
 
   const list: OsAccounts['list'] = async () => {
@@ -153,12 +157,16 @@ export function createOsAccounts(deps: {
       if (all.accounts.length !== 1) return { ok: false, reason: all.accounts.length === 0 ? 'unknown_account' : 'account_required' };
       account = all.accounts[0].account_id;
     }
+    // A passcode typed for a bound request (an install) gets a proof bound to that action.
+    const bound = waiting?.bound;
     try {
-      const body = await deps.client.call('account.verify', { account_id: account, passcode });
+      const req: Record<string, unknown> = { account_id: account, passcode };
+      if (bound) req.bound = bound;
+      const body = await deps.client.call('account.verify', req);
       if (body.decision !== 'ALLOW') return deny(body);
       const proof = asProof(body.person_proof);
       if (!proof) return { ok: false, reason: 'bad_response' };
-      offer(proof);
+      offer(proof, bound);
       return { ok: true, account_id: account, person_proof: proof };
     } catch (error) {
       return failure(error);
@@ -189,8 +197,8 @@ export function createOsAccounts(deps: {
     }
   };
 
-  const presence: OsAccounts['presence'] = async (reason) => {
-    if (live(cached)) {
+  const presence: OsAccounts['presence'] = async (reason, bound) => {
+    if (!bound && live(cached)) {
       const p = cached;
       cached = null;
       return { ok: true, proof: p.proof };
@@ -204,7 +212,7 @@ export function createOsAccounts(deps: {
         waiting = null;
         resolve({ ok: false, reason: 'cancelled', detail: 'The passcode was not entered in time.' });
       }, waitMs);
-      waiting = { id, resolve, timer };
+      waiting = bound ? { id, bound, resolve, timer } : { id, resolve, timer };
       if (!deps.requestPasscode({ id, reason })) {
         clearTimeout(timer);
         waiting = null;

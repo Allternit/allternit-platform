@@ -153,6 +153,20 @@ pub fn verify_autonomy_in(mode: &OsMode, secret: &str, proof: &str, method: &str
     crate::auth::constant_time_eq(mac, &autonomy_mac_hex(secret, method, path, level, expires))
 }
 
+/// D10 install gate: in the AllternitOS image only, `<v1 HMAC>~<osp1>` where the HMAC half is
+/// bound to `method` + `path` + `bound` (same MAC as [`verify_autonomy_in`]) and the osp1 half is
+/// a person proof bound to the same `bound` value ([`os_person::verify_bound`]). Returns the osp1
+/// half, which the caller hands on to os/authority (through PID 1) to be redeemed once.
+pub fn verify_bound_person_in(mode: &OsMode, secret: &str, proof: &str, method: &str, path: &str, bound: &str, now: i64) -> Option<String> {
+    let OsMode::On(Some(key)) = mode else {
+        return None;
+    };
+    let (hmac, person) = proof.trim().split_once(SEPARATOR)?;
+    os_person::verify_bound(person, key, now, bound)?;
+    let (expires, mac) = live_parts(hmac, now)?;
+    crate::auth::constant_time_eq(mac, &autonomy_mac_hex(secret, method, path, bound, expires)).then(|| person.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

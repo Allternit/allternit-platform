@@ -57,7 +57,7 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, osInstallPresenceProof, osInstallPresenceRefusal, osInstallTarget, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
 import { createOsAccounts, machineIdFromSession, OS_ACCOUNT_IPC, toRendererCreate, toRendererVerify } from './os-accounts.js';
 import { createAuthorityClient } from './os-authority-client.js';
 import { officeEngineManager } from './office-engine-manager.js';
@@ -126,7 +126,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
-import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
+import { isOsHost, OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -3525,6 +3525,23 @@ app.whenReady().then(async () => {
         else log.info(`[Protocol] Machine-control ${machineChange.event} sent without a presence proof`);
       }
 
+      // D10 (step 144a): installing AllternitOS onto a disk (POST /api/v1/os/install
+      // from the person window, OS host). Main asks for the device passcode and gets
+      // an osp1 proof bound to os.install:<bare disk name>; the HMAC half is bound to
+      // the same value. Without a passcode prompt the POST goes on without a proof and
+      // allternit-api answers 403 person_required (with a receipt).
+      const installTarget = personWindow && isOsHost() ? osInstallTarget(request.method, url.pathname, requestBody) : null;
+      const installSecret = installTarget ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (installTarget && installSecret) {
+        const outcome = await osInstallPresenceProof({ secret: installSecret, target: installTarget });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] OS install refused: presence ${outcome.result.reason}`);
+          return osInstallPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] OS install sent without a presence proof: ${outcome.detail}`);
+      }
+
       deleteCheck();
       const response = await fetch(targetUrl, {
         method: request.method,
@@ -4247,7 +4264,7 @@ if (osHostPlan.osHost) {
       return true;
     },
   });
-  setOsPasscodePresence((reason) => osAccounts.presence(reason));
+  setOsPasscodePresence((reason, bound) => osAccounts.presence(reason, bound));
   const fromMain = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
     Boolean(mainWindow && !mainWindow.isDestroyed() && BrowserWindow.fromWebContents(event.sender) === mainWindow);
   const refused = { ok: false as const, reason: 'refused' };

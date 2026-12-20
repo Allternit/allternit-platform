@@ -15,6 +15,12 @@ pub const DESKTOP_UID: u32 = 903;
 pub const PEER_NOT_ALLOWED: &str = "peer_not_allowed";
 
 /// True when a peer with this uid may call `account.*`. An unknown peer (no credentials) is refused.
+/// Who may ask for an `admit` (D10): root only, i.e. allternit-install started by PID 1 through
+/// init.sock. The desktop uid gets a bound proof from `account.verify` but can never redeem it.
+pub fn may_admit(uid: Option<u32>) -> bool {
+    uid == Some(0)
+}
+
 pub fn may_use_accounts(uid: Option<u32>) -> bool {
     matches!(uid, Some(0) | Some(DESKTOP_UID))
 }

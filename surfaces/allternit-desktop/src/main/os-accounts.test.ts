@@ -32,7 +32,8 @@ function authority() {
       const a = accounts.find((x) => x.account_id === body.account_id);
       if (!a) return { decision: 'DENY', reason: 'unknown_account' };
       if (a.passcode !== body.passcode) return { decision: 'DENY', reason: 'wrong_passcode', retry_after_secs: 2 };
-      return { decision: 'ALLOW', account_id: a.account_id, person_proof: proofFor(a.account_id) };
+      const proof = proofFor(a.account_id);
+      return { decision: 'ALLOW', account_id: a.account_id, person_proof: typeof body.bound === 'string' ? { ...proof, bound: body.bound } : proof };
     },
   };
   return { client, calls, accounts };
@@ -123,6 +124,27 @@ describe('os_passcode presence', () => {
     expect(await pending).toMatchObject({ ok: false, reason: 'cancelled' });
 
     expect(await setup({ window: false }).accounts.presence('approve')).toMatchObject({ ok: false, reason: 'unavailable' });
+  });
+});
+
+describe('os_passcode presence bound to one action (D10 install)', () => {
+  it('always asks, sends bound to account.verify, and never caches the bound proof', async () => {
+    const { accounts, prompts, auth } = setup();
+    const calls = auth.calls;
+    await accounts.create('1234');
+    // A cached plain proof is not used for a bound request: the person is asked.
+    const pending = accounts.presence('erase the disk nvme0n1 and install AllternitOS on it', 'os.install:nvme0n1');
+    await Promise.resolve();
+    expect(prompts).toHaveLength(1);
+    await accounts.verify('1234');
+    expect(await pending).toMatchObject({ ok: true, proof: expect.stringMatching(/^osp1\./) });
+    const verifies = calls.filter((c) => c.call === 'account.verify');
+    expect(verifies[verifies.length - 1].body).toMatchObject({ bound: 'os.install:nvme0n1' });
+    expect(verifies[verifies.length - 1].body.passcode).toBe('1234');
+    // A later plain verify is not bound, and the bound proof was not kept for it.
+    await accounts.verify('1234');
+    const after = calls.filter((c) => c.call === 'account.verify');
+    expect(after[after.length - 1].body.bound).toBeUndefined();
   });
 });
 
