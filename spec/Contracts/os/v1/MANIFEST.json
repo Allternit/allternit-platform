@@ -269,6 +269,20 @@
       "kind": "type",
       "schema_version": "1.0.0",
       "source": "CONTRACT.md 3.6"
+    },
+    {
+      "file": "device-account.schema.json",
+      "def": "DeviceAccountRequestV1",
+      "kind": "message",
+      "schema_version": "1.0.0",
+      "source": "PLAN-2026-12-19 D8 (step 125)"
+    },
+    {
+      "file": "device-account.schema.json",
+      "def": "DeviceAccountResultV1",
+      "kind": "message",
+      "schema_version": "1.0.0",
+      "source": "PLAN-2026-12-19 D8 (step 125)"
     }
   ],
   "files": {
@@ -277,6 +291,7 @@
     "generated/rust/src/lib.rs": "sha256:8930074a5da91d28c2cc68a0d4a8803534f9fb26bee864bcdacc7dfd0e330750",
     "generated/ts/os-contracts.d.ts": "sha256:a260829f42714136c3d8889ccd04a1b314e50c5e4deda6d1a0ba9a0fb53bcb3b",
     "schemas/authority.schema.json": "sha256:054c4df8e55b357e39a3d564bd4deddab660b7718677a8e0b30678083c7bab81",
+    "schemas/device-account.schema.json": "sha256:4af555ffdd8fa5eb0567a9fc8662f4c506e17c660ef1fd28a289b8ed51f0cfaa",
     "schemas/inbox.schema.json": "sha256:5751a69d86ff88ffaec6105c04b49d9f60af5e1a354332fabca315d4084586c1",
     "schemas/shell.schema.json": "sha256:6094f1afd393261129a6beaa47d9d01e9ea6c5ef5124b0c5b9269ee4466d9504"
   },
