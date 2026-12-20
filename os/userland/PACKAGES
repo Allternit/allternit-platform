@@ -89,7 +89,6 @@ prune dpkg
 prune apt
 prune systemd
 prune udev
-prune libsystemd-shared
 prune systemd-sysv
 prune systemd-timesyncd
 prune init-system-helpers
