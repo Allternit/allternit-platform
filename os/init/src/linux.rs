@@ -5,6 +5,7 @@ use allternit_init::luks;
 use allternit_init::manifest;
 use allternit_init::secureboot;
 use allternit_init::slot::{self, BootState};
+use allternit_init::tpm::{self, Source};
 use allternit_init::verity::{self, Slot, Verity};
 use libc::{c_int, c_void};
 use std::ffi::CString;
@@ -19,12 +20,20 @@ use std::time::{Duration, Instant};
 const CONFIG_PATH: &str = "/etc/allternit/init.toml";
 const AUTH_SOCK: &str = "/run/allternit/authority.sock";
 const READY_LINE: &str = "ALLTERNIT-OS READY kernel-interface=1";
-/// TEST ONLY: the LUKS2 volume key of the state partition, baked into the initramfs by
-/// mkimage.sh. Anyone with the disk image has it. TODO(hardware): TPM-sealed key (needs a
-/// real TPM and PCR 7 policy; CI has none), then this file goes away.
+/// TEST ONLY: the LUKS2 volume key of the state partition, baked into dev/CI initramfs images
+/// by mkimage.sh. Anyone with the disk image has it. `mkimage --release` leaves it out and
+/// writes RELEASE_MARKER instead; a release initramfs never uses it (step 146).
 const STATE_KEY: &str = "/etc/allternit/TEST-ONLY-state.key";
+/// Written by `mkimage --release`: no TEST key path in this image.
+const RELEASE_MARKER: &str = "/etc/allternit/release";
 /// Device-mapper name of the opened state partition.
 const STATE_DM: &str = "state";
+/// Device-mapper name of keyslot 0's area while the recovery passphrase is checked.
+const KEYSLOT_DM: &str = "state-keyslot";
+/// Recovery passphrase tries, and how long each waits for input (seconds; CI: 5).
+const RECOVERY_TRIES: u32 = 3;
+const RECOVERY_WAIT: u64 = 120;
+const RECOVERY_WAIT_CI: u64 = 5;
 /// The service whose clean exit means "the shell answered its first tool call" (it prints
 /// `shell-tool-call ok` and exits 0 only then). That confirms the running slot.
 /// TODO: a long-running shell will report health over the authority socket instead.
@@ -172,7 +181,13 @@ fn set_hostname(name: &str) {
     }
 }
 
-fn mount_state(cfg: &Config, key: Option<&[u8]>) -> bool {
+/// Key sources read while the initramfs is still the root.
+struct StateKeys {
+    test_key: Option<Vec<u8>>,
+    release: bool,
+}
+
+fn mount_state(cfg: &Config, keys: &StateKeys, esp: bool) -> bool {
     let Some(dev) = &cfg.state_device else { return false };
     if !std::path::Path::new(dev).exists() {
         log(&format!("no state partition at {dev}, running without state"));
@@ -180,20 +195,9 @@ fn mount_state(cfg: &Config, key: Option<&[u8]>) -> bool {
     }
     let mut src = dev.clone();
     if is_luks_dev(dev) {
-        let Some(key) = key else {
-            say!("state: luks open FAIL (no key at {STATE_KEY} in the initramfs)");
-            return false;
-        };
-        match open_luks(dev, key) {
-            Ok(node) => {
-                say!("state: luks open ok");
-                let _ = std::io::stdout().flush();
-                src = node;
-            }
-            Err(e) => {
-                say!("state: luks open FAIL ({e})");
-                return false;
-            }
+        match unlock_state(dev, keys, esp) {
+            Some(node) => src = node,
+            None => return false,
         }
     } else {
         log(&format!("state partition {dev} is not LUKS2 (unencrypted image?)"));
@@ -724,20 +728,283 @@ fn open_verity(v: &Verity) -> Result<String, String> {
 
 // --- LUKS2 state partition (plan step 30b) ---------------------------------------------
 
+/// Step 146: get the state key in `tpm::unlock_order` and open the state with it. Prints
+/// `state: luks open ok` only after a key passed the LUKS2 digest and dm-crypt showed ext4.
+fn unlock_state(dev: &str, keys: &StateKeys, esp: bool) -> Option<String> {
+    let blob = if esp { std::fs::read(format!("{}/{}", slot::ESP_MOUNT, tpm::BLOB_PATH)).ok() } else { None };
+    let has_tpm = blob.is_some() && wait_for_path(tpm::DEVICE, 3);
+    if blob.is_some() && !has_tpm {
+        println!("state: tpm not found (the state key is sealed on the ESP); recovery passphrase needed");
+    }
+    let facts = tpm::UnlockFacts { blob: blob.is_some(), tpm: has_tpm, test_key: keys.test_key.is_some(), release: keys.release };
+    for source in tpm::unlock_order(facts) {
+        match source {
+            Source::Tpm => match unseal_state_key(blob.as_deref().unwrap_or(&[])) {
+                Ok(mut key) => {
+                    println!("state: tpm unseal ok");
+                    let opened = open_luks(dev, &key);
+                    key.fill(0);
+                    match opened {
+                        Ok(node) => return Some(opened_ok(node)),
+                        Err(e) => println!("state: luks open FAIL ({e})"),
+                    }
+                }
+                Err(TpmFail::Policy) => println!("state: tpm policy mismatch"),
+                Err(TpmFail::Other(e)) => println!("state: tpm unseal FAIL ({e})"),
+            },
+            Source::TestKey => {
+                let key = keys.test_key.as_deref().unwrap_or(&[]);
+                match open_luks(dev, key) {
+                    Ok(node) => return Some(opened_ok(node)),
+                    Err(e) => println!("state: luks open FAIL ({e})"),
+                }
+            }
+            Source::Recovery => return recovery(dev),
+        }
+        let _ = std::io::stdout().flush();
+    }
+    None
+}
+
+fn opened_ok(node: String) -> String {
+    println!("state: luks open ok");
+    let _ = std::io::stdout().flush();
+    node
+}
+
+enum TpmFail {
+    /// TPM_RC_POLICY_FAIL: PCR 7 is not what the key was sealed under.
+    Policy,
+    Other(String),
+}
+
+fn urandom(n: usize) -> Result<Vec<u8>, String> {
+    let mut b = vec![0u8; n];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("/dev/urandom: {e}"))?;
+    Ok(b)
+}
+
+/// Unseal `allternit/state.tpm2`; returns the volume key (the caller wipes it). Also prints
+/// the NV rollback floor when the blob has a counter.
+fn unseal_state_key(raw: &[u8]) -> Result<Vec<u8>, TpmFail> {
+    let blob = tpm::Blob::decode(raw).map_err(TpmFail::Other)?;
+    let mut dev = tpm::Device::open().map_err(|e| TpmFail::Other(e.to_string()))?;
+    let nonce = urandom(32).map_err(TpmFail::Other)?;
+    let mut payload = match tpm::unseal_blob(&mut dev, &blob, &nonce) {
+        Ok(p) => p,
+        Err(e) if e.is_policy_fail() => return Err(TpmFail::Policy),
+        Err(e) => return Err(TpmFail::Other(e.to_string())),
+    };
+    let split = tpm::split_payload(&payload, payload.len().saturating_sub(8));
+    payload.fill(0);
+    let (key, base) = split.map_err(TpmFail::Other)?;
+    if blob.nv_index != 0 {
+        match tpm::nv_read_counter(&mut dev, blob.nv_index) {
+            Ok(Some(now)) => match tpm::rollback_floor(base, now) {
+                Some(floor) => println!("tpm: rollback floor={floor}"),
+                None => println!("tpm: rollback counter is below its sealed base (counter replaced?)"),
+            },
+            Ok(None) => println!("tpm: rollback counter was never incremented"),
+            Err(e) => println!("tpm: rollback counter unreadable ({e})"),
+        }
+    }
+    Ok(key)
+}
+
+/// Ask for the keyslot 0 passphrase on tty0 (and the console, for serial-only machines),
+/// RECOVERY_TRIES times. Each try derives the argon2id slot key, decrypts the keyslot area
+/// through dm-crypt, AF-merges the volume key and checks it against the LUKS2 digest.
+fn recovery(dev: &str) -> Option<String> {
+    let hdr = match read_luks_header(dev) {
+        Ok(h) => h,
+        Err(e) => {
+            println!("state: recovery not possible ({e}); running without state");
+            return None;
+        }
+    };
+    let ks = match luks::keyslot(&hdr) {
+        Ok(k) => k,
+        Err(e) => {
+            println!("state: recovery not possible ({e}); running without state");
+            return None;
+        }
+    };
+    let ci = std::fs::read_to_string("/proc/cmdline").map_or(false, |c| c.split_whitespace().any(|w| w == "allternit.ci=1"));
+    let wait = if ci { RECOVERY_WAIT_CI } else { RECOVERY_WAIT };
+    println!("state: recovery passphrase needed (tty0, {RECOVERY_TRIES} tries)");
+    let _ = std::io::stdout().flush();
+    let tty = Prompt::open();
+    for n in 1..=RECOVERY_TRIES {
+        let Some(mut pass) = tty.read_secret(&format!("AllternitOS state recovery passphrase (try {n}/{RECOVERY_TRIES}): "), wait) else {
+            println!("state: recovery passphrase: no input (try {n}/{RECOVERY_TRIES})");
+            continue;
+        };
+        let key = recover_key(dev, &hdr, &ks, &pass);
+        pass.fill(0);
+        match key {
+            Ok(mut k) => {
+                println!("state: recovery passphrase ok");
+                let opened = open_luks(dev, &k);
+                k.fill(0);
+                match opened {
+                    Ok(node) => return Some(opened_ok(node)),
+                    Err(e) => println!("state: luks open FAIL ({e})"),
+                }
+            }
+            Err(_) => println!("state: recovery passphrase wrong (try {n}/{RECOVERY_TRIES})"),
+        }
+        let _ = std::io::stdout().flush();
+    }
+    println!("state: recovery FAIL; running without state");
+    None
+}
+
+/// The volume key from keyslot 0 and `pass`, checked against the digest. Wipes everything
+/// but the returned key (which the caller wipes).
+fn recover_key(dev: &str, hdr: &[u8], ks: &luks::Keyslot, pass: &[u8]) -> Result<Vec<u8>, String> {
+    let mut slot_key = ks.derive(pass)?;
+    let table = ks.table(dev, &slot_key);
+    slot_key.fill(0);
+    let (sectors, params) = table?;
+    let mut params = params.into_bytes();
+    let made = std::str::from_utf8(&params)
+        .map_err(|e| e.to_string())
+        .and_then(|p| dm_create(KEYSLOT_DM, verity::DM_READONLY_FLAG, sectors, "crypt", p));
+    params.fill(0);
+    let node = made?;
+    let mut material = vec![0u8; ks.material_len()];
+    let read = std::fs::File::open(&node)
+        .and_then(|mut f| f.read_exact(&mut material))
+        .map_err(|e| format!("read keyslot area: {e}"));
+    dm_remove(KEYSLOT_DM);
+    let merged = read.and_then(|_| luks::af_merge(&material, ks.key_size, ks.stripes));
+    material.fill(0);
+    let mut key = merged?;
+    if let Err(e) = luks::verify_key(hdr, &key) {
+        key.fill(0);
+        return Err(e);
+    }
+    Ok(key)
+}
+
+/// tty0 plus the console (fd 0), echo off while a secret is read.
+struct Prompt {
+    fds: Vec<c_int>,
+}
+
+impl Prompt {
+    fn open() -> Prompt {
+        let mut fds = Vec::with_capacity(2);
+        let t = unsafe { libc::open(cstr("/dev/tty0").as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
+        if t >= 0 {
+            fds.push(t);
+        }
+        fds.push(0);
+        Prompt { fds }
+    }
+
+    /// One line with echo off, from whichever fd types first; None on timeout or EOF.
+    fn read_secret(&self, prompt: &str, secs: u64) -> Option<Vec<u8>> {
+        let mut saved: Vec<(c_int, libc::termios)> = Vec::new();
+        for &fd in &self.fds {
+            unsafe {
+                libc::write(fd, prompt.as_ptr() as *const c_void, prompt.len());
+                let mut tio: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(fd, &mut tio) == 0 {
+                    saved.push((fd, tio));
+                    tio.c_lflag &= !(libc::ECHO | libc::ECHONL);
+                    tio.c_lflag |= libc::ICANON;
+                    libc::tcsetattr(fd, libc::TCSANOW, &tio);
+                    libc::tcflush(fd, libc::TCIFLUSH);
+                }
+            }
+        }
+        let line = self.read_line(secs);
+        for (fd, tio) in &saved {
+            unsafe {
+                libc::tcsetattr(*fd, libc::TCSANOW, tio);
+                libc::write(*fd, b"\n".as_ptr() as *const c_void, 1);
+            }
+        }
+        line
+    }
+
+    fn read_line(&self, secs: u64) -> Option<Vec<u8>> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        let mut line: Vec<u8> = Vec::with_capacity(128);
+        let mut from: Option<c_int> = None;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                line.fill(0);
+                return None;
+            }
+            let mut pfds: Vec<libc::pollfd> = self
+                .fds
+                .iter()
+                .filter(|&&fd| from.map_or(true, |f| f == fd))
+                .map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
+                .collect();
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, left.as_millis().min(i32::MAX as u128) as c_int) };
+            if rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            if rc <= 0 {
+                line.fill(0);
+                return None;
+            }
+            let Some(ready) = pfds.iter().find(|p| p.revents & (libc::POLLIN | libc::POLLHUP) != 0).map(|p| p.fd) else {
+                continue;
+            };
+            let mut buf = [0u8; 256];
+            let n = unsafe { libc::read(ready, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+            if n <= 0 {
+                buf.fill(0);
+                line.fill(0);
+                return None;
+            }
+            from = Some(ready);
+            let got = &buf[..n as usize];
+            let stop = got.iter().position(|&b| b == b'\n' || b == b'\r');
+            line.extend_from_slice(&got[..stop.unwrap_or(got.len())]);
+            buf.fill(0);
+            if stop.is_some() || line.len() > 1024 {
+                return Some(line);
+            }
+        }
+    }
+}
+
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        for &fd in &self.fds {
+            if fd > 2 {
+                unsafe { libc::close(fd) };
+            }
+        }
+    }
+}
+
 fn is_luks_dev(dev: &str) -> bool {
     let mut b = [0u8; 8];
     std::fs::File::open(dev).and_then(|mut f| f.read_exact(&mut b)).is_ok() && luks::is_luks(&b)
 }
 
-/// Open the LUKS2 state partition with dm-crypt (TEST ONLY key from the initramfs), after
+/// Open the LUKS2 state partition with dm-crypt (key from the TPM, the TEST key or recovery), after
 /// checking the key against the LUKS2 digest, and check that an ext4 superblock is behind it.
-fn open_luks(dev: &str, key: &[u8]) -> Result<String, String> {
+fn read_luks_header(dev: &str) -> Result<Vec<u8>, String> {
     let mut f = std::fs::File::open(dev).map_err(|e| format!("open {dev}: {e}"))?;
     let mut hdr = vec![0u8; luks::BIN_HEADER];
     f.read_exact(&mut hdr).map_err(|e| format!("read LUKS header: {e}"))?;
     let size = luks::header_size(&hdr)? as usize;
     hdr.resize(size, 0);
     f.read_exact(&mut hdr[luks::BIN_HEADER..]).map_err(|e| format!("read LUKS2 JSON: {e}"))?;
+    Ok(hdr)
+}
+
+fn open_luks(dev: &str, key: &[u8]) -> Result<String, String> {
+    let hdr = read_luks_header(dev)?;
+    let mut f = std::fs::File::open(dev).map_err(|e| format!("open {dev}: {e}"))?;
     let seg = luks::parse(&hdr)?;
     // Step 31: the key must match the LUKS2 digest before dm-crypt is set up.
     luks::verify_key(&hdr, key)?;
@@ -1064,8 +1331,13 @@ pub fn run() {
     log(&format!("coldplug: gave group video {granted} backlight/rfkill files"));
     report_secure_boot();
     link_partition_aliases();
-    // Read the TEST ONLY state key and the update public key while the initramfs is the root.
-    let state_key = std::fs::read(STATE_KEY).ok();
+    // Read the TEST ONLY state key (dev/CI images only) and the update public key while the
+    // initramfs is the root.
+    let release = std::path::Path::new(RELEASE_MARKER).exists();
+    if release && std::path::Path::new(STATE_KEY).exists() {
+        log("release image carries a TEST ONLY state key file: ignored");
+    }
+    let mut keys = StateKeys { test_key: if release { None } else { std::fs::read(STATE_KEY).ok() }, release };
     let pubkey = std::fs::read(manifest::PUBKEY_PATH).ok();
     let mut booted = boot_slot(pubkey.as_deref());
     let mut cfg = match std::fs::read_to_string(CONFIG_PATH) {
@@ -1085,8 +1357,8 @@ pub fn run() {
         }
     }
     set_hostname(&cfg.hostname);
-    let state_mounted = mount_state(&cfg, state_key.as_deref());
-    if let Some(mut k) = state_key {
+    let state_mounted = mount_state(&cfg, &keys, booted.esp);
+    if let Some(k) = keys.test_key.as_mut() {
         k.fill(0);
     }
     prepare_run_dirs(&cfg);

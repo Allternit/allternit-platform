@@ -48,7 +48,8 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 1. Mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run` (tmpfs).
 2. Open `/dev/console` as stdio and set `ttyS0` to 115200 8N1.
 2b. System slot (steps 30a, 30b). If the kernel command line names `allternit.slot=<a|b>`
-   (the default slot), read the TEST ONLY state key from the initramfs, mount the ESP
+   (the default slot), read the TEST ONLY state key from the initramfs (dev/CI images only;
+   not in `mkimage --release`), mount the ESP
    (`/dev/vda1`, vfat) at `/run/esp`, read the A/B boot state `/run/esp/allternit/bootstate`
    (see "A/B slots and updates") and pick the slot; print
    `secureboot: enabled|disabled|unknown` (first line, from the EFI variable) and
@@ -63,9 +64,10 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
    boot): stay on the initramfs.
 3. Read `/etc/allternit/init.toml` (compiled-in default if absent), set the hostname.
 4. Mount the state partition at `/state` if the device exists (default `/dev/vda4`, ext4).
-   When it starts with a LUKS2 header (step 30b), PID 1 parses the header, loads a
-   dm-crypt table (`/dev/mapper/state`) with the TEST ONLY volume key, checks for an ext4
-   superblock behind it, prints `state: luks open ok`, then mounts it.
+   When it starts with a LUKS2 header (step 30b), PID 1 gets the volume key (TPM unseal, the
+   TEST key in dev images, or the recovery passphrase: see "State key: TPM and recovery"),
+   checks it against the LUKS2 digest, loads a dm-crypt table (`/dev/mapper/state`), checks for
+   an ext4 superblock behind it, prints `state: luks open ok`, then mounts it.
 5. Start services in `after` order: `authority`, `model`, `shell`.
 6. Self-check: one `check` that must be allowed, one (class `money`) that must be
    denied. On success init prints `kernel-check ok`, then exactly
@@ -191,9 +193,68 @@ initramfs at `/etc/allternit/TEST-ONLY-state.key`. The initramfs is inside the U
 unencrypted ESP, so anyone with the disk image can open the state partition. Never ship an
 image built this way to a user. Step 31: PID 1 checks the key against the LUKS2 digest
 (PBKDF2-HMAC-SHA256 from the header JSON, `luks.rs`) before dm-crypt is set up and prints
-`state: luks digest ok`; the ext4 superblock check stays as a second guard. TODO(hardware):
-seal the key to the TPM (PCR 7 policy) on real hardware and remove the baked key; CI has no
-TPM, so this is documented, not built.
+`state: luks digest ok`; the ext4 superblock check stays as a second guard. Step 146:
+`mkimage --release` leaves the TEST key out (see "State key: TPM and recovery").
+
+## State key: TPM and recovery (step 146)
+
+An installed disk's state has a fresh random volume key (allternit-install). Two things open it:
+
+1. **The TPM.** After writing the LUKS2 header, the installer seals the volume key to the TPM
+   (`/dev/tpmrm0`, hand-encoded TPM2 commands in `init/src/tpm.rs`, no TSS library):
+   - storage root key from CreatePrimary under the owner hierarchy, recreated at every boot
+     from one fixed template (ECC NIST P-256, AES-128-CFB, restricted decrypt,
+     `0x00030472` attributes, empty unique), so nothing is persisted in the TPM;
+   - a trial policy session with PolicyPCR on **PCR 7** (sha256 bank: Secure Boot state);
+   - a sealed keyedhash object (fixedTPM, fixedParent, noDA, no userWithAuth, so only the
+     PCR 7 policy can unseal it) holding the volume key plus the NV counter base.
+   The blob (TPM2B private + public, with a small header: magic `ATP2`, version, SRK template,
+   PCR mask, NV index) goes on the ESP at **`allternit/state.tpm2`**. It is not secret: only
+   this TPM, with this PCR 7, can unseal it. Why a file and not a LUKS2 token: the installer
+   writes the header once and PID 1 only reads it; a file on the ESP can be replaced on its own
+   (a reseal after a db/dbx update) without rewriting both header copies and their seqid and
+   checksums, and the header JSON area stays small.
+2. **The recovery passphrase**: keyslot 0 (argon2id) that the installer always writes. Without a
+   TPM the installer says so on the console and the passphrase is the only way in.
+
+At boot PID 1 tries, in order (`tpm::unlock_order`, unit-tested):
+
+| Situation | Order |
+|---|---|
+| `allternit/state.tpm2` on the ESP and a TPM | TPM unseal, then recovery passphrase |
+| blob on the ESP, no TPM | recovery passphrase (`state: tpm not found ...`) |
+| no blob, dev/CI image (TEST key in the initramfs, no release marker) | TEST key, then recovery |
+| no blob, release image | recovery passphrase |
+
+A sealed disk never falls back to the TEST key. Console lines: `state: tpm unseal ok`; on a
+different PCR 7 (other Secure Boot keys, a changed db/dbx, Secure Boot off) `state: tpm policy
+mismatch`; any other TPM error `state: tpm unseal FAIL (tpm rc 0x...)`. Then `state: recovery
+passphrase needed (tty0, 3 tries)`: PID 1 asks on tty0 (and the console, for serial-only
+machines) with echo off, derives the argon2id slot key with the header's parameters, decrypts
+the keyslot area through a temporary read-only dm-crypt mapping, AF-merges the volume key and
+checks it against the LUKS2 digest. Each try waits 120 s for input (5 s with `allternit.ci=1`).
+After 3 failed tries: `state: recovery FAIL; running without state`. `state: luks open ok` is
+printed only after a key passed the digest and ext4 was found behind dm-crypt. The key and the
+passphrase are never printed or logged.
+
+**Rollback counter.** The installer defines an NV counter index (`0x013A7E01`, owner range,
+counter type, NV_DefineSpace / NV_Increment / NV_Read) and seals its value at install time as
+the base. After an unseal PID 1 prints `tpm: rollback floor=N` (counter minus sealed base).
+Enforcing it (refuse an older version, increment on a newer one) is the updater's job (step 148).
+If the owner hierarchy has a password or NV is full, the seal goes on without a counter.
+
+**Release images.** `mkimage --release` does not put the TEST key in the initramfs and writes
+`/etc/allternit/release`; PID 1 then never takes the TEST key path. The image's own state stays
+closed (it is formatted with the build's TEST key and has no argon2id keyslot); a release install
+writes a fresh state. `--release` refuses `--skip-kernel`. Dev and CI images keep the TEST key.
+
+**Kernel.** The TPM needs the kernel's TPM drivers (`CONFIG_TCG_TPM`, `CONFIG_TCG_TIS`,
+`CONFIG_TCG_CRB`) in `image/kernel/*.config`; they are not there yet (step 147 adds them with
+swtpm in CI). Without them there is no `/dev/tpmrm0` and both sides fall back to the passphrase.
+
+Not checked on a real TPM or swtpm yet: step 147 boots the installed disk with swtpm, expects
+`state: tpm unseal ok`, and a negative boot with a different db key expects `state: tpm policy
+mismatch` and the recovery prompt, never `state: luks open ok`.
 
 ## Provenance, Secure Boot, reproducibility (step 31)
 
@@ -367,10 +428,10 @@ uses a fixed TEST ONLY passphrase in the source (`allternit-ci-TEST-ONLY-install
 the header with `cryptsetup`. `allternit.install=` without `allternit.ci=1` is refused. Never build
 a user image with either flag.
 
-**Until step 146:** PID 1 opens the state with the TEST ONLY volume key baked into the initramfs,
-so it cannot open an installed state (fresh key) yet: the first boot from the disk prints `state:
-luks open FAIL` and runs without `/state`. Step 146 seals the volume key to the TPM and adds the
-recovery-passphrase prompt (this keyslot). The installer binary and `mkfs.ext4` are not in the
+**Step 146:** after the state is written, the installer seals the volume key to the TPM when
+there is one and writes `allternit/state.tpm2` on the new ESP (or removes a copied one when there
+is none); PID 1 unseals it, or asks for this keyslot's passphrase (see "State key: TPM and
+recovery"). The installer binary and `mkfs.ext4` are not in the
 system slot yet (step 143's mkimage change). Real hardware: not checked.
 
 ## Accounts
