@@ -1,6 +1,8 @@
 //! Kernel command-line switches for the Asterinas spike (plan step 34). Pure logic.
 //!
 //!   allternit.state=none        skip the state partition mount
+//!   allternit.state=tmpfs       mount a tmpfs at /state instead (no LUKS, no TPM); `allternit.live=1`
+//!                               implies it unless `allternit.state=` is set explicitly
 //!   allternit.model=/some/path  point the model service's `-m` at this path
 //!
 //! With neither switch the config is untouched, so the Linux image behaves as before.
@@ -11,7 +13,7 @@ use crate::config::Config;
 pub fn apply(cfg: &mut Config, cmdline: &str) -> bool {
     let mut changed = false;
     for word in cmdline.split_whitespace() {
-        if word == "allternit.state=none" {
+        if word == "allternit.state=none" || word == "allternit.state=tmpfs" {
             cfg.state_device = None;
             changed = true;
         } else if let Some(path) = word.strip_prefix("allternit.model=") {
@@ -29,6 +31,24 @@ pub fn apply(cfg: &mut Config, cmdline: &str) -> bool {
         }
     }
     changed
+}
+
+/// True when /state is a tmpfs: `allternit.state=tmpfs`, or `allternit.live=1` with no
+/// `allternit.state=` word at all (an explicit `none` or `tmpfs` wins). Last `allternit.state=` wins.
+pub fn state_tmpfs(cmdline: &str) -> bool {
+    let mut live = false;
+    let mut explicit: Option<&str> = None;
+    for w in cmdline.split_whitespace() {
+        if w == "allternit.live=1" {
+            live = true;
+        } else if let Some(v) = w.strip_prefix("allternit.state=") {
+            explicit = Some(v);
+        }
+    }
+    match explicit {
+        Some(v) => v == "tmpfs",
+        None => live,
+    }
 }
 
 /// CI only (plan step 141): true when the command line has both `allternit.ci=1` and
@@ -95,6 +115,20 @@ mod tests {
         let mut c = default_config();
         assert!(c.state_device.is_some());
         assert!(apply(&mut c, "rdinit=/sbin/init allternit.state=none"));
+        assert!(c.state_device.is_none());
+    }
+
+    #[test]
+    fn state_tmpfs_semantics() {
+        assert!(state_tmpfs("allternit.state=tmpfs"));
+        assert!(state_tmpfs("allternit.live=1"));
+        assert!(state_tmpfs("allternit.live=1 allternit.state=tmpfs"));
+        assert!(!state_tmpfs("allternit.live=1 allternit.state=none"));
+        assert!(!state_tmpfs("allternit.state=none"));
+        assert!(!state_tmpfs("console=ttyS0"));
+        assert!(!state_tmpfs("allternit.live=10"));
+        let mut c = default_config();
+        assert!(apply(&mut c, "allternit.state=tmpfs"));
         assert!(c.state_device.is_none());
     }
 

@@ -76,8 +76,8 @@
 #                   line (no suspend). Init runs `allternit-update --fetch ci --base URL` once after
 #                   READY and reboots on success. CI images only; qemu-boot.sh --net-update.
 #   --live          step 143: the live-medium image (needs --target pc). UKI command line gets
-#                   allternit.live=1 allternit.state=none (no state partition is opened: nothing
-#                   persists on the medium). The installer + a second UKI for the installed
+#                   allternit.live=1 allternit.state=tmpfs (a tmpfs at /state, no state partition is
+#                   opened: nothing persists on the medium). The installer + a second UKI for the installed
 #                   disk (allternit/install/BOOTX64.EFI on the ESP; same command line without the
 #                   live switches) are on the medium; boot.env gets LIVE=1.
 #   --ci-install    step 143/147, with --live: CI only. Live UKI gets allternit.ci=1
@@ -158,7 +158,7 @@ if [ "$LIVE" -eq 1 ]; then
   [ "$IMG_TARGET" = pc ] || die "--live needs --target pc (NVMe and USB drivers)"
   [ "$DESKTOP" -eq 0 ] || die "--live and --desktop are separate images"
   [ "$CI_FLAGS" -eq 0 ] && [ -z "$NETUPDATE_URL" ] || die "--live cannot be combined with --ci or --ci-net-update"
-  CMDLINE="$CMDLINE allternit.live=1 allternit.state=none"
+  CMDLINE="$CMDLINE allternit.live=1 allternit.state=tmpfs"
   if [ "$CI_INSTALL" -eq 1 ]; then
     CMDLINE="$CMDLINE allternit.ci=1 allternit.install=auto"
     INST_CMDLINE="$INST_CMDLINE allternit.ci=1"
