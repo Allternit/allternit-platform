@@ -691,16 +691,17 @@ jobs:
             echo '- Vulkan on a real GPU (AMD, Intel): not checked (no PC); NVIDIA: held (G-legal)'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).
-      - name: 'Report the "desktop: window shown" line'
+      # Gate since step 127: the pinned Desktop (v1.1.35+) carries the OS host (#3951), which prints this line.
+      - name: 'Gate: "desktop: window shown"'
         if: always()
         run: |
+          grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
           if grep -F 'desktop: window shown' "$AOS/image/serial-desktop.log"; then
             echo "desktop: window shown = yes"
           else
-            echo "desktop: window shown = no (expected until the step 124 Desktop release is pinned)"
+            echo "::error::desktop: window shown missing: the Desktop never mapped its OS host window under cage"
+            exit 1
           fi
-          grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
 
       - name: Upload the screendump and serial log
         if: always()
