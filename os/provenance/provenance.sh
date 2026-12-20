@@ -76,7 +76,9 @@ sbom)
       *) die "sbom: unknown flag $1" ;;
     esac
   done
-  [ -n "$OS_DIR" ] && [ -n "$BIN_DIR" ] || die "sbom needs --os-dir and --bin-dir"
+  if ! [ -n "$OS_DIR" ] || ! [ -n "$BIN_DIR" ]; then
+    die "sbom needs --os-dir and --bin-dir"
+  fi
   SDE=${SOURCE_DATE_EPOCH:-0}
   CREATED=$(date -u -d "@$SDE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$SDE" +%Y-%m-%dT%H:%M:%SZ)
   COMMIT=$(git -C "$OS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
@@ -93,6 +95,7 @@ sbom)
   }
   rel() { jq -nc --arg a "$1" --arg t "$2" --arg b "$3" '{spdxElementId:$a, relationshipType:$t, relatedSpdxElement:$b}' >> "$TMP/rels"; }
 
+  # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
   . "$OS_DIR/image/kernel/VERSION"
   KCFG_SHA=$(sha "$OS_DIR/image/kernel/x86_64-$ITARGET.config")
   KC="config fragment sha256 $KCFG_SHA"
@@ -102,13 +105,17 @@ sbom)
 
   : > "$TMP/lics"
   if [ -n "$FWDIR" ]; then
-    [ -f "$FWDIR/firmware.list" ] && [ -f "$FWDIR/groups.tsv" ] || die "sbom: $FWDIR has no firmware.list / groups.tsv"
+    if ! [ -f "$FWDIR/firmware.list" ] || ! [ -f "$FWDIR/groups.tsv" ]; then
+      die "sbom: $FWDIR has no firmware.list / groups.tsv"
+    fi
+    # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
     ( . "$OS_DIR/image/firmware/LINUX_FIRMWARE"
       pkg SPDXRef-linux-firmware linux-firmware "$FW_TAG" "$FW_SHA256" "-" "kernel.org tarball $FW_URL; only the blobs of the groups below are in the image, xz-compressed, byte-identical to this tag before compression" )
     rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-linux-firmware
     while IFS="$(printf '\t')" read -r grp lic licsha cnt bytes; do
       gsum=$(awk -v g="$grp" '$3 == g {print $1 "  " $2}' "$FWDIR/firmware.list" | sha256sum | cut -d' ' -f1)
       lid="LicenseRef-linux-firmware-$grp"
+      # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
       pkg "SPDXRef-firmware-$grp" "linux-firmware-$grp" "$(. "$OS_DIR/image/firmware/LINUX_FIRMWARE"; echo "$FW_TAG")" "$gsum" "-" "$cnt blobs, $bytes bytes xz-compressed; checksum is sha256 of the sorted 'sha256  path' list; licence file $lic (sha256 $licsha)"
       # licence on the package: declared and concluded are the vendor's redistributable terms
       jq -c --arg id "SPDXRef-firmware-$grp" --arg l "$lid" \
@@ -119,12 +126,14 @@ sbom)
     done < "$FWDIR/groups.tsv"
   fi
 
+  # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
   . "$OS_DIR/model/LLAMA"
   LSUM="-"; [ -z "$LLAMA" ] || [ ! -f "$LLAMA" ] || LSUM=$(sha "$LLAMA")
   pkg SPDXRef-llama-cpp llama.cpp "$LLAMA_TAG" "$LSUM" "pkg:github/ggml-org/llama.cpp@$LLAMA_TAG" "commit $LLAMA_COMMIT; static llama-server build (checksum is the built binary)"
   rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-llama-cpp
 
   if [ -n "$MODEL" ]; then
+    # shellcheck source=/dev/null  # OS_DIR is supplied by the image builder.
     . "$OS_DIR/model/MODEL"
     pkg SPDXRef-model-gguf "$(basename "$MODEL_URL")" "-" "$(sha "$MODEL")" "-" "GGUF model, url $MODEL_URL"
     rel SPDXRef-DOCUMENT DESCRIBES SPDXRef-model-gguf

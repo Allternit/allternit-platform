@@ -27,7 +27,9 @@ fail=0
 fetch_pin() {
   local pin=$1 name url size want file got gsize
   name=$(kv "$pin" NAME); url=$(kv "$pin" URL); size=$(kv "$pin" SIZE); want=$(kv "$pin" SHA256)
-  [ -n "$name" ] && [ -n "$url" ] && [ -n "$size" ] && [ -n "$want" ] || { echo "fetch.sh: bad pin $pin" >&2; exit 2; }
+  if ! [ -n "$name" ] || ! [ -n "$url" ] || ! [ -n "$size" ] || ! [ -n "$want" ]; then
+    echo "fetch.sh: bad pin $pin" >&2; exit 2
+  fi
   file="$CACHE/$name"
   if [ -f "$file" ] && [ "$(sha "$file")" = "$want" ]; then
     echo "cache hit: $name" >&2

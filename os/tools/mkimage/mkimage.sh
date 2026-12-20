@@ -115,10 +115,12 @@ DESKTOP_UID=903
 GID_AUDIO=29; GID_VIDEO=44; GID_INPUT=105; GID_SEAT=106; ID_MESSAGEBUS=107; GID_NETDEV=108
 DESKTOP_TOML="$OS_DIR/desktop/init.desktop.toml"
 if [ "$DESKTOP" -eq 1 ]; then
-  [ -n "$USERLAND" ] && [ -d "$USERLAND/tree" ] && [ -f "$USERLAND/packages.lock" ] \
-    || die "--desktop needs --userland DIR (os/userland/resolve.sh output: DIR/tree, DIR/packages.lock)"
-  [ -n "$DESKTOP_DIR" ] && [ -d "$DESKTOP_DIR/desktop" ] && [ -d "$DESKTOP_DIR/gizzi" ] \
-    || die "--desktop needs --desktop-dir DIR (os/desktop/fetch.sh output: DIR/desktop, DIR/gizzi)"
+  if ! [ -n "$USERLAND" ] || ! [ -d "$USERLAND/tree" ] || ! [ -f "$USERLAND/packages.lock" ]; then
+    die "--desktop needs --userland DIR (os/userland/resolve.sh output: DIR/tree, DIR/packages.lock)"
+  fi
+  if ! [ -n "$DESKTOP_DIR" ] || ! [ -d "$DESKTOP_DIR/desktop" ] || ! [ -d "$DESKTOP_DIR/gizzi" ]; then
+    die "--desktop needs --desktop-dir DIR (os/desktop/fetch.sh output: DIR/desktop, DIR/gizzi)"
+  fi
   USERLAND=$(cd "$USERLAND" && pwd); DESKTOP_DIR=$(cd "$DESKTOP_DIR" && pwd)
   # Pin files are KEY=VALUE, not sourced (INSTALL_DIR has a space).
   DESK_INSTALL=$(sed -n 's/^INSTALL_DIR=//p' "$OS_DIR/desktop/DESKTOP" | head -n1)
@@ -222,7 +224,9 @@ chmod 400 "$ROOT/etc/allternit/TEST-ONLY-state.key"
 # the bzImage's embedded initramfs). The public half goes into the initramfs (PID 1 checks the
 # slot manifests with it; Secure Boot signs it into the UKI) and into the slot image.
 if command -v openssl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-  [ -s "$KEYS/update-sign.pem" ] && [ -s "$KEYS/db.key" ] || sh "$PROV_SH" keygen "$KEYS"
+  if ! [ -s "$KEYS/update-sign.pem" ] || ! [ -s "$KEYS/db.key" ]; then
+    sh "$PROV_SH" keygen "$KEYS"
+  fi
   cp "$KEYS/public/update-pub.key" "$ROOT/etc/allternit/update-pub.key"
   chmod 444 "$ROOT/etc/allternit/update-pub.key"
 else
@@ -369,7 +373,9 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
   command -v cryptsetup >/dev/null 2>&1 || die "cryptsetup not found (cryptsetup-bin): the state partition is LUKS2"
   command -v sbsign >/dev/null 2>&1 || die "sbsign not found (sbsigntool): the UKI is signed for Secure Boot (step 31)"
   command -v jq >/dev/null 2>&1 || die "jq not found: the SBOM and manifests need it (step 31)"
-  [ -s "$KEYS/update-sign.pem" ] && [ -s "$KEYS/public/update-pub.key" ] || die "no TEST signing keys in $KEYS (openssl missing?)"
+  if ! [ -s "$KEYS/update-sign.pem" ] || ! [ -s "$KEYS/public/update-pub.key" ]; then
+    die "no TEST signing keys in $KEYS (openssl missing?)"
+  fi
   SUDO=""
   if [ "$(id -u)" -ne 0 ]; then
     sudo -n true 2>/dev/null || die "the LUKS2 state needs root or passwordless sudo (cryptsetup open)"
@@ -584,7 +590,11 @@ GROUP_EOF
     cat "$data" "$hash" > "$img"
     rm -f "$data" "$hash" "$OUT/verity-$n.txt"
     isha=$(sha256sum "$img" | cut -d' ' -f1); ibytes=$(wc -c < "$img" | tr -d ' ')
-    eval "VERITY_$n=\$root:\$salt:\$blocks; ROOT_$n=\$root; SLOT_MB_$n=\$((DATA_MB + hash_mb)); SHA_$n=\$isha; BYTES_$n=\$ibytes"
+    case "$n" in
+      a) VERITY_a="$root:$salt:$blocks"; ROOT_a=$root; SLOT_MB_a=$((DATA_MB + hash_mb)); SHA_a=$isha; BYTES_a=$ibytes ;;
+      b) VERITY_b="$root:$salt:$blocks"; ROOT_b=$root; SLOT_MB_b=$((DATA_MB + hash_mb)); SHA_b=$isha; BYTES_b=$ibytes ;;
+      *) die "unexpected image slot $n" ;;
+    esac
     say "dm-verity: slot $n root hash $root"
   }
   build_slot a
@@ -625,18 +635,18 @@ GROUP_EOF
   # 4c2. provenance: SBOM + one signed manifest per slot (image sha256, verity root, UKI and
   # SBOM sha256, version). Public files only go in OUT/provenance (that folder is uploaded).
   VERSION_ID="os-$(printf '%s' "$COMMIT" | cut -c1-12)"
-  FW_ARG=""; [ "$IMG_TARGET" != pc ] || FW_ARG="--firmware $FW"
+  FW_ARG=""; [ "$IMG_TARGET" != pc ] || FW_ARG="$FW"
   if [ "$DESKTOP" -eq 1 ]; then
     # Step 121: plus one row per userland lock line and the Desktop + gizzi-code pins.
-    # shellcheck disable=SC2086  # FW_ARG is empty or "--firmware DIR", split on purpose
+
     sh "$PROV_SH" sbom "$PROV_OUT/sbom.spdx.json" --os-dir "$OS_DIR" --bin-dir "$BIN" \
       --target "$IMG_TARGET" ${KB:+--kconfig "$KB/.config"} ${LLAMA:+--llama "$LLAMA"} ${MODEL:+--model "$MODEL"} \
-      $FW_ARG --userland-lock "$USERLAND/packages.lock" \
+      ${FW_ARG:+--firmware "$FW_ARG"} --userland-lock "$USERLAND/packages.lock" \
       --desktop-pin "$OS_DIR/desktop/DESKTOP" --gizzi-pin "$OS_DIR/desktop/GIZZI"
   else
     sh "$PROV_SH" sbom "$PROV_OUT/sbom.spdx.json" --os-dir "$OS_DIR" --bin-dir "$BIN" \
       --target "$IMG_TARGET" ${KB:+--kconfig "$KB/.config"} ${LLAMA:+--llama "$LLAMA"} ${MODEL:+--model "$MODEL"} \
-      $FW_ARG
+      ${FW_ARG:+--firmware "$FW_ARG"}
   fi
   sh "$PROV_SH" manifest "$PROV_OUT" "$KEYS/update-sign.pem" "$VERSION_ID" "$OUT/allternit-os.efi" \
     "$PROV_OUT/sbom.spdx.json" "$VERITY_a" "$SHA_a" "$BYTES_a" "$VERITY_b" "$SHA_b" "$BYTES_b"
@@ -650,7 +660,7 @@ GROUP_EOF
   ESP_MB=64; LUKS_MB=16; STATE_DATA_MB=64
   # pc: the UKI carries the firmware, so the ESP is its size plus room for A/B state and a
   # second UKI during an update.
-  [ "$IMG_TARGET" != pc ] || ESP_MB=$(( $(wc -c < "$OUT/allternit-os.efi") / 1048576 * 2 + 64 ))
+  [ "$IMG_TARGET" != pc ] || ESP_MB=$(( $(wc -c < "$OUT/allternit-os.efi") * 2 / 1048576 + 64 ))
   if [ -n "$MODEL" ]; then
     MODEL_MB=$(( ($(wc -c < "$MODEL") / 1048576) + 1 ))
     STATE_DATA_MB=$((MODEL_MB + 128))

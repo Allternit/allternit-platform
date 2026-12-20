@@ -92,6 +92,7 @@ OUT=$(cd "$OUT" && pwd)
 LOG="$OUT/serial.log"
 # shellcheck disable=SC1091
 . "$OUT/boot.env"
+: "${MODE:?missing MODE in boot.env}"
 export MTOOLS_SKIP_CHECK=1
 MIB=1048576
 
@@ -140,9 +141,12 @@ SB=""
 [ "${SECUREBOOT:-0}" = 1 ] && [ "$MODE" = uki ] && SB="secureboot: enabled|"
 KEYS_PUB="${KEYS_DIR:-$OUT/keys}/public"
 if [ "$DESKTOP_RUN" -eq 1 ]; then
-  [ "$MODE" = uki ] && [ "${DESKTOP:-0}" = 1 ] || { echo "--desktop needs the mkimage --desktop disk (boot.env MODE=uki, DESKTOP=1)" >&2; exit 2; }
-  [ -z "$CORRUPT" ] && [ "$BAD_UPDATE" -eq 0 ] && [ "$REFUSED" -eq 0 ] && [ "$UNSIGNED" -eq 0 ] \
-    || { echo "--desktop is a good boot only" >&2; exit 2; }
+  if ! [ "$MODE" = uki ] || ! [ "${DESKTOP:-0}" = 1 ]; then
+    echo "--desktop needs the mkimage --desktop disk (boot.env MODE=uki, DESKTOP=1)" >&2; exit 2
+  fi
+  if ! [ -z "$CORRUPT" ] || ! [ "$BAD_UPDATE" -eq 0 ] || ! [ "$REFUSED" -eq 0 ] || ! [ "$UNSIGNED" -eq 0 ]; then
+    echo "--desktop is a good boot only" >&2; exit 2
+  fi
   command -v python3 >/dev/null 2>&1 || { echo "--desktop needs python3 (QMP screendump, PNG)" >&2; exit 2; }
 fi
 
@@ -179,8 +183,12 @@ if [ "$REFUSED" -eq 1 ]; then
   if "$UPDATE_BIN" --image "$WORK/new-b.img" --state "$WORK/bootstate" > "$WORK/out.txt" 2>&1; then
     echo "NOT refused as expected: no manifest at all"; FAILED=1
   else
-    cat "$WORK/out.txt"; grep -qF "refusing an unsigned update" "$WORK/out.txt" && echo "refused: no manifest at all" \
-      || { echo "wrong refusal message"; FAILED=1; }
+    cat "$WORK/out.txt"
+    if grep -qF "refusing an unsigned update" "$WORK/out.txt"; then
+      echo "refused: no manifest at all"
+    else
+      echo "wrong refusal message"; FAILED=1
+    fi
   fi
   rm -rf "$WORK"
   echo "boot: refused-update verdict=$([ "$FAILED" -eq 0 ] && echo ok || echo FAIL)"
@@ -189,7 +197,9 @@ if [ "$REFUSED" -eq 1 ]; then
 fi
 
 if [ "$UNSIGNED" -eq 1 ]; then
-  [ "$MODE" = uki ] && [ "${SECUREBOOT:-0}" = 1 ] || { echo "--unsigned-uki needs the UKI disk with Secure Boot (boot.env)" >&2; exit 2; }
+  if ! [ "$MODE" = uki ] || ! [ "${SECUREBOOT:-0}" = 1 ]; then
+    echo "--unsigned-uki needs the UKI disk with Secure Boot (boot.env)" >&2; exit 2
+  fi
   BAD="$OUT/allternit-os-unsigned-uki.img"
   copy_disk "$BAD"
   mcopy -o -i "$(esp "$BAD")" "$UKI_UNSIGNED" ::/EFI/BOOT/BOOTX64.EFI || { echo "boot: could not put the unsigned UKI on the ESP" >&2; exit 2; }
@@ -243,8 +253,9 @@ elif [ "$BAD_UPDATE" -eq 1 ]; then
   mcopy -o -i "$(esp "$BAD")" "$WORK/manifest-b.json" ::/allternit/manifest-b.json || exit 2
   mcopy -o -i "$(esp "$BAD")" "$WORK/manifest-b.sig" ::/allternit/manifest-b.sig || exit 2
   rm -rf "$WORK"
-  grep -q '^active=b' "$OUT/bootstate.update" && grep -q '^confirmed=0' "$OUT/bootstate.update" \
-    || { echo "boot: updater did not set b active + unconfirmed" >&2; cat "$OUT/bootstate.update"; exit 1; }
+  if ! grep -q '^active=b' "$OUT/bootstate.update" || ! grep -q '^confirmed=0' "$OUT/bootstate.update"; then
+    echo "boot: updater did not set b active + unconfirmed" >&2; cat "$OUT/bootstate.update"; exit 1
+  fi
   mcopy -o -i "$(esp "$BAD")" "$OUT/bootstate.update" ::/allternit/bootstate || exit 2
   rm -f "$NEW_B" "$OUT/bootstate.update"
   DISK=$BAD
