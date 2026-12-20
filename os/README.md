@@ -265,6 +265,31 @@ the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmp
 libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
 copies its console status lines to `/run/allternit/boot.log`.
 
+## Desktop image (steps 117–121)
+
+`mkimage --desktop --userland DIR --desktop-dir DIR` builds the image that boots into D2. Without
+`--desktop` the image is unchanged.
+
+- **Layers in both system slots:** the pinned Debian 13 userland (`os/userland/resolve.sh` output; no
+  dpkg, apt, perl or systemd; `packages.lock` pins every .deb by sha256), the released Allternit
+  Desktop for Linux (`os/desktop/DESKTOP`, installed at `/opt/Allternit Desktop/`) and gizzi-code
+  (`os/desktop/GIZZI`), both unpacked by `os/desktop/fetch.sh`. The SBOM gets one row per lock entry
+  and per pin. Slot size = tree size + 1/8 + 64 MiB; inodes = files + 1/4 + 1024.
+- **Services** (`os/desktop/init.desktop.toml`): `authority`, `model`, `shell` (no power-off on exit,
+  so the window stays up), `dbus` (system bus), `seatd` (`SEATD_VTBOUND=0`, no VT in the vm kernel)
+  and `desktop` = `cage -D -s -m extend -- "/opt/Allternit Desktop/allternit" --ozone-platform=wayland`
+  (`--disable-gpu` and `WLR_RENDERER=pixman` on the vm target) as uid 903 with `ALLTERNIT_OS_HOST=1`.
+- **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
+  ran): video 44, audio 29, input 105, seat 106, messagebus 107, desktop 903. mkimage stops if the
+  toml's uid or groups disagree. The state partition gets `/desktop` (HOME, owned by 903).
+- **CI:** the `boot-desktop` job in `os-image.yml` builds this image, boots it in QEMU with virtio-vga,
+  keyboard and tablet, waits for READY, then takes a QMP screendump every 5 s (up to 180 s) until the
+  screen has more than 64 colours, and uploads `d2-screendump.png` with the serial log (gate G4a).
+  The `boot` job also uploads the plain vm disk as `os-disk-vm` (qcow2) for the Incus check
+  (`os/image/incus/aos-test.sh`).
+- **Known gap:** `/etc/machine-id` is derived from the commit, so every device built from one commit
+  shares it until a per-device id is written at first boot.
+
 ## Build the image
 
 Step 27. CI does this in `.github/workflows/os-image.yml` (path-filtered to
