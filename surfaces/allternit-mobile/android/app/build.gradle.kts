@@ -46,6 +46,17 @@ val firebaseResValues: Map<String, String> = run {
     if (values.values.any { it.isNullOrBlank() }) emptyMap() else values.mapValues { it.value.orEmpty() }
 }
 
+// The helper's app id per variant: release com.allternit.app.helper, debug com.allternit.app.helper.ondevice (flavor
+// suffix .helper, then the debug build type's .ondevice). Every variant gets helper_app_id (the helper's shortcuts) and
+// live_helper_package (the package the native app binds), both generated here so nothing hard-codes it.
+androidComponents {
+    onVariants { v ->
+        val helperId = "com.allternit.app.helper" + if (v.buildType == "debug") ".ondevice" else ""
+        v.resValues.put(v.makeResValueKey("string", "helper_app_id"), com.android.build.api.variant.ResValue(helperId, null))
+        v.resValues.put(v.makeResValueKey("string", "live_helper_package"), com.android.build.api.variant.ResValue(helperId, null))
+    }
+}
+
 android {
     namespace = "com.allternit.app"
     compileSdk = 36
@@ -80,7 +91,6 @@ android {
             // The helper installs next to the native app (own app id), so Live on this phone can bind it.
             // Release id: com.allternit.app.helper. A debug build adds its own suffix on top.
             applicationIdSuffix = ".helper"
-            resValue("string", "helper_app_id", "com.allternit.app.helper")
             // The stock androidbrowserhelper launcher (no in-app review here:
             // this build is not installed from Google Play).
             manifestPlaceholders["launcherActivity"] =

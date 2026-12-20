@@ -30,6 +30,7 @@
 
     <queries>
         <package android:name="com.allternit.app.helper" />
+        <package android:name="com.allternit.app.helper.ondevice" />
         <intent>
             <action android:name="com.allternit.phonelink.LIVE_PHONE" />
         </intent>
