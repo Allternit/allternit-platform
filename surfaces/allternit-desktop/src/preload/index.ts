@@ -1699,7 +1699,17 @@ const allternitDesktopAPI = {
   shares: sharesAPI,
 };
 
-contextBridge.exposeInMainWorld('allternit', allternitDesktopAPI);
+// OS host (plan D7): `window.allternit.os` exists only when main says it is the
+// AllternitOS host. Everywhere else the key is absent.
+const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
+  ? {
+      host: 'os' as const,
+      ready: (): void => { ipcRenderer.send('os:ready'); },
+      bootLog: (): Promise<string[]> => ipcRenderer.invoke('os:boot-log'),
+    }
+  : null;
+
+contextBridge.exposeInMainWorld('allternit', osHostAPI ? { ...allternitDesktopAPI, os: osHostAPI } : allternitDesktopAPI);
 
 // Temporary diagnostic: log a stack trace for native window.close() calls
 // (e.g. TerminalClerkPage.tsx's self-close), which bypass windowAPI.close above.

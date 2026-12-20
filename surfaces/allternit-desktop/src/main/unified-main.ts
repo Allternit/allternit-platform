@@ -123,6 +123,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
+import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -348,7 +349,11 @@ let appUpdateDownloaded = false;
 // and hourly, downloads in the background and reports on app:update-status,
 // which the renderer turns into the restart prompt. null in dev builds and on
 // Linux installs that cannot update themselves.
-const appUpdater = startAppUpdater({
+// AllternitOS host (ALLTERNIT_OS_HOST=1, plan D7): kiosk window, no tray/pill/companion/cursor
+// windows, no app updater, no runtime packages. Inert (all true) everywhere else.
+const osHostPlan = resolveOsHostPlan();
+if (osHostPlan.ozonePlatform) app.commandLine.appendSwitch('ozone-platform', osHostPlan.ozonePlatform);
+const appUpdater = !osHostPlan.appUpdater ? null : startAppUpdater({
   logger: log,
   broadcast: (status) => broadcastUpdateStatus(status),
   onDownloaded: () => { appUpdateDownloaded = true; },
@@ -366,6 +371,7 @@ const RUNTIME_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 let runtimeFailures = 0;
 
 function runtimeFeed(): string | null {
+  if (!osHostPlan.runtimePackages) return null;
   const feed = process.env.ALLTERNIT_RUNTIME_FEED?.trim() || DEFAULT_RUNTIME_FEED;
   return !app.isPackaged || feed === 'off' ? null : feed;
 }
@@ -1319,6 +1325,7 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     trafficLightPosition: { x: 16, y: 16 },
     show: true, // Show immediately
     backgroundColor: '#0F0C0A', // Match the app's dark background
+    ...osHostWindowOptions(osHostPlan),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -1338,6 +1345,13 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
     },
   });
 
+  if (osHostPlan.kiosk) {
+    // Created hidden; print the console line CI greps when it first shows.
+    const announce = once(() => process.stdout.write(`${OS_WINDOW_SHOWN_LINE}\n`));
+    window.once('ready-to-show', () => { window.show(); });
+    window.once('show', announce);
+  }
+
   // A cloud computer's desktop exists only to show this app.
   if (isProvisionedMode()) {
     window.maximize();
@@ -1350,8 +1364,8 @@ function createMainWindow(options: { secondary?: boolean } = {}): BrowserWindow 
   window.webContents.on('did-finish-load', () => {
     flushPendingOfficeDeliveries();
     // A hidden login start shows the pet when the user opens the app (leaveBackgroundMode).
-    if (!backgroundMode) desktopCompanion.start();
-    agentCursorWindow.start();
+    if (!backgroundMode && osHostPlan.companionWindow) desktopCompanion.start();
+    if (osHostPlan.cursorWindow) agentCursorWindow.start();
   });
 
   registerMainWindow(window);
@@ -1672,7 +1686,7 @@ async function initializeApp(): Promise<void> {
 
 async function initializeBundledMode(): Promise<void> {
   log.info('[Main] Bundled mode - managing local backend');
-  if (app.isPackaged) {
+  if (app.isPackaged && osHostPlan.runtimePackages) {
     // Pick the runtime package (allternit-api, gizzi-code, screens) before any of it starts.
     await runtimePackages().prepareForLaunch().catch((err) => log.warn('[Runtime] prepare failed, using bundled runtime:', err));
   }
@@ -1925,7 +1939,7 @@ async function initializeBundledMode(): Promise<void> {
         },
       });
     } catch (apiErr) {
-      if (runtimePackages().failTrial()) {
+      if (osHostPlan.runtimePackages && runtimePackages().failTrial()) {
         // The just-updated runtime would not start: it is marked bad, so relaunch on the previous one.
         log.error('[Runtime] updated runtime failed to start; rolling back and relaunching:', apiErr);
         app.relaunch();
@@ -1944,7 +1958,7 @@ async function initializeBundledMode(): Promise<void> {
     serviceState.api = { status: 'up', detail: `Connected on ${URLS.API}` };
     serviceState.gateway = { status: 'up', detail: `Connected on ${URLS.API}` };
     pushServiceState();
-    runtimePackages().confirmHealthy();
+    if (osHostPlan.runtimePackages) runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
     // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
@@ -2654,6 +2668,7 @@ function sendMenuCommand(command: AppMenuCommand): void {
 }
 
 function installAppMenu(): void {
+  if (!osHostPlan.dockAndMenu) { Menu.setApplicationMenu(null); return; }
   Menu.setApplicationMenu(buildAppMenu({
     sendCommand: sendMenuCommand,
     quickChat: () => toggleMiniWindow(),
@@ -2695,6 +2710,7 @@ function installAppMenu(): void {
  * Linux AppIndicator sends no click, so its menu has "Open Control".
  */
 function createTray(): void {
+  if (!osHostPlan.tray) return;
   const buildDir = join(__dirname, '../../build');
   // The black template only works on macOS; it vanishes on a dark Windows or
   // Linux taskbar, so those get the colour app icon.
@@ -4171,6 +4187,18 @@ ipcMain.handle('app:get-info', () => ({
   manifest: PLATFORM_MANIFEST,
   buildInfo: readBuildInfo(),
 }));
+
+// OS host bridge (preload `window.allternit.os`). Answers false everywhere else.
+ipcMain.on('os:is-host', (event) => { event.returnValue = osHostPlan.osHost; });
+const announceReady = once(() => process.stdout.write(`${OS_READY_LINE}\n`));
+ipcMain.on('os:ready', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return;
+  announceReady();
+});
+ipcMain.handle('os:boot-log', (event) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return [];
+  return readBootLog();
+});
 
 // Auto-update control plane (renderer observes status via app:update-status)
 ipcMain.handle('app:check-for-updates', async () => {
