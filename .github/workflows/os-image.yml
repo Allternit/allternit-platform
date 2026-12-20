@@ -49,7 +49,7 @@ name: os-image
 # Steps 143 + 147 (gate G-install) add the boot-install job: `mkimage --target pc --live --ci-install`
 # builds the live image (UKI command line allternit.live=1 allternit.state=tmpfs allternit.ci=1
 # allternit.install=auto; a second UKI for the installed disk on the ESP; the installer and a static
-# mke2fs from Alpine's e2fsprogs-static as mkfs.ext4 in the slots). qemu-boot.sh --install boots it as
+# mke2fs built from e2fsprogs as mkfs.ext4 in the slots). qemu-boot.sh --install boots it as
 # a usb-storage disk beside a blank NVMe disk with an swtpm TPM 2.0: `install: done target=/dev/nvme0n1`,
 # `cryptsetup luksDump` on the installed state, then the NVMe disk alone (`slot: booting slot=a`,
 # `state: tpm unseal ok`, READY, `slot: confirmed slot=a`), then a negative boot under OVMF with a
@@ -785,12 +785,21 @@ jobs:
           echo "$MODEL_SHA256  os/target/model/model.gguf" | sha256sum -c -
 
       # The installer formats the new state with mkfs.ext4; the slot is static musl only, so the
-      # binary is Alpine's statically linked mke2fs (e2fsprogs-static), taken from the alpine:3.20 image.
+      # binary is built from pinned e2fsprogs sources. The Alpine static package only ships libraries.
       - name: Static mke2fs for the installer (mkfs.ext4)
         run: |
           mkdir -p os/target/mke2fs
-          docker run --rm -v "$PWD/os/target/mke2fs:/out" alpine:3.20 sh -c \
-            'apk add --no-cache e2fsprogs-static >/dev/null && f=$(apk info -L e2fsprogs-static | grep "mke2fs.static$" | head -n1) && test -n "$f" && cp "/$f" /out/mkfs.ext4 && chmod 755 /out/mkfs.ext4'
+          (
+            cd os/target/mke2fs
+            curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.2/e2fsprogs-1.47.2.tar.xz -o src.tar.xz
+            echo '08242e64ca0e8194d9c1caad49762b19209a06318199b63ce74ae4ef2d74e63c  src.tar.xz' | sha256sum -c -
+            tar -xf src.tar.xz
+            cd e2fsprogs-1.47.2
+            ./configure --disable-nls --disable-fuse2fs --disable-libarchive --disable-elf-shlibs
+            make -j2 libs
+            make -C misc -j2 mke2fs.static
+            install -m755 misc/mke2fs.static ../mkfs.ext4
+          )
           file os/target/mke2fs/mkfs.ext4
           file os/target/mke2fs/mkfs.ext4 | grep -Eqi 'statically linked|static-pie linked'
           sha256sum os/target/mke2fs/mkfs.ext4

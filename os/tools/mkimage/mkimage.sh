@@ -162,7 +162,7 @@ INST_CMDLINE="$CMDLINE"
 if [ "$LIVE" -eq 1 ]; then
   [ "$IMG_TARGET" = pc ] || die "--live needs --target pc (NVMe and USB drivers)"
   [ "$DESKTOP" -eq 0 ] || die "--live and --desktop are separate images"
-  [ "$CI_FLAGS" -eq 0 ] && [ -z "$NETUPDATE_URL" ] || die "--live cannot be combined with --ci or --ci-net-update"
+  if [ "$CI_FLAGS" -ne 0 ] || [ -n "$NETUPDATE_URL" ]; then die "--live cannot be combined with --ci or --ci-net-update"; fi
   CMDLINE="$CMDLINE allternit.live=1 allternit.state=tmpfs"
   if [ "$CI_INSTALL" -eq 1 ]; then
     CMDLINE="$CMDLINE allternit.ci=1 allternit.install=auto"

@@ -301,14 +301,14 @@ fi
 # the host-side state check and fill, phase 2 and the negative phase 3, each as a re-run of this
 # script (--install-phase N) so every boot goes through the one judging loop below.
 if [ "$INSTALL_RUN" -eq 1 ]; then
-  [ "$MODE" = uki ] && [ "$IMG_TARGET" = pc ] && [ "${LIVE:-0}" = 1 ] && [ "${CI_INSTALL:-0}" = 1 ] \
-    || { echo "--install needs mkimage --target pc --live --ci-install (boot.env LIVE=1 CI_INSTALL=1)" >&2; exit 2; }
+  if [ "$MODE" != uki ] || [ "$IMG_TARGET" != pc ] || [ "${LIVE:-0}" != 1 ] || [ "${CI_INSTALL:-0}" != 1 ]; then
+    echo "--install needs mkimage --target pc --live --ci-install (boot.env LIVE=1 CI_INSTALL=1)" >&2; exit 2; fi
   [ "${SECUREBOOT:-0}" = 1 ] || { echo "--install needs the Secure Boot image (boot.env SECUREBOOT=1)" >&2; exit 2; }
   for t in swtpm sgdisk mcopy sbsign cryptsetup losetup sudo; do
     command -v "$t" >/dev/null 2>&1 || { echo "--install needs $t" >&2; exit 2; }
   done
   [ -f "${INSTALL_UKI_UNSIGNED:-}" ] || { echo "no unsigned installed-disk UKI (boot.env INSTALL_UKI_UNSIGNED)" >&2; exit 2; }
-  [ -n "$INSTALL_MODEL" ] && [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
+  [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
   IW="$OUT/install-work"
   sudo -n true 2>/dev/null || { echo "--install needs passwordless sudo (losetup, cryptsetup open)" >&2; exit 2; }
   rm -rf "$IW"; mkdir -p "$IW"
