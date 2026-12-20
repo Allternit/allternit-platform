@@ -54,6 +54,8 @@ PERSON_WINDOW_S = float(os.environ.get("ALLTERNIT_DRIVER_PERSON_WINDOW_S", "15")
 # after any agent input, here or on the agents' own screen, so a person who
 # waits for a slow step can still stop it.
 ESCAPE_WINDOW_S = float(os.environ.get("ALLTERNIT_DRIVER_ESCAPE_WINDOW_S", "120"))
+# Own screen: how often an own-screen app's windows are checked for new ones to follow.
+OWN_FOLLOW_S = 0.5
 HALTED, PAUSED_FOR_PERSON, RUNNING = "halted", "paused_for_person", "running"
 
 
@@ -114,6 +116,7 @@ class Driver:
         self._own_pids: dict[int, str] = {}
         self._own_inputs = 0
         self._own_input_end = float("-inf")
+        self._own_follow: threading.Thread | None = None
         self.person_watch: Any = None  # live.macos.PersonWatch on macOS
 
     def _observer(self) -> lv.Observer:
@@ -367,6 +370,25 @@ class Driver:
                 display = None
         return {"apps": [{"pid": pid, "app": app} for pid, app in self._own_pids.items()], "display": display}
 
+    def _start_own_follow(self) -> None:
+        """While any app is on the agents' own screen, every OWN_FOLLOW_S move the
+        windows it opens there too (the driver's own window list). Ends by itself
+        when the last app comes back here."""
+        with self._ctl:
+            if self._own_follow is not None and self._own_follow.is_alive():
+                return
+            self._own_follow = threading.Thread(target=self._own_follow_loop, name="own-screen-follow", daemon=True)
+            self._own_follow.start()
+
+    def _own_follow_loop(self) -> None:
+        while self._own_pids:
+            for pid in list(self._own_pids):
+                try:
+                    self.arc.own_screen_follow(pid)
+                except Exception as e:  # An app quitting or busy: try again next tick.
+                    log.debug("own screen follow %s: %s", pid, e)
+            time.sleep(OWN_FOLLOW_S)
+
     def own_screen(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
         """Move apps to the agents' own hidden screen (``mode: own``) or back here
         (``mode: here``, "Bring it here"). Params: ``mode``, ``pids`` and/or
@@ -418,6 +440,8 @@ class Driver:
                 else:
                     self._own_pids.pop(pid, None)
             moved.append({"pid": pid, "app": label})
+        if self._own_pids:
+            self._start_own_follow()
         state = self._own_screen_state()
         out: dict[str, Any] = {"mode": "own" if self._own_pids else "here", "moved": moved, "failed": failed, **state}
         if mode == "own" and not moved:

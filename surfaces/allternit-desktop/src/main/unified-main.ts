@@ -5190,8 +5190,8 @@ function closeLive(): void {
 }
 
 /**
- * The Island hotkey. With `live.island` on it opens Live in the pill (a
- * second press closes it); off, on native Wayland (no pill window) or before
+ * The Island hotkey opens Live in the pill (a second press closes it). With
+ * `live.island` turned off, on native Wayland (no pill window) or before
  * pairing it opens the Island bar, as before.
  */
 function pressIslandHotkey(): void {

@@ -154,6 +154,13 @@ class MacOSApp:
         self._made_key.clear()
         return display
 
+    def own_screen_follow(self) -> int:
+        """While on the agents' own screen: move windows the app opened since there too."""
+        moved = self._parking.follow()
+        if moved:
+            self._made_key.clear()
+        return moved
+
     def close(self) -> None:
         """Undo ``open()``: minimize or hide parked windows again and move them back."""
         if self._parking.active:

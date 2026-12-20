@@ -166,6 +166,13 @@ class ArcEngine:
                 raise TargetUnavailable("The Mac driver isn't running.")
             return self._driver._app(pid).app.own_screen(on)
 
+    def own_screen_follow(self, pid: int) -> int:
+        """Allternit Live: move windows an own-screen app opened since onto the agents' screen."""
+        with self._lock:
+            if self._driver is None:
+                return 0
+            return self._driver._app(pid).app.own_screen_follow()
+
     @staticmethod
     def nodes(snap: Any) -> list[RawNode]:
         out = []
