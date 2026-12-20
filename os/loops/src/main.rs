@@ -10,10 +10,17 @@
 //! `pack-switch <slot>`); it never acts as root itself. It writes a receipt per action to
 //! `/state/loops/receipts.jsonl` and inbox items to `/state/inbox/` (PID 1 makes both dirs).
 //!
-//! Steps 159 (improve.rs) and 160 (learn.rs) add their loops here: each takes the same events
-//! (dispatch in [`run`]) and acts through the same [`init_request`] and [`Receipts`].
+//! Step 159 (improve.rs) and step 160 (learn.rs) are one-shot verbs, not part of `run`:
+//!
+//!   allternit-loops improve --fake-engine [--candidate better|worse|flaky] [--shadow N]
+//!                                           prints `improve: rejected` or `improve: promoted`
+//!   allternit-loops learn --dry-run         prints `learn: dry-run plan ok`
+//!
+//! Both act through the same [`init_request`] and [`Receipts`] as heal.
 
 mod heal;
+mod improve;
+mod learn;
 
 use allternit_init::control;
 use allternit_init::events::{self, Envelope};
@@ -41,8 +48,14 @@ fn main() {
     let code = match argv.first().map(String::as_str) {
         None | Some("run") => run(),
         Some("clear-cache") => clear_cache(argv.get(1..).unwrap_or(&[])),
+        Some("improve") => improve::cli(argv.get(1..).unwrap_or(&[])),
+        Some("learn") => learn::cli(argv.get(1..).unwrap_or(&[])),
         _ => {
-            eprintln!("usage: allternit-loops [run] | clear-cache [--root DIR] [--dry-run]");
+            eprintln!(
+                "usage: allternit-loops [run] | clear-cache [--root DIR] [--dry-run]\n       \
+                 allternit-loops improve --fake-engine [--candidate better|worse|flaky] [--shadow N] [--suite F] [--receipts F]\n       \
+                 allternit-loops learn --dry-run [--traces DIR] [--out DIR] [--receipts F]"
+            );
             2
         }
     };
