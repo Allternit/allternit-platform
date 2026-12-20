@@ -24,13 +24,31 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 - `authority/` (crate `allternit-os-authority`, binary `authority`): the authority service. Decisions
   come from the `allternit-authority` crate (`domains/kernel/authority`, path dependency
   `../../domains/kernel/authority`, default features; pure Rust, so it builds for musl). It serves
-  `check` only, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
+  `check` and device accounts, on `/run/allternit/authority.sock`, in two protocols told apart by the first byte:
   init's JSON line check (`{"op":"check","class":...}`, answers `allow`/`deny`; an `ask` row is deny)
   and the contract section 2.0 framed envelope (answers `ALLOW`/`ASK`/`DENY`). Class comes from
   `extensions["x-os-v1"].action_class` (the older `os.v1` key is still read); a missing
   `autonomy_level` means `ask_first`. Human-only classes are always DENY (no token store yet);
   `app_install` is ASK at every level (G0). Every other call fails closed with `kernel_unavailable`.
-  Not yet here: approval tokens, receipts, `SO_PEERCRED` caller binding. This replaced
+  Device accounts (step 125, framed protocol only): `account.list`, `account.create` (the first
+  account freely, later ones need a live person proof) and `account.verify` (argon2id passcode,
+  wrong-passcode backoff 2 s doubling to 900 s). A correct passcode returns a 60 s Ed25519 person
+  proof `osp1.<account_id>.<issued_at>.<expires_at>.<nonce>.<sig>`; allternit-api checks it with the
+  public key in `/run/allternit/authority.pub` (schema: `spec/Contracts/os/v1/schemas/device-account.schema.json`).
+  State lives in `/state/authority` (0700, uid 900, made by init; flag `--state`), the signing key in
+  `signing.key` there (0600); `--pub` sets the public key path. Every connection's peer uid is read
+  (`SO_PEERCRED`, start line `authority: peercred on`): account calls only from uid 903 (desktop) or
+  0, else `DENY peer_not_allowed`. With no state partition it logs `device accounts off` and fails
+  account calls closed. `account.verify` with `"bound":"os.install:<disk>"` returns a proof bound
+  to that one action (its signed message gets a last line `bound:<value>`; it never verifies as a
+  plain proof). **`admit`** (D10, framed, root peers only): body
+  `{"action":"os.install:<disk>","person_proof":"osp1..."}` is ALLOW only for a proof signed by
+  this authority, at most 60 s old, bound to exactly that action, from a known account, and never
+  admitted before (single use; used nonces survive a restart through the receipts). Every `admit`,
+  ALLOW or DENY, is first a signed, chained line in `/state/authority/receipts` (0600; each line
+  signs the previous line's signature) and the answer carries its `receipt_id` (`osr_...`); when the
+  receipt cannot be written nothing is admitted. Not yet here: approval tokens, receipts for the
+  other calls (step 162). This replaced
   `authority-stub/` (PR #3275); the directory was renamed because nothing outside `os/Cargo.toml`
   referenced it (init and mkimage use the binary name `authority`, unchanged).
 
@@ -66,7 +84,9 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
 7. Supervise: reap zombies, restart per policy. A clean (code 0) `shell` exit means the
    shell answered its first tool call (`shell-tool-call ok`): PID 1 writes the running slot
    as confirmed and prints `slot: confirmed slot=<x>`. On SIGTERM/SIGINT or that clean
-   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`.
+   `shell` exit: SIGTERM all, sync, unmount, `reboot(RB_POWER_OFF)`. The same clean path
+   runs on a power key press (prints `init: power key`) and on a `poweroff` or `reboot`
+   request from the control socket; see "Power and control socket".
 
 ## Disk layout (UKI disk)
 
@@ -306,7 +326,7 @@ Boot enforcing). Real NVMe/SATA/Wi-Fi/GPU behaviour is unverified until a PC run
 
 ```sh
 allternit-install list [--allow-removable]
-allternit-install install --target /dev/nvme0n1 [--passphrase-fd N] [--allow-removable]
+allternit-install install --target /dev/nvme0n1 [--passphrase-fd N] [--person-proof-fd M] [--allow-removable]
 allternit-install auto        # CI only, see below
 ```
 
@@ -345,12 +365,15 @@ userland, the passphrase, and admission. Then:
 
 The volume key and the passphrase are never printed and are zeroed after use.
 
-**Admission.** Install is class `irreversible` (human-only). Before writing, the installer sends
-a framed `check` (contract section 2.0, extension `x-os-v1`) to `/run/allternit/authority.sock`
-and proceeds only on `ALLOW`; `ASK`, `DENY`, `ALLOW_WITH_LIMITS`, an error or no authority are
-refusals. Today's boot authority has no approval-token store, so it answers `DENY` for every
-human-only class: a non-CI install is refused until approvals land (step 144a adds the person
-proof on the API side).
+**Admission (D10).** Install is irreversible and human-only, and os/authority is its kernel.
+Before writing, the installer reads the person proof from `--person-proof-fd` and sends a framed
+`admit` for `os.install:<disk>` (the bare disk name, e.g. `os.install:nvme0n1`) to
+`/run/allternit/authority.sock`; it proceeds only on `ALLOW` (it prints
+`install: authority ALLOW action=os.install:<disk>`). A missing or malformed proof, `DENY`, an
+error or no authority are refusals (`install: FAIL authority ...`). The proof is a device passcode
+proof bound to this disk (see the authority section): Desktop main asks for the passcode,
+allternit-api checks the proof and hands it to PID 1 over init.sock, and PID 1 runs the installer
+as root with the passphrase fd and the proof on its own pipe (see "Power and control socket").
 
 **CI-only bypass.** With both `allternit.install=auto` and `allternit.ci=1` on the kernel command
 line, the authority check is skipped (logged), `auto` picks the only candidate disk, and keyslot 0
@@ -374,7 +397,50 @@ system slot yet (step 143's mkimage change). Real hardware: not checked.
 
 Service fields in `init.toml`: `name`, `path`, `args`, `uid`, `gid`, `env`
 (`KEY=VALUE` strings), `restart` (`never`, `on-failure`, `always`), `netns`,
-`after`, `poweroff_on_clean_exit`.
+`after`, `poweroff_on_clean_exit`, `groups` (array of supplementary gid strings,
+for example `["5", "44"]`, set with `setgroups` before `setgid`/`setuid`) and `tty` (an
+absolute device path such as `/dev/tty1`: init opens it as the service's stdin, stdout and
+stderr and makes it the controlling terminal with `setsid` + `TIOCSCTTY`).
+
+Other init duties for desktop services: init creates `/run/user/<uid>` (mode 0700, owned by
+the service) for every non-root service uid, mounts devpts at `/dev/pts` and tmpfs at
+`/dev/shm`, writes `add` to every `/sys/devices/**/uevent` at boot (coldplug, so
+libudev-zero and libinput see devices without udevd; best effort, the count is logged), and
+copies its console status lines to `/run/allternit/boot.log`.
+
+## Power and control socket
+
+- **Power key.** A thread opens every `/dev/input/event*` device that reports `KEY_POWER`
+  (code 116; the ACPI button driver delivers it as an input event) and polls them without
+  blocking. A press prints `init: power key`, then the clean shutdown path above.
+- **Suspend.** On a `suspend` request init writes `freeze` (s2idle) to `/sys/power/state`,
+  or `mem` if `freeze` is not offered, and prints `power: suspending` before and
+  `power: resumed` after the write returns. Services keep their processes; they are not
+  stopped. If neither state is offered, init logs it and does nothing.
+- **Control socket** `/run/allternit/init.sock` (unix stream, mode 0660, owner root, group
+  903 = the desktop group). Peer uid comes from `SO_PEERCRED`; only uid 903 and uid 0 are
+  served, any other uid gets `denied`. One request line per connection: `poweroff`,
+  `reboot` or `suspend` get `ok` and init then acts; anything else gets `unknown`.
+- **Install verb (D10).** allternit-api runs as uid 903 and cannot write disks, so PID 1 runs
+  `allternit-install` as root for it. Request: one `sendmsg` with the line
+  `install <disk> <osp1 proof>` (bare disk name; the proof is bound to `os.install:<disk>`) and
+  exactly one fd in `SCM_RIGHTS`: the read end of a pipe holding the recovery passphrase. The
+  passphrase is never in argv, the environment or a log. First reply line: `ok`, `denied`,
+  `unknown` (malformed line), `nofd` (no single fd attached), `busy` (one install at a time),
+  `unsupported` (no `/usr/bin/allternit-install`) or `failed <reason>`. After `ok`: every installer
+  stdout line as `log <line>` (also on the console), then `exit <code>` or `exit signal <n>`.
+  PID 1 starts `allternit-install install --target /dev/<disk> --passphrase-fd N
+  --person-proof-fd M` (the proof on its own close-on-exec pipe; PID 1 does not judge it, the
+  installer's `admit` does). The install runs on its own thread, the waitpid loop hands it the
+  exit status, and a client that disconnects does not stop it. Code: `init/src/control.rs`
+  (protocol, unit tests) and `init/src/linux.rs` (`recv_request`, `start_install`).
+- **Device files.** At coldplug init sets group `video` (gid 44), mode 0664, on
+  `/sys/class/backlight/*/brightness` and `/sys/class/rfkill/*/{soft,state}`, so the desktop
+  user (in group 44) can set brightness and toggle radios. Logged as
+  `init: coldplug: gave group video <n> backlight/rfkill files`.
+
+No existing serial line changes and the READY gate is unchanged. Real power key, suspend,
+backlight and rfkill hardware is unverified until a PC runs it (QEMU gates: plan step 141).
 
 ## Build the image
 

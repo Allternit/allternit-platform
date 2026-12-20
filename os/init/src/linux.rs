@@ -1,4 +1,6 @@
 use allternit_init::config::{self, Action, Config, Exit, Service};
+use allternit_init::control::{self, Request};
+use allternit_init::power;
 use allternit_init::luks;
 use allternit_init::manifest;
 use allternit_init::secureboot;
@@ -12,7 +14,9 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CONFIG_PATH: &str = "/etc/allternit/init.toml";
@@ -43,10 +47,42 @@ extern "C" fn on_signal(_: c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
 
+/// A requested power action from the power key or the control socket (0 = none).
+static ACTION: AtomicU8 = AtomicU8::new(0);
+const ACT_POWEROFF: u8 = 1;
+const ACT_REBOOT: u8 = 2;
+const ACT_SUSPEND: u8 = 3;
+
+const CONTROL_SOCK: &str = "/run/allternit/init.sock";
+/// Group video: owns brightness and rfkill files after coldplug.
+const VIDEO_GID: u32 = 44;
+
+const BOOT_LOG: &str = "/run/allternit/boot.log";
+
+/// Append one line to /run/allternit/boot.log (best effort; /run must be mounted).
+fn boot_log(line: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(BOOT_LOG) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Print one status line to the console (stdout) and tee it to boot.log. The console
+/// text is exactly what a plain println! printed before; CI gates grep it.
+fn say_line(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+    boot_log(line);
+}
+
+macro_rules! say {
+    ($($a:tt)*) => { say_line(&format!($($a)*)) };
+}
+
 fn log(msg: &str) {
     // Stdout is /dev/console once console_setup ran.
-    let _ = writeln!(std::io::stdout(), "init: {msg}");
+    let line = format!("init: {msg}");
+    let _ = writeln!(std::io::stdout(), "{line}");
     let _ = std::io::stdout().flush();
+    boot_log(&line);
 }
 
 fn cstr(s: &str) -> CString {
@@ -74,6 +110,41 @@ fn mount_basics() {
             eprintln!("init: mount {dst} failed: {}", std::io::Error::last_os_error());
         }
     }
+    let _ = std::fs::create_dir_all("/run/allternit");
+    // PTYs for terminals (Gizzi TUI, Electron) and POSIX shared memory (Chromium).
+    for (src, dst, fs, fl, data) in [
+        ("devpts", "/dev/pts", "devpts", libc::MS_NOSUID | libc::MS_NOEXEC, "newinstance,ptmxmode=0666,gid=5,mode=620"),
+        ("tmpfs", "/dev/shm", "tmpfs", nsd, "mode=1777"),
+    ] {
+        if !mount(src, dst, fs, fl as u64, data) {
+            eprintln!("init: mount {dst} failed: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
+/// Write `add` to every `uevent` file under /sys/devices so libudev-zero and libinput see
+/// the devices without udevd (plan D4). Best effort: returns (written, failed).
+fn coldplug() -> (usize, usize) {
+    fn walk(dir: &std::path::Path, ok: &mut usize, bad: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let path = e.path();
+            if ft.is_dir() {
+                walk(&path, ok, bad);
+            } else if ft.is_file() && e.file_name() == "uevent" {
+                let written = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|mut f| f.write_all(b"add"))
+                    .is_ok();
+                if written { *ok += 1 } else { *bad += 1 }
+            }
+        }
+    }
+    let (mut ok, mut bad) = (0, 0);
+    walk(std::path::Path::new("/sys/devices"), &mut ok, &mut bad);
+    (ok, bad)
 }
 
 fn console_setup() {
@@ -170,6 +241,40 @@ fn prepare_run_dirs(cfg: &Config) {
             unsafe { libc::chown(cstr(path).as_ptr(), s.uid, s.gid) };
         }
     }
+    // XDG_RUNTIME_DIR for each non-root service uid (cage, Electron): /run/user/<uid>, 0700.
+    let _ = std::fs::create_dir_all("/run/user");
+    let mut seen: Vec<u32> = Vec::new();
+    for s in cfg.services.iter().filter(|s| s.uid != 0) {
+        if seen.contains(&s.uid) {
+            continue;
+        }
+        seen.push(s.uid);
+        let dir = format!("/run/user/{}", s.uid);
+        if std::fs::create_dir_all(&dir).is_ok() {
+            unsafe {
+                libc::chmod(cstr(&dir).as_ptr(), 0o700);
+                libc::chown(cstr(&dir).as_ptr(), s.uid, s.gid);
+            }
+        } else {
+            log(&format!("cannot create {dir}"));
+        }
+    }
+    // The authority's private state (device accounts, signing key): /state/authority, 0700,
+    // owned by the authority service. Only on a mounted state partition; without one the
+    // authority logs "device accounts off" and fails account calls closed.
+    if std::path::Path::new("/state").is_dir() {
+        if let Some(s) = cfg.services.iter().find(|s| s.name == "authority") {
+            let dir = "/state/authority";
+            if std::fs::create_dir_all(dir).is_ok() {
+                unsafe {
+                    libc::chmod(cstr(dir).as_ptr(), 0o700);
+                    libc::chown(cstr(dir).as_ptr(), s.uid, s.gid);
+                }
+            } else {
+                log(&format!("cannot create {dir}"));
+            }
+        }
+    }
     // Shell home on the state partition, if present.
     if let Some(s) = cfg.services.iter().find(|s| s.name == "shell") {
         if let Some((_, home)) = s.env.iter().find(|(k, _)| k == "HOME") {
@@ -188,12 +293,30 @@ fn spawn(svc: &Service) -> Result<i32, String> {
         cmd.env(k, v);
     }
     let (uid, gid, netns) = (svc.uid, svc.gid, svc.netns);
+    let groups: Vec<libc::gid_t> = svc.groups.clone();
+    let tty = svc.tty.as_deref().map(cstr);
     unsafe {
         cmd.pre_exec(move || {
             if netns && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::setgroups(0, std::ptr::null()) != 0
+            if let Some(t) = &tty {
+                // New session, then the tty becomes stdin/stdout/stderr and the
+                // controlling terminal. Opened as root, before the uid drop.
+                libc::setsid();
+                let fd = libc::open(t.as_ptr(), libc::O_RDWR);
+                if fd < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::ioctl(fd, libc::TIOCSCTTY as _, 0);
+                for n in 0..3 {
+                    libc::dup2(fd, n);
+                }
+                if fd > 2 {
+                    libc::close(fd);
+                }
+            }
+            if libc::setgroups(groups.len() as _, groups.as_ptr()) != 0
                 || libc::setgid(gid) != 0
                 || libc::setuid(uid) != 0
             {
@@ -256,7 +379,7 @@ fn reap() -> Vec<(i32, Exit)> {
     }
 }
 
-fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config) -> ! {
+fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config, how: c_int) -> ! {
     log("shutting down");
     for r in running {
         unsafe { libc::kill(r.pid, libc::SIGTERM) };
@@ -281,11 +404,407 @@ fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config) -> ! {
         libc::umount2(cstr(slot::ESP_MOUNT).as_ptr(), 0);
         libc::umount2(cstr("/run").as_ptr(), 0);
         libc::sync();
-        libc::reboot(libc::RB_POWER_OFF);
+        libc::reboot(how);
     }
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
+}
+
+// --- power key, suspend, control socket (plan step 138) --------------------------------
+
+fn set_action(r: Request) {
+    let a = match r {
+        Request::Poweroff => ACT_POWEROFF,
+        Request::Reboot => ACT_REBOOT,
+        Request::Suspend => ACT_SUSPEND,
+        // Never a power action; handle_control runs it on its own thread.
+        Request::Install { .. } => return,
+    };
+    ACTION.store(a, Ordering::SeqCst);
+}
+
+/// Let the desktop user set brightness and toggle radios: group video, mode 0664 on the
+/// backlight `brightness` and rfkill `soft`/`state` files. Returns how many files changed.
+fn grant_device_files() -> usize {
+    let mut n = 0;
+    for (dir, files) in [
+        ("/sys/class/backlight", &["brightness"][..]),
+        ("/sys/class/rfkill", &["soft", "state"][..]),
+    ] {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        for e in rd.flatten() {
+            for f in files {
+                let path = e.path().join(f);
+                if !path.exists() {
+                    continue;
+                }
+                let c = cstr(&path.to_string_lossy());
+                let ok = unsafe {
+                    libc::chown(c.as_ptr(), u32::MAX, VIDEO_GID) == 0 && libc::chmod(c.as_ptr(), 0o664) == 0
+                };
+                if ok {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// EVIOCGBIT(EV_KEY, len): the key capability bitmap of an input device.
+fn key_bitmap(fd: c_int) -> Option<Vec<u8>> {
+    let mut buf = vec![0u8; 96];
+    let req: u64 = (2u64 << 30) | ((buf.len() as u64) << 16) | ((b'E' as u64) << 8) | (0x20 + power::EV_KEY as u64);
+    let r = unsafe { libc::ioctl(fd, req as _, buf.as_mut_ptr()) };
+    if r < 0 { None } else { Some(buf) }
+}
+
+/// Watch every /dev/input/event* device that has KEY_POWER; on a press, request poweroff.
+fn watch_power_key() {
+    let ev_size = power::input_event_size(std::mem::size_of::<libc::timeval>());
+    let mut open: Vec<(i32, String)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        if let Ok(rd) = std::fs::read_dir("/dev/input") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.starts_with("event") || seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                let path = format!("/dev/input/{name}");
+                let fd = unsafe {
+                    libc::open(cstr(&path).as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                };
+                if fd < 0 {
+                    continue;
+                }
+                match key_bitmap(fd) {
+                    Some(bm) if power::key_bit_set(&bm, power::KEY_POWER) => open.push((fd, path)),
+                    _ => unsafe {
+                        libc::close(fd);
+                    },
+                }
+            }
+        }
+        if open.is_empty() {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        }
+        let mut fds: Vec<libc::pollfd> =
+            open.iter().map(|(fd, _)| libc::pollfd { fd: *fd, events: libc::POLLIN, revents: 0 }).collect();
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 2000) };
+        if n <= 0 {
+            continue;
+        }
+        let mut gone: Vec<i32> = Vec::new();
+        for p in &fds {
+            if p.revents & libc::POLLIN != 0 {
+                let mut buf = vec![0u8; ev_size * 16];
+                let got = unsafe { libc::read(p.fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+                if got > 0 && power::power_key_pressed(&buf[..got as usize], ev_size) {
+                    log("power key");
+                    ACTION.store(ACT_POWEROFF, Ordering::SeqCst);
+                    return;
+                }
+            } else if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                gone.push(p.fd);
+            }
+        }
+        for fd in gone {
+            unsafe { libc::close(fd) };
+            open.retain(|(f, _)| *f != fd);
+        }
+    }
+}
+
+/// The uid of the process on the other end of a unix socket (SO_PEERCRED).
+fn peer_uid(s: &UnixStream) -> Option<u32> {
+    let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let r = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut libc::ucred as *mut c_void,
+            &mut len,
+        )
+    };
+    if r == 0 { Some(cred.uid) } else { None }
+}
+
+/// Write one reply line. MSG_NOSIGNAL: a client that went away is an EPIPE, never a signal.
+fn send_line(s: &UnixStream, line: &str) -> bool {
+    let data = format!("{line}\n");
+    let mut off = 0;
+    while off < data.len() {
+        let n = unsafe {
+            libc::send(s.as_raw_fd(), data[off..].as_ptr() as *const c_void, data.len() - off, libc::MSG_NOSIGNAL)
+        };
+        if n <= 0 {
+            return false;
+        }
+        off += n as usize;
+    }
+    true
+}
+
+/// One request: its line and, when exactly one descriptor came with it (SCM_RIGHTS), that fd
+/// (close-on-exec). More than one fd: all are closed and none is returned.
+fn recv_request(s: &UnixStream) -> (String, Option<OwnedFd>) {
+    let mut buf = vec![0u8; control::MAX_LINE];
+    // Room for one cmsghdr with a few ints, 8-byte aligned.
+    let mut cbuf = [0u64; 8];
+    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut c_void, iov_len: buf.len() };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.as_mut_ptr() as *mut c_void;
+    msg.msg_controllen = std::mem::size_of_val(&cbuf) as _;
+    let n = unsafe { libc::recvmsg(s.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    let mut fds: Vec<OwnedFd> = Vec::new();
+    if n > 0 {
+        // SAFETY: walking the control buffer recvmsg just filled, with the libc CMSG macros.
+        unsafe {
+            let mut c = libc::CMSG_FIRSTHDR(&msg);
+            while !c.is_null() {
+                if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
+                    let data = libc::CMSG_DATA(c) as *const c_int;
+                    let count = ((*c).cmsg_len as usize).saturating_sub(libc::CMSG_LEN(0) as usize) / std::mem::size_of::<c_int>();
+                    for i in 0..count {
+                        fds.push(OwnedFd::from_raw_fd(std::ptr::read_unaligned(data.add(i))));
+                    }
+                }
+                c = libc::CMSG_NXTHDR(&msg, c);
+            }
+        }
+    }
+    let mut data: Vec<u8> = if n > 0 { buf[..n as usize].to_vec() } else { Vec::new() };
+    // A line split over two reads: the rest comes without ancillary data.
+    while n > 0 && !data.contains(&b'\n') && data.len() < control::MAX_LINE {
+        let mut more = [0u8; 256];
+        match (&*s).read(&mut more) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => data.extend_from_slice(&more[..k]),
+        }
+    }
+    let end = data.iter().position(|b| *b == b'\n').unwrap_or(data.len());
+    let line = String::from_utf8_lossy(&data[..end]).into_owned();
+    let fd = if fds.len() == 1 { fds.pop() } else { None };
+    (line, fd)
+}
+
+fn handle_control(s: UnixStream) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let Some(uid) = peer_uid(&s) else {
+        send_line(&s, "denied");
+        return;
+    };
+    let (line, fd) = recv_request(&s);
+    let (reply, act) = control::answer(uid, &line);
+    match act {
+        Some(Request::Install { disk, proof }) => start_install(s, disk, proof, fd),
+        Some(r) => {
+            send_line(&s, reply);
+            log(&format!("control request {r:?}"));
+            set_action(r);
+        }
+        None => {
+            send_line(&s, reply);
+        }
+    }
+}
+
+// --- install verb (PLAN-2026-12-19 D10) --------------------------------------------------
+
+/// True while an install runs (one at a time).
+static INSTALL_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// The running installer's pid and, once the reap loop saw it end, how it ended. The reap loop
+/// (waitpid(-1)) owns every child, so this is how the install thread learns the exit.
+struct InstallRun {
+    pid: i32,
+    exit: Option<Exit>,
+}
+static INSTALL: Mutex<Option<InstallRun>> = Mutex::new(None);
+
+/// Called by the reap loop for a pid that is not a service.
+fn record_install_exit(pid: i32, exit: Exit) {
+    let mut g = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(run) = g.as_mut() {
+        if run.pid == pid {
+            run.exit = Some(exit);
+        }
+    }
+}
+
+/// Frees the install slot when the install thread ends, however it ends.
+struct InstallSlot;
+impl Drop for InstallSlot {
+    fn drop(&mut self) {
+        *INSTALL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        INSTALL_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The read end (close-on-exec) of a pipe that holds `data`, write end closed.
+fn filled_pipe(data: &[u8]) -> std::io::Result<OwnedFd> {
+    let mut fds = [0 as c_int; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: pipe2 just returned these two descriptors and nothing else owns them.
+    let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let mut w = std::fs::File::from(w);
+    w.write_all(data)?;
+    Ok(r)
+}
+
+/// Check what can be checked at once, answer the refusals, else run the install on its own
+/// thread (the control socket keeps serving power requests meanwhile).
+fn start_install(s: UnixStream, disk: String, proof: String, pass: Option<OwnedFd>) {
+    let Some(pass) = pass else {
+        send_line(&s, "nofd");
+        return;
+    };
+    // A regular, executable file: std's spawn waits for a child whose exec failed, and the
+    // waitpid(-1) loop could reap it first (ECHILD, a panic, and PID 1 aborts). Same risk as
+    // service spawns; checked up front so exec does not fail for the obvious reason.
+    let runnable = std::fs::metadata(control::INSTALL_BIN)
+        .map(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+        .unwrap_or(false);
+    if !runnable {
+        send_line(&s, "unsupported");
+        return;
+    }
+    if INSTALL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        send_line(&s, "busy");
+        return;
+    }
+    std::thread::spawn(move || {
+        let _slot = InstallSlot;
+        run_install(&s, &disk, &proof, pass);
+    });
+}
+
+/// Run allternit-install as root with the passphrase fd from the client and the person proof
+/// on its own pipe; stream its stdout back as `log` lines, then `exit`. A client that goes away
+/// changes nothing: the installer runs to the end and init keeps draining its output.
+fn run_install(s: &UnixStream, disk: &str, proof: &str, pass: OwnedFd) {
+    let proof_fd = match filled_pipe(proof.as_bytes()) {
+        Ok(fd) => fd,
+        Err(e) => {
+            send_line(s, &format!("failed proof pipe: {e}"));
+            return;
+        }
+    };
+    let (pfd, qfd) = (pass.as_raw_fd(), proof_fd.as_raw_fd());
+    let mut cmd = Command::new(control::INSTALL_BIN);
+    cmd.args(control::install_args(disk, pfd, qfd))
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    // SAFETY: only async-signal-safe calls (fcntl) between fork and exec. Clears close-on-exec
+    // on exactly the two descriptors the installer is told about.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in [pfd, qfd] {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    // Hold the lock across spawn so the reap loop cannot see the pid before it is recorded.
+    let spawned = {
+        let mut g = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cmd.spawn();
+        if let Ok(c) = &c {
+            *g = Some(InstallRun { pid: c.id() as i32, exit: None });
+        }
+        c
+    };
+    // The child has its copies; ours must not linger (the passphrase pipe hits EOF only then).
+    drop(pass);
+    drop(proof_fd);
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            send_line(s, &format!("failed {e}"));
+            return;
+        }
+    };
+    log(&format!("install: started allternit-install for /dev/{disk} (pid {})", child.id()));
+    send_line(s, "ok");
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            say!("{line}");
+            send_line(s, &format!("log {line}"));
+        }
+    }
+    // Stdout closed: the installer is exiting. The reap loop records how.
+    let end = Instant::now() + Duration::from_secs(600);
+    let exit = loop {
+        let e = INSTALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.exit);
+        if e.is_some() || Instant::now() > end {
+            break e;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let line = match exit {
+        Some(Exit::Code(c)) => control::exit_line(Some(c), None),
+        Some(Exit::Signal(n)) => control::exit_line(None, Some(n)),
+        None => control::exit_line(None, None),
+    };
+    log(&format!("install: allternit-install for /dev/{disk} ended ({line})"));
+    send_line(s, &line);
+}
+
+/// Bind /run/allternit/init.sock (0660, group desktop) and serve it from a thread.
+fn start_control_socket() {
+    let _ = std::fs::remove_file(CONTROL_SOCK);
+    let l = match std::os::unix::net::UnixListener::bind(CONTROL_SOCK) {
+        Ok(l) => l,
+        Err(e) => {
+            log(&format!("control socket {CONTROL_SOCK}: {e}"));
+            return;
+        }
+    };
+    unsafe {
+        libc::chown(cstr(CONTROL_SOCK).as_ptr(), 0, control::DESKTOP_GID);
+        libc::chmod(cstr(CONTROL_SOCK).as_ptr(), 0o660);
+    }
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            handle_control(c);
+        }
+    });
+}
+
+/// s2idle (`freeze`), or `mem` if the kernel does not offer it. Prints before and after.
+fn suspend() {
+    let avail = std::fs::read_to_string("/sys/power/state").unwrap_or_default();
+    let Some(state) = power::suspend_state(&avail) else {
+        log("suspend: /sys/power/state offers neither freeze nor mem");
+        return;
+    };
+    say!("power: suspending");
+    let _ = std::io::stdout().flush();
+    let r = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/sys/power/state")
+        .and_then(|mut f| f.write_all(state.as_bytes()));
+    if let Err(e) = r {
+        log(&format!("suspend ({state}) failed: {e}"));
+    }
+    say!("power: resumed");
 }
 
 // --- system slot: dm-verity + switch root (plan step 30a), A/B state (30b) ---------------
@@ -306,7 +825,7 @@ fn halt() -> ! {
 
 /// The command line names no usable slot at all: nothing can boot.
 fn slot_fail(slot: &str, reason: &str) -> ! {
-    println!("verity: FAIL slot={slot} ({reason})");
+    say!("verity: FAIL slot={slot} ({reason})");
     log(&format!("slot {slot} is not booted and there is no slot to fall back to, powering off"));
     halt()
 }
@@ -707,7 +1226,7 @@ fn open_luks(dev: &str, key: &[u8]) -> Result<String, String> {
     let seg = luks::parse(&hdr)?;
     // Step 31: the key must match the LUKS2 digest before dm-crypt is set up.
     luks::verify_key(&hdr, key)?;
-    println!("state: luks digest ok");
+    say!("state: luks digest ok");
     let _ = std::io::stdout().flush();
     let dev_bytes = f.seek(SeekFrom::End(0)).map_err(|e| format!("size of {dev}: {e}"))?;
     drop(f);
@@ -834,7 +1353,7 @@ fn save_state(esp: bool, st: &BootState) {
 }
 
 fn print_fallback(f: &slot::Fallback) {
-    println!("slot: fallback from={} to={} reason={}", f.from.name(), f.to.name(), f.reason);
+    say!("slot: fallback from={} to={} reason={}", f.from.name(), f.to.name(), f.reason);
     let _ = std::io::stdout().flush();
 }
 
@@ -863,12 +1382,12 @@ fn slot_verity(esp: bool, pubkey: Option<&[u8]>, s: Slot) -> Result<Verity, Stri
     })();
     match r {
         Ok(m) => {
-            println!("manifest: ok slot={} version={}", s.name(), m.version);
+            say!("manifest: ok slot={} version={}", s.name(), m.version);
             let _ = std::io::stdout().flush();
             verity::for_slot(&m.verity_param(), s)
         }
         Err(e) => {
-            println!("manifest: FAIL slot={} ({e})", s.name());
+            say!("manifest: FAIL slot={} ({e})", s.name());
             let _ = std::io::stdout().flush();
             Err(format!("manifest: {e}"))
         }
@@ -881,7 +1400,7 @@ fn report_secure_boot() {
     let _ = std::fs::create_dir_all(secureboot::EFIVARFS_MOUNT);
     let _ = sys_mount("efivarfs", secureboot::EFIVARFS_MOUNT, "efivarfs", 0, "");
     let state = std::fs::read(secureboot::VAR_PATH).ok().and_then(|b| secureboot::parse(&b));
-    println!("{}", secureboot::line(state));
+    say!("{}", secureboot::line(state));
     let _ = std::io::stdout().flush();
 }
 
@@ -909,7 +1428,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
     if plan.state != st || stored.is_none() {
         save_state(esp, &plan.state);
     }
-    println!(
+    say!(
         "slot: booting slot={} confirmed={} tries-left={}",
         plan.slot.name(),
         plan.state.confirmed as u8,
@@ -921,7 +1440,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
         let opened = slot_verity(esp, pubkey, cur).and_then(|v| open_verity(&v));
         match opened {
             Ok(node) => {
-                println!("verity: ok slot={}", cur.name());
+                say!("verity: ok slot={}", cur.name());
                 let _ = std::io::stdout().flush();
                 match switch_root(&node) {
                     Ok(()) => log(&format!("root is slot {} ({node}, read-only)", cur.name())),
@@ -933,7 +1452,7 @@ fn boot_slot(pubkey: Option<&[u8]>) -> Booted {
                 return Booted { slot: Some(cur), esp, confirmed_printed: false };
             }
             Err(e) => {
-                println!("verity: FAIL slot={} ({e})", cur.name());
+                say!("verity: FAIL slot={} ({e})", cur.name());
                 if switched {
                     log("the other slot already failed this boot: no slot left, powering off");
                     halt()
@@ -961,7 +1480,7 @@ fn confirm_slot(b: &mut Booted) {
     match write_boot_state(&slot::known_good(s)) {
         Ok(()) => {
             b.confirmed_printed = true;
-            println!("slot: confirmed slot={}", s.name());
+            say!("slot: confirmed slot={}", s.name());
             let _ = std::io::stdout().flush();
         }
         Err(e) => log(&format!("slot {} not confirmed: {e}", s.name())),
@@ -1024,6 +1543,10 @@ fn link_partition_aliases() {
 pub fn run() {
     mount_basics();
     console_setup();
+    let (cold_ok, cold_bad) = coldplug();
+    log(&format!("coldplug: wrote add to {cold_ok} uevent files ({cold_bad} failed)"));
+    let granted = grant_device_files();
+    log(&format!("coldplug: gave group video {granted} backlight/rfkill files"));
     report_secure_boot();
     link_partition_aliases();
     // Read the TEST ONLY state key (dev/CI images only) and the update public key while the
@@ -1082,20 +1605,32 @@ pub fn run() {
 
     if kernel_check() {
         log("kernel-check ok");
-        println!("kernel-check ok");
-        println!("{READY_LINE}");
+        say!("kernel-check ok");
+        say!("{READY_LINE}");
         let _ = std::io::stdout().flush();
     } else {
         log("kernel-check FAILED, not printing READY");
     }
 
+    start_control_socket();
+    std::thread::spawn(watch_power_key);
+
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     loop {
+        match ACTION.swap(0, Ordering::SeqCst) {
+            ACT_POWEROFF => shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF),
+            ACT_REBOOT => shutdown(&running, state_mounted, &cfg, libc::RB_AUTOBOOT),
+            ACT_SUSPEND => suspend(),
+            _ => {}
+        }
         if STOP.load(Ordering::SeqCst) {
-            shutdown(&running, state_mounted, &cfg);
+            shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
         }
         for (pid, exit) in reap() {
-            let Some(pos) = running.iter().position(|r| r.pid == pid) else { continue };
+            let Some(pos) = running.iter().position(|r| r.pid == pid) else {
+                record_install_exit(pid, exit);
+                continue;
+            };
             let r = running.remove(pos);
             let svc = &cfg.services[r.idx];
             log(&format!("{} exited ({exit:?})", svc.name));
@@ -1104,7 +1639,7 @@ pub fn run() {
             }
             match config::on_exit(svc, exit) {
                 Action::PowerOff => {
-                    shutdown(&running, state_mounted, &cfg);
+                    shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
                 }
                 Action::Restart => {
                     // Back off one second after a quick death to avoid a crash loop.

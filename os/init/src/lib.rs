@@ -5,8 +5,10 @@
 
 pub mod cmdline;
 pub mod config;
+pub mod control;
 pub mod luks;
 pub mod manifest;
+pub mod power;
 pub mod secureboot;
 pub mod slot;
 pub mod tpm;

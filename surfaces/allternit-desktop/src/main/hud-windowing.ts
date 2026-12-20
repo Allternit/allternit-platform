@@ -1,3 +1,4 @@
+import { isOsHost } from './os-host.js';
 /**
  * HUD windowing profile — one object for every operation that used to
  * special-case OS / Ozone / compositor.
@@ -73,6 +74,11 @@ function sessionIsWayland(env: NodeJS.ProcessEnv): boolean {
  * hatch and lands on the solid / renderer-drag path.
  */
 export function linuxOzoneBackend(env: NodeJS.ProcessEnv, argv: readonly string[]): HudOzoneBackend {
+  // OS host (cage) is Wayland only; never fall back to X11.
+  if (isOsHost(env)) {
+    return 'wayland';
+  }
+
   const requested = requestedOzonePlatform(env, argv);
 
   if (requested === 'x11') {
