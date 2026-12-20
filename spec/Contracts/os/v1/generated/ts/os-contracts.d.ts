@@ -125,6 +125,71 @@ export type InboxToolInputV1 =
  */
 export type InboxAction = "list" | "summarise" | "snooze" | "prepare";
 /**
+ * The `body` of an ok:true response to an account.* call. Bad input is an ok:false bad_request frame; a missing or failing state partition is ok:false kernel_unavailable (fail closed).
+ *
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "DeviceAccountResultV1".
+ */
+export type DeviceAccountResultV1 =
+  | {
+      decision: "ALLOW";
+      accounts: AccountSummary[];
+    }
+  | {
+      decision: "ALLOW";
+      account_id: AccountId;
+      name: string;
+      created_at: UnixSeconds;
+    }
+  | {
+      decision: "ALLOW";
+      account_id: AccountId;
+      person_proof: PersonProof;
+    }
+  | {
+      decision: "DENY";
+      reason:
+        | "peer_not_allowed"
+        | "wrong_passcode"
+        | "backoff"
+        | "unknown_account"
+        | "person_proof_required"
+        | "person_proof_invalid";
+      /**
+       * Seconds until this account may try again (wrong_passcode from the third miss, backoff).
+       */
+      retry_after_secs?: number;
+    };
+/**
+ * acct_ + 16 lowercase hex; never contains a dot, so it is safe inside a person proof.
+ *
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AccountId".
+ */
+export type AccountId = string;
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "UnixSeconds".
+ */
+export type UnixSeconds = number;
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "PersonProofString".
+ */
+export type PersonProofString = string;
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "DeviceAccountCall".
+ */
+export type DeviceAccountCall = "account.list" | "account.create" | "account.verify";
+/**
+ * Device passcode, 4-256 bytes. Typed in KernelFrame (never by a model), sent only over the authority socket, stored only as an argon2id PHC hash with a random salt (/state/authority/accounts, 0600, uid 900).
+ *
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "Passcode".
+ */
+export type Passcode = string;
+/**
  * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
  * via the `definition` "DecimalString".
  */
@@ -475,6 +540,70 @@ export interface InboxPrepareResult {
     payload_hash: ContentHash;
   };
 }
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AccountSummary".
+ */
+export interface AccountSummary {
+  account_id: AccountId;
+  name: string;
+  created_at: UnixSeconds;
+}
+/**
+ * Person proof for a correct device passcode. `proof` is the whole thing as one header-safe string, osp1.<account_id>.<issued_at>.<expires_at>.<nonce>.<signature>; the other fields repeat its parts for the caller. Signature = Ed25519 (128 lowercase hex) over the UTF-8 message "allternit.os.person.v1\n<account_id>\n<issued_at>\n<expires_at>\n<nonce>". Public key: /run/allternit/authority.pub, 64 lowercase hex chars (the raw 32-byte key) and a newline; key_id = ed25519:<first 8 bytes hex>. Mapping to allternit-api's presence proof (cmd/allternit-api/src/authority/presence.rs, x-allternit-presence-proof v1.<expires>.<hmac>): same shape, a version tag, then an expiry the verifier checks first, then the authenticator, split on '.'. The verifier (step 126) does what presence::live_parts does: reject unless the tag is osp1, issued_at <= now <= expires_at, expires_at - issued_at <= 60 and expires_at <= now + MAX_TTL_SECS (120); then ed25519-dalek verify_strict of the message with the authority.pub key instead of the HMAC compare. Unlike a presence proof it is not bound to one request: it says which device account a person unlocked in the last 60 s; nonce lets a verifier refuse reuse if it needs one-time use.
+ *
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "PersonProof".
+ */
+export interface PersonProof {
+  proof: PersonProofString;
+  account_id: AccountId;
+  issued_at: UnixSeconds;
+  expires_at: UnixSeconds;
+  nonce: string;
+  key_id: string;
+}
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "DeviceAccountRequestV1".
+ */
+export interface DeviceAccountRequestV1 {
+  v: 1;
+  id: string;
+  call: DeviceAccountCall;
+  caller: Caller;
+  body: {};
+}
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "Caller".
+ */
+export interface Caller {
+  kind: "run" | "human" | "service";
+  principal: Id;
+}
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AccountVerifyBody".
+ */
+export interface AccountVerifyBody {
+  account_id: AccountId;
+  passcode: Passcode;
+}
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AccountCreateBody".
+ */
+export interface AccountCreateBody {
+  name: string;
+  passcode: Passcode;
+  person_proof?: PersonProofString;
+}
+/**
+ * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
+ * via the `definition` "AccountListBody".
+ */
+export interface AccountListBody {}
 /**
  * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
  * via the `definition` "DeployAdmitBody".
@@ -978,14 +1107,6 @@ export interface KernelRequestV1 {
   call: KernelCall;
   caller: Caller;
   body: {};
-}
-/**
- * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
- * via the `definition` "Caller".
- */
-export interface Caller {
-  kind: "run" | "human" | "service";
-  principal: Id;
 }
 /**
  * This interface was referenced by `AllternitOsContracts`'s JSON-Schema
