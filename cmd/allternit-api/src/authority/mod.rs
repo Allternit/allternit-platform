@@ -14,6 +14,7 @@
 //! | [`autonomy`] | The stored per-account autonomy level (`kernel_autonomy`, V338): `GET`/`PUT /api/v1/kernel/autonomy`, person only, consent receipt first; `ask_first` when unset |
 //! | [`trusted_hosts`] | Hosts a person trusted from an approved `http.get`/`http.post` request (`kernel_trusted_hosts`, V339): `GET`/`POST /api/v1/kernel/trusted-hosts`, `DELETE …/:host`; writes person only, consent receipt first; D5 host rules, cap 200 |
 //! | [`check`] | `check` at every tool-execution path: classify, apply autonomy, redeem a token for ask/human-only classes, receipt first; `ALLTERNIT_KERNEL_CHECK=off\|shadow\|enforce` |
+//! | [`os_tokens`] | AllternitOS image only (D10, step 163): an `ost1.` device-passcode token from os/authority is redeemed (`token.redeem`, uid 903) inside `check`; `approval_required` carries `os_approval` (what to mint) |
 //! | [`relay`] | Owner requests go up to cloud-api for the phone push; the phone's decision comes back through the runtime relay to [`routes`] (step 18) |
 //! | [`secrets`] | `secret.use`: bind a credential by handle, first use toward a new host is human-only `secret_new_host` (step 10) |
 //! | [`redact`] | The one redactor every tool result passes before it reaches the model: attached values + credential shapes (step 10) |
@@ -33,6 +34,7 @@ pub mod check;
 pub mod keystore;
 pub mod leases;
 pub mod os_person;
+pub mod os_tokens;
 pub mod presence;
 pub mod relay;
 pub mod redact;

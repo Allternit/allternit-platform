@@ -9,6 +9,7 @@
 #   qemu-boot.sh [--out DIR] --net-update       allternit-update --fetch over http, boots b, refuses a rollback (step 149)
 #   qemu-boot.sh [--out DIR] --desktop          mkimage --desktop image: READY, then a screendump (step 121)
 #   qemu-boot.sh [--out DIR] --crash-desktop    desktop image with allternit.test.crash=desktop: heal falls back to the Gizzi TUI (step 161)
+#   qemu-boot.sh [--out DIR] --enforce          desktop --ci image + CI seed: money DENY, approval token flow, receipt chain verify (step 163)
 #   qemu-boot.sh [--out DIR] --install [--install-model GGUF]   live USB -> NVMe install + TPM gates (steps 143, 147)
 #
 # PC image (mkimage --target pc): the good boot runs on emulated PC hardware instead of virtio:
@@ -98,6 +99,7 @@ UNSIGNED=0
 BUS=""
 DESKTOP_RUN=0
 CRASH_RUN=0
+ENFORCE_RUN=0
 NET_UPDATE=0
 NET_PHASE=""
 INSTALL_RUN=0
@@ -113,6 +115,7 @@ while [ $# -gt 0 ]; do
     --disk-bus) BUS=$2; shift 2 ;;
     --desktop) DESKTOP_RUN=1; shift ;;
     --crash-desktop) DESKTOP_RUN=1; CRASH_RUN=1; shift ;;
+    --enforce) DESKTOP_RUN=1; ENFORCE_RUN=1; shift ;;
     --net-update) NET_UPDATE=1; shift ;;
     --net-phase) NET_PHASE=$2; shift 2 ;;
     --install) INSTALL_RUN=1; shift ;;
@@ -184,6 +187,21 @@ if [ "$CRASH_RUN" -eq 1 ]; then
   [ "${TARGET:-vm}" = vm ] || { echo "--crash-desktop is for the vm image" >&2; exit 2; }
   [ -s "$OUT/allternit-os-crash.efi" ] || { echo "--crash-desktop needs allternit-os-crash.efi (mkimage --desktop --ci, not --release)" >&2; exit 2; }
 fi
+
+# Step 163 (--enforce): the mkimage --desktop --ci disk (allternit.ci=1 on the UKI command line),
+# booted from a fresh copy whose ESP carries the CI seed /allternit/ci-enforce (the device passcode
+# for the CI account). The init table always runs the authority with --enforce and the Desktop's
+# allternit-api with ALLTERNIT_KERNEL_CHECK=enforce; the seed only switches on the in-guest probe
+# (os/authority/src/probe.rs, uid 903), which refuses to run on a release image. Gate: the probe's
+# lines, in order (ENFORCE_LINES below). Report only: the D2 screendump while the approval is open
+# (OUT/d2-approval-card.png) and, with ENFORCE_UI=1, the passcode typed into the card over QMP.
+if [ "$ENFORCE_RUN" -eq 1 ]; then
+  [ "${TARGET:-vm}" = vm ] || { echo "--enforce is for the vm image" >&2; exit 2; }
+  [ "$CRASH_RUN" -eq 0 ] || { echo "--enforce and --crash-desktop are separate boots" >&2; exit 2; }
+fi
+QMP_DRIVE="$(cd "$(dirname "$0")" && pwd)/qmp-drive.py"
+# The CI device passcode (CI only; never a real account). 4-256 printable bytes.
+ENFORCE_PASSCODE=${ENFORCE_PASSCODE:-246813}
 
 # --refused-update: three updates the updater must refuse. No VM.
 if [ "$REFUSED" -eq 1 ]; then
@@ -478,6 +496,19 @@ elif [ "$MODE" = uki ]; then
     DISK=$CRASH_DISK
     LOG="$OUT/serial-crash.log"
   fi
+  if [ "$ENFORCE_RUN" -eq 1 ]; then
+    # A fresh copy of the disk (unconfirmed slot a, 3 tries, empty state: no device account yet)
+    # with the CI seed on its ESP. The seed never goes on the disk mkimage wrote.
+    ENF_DISK="$OUT/allternit-os-enforce.img"
+    copy_disk "$ENF_DISK"
+    SEED="$OUT/ci-enforce.seed"
+    printf '# CI only: qemu-boot.sh --enforce (plan step 163)\npasscode=%s\n' "$ENFORCE_PASSCODE" > "$SEED"
+    mcopy -o -i "$(esp "$ENF_DISK")" "$SEED" ::/allternit/ci-enforce || { rm -f "$SEED"; echo "boot: could not put the CI seed on the ESP" >&2; exit 2; }
+    rm -f "$SEED"
+    set_state "$ENF_DISK" a 3 0
+    DISK=$ENF_DISK
+    LOG="$OUT/serial-enforce.log"
+  fi
 else
   # Direct boot has no disk: no slots, no boot state, no state partition.
   REQUIRED="kernel-check ok|ALLTERNIT-OS READY kernel-interface=1|shell-tool-call ok"
@@ -527,8 +558,11 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   MEM=4G; SMP=4
   DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
   [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
-  rm -f "$QMP_SOCK" "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
+  rm -f "$QMP_SOCK"
+  # The enforce boot keeps the desktop boot's screendumps (the job uploads them at the end).
+  [ "$ENFORCE_RUN" -eq 1 ] || rm -f "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
     "$OUT/d2-screendump-head1.png" "$OUT/d2-screendump-head1.ppm"
+  [ "$ENFORCE_RUN" -eq 0 ] || rm -f "$OUT/d2-approval-card.png" "$OUT/d2-approval-card.ppm"
   if [ "$IMG_TARGET" != pc ]; then
     # Step 141: audio card, and a TPM 2.0 from swtpm.
     command -v swtpm >/dev/null 2>&1 || { echo "--desktop needs swtpm (apt install swtpm)" >&2; exit 2; }
@@ -840,7 +874,51 @@ crash_gate() {
   [ "$VN" -gt "$HN" ] || RESULT="gizzi version line (log line $VN) is before the fallback line ($HN)"
   grep -E "$GIZZI_VERSION_RE" "$LOG" | head -3
 }
-if [ "$RESULT" = ok ] && [ "$CRASH_RUN" -eq 1 ]; then
+# Step 163: the probe's lines, in this order. The first two are the authority's own start lines.
+ENFORCE_LINES='authority: mode enforce|authority: tokens on (ttl 300 s, max 900 s), receipts chain ok|enforce: money DENY receipt osr_|enforce: approval_required action=ci.enforce.write class=file_write receipt osr_|enforce: approval card waiting|enforce: ci account acct_|enforce: passcode ok, proof bound ci.enforce.write|enforce: token minted ost_|enforce: action ran ci.enforce.write (redeemed|enforce: replay DENY token_replayed receipt osr_|enforce: verify ok lines|enforce: done ok'
+ENFORCE_GATE=skipped; CARD_SHOT=none; UI_TYPED=off
+enforce_gate() {
+  echo "boot: enforce: waiting for the probe's approval_required line"
+  if ! wait_line 'enforce: approval card waiting' 240; then
+    ENFORCE_GATE="no approval_required line"
+    RESULT="enforce: no 'enforce: approval card waiting' (last: $(grep -E 'enforce(-probe)?:' "$LOG" | tail -1))"; return
+  fi
+  # Report only: the D2 screen while the approval is open. The released Desktop (os/desktop/DESKTOP)
+  # predates the os_passcode card, so the gate is the probe; this is the picture for the record.
+  CARD_SHOT=$(python3 "$QMP_DRIVE" "$QMP_SOCK" shot "$OUT/d2-approval-card.png" 2>&1) || CARD_SHOT="failed: $CARD_SHOT"
+  rm -f "$OUT/d2-approval-card.ppm"
+  echo "boot: enforce: approval card screendump: $CARD_SHOT (report only)"
+  if [ "${ENFORCE_UI:-0}" = 1 ]; then
+    UI_TYPED=$(python3 "$QMP_DRIVE" "$QMP_SOCK" type "$ENFORCE_PASSCODE" 2>&1 && python3 "$QMP_DRIVE" "$QMP_SOCK" key ret 2>&1 | tail -1) \
+      || UI_TYPED="failed: $UI_TYPED"
+    echo "boot: enforce: passcode typed into the card over QMP: $UI_TYPED (report only)"
+  fi
+  if ! wait_line 'enforce: done' 240; then
+    ENFORCE_GATE="the probe did not finish"; RESULT="enforce: no 'enforce: done'"; return
+  fi
+  if grep -qF 'enforce: FAILED' "$LOG"; then
+    ENFORCE_GATE=failed; RESULT="enforce: $(grep -F 'enforce: FAILED' "$LOG" | head -1)"; return
+  fi
+  last=0; OLDIFS=$IFS; IFS='|'
+  for line in $ENFORCE_LINES; do
+    n=$(grep -nF "$line" "$LOG" | head -1 | cut -d: -f1)
+    if [ -z "$n" ] || [ "$n" -lt "$last" ]; then
+      IFS=$OLDIFS; ENFORCE_GATE="missing or out of order: $line"; RESULT="enforce: $ENFORCE_GATE"; return
+    fi
+    last=$n
+  done
+  IFS=$OLDIFS
+  ENFORCE_GATE=ok
+  grep -E '^(authority: (mode|tokens|token\.|verify)|enforce: )' "$LOG"
+}
+if [ "$RESULT" = ok ] && [ "$ENFORCE_RUN" -eq 1 ]; then
+  HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
+  # The --ci image suspends once 10 s after READY; wake it, then judge the probe.
+  suspend_gate
+  [ "$RESULT" != ok ] || enforce_gate
+  rm -f "$HELPER"
+  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+elif [ "$RESULT" = ok ] && [ "$CRASH_RUN" -eq 1 ]; then
   crash_gate
   [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
 elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
@@ -903,6 +981,17 @@ if [ -n "$CORRUPT" ] || [ "$BAD_UPDATE" -eq 1 ] || [ "$UNSIGNED" -eq 1 ]; then
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
     echo "### os-image $NAME (steps 30b, 31)"; echo; echo "- result: $RESULT after ${T}s";
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|Access Denied' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+  [ "$RESULT" = ok ]
+  exit
+fi
+if [ "$ENFORCE_RUN" -eq 1 ]; then
+  rm -f "$DISK"
+  echo "boot: enforce verdict=$RESULT"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+    echo "### os-image enforce in the image (step 163)"; echo; echo "- result: $RESULT after ${T}s to READY";
+    echo "- gated path: in-guest probe (uid 903): $ENFORCE_GATE";
+    echo "- approval card screendump (report only): $CARD_SHOT"; echo "- passcode typed into the card (report only, ENFORCE_UI=1): $UI_TYPED";
+    grep -E '^(authority: (mode|tokens|token\.|verify)|enforce(-probe)?: )' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
   [ "$RESULT" = ok ]
   exit
 fi

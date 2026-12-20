@@ -750,6 +750,37 @@ jobs:
           # shipped UKI's command line does not have it.
           strings "$AOS/image/allternit-os.efi" | grep -F 'allternit.test.crash' && { echo 'crash switch in the normal UKI'; exit 1; } || true
 
+      # Step 163: third boot of the same --ci disk, from a copy whose ESP carries the CI seed (the CI
+      # device passcode). The image always runs os/authority with --enforce and the Desktop's
+      # allternit-api with ALLTERNIT_KERNEL_CHECK=enforce (os/desktop/init.desktop.toml); the seed
+      # only turns on the in-guest probe (uid 903, refuses on a release image). Gated path: the probe.
+      # The approval card screendump is report only: the pinned Desktop predates the os_passcode card.
+      - name: Boot with enforcement (money DENY, approval token, receipt chain verify) (step 163)
+        run: |
+          df -h /mnt
+          sh os/tools/mkimage/qemu-boot.sh --out "$AOS/image" --enforce
+
+      - name: Enforce serial lines, in order (step 163)
+        run: |
+          L=$AOS/image/serial-enforce.log
+          last=0
+          for l in 'authority: mode enforce' 'authority: tokens on (ttl 300 s, max 900 s), receipts chain ok' \
+                   'enforce: money DENY receipt osr_' 'enforce: approval_required action=ci.enforce.write' \
+                   'enforce: token minted ost_' 'enforce: action ran ci.enforce.write (redeemed' \
+                   'enforce: replay DENY token_replayed' 'enforce: verify ok lines' 'enforce: done ok'; do
+            n=$(grep -nF "$l" "$L" | head -n1 | cut -d: -f1)
+            [ -n "$n" ] || { echo "MISSING serial line: $l"; grep -E 'enforce|authority:' "$L" | tail -n 30; exit 1; }
+            [ "$n" -ge "$last" ] || { echo "out of order: $l"; exit 1; }
+            last=$n; grep -F "$l" "$L" | head -n1
+          done
+          ! grep -F 'enforce: FAILED' "$L"
+          # Report only: the mode the Desktop's allternit-api runs with, and the token/verify calls
+          # the authority logged.
+          grep -F 'enforce: allternit-api' "$L" || echo 'enforce: allternit-api line not seen (report only)'
+          grep -E '^authority: (token\.|verify)' "$L" || true
+          # The seed is only ever on the throwaway copy: the shipped UKI and disk never name it.
+          strings "$AOS/image/allternit-os.efi" | grep -F 'ci-enforce' && { echo 'ci-enforce in the normal UKI'; exit 1; } || true
+
       - name: Summary of what the job did not check
         if: always()
         run: |
@@ -784,6 +815,8 @@ jobs:
             /mnt/aos/image/d2-screendump-head1.png
             /mnt/aos/image/d2-screendump.txt
             /mnt/aos/image/serial-desktop.log
+            /mnt/aos/image/serial-enforce.log
+            /mnt/aos/image/d2-approval-card.png
           if-no-files-found: warn
 
       # Public files only: SBOM (with the userland and Desktop rows), signed manifests, public keys.

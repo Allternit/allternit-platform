@@ -76,8 +76,15 @@ standalone Cargo workspace (PLAN.md decision 10); the platform root
   `/state/authority/signing.key` (0600, made on first start) signs proofs, tokens and receipts
   under separate domain lines. On an installed disk `/state` is LUKS, so key, receipts and spent
   tokens persist; on a live boot with tmpfs `/state` all three are ephemeral and a reboot makes
-  a new key. Not here yet: enforce mode in the image (step 163), the `check` call redeeming a
-  token inline, receipts for `check`. These ops are os-local like `admit`, not in
+  a new key. **Enforce mode** (step 163): `authority --enforce` (the desktop image's init table
+  passes it; without the flag it is shadow, the code default) writes every framed `check` answer
+  to the ledger first (`receipt_id` = that line, `mode: enforce`) and answers `kernel_unavailable`
+  without state or when the write fails; it logs `authority: mode enforce (check receipts on, fail
+  closed without state)` at start (`authority: mode shadow ...` without the flag). The decisions
+  do not change with the mode: human-only (money, deploy, ...) is DENY, `ask` is ASK. `check` does
+  not redeem tokens: the acting service redeems right before it acts (allternit-api does it inside
+  its own check, see "Enforcement in the image" below). The line protocol (init's self-check) is
+  unchanged. These ops are os-local like `admit`, not in
   `spec/Contracts/os/v1`. This replaced
   `authority-stub/` (PR #3275); the directory was renamed because nothing outside `os/Cargo.toml`
   referenced it (init and mkimage use the binary name `authority`, unchanged).
@@ -944,6 +951,64 @@ kernel already did), so `/dev/tty1` exists and the fallback TUI is what a person
   `learn: dry-run plan ok`) runs on the runner against the musl build, not in the guest.
 - Not checked: nothing here was compiled or booted locally (train; PR CI runs it). `allternit-pack`
   is not in the image yet, so `heal-clear-cache` and `pack-switch` have no binary to run.
+
+## Enforcement in the image (step 163)
+
+Enforcement turns on in the image and only there, by `os/desktop/init.desktop.toml` (PLAN D14; the
+code default stays shadow on Desktop, cloud and every self-hosted runtime; steps 164/165 need Eoj's go):
+
+- `authority` runs with `--enforce` (check receipts, fail closed; see os/authority above).
+- The Desktop service sets `ALLTERNIT_KERNEL_CHECK=enforce` and `ALLTERNIT_AUTHORITY_SOCK`; the
+  Desktop passes its environment to allternit-api, so tool calls of an `ask` or human-only class
+  need a token there.
+
+**The approval sequence (D10).** An `ask`-class action without a token answers 403
+`approval_required` (the usual refusal: `approval_request_id`, `action_hash`, `action_class`,
+`receipt_id`, `retry_with`) plus, on the OS host, `os_approval` = `{authority: "os", action,
+action_class, subject, action_hash, uid: 903, bound: <action>, ttl_secs: 300, steps}`. Electron
+main (uid 903) asks for the device passcode, calls `account.verify {account_id, passcode, bound:
+<action>}` (60 s proof bound to the action), then `token.mint {action, action_class, subject, uid:
+903, action_hash, person_proof}` (single use, 300 s). The client retries the same call with
+`approval_token: "ost1...."`. allternit-api's `check` sees the `ost1.` token and calls
+`token.redeem` (from uid 903) inside the same check, before its allow receipt; ALLOW runs the action,
+any DENY (`token_replayed`, `token_expired`, `hash_mismatch`, ...) is a denial with a check receipt
+naming the os/authority receipt (`cmd/allternit-api/src/authority/os_tokens.rs`). Why inside
+`check`: it is already the one write-before-act point on every tool path (CONTRACT 2.1 redeems in
+the same call), so there is no window between spending the token and the allow, and one place
+spends tokens. A passcode token never answers a human-only class (money, deploy, client_message,
+secret_new_host, irreversible: those keep the approval card with a presence proof, and `admit` for
+install/update); off the OS host an `ost1.` token is refused. Receipts: os/authority writes one for
+every check (enforce), mint and redeem, ALLOW or DENY; allternit-api writes its check receipt.
+
+**CI gate: `qemu-boot.sh --enforce`** (os-image `boot-desktop`, third boot of the `--ci` disk). The
+image installs the released Desktop (`os/desktop/DESKTOP`), whose allternit-api predates the OS
+host routes and the `ost1` glue, and whose UI has no os_passcode card yet. So the gated path is an
+in-guest probe, `authority ci-enforce-probe` (`os/authority/src/probe.rs`, service `enforce-probe`,
+uid 903 like Electron main and allternit-api), which makes the same calls in the same order. It runs
+only with `allternit.ci=1`, no `/etc/allternit/release`, and the CI seed `/run/esp/allternit/ci-enforce`
+(`passcode=...`), which `qemu-boot.sh --enforce` writes onto a throwaway copy of the disk's ESP
+(`ENFORCE_PASSCODE`, default `246813`); everywhere else it prints `enforce-probe: off`. The CI device
+account `CI` is made by the ordinary `account.create` (first account on the fresh copy). Required
+serial lines, in order: `authority: mode enforce`, `authority: tokens on (ttl 300 s, max 900 s),
+receipts chain ok`, `enforce: money DENY receipt osr_...`, `enforce: approval_required
+action=ci.enforce.write class=file_write receipt osr_...`, `enforce: approval card waiting`,
+`enforce: ci account acct_...`, `enforce: passcode ok, proof bound ci.enforce.write`, `enforce: token
+minted ost_...`, `enforce: action ran ci.enforce.write (redeemed ...)`, `enforce: replay DENY
+token_replayed ...`, `enforce: verify ok lines N`, `enforce: done ok`. Report only:
+`enforce: allternit-api ALLTERNIT_KERNEL_CHECK=<value>` (read from the running allternit-api's
+environment), the D2 screendump while the request is open (`d2-approval-card.png`, taken with
+`os/tools/mkimage/qmp-drive.py shot`), and with `ENFORCE_UI=1` the passcode typed into the card
+over QMP input events (`qmp-drive.py type`, then `key ret`).
+
+Follow-up for the card path (ai + Desktop, then a Desktop release pinned in `os/desktop/DESKTOP`):
+the D2 approval card (allternit-ai, `approval_required` handling) shows a passcode field when the
+refusal has `os_approval`; Electron main runs `account.verify` with `bound` + `token.mint` (extend
+`surfaces/allternit-desktop/src/main/os-authority-client.ts`, which only knows `account.*` today, and
+add an IPC for the mint) and retries the call with the token; the release must also carry this
+allternit-api (os_host routes + `os_tokens.rs`). Then `qemu-boot.sh --enforce` with `ENFORCE_UI=1`
+can gate on the card instead of the probe.
+
+Not checked: nothing here was compiled or booted locally (train; PR CI runs it).
 
 ## Build the image
 
