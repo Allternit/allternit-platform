@@ -60,6 +60,8 @@ do_initramfs() {
            "$R/usr/lib/allternit" "$R/etc/allternit" "$R/model"
   chmod 1777 "$R/tmp"
   cp "$BIN/init" "$R/sbin/init"
+  # The upstream run profile also sets init=/init.
+  ln -s sbin/init "$R/init"
   cp "$BIN/authority" "$R/usr/lib/allternit/authority"
   cp "$BIN/shell" "$R/usr/lib/allternit/shell"
   cp "$LLAMA" "$R/usr/lib/allternit/llama-server"
@@ -113,7 +115,10 @@ do_boot() {
   LOG="$OUT/serial.log"
   : > "$LOG"
   say "cargo osdk run, initramfs $OUT/initramfs.cpio.gz, limit ${LIMIT}s"
-  ( cd "$AST/kernel" && exec cargo osdk run --target-arch x86_64 --boot-method qemu-direct \
+  # OSDK parses the flags, but the upstream qemu_args.sh reads the environment
+  # to choose firmware. Direct multiboot uses SeaBIOS, not the default OVMF.
+  export BOOT_METHOD=qemu-direct BOOT_PROTOCOL=multiboot OVMF=off
+  ( cd "$AST/kernel" && exec cargo osdk run --target-arch x86_64 --boot-method "$BOOT_METHOD" --grub-boot-protocol="$BOOT_PROTOCOL" \
       --initramfs "$OUT/initramfs.cpio.gz" --kcmd-args="$ARGS" ) < /dev/null > "$LOG" 2>&1 &
   QPID=$!
   T=0; RESULT=timeout
