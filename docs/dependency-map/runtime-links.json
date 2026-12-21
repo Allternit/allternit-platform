@@ -4,6 +4,12 @@
     {"id": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx", "label": "FreeKeySetup.tsx", "kind": "module", "path": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx"},
     {"id": "allternit-ai/src/lib/free-keys.ts", "label": "free-keys.ts", "kind": "module", "path": "allternit-ai/src/lib/free-keys.ts"},
     {
+      "id": "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
+      "label": "Private app capture",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs"
+    },
+    {
       "id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
       "label": "App workspace settings",
       "kind": "module",
@@ -940,6 +946,15 @@
   ],
   "edges": [
     {"source": "allternit-ai/src/lib/free-keys.ts", "target": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "kind": "Authenticated GET, POST and PUT /api/v1/inference/free-keys", "evidence": ["allternit/surfaces/docs/operations/free-keys.mdx"]},
+    {
+      "source": "allternit-ai/src/app-host",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
+      "kind": "reviewed personal capture",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
+        "allternit-ai/src/app-host/AppCaptureReview.tsx"
+      ]
+    },
     {
       "source": "allternit-ai/src/views/library",
       "target": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",

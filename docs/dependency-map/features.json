@@ -8,6 +8,9 @@
       "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload, private site shortcuts and opt-in personal saves for pinned catalog games.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
+        "allternit/surfaces/allternit-extensions/account-capture",
+        "allternit-ai/src/lib/chat/app-sources.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/apps_catalog.rs",
         "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
         "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
