@@ -124,7 +124,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
-import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
+import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostLogLine, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -1698,8 +1698,8 @@ async function initializeBundledMode(): Promise<void> {
   // they always skip straight to the loading screen and into the platform —
   // otherwise they'd sit at "Waiting for browser login..." forever.
   const selfHosted = isSelfHostedBuild();
-  const showStartupWizard = !selfHosted && !HEADLESS && (!store.get('startupWizardCompleted') || !authManager.hasSession());
-  log.info(`[Main] Startup window: ${showStartupWizard ? 'onboarding wizard' : 'loading only'}${selfHosted ? ' (self-hosted)' : ''}`);
+  const showStartupWizard = osHostPlan.startupWizard && !selfHosted && !HEADLESS && (!store.get('startupWizardCompleted') || !authManager.hasSession());
+  log.info(`[Main] Startup window: ${showStartupWizard ? 'onboarding wizard' : 'loading only'}${selfHosted ? ' (self-hosted)' : ''}${osHostPlan.osHost ? ' (OS host)' : ''}`);
   splashWindow = keepHiddenWhileInBackground(keepHiddenIfHeadless(createStartupWindow({ initialStep: showStartupWizard ? 'welcome' : 'loading' })));
   appWindowOpened = true;
   // Device pairing is independent of local service readiness. Start waiting
@@ -4206,6 +4206,11 @@ const announceReady = once(() => process.stdout.write(`${OS_READY_LINE}\n`));
 ipcMain.on('os:ready', (event) => {
   if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return;
   announceReady();
+});
+ipcMain.on('os:log', (event, line: unknown) => {
+  if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return;
+  const ok = osHostLogLine(line);
+  if (ok) process.stdout.write(`${ok}\n`);
 });
 ipcMain.handle('os:boot-log', (event) => {
   if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return [];

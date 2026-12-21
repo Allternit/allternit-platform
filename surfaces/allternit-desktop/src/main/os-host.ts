@@ -35,6 +35,12 @@ export interface OsHostPlan {
   runtimePackages: boolean;
   /** Forced Ozone platform (cage provides Wayland); null = untouched. */
   ozonePlatform: 'wayland' | null;
+  /**
+   * The bundled-mode startup wizard (welcome → browser sign-in) that holds the main window until
+   * sign-in. Off in OS host: D2's own onboarding owns sign-in (device session, "sign in later"), and
+   * a held main window under cage leaves the screen blank.
+   */
+  startupWizard: boolean;
 }
 
 export function isOsHost(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -55,6 +61,7 @@ export function resolveOsHostPlan(env: NodeJS.ProcessEnv = process.env): OsHostP
     windowHotkeys: !os,
     runtimePackages: !os,
     ozonePlatform: os ? 'wayland' : null,
+    startupWizard: !os,
   };
 }
 
@@ -76,6 +83,16 @@ export function osHostWindowOptions(plan: OsHostPlan): Record<string, unknown> {
 }
 
 /** Lines of the boot log; [] when the file is missing or unreadable. */
+/**
+ * A console line D2 asks main to print (`window.allternit.os.log`). Only one short `d2: ` line of
+ * printable ASCII passes, so the page can never forge init or kernel lines CI gates on.
+ */
+export function osHostLogLine(line: unknown): string | null {
+  if (typeof line !== 'string' || line.length > 120 || !line.startsWith('d2: ')) return null;
+  if (!/^[\x20-\x7e]+$/.test(line)) return null;
+  return line;
+}
+
 export function readBootLog(file: string = OS_BOOT_LOG_PATH): string[] {
   try {
     return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => line.length > 0);
