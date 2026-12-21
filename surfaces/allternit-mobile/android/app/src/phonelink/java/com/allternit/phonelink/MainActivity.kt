@@ -108,6 +108,38 @@ class MainActivity : Activity() {
         return enabled.split(':').any { it.startsWith("$packageName/") }
     }
 
+    private fun addSmsRule(session: String) {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        fun field(label: String, hidden: Boolean = false) = EditText(this).apply {
+            hint = label
+            contentDescription = label
+            isSingleLine = true
+            isSaveEnabled = false
+            if (hidden) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            fields.addView(this)
+        }
+        val from = field("Sender with country code (+…)")
+        val keyword = field("Exact keyword (optional)")
+        val address = field("Webhook address", true)
+        val secret = field("Signing secret", true)
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("SMS received")
+            .setMessage("Use only your own SMS received address and secret from Webhooks. Saving the same address replaces its filter. Up to five rules.")
+            .setView(ScrollView(this).apply { addView(fields) })
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            runCatching {
+                SmsRules.save(this, session, address.text.toString().trim(), secret.text.toString().trim(),
+                    from.text.toString().trim(), keyword.text.toString().trim())
+            }.onSuccess { dialog.dismiss(); render() }.onFailure {
+                dialog.setMessage("Check the international number, keyword (up to 100 characters), address, secret and five-rule limit.")
+            }
+        }
+    }
+
     private fun render() {
         root.removeAllViews()
         val s = ServerController.settings
@@ -152,6 +184,36 @@ class MainActivity : Activity() {
             root.addView(button("Revoke") { ServerController.auth.revokeSession(sess.id); render() })
         }
         if (sessions.size > 1) root.addView(button("Revoke all") { ServerController.auth.revokeAll(); render() })
+        root.addView(text("SMS received", 17f, bold = true))
+        val permitted = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        val rules = SmsRules.rules(this)
+        root.addView(text(when {
+            sessions.isEmpty() -> "Pair a computer to enable SMS rules."
+            !ServerController.isRunning -> "Start Phone Link to listen for new texts."
+            !permitted -> "SMS rules are off. Allow incoming texts to match senders and keywords on this phone."
+            else -> "Only matching events leave this phone. Check Webhooks for runs. Missed texts are not replayed."
+        }, 14f, color = muted))
+        for ((id, rule) in rules) {
+            val paired = sessions.firstOrNull { it.id == rule?.optString("session") }
+            val label = if (paired == null || rule == null) "Inactive · reconnect this rule" else
+                paired.clientName + " · …" + rule.getString("from").takeLast(4) +
+                    (if (rule.getString("keyword").isEmpty()) " · any text" else " · exact keyword")
+            root.addView(text(label, 14f))
+            root.addView(text(SmsRules.status(this, id).orEmpty(), 13f, color = muted))
+            root.addView(button("Remove rule") { SmsRules.remove(this, id); render() })
+        }
+        if (sessions.isNotEmpty() && ServerController.isRunning) {
+            if (!permitted) {
+                root.addView(button("Allow SMS access") {
+                    requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 42)
+                })
+                root.addView(button("Check app permissions") {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+                })
+            } else for (session in sessions) {
+                root.addView(button("Add SMS rule · " + session.clientName) { addSmsRule(session.id) })
+            }
+        }
         renderScreenShare()
         renderErrorHelp()
         root.addView(View(this).apply { minimumHeight = dp(24) })

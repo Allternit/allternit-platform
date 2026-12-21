@@ -5,6 +5,7 @@
  */
 
 export interface ErrorBody {
+  approval_id?: string;
   type?: string;
   code?: string;
   message?: string;
@@ -33,6 +34,7 @@ export class AllternitError extends Error {
 }
 
 export class APIError extends AllternitError {
+  readonly approvalId?: string;
   /** HTTP status (0 for an `error` event inside a stream that had already started). */
   readonly status: number;
   /** API error type, e.g. `invalid_request_error`. */
@@ -49,6 +51,7 @@ export class APIError extends AllternitError {
 
   constructor(status: number, body: ErrorBody | undefined, headers?: Headers, fallback?: string) {
     super(body?.message || fallback || `HTTP ${status}`);
+    this.approvalId = body?.approval_id;
     this.status = status;
     this.type = body?.type;
     this.code = body?.code;

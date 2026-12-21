@@ -334,6 +334,9 @@ pub fn comms(tool: &str, args: &Map<String, Value>) -> Option<(String, Option<St
 /// text's recipient and message / a call's number.
 fn bound_text(tool: &str, args: &Map<String, Value>) -> String {
     match comms(tool, args) {
+        Some((to, text)) if args.contains_key("smsRequestId") => {
+            json!([to, text, args.get("smsRequestId"), args.get("subscription_id")]).to_string()
+        }
         Some((to, text)) => format!("to:{to}\u{1f}text:{}", text.unwrap_or_default()),
         None => typed_text(tool, args),
     }
@@ -795,9 +798,14 @@ fn create_hold(db: &DbHandle, data_dir: Option<&FsPath>, req: &CheckIn, effect: 
     }
     // A text's or call's content is what the owner approves (typed passwords stay out).
     if let Some((to, text)) = comms(&tool, &req.args) {
-        phone["to"] = json!(to);
-        if let Some(t) = text {
-            phone["text"] = json!(t);
+        if req.args.contains_key("smsRequestId") {
+            phone["desktopReview"] = json!(true);
+            phone["element"]["label"] = json!("Review the sealed text on Desktop");
+        } else {
+            phone["to"] = json!(to);
+            if let Some(t) = text {
+                phone["text"] = json!(t);
+            }
         }
     }
     let crop = req.screenshot.as_deref().and_then(decode_image);

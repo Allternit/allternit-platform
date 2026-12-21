@@ -1,0 +1,37 @@
+---
+title: "Send through a linked Android SIM"
+description: "Seal a Phone Link request and resume it after the owner approves on Desktop."
+---
+
+Complete [Phone Link setup](/guides/phone-link-sms) first. Use a project key with the single scope `sms:link:<device UUID>`. This scope cannot read texts, choose a different serial, call other phone tools or approve a hold. The existing broader `phones` scope still supports legacy tools. Legacy plaintext requests do not provide the privacy of a sealed send.
+
+Use the TypeScript SDK with Web Crypto available. Read the public JWK from the trusted Desktop export. Keep the API key on a trusted server.
+
+```ts
+import { AllternitPlatform, APIError, sealPhoneSms } from "@allternit/platform"
+import { readFile } from "node:fs/promises"
+
+const client = new AllternitPlatform({ apiKey: process.env.ALLTERNIT_API_KEY })
+const serial = process.env.SERIAL!
+const key = JSON.parse(await readFile("desktop.json", "utf8"))
+const request = await sealPhoneSms(key, serial, process.env.RECIPIENT!, "Ready for pickup")
+
+try {
+  const result = await client.phones.callTool(serial, request)
+  console.log(result.ok, result.status)
+} catch (error) {
+  if (!(error instanceof APIError) || !error.approvalId) throw error
+  // Save the sealed request and approval ID privately for the owner's retry.
+  const hold_id = error.approvalId
+  // Run only once the owner has approved in the Desktop dialog.
+  const resume = () => client.phones.callTool(serial, { ...request, hold_id })
+}
+```
+
+The HTTP equivalent is `POST /v1/phones/{serial}/tool` with bearer authentication, JSON content type and an `Idempotency-Key`. The SDK produces the JSON request with `name` set to `phone.sms.send` and the encrypted envelope in `arguments.sealed`. An optional fifth SDK argument selects the SIM subscription ID.
+
+A 409 response with `approval_required` includes `approval_id`. After Desktop approval, repeat the same envelope with that ID in top-level `hold_id` and a new idempotency key. Reuse the same idempotency key for network retries of each step. Approvals are single-use and last up to ten minutes. Envelopes expire after fifteen minutes. A changed message needs a new review. A 200 response can contain `ok: false`. Check the result before marking a request submitted.
+
+To use the signed-in local runtime, pipe the saved SDK JSON to `gizzi phone sms-send "$SERIAL"`. After approval, repeat with `--hold ID`. Keep text out of shell arguments and logs.
+
+The SDK uses [compact JWE](https://www.rfc-editor.org/rfc/rfc7516) with [RSA-OAEP-256 and A256GCM](https://www.rfc-editor.org/rfc/rfc7518). Desktop decrypts for review and sends through the paired phone connection. Carrier SMS does not provide end-to-end encryption.

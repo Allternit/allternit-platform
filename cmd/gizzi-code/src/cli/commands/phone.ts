@@ -33,7 +33,7 @@ export class PhoneLineError extends Error {}
 
 type Reply = { status: number; body: any; raw: Response }
 
-async function call(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, timeoutMs = 15_000): Promise<Reply> {
+async function call(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, timeoutMs = 15_000): Promise<Reply> {
   let raw: Response
   try {
     raw = await platformFetch(method, path, body, { timeoutMs })
@@ -85,7 +85,7 @@ export function formatPhones(phones: Phone[]): string {
         const screen = p.online ? "screen live" : "screen waiting for Start"
         return `${base} ${screen}  taps ${p.canTap ? "on" : "off"}`
       }
-      return `${base} ${p.online ? "online" : "offline"}`
+      return `${base} ${p.online ? "online" : "offline"}${p.serial.startsWith("link:") ? "  " + p.serial : ""}`
     })
     .join("\n")
 }
@@ -1112,6 +1112,73 @@ const MessagesCommand = cmd({
   handler: () => {},
 })
 
+const SmsKey = cmd({
+  command: "sms-key <serial>",
+  describe: "print Desktop's public SMS encryption key for a linked Android phone",
+  builder: (y: Argv) => y.positional("serial", {type:"string", demandOption:true}),
+  handler: (args) => guard(async () => {
+    const serial = String(args.serial)
+    if (!serial.startsWith("link:")) throw new PhoneLineError("Use the exact link: serial from gizzi phone list.")
+    const r = await call("POST", `/api/v1/phones/${encodeURIComponent(serial)}/tool`, {name:"phone.sms.key"})
+    if (!r.body?.ok || !r.body.publicKey) throw new PhoneLineError(reason(r))
+    out(JSON.stringify(r.body.publicKey))
+  }),
+})
+
+const SmsSend = cmd({
+  command: "sms-send <serial>",
+  describe: "submit a sealed SDK request from stdin, with Desktop approval",
+  builder: (y: Argv) => y.positional("serial", {type:"string", demandOption:true}).option("hold", {type:"string"}),
+  handler: (args) => guard(async () => {
+    if (process.stdin.isTTY) throw new PhoneLineError("Pipe the sealed JSON from sealPhoneSms into this command.")
+    let input = ""
+    for await (const chunk of process.stdin) {
+      input += chunk
+      if (input.length > 20000) throw new PhoneLineError("Request too large.")
+    }
+    let sealed: unknown
+    try { sealed = JSON.parse(input)?.arguments?.sealed } catch { /* handled below */ }
+    if (typeof sealed !== "string") throw new PhoneLineError("Expected a sealed SDK request.")
+    const r = await call("POST", `/api/v1/phones/${encodeURIComponent(String(args.serial))}/tool`,
+      {name:"phone.sms.send", arguments:{sealed, _hold:args.hold}}, 85000)
+    if (r.body?.error === "approval_required") {
+      out(`Waiting for approval on Desktop. Retry the same request with --hold ${r.body.approvalId}`)
+      return
+    }
+    if (!r.body?.ok || r.body.status !== "submitted") throw new PhoneLineError(reason(r))
+    out("Submitted to Android. Delivery is unconfirmed.")
+  }),
+})
+
+const SmsRules = cmd({
+  command: "sms-rules",
+  describe: "list SMS received rules, check deliveries or pause and resume a rule",
+  builder: (y: Argv) => y.option("pause", {type:"string"}).option("resume", {type:"string"})
+    .option("log", {type:"string"}).conflicts("pause", ["resume","log"]).conflicts("resume","log"),
+  handler: (args) => guard(async () => {
+    const path = "/api/v1/webhook-triggers"
+    const r = await call("GET", path)
+    if (!Array.isArray(r.body?.triggers)) throw new PhoneLineError(reason(r))
+    const rows = r.body.triggers.filter((t: {source:string}) => t.source === "phone-link-sms")
+    const id = args.pause ?? args.resume ?? args.log
+    if (id === undefined) {
+      out(rows.map((t: {id:string; active:boolean; name:string}) => `${t.id}  ${t.active ? "on" : "off"}  ${JSON.stringify(t.name)}`).join("\n") || "No SMS rules. Create one in Webhooks → SMS received.")
+      return
+    }
+    if (!rows.some((t: {id:string}) => t.id === id)) throw new PhoneLineError("Unknown SMS rule.")
+    const route = path + "/" + encodeURIComponent(String(id))
+    if (args.log !== undefined) {
+      const log = await call("GET", route + "/deliveries")
+      if (!Array.isArray(log.body?.deliveries)) throw new PhoneLineError(reason(log))
+      out(log.body.deliveries.map((d: {created_at:string;status:string}) => `${d.created_at}  ${d.status}`).join("\n") || "No deliveries yet.")
+      return
+    }
+    const changed = await call("PATCH", route, {active:args.resume !== undefined})
+    if (!changed.raw.ok) throw new PhoneLineError(reason(changed))
+    out(args.resume !== undefined ? "Rule resumed." : "Rule paused.")
+  }),
+})
+
 export const PhoneCommand = cmd({
   command: "phone",
   describe: "run tasks on your linked phone and approve what it asks",
@@ -1125,6 +1192,9 @@ export const PhoneCommand = cmd({
       .command(StopCommand)
       .command(ForgetMapCommand)
       .command(MessagesCommand)
+      .command(SmsKey)
+      .command(SmsSend)
+      .command(SmsRules)
       .demandCommand(1, "Specify a phone command (list, task, runs, maps, explore, stop, forget-map, messages)"),
   handler: () => {},
 })
