@@ -21,6 +21,8 @@ export type StartDevice = {
   runtimeId: string
   name: string
   kind: string
+  accountCloud?: boolean
+  canWake?: boolean
   remoteStart: boolean
   online: boolean
   lastSeen?: string
@@ -86,14 +88,22 @@ export async function listStartDevices(): Promise<StartDevice[]> {
   ])
   // runtime_presence.rs: [{runtimeId, name, online, lastSeen, wakeable, nextDue, remoteStart, kind}]
   const rows: any[] = Array.isArray(presence) ? presence : []
-  return (options.devices ?? []).map((d) => {
+  const devices = [...(options.devices ?? [])]
+  // A freshly paired computer may not yet have posted its folder snapshot.
+  for (const row of rows) {
+    if (row.accountCloud === true && row.wakeable === true && typeof row.runtimeId === "string" &&
+        !devices.some(d => d.runtimeId === row.runtimeId)) devices.push(row)
+  }
+  return devices.map((d) => {
     const p = rows.find((r) => r.runtimeId === d.runtimeId)
     const rt = runtimes.find((r) => r.id === d.runtimeId)
     return {
       runtimeId: d.runtimeId,
       name: d.name ?? rt?.name ?? d.runtimeId,
       kind: p?.kind ?? d.kind ?? "desktop",
-      remoteStart: p?.remoteStart ?? d.remoteStart ?? true,
+      accountCloud: p?.accountCloud === true && p?.wakeable === true,
+      canWake: p?.canWake === true,
+      remoteStart: p?.remoteStart ?? d.remoteStart ?? false,
       online: p?.online === true,
       lastSeen: p?.lastSeen ?? rt?.lastSeenAt,
       folders: d.folders ?? [],
@@ -113,7 +123,7 @@ export function presenceText(d: Pick<StartDevice, "online" | "lastSeen">, now = 
 
 export function formatStartDevices(devices: StartDevice[]): string {
   if (!devices.length) return "No computers yet. Pair one with `gizzi pair`."
-  return devices.map((d) => `${d.name}  ${presenceText(d)}  ${d.kind}${d.remoteStart ? "" : "  (remote start off)"}`).join("\n")
+  return devices.map((d) => `${d.name}  ${presenceText(d)}  ${d.kind}${d.accountCloud ? "  @cloud" : ""}${d.canWake ? "  (wake on request)" : d.remoteStart ? "" : "  (remote start off)"}`).join("\n")
 }
 
 const ERRORS: Record<string, string> = {
@@ -151,6 +161,11 @@ export type StartArgs = {
 export async function resolveDevice(key: string | undefined): Promise<StartDevice | undefined> {
   if (!key) return undefined
   const devices = await listStartDevices()
+  if (key === "@cloud") {
+    const targets = devices.filter(d => d.accountCloud)
+    if (targets.length !== 1) throw new Error("No unique account cloud route. Run gizzi computers status and check registration.")
+    return targets[0]
+  }
   const found = pick(devices.map((d) => ({ ...d, id: d.runtimeId })), key)
   if (!found) throw new Error(`No computer named or with id "${key}". Run \`gizzi start --list\`.`)
   return found
@@ -182,7 +197,7 @@ export async function startSession(args: StartArgs): Promise<StartResult> {
   const runtime = args.runtime ?? "allternit"
   if (args.guidance && runtime !== "allternit") throw new Error(`Guidance unsupported for external runtime ${runtime}; its own harness remains effective.`)
   const device = await resolveDevice(args.device)
-  if (device && !device.remoteStart) throw new Error(ERRORS.remote_start_off)
+  if (device && !device.remoteStart && !device.canWake) throw new Error(ERRORS.remote_start_off)
   const deviceName = device?.name ?? hostname()
   const body = buildStartBody(args)
   // Old gateways may ignore Guidance fields. Keep the task out of creation

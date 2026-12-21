@@ -1011,6 +1011,11 @@
       "status": "live",
       "description": "A paid plan provisions a hosted Linux desktop that you and your bots can view and drive from any surface.",
       "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_cloud_target.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_compute.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_presence.rs",
+        "allternit/cmd/gizzi-code/src/cli/work/start-session.ts",
+        "allternit-ai/src/lib/cloud-default.ts",
         "allternit-ai/src/components/cloud",
         "allternit-ai/src/components/computers",
         "allternit/cmd/allternit-cloud-api/src/routes/billing_*",

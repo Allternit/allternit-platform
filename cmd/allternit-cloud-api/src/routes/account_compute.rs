@@ -215,7 +215,15 @@ pub async fn compute_snapshot(
     credit: &CreditDefaults,
     now: DateTime<Utc>,
 ) -> Result<ComputeSnapshot, ApiError> {
-    let own: Vec<OwnDeviceRow> = sqlx::query_as(OWN_DEVICES_SQL).bind(user_id).fetch_all(db).await?;
+    let pin = super::account_cloud_target::managed(user_id)?;
+    let own: Vec<OwnDeviceRow> = if pin.is_some() {
+        Vec::new()
+    } else {
+        sqlx::query_as(OWN_DEVICES_SQL)
+            .bind(user_id)
+            .fetch_all(db)
+            .await?
+    };
     let instances: Vec<InstanceRow> = sqlx::query_as(
         r#"
         SELECT i.id, i.tier, i.status, i.device_id, i.delete_after, i.updated_at, h.incus_endpoint,
@@ -223,11 +231,12 @@ pub async fn compute_snapshot(
         FROM provisioned_instances i
         LEFT JOIN provisioned_hosts h ON h.id = i.host_id
         WHERE i.user_id = $1 AND i.tier IN ('paid', 'credit') AND i.status <> 'deleted'
-          AND i.replaced_by IS NULL
+          AND i.replaced_by IS NULL AND ($2::text IS NULL OR (i.id=$2 AND i.tier='paid'))
         ORDER BY i.created_at DESC
         "#,
     )
     .bind(user_id)
+    .bind(pin)
     .fetch_all(db)
     .await?;
     let preferred: Option<String> = sqlx::query_scalar(
@@ -331,7 +340,7 @@ pub async fn compute_snapshot(
     if let Some(row) = instances.iter().find(|row| row.stopped_for_hours()) {
         return Ok(snapshot(ComputeState::Suspended, instance_view(row)));
     }
-    if subscribed {
+    if subscribed && pin.is_none() {
         return Ok(ComputeSnapshot { state: ComputeState::Provisioning, online: false, computer: None });
     }
     // 5. Suspended (credits at $0, or a lapsed plan).
@@ -353,6 +362,9 @@ pub async fn compute_snapshot(
 /// starting hosted computer, or an active plan. One query; the same rule as
 /// [`compute_snapshot`] reporting `paired`, `hosted` or `provisioning`.
 pub async fn has_compute(db: &sqlx::PgPool, user_id: &str) -> Result<bool, ApiError> {
+    if let Some(pin) = super::account_cloud_target::managed(user_id)? {
+        return Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM provisioned_instances WHERE user_id=$1 AND id=$2 AND tier='paid' AND replaced_by IS NULL AND status IN ('running','sleeping','waking','provisioning'))").bind(user_id).bind(pin).fetch_one(db).await?);
+    }
     Ok(sqlx::query_scalar(
         r#"
         SELECT EXISTS (
@@ -481,7 +493,14 @@ pub async fn status_body(
     connected: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> Result<Value, ApiError> {
+    let managed = super::account_cloud_target::managed(user_id)?.is_some();
     let mut snapshot = compute_snapshot(db, user_id, connected, &config.credit, now).await?;
+    let cloud = super::account_cloud_target::select(db, user_id)
+        .await?
+        .map(|target| target.view(connected));
+    if managed {
+        snapshot.online = cloud.as_ref().is_some_and(|target| target["state"] == "ready");
+    }
     if let Some(computer) = snapshot.computer.as_mut().filter(|computer| computer.kind == "plan") {
         computer.hours =
             plan_hours_usage(db, &computer.id, &config.plan_hours, config.credit.price_per_hour_usd, now).await?;
@@ -497,6 +516,8 @@ pub async fn status_body(
         "gate": config.gate && snapshot.state.gated(),
         "acknowledged_at": acknowledged_at.map(rfc3339),
         "computer": snapshot.computer,
+        "cloud": cloud,
+        "managed_cloud": managed,
         "paths": paths_for(db, user_id, config).await?,
         "docs_url": DOCS_URL,
     }))
@@ -722,6 +743,42 @@ pub(crate) mod tests {
         let preferred = status(&db, "user_2", true).await;
         assert_eq!(preferred["state"], "paired");
         assert_eq!(preferred["computer"]["id"], "rd_mac");
+    }
+
+    #[tokio::test]
+    async fn cloud_route_is_owner_scoped_and_independent_of_desktop_preference() {
+        let db = gate_db().await;
+        insert_device(&db, "rd_mac", "user_2", 0).await;
+        insert_device(&db, "rd_cloud", "user_2", 0).await;
+        sqlx::query("UPDATE runtime_devices SET credential_expires_at=now()+interval '1 day' WHERE id='rd_cloud'").execute(&db).await.unwrap();
+        insert_instance(&db,"pi_plan","user_2","paid","running",Some("rd_cloud")).await;
+        sqlx::query("INSERT INTO user_node_preferences (user_id,surface,node_id) VALUES ('user_2','*','rd_mac')").execute(&db).await.unwrap();
+        let connected = HashSet::from(["rd_cloud".to_string()]);
+        let body = status_body(&db, "user_2", &config(true, true), &connected, Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(body["computer"]["id"], "rd_mac");
+        assert_eq!(body["cloud"]["runtime_id"], "rd_cloud");
+        assert!(status(&db, "user_1", true).await["cloud"].is_null());
+        assert_eq!(
+            status(&db, "user_2", true).await["cloud"]["state"],
+            "disconnected"
+        );
+        sqlx::query("UPDATE provisioned_instances SET status='sleeping' WHERE id='pi_plan'")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            status(&db, "user_2", true).await["cloud"]["runtime_id"],
+            "rd_cloud"
+        );
+        sqlx::query("UPDATE runtime_devices SET revoked_at=now() WHERE id='rd_cloud'")
+            .execute(&db)
+            .await
+            .unwrap();
+        let revoked = status(&db, "user_2", true).await;
+        assert!(revoked["cloud"]["runtime_id"].is_null());
+        assert_eq!(revoked["cloud"]["state"], "registration_required");
     }
 
     #[tokio::test]
