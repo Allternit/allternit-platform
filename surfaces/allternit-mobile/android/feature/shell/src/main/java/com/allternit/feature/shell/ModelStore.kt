@@ -1,6 +1,7 @@
 package com.allternit.feature.shell
 
 import android.content.Context
+import com.allternit.feature.shell.firstrun.SetupHttp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -75,7 +76,23 @@ internal class ModelStore(context: Context) {
         private set
 
     /** The computer's catalog, or with no computer the Allternit Cloud catalog (iOS chatModels). */
-    val chatModels: List<PickerModel> get() = models.ifEmpty { cloudModels + visibleOpenModels } + phoneModels
+    val chatModels: List<PickerModel> get() = models.ifEmpty { cloudModels + visibleOpenModels } + phoneModels + freeKeys
+
+    private var freeKeys by mutableStateOf<List<PickerModel>>(emptyList())
+    suspend fun refreshFreeKeys() {
+        freeKeys = emptyList()
+        try {
+            val result = SetupHttp.cloud("GET", "api/v1/inference/free-keys") as? JsonObject ?: return
+            freeKeys = (result["providers"] as? JsonArray).orEmpty().mapNotNull { item ->
+                val row = item as? JsonObject ?: return@mapNotNull null
+                val id = (row["model"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                if (!id.startsWith("free-key/")) return@mapNotNull null
+                val name = (row["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                PickerModel(id, name, "free-key", "Your free key · text chat only", false, false, null, null)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* Other model groups remain available. */ }
+    }
 
     /** Open rows the account may see: after web terms only, research rows only with the flag. No `open_models` field = none (today). */
     val visibleOpenModels: List<PickerModel>
@@ -242,7 +259,7 @@ internal object ModelProviderNames {
     )
     val local = setOf("ollama", "omlx", "allternit-sidecar", "local-brain")
 
-    fun name(pid: String): String = names[pid] ?: pid.replaceFirstChar { it.uppercase() }
+    fun name(pid: String): String = if (pid == "free-key") "Your free key" else names[pid] ?: pid.replaceFirstChar { it.uppercase() }
 
     fun rank(pid: String): Int = if (pid == "allternit") 0 else if (pid in local) 2 else 1
 

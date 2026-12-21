@@ -198,6 +198,30 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     /// Set when a send hits a locked Allternit Cloud model (before sending,
     /// D9) or the server refuses it for credits (402): ChatView shows the sheet.
     @Published var cloudCreditsRequest: CloudCreditsRequest? = nil
+    @Published private(set) var freeSwitch: FreeSwitch?
+    private var switchAnswer: AsyncStream<Bool>.Continuation?
+
+    func answerFreeSwitch(_ allow: Bool) {
+        switchAnswer?.yield(allow)
+        switchAnswer?.finish()
+        switchAnswer = nil
+        freeSwitch = nil
+    }
+
+    private func confirmFreeSwitch(_ destination: FreeSwitch, assistantId: String) async -> Bool {
+        guard streamingMessageId == assistantId, switchAnswer == nil, !Task.isCancelled else { return false }
+        let (answers, continuation) = AsyncStream<Bool>.makeStream()
+        switchAnswer = continuation
+        freeSwitch = destination
+        defer {
+            continuation.finish()
+            if freeSwitch == destination { freeSwitch = nil; switchAnswer = nil }
+        }
+        for await approved in answers {
+            return approved && !Task.isCancelled && streamingMessageId == assistantId
+        }
+        return false
+    }
 
     /// The chat's session client: the app's current computer, or, for a
     /// thread bound to a computer (Start anywhere), that computer directly.
@@ -1498,14 +1522,34 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
                 if hasAttachments { throw PersonChatRefusal(code: "text_only", message: nil, vendor: vendor) }
                 self.streamRequestStartedAt = Date()
                 self.streamFirstDeltaAt = nil
-                if let computer = BrowserComputerRegistry.shared.attached, let brain = Self.browserToolBrain(for: modelId) {
+                if !modelId.hasPrefix("free-key/"), let computer = BrowserComputerRegistry.shared.attached, let brain = Self.browserToolBrain(for: modelId) {
                     try await self.runBrowserComputerTurn(computer: computer, brain: brain, model: modelId,
                                                           history: history, assistantId: assistantId)
                 } else {
-                    for try await event in PersonChatClient.stream(model: modelId, messages: history) {
+                    var target = modelId
+                    var revision: String?
+                    var attempted = Set<String>()
+                    var started = false
+                    while true {
                         try Task.checkCancellation()
-                        if case .delta(let chunk) = event {
-                            _ = self.apply(.textDelta(.init(messageId: nil, partId: nil, text: chunk)), to: assistantId)
+                        attempted.insert(target)
+                        do {
+                            for try await event in PersonChatClient.stream(model: target, messages: history, freeRevision: revision) {
+                                try Task.checkCancellation()
+                                if case .delta(let chunk) = event {
+                                    started = true
+                                    _ = self.apply(.textDelta(.init(messageId: nil, partId: nil, text: chunk)), to: assistantId)
+                                }
+                            }
+                            break
+                        } catch let refusal as PersonChatRefusal {
+                            guard target.hasPrefix("free-key/"), !started, attempted.count < 3,
+                                  let next = refusal.suggestion, !attempted.contains(next.model) else { throw refusal }
+                            let approved = await self.confirmFreeSwitch(next, assistantId: assistantId)
+                            try Task.checkCancellation()
+                            guard approved else { throw refusal }
+                            target = next.model
+                            revision = next.revision
                         }
                     }
                 }

@@ -25,7 +25,7 @@ export const CHATGPT_PROVIDER = "chatgpt"
 /** The person's linked Claude organization; wire ids are `linked/claude/<model>`. */
 export const CLAUDE_ORG_PROVIDER = "claude-org"
 
-const PERSON_ONLY = new Set([PLAN_PROVIDER, COPILOT_PROVIDER, CHATGPT_PROVIDER, CLAUDE_ORG_PROVIDER])
+const PERSON_ONLY = new Set(["free-key", PLAN_PROVIDER, COPILOT_PROVIDER, CHATGPT_PROVIDER, CLAUDE_ORG_PROVIDER])
 
 /** Header cloud-api requires on a plan turn (D7). */
 export const PERSON_TURN_HEADER = "x-allternit-turn"

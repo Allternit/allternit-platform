@@ -155,3 +155,69 @@ mod tests {
         assert!(find(BillingClass::UserByok, "model_host").is_none());
     }
 }
+
+/// Personal free access has a stricter boundary than zero *company* cost.
+/// Review entries are deliberately separate from the ordinary BYOK registry.
+#[derive(serde::Serialize)]
+pub struct FreeProvider {
+    pub provider_id: &'static str,
+    pub name: &'static str,
+    pub key_url: &'static str,
+    pub dashboard: &'static str,
+    pub disclosure: &'static str,
+    pub restriction: &'static str,
+}
+
+pub const FREE_PROVIDERS: &[FreeProvider] = &[
+    FreeProvider {
+        provider_id: "openrouter", name: "OpenRouter",
+        key_url: "https://openrouter.ai/settings/keys", dashboard: "https://openrouter.ai/settings/credits",
+        disclosure: "18+ in supported regions. OpenRouter passes chats to model providers. Some free models use chats for training. Limits cover your whole account.",
+        restriction: "Waiting for review of eligible free models, regions and downstream data use.",
+    },
+    FreeProvider {
+        provider_id: "groq", name: "Groq",
+        key_url: "https://console.groq.com/keys", dashboard: "https://console.groq.com/settings/limits",
+        disclosure: "Short requests only. No training by default. Age and region eligibility need review.",
+        restriction: "We cannot yet verify a free-only spending limit for this key.",
+    },
+    FreeProvider {
+        provider_id: "google", name: "Google AI Studio",
+        key_url: "https://aistudio.google.com/apikey", dashboard: "https://aistudio.google.com/rate-limit",
+        disclosure: "18+ professional developers only. No free access in the EEA, UK or Switzerland. Google may use free prompts for improvement and human review. Keep sensitive data out.",
+        restriction: "Unavailable for consumer use.",
+    },
+];
+
+#[derive(serde::Deserialize)]
+pub struct FreeReview {
+    pub provider: String,
+    pub reviewer: String,
+    pub regions: Vec<String>,
+    pub model: String,
+    pub endpoint: String,
+    pub expires: NaiveDate,
+    pub evidence: String,
+    pub version: String,
+}
+
+// Only reviewed zero-price OpenRouter endpoints can use this adapter.
+// Never infer approval from a feed, a paid account balance or an API key.
+fn reviewed_endpoint(provider: &str) -> Option<FreeReview> {
+    let entries: Vec<FreeReview> = serde_json::from_str(include_str!("free_reviews.json")).ok()?;
+    entries.into_iter().find(|entry| entry.provider == provider && !entry.reviewer.is_empty()
+        && !entry.regions.is_empty())
+}
+
+pub fn free_review(provider: &str) -> Option<FreeReview> {
+    let review = reviewed_endpoint(provider)?;
+    let today = chrono::Utc::now().date_naive();
+    let policy = super::ZeroCostRequest { allow_paid_fallback: false, idempotency_key: None };
+    super::evaluate(find(BillingClass::UserByok, provider), &policy, today).ok()?;
+    (provider == "openrouter"
+        && crate::services::inference_keys::byok_enabled()
+        && std::env::var("ALLTERNIT_FREE_KEYS").as_deref() == Ok("1")
+        && review.expires > today && review.model.ends_with(":free")
+        && !review.endpoint.is_empty() && !review.version.is_empty()
+        && review.evidence.starts_with("https://")).then_some(review)
+}

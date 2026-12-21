@@ -228,6 +228,7 @@ pub async fn chat_completions(
     State(state): State<Arc<ApiState>>,
     Extension(auth): Extension<AuthContext>,
     oauth: Option<Extension<OAuthCaller>>,
+    peer: super::inference_keys::free::Peer,
     headers: HeaderMap,
     Json(request): Json<ChatCompletionRequest>,
 ) -> Result<Response, ApiError> {
@@ -238,6 +239,14 @@ pub async fn chat_completions(
     // ignored; Sign in with Allternit tokens do not support it.
     let result = match (crate::services::zero_cost::from_headers(&headers), oauth) {
         (Err(refusal), _) => Ok(refusal.into_response()),
+        (Ok(_), caller) if request.model.starts_with("free-key/") => {
+            if headers.get(inference_settlement::TURN_HEADER).and_then(|v| v.to_str().ok()) != Some("person")
+                || caller.is_some() || auth.user.token_id != crate::auth::middleware::CLERK_SESSION_TOKEN_ID || !can_run_inference(&auth.user) {
+                Err(ApiError::Forbidden("Sign in to use a personal free key.".into()))
+            } else {
+                super::inference_keys::free::chat(&state, &auth.user.user_id, peer, &headers, request).await
+            }
+        }
         (Ok(Some(_)), Some(_)) => Ok(crate::services::zero_cost::ZeroCostError::PolicyUnsupported {
             detail: "Sign in with Allternit tokens do not support the zero company cost policy.".to_string(),
         }
@@ -806,7 +815,8 @@ use crate::services::brain_runners::{self, ChatMessage, TurnEvent, Vendor, Vendo
 /// them (open lane, artifact runtimes, Platform responses).
 pub fn is_person_only_model(model: &str) -> bool {
     let model = model.trim();
-    model.starts_with("plan/")
+    model.starts_with("free-key/")
+        || model.starts_with("plan/")
         || model.starts_with("plan-")
         || model.starts_with("copilot/")
         || anthropic_linked::is_linked_model(model)
