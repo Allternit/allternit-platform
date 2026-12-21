@@ -145,3 +145,45 @@ final class ComputerScreenRoutingTests: XCTestCase {
         XCTAssertThrowsError(try ComputerScreenTarget.path(status: other, id: "c1", token: "test"))
     }
 }
+
+final class ComputerScreenInteractionTests: XCTestCase {
+    private let desktop = CGSize(width: 1920, height: 1080)
+
+    func testFitPreservesAspectAndIgnoresLetterboxTaps() throws {
+        for size in [CGSize(width: 402, height: 720), CGSize(width: 830, height: 300), CGSize(width: 375, height: 210)] {
+            let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 1, pan: CGSize(width: 500, height: 500))
+            XCTAssertEqual(map.offset.width, 0, accuracy: 0.001)
+            XCTAssertEqual(map.offset.height, 0, accuracy: 0.001)
+            XCTAssertEqual(map.rect.width / map.rect.height, 16.0 / 9.0, accuracy: 0.0001)
+            XCTAssertLessThanOrEqual(map.rect.width, size.width + 0.001)
+            XCTAssertLessThanOrEqual(map.rect.height, size.height + 0.001)
+            let center = try XCTUnwrap(map.pixel(CGPoint(x: size.width / 2, y: size.height / 2)))
+            XCTAssertEqual(center.x, 960, accuracy: 1)
+            XCTAssertEqual(center.y, 540, accuracy: 1)
+            XCTAssertNil(map.pixel(.zero))
+        }
+    }
+
+    func testZoomCannotLoseDesktopAndDragReleasesAtLastPixel() {
+        let size = CGSize(width: 360, height: 200)
+        let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 4, pan: CGSize(width: -9000, height: -9000))
+        XCTAssertEqual(map.rect.maxX, size.width, accuracy: 0.001)
+        XCTAssertEqual(map.rect.maxY, size.height, accuracy: 0.001)
+        let outside = CGPoint(x: 800, y: 600)
+        XCTAssertNil(map.pixel(outside))
+        XCTAssertEqual(map.pixel(outside, clamp: true), CGPoint(x: 1919, y: 1079))
+        XCTAssertNil(ComputerViewportTransform(framebuffer: .zero, viewport: size, zoom: 1, pan: .zero).pixel(.zero))
+    }
+
+    func testClickEncodesPressThenReleaseAtExactlyTheSamePixel() {
+        for mask in [UInt8(1), 4, 8, 16] {
+            XCTAssertEqual(Array(ScreenInput.click(x: 513, y: 258, mask: mask)),
+                           [5, mask, 2, 1, 1, 2, 5, 0, 2, 1, 1, 2])
+        }
+    }
+
+    func testOldRuntimeDoesNotAdvertiseGuardedRenewal() throws {
+        let data = Data(#"{"control":null,"handoffs":[]}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(ComputerControlState.self, from: data).guarded_renewal)
+    }
+}
