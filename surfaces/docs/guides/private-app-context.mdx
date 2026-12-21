@@ -1,0 +1,25 @@
+---
+title: Share sources with a private app
+description: Review a capture, attach a source to an app chat and recover interrupted work.
+---
+
+These controls require an installed private release that supports context. Availability depends on your client and release. Only the owner can use these destinations.
+
+## Capture a source
+
+1. Sign in and check the destination in Allternit. On iOS, open the main app to refresh available destinations before sharing.
+2. From the share sheet choose the app. In a supported browser use the capture extension on the active page. Review the title, selected text and URL. Remove private access links.
+3. For the command line use `gizzi save https://example.org --app <slug> --text "Selected excerpt"`. Keep the retry ID if delivery fails. Reuse it with the same input and `--request`.
+4. Open the private app and review its inbox. Delivery alone starts no agent. Accept only the material you want to send for analysis.
+
+Native captures accept one supported image, video or audio file up to 10 MiB. For larger files use the destination's own upload if available. A link may require sign-in. Supply text or captions when a model cannot open it.
+
+## Use the source in Chat
+
+Enable Chat in workspace settings. Review the release's storage, context and session permissions. Use **Add to context** for the current draft, or **Copy card**, **Chat**, then **Paste card**. This clipboard stays in the workspace. Check the cards before sending. Removing a card from the draft leaves the saved source intact.
+
+Sending includes the selected text, notes and URL in conversation history. A sent card expands to show that snapshot. Deleting a working copy in the app does not erase sent text.
+
+## Review automation
+
+Watch mode keeps automatic work paused. Ask mode requests confirmation. Automatic mode lets the approved app start eligible work within its configured limit. A follow-up can use account compute and return its first answer to the app. Check the app activity and linked session before retrying. Reopen the original release if your source or release changed. Retain the original file until processing is confirmed.
