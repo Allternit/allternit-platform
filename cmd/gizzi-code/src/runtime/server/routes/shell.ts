@@ -34,8 +34,9 @@ export function desktopShellCommand(
   const { action, view_id, instance_id } = parsed.data
   const base = { schema_id: SHELL_SCHEMA_ID, schema_version: SHELL_SCHEMA_VERSION, command_id: commandID } as const
   if (action === "open") {
-    if (!view_id || !ID.test(view_id)) return { ok: false, error: "bad_request" }
+    if (!view_id) return { ok: false, error: "bad_request" }
     if (PROTECTED.test(view_id)) return { ok: false, error: "forbidden" }
+    if (!ID.test(view_id)) return { ok: false, error: "bad_request" }
     return { ok: true, command: { ...base, action, view_id } }
   }
   if (!instance_id || !ID.test(instance_id)) return { ok: false, error: "bad_request" }

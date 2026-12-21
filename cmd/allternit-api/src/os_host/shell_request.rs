@@ -44,14 +44,17 @@ pub fn allow(body: &Value) -> Result<Value, (u16, &'static str)> {
     let action = body.get("action").and_then(Value::as_str).ok_or((400, "bad_request"))?;
     match action {
         "open" => {
-            let v = body.get("view_id").and_then(Value::as_str).filter(|v| id_ok(v)).ok_or((400, "bad_request"))?;
+            let v = body.get("view_id").and_then(Value::as_str).ok_or((400, "bad_request"))?;
             if protected(v) {
                 return Err((403, "forbidden"));
+            }
+            if !id_ok(v) {
+                return Err((400, "bad_request"));
             }
             Ok(json!({ "action": "open", "view_id": v }))
         }
         "focus" => {
-            let i = body.get("instance_id").and_then(Value::as_str).filter(|v| id_ok(v)).ok_or((400, "bad_request"))?;
+            let i = body.get("instance_id").and_then(Value::as_str).ok_or((400, "bad_request"))?;
             Ok(json!({ "action": "focus", "instance_id": i }))
         }
         _ => Err((400, "bad_request")),
