@@ -230,8 +230,10 @@ struct ComputerControlLease: Decodable, Hashable, Sendable {
     let computerId: String
     let holder: ComputerControlHolder
     let expiresAt: String?
+    let acquiredAt: String?
 
     enum CodingKeys: String, CodingKey {
+        case acquiredAt = "acquired_at"
         case holder
         case computerId = "computer_id"
         case expiresAt = "expires_at"
@@ -240,6 +242,7 @@ struct ComputerControlLease: Decodable, Hashable, Sendable {
 
 struct ComputerControlState: Decodable, Sendable {
     let control: ComputerControlLease?
+    let guarded_renewal: Bool?
 }
 
 private struct ComputerControlTakeResponse: Decodable {
@@ -512,19 +515,26 @@ final class BotModeClient: @unchecked Sendable {
     /// Takes the control lease for this device. The device id header is what
     /// the web interceptor adds so control lands on this device
     /// (computer_routes.rs `user_holder`).
-    func takeControl(computerId: String) async throws {
+    func takeControl(computerId: String, renewing acquisition: String? = nil) async throws {
+        let query = acquisition.map { "?renew=" + Self.query($0) } ?? ""
         var request = try await client.authorizedRequest(
-            path: "computers/\(Self.escape(computerId))/control/take", method: "POST"
+            path: "computers/\(Self.escape(computerId))/control/take" + query, method: "POST"
         )
         request.httpBody = Data("{}".utf8)
         request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
-                request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
+        request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
         let (data, response) = try await client.send(request)
         try client.validate(response, data: data)
     }
 
     func releaseControl(computerId: String) async throws {
-        try await client.post(path: "computers/\(Self.escape(computerId))/control/release", body: EmptyBody())
+        var request = try await client.authorizedRequest(
+            path: "computers/\(Self.escape(computerId))/control/release", method: "POST"
+        )
+        request.httpBody = Data("{}".utf8)
+        request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
+        let (data, response) = try await client.send(request)
+        try client.validate(response, data: data)
     }
 
     /// Mints a short-lived VNC token. Full control is only granted to the

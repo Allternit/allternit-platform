@@ -1971,7 +1971,7 @@ async fn get_computer_control(
     })
     .await;
     match result {
-        Ok(Ok((control, handoffs))) => Json(json!({ "control": control, "handoffs": handoffs })).into_response(),
+        Ok(Ok((control, handoffs))) => Json(json!({ "control": control, "handoffs": handoffs, "guarded_renewal": true })).into_response(),
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }

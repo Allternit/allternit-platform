@@ -73,6 +73,15 @@ struct ComputerScreenTarget: Sendable {
     }
 }
 
+/// A click travels in one ordered binary message, even if the user taps rapidly.
+enum ScreenInput {
+    static func click(x: UInt16, y: UInt16, mask: UInt8) -> Data {
+        var data = RFBClientMessage.pointerEvent(buttonMask: mask, x: x, y: y)
+        data.append(RFBClientMessage.pointerEvent(buttonMask: 0, x: x, y: y))
+        return data
+    }
+}
+
 /// The protocol client: an actor owning the WebSocket, the incremental
 /// parser and the framebuffer. The receive loop suspends the actor at
 /// `socket.receive()`, so `sendPointer`/`sendKey` interleave with parsing
@@ -211,15 +220,9 @@ actor RFBClient {
         }
     }
 
-    /// RFB PointerEvent. Callable whenever connected — the VIEW-ONLY gate
-    /// lives in BotDesktopSession (see the file header).
-    func sendPointer(x: UInt16, y: UInt16, buttonMask: UInt8) async throws {
-        try await send(RFBClientMessage.pointerEvent(buttonMask: buttonMask, x: x, y: y))
-    }
-
-    /// RFB KeyEvent (down and up are separate messages).
-    func sendKey(keysym: UInt32, down: Bool) async throws {
-        try await send(RFBClientMessage.keyEvent(keysym: keysym, down: down))
+    func sendInput(_ packet: Data) async throws {
+        try Task.checkCancellation()
+        try await send(packet)
     }
 
     /// User-initiated close: no reconnect, no `disconnected` callback.
@@ -426,6 +429,9 @@ final class BotDesktopSession: ObservableObject {
     private var client: RFBClient?
     private var generation = 0
     private var handshakeTask: Task<Void, Never>?
+    private var firstFrameTask: Task<Void, Never>?
+    private var inputTask: Task<Void, Never>?
+    private var pendingInput: [Data] = []
     private var runTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
@@ -458,11 +464,17 @@ final class BotDesktopSession: ObservableObject {
     /// Tears down without reconnecting (sheet dismissed).
     func stop() {
         intentionalClose = true
+        frame = nil
         generation += 1
         handshakeTask?.cancel()
         handshakeTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
+        firstFrameTask?.cancel()
+        firstFrameTask = nil
+        inputTask?.cancel()
+        inputTask = nil
+        pendingInput.removeAll()
         runTask?.cancel()
         runTask = nil
         let client = self.client
@@ -489,38 +501,48 @@ final class BotDesktopSession: ObservableObject {
 
     // MARK: - Input (gated — see file header)
 
-    /// RFB PointerEvent; `buttonMask` bit 0 = left, 1 = middle, 2 = right.
-    /// No-op while observing or before the stream is live.
+    private func enqueue(_ packet: Data) {
+        guard allowsInput, state == .live, frame != nil, let client else { return }
+        // Never replay a backlog of stale actions after a network stall.
+        guard pendingInput.count < 128 else {
+            stop()
+            state = .failed("Input stopped responding. Check the computer before retrying.")
+            return
+        }
+        pendingInput.append(packet)
+        guard inputTask == nil else { return }
+        inputTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.client === client {
+                    self.inputTask = nil
+                    self.pendingInput.removeAll()
+                }
+            }
+            while !Task.isCancelled, self.client === client, self.allowsInput,
+                  self.state == .live, !self.pendingInput.isEmpty {
+                let next = self.pendingInput.removeFirst()
+                do {
+                    try await client.sendInput(next)
+                } catch {
+                    guard self.client === client, !Task.isCancelled else { return }
+                    self.handleStreamFailure(error)
+                    return
+                }
+            }
+        }
+    }
+
     func sendPointer(x: Int, y: Int, buttonMask: UInt8) {
-        guard allowsInput, state == .live, let client else { return }
-        let x = UInt16(clamping: x), y = UInt16(clamping: y)
-        Task { [weak self] in
-            do {
-                try await client.sendPointer(x: x, y: y, buttonMask: buttonMask)
-            } catch {
-                guard self?.client === client, !Task.isCancelled else { return }
-                self?.handleStreamFailure(error)
-            }
-        }
+        enqueue(RFBClientMessage.pointerEvent(buttonMask: buttonMask, x: UInt16(clamping: x), y: UInt16(clamping: y)))
     }
 
-    /// RFB KeyEvent (down and up sent separately by the caller).
     func sendKey(keysym: UInt32, down: Bool) {
-        guard allowsInput, state == .live, let client else { return }
-        Task { [weak self] in
-            do {
-                try await client.sendKey(keysym: keysym, down: down)
-            } catch {
-                guard self?.client === client, !Task.isCancelled else { return }
-                self?.handleStreamFailure(error)
-            }
-        }
+        enqueue(RFBClientMessage.keyEvent(keysym: keysym, down: down))
     }
 
-    /// Tap convenience: full press (down+up) of one button at a point.
     func tap(x: Int, y: Int, buttonMask: UInt8) {
-        sendPointer(x: x, y: y, buttonMask: buttonMask)
-        sendPointer(x: x, y: y, buttonMask: 0)
+        enqueue(ScreenInput.click(x: UInt16(clamping: x), y: UInt16(clamping: y), mask: buttonMask))
     }
 
     // MARK: - Connection lifecycle
@@ -533,6 +555,8 @@ final class BotDesktopSession: ObservableObject {
             frame: { [weak self] image in
                 Task { @MainActor in
                     guard self?.generation == attempt else { return }
+                    self?.firstFrameTask?.cancel()
+                    self?.firstFrameTask = nil
                     self?.reconnectAttempt = 0
                     self?.frame = image
                 }
@@ -575,6 +599,14 @@ final class BotDesktopSession: ObservableObject {
                 guard let self, !Task.isCancelled, self.client === client else { return }
                 if target == nil { self.reconnectAttempt = 0 }
                 self.state = .live
+                if target != nil {
+                    self.firstFrameTask = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(8))
+                        guard !Task.isCancelled, let self, self.client === client, self.frame == nil else { return }
+                        self.stop()
+                        self.state = .failed("Connected, but no picture arrived. Check Screen Sharing and retry.")
+                    }
+                }
                 self.runTask = Task { await client.run() }
             } catch is CancellationError {
                 guard self?.client === client, !Task.isCancelled else { return }
@@ -592,6 +624,12 @@ final class BotDesktopSession: ObservableObject {
     /// here — `disconnect()` suppresses the client's callback.
     private func handleStreamFailure(_ error: Error) {
         guard !intentionalClose else { return }
+        generation += 1
+        firstFrameTask?.cancel()
+        firstFrameTask = nil
+        inputTask?.cancel()
+        inputTask = nil
+        pendingInput.removeAll()
         runTask?.cancel()
         runTask = nil
         if screenTarget != nil { frame = nil }

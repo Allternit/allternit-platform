@@ -99,8 +99,6 @@ struct ComputerDriveView: View {
     var body: some View {
         VStack(spacing: 0) {
             controlBar
-            NavigationLink("Drive · read only") { NativeDriveView(targetKind: "computer", targetId: computer.id) }
-                .font(.footnote).frame(minHeight: 44)
             ZStack {
                 Color.black
                 if !running {
@@ -121,6 +119,12 @@ struct ComputerDriveView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { NativeDriveView(targetKind: "computer", targetId: computer.id) } label: {
+                    Image(systemName: "folder")
+                }
+                .accessibilityLabel("Browse files, read only")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { isFullScreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .disabled(screen == nil)
                     .accessibilityLabel("Full screen")
@@ -129,13 +133,16 @@ struct ComputerDriveView: View {
         .fullScreenCover(isPresented: $isFullScreen) {
             if let screen {
                 NavigationStack {
-                    ComputerScreenCanvas(session: screen)
-                        .ignoresSafeArea(edges: .bottom)
-                        .navigationTitle(computer.name)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) { Button("Close") { isFullScreen = false } }
-                        }
+                    VStack(spacing: 0) {
+                        controlBar
+                        ComputerScreenCanvas(session: screen)
+                    }
+                    .task { await observeControl() }
+                    .navigationTitle(computer.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("Close") { isFullScreen = false } }
+                    }
                 }
             }
         }
@@ -147,21 +154,41 @@ struct ComputerDriveView: View {
                 screen = nil
             }
         }
-        .task {
-            // Lease changes (someone took control, ours expired) reconnect
-            // the stream with the right access.
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard !Task.isCancelled, running, let state = try? await BotModeClient.shared.controlState(computerId: computer.id) else { continue }
-                if state.control?.holder != lease?.holder {
+        .task(id: isFullScreen) { if !isFullScreen { await observeControl() } }
+    }
+
+    /// Both presentations monitor the same grant. A delayed renewal must
+    /// never act like an explicit takeover on an older host.
+    private func observeControl() async {
+        var nextRenewal = Date().addingTimeInterval(45)
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(5))
+                guard running, !isBusy else { continue }
+                let state = try await BotModeClient.shared.controlState(computerId: computer.id)
+                try Task.checkCancellation()
+                guard !isBusy else { continue }
+                if state.control?.holder != lease?.holder || state.control?.acquiredAt != lease?.acquiredAt {
                     lease = state.control
                     await connect(refreshLease: false)
+                    nextRenewal = Date().addingTimeInterval(45)
+                } else if state.guarded_renewal == true, holdsControl, let acquired = lease?.acquiredAt,
+                          screen?.frame != nil, Date() >= nextRenewal {
+                    try await BotModeClient.shared.takeControl(computerId: computer.id, renewing: acquired)
+                    nextRenewal = Date().addingTimeInterval(45)
                 }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, holdsControl, !isBusy else { continue }
+                lease = nil
+                await connect(refreshLease: false)
+                self.error = "Couldn’t confirm control. Watching until access is verified."
             }
         }
     }
 
-    private var controlBar: some View {
+    @ViewBuilder private var controlBar: some View {
         HStack(spacing: 10) {
             Image(systemName: holdsControl ? "hand.point.up.left.fill" : "eye")
                 .foregroundColor(holdsControl ? Color("AccentPrimary") : Color("TextSecondary"))
@@ -183,12 +210,15 @@ struct ComputerDriveView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Color("BgSecondary"))
+        if let error, screen != nil {
+            Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+        }
     }
 
     private var controlLabel: String {
         guard running else { return "Off" }
-        guard let lease else { return "Nobody is driving — view only" }
-        if holdsControl { return "You're driving" }
+        guard let lease else { return "Watching" }
+        if holdsControl { return "Control granted" }
         return "\(lease.holder.displayLabel) is driving — view only"
     }
 
@@ -230,8 +260,12 @@ struct ComputerDriveView: View {
         isBusy = true
         Task {
             defer { isBusy = false }
-            try? await BotModeClient.shared.releaseControl(computerId: computer.id)
-            await connect()
+            do {
+                try await BotModeClient.shared.releaseControl(computerId: computer.id)
+                await connect()
+            } catch {
+                self.error = FriendlyErrorMessage.from(error.localizedDescription)
+            }
         }
     }
 
@@ -250,6 +284,36 @@ struct ComputerDriveView: View {
     }
 }
 
+/// Rendering and hit testing use the same bounded desktop rectangle.
+struct ComputerViewportTransform {
+    let framebuffer: CGSize
+    let rect: CGRect
+    let offset: CGSize
+
+    init(framebuffer fb: CGSize, viewport size: CGSize, zoom: CGFloat, pan: CGSize) {
+        framebuffer = fb
+        guard fb.width > 0, fb.height > 0, size.width > 0, size.height > 0 else {
+            rect = .zero
+            offset = .zero
+            return
+        }
+        let scale = min(size.width / fb.width, size.height / fb.height) * min(8, max(1, zoom))
+        let w = fb.width * scale, h = fb.height * scale
+        let dx = max(0, (w - size.width) / 2), dy = max(0, (h - size.height) / 2)
+        let x = min(dx, max(-dx, pan.width)), y = min(dy, max(-dy, pan.height))
+        offset = CGSize(width: x, height: y)
+        rect = CGRect(x: (size.width - w) / 2 + x, y: (size.height - h) / 2 + y, width: w, height: h)
+    }
+
+    func pixel(_ p: CGPoint, clamp: Bool = false) -> CGPoint? {
+        guard !rect.isEmpty, p.x.isFinite, p.y.isFinite, clamp || rect.contains(p) else { return nil }
+        return CGPoint(
+            x: max(0, min(framebuffer.width - 1, floor((p.x - rect.minX) * framebuffer.width / rect.width))),
+            y: max(0, min(framebuffer.height - 1, floor((p.y - rect.minY) * framebuffer.height / rect.height)))
+        )
+    }
+}
+
 /// The VNC canvas: aspect-fit framebuffer, pinch zoom + pan, tap = click,
 /// two-finger tap / long press = right click, drag = pointer drag, and a
 /// keyboard while driving. Same mapping as BotDesktopView.
@@ -259,7 +323,11 @@ struct ComputerScreenCanvas: View {
     @GestureState private var magnifyDelta: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var panAtDragStart: CGSize? = nil
-    @State private var isPointerDragging = false
+    @State private var dragPixel: CGPoint?
+    @State private var panMode = false
+    @State private var scrollMode = false
+    @State private var scrollTravel: CGFloat = 0
+    @GestureState private var dragging = false
     @State private var isKeyboardVisible = false
 
     var body: some View {
@@ -267,7 +335,7 @@ struct ComputerScreenCanvas: View {
             ZStack {
                 Color.black
                 if let frame = session.frame {
-                    let rect = displayedRect(in: geometry.size)
+                    let rect = transform(geometry.size).rect
                     Image(decorative: frame, scale: 1)
                         .resizable()
                         .frame(width: rect.width, height: rect.height)
@@ -279,27 +347,56 @@ struct ComputerScreenCanvas: View {
                     onRightClick: { point in tap(point, mask: 4, size: geometry.size) },
                     onKeysym: { keysym, down in session.sendKey(keysym: keysym, down: down) }
                 )
-                overlay
-                if session.allowsInput && session.state == .live {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Button { isKeyboardVisible.toggle() } label: {
-                                Image(systemName: isKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
-                                    .padding(10)
-                                    .background(.ultraThinMaterial)
-                                    .clipShape(Circle())
-                            }
-                            .accessibilityLabel(isKeyboardVisible ? "Hide keyboard" : "Show keyboard")
-                        }
-                    }
-                    .padding(14)
-                }
             }
+            .clipped()
             .contentShape(Rectangle())
-            .gesture(magnification)
+            .gesture(magnification(in: geometry.size))
             .gesture(drag(in: geometry.size))
+            .overlay { overlay }
+            .onChange(of: geometry.size) { _, size in
+                finishDrag()
+                pan = transform(size).offset
+            }
+            .onChange(of: dragging) { _, active in if !active { finishDrag() } }
+            .onDisappear { finishDrag(); isKeyboardVisible = false }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if session.state == .live, session.frame != nil {
+                HStack(spacing: 12) {
+                    Button("Fit") { resetView() }.accessibilityLabel("Fit entire desktop")
+                    Button {
+                        finishDrag()
+                        userScale = min(8, userScale * 1.5)
+                        panMode = true
+                        scrollMode = false
+                    } label: { Image(systemName: "plus.magnifyingglass") }
+                    .disabled(userScale >= 8)
+                    .accessibilityLabel("Zoom in")
+                    if session.allowsInput {
+                        Menu {
+                            Button("Drag on computer") { finishDrag(); panMode = false; scrollMode = false }
+                            Button("Scroll on computer") { finishDrag(); panMode = false; scrollMode = true }
+                            if userScale > 1 {
+                                Button("Pan view") { finishDrag(); panMode = true; scrollMode = false }
+                            }
+                        } label: {
+                            Text(scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag"))
+                        }
+                        .accessibilityHint("Choose what swiping on the desktop does")
+                    }
+                    Spacer()
+                    if session.allowsInput {
+                        Button { isKeyboardVisible.toggle() } label: {
+                            Image(systemName: isKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
+                        }
+                        .accessibilityLabel(isKeyboardVisible ? "Hide keyboard" : "Show keyboard")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .padding(.horizontal, 12)
+                .background(.bar)
+            }
         }
     }
 
@@ -337,64 +434,79 @@ struct ComputerScreenCanvas: View {
             .background(Color.black.opacity(0.85))
     }
 
-    private func displayedRect(in size: CGSize) -> CGRect {
-        let fb = session.framebufferSize
-        guard fb.width > 0, fb.height > 0 else { return .zero }
-        let scale = min(size.width / fb.width, size.height / fb.height) * userScale * magnifyDelta
-        let w = fb.width * scale, h = fb.height * scale
-        return CGRect(x: (size.width - w) / 2 + pan.width, y: (size.height - h) / 2 + pan.height, width: w, height: h)
+    private func transform(_ size: CGSize, zoom: CGFloat? = nil, offset: CGSize? = nil) -> ComputerViewportTransform {
+        ComputerViewportTransform(framebuffer: session.framebufferSize, viewport: size,
+                                  zoom: zoom ?? userScale * magnifyDelta, pan: offset ?? pan)
     }
 
-    private func framebufferPoint(_ p: CGPoint, size: CGSize) -> CGPoint? {
-        let rect = displayedRect(in: size)
-        let fb = session.framebufferSize
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        let x = (p.x - rect.minX) / rect.width * fb.width
-        let y = (p.y - rect.minY) / rect.height * fb.height
-        guard x >= 0, y >= 0, x < fb.width, y < fb.height else { return nil }
-        return CGPoint(x: x, y: y)
+    private func resetView() {
+        finishDrag()
+        userScale = 1
+        pan = .zero
+        panMode = false
+        scrollMode = false
     }
 
     private func tap(_ p: CGPoint, mask: UInt8, size: CGSize) {
-        guard let point = framebufferPoint(p, size: size) else { return }
+        guard session.allowsInput, let point = transform(size).pixel(p) else { return }
         session.tap(x: Int(point.x), y: Int(point.y), buttonMask: mask)
     }
 
-    private var magnification: some Gesture {
+    private func magnification(in size: CGSize) -> some Gesture {
         MagnifyGesture()
             .updating($magnifyDelta) { value, state, _ in state = value.magnification }
+            .onChanged { _ in finishDrag() }
             .onEnded { value in
-                userScale = min(8, max(1, userScale * value.magnification))
-                if userScale <= 1.02 { userScale = 1; pan = .zero }
+                let scale = min(8, max(1, userScale * value.magnification))
+                if scale <= 1.02 { resetView(); return }
+                userScale = scale
+                panMode = true
+                scrollMode = false
+                pan = transform(size, zoom: scale).offset
             }
+    }
+
+    private func finishDrag() {
+        if let pixel = dragPixel {
+            session.sendPointer(x: Int(pixel.x), y: Int(pixel.y), buttonMask: 0)
+        }
+        dragPixel = nil
+        scrollTravel = 0
+        panAtDragStart = nil
     }
 
     private func drag(in size: CGSize) -> some Gesture {
         DragGesture()
+            .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
-                if userScale * magnifyDelta > 1.02 {
-                    if panAtDragStart == nil { panAtDragStart = pan }
-                    if let base = panAtDragStart {
-                        pan = CGSize(width: base.width + value.translation.width, height: base.height + value.translation.height)
+                guard magnifyDelta == 1 else { return }
+                if scrollMode && session.allowsInput {
+                    guard let pixel = transform(size).pixel(value.startLocation) else { return }
+                    let movement = value.translation.height - scrollTravel
+                    if abs(movement) >= 18 {
+                        session.tap(x: Int(pixel.x), y: Int(pixel.y), buttonMask: movement < 0 ? 16 : 8)
+                        scrollTravel = value.translation.height
                     }
+                } else if userScale > 1 && (panMode || !session.allowsInput) {
+                    let base = panAtDragStart ?? pan
+                    panAtDragStart = base
+                    let next = CGSize(width: base.width + value.translation.width, height: base.height + value.translation.height)
+                    pan = transform(size, offset: next).offset
                 } else if session.allowsInput {
-                    if !isPointerDragging {
-                        isPointerDragging = true
-                        if let start = framebufferPoint(value.startLocation, size: size) {
-                            session.sendPointer(x: Int(start.x), y: Int(start.y), buttonMask: 1)
-                        }
+                    let mapping = transform(size)
+                    if dragPixel == nil {
+                        guard let start = mapping.pixel(value.startLocation) else { return }
+                        session.sendPointer(x: Int(start.x), y: Int(start.y), buttonMask: 1)
                     }
-                    if let point = framebufferPoint(value.location, size: size) {
+                    if let point = mapping.pixel(value.location, clamp: true) {
+                        dragPixel = point
                         session.sendPointer(x: Int(point.x), y: Int(point.y), buttonMask: 1)
                     }
                 }
             }
             .onEnded { value in
-                if isPointerDragging, let point = framebufferPoint(value.location, size: size) {
-                    session.sendPointer(x: Int(point.x), y: Int(point.y), buttonMask: 0)
-                }
-                isPointerDragging = false
-                panAtDragStart = nil
+                if dragPixel != nil { dragPixel = transform(size).pixel(value.location, clamp: true) ?? dragPixel }
+                finishDrag()
             }
     }
 }
