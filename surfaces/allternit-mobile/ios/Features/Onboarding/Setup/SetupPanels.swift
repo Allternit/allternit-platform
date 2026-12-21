@@ -418,7 +418,7 @@ struct SetupLoginViewer: View {
     var onClose: () -> Void
 
     @State private var lease: ComputerControlLease?
-    @State private var wsPath: String?
+    @State private var screen: BotDesktopSession?
     @State private var autoDetect: Bool?
     @State private var waitingOn: String?
     @State private var checking = false
@@ -460,7 +460,7 @@ struct SetupLoginViewer: View {
                         Label("Open larger", systemImage: "desktopcomputer")
                     }
                     .buttonStyle(SetupControlButtonStyle())
-                    .disabled(wsPath == nil)
+                    .disabled(screen == nil)
                     if autoDetect == false {
                         Button("I’ve signed in") { check() }.buttonStyle(SetupControlButtonStyle()).disabled(checking)
                     }
@@ -473,8 +473,8 @@ struct SetupLoginViewer: View {
             if let error { SetupErrorLine(text: error) }
             ZStack {
                 Color.black
-                if let wsPath {
-                    ComputerScreenCanvas(wsPath: wsPath, controls: mine).id(wsPath)
+                if let screen {
+                    ComputerScreenCanvas(session: screen)
                 } else {
                     ProgressView().tint(.white)
                 }
@@ -488,9 +488,9 @@ struct SetupLoginViewer: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Log in to \(providerName)")
         .fullScreenCover(isPresented: $fullScreen) {
-            if let wsPath {
+            if let screen {
                 NavigationStack {
-                    ComputerScreenCanvas(wsPath: wsPath, controls: mine)
+                    ComputerScreenCanvas(session: screen)
                         .ignoresSafeArea(edges: .bottom)
                         .navigationTitle(computer.name)
                         .navigationBarTitleDisplayMode(.inline)
@@ -498,7 +498,14 @@ struct SetupLoginViewer: View {
                 }
             }
         }
-        .task { await openInControl() }
+        .task { if screen == nil { await openInControl() } }
+        .onDisappear {
+            // A full-screen presentation borrows the same live client.
+            if !fullScreen {
+                screen?.stop()
+                screen = nil
+            }
+        }
         .task(id: account.accountId) { await watchLogin() }
     }
 
@@ -513,16 +520,14 @@ struct SetupLoginViewer: View {
     }
 
     private func connect() async {
+        error = nil
         do {
-            let status = try await BotModeClient.shared.viewStatus(computerId: computer.id)
-            let token: String
-            do {
-                token = try await BotModeClient.shared.vncToken(computerId: computer.id, readOnly: !mine)
-            } catch where mine {
-                token = try await BotModeClient.shared.vncToken(computerId: computer.id, readOnly: true)
-            }
-            let separator = status.ws.vnc.contains("?") ? "&" : "?"
-            wsPath = "\(status.ws.vnc)\(separator)token=\(BotModeClient.query(token))"
+            try Task.checkCancellation()
+            let target = try ComputerScreenTarget(id: computer.id, readOnly: !mine)
+            screen?.stop()
+            let next = BotDesktopSession(screenTarget: target)
+            screen = next
+            next.start()
         } catch is CancellationError {
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)

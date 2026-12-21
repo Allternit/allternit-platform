@@ -125,3 +125,23 @@ final class ComputerChipTests: XCTestCase {
         XCTAssertNil(computerChipFixture("bogus"))
     }
 }
+
+/// The paired screen must use the same runtime as the successful REST calls.
+final class ComputerScreenRoutingTests: XCTestCase {
+    func testDirectAndRelayAreDistinctAndUnavailableDoesNotFallBack() throws {
+        XCTAssertNil(try ComputerScreenTarget.runtime(for: .direct))
+        let proxy = AppConfig.runtimeProxyURL(runtimeId: "rt_Mac-1")
+        XCTAssertEqual(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy)), "rt_Mac-1")
+        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .unavailable(reason: "offline")))
+        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy.appendingPathComponent("other"))))
+    }
+
+    func testTicketPathIsComputerBoundAndEscapedExactlyOnce() throws {
+        let status = ComputerViewStatus(id: "c1", status: "running", name: nil, ws: .init(vnc: "/ws/computers/c1/vnc"))
+        let path = try ComputerScreenTarget.path(status: status, id: "c1", token: "ab+c&d=?")
+        XCTAssertEqual(path, "/ws/computers/c1/vnc?token=ab%2Bc%26d%3D%3F")
+        XCTAssertThrowsError(try ComputerScreenTarget.path(status: status, id: "c2", token: "test"))
+        let other = ComputerViewStatus(id: "c1", status: "running", name: nil, ws: .init(vnc: "/ws/computers/c2/vnc"))
+        XCTAssertThrowsError(try ComputerScreenTarget.path(status: other, id: "c1", token: "test"))
+    }
+}

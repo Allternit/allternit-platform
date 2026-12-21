@@ -81,7 +81,7 @@ struct ComputerDriveView: View {
 
     @State private var running: Bool
     @State private var lease: ComputerControlLease? = nil
-    @State private var wsPath: String? = nil
+    @State private var screen: BotDesktopSession? = nil
     @State private var error: String? = nil
     @State private var isBusy = false
     @State private var isFullScreen = false
@@ -107,9 +107,8 @@ struct ComputerDriveView: View {
                     FriendlyStateView(style: .offline, icon: "power", title: "\(computer.name) is off",
                                       message: "Start it to see its screen.",
                                       actionTitle: isBusy ? nil : "Start", action: isBusy ? nil : { start() })
-                } else if let wsPath {
-                    ComputerScreenCanvas(wsPath: wsPath, controls: holdsControl)
-                        .id(wsPath)
+                } else if let screen {
+                    ComputerScreenCanvas(session: screen)
                 } else if let error {
                     FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't connect",
                                       message: error, actionTitle: "Try again", action: { Task { await connect() } })
@@ -123,14 +122,14 @@ struct ComputerDriveView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { isFullScreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .disabled(wsPath == nil)
+                    .disabled(screen == nil)
                     .accessibilityLabel("Full screen")
             }
         }
         .fullScreenCover(isPresented: $isFullScreen) {
-            if let wsPath {
+            if let screen {
                 NavigationStack {
-                    ComputerScreenCanvas(wsPath: wsPath, controls: holdsControl)
+                    ComputerScreenCanvas(session: screen)
                         .ignoresSafeArea(edges: .bottom)
                         .navigationTitle(computer.name)
                         .navigationBarTitleDisplayMode(.inline)
@@ -140,13 +139,20 @@ struct ComputerDriveView: View {
                 }
             }
         }
-        .task { await connect() }
+        .task { if screen == nil { await connect() } }
+        .onDisappear {
+            // A full-screen presentation borrows the same live client.
+            if !isFullScreen {
+                screen?.stop()
+                screen = nil
+            }
+        }
         .task {
             // Lease changes (someone took control, ours expired) reconnect
             // the stream with the right access.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard running, let state = try? await BotModeClient.shared.controlState(computerId: computer.id) else { continue }
+                guard !Task.isCancelled, running, let state = try? await BotModeClient.shared.controlState(computerId: computer.id) else { continue }
                 if state.control?.holder != lease?.holder {
                     lease = state.control
                     await connect(refreshLease: false)
@@ -193,20 +199,16 @@ struct ComputerDriveView: View {
             if refreshLease {
                 lease = try await BotModeClient.shared.controlState(computerId: computer.id).control
             }
-            let status = try await BotModeClient.shared.viewStatus(computerId: computer.id)
-            var token: String
-            do {
-                token = try await BotModeClient.shared.vncToken(computerId: computer.id, readOnly: !holdsControl)
-            } catch where holdsControl {
-                // Control moved between the lease read and now: watch instead.
-                token = try await BotModeClient.shared.vncToken(computerId: computer.id, readOnly: true)
-            }
-            let encoded = BotModeClient.query(token)
-            let separator = status.ws.vnc.contains("?") ? "&" : "?"
-            wsPath = "\(status.ws.vnc)\(separator)token=\(encoded)"
+            try Task.checkCancellation()
+            let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl)
+            screen?.stop()
+            let next = BotDesktopSession(screenTarget: target)
+            screen = next
+            next.start()
         } catch is CancellationError {
         } catch {
-            wsPath = nil
+            screen?.stop()
+            screen = nil
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
     }
@@ -252,23 +254,13 @@ struct ComputerDriveView: View {
 /// two-finger tap / long press = right click, drag = pointer drag, and a
 /// keyboard while driving. Same mapping as BotDesktopView.
 struct ComputerScreenCanvas: View {
-    let controls: Bool
-
-    @StateObject private var session: BotDesktopSession
+    @ObservedObject var session: BotDesktopSession
     @State private var userScale: CGFloat = 1
     @GestureState private var magnifyDelta: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var panAtDragStart: CGSize? = nil
     @State private var isPointerDragging = false
     @State private var isKeyboardVisible = false
-
-    init(wsPath: String, controls: Bool) {
-        self.controls = controls
-        _session = StateObject(wrappedValue: BotDesktopSession(
-            wsPath: wsPath,
-            controlState: controls ? .humanControls : .humanObserving
-        ))
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -309,11 +301,6 @@ struct ComputerScreenCanvas: View {
             .gesture(magnification)
             .gesture(drag(in: geometry.size))
         }
-        .onChange(of: controls) { _, newValue in
-            session.controlState = newValue ? .humanControls : .humanObserving
-        }
-        .task { session.start() }
-        .onDisappear { session.stop() }
     }
 
     @ViewBuilder
@@ -322,7 +309,7 @@ struct ComputerScreenCanvas: View {
         case .connecting:
             status { ProgressView().tint(.white); Text("Connecting…") }
         case .reconnecting(let attempt):
-            status { ProgressView().tint(.white); Text("Reconnecting (\(attempt)/\(BotDesktopSession.maxReconnectAttempts))…") }
+            status { ProgressView().tint(.white); Text("Reconnecting (\(attempt)/\(session.retryLimit))…") }
         case .failed(let message):
             status {
                 Text("Couldn't show the screen").font(.headline)

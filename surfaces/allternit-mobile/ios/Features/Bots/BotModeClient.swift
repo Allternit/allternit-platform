@@ -248,6 +248,8 @@ private struct ComputerControlTakeResponse: Decodable {
 
 private struct ComputerWSTokenResponse: Decodable {
     let token: String
+    let computer_id: String?
+    let read_only: Bool?
 }
 
 // MARK: - Client
@@ -528,10 +530,20 @@ final class BotModeClient: @unchecked Sendable {
     /// Mints a short-lived VNC token. Full control is only granted to the
     /// lease holder; everyone else watches read-only (server-enforced).
     func vncToken(computerId: String, readOnly: Bool) async throws -> String {
-        let response: ComputerWSTokenResponse = try await client.post(
-            path: "computers/\(Self.escape(computerId))/ws-token",
-            body: WSTokenBody(purpose: "vnc", read_only: readOnly)
+        var request = try await client.authorizedRequest(
+            path: "computers/\(Self.escape(computerId))/ws-token", method: "POST"
         )
+        request.httpBody = try JSONEncoder().encode(WSTokenBody(purpose: "vnc", read_only: readOnly))
+        request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
+        request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
+        let (data, http) = try await client.send(request)
+        try client.validate(http, data: data)
+        let response = try JSONDecoder().decode(ComputerWSTokenResponse.self, from: data)
+        guard response.computer_id == nil || response.computer_id == computerId,
+              !response.token.isEmpty else { throw APIError.invalidResponse }
+        if !readOnly && response.read_only == true {
+            throw APIError.httpError(statusCode: 403, message: "Control changed. Reopen the screen to watch.")
+        }
         return response.token
     }
 
