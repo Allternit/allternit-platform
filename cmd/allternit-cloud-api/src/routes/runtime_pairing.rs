@@ -162,6 +162,7 @@ struct RuntimeDeviceView {
     hostname: Option<String>,
     platform: Option<String>,
     version: Option<String>,
+    version_reported_at: Option<DateTime<Utc>>,
     capabilities: String,
     public_key_fingerprint: String,
     status: String,
@@ -891,11 +892,11 @@ async fn wakeable_instances_by_device(
 async fn list_runtime_devices(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let user = approver_from_headers(&state, &headers).await?;
     let devices = sqlx::query_as::<_, RuntimeDeviceView>(
         r#"
-        SELECT d.id, d.name, d.runtime_type, d.hostname, d.platform, d.version, d.capabilities,
+        SELECT d.id, d.name, d.runtime_type, d.hostname, d.platform, d.version, d.version_reported_at, d.capabilities,
                d.public_key_fingerprint, d.status, d.last_seen_at, d.created_at,
                d.credential_expires_at, (p.node_id IS NOT NULL) AS preferred
         FROM runtime_devices d
@@ -931,6 +932,7 @@ async fn list_runtime_devices(
             "hostname": device.hostname,
             "platform": device.platform,
             "version": device.version,
+            "versionReportedAt": device.version_reported_at,
             "capabilities": serde_json::from_str::<Vec<String>>(&device.capabilities).unwrap_or_default(),
             "publicKeyFingerprint": device.public_key_fingerprint,
             "status": effective_status,
@@ -948,7 +950,10 @@ async fn list_runtime_devices(
         }
         serialized.push(value);
     }
-    Ok(Json(serde_json::json!({ "runtimes": serialized })))
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({ "runtimes": serialized })),
+    ).into_response())
 }
 
 async fn revoke_runtime_device(
@@ -1008,9 +1013,33 @@ async fn set_default_runtime_device(
     Ok(Json(serde_json::json!({ "id": id, "preferred": true })))
 }
 
-/// The body is optional (agent-daemon sends none): a JSON object with a
-/// `hostSample` (computers console D4) is stored as that runtime's sample;
-/// anything else is ignored and the heartbeat still succeeds.
+// Legacy and malformed reports still update presence without refreshing old versions.
+fn reported_version(body: &serde_json::Value) -> Option<&str> {
+    static VERSION: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let version = body.get("runtimeVersion")?.as_str()?;
+    let pattern = VERSION.get_or_init(|| {
+        regex::Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$").unwrap()
+    });
+    (version.len() <= 64 && pattern.is_match(version)).then_some(version)
+}
+
+async fn record_heartbeat(db: &PgPool, id: &str, body: &serde_json::Value) -> Result<(), ApiError> {
+    let result = sqlx::query(
+        "UPDATE runtime_devices SET status = 'online', last_seen_at = CURRENT_TIMESTAMP,
+            version = COALESCE($2::text, version),
+            version_reported_at = CASE WHEN $2::text IS NULL THEN version_reported_at ELSE CURRENT_TIMESTAMP END
+         WHERE id = $1 AND revoked_at IS NULL",
+    )
+    .bind(id)
+    .bind(reported_version(body))
+    .execute(db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::Unauthorized("Runtime unavailable".into()));
+    }
+    Ok(())
+}
+
 async fn runtime_heartbeat(
     State(state): State<Arc<ApiState>>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
@@ -1019,29 +1048,23 @@ async fn runtime_heartbeat(
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let runtime = authenticate_runtime(&state, &headers, &id).await?;
-    sqlx::query(
-        "UPDATE runtime_devices SET status = 'online', last_seen_at = CURRENT_TIMESTAMP WHERE id = $1",
-    )
-    .bind(&runtime.id)
-    .execute(&state.db)
-    .await?;
-    if !body.is_empty() && body.len() <= 64 * 1024 {
-        if let Ok(mut parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
-            // Control (D8): the heartbeat's own address is the public IP of a LAN sample.
-            super::computer_metrics::stamp_public_ip(
-                &mut parsed,
-                Some(super::computer_metrics::SAMPLE_FIELD),
-                crate::services::api_keys::client_ip(&headers, connect.map(|c| c.0)),
-            );
-            super::computer_metrics::store_from_heartbeat(
-                &state.db,
-                super::computer_metrics::KIND_DEVICE,
-                &runtime.id,
-                &parsed,
-                Utc::now(),
-            )
-            .await;
-        }
+    let mut parsed = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+    record_heartbeat(&state.db, &runtime.id, &parsed).await?;
+    if parsed.get(super::computer_metrics::SAMPLE_FIELD).is_some() {
+        // Control (D8): the heartbeat's own address is the public IP of a LAN sample.
+        super::computer_metrics::stamp_public_ip(
+            &mut parsed,
+            Some(super::computer_metrics::SAMPLE_FIELD),
+            crate::services::api_keys::client_ip(&headers, connect.map(|c| c.0)),
+        );
+        super::computer_metrics::store_from_heartbeat(
+            &state.db,
+            super::computer_metrics::KIND_DEVICE,
+            &runtime.id,
+            &parsed,
+            Utc::now(),
+        )
+        .await;
     }
     Ok(Json(serde_json::json!({
         "runtimeId": runtime.id,
@@ -1923,6 +1946,33 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn heartbeat_refreshes_only_valid_reports_on_active_devices() {
+        let db = device_pool().await;
+        insert_device(&db, "test-device").await;
+        sqlx::query("ALTER TABLE runtime_devices ADD COLUMN version TEXT DEFAULT '1.1.31'")
+            .execute(&db).await.unwrap();
+        sqlx::query(include_str!("../../migrations_pg/206_runtime_version_report.sql"))
+            .execute(&db).await.unwrap();
+        let read = "SELECT version, version_reported_at FROM runtime_devices WHERE id = 'rd_1'";
+        for version in ["1.1.36", "1.1.34", "2.0.0-rc.1+mac"] {
+            let body = serde_json::json!({"runtimeVersion":version, "hostSample":{}});
+            record_heartbeat(&db, "rd_1", &body).await.unwrap();
+            let row: (String, DateTime<Utc>) = sqlx::query_as(read).fetch_one(&db).await.unwrap();
+            assert_eq!(row.0, version);
+            for invalid in [serde_json::Value::Null, serde_json::json!({}),
+                serde_json::json!({"runtimeVersion":"wrong"}),
+                serde_json::json!({"runtimeVersion":format!("1.2.3+{}", "a".repeat(70))})] {
+                record_heartbeat(&db, "rd_1", &invalid).await.unwrap();
+                let after: (String, DateTime<Utc>) = sqlx::query_as(read).fetch_one(&db).await.unwrap();
+                assert_eq!(after, row);
+            }
+        }
+        sqlx::query("UPDATE runtime_devices SET revoked_at = NOW()").execute(&db).await.unwrap();
+        let body = serde_json::json!({"runtimeVersion":"9.0.0"});
+        assert!(record_heartbeat(&db, "rd_1", &body).await.is_err());
     }
 
     #[tokio::test]

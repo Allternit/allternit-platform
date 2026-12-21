@@ -5997,6 +5997,11 @@
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/computers_console.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/computer_machines.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_pairing.rs",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/206_runtime_version_report.sql",
+        "allternit/surfaces/allternit-desktop/src/main/auth-manager.ts",
+        "allternit/cmd/gizzi-code/src/runtime/integrations/relay-connector.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/DevicePairingView.swift",
         "allternit/cmd/cli/src/commands/computers.ts",
         "allternit/surfaces/allternit-mobile/ios/Features/ACI/Services/ACIComputersClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/AciData.kt",
