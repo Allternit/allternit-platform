@@ -216,6 +216,26 @@ fn mount_state(cfg: &Config, keys: &StateKeys, esp: bool) -> bool {
     }
 }
 
+/// Live image (`allternit.state=tmpfs`, or `allternit.live=1`): a tmpfs at the state mount point so
+/// services that expect /state work; nothing persists. Never touches LUKS or the TPM. Returns
+/// nothing: on failure it logs and init continues without state (no unwrap/expect: panic=abort).
+fn mount_state_tmpfs(cfg: &Config) {
+    let flags = (libc::MS_NOSUID | libc::MS_NODEV) as u64;
+    if !mount("tmpfs", &cfg.state_mount, "tmpfs", flags, "mode=0755,size=50%") {
+        log(&format!("state: tmpfs FAIL, running without state: {}", std::io::Error::last_os_error()));
+        return;
+    }
+    let path = cstr(&cfg.state_mount);
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let size = if unsafe { libc::statvfs(path.as_ptr(), &mut st) } == 0 {
+        (st.f_blocks as u64).saturating_mul(st.f_frsize as u64)
+    } else {
+        0
+    };
+    unsafe { libc::chmod(path.as_ptr(), 0o755) };
+    log(&format!("state: tmpfs ok size={size}"));
+}
+
 /// Bring `lo` up in the root netns so 127.0.0.1 works (the model listens there until the
 /// ADR-0006 private-netns + socket proxy lands).
 fn loopback_up() {
@@ -2059,7 +2079,15 @@ pub fn run() {
         }
     }
     set_hostname(&cfg.hostname);
-    let state_mounted = mount_state(&cfg, &keys, booted.esp);
+    let state_tmpfs = std::fs::read_to_string("/proc/cmdline")
+        .map_or(false, |c| allternit_init::cmdline::state_tmpfs(&c));
+    // tmpfs state is not a LUKS volume: state_mounted stays false so shutdown never closes one.
+    let state_mounted = if state_tmpfs {
+        mount_state_tmpfs(&cfg);
+        false
+    } else {
+        mount_state(&cfg, &keys, booted.esp)
+    };
     if let Some(k) = keys.test_key.as_mut() {
         k.fill(0);
     }
