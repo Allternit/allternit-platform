@@ -1,0 +1,136 @@
+---
+title: AllternitOS image
+description: How the AllternitOS boot image is built and runs. Layers, services, login, network, install, A/B updates, TPM sealing, recovery, the model pack, the loops, and how the in-image authority gates changes.
+---
+
+**Status.** This page describes the design that ships with the open `os` pull requests in `allternit-platform` and `allternit-ai`. None of it is released. CI boots the image on emulated hardware only. No real PC has run it. Where a part is held or not checked, the text says so.
+
+The image is a bare Linux kernel, our own PID 1 written in Rust, a read-only Debian userland and the Allternit Desktop for Linux. There is no systemd, no package manager at run time and no kernel module loader. The source is the standalone Cargo workspace in `os/` (the platform root excludes it). The builder is `os/tools/mkimage/mkimage.sh`, and CI runs it in `.github/workflows/os-image.yml`.
+
+## Layers
+
+| Layer | What it is |
+|---|---|
+| Kernel | One pinned longterm release (`os/image/kernel/VERSION`, checked against kernel.org's sha256). Config is `tinyconfig` plus `x86_64-vm.config` or `x86_64-pc.config`. Every driver is built in, so there are no modules. |
+| Firmware | Pinned linux-firmware blobs for Wi-Fi, Bluetooth, Ethernet and GPUs on the `pc` target, with licences recorded in the SBOM. |
+| PID 1 (`allternit-init`) | Mounts the system, picks the boot slot, opens the state partition, starts services in `after` order, runs the self-check, supervises, and powers off cleanly. |
+| Userland | A Debian 13 snapshot pinned by date. `os/userland/PACKAGES` is the package list and `packages.lock` pins every package by sha256. There is no dpkg, apt, perl or systemd, and no postinst script runs. |
+| Desktop | The released Allternit Desktop for Linux in `/opt/Allternit Desktop/` and `gizzi-code`, pinned in `os/desktop/DESKTOP` and `GIZZI`. |
+| Services | `authority`, `model`, `shell`, `dbus`, `seatd`, `desktop`, `loops`, and the manual `recovery-tui`. |
+
+### The userland lock
+
+`os/userland/resolve.sh` builds the userland from the pinned snapshot with `mmdebstrap --variant=extract`, prunes it, and writes `packages.lock`. A build that does not match the lock fails. `libudev-zero` is built in CI because trixie has no such package, and it replaces `libudev1`. The SBOM (SPDX 2.3) gets one row per lock entry, per pin and per Rust binary, and two builds of one commit must produce the same slot image (a check in `mkimage`).
+
+### Desktop under cage
+
+The `desktop` service runs the Desktop as uid 903 inside `cage`, a single-window Wayland compositor, with `ALLTERNIT_OS_HOST=1`. That one switch makes Desktop main run in OS host mode:
+
+- A kiosk window, with no tray, menu, companion, custom cursor, auto-updater, runtime package install or window-opening global hotkeys.
+- Wayland through Ozone. On the `vm` target it also uses software rendering.
+- `window.allternit.os` in the preload script, which lets the app read the boot log, accounts, network, power and the machine id.
+- Secrets in a 0600 file store under `/state/desktop/secure` instead of a keychain, because the image has no keyring (`secure-store.ts`).
+
+Everywhere else (Mac, Windows, normal Linux) the switch is unset and nothing changes.
+
+## Services and accounts
+
+| Service | uid | Notes |
+|---|---|---|
+| `authority` | 900 | Owns `/run/allternit`. Keeps its state in `/state/authority`. See [Authority and enforcement](#authority-and-enforcement). |
+| `model` | 901 | Private network namespace. Reachable only on a unix socket (ADR-0006). |
+| `shell` | 902 | The boot shell loop. Its first answered tool call confirms the boot slot. |
+| `desktop` | 903 | cage plus the Desktop. Groups video 44, audio 29, input 105, seat 106, netdev 108. |
+| `loops` | 904 | Heal, improve and learn loops. Writes only `/state/loops` and `/state/inbox`. |
+
+`mkimage` writes `/etc/passwd` and `/etc/group` itself and stops if the init config and those files disagree. PID 1 creates `/run/user/<uid>` for each service user, mounts `devpts` and `/dev/shm`, and sets device nodes by writing `add` to every `uevent` at boot, because there is no udev daemon. Peer identity on every socket comes from `SO_PEERCRED`, not from anything the caller says.
+
+## Login, device accounts and the passcode
+
+A device account is a local account on this machine. It is not your Allternit account. The authority service stores accounts in `/state/authority` and checks the passcode with argon2id. Wrong passcodes back off from 2 seconds, doubling up to 15 minutes.
+
+A correct passcode returns a **person proof**: an Ed25519 signature that lasts 60 seconds. A proof can also be bound to one action, such as `os.install:nvme0n1`, and then it verifies for that action only. The first account is created freely. Each later account needs a live proof from an existing one.
+
+Desktop main asks for the passcode in the app (never in a web page) and keeps the proof in the main process. It appends the proof to the presence header as `<presence proof>~<osp1 proof>`, and `allternit-api` checks both. The lock screen uses the same passcode.
+
+## Network
+
+Services (`os/net`) are `dhcpcd` for wired links, `iwd` for Wi-Fi and `chrony` for the clock. The Desktop talks to them through `allternit-api` routes under `/api/v1/os/network`, which use D-Bus on the system bus. A dbus policy lets uid 903 call `net.connman.iwd`. DNS is written to `/run/allternit/resolv.conf`. Each device gets its own `/etc/machine-id`, generated at first boot into `/state`. Connecting to or forgetting a network goes through the authority `check` call like any other action.
+
+## Installer
+
+`allternit-install` copies the running medium (the live USB) onto an internal disk. It never targets the disk it runs from, removable disks (unless allowed), mounted disks, loop, ram or `dm-*` devices. Everything that can fail is checked before the first write. Then it:
+
+1. writes a fresh GPT (`esp`, `system-a`, `system-b`, `state`);
+2. copies the ESP and both slots, each checked by a read-back sha256, so each slot keeps its own dm-verity root and signed manifest;
+3. writes a new LUKS2 state partition with a fresh random volume key and an argon2id recovery keyslot;
+4. seals the volume key to the TPM when there is one.
+
+Install is irreversible, so it is human-only. The app asks for the passcode, `allternit-api` hands the bound proof to PID 1 over `init.sock`, and PID 1 runs the installer as root. The installer then asks the authority to `admit` `os.install:<disk>` and proceeds only on ALLOW. The recovery passphrase travels in a pipe descriptor, never in an argument, environment variable or log. A CI-only mode exists behind two kernel command line flags and is never in a user image.
+
+## A/B updates and the release workflow
+
+The disk has two read-only system slots. The boot state on the ESP says which is active, whether it is confirmed and how many tries remain:
+
+- A confirmed slot boots as is.
+- An unconfirmed slot with tries left boots and loses one try first.
+- With no tries left, or on a dm-verity failure, PID 1 falls back to the other slot. It switches at most once per boot.
+- The shell answering its first tool call confirms the running slot.
+
+Each slot has a signed manifest (Ed25519) naming its image hash, dm-verity root, UKI hash and version. PID 1 refuses a slot whose manifest does not verify. The version is a whole number that only goes up.
+
+`allternit-update --fetch <channel>` reads `latest.json`, refuses any version that is not newer than the running one, downloads the zstd parts over https, checks each part's hash as it streams, writes the inactive slot, checks the whole image against the signed manifest, and only then switches the boot state. The running slot stays the fallback throughout. Applying an update from the app needs a passcode proof bound to `os.update:<version>`, which the authority admits before anything is downloaded.
+
+The `os-release.yml` workflow publishes a channel. It runs only by hand, defaults to a dry run, and publishes only from the `os-release` environment, which needs a reviewer. Release keys come from environment secrets and fail closed when missing. CI images use throwaway TEST keys, which are never committed and never ship.
+
+## TPM sealing and the recovery passphrase
+
+The state partition is LUKS2. On an installed disk the volume key is sealed to the TPM under PCR 7 (Secure Boot state), and the sealed blob sits on the ESP as `allternit/state.tpm2`. The installer also always writes an argon2id recovery keyslot. At boot PID 1 tries the TPM, then asks for the recovery passphrase on the screen (three tries). With no valid key it runs without `/state`, and never prints the key or the passphrase. If the Secure Boot keys change, PCR 7 changes, the TPM refuses, and the recovery passphrase is the way in. A sealed disk never falls back to the dev TEST key.
+
+Rollback counters in the TPM are read and printed but not yet enforced. Release builds (`mkimage --release`) leave the TEST key out.
+
+## Live media: tmpfs state
+
+The live USB boots with `allternit.state=tmpfs`: `/state` is a memory filesystem, with no LUKS and no TPM. It exists so the installer and onboarding have a writable place. Nothing on it survives a reboot.
+
+## Recovery TTY and the heal loop
+
+`allternit-loops` reads PID 1's event socket (`/run/allternit/events.sock`) and acts through PID 1 only:
+
+- **Desktop fallback.** Three desktop crashes in five minutes stop the Desktop and start `recovery-tui`, the Gizzi terminal on `tty1`, once per boot. An inbox item is written.
+- **Low disk.** Clears an allowlist of regenerable caches and old partial downloads. Nothing else is ever deleted.
+- **Model pack rollback.** Switches to the previous pack slot when the active one is incomplete or the model service keeps failing.
+
+Heal actions need no passcode. They stop one installed service, start another, delete regenerable files or re-activate a slot that was already approved. Every action is written to a hash-chained receipt file. Those receipts are not signed yet.
+
+## Model pack and Vulkan
+
+The baked Qwen2.5-0.5B stays as the offline fallback. The larger pack (about 10 GB) is downloaded after install, described by a signed manifest `base.toml` with per-model source, licence, size and sha256. `allternit-pack` verifies it, downloads into the inactive pack slot with resumable `Range` requests, and then switches `registry.json`. A model marked unverified is refused. Install needs a passcode proof bound to the manifest digest, because it uses the person's network and disk and changes which weights propose actions. Switching back needs no proof.
+
+The image carries two llama.cpp builds. `model-start.sh` starts the Vulkan build on a real GPU and the CPU build otherwise. Real AMD and Intel GPUs are not checked. NVIDIA is held pending a legal review.
+
+## Loops
+
+Two loops run offline-first and never change themselves without a gate:
+
+- **Improve** evaluates a candidate pack slot against the active one on a fixed 30-item suite, shadows live requests, asks the authority to admit the switch, and rolls back on regression. It never changes the judge. Only a fake engine runs today.
+- **Learn** curates traces the person allowed to be kept and writes a LoRA job plan. It is a dry run only, and nothing trains.
+
+## Authority and enforcement
+
+Every action a model proposes goes through the authority `check` first (see [Authority kernel](/architecture/authority-kernel)). In the image, `os/authority` answers it, on `/run/allternit/authority.sock`. Human-only classes are always denied there. `admit` is the narrow call for root-run changes: it ALLOWs only a fresh, single-use person proof signed by this authority and bound to exactly that action, and it writes a signed, chained receipt before it answers.
+
+Enforcement mode is **shadow by default**: decisions and receipts are recorded and the action still runs. **Enforce** (refuse on `ask` and human-only classes) is a separate decision that Eoj makes after the receipts have been reviewed. Until then, do not describe the image as enforcing.
+
+## Not checked yet
+
+- Any real PC: NVMe, SATA, Wi-Fi, GPU, suspend, battery, Bluetooth and speakers.
+- The TPM paths against a real TPM (CI uses `swtpm`).
+- Release signing keys and the first published channel.
+- The images under Incus. The test script is written but has not run.
+
+## See also
+
+- [Authority kernel](/architecture/authority-kernel)
+- [The ACI desktop](/guides/aci-desktop)
+- [Using AllternitOS](/guides/allternit-os)

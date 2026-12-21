@@ -7964,6 +7964,39 @@
         "allternit/cmd/gizzi-code/src/cli/commands",
         "allternit/surfaces/docs/concepts/control.mdx"
       ]
+    },
+    {
+      "id": "feature:allternit-os-image",
+      "label": "AllternitOS image (boot, install, update, authority)",
+      "product": "product:allternit-desktop",
+      "status": "building",
+      "description": "A bare Linux kernel, a Rust PID 1 and a read-only Debian userland with the Linux Desktop under cage: A/B system slots with dm-verity and signed manifests, a LUKS2 state partition sealed to the TPM with a recovery passphrase, an installer and signed updates that need a device passcode proof admitted by the in-image authority (os/authority), device accounts, networking, a signed model pack with a Vulkan model server, and event, heal, improve and learn loops. Built by os/** and the os-image, os-release, os-userland and os-kernel-spike workflows. The Desktop OS host (ALLTERNIT_OS_HOST=1) mints the person proofs (presence.ts, os-accounts.ts) and keeps secrets in a 0600 store (secure-store.ts). Everything is on open pull requests; nothing has shipped and no real PC has booted it. Authority enforcement stays in shadow mode until Eoj turns it on.",
+      "touches": [
+        "allternit/os",
+        "allternit/os/init",
+        "allternit/os/authority",
+        "allternit/os/update",
+        "allternit/os/shell",
+        "allternit/surfaces/allternit-desktop/src/main/presence.ts",
+        "allternit/surfaces/allternit-desktop/src/main/secure-store.ts",
+        "allternit/cmd/allternit-api/src/authority"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-19",
+          "note": "D10: os/authority is the in-image kernel for device accounts and admit; allternit-api's SqlAuthority stays the kernel for the cloud and the normal Desktop. Install and update run as root through PID 1 only after a person proof bound to that one action (os.install:<disk>, os.update:<version>). Enforcement stays in shadow mode until Eoj turns it on."
+        },
+        {
+          "on": "2026-12-19",
+          "note": "Docs written as the design that ships with the open os pull requests. Nothing has been released and no real PC has run the image."
+        }
+      ],
+      "evidence": [
+        "allternit/os/README.md",
+        "allternit/.github/workflows/os-image.yml",
+        "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
+        "allternit/surfaces/docs/guides/allternit-os.mdx"
+      ]
     }
   ],
   "journeys": [

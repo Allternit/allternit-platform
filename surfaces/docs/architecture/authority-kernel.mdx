@@ -303,6 +303,35 @@ Gizzi Code applies the same rules (`shared/util/secret-redactor.ts`, a port test
 
 Acquire needs `check_id` to name an `allow` `check` receipt of your account, else `denied`. A scope that is not a single `computer:<id>` is `bad_request`. A computer already leased is `conflict`. A person holds a lease as themselves, a run never holds as `user`. Compute leases (placement, vCPU, memory) are not in this view yet. The old fabric lease client (`fabric/os_client.rs`) stays behind its unset configuration until they are.
 
+## The kernel inside the AllternitOS image
+
+<Note>
+Status: this is on open pull requests. Nothing here has been released.
+</Note>
+
+There are two implementations of the same interface, and they do not share state.
+
+- **`SqlAuthority`** in `allternit-api` is the kernel for the cloud and for Desktop on a Mac, Windows or normal Linux. Its receipts are the `kernel_receipts` chain described above.
+- **`os/authority`** is the kernel inside the [AllternitOS image](/architecture/allternit-os-image) (decision D10). It is a separate service running as uid 900, built on the same decision crate (`allternit-authority`). It serves `check` and device accounts on `/run/allternit/authority.sock`. Human-only classes are always denied there, and `app_install` always asks.
+
+The image's authority also does three things the cloud one does not:
+
+- **Device accounts.** `account.list`, `account.create` and `account.verify`. A correct passcode returns a 60 second Ed25519 person proof. Account calls are accepted only from the Desktop user (uid 903) or root, read from `SO_PEERCRED`.
+- **Proofs bound to actions.** A proof can be bound to one action string, for example `os.install:nvme0n1`, `os.update:7` or `os.pack.install:<digest>`. A bound proof never verifies as a plain proof.
+- **`admit`.** Root only. ALLOW needs a proof signed by this authority, at most 60 seconds old, bound to exactly that action, from a known account, and never used before. Every `admit`, allowed or denied, is first written as a signed, chained receipt, and when the receipt cannot be written nothing is admitted. PID 1 runs installs, updates and model pack downloads as root, and those tools call `admit` before they write anything.
+
+### Machine control consent
+
+Letting a bot control a computer is the `machine_control` consent. A person gives or revokes it with `PUT /api/v1/kernel/autonomy`, and it is recorded as a consent receipt. Starting a lease on a machine checks for it. In `enforce` mode a missing consent refuses the lease. In `shadow` mode it is logged once and the lease goes ahead. On the OS host and on normal Desktop, Desktop signs a presence proof that names the action (`machine_control:<consent|revoke>:<machine id>`), so the receipt records a person.
+
+### The OS host
+
+When Desktop runs with `ALLTERNIT_OS_HOST=1`, its presence header is `<presence proof>~<osp1 person proof>`. `allternit-api` verifies both with the public key in `/run/allternit/authority.pub`. Where a route is human-only (install, update, model pack download), the proof must be bound to that action, and a refusal writes a receipt. Everywhere else the header is unchanged.
+
+### Receipts and enforcement
+
+Receipts in the image live in `/state/authority/receipts`, one signed line each, with each line signing the one before. Receipts for calls other than `admit` are not written there yet. The heal loop keeps its own hash-chained file, which is not signed yet. The image runs in `shadow` mode. Switching to `enforce` is a separate decision.
+
 ## The four depths
 
 The interface is written once and reused unchanged:
