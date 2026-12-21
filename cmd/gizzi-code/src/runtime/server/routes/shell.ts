@@ -53,7 +53,7 @@ export const ShellRoutes = lazy(() =>
     .post("/request", async (c) => {
       const commandID = `os-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       const built = desktopShellCommand(await c.req.json().catch(() => undefined), commandID)
-      if (!built.ok) return c.json({ ok: false, error: built.error }, built.error === "forbidden" ? 403 : 400)
+      if (built.ok === false) return c.json({ ok: false, error: built.error }, built.error === "forbidden" ? 403 : 400)
       const result = await ShellBridge.request({ sessionID: OS_SHELL_SESSION, kind: "command", command: built.command })
       const ok = (result as { ok?: unknown }).ok === true
       // no_app (nobody answered within ShellBridge.TIMEOUT_MS) is a 504; an app refusal is a 422.
