@@ -72,6 +72,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: os-image-${{ github.ref }}
@@ -79,6 +80,7 @@ concurrency:
 
 jobs:
   boot:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -250,6 +252,7 @@ jobs:
           if-no-files-found: warn
 
   boot-netupdate:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -343,6 +346,7 @@ jobs:
           if-no-files-found: warn
 
   boot-pc:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -567,15 +571,24 @@ jobs:
           cat "$AOS/userland/denylist.txt"
           echo "lock rows: $(wc -l < "$AOS/userland/packages.lock")"
 
-      - name: Read the Desktop deb pin
-        id: pin
-        run: echo "sha=$(sed -n 's/^SHA256=//p' os/desktop/DESKTOP | head -n1)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the Desktop deb by its sha256
-        uses: actions/cache@v4
-        with:
-          path: /mnt/aos/desktop-cache
-          key: desktop-deb-${{ steps.pin.outputs.sha }}
+      # Verification branch only. Use the exact Linux artifact while Mac signing runs.
+      - name: Verify Linux candidate from release run 50707967183
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$AOS/desktop-cache"
+          gh api repos/Allternit/allternit-platform/actions/artifacts/17401518135/zip > "$RUNNER_TEMP/desktop.zip"
+          echo "5f000275784a52a2a20b5b3bc9a12bdfa22673324d97055726dbe25cace2f72f  $RUNNER_TEMP/desktop.zip" | sha256sum -c -
+          name=Allternit-Desktop-1.1.36-amd64.deb
+          deb="$AOS/desktop-cache/$name"
+          unzip -p "$RUNNER_TEMP/desktop.zip" "$name" > "$deb"
+          test "$(dpkg-deb -f "$deb" Version)" = 1.1.36
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          size=$(stat -c %s "$deb")
+          digest=$(sha256sum "$deb" | cut -d' ' -f1)
+          echo "candidate $name $size $digest"
+          sed -i -e "s/1[.]1[.]32/1.1.36/g" -e "s/^SIZE=.*/SIZE=$size/" -e "s/^SHA256=.*/SHA256=$digest/" os/desktop/DESKTOP
 
       # The os-userland workflow's desktop-fetch step (plan step 120), same script.
       - name: Fetch, verify and unpack the Desktop and gizzi-code
@@ -691,16 +704,19 @@ jobs:
             echo '- Vulkan on a real GPU (AMD, Intel): not checked (no PC); NVIDIA: held (G-legal)'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Not a gate yet: the pinned Desktop v1.1.32 predates the OS-host lines (plan step 124).
-      - name: 'Report the "desktop: window shown" line'
+      # Gate since step 127: the pinned Desktop (v1.1.35+) carries the OS host (#3951), which prints this line.
+      - name: 'Gate: "desktop: window shown"'
         if: always()
         run: |
-          if grep -F 'desktop: window shown' "$AOS/image/serial-desktop.log"; then
+          grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
+          # Match the main process line only, allowing the serial console's CRLF.
+          # A renderer message prefixed with "d2: " must never satisfy this gate.
+          if grep -Ex $'desktop: window shown\r?' "$AOS/image/serial-desktop.log"; then
             echo "desktop: window shown = yes"
           else
-            echo "desktop: window shown = no (expected until the step 124 Desktop release is pinned)"
+            echo "::error::desktop: window shown missing: the Desktop never mapped its OS host window under cage"
+            exit 1
           fi
-          grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
 
       - name: Upload the screendump and serial log
         if: always()
@@ -726,6 +742,7 @@ jobs:
   # Steps 143 + 147 (gate G-install): live USB image installs onto a blank NVMe disk; the TPM unseals
   # the state key on the installed boot and refuses it under a different Secure Boot db key.
   boot-install:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
