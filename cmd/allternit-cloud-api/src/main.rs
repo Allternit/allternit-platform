@@ -36,6 +36,7 @@ fn init_logging() {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing
     init_logging();
+    routes::account_cloud_target::validate_configuration()?;
 
     // Get configuration from environment
     let database_url =

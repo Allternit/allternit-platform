@@ -88,6 +88,7 @@ pub mod org_meeting_settings;
 pub mod zoom;
 /// Compute gate: GET /api/v1/account/compute-status (+ acknowledge) and the relay's 409.
 pub mod account_compute;
+pub mod account_cloud_target;
 /// Account preferences that follow the person: GET/PUT /api/v1/account/pad-templates.
 pub mod account_prefs;
 /// The person's status (online, autopilot, dnd, away): GET/PUT /api/v1/me/status; holds pushes.

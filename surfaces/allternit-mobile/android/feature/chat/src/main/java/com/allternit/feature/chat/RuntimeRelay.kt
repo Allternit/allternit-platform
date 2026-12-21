@@ -21,6 +21,7 @@ data class RelayDevice(
     val relayConnections: Int,
     /** Last heartbeat (ISO-8601) for "Asleep · last seen …"; null when the list has none. */
     val lastSeenAt: String? = null,
+    val accountCloud: Boolean = false,
 ) {
     val isOnline: Boolean get() = status == "online" || status == "busy"
     /** A cloud computer (hosted / provisioned): it wakes on the first request (presence `kind: "cloud"`). */
@@ -97,6 +98,7 @@ class RuntimeRelay(private val okHttp: OkHttpClient, private val config: ApiConf
                         status = o.str("status") ?: "offline",
                         preferred = o.bool("preferred") == true,
                         wakeable = o.bool("wakeable") == true,
+                        accountCloud = o.bool("accountCloud") == true,
                         relayConnections = o.arr("relayConnections").size,
                         lastSeenAt = o.str("lastHeartbeatAt") ?: o.str("lastSeenAt") ?: o.str("last_seen_at"),
                     )
@@ -133,11 +135,13 @@ class RuntimeRelay(private val okHttp: OkHttpClient, private val config: ApiConf
         val usable = if (online.any { it.relayConnections > 0 }) online.filter { it.relayConnections > 0 } else online
         usable.firstOrNull { it.preferred }?.let { return it.id }
         if (selected != null && usable.any { it.id == selected }) return selected
+        devices.firstOrNull { it.accountCloud && it.wakeable && (it.preferred || it.id == selected) }?.let { return it.id }
+        usable.firstOrNull { it.accountCloud }?.let { return it.id }
         usable.firstOrNull()?.let { return it.id }
         val wakeable = devices.filter { it.wakeable }
         wakeable.firstOrNull { it.preferred }?.let { return it.id }
         if (selected != null && wakeable.any { it.id == selected }) return selected
-        return wakeable.firstOrNull()?.id
+        return wakeable.firstOrNull { it.accountCloud }?.id ?: wakeable.firstOrNull()?.id
     }
 
     private companion object {

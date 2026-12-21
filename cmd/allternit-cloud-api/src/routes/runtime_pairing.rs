@@ -872,11 +872,11 @@ async fn wakeable_instances_by_device(
     let rows = sqlx::query_as::<_, (String, String, bool)>(
         r#"
         SELECT DISTINCT ON (device_id) device_id, id,
-               (((tier = 'free' AND replaced_by IS NULL) OR tier IN ('paid', 'credit'))
+               (replaced_by IS NULL AND tier IN ('free','paid','credit')
                 AND status IN ('sleeping', 'waking', 'provisioning'))
         FROM provisioned_instances
         WHERE user_id = $1 AND device_id IS NOT NULL AND status <> 'deleted'
-        ORDER BY device_id, created_at DESC
+        ORDER BY device_id, created_at DESC, id DESC
         "#,
     )
     .bind(user_id)
@@ -908,9 +908,16 @@ async fn list_runtime_devices(
     .bind(&user.id)
     .fetch_all(&state.db)
     .await?;
+    let allowed = super::account_cloud_target::allowed_device(&state.db, &user.id).await?;
+    let connected = super::runtime_relay::connected_runtime_ids().await;
+    let cloud = super::account_cloud_target::select(&state.db, &user.id).await?;
+    let selected = cloud.as_ref().and_then(|target| target.route(&connected));
     let wakeable = wakeable_instances_by_device(&state.db, &user.id).await?;
     let mut serialized = Vec::with_capacity(devices.len());
     for device in devices {
+        if allowed.as_ref().is_some_and(|id| id != &device.id) {
+            continue;
+        }
         let effective_status = if device.status == "online"
             && device.last_seen_at
                 .map(|seen| seen < Utc::now() - Duration::minutes(10))
@@ -938,6 +945,7 @@ async fn list_runtime_devices(
             "createdAt": device.created_at,
             "credentialExpiresAt": device.credential_expires_at,
             "preferred": device.preferred,
+            "accountCloud": selected == Some(device.id.as_str()),
         });
         if !relay_connections.is_empty() {
             value["relayConnections"] = serde_json::Value::Array(relay_connections);

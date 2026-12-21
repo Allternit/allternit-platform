@@ -464,6 +464,7 @@
               "operations/hosted-driver",
               "operations/brain-runner",
               "operations/compute-providers",
+              "operations/managed-cloud-computers",
               "operations/cloud-computer-terminals",
               "operations/cloud-computer-network",
               "operations/company-admin",
