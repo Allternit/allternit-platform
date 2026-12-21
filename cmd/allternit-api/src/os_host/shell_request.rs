@@ -54,7 +54,7 @@ pub fn allow(body: &Value) -> Result<Value, (u16, &'static str)> {
             Ok(json!({ "action": "open", "view_id": v }))
         }
         "focus" => {
-            let i = body.get("instance_id").and_then(Value::as_str).ok_or((400, "bad_request"))?;
+            let i = body.get("instance_id").and_then(Value::as_str).filter(|v| id_ok(v)).ok_or((400, "bad_request"))?;
             Ok(json!({ "action": "focus", "instance_id": i }))
         }
         _ => Err((400, "bad_request")),
@@ -209,6 +209,7 @@ mod tests {
         for v in ["", "../etc", "a b", "-x"] {
             assert_eq!(allow(&json!({"action":"open","view_id":v})), Err((400, "bad_request")), "{v}");
         }
+        assert_eq!(allow(&json!({"action":"focus","instance_id":"../invalid"})), Err((400, "bad_request")));
         assert!(allow(&json!({"action":"open","view_id":"approvals-list"})).is_ok());
         assert!(allow(&json!({"action":"open","view_id":"x".repeat(65)})).is_err());
     }
