@@ -94,6 +94,7 @@ actor RFBClient {
             }
         }
         #endif
+        try Task.checkCancellation()
         let task = URLSession.shared.webSocketTask(with: request)
         socket = task
         task.resume()
@@ -352,6 +353,8 @@ final class BotDesktopSession: ObservableObject {
 
     private let wsPath: String
     private var client: RFBClient?
+    private var generation = 0
+    private var handshakeTask: Task<Void, Never>?
     private var runTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
@@ -377,6 +380,9 @@ final class BotDesktopSession: ObservableObject {
     /// Tears down without reconnecting (sheet dismissed).
     func stop() {
         intentionalClose = true
+        generation += 1
+        handshakeTask?.cancel()
+        handshakeTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
         runTask?.cancel()
@@ -414,6 +420,7 @@ final class BotDesktopSession: ObservableObject {
             do {
                 try await client.sendPointer(x: x, y: y, buttonMask: buttonMask)
             } catch {
+                guard self?.client === client, !Task.isCancelled else { return }
                 self?.handleStreamFailure(error)
             }
         }
@@ -426,6 +433,7 @@ final class BotDesktopSession: ObservableObject {
             do {
                 try await client.sendKey(keysym: keysym, down: down)
             } catch {
+                guard self?.client === client, !Task.isCancelled else { return }
                 self?.handleStreamFailure(error)
             }
         }
@@ -441,18 +449,25 @@ final class BotDesktopSession: ObservableObject {
 
     private func connect() {
         state = reconnectAttempt > 0 ? .reconnecting(attempt: reconnectAttempt) : .connecting
+        generation += 1
+        let attempt = generation
         let client = RFBClient(handlers: RFBClient.Handlers(
             frame: { [weak self] image in
-                Task { @MainActor in self?.frame = image }
+                Task { @MainActor in
+                    guard self?.generation == attempt else { return }
+                    self?.frame = image
+                }
             },
             serverInit: { [weak self] name, width, height in
                 Task { @MainActor in
+                    guard self?.generation == attempt else { return }
                     self?.desktopName = name
                     self?.framebufferSize = CGSize(width: width, height: height)
                 }
             },
             disconnected: { [weak self] error in
                 Task { @MainActor in
+                    guard self?.generation == attempt else { return }
                     self?.handleStreamFailure(error ?? RFBError.notConnected)
                 }
             }
@@ -460,16 +475,24 @@ final class BotDesktopSession: ObservableObject {
         self.client = client
         let wsPath = self.wsPath
         let credentials = self.credentials
-        Task { [weak self] in
+        handshakeTask = Task { [weak self] in
+            let deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self, self.client === client else { return }
+                self.stop()
+                self.state = .failed("Screen connection timed out. Check that the computer is awake and retry.")
+            }
+            defer { deadline.cancel() }
             do {
                 try await client.connect(wsPath: wsPath, credentials: credentials)
-                guard let self, !Task.isCancelled, !self.intentionalClose else { return }
+                guard let self, !Task.isCancelled, self.client === client else { return }
                 self.reconnectAttempt = 0
                 self.state = .live
                 self.runTask = Task { await client.run() }
             } catch is CancellationError {
                 // Sheet dismissed mid-handshake — stop() owns the teardown.
             } catch {
+                guard self?.client === client, !Task.isCancelled else { return }
                 self?.handleStreamFailure(error)
             }
         }

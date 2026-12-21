@@ -1977,11 +1977,17 @@ async fn get_computer_control(
     }
 }
 
+#[derive(Deserialize)]
+struct ControlTakeQuery {
+    renew: Option<String>,
+}
+
 /// Take control (Take over), or renew it while holding it.
 async fn take_computer_control(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
+    Query(query): Query<ControlTakeQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let computer = match fetch_computer(&state, &user, &id).await {
@@ -1989,16 +1995,20 @@ async fn take_computer_control(
         Ok(None) => return error_response(StatusCode::NOT_FOUND, "computer not found"),
         Err(resp) => return resp,
     };
+    let renewing = query.renew.is_some();
     let taker = user_holder(&user, &headers);
     let (db, user_id) = (state.db.clone(), user.user_id.clone());
     let result = tokio::task::spawn_blocking(move || {
-        let conn = db.connect().map_err(|e| TakeError::Db(e.to_string()))?;
+        let mut conn = db.connect().map_err(|e| TakeError::Db(e.to_string()))?;
         let now = chrono::Utc::now().timestamp();
         // Only the owner takes control outright; anyone else needs a live
         // grant (Allow), and their lease is capped at its end.
         let owner = is_control_answerer(&conn, &computer, &user_id).map_err(|e| TakeError::Db(e.to_string()))?;
         if !owner && lease::live_grant(&conn, &id, &taker, now).map_err(|e| TakeError::Db(e.to_string()))?.is_none() {
             return Ok(None);
+        }
+        if let Some(acquired) = query.renew {
+            return lease::renew(&mut conn, &id, &taker, &acquired, now);
         }
         lease::take(&conn, &id, &taker, now).map(Some)
     })
@@ -2008,11 +2018,12 @@ async fn take_computer_control(
             // Renewals keep `acquired_at`; only a fresh take is an event.
             let fresh = chrono::DateTime::parse_from_rfc3339(&control.acquired_at)
                 .is_ok_and(|t| chrono::Utc::now().timestamp() - t.timestamp() <= 2);
-            if fresh {
+            if fresh && !renewing {
                 record_control(&state, &control.computer_id, crate::computer_history::ControlEvent::Took, &actor_label(&user), None);
             }
             Json(json!({ "control": control })).into_response()
         }
+        Ok(Ok(None)) if renewing => error_response(StatusCode::CONFLICT, "Control changed"),
         Ok(Ok(None)) => ask_required_response(None),
         Ok(Err(TakeError::Held(held))) => held_response(&held),
         Ok(Err(TakeError::Db(e))) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e),

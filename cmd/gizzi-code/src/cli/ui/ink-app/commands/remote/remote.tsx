@@ -44,7 +44,7 @@ function ReachabilityLine(): React.ReactNode {
   if (reach.reachable) {
     return (
       <Text color="success">
-        Reachable from your devices
+        Relay reachable · Screen access unchecked
         <Text dimColor>{reach.via === 'desktop' ? ' (through Allternit Desktop)' : ' (through gizzi serve)'}</Text>
       </Text>
     )
