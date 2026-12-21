@@ -122,3 +122,9 @@ Migration 153 uses `provisioned_instances` for cloud computers. Migration 159 ad
 ## Related
 
 - [Computers console contract](/dev/computers-console-contract)
+
+## Runtime version reports
+
+An authenticated device can include a JSON string `runtimeVersion` in `POST /api/v1/runtime-devices/:id/heartbeat` alongside the optional `hostSample`. Desktop sends the running Electron app version and Gizzi sends its engine version. Use a numeric three-part version with optional prerelease and build suffixes, up to 64 ASCII bytes. A rollback can report a lower version.
+
+The API updates only the authenticated runtime. Missing or malformed reports preserve the previous version and its timestamp. Migration 206 leaves existing pairing records unconfirmed. `GET /api/v1/runtime-devices` returns `version` and nullable `versionReportedAt` (server time) for each registration. Treat these as display metadata only. The iOS Devices view requires both live presence and a report within two minutes to show a current version.
