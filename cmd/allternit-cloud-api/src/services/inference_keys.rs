@@ -509,6 +509,51 @@ impl InferenceKeyService {
             .collect()
     }
 
+    // Read the mask and its concurrency token from the very same row.
+    pub(crate) async fn free_snapshot(&self, user: &str, provider: &str)
+        -> Result<Option<(Vec<u8>,String,String)>,ApiError> {
+        let row: Option<(Vec<u8>, Vec<u8>,String)> = sqlx::query_as(
+            "SELECT key_ciphertext,key_nonce,status FROM user_inference_keys WHERE user_id=$1 AND provider_id=$2")
+            .bind(user).bind(provider).fetch_optional(&self.db).await.map_err(ApiError::DatabaseError)?;
+        Ok(row.map(|(sealed,nonce,status)| {
+            let masked = decrypt_parts(&self.cipher,&sealed,&nonce).map(|k|mask_key(&k)).unwrap_or_else(|_|"…".into());
+            (nonce,masked,status)
+        }))
+    }
+
+    // A free-only row never has status 'active'. Thus existing paid BYOK
+    // selectors cannot accidentally spend on the newly connected key.
+    pub(crate) async fn save_free(&self, user: &str, provider: &str, key: &str,
+        version: &str, previous: Option<Vec<u8>>) -> Result<(), ApiError> {
+        let (sealed, nonce) = encrypt_parts(&self.cipher, key)?;
+        if let Some(old) = previous {
+            let replaced = sqlx::query(
+                "UPDATE user_inference_keys SET key_ciphertext=$3,key_nonce=$4,status=$5,
+                 models='[]'::jsonb,free_retry_at=NULL,free_preferred_at=NULL,last_validated_at=NOW(),updated_at=NOW()
+                 WHERE user_id=$1 AND provider_id=$2 AND key_nonce=$6")
+                .bind(user).bind(provider).bind(sealed).bind(nonce).bind(format!("free_only:{version}"))
+                .bind(old).execute(&self.db).await.map_err(ApiError::DatabaseError)?;
+            if replaced.rows_affected() == 1 { return Ok(()); }
+        } else {
+            let inserted = sqlx::query(
+                "INSERT INTO user_inference_keys (user_id, provider_id, key_ciphertext, key_nonce, status, last_validated_at)
+                 VALUES ($1,$2,$3,$4,$5,NOW()) ON CONFLICT (user_id, provider_id) DO NOTHING")
+                .bind(user).bind(provider).bind(sealed).bind(nonce).bind(format!("free_only:{version}"))
+                .execute(&self.db).await.map_err(ApiError::DatabaseError)?;
+            if inserted.rows_affected() == 1 { return Ok(()); }
+        }
+        Err(ApiError::Conflict("Your key changed. Start setup again.".into()))
+    }
+
+    pub(crate) async fn free_key(&self, user: &str, provider: &str, version: &str) -> Result<(String, Vec<u8>, Option<DateTime<Utc>>), ApiError> {
+        let row: Option<(Vec<u8>, Vec<u8>, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT key_ciphertext,key_nonce,free_retry_at FROM user_inference_keys WHERE user_id=$1 AND provider_id=$2 AND status=$3")
+            .bind(user).bind(provider).bind(format!("free_only:{version}"))
+            .fetch_optional(&self.db).await.map_err(ApiError::DatabaseError)?;
+        let (sealed, nonce, retry_at) = row.ok_or_else(|| ApiError::Forbidden("Reconnect your free key.".into()))?;
+        Ok((decrypt_parts(&self.cipher, &sealed, &nonce)?, nonce, retry_at))
+    }
+
     /// Check a key with the vendor without storing it (the voice OpenAI key
     /// reuses the OpenAI check).
     pub async fn check_only(&self, provider_id: &str, plaintext_key: &str) -> Result<(), ApiError> {
@@ -566,6 +611,7 @@ mod tests {
                 key_ciphertext BYTEA NOT NULL,
                 key_nonce BYTEA NOT NULL,
                 status TEXT NOT NULL DEFAULT 'active',
+                free_retry_at TIMESTAMPTZ, free_preferred_at TIMESTAMPTZ,
                 last_validated_at TIMESTAMPTZ,
                 models JSONB NOT NULL DEFAULT '[]'::jsonb,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -604,6 +650,23 @@ mod tests {
             Arc::new(CredentialCipher::new("test cipher key material")),
             Arc::new(StubValidator(validator)),
         )
+    }
+
+    #[tokio::test]
+    async fn free_key_never_routes_paid_or_replaces_a_newer_key() {
+        let service = test_service(test_pool().await, Ok(()));
+        let provider = "openrouter";
+        service.save_free("a", provider, "test-only-first", "1", None).await.unwrap();
+        assert!(!service.has_key("a", provider).await.unwrap());
+        assert!(service.get_decrypted("a", provider).await.unwrap().is_none());
+        assert!(service.free_key("b", provider, "1").await.is_err());
+        assert!(service.free_key("a", provider, "2").await.is_err());
+        let (old, _, _) = service.free_snapshot("a", provider).await.unwrap().unwrap();
+        service.upsert_and_validate("a", provider, "ordinary-key").await.unwrap();
+        assert!(service.save_free("a", provider, "test-only-second", "1", Some(old)).await.is_err());
+        assert!(service.save_free("a", provider, "test-only-third", "1", None).await.is_err());
+        assert!(service.free_key("a", provider, "1").await.is_err());
+        assert_eq!(service.get_decrypted("a", provider).await.unwrap().as_deref(), Some("ordinary-key"));
     }
 
     #[tokio::test]

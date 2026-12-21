@@ -90,6 +90,7 @@ internal fun ModelPickerSheet(models: ModelStore, onOpenSection: (RailRow) -> Un
     var reasoning by remember { mutableStateOf(false) }
     var local by remember { mutableStateOf(false) }
     var creditsRequest by remember { mutableStateOf<com.allternit.feature.billing.CloudCreditsRequest?>(null) }
+    LaunchedEffect(models) { models.refreshFreeKeys() }
     LaunchedEffect(Unit) { models.load(); com.allternit.feature.billing.AccountPlan.load() }
     creditsRequest?.let { req -> com.allternit.feature.billing.CloudCreditsSheet(req) { creditsRequest = null } }
 

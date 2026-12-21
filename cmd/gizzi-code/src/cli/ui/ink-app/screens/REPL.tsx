@@ -27,6 +27,7 @@ import { CostThresholdDialog } from '../components/CostThresholdDialog';
 import { IdleReturnDialog } from '../components/IdleReturnDialog';
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, useCallback, useDeferredValue, useLayoutEffect, type RefObject } from 'react';
+import { registerFreeKeyConfirmation } from '../services/api/freeKeyConfirmation.js';
 import { useNotifications } from '../../../../context/notifications';
 import { sendNotification } from '../services/notifier';
 import { startPreventSleep, stopPreventSleep } from '../services/preventSleep';
@@ -1254,6 +1255,35 @@ export function REPL({
     resolve: (response: PromptResponse) => void;
     reject: (error: Error) => void;
   }>>([]);
+
+  useEffect(() => {
+    const pending = new Set<() => void>();
+    const unregister = registerFreeKeyConfirmation((name, disclosure, signal) => new Promise<boolean>(resolve => {
+      if (signal?.aborted) { resolve(false); return; }
+      const prompt = randomUUID();
+      const finish = (allow: boolean) => {
+        if (!pending.delete(cancel)) return;
+        signal?.removeEventListener('abort', cancel);
+        resolve(allow && !signal?.aborted);
+      };
+      const cancel = () => {
+        finish(false);
+        setPromptQueue(items => items.filter(item => item.request.prompt !== prompt));
+      };
+      pending.add(cancel);
+      signal?.addEventListener('abort', cancel, { once: true });
+      setPromptQueue(items => [...items, {
+        title: 'Free key limit reached',
+        request: {
+          prompt, message: 'Send this conversation to ' + name + ' once? ' + disclosure,
+          options: [{ key: 'wait', label: 'Wait' }, { key: 'once', label: 'Use ' + name + ' once' }]
+        },
+        resolve: response => finish(response.prompt_response === prompt && response.selected === 'once'),
+        reject: () => finish(false)
+      }]);
+    }));
+    return () => { unregister(); for (const cancel of pending) cancel(); };
+  }, []);
 
   // Track bridge cleanup functions for sandbox permission requests so the
   // local dialog handler can cancel the remote prompt when the local user

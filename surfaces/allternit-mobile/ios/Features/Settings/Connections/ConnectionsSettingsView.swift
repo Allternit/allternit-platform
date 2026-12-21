@@ -60,6 +60,7 @@ enum ConnRoute {
 /// the same four status words and the same sheet. Brains are split into
 /// "Works on any device", "Needs your computer" and "Coming soon".
 struct ConnectionsSettingsView: View {
+    @State private var showFreeKeys = false
     @ObservedObject private var store = ConnectionsStore.shared
     @State private var sheet: ConnSheet?
     @State private var page: ConnPage?
@@ -105,6 +106,7 @@ struct ConnectionsSettingsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .background(KeepsSwipeBack())
         .task { await store.load() }
+        .sheet(isPresented: $showFreeKeys, onDismiss: { Task { await store.load() } }) { FreeKeySheet() }
         .sheet(item: $sheet, onDismiss: { Task { await store.load() } }) { s in
             ConnectSheetView(sheet: s, store: store, onFallback: { f in handleFallback(f) })
         }
@@ -287,6 +289,7 @@ struct ConnectionsSettingsView: View {
                     .foregroundColor(Color("TextSecondary"))
                     .padding(.top, 2)
                     .padding(.bottom, 8)
+                if group == .brains { Button("Set up a free key") { showFreeKeys = true }.frame(minHeight: 44) }
                 if group != .brains, rows.count > 1, rows.allSatisfy({ !store.isAvailable($0.id) && store.row($0.id).fallbacks.first == "this-mac" }) {
                     collapsedNeedsComputer(rows)
                 } else {
@@ -502,6 +505,118 @@ struct ConnPageView: View {
         case .billing: ComputeBillingView(title: "Billing")
         case .gizzi: ProductsSettingsView(part: .gizziCode)
         case .browse: ConnectionsBrowseView()
+        }
+    }
+}
+
+private struct FreeKeySheet: View {
+    struct Provider: Decodable, Identifiable {
+        let provider_id, name, disclosure, restriction, revision: String
+        let key_url, dashboard: URL
+        let masked: String?
+        let enabled: Bool
+        var id: String { provider_id }
+    }
+    struct ListReply: Decodable { let providers: [Provider] }
+    struct Check: Decodable {
+        struct Limits: Decodable { let remaining: Int? }
+        let proof, masked: String
+        let limits: Limits
+    }
+    @Environment(\.dismiss) private var dismiss
+    @State private var providers = [Provider]()
+    @State private var selected: Provider?
+    @State private var accepted = false
+    @State private var secret = ""
+    @State private var check: Check?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var saved = false
+    @State private var operation: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if busy { ProgressView("Checking…") }
+                if let error { Text(error).foregroundStyle(.red) }
+                if saved {
+                    Text("Your free key is saved. Choose it in the chat model picker.")
+                } else if let p = selected {
+                    Section(p.name) {
+                        Text(p.disclosure)
+                        if !p.enabled { Text(p.restriction) }
+                        else {
+                            Toggle("I’m 18+, eligible and agree to share chats", isOn: $accepted)
+                                .disabled(check != nil)
+                            if accepted {
+                                if let check {
+                                    Text("Verified " + check.masked)
+                                    Text("Requests left this window · " + (check.limits.remaining.map { String($0) } ?? "Unavailable"))
+                                    Link("Check provider limits", destination: p.dashboard)
+                                    Text("Saved encrypted. Replacement affects this provider across your account.")
+                                    Button(p.masked.map { "Replace " + $0 } ?? "Save free key") { start("PUT") }
+                                } else {
+                                    Link("Open key page", destination: p.key_url)
+                                    SecureField("Paste your key", text: $secret)
+                                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    Text("A short test uses no chat history and may count toward your limit.")
+                                    Button("Test key") { start("POST") }.disabled(secret.isEmpty)
+                                }
+                            }
+                        }
+                    }
+                    Button("Back to providers") {
+                        secret = ""; check = nil; selected = nil; accepted = false; start("GET")
+                    }
+                } else {
+                    ForEach(providers) { p in Button(p.name) { selected = p } }
+                    if providers.isEmpty && !busy { Button("Retry provider list") { start("GET") } }
+                }
+                Text("No paid fallback. Confirm every provider change.").font(.footnote)
+            }
+            .disabled(busy)
+            .navigationTitle("Free key")
+            .toolbar { Button(saved ? "Done" : "Close") { dismiss() } }
+            .task { await perform("GET") }
+            .onDisappear { operation?.cancel(); secret = ""; check = nil }
+        }
+    }
+
+    private func start(_ method: String) {
+        operation?.cancel()
+        operation = Task { await perform(method) }
+    }
+
+    @MainActor private func perform(_ method: String) async {
+        guard !busy else { return }
+        busy = true; error = nil
+        defer { busy = false }
+        do {
+            let url = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v1/inference/free-keys")
+            let client = APIClient.shared
+            var request = try await client.authorizedRequest(url: url, method: method)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if let p = selected, method != "GET" {
+                var payload: [String: Any] = ["provider_id": p.id, "revision": p.revision, "api_key": secret, "accepted": accepted]
+                if let check { payload["proof"] = check.proof; payload["replace"] = p.masked != nil }
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            }
+            let (data, response) = try await client.session.data(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                secret = ""; check = nil
+                error = (response as? HTTPURLResponse)?.statusCode == 401 ? "Sign in again." : "Check your key and eligibility, then start again."
+                return
+            }
+            switch method {
+            case "GET": providers = try JSONDecoder().decode(ListReply.self, from: data).providers
+            case "POST": check = try JSONDecoder().decode(Check.self, from: data)
+            default: secret = ""; check = nil; saved = true
+            }
+        } catch {
+            secret = ""; check = nil
+            if !Task.isCancelled { error = "Free key setup is unavailable. Try again." }
         }
     }
 }

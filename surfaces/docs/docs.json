@@ -468,6 +468,7 @@
               "operations/company-admin",
               "operations/upstream-funding",
               "operations/zero-cost-inference",
+              "operations/free-keys",
               "operations/open-lane-upstreams",
               "operations/claude-linked-billing",
               "operations/database-migrations",
