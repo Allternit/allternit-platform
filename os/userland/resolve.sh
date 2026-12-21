@@ -122,7 +122,7 @@ fi
 # 5. font cache, inside the tree so it matches the tree's fontconfig
 # Extract mode does not run the mawk post-install alternatives hook.
 [ -x "$TREE/usr/bin/awk" ] || ln -sf mawk "$TREE/usr/bin/awk"
-chroot "$TREE" /bin/sh -ec 'printf "ready\n" | awk "{print}" | sed s/ready/ok/ | grep -qx ok'
+chroot "$TREE" /usr/bin/dash -ec 'printf "ready\n" | awk "{print}" | sed s/ready/ok/ | grep -qx ok'
 
 if [ -x "$TREE/usr/bin/fc-cache" ]; then
   chroot "$TREE" /usr/bin/fc-cache -f -s
