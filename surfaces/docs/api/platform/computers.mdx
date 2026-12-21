@@ -142,3 +142,11 @@ The same settings are on the console's **Hosted computers** page.
 ## Usage
 
 Meters `computer_minute` and `computer_action`; see [Usage](/api/platform/usage). Pricing is to be announced.
+
+## Computer screen attempts
+
+On supporting runtimes, the computer status response includes `screen_route` (host, mesh or driver) and `screen_transports` (currently RFB as `["rfb"]`). These describe routing capability. The screen can still be unavailable.
+
+For `POST /computers/{id}/ws-token` with purpose `vnc`, the additional response fields are `attempt_id`, `computer_id` and `read_only`. Older runtimes can omit them. The attempt ID is for correlation only. Check the computer ID before opening the socket and respect a read-only response. A lease-backed grant is checked again on upgrade and during the connection. If control changes, obtain a fresh grant before reconnecting. Unsupported watch-only framing closes the connection.
+
+When a device holds the control lease, send the same device ID on token requests. On supporting servers, a heartbeat uses `POST /computers/{id}/control/take?renew={acquired_at}` with the URL-encoded acquisition time of the current lease. A stale renewal returns 409. Refresh control state and wait for a new user action. Omitting the query requests an explicit takeover. Update the host before relying on renewal checks with older clients or servers.
