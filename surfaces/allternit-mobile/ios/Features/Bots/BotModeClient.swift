@@ -243,6 +243,7 @@ struct ComputerControlLease: Decodable, Hashable, Sendable {
 struct ComputerControlState: Decodable, Sendable {
     let control: ComputerControlLease?
     let guarded_renewal: Bool?
+    let guarded_release: Bool?
 }
 
 private struct ComputerControlTakeResponse: Decodable {
@@ -527,9 +528,10 @@ final class BotModeClient: @unchecked Sendable {
         try client.validate(response, data: data)
     }
 
-    func releaseControl(computerId: String) async throws {
+    func releaseControl(computerId: String, acquiredAt: String? = nil) async throws {
+        let query = acquiredAt.map { "?acquired_at=" + Self.query($0) } ?? ""
         var request = try await client.authorizedRequest(
-            path: "computers/\(Self.escape(computerId))/control/release", method: "POST"
+            path: "computers/\(Self.escape(computerId))/control/release" + query, method: "POST"
         )
         request.httpBody = Data("{}".utf8)
         request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")

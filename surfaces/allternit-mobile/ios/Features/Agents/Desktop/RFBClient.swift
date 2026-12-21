@@ -61,12 +61,19 @@ struct ComputerScreenTarget: Sendable {
         return expected + "?token=" + BotModeClient.query(token)
     }
 
-    @MainActor func freshPath() async throws -> String {
+    @MainActor func boundClient() async throws -> BotModeClient {
         try checkSelection()
         let client = BotModeClient(client: await APIClient.shared.pinned())
         try checkSelection()
+        return client
+    }
+
+    @MainActor func freshPath(progress: (String) -> Void) async throws -> String {
+        let client = try await boundClient()
+        progress("Checking the computer…")
         let status = try await client.viewStatus(computerId: id)
         try checkSelection()
+        progress("Requesting screen access…")
         let token = try await client.vncToken(computerId: id, readOnly: readOnly)
         try checkSelection()
         return try Self.path(status: status, id: id, token: token)
@@ -98,6 +105,7 @@ actor RFBClient {
         /// close, transport error, or protocol failure (`Error` nil on a
         /// clean peer close).
         var disconnected: @Sendable (Error?) -> Void
+        var progress: @Sendable (String) -> Void = { _ in }
     }
 
     private let handlers: Handlers
@@ -235,6 +243,7 @@ actor RFBClient {
     // MARK: - Handshake
 
     private func performHandshake(credentials: RFBCredentials?) async throws {
+        handlers.progress("Waiting for Screen Sharing…")
         let versionMessage = try await nextMessage()
         guard case .protocolVersion(let line) = versionMessage else {
             throw RFBError.unexpectedMessage("expected ProtocolVersion, got \(versionMessage)")
@@ -242,6 +251,7 @@ actor RFBClient {
         try validateProtocolVersion(line)
         try await send(RFBClientMessage.protocolVersion())
 
+        handlers.progress("Checking screen sign-in…")
         let securityMessage = try await nextMessage()
         switch securityMessage {
         case .securityFailure(let reason):
@@ -256,6 +266,7 @@ actor RFBClient {
         }
         try await send(RFBClientMessage.clientInit())
 
+        handlers.progress("Reading display size…")
         let initMessage = try await nextMessage()
         guard case .serverInit(let info) = initMessage else {
             throw RFBError.unexpectedMessage("expected ServerInit, got \(initMessage)")
@@ -406,6 +417,9 @@ final class BotDesktopSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .connecting
+    @Published private(set) var connectionStep = "Connecting…"
+    private var firstPicture: ContinuousClock.Instant?
+    nonisolated static func sustainedPicture(_ duration: Duration) -> Bool { duration >= .seconds(10) }
     /// Latest framebuffer snapshot; nil until the first FramebufferUpdate.
     @Published private(set) var frame: CGImage? = nil
     /// ServerInit desktop name (x11vnc's X display name) for the toolbar.
@@ -430,8 +444,9 @@ final class BotDesktopSession: ObservableObject {
     private var generation = 0
     private var handshakeTask: Task<Void, Never>?
     private var firstFrameTask: Task<Void, Never>?
+    private var displayTask: Task<Void, Never>?
     private var inputTask: Task<Void, Never>?
-    private var pendingInput: [Data] = []
+    private var pendingInput: [(data: Data, sentAt: ContinuousClock.Instant)] = []
     private var runTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
@@ -452,6 +467,15 @@ final class BotDesktopSession: ObservableObject {
         self.controlState = screenTarget.readOnly ? .humanObserving : .humanControls
     }
 
+    /// A change of control needs a new socket, but it is still the same
+    /// visible computer. Never transfer credentials across routes or accounts.
+    func inheritScreenSignIn(from previous: BotDesktopSession) {
+        guard let screenTarget, let other = previous.screenTarget,
+              screenTarget.id == other.id, screenTarget.account == other.account,
+              screenTarget.runtimeId == other.runtimeId else { return }
+        credentials = previous.credentials
+    }
+
     /// Connects (idempotent while a client exists). Called from the view's
     /// `.task`.
     func start() {
@@ -464,12 +488,15 @@ final class BotDesktopSession: ObservableObject {
     /// Tears down without reconnecting (sheet dismissed).
     func stop() {
         intentionalClose = true
+        credentials = nil
         frame = nil
         generation += 1
         handshakeTask?.cancel()
         handshakeTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
+        displayTask?.cancel()
+        displayTask = nil
         firstFrameTask?.cancel()
         firstFrameTask = nil
         inputTask?.cancel()
@@ -486,7 +513,9 @@ final class BotDesktopSession: ObservableObject {
 
     /// Manual retry from the failed overlay: full reset + reconnect.
     func retry() {
+        let currentCredentials = credentials
         stop()
+        credentials = currentCredentials
         intentionalClose = false
         reconnectAttempt = 0
         state = .connecting
@@ -509,7 +538,7 @@ final class BotDesktopSession: ObservableObject {
             state = .failed("Input stopped responding. Check the computer before retrying.")
             return
         }
-        pendingInput.append(packet)
+        pendingInput.append((packet, .now))
         guard inputTask == nil else { return }
         inputTask = Task { [weak self] in
             guard let self else { return }
@@ -523,7 +552,13 @@ final class BotDesktopSession: ObservableObject {
                   self.state == .live, !self.pendingInput.isEmpty {
                 let next = self.pendingInput.removeFirst()
                 do {
-                    try await client.sendInput(next)
+                    guard self.screenTarget == nil || next.sentAt.duration(to: .now) < .milliseconds(500) else {
+                        self.stop()
+                        self.state = .failed("Input fell behind. Check the last action before retrying.")
+                        return
+                    }
+                    try self.screenTarget?.checkSelection()
+                    try await client.sendInput(next.data)
                 } catch {
                     guard self.client === client, !Task.isCancelled else { return }
                     self.handleStreamFailure(error)
@@ -551,16 +586,22 @@ final class BotDesktopSession: ObservableObject {
         state = reconnectAttempt > 0 ? .reconnecting(attempt: reconnectAttempt) : .connecting
         generation += 1
         let attempt = generation
+        firstPicture = nil
+        connectionStep = "Connecting…"
+        // Each snapshot already contains every applied RFB rectangle. Keep
+        // decoding deltas in order, but don't queue obsolete images behind UI work.
+        let (pictures, sink) = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        displayTask = Task { @MainActor [weak self] in
+            for await image in pictures {
+                guard !Task.isCancelled, let self, self.generation == attempt else { return }
+                self.firstFrameTask?.cancel()
+                self.firstFrameTask = nil
+                if self.firstPicture == nil { self.firstPicture = .now }
+                self.frame = image
+            }
+        }
         let client = RFBClient(handlers: RFBClient.Handlers(
-            frame: { [weak self] image in
-                Task { @MainActor in
-                    guard self?.generation == attempt else { return }
-                    self?.firstFrameTask?.cancel()
-                    self?.firstFrameTask = nil
-                    self?.reconnectAttempt = 0
-                    self?.frame = image
-                }
-            },
+            frame: { image in sink.yield(image) },
             serverInit: { [weak self] name, width, height in
                 Task { @MainActor in
                     guard self?.generation == attempt else { return }
@@ -573,6 +614,12 @@ final class BotDesktopSession: ObservableObject {
                     guard self?.generation == attempt else { return }
                     self?.handleStreamFailure(error ?? RFBError.notConnected)
                 }
+            },
+            progress: { [weak self] step in
+                Task { @MainActor in
+                    guard self?.generation == attempt else { return }
+                    self?.connectionStep = step
+                }
             }
         ))
         self.client = client
@@ -584,13 +631,18 @@ final class BotDesktopSession: ObservableObject {
                 try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled, let self, self.client === client else { return }
                 self.stop()
-                self.state = .failed("Screen connection timed out. Check that the computer is awake and retry.")
+                self.state = .failed("Timed out at: \(self.connectionStep) Check that the computer is awake and retry.")
             }
             defer { deadline.cancel() }
             do {
                 let path: String
                 if let target {
-                    path = try await target.freshPath()
+                    path = try await target.freshPath { [weak self] step in
+                        guard self?.generation == attempt else { return }
+                        self?.connectionStep = step
+                    }
+                    guard self?.generation == attempt, !Task.isCancelled else { return }
+                    self?.connectionStep = target.runtimeId == nil ? "Opening the screen…" : "Connecting through the relay…"
                 } else {
                     path = wsPath
                 }
@@ -625,6 +677,8 @@ final class BotDesktopSession: ObservableObject {
     private func handleStreamFailure(_ error: Error) {
         guard !intentionalClose else { return }
         generation += 1
+        displayTask?.cancel()
+        displayTask = nil
         firstFrameTask?.cancel()
         firstFrameTask = nil
         inputTask?.cancel()
@@ -632,7 +686,11 @@ final class BotDesktopSession: ObservableObject {
         pendingInput.removeAll()
         runTask?.cancel()
         runTask = nil
-        if screenTarget != nil { frame = nil }
+        if screenTarget != nil {
+            if let firstPicture, Self.sustainedPicture(firstPicture.duration(to: .now)) { reconnectAttempt = 0 }
+            if frame != nil { connectionStep = "Streaming the desktop" }
+            frame = nil
+        }
         let oldClient = client
         client = nil
         if let oldClient {
@@ -662,7 +720,7 @@ final class BotDesktopSession: ObservableObject {
             }
         }
         guard reconnectAttempt < retryLimit else {
-            state = .failed(screenTarget == nil ? error.localizedDescription : "Screen unavailable. Check Screen Sharing on the computer and retry.")
+            state = .failed(screenTarget == nil ? error.localizedDescription : "Stopped at: \(connectionStep) Check Screen Sharing on the computer and retry.")
             return
         }
         reconnectAttempt += 1

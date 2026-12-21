@@ -1971,7 +1971,7 @@ async fn get_computer_control(
     })
     .await;
     match result {
-        Ok(Ok((control, handoffs))) => Json(json!({ "control": control, "handoffs": handoffs, "guarded_renewal": true })).into_response(),
+        Ok(Ok((control, handoffs))) => Json(json!({ "control": control, "handoffs": handoffs, "guarded_renewal": true, "guarded_release": true })).into_response(),
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
@@ -2031,11 +2031,17 @@ async fn take_computer_control(
     }
 }
 
+#[derive(Deserialize)]
+struct ControlReleaseQuery {
+    acquired_at: Option<String>,
+}
+
 /// Hand control back.
 async fn release_computer_control(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
+    Query(query): Query<ControlReleaseQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     match fetch_computer(&state, &user, &id).await {
@@ -2048,6 +2054,9 @@ async fn release_computer_control(
     let computer_id = id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
+        if let Some(acquired) = query.acquired_at {
+            return lease::release_matching(&conn, &id, &releaser, &acquired);
+        }
         lease::release(&conn, &id, &releaser, chrono::Utc::now().timestamp())
     })
     .await;

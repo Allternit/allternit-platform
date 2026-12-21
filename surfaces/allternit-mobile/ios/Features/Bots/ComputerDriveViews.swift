@@ -91,197 +91,225 @@ struct ComputerDriveView: View {
         _running = State(initialValue: computer.isRunning)
     }
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var epoch = 0
+    @State private var action: Task<Void, Never>?
+    @State private var selection: ComputerScreenTarget?
+    @State private var acquisition: String?
+    @State private var guardedRelease = false
+    @State private var backgrounded = false
+    @State private var nextRenewal = Date.distantPast
+
     private var holdsControl: Bool {
-        guard let lease else { return false }
-        return lease.holder.kind == "user" && lease.holder.deviceId == BotModeClient.deviceId
+        acquisition != nil && lease?.acquiredAt == acquisition &&
+            lease?.holder.kind == "user" && lease?.holder.deviceId == BotModeClient.deviceId
     }
 
     var body: some View {
+        viewer(full: false)
+            .navigationTitle(computer.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { NativeDriveView(targetKind: "computer", targetId: computer.id) } label: {
+                        Image(systemName: "folder")
+                    }
+                    .accessibilityLabel("Browse files, read only")
+                }
+            }
+            .fullScreenCover(isPresented: $isFullScreen) {
+                viewer(full: true)
+                    .statusBarHidden()
+                    .onChange(of: scenePhase) { _, phase in updatePhase(phase) }
+            }
+            .onAppear { if screen == nil && !isBusy && !isFullScreen { begin(.watch) } }
+            .onChange(of: scenePhase) { _, phase in
+                if !isFullScreen { updatePhase(phase) }
+            }
+            .onDisappear { if !isFullScreen { closeViewer() } }
+    }
+
+    private func viewer(full: Bool) -> some View {
         VStack(spacing: 0) {
-            controlBar
+            if let error, screen != nil {
+                Text(error).font(.footnote).foregroundStyle(.red).padding(8).frame(maxWidth: .infinity).background(Color("BgSecondary"))
+            }
             ZStack {
                 Color.black
-                if !running {
+                if backgrounded {
+                    Color.black
+                } else if !running {
                     FriendlyStateView(style: .offline, icon: "power", title: "\(computer.name) is off",
                                       message: "Start it to see its screen.",
-                                      actionTitle: isBusy ? nil : "Start", action: isBusy ? nil : { start() })
+                                      actionTitle: isBusy ? nil : "Start", action: isBusy ? nil : { begin(.start) })
                 } else if let screen {
-                    ComputerScreenCanvas(session: screen)
-                } else if let error {
-                    FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't connect",
-                                      message: error, actionTitle: "Try again", action: { Task { await connect() } })
+                    ComputerScreenCanvas(session: screen, controls: .init(
+                        full: full, busy: isBusy, holder: otherHolder,
+                        toggleControl: { begin(holdsControl ? .release : .take) },
+                        toggleSize: { isFullScreen.toggle() }
+                    ))
+                    .id(ObjectIdentifier(screen))
                 } else {
-                    ProgressView().tint(.white)
-                }
-            }
-        }
-        .navigationTitle(computer.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { NativeDriveView(targetKind: "computer", targetId: computer.id) } label: {
-                    Image(systemName: "folder")
-                }
-                .accessibilityLabel("Browse files, read only")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { isFullScreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .disabled(screen == nil)
-                    .accessibilityLabel("Full screen")
-            }
-        }
-        .fullScreenCover(isPresented: $isFullScreen) {
-            if let screen {
-                NavigationStack {
-                    VStack(spacing: 0) {
-                        controlBar
-                        ComputerScreenCanvas(session: screen)
-                    }
-                    .task { await observeControl() }
-                    .navigationTitle(computer.name)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { Button("Close") { isFullScreen = false } }
+                    VStack(spacing: 16) {
+                        if let error {
+                            FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn’t connect",
+                                              message: error, actionTitle: "Try again", action: { begin(.watch) })
+                        } else {
+                            ProgressView("Checking access…").tint(.white).foregroundStyle(.white)
+                        }
+                        if full { Button("Exit full screen") { isFullScreen = false }.buttonStyle(.borderedProminent) }
                     }
                 }
             }
         }
-        .task { if screen == nil { await connect() } }
-        .onDisappear {
-            // A full-screen presentation borrows the same live client.
-            if !isFullScreen {
-                screen?.stop()
-                screen = nil
+        .task(id: isFullScreen) {
+            if full == isFullScreen { await observeControl() }
+        }
+    }
+
+    private var otherHolder: String? {
+        guard let lease, lease.holder.deviceId != BotModeClient.deviceId else { return nil }
+        return lease.holder.displayLabel
+    }
+
+    private func updatePhase(_ phase: ScenePhase) {
+        if phase == .background {
+            backgrounded = true
+            closeViewer()
+        } else if phase == .active && backgrounded {
+            backgrounded = false
+            begin(.watch)
+        }
+    }
+
+    private func closeViewer() {
+        epoch += 1
+        action?.cancel()
+        action = nil
+        isBusy = false
+        screen?.stop()
+        screen = nil
+        if guardedRelease, holdsControl, let acquisition, let selection {
+            Task {
+                guard let client = try? await selection.boundClient() else { return }
+                try? await client.releaseControl(computerId: selection.id, acquiredAt: acquisition)
             }
         }
-        .task(id: isFullScreen) { if !isFullScreen { await observeControl() } }
+        acquisition = nil
+        lease = nil
     }
 
-    /// Both presentations monitor the same grant. A delayed renewal must
-    /// never act like an explicit takeover on an older host.
-    private func observeControl() async {
-        var nextRenewal = Date().addingTimeInterval(45)
-        while !Task.isCancelled {
-            do {
-                try await Task.sleep(for: .seconds(5))
-                guard running, !isBusy else { continue }
-                let state = try await BotModeClient.shared.controlState(computerId: computer.id)
-                try Task.checkCancellation()
-                guard !isBusy else { continue }
-                if state.control?.holder != lease?.holder || state.control?.acquiredAt != lease?.acquiredAt {
-                    lease = state.control
-                    await connect(refreshLease: false)
-                    nextRenewal = Date().addingTimeInterval(45)
-                } else if state.guarded_renewal == true, holdsControl, let acquired = lease?.acquiredAt,
-                          screen?.frame != nil, Date() >= nextRenewal {
-                    try await BotModeClient.shared.takeControl(computerId: computer.id, renewing: acquired)
-                    nextRenewal = Date().addingTimeInterval(45)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, holdsControl, !isBusy else { continue }
-                lease = nil
-                await connect(refreshLease: false)
-                self.error = "Couldn’t confirm control. Watching until access is verified."
-            }
-        }
-    }
+    private enum Intent { case watch, start, take, release }
 
-    @ViewBuilder private var controlBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: holdsControl ? "hand.point.up.left.fill" : "eye")
-                .foregroundColor(holdsControl ? Color("AccentPrimary") : Color("TextSecondary"))
-            Text(controlLabel)
-                .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
-                .lineLimit(1)
-            Spacer()
-            if running {
-                if holdsControl {
-                    Button("Release") { release() }.buttonStyle(.bordered)
-                } else {
-                    Button("Take control") { take() }.buttonStyle(.borderedProminent)
-                }
-            }
-        }
-        .font(.subheadline)
-        .disabled(isBusy)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color("BgSecondary"))
-        if let error, screen != nil {
-            Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal)
-        }
-    }
-
-    private var controlLabel: String {
-        guard running else { return "Off" }
-        guard let lease else { return "Watching" }
-        if holdsControl { return "Control granted" }
-        return "\(lease.holder.displayLabel) is driving — view only"
-    }
-
-    private func connect(refreshLease: Bool = true) async {
-        guard running else { return }
+    private func begin(_ intent: Intent) {
+        guard !backgrounded, !isBusy, running || intent == .start else { return }
+        epoch += 1
+        let ticket = epoch
         error = nil
-        do {
-            if refreshLease {
-                lease = try await BotModeClient.shared.controlState(computerId: computer.id).control
-            }
-            try Task.checkCancellation()
-            let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl)
-            screen?.stop()
-            let next = BotDesktopSession(screenTarget: target)
-            screen = next
-            next.start()
-        } catch is CancellationError {
-        } catch {
+        isBusy = true
+        let releasing = guardedRelease ? acquisition : nil
+        if intent == .release {
+            acquisition = nil
             screen?.stop()
             screen = nil
-            self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
-    }
-
-    private func take() {
-        isBusy = true
-        Task {
-            defer { isBusy = false }
+        action = Task { @MainActor in
+            defer { if epoch == ticket { isBusy = false; action = nil } }
             do {
-                try await BotModeClient.shared.takeControl(computerId: computer.id)
-                await connect()
+                guard epoch == ticket, !Task.isCancelled else { return }
+                let target = try selection ?? ComputerScreenTarget(id: computer.id, readOnly: true)
+                selection = target
+                // Watching only needs a read-only token. Do not delay the first
+                // picture on the optional holder lookup, even on a slow relay.
+                if intent == .watch {
+                    acquisition = nil
+                    try openStream()
+                    return
+                }
+                let client = try await target.boundClient()
+                switch intent {
+                case .start:
+                    try await client.startComputer(id: computer.id)
+                    try target.checkSelection()
+                    running = true
+                case .take:
+                    try await client.takeControl(computerId: computer.id)
+                case .release:
+                    try await client.releaseControl(computerId: computer.id, acquiredAt: releasing)
+                case .watch:
+                    break
+                }
+                try target.checkSelection()
+                let state = try await client.controlState(computerId: computer.id)
+                try target.checkSelection()
+                guard epoch == ticket else { return }
+                lease = state.control
+                guardedRelease = state.guarded_release == true
+                acquisition = intent == .take ? lease?.acquiredAt : nil
+                if !holdsControl { acquisition = nil }
+                if intent == .take && !holdsControl { error = "Control wasn’t granted. You’re watching." }
+                nextRenewal = Date().addingTimeInterval(45)
+                try openStream()
             } catch {
+                guard epoch == ticket, !Task.isCancelled else { return }
+                if intent == .release {
+                    // Stop local input even when the host cannot confirm release.
+                    try? openStream()
+                }
                 self.error = FriendlyErrorMessage.from(error.localizedDescription)
             }
         }
     }
 
-    private func release() {
-        isBusy = true
-        Task {
-            defer { isBusy = false }
+    private func openStream() throws {
+        try selection?.checkSelection()
+        let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl)
+        let next = BotDesktopSession(screenTarget: target)
+        if let screen {
+            next.inheritScreenSignIn(from: screen)
+            screen.stop()
+        }
+        screen = next
+        next.start()
+    }
+
+    private func observeControl() async {
+        while !Task.isCancelled {
+            let ticket = epoch
             do {
-                try await BotModeClient.shared.releaseControl(computerId: computer.id)
-                await connect()
+                try await Task.sleep(for: .seconds(5))
+                guard !isBusy, let selection, let stream = screen else { continue }
+                let client = try await selection.boundClient()
+                let state = try await client.controlState(computerId: computer.id)
+                try selection.checkSelection()
+                guard epoch == ticket, !isBusy, screen === stream else { continue }
+                lease = state.control
+                if acquisition != nil && !holdsControl {
+                    acquisition = nil
+                    try openStream()
+                    error = "Control changed. You’re watching."
+                } else if state.guarded_renewal == true, holdsControl, let acquisition,
+                          stream.frame != nil, Date() >= nextRenewal {
+                    nextRenewal = Date().addingTimeInterval(45)
+                    try await client.takeControl(computerId: computer.id, renewing: acquisition)
+                }
             } catch {
-                self.error = FriendlyErrorMessage.from(error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                guard epoch == ticket, !isBusy, screen != nil else { continue }
+                if let selection, (try? selection.checkSelection()) == nil {
+                    closeViewer()
+                    self.error = "Account or computer changed. Reopen Computers."
+                } else if acquisition != nil {
+                    acquisition = nil
+                    screen?.stop()
+                    screen = nil
+                    begin(.watch)
+                    self.error = "Couldn’t confirm control. Reconnecting in Watching."
+                }
             }
         }
     }
 
-    private func start() {
-        isBusy = true
-        Task {
-            defer { isBusy = false }
-            do {
-                try await BotModeClient.shared.startComputer(id: computer.id)
-                running = true
-                await connect()
-            } catch {
-                self.error = FriendlyErrorMessage.from(error.localizedDescription)
-            }
-        }
-    }
 }
 
 /// Rendering and hit testing use the same bounded desktop rectangle.
@@ -305,6 +333,17 @@ struct ComputerViewportTransform {
         rect = CGRect(x: (size.width - w) / 2 + x, y: (size.height - h) / 2 + y, width: w, height: h)
     }
 
+    static func fillZoom(framebuffer fb: CGSize, viewport size: CGSize) -> CGFloat {
+        guard fb.width > 0, fb.height > 0, size.width > 0, size.height > 0 else { return 1 }
+        let x = size.width / fb.width, y = size.height / fb.height
+        return min(8, max(x, y) / min(x, y))
+    }
+
+    static func anchoredPan(_ pan: CGSize, viewport: CGSize, anchor: UnitPoint, ratio: CGFloat) -> CGSize {
+        CGSize(width: pan.width * ratio + (anchor.x - 0.5) * viewport.width * (1 - ratio),
+               height: pan.height * ratio + (anchor.y - 0.5) * viewport.height * (1 - ratio))
+    }
+
     func pixel(_ p: CGPoint, clamp: Bool = false) -> CGPoint? {
         guard !rect.isEmpty, p.x.isFinite, p.y.isFinite, clamp || rect.contains(p) else { return nil }
         return CGPoint(
@@ -318,9 +357,21 @@ struct ComputerViewportTransform {
 /// two-finger tap / long press = right click, drag = pointer drag, and a
 /// keyboard while driving. Same mapping as BotDesktopView.
 struct ComputerScreenCanvas: View {
+    struct Controls {
+        let full: Bool
+        let busy: Bool
+        let holder: String?
+        let toggleControl: () -> Void
+        let toggleSize: () -> Void
+    }
+
     @ObservedObject var session: BotDesktopSession
+    var controls: Controls? = nil
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var viewSize: CGSize = .zero
     @State private var userScale: CGFloat = 1
     @GestureState private var magnifyDelta: CGFloat = 1
+    @GestureState private var pinchAnchor: UnitPoint = .center
     @State private var pan: CGSize = .zero
     @State private var panAtDragStart: CGSize? = nil
     @State private var dragPixel: CGPoint?
@@ -335,7 +386,10 @@ struct ComputerScreenCanvas: View {
             ZStack {
                 Color.black
                 if let frame = session.frame {
-                    let rect = transform(geometry.size).rect
+                    let scale = min(8, max(1, userScale * magnifyDelta))
+                    let offset = ComputerViewportTransform.anchoredPan(pan, viewport: geometry.size,
+                                                                       anchor: pinchAnchor, ratio: scale / userScale)
+                    let rect = transform(geometry.size, zoom: scale, offset: offset).rect
                     Image(decorative: frame, scale: 1)
                         .resizable()
                         .frame(width: rect.width, height: rect.height)
@@ -353,7 +407,8 @@ struct ComputerScreenCanvas: View {
             .gesture(magnification(in: geometry.size))
             .gesture(drag(in: geometry.size))
             .overlay { overlay }
-            .onChange(of: geometry.size) { _, size in
+            .onChange(of: geometry.size, initial: true) { _, size in
+                viewSize = size
                 finishDrag()
                 pan = transform(size).offset
             }
@@ -361,17 +416,44 @@ struct ComputerScreenCanvas: View {
             .onDisappear { finishDrag(); isKeyboardVisible = false }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if session.state == .live, session.frame != nil {
-                HStack(spacing: 12) {
-                    Button("Fit") { resetView() }.accessibilityLabel("Fit entire desktop")
-                    Button {
-                        finishDrag()
-                        userScale = min(8, userScale * 1.5)
-                        panMode = true
-                        scrollMode = false
-                    } label: { Image(systemName: "plus.magnifyingglass") }
-                    .disabled(userScale >= 8)
-                    .accessibilityLabel("Zoom in")
+            if !sideRail { strip(vertical: false) }
+        }
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if sideRail { strip(vertical: true) }
+        }
+        .onChange(of: session.state) { _, state in
+            if state != .live { resetView(); isKeyboardVisible = false }
+        }
+    }
+
+    private var ready: Bool { session.state == .live && session.frame != nil }
+    private var sideRail: Bool { controls?.full == true && verticalSizeClass == .compact }
+
+    @ViewBuilder private func strip(vertical: Bool) -> some View {
+        if ready || controls != nil {
+            let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 4))
+            let buttons = layout {
+                if let controls {
+                    Button(action: controls.toggleSize) {
+                        Image(systemName: controls.full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(controls.full ? "Exit full screen" : "Full screen")
+                }
+                if ready {
+                    Button { resetView() } label: {
+                        Text("Fit").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Fit entire desktop")
+                    Menu {
+                        Button("Fill screen") { setZoom(ComputerViewportTransform.fillZoom(framebuffer: session.framebufferSize, viewport: viewSize)) }
+                        Button("Zoom in") { setZoom(userScale * 1.5) }.disabled(userScale >= 8)
+                        Button("Zoom out") { setZoom(userScale / 1.5) }.disabled(userScale <= 1)
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Zoom and fill")
+                    .accessibilityValue("\(Int(userScale * 100)) percent")
                     if session.allowsInput {
                         Menu {
                             Button("Drag on computer") { finishDrag(); panMode = false; scrollMode = false }
@@ -380,33 +462,90 @@ struct ComputerScreenCanvas: View {
                                 Button("Pan view") { finishDrag(); panMode = true; scrollMode = false }
                             }
                         } label: {
-                            Text(scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag"))
+                            Image(systemName: scrollMode ? "arrow.up.and.down" : (panMode ? "hand.raised" : "cursorarrow.motionlines"))
+                                .frame(width: 44, height: 44)
                         }
+                        .accessibilityLabel(scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag"))
                         .accessibilityHint("Choose what swiping on the desktop does")
-                    }
-                    Spacer()
-                    if session.allowsInput {
                         Button { isKeyboardVisible.toggle() } label: {
                             Image(systemName: isKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
+                                .frame(width: 44, height: 44)
                         }
                         .accessibilityLabel(isKeyboardVisible ? "Hide keyboard" : "Show keyboard")
                     }
                 }
-                .buttonStyle(.bordered)
-                .frame(minHeight: 44)
-                .padding(.horizontal, 12)
-                .background(.bar)
+                if let controls {
+                    let driving = session.allowsInput
+                    Button(action: controls.toggleControl) {
+                        Group {
+                            if vertical {
+                                VStack(spacing: 2) {
+                                    Image(systemName: driving ? "hand.raised.fill" : "hand.tap")
+                                    Text(driving ? "Release" : "Control")
+                                        .font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                                .frame(width: 48, height: 48)
+                            } else {
+                                Text(driving ? "Release" : "Take control")
+                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 12)
+                                    .frame(minHeight: 44).fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .foregroundStyle(driving ? Color.white : Color.black)
+                        .background(driving ? Color.white.opacity(0.16) : Color("AccentPrimary"), in: Capsule())
+                    }
+                    .accessibilityLabel(driving ? "Release control" : "Take control")
+                    .disabled(controls.busy || (!ready && !driving))
+                    .overlay { if controls.busy { ProgressView().padding(6).background(.regularMaterial, in: Circle()) } }
+                }
+            }
+            if vertical {
+                ScrollView(.vertical) {
+                    buttons.padding(.vertical, 6).frame(maxWidth: .infinity)
+                        .buttonStyle(.plain).foregroundStyle(.white)
+                }
+                .frame(width: 56)
+                .background(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+            } else {
+                VStack(spacing: 0) {
+                    if let controls, ready {
+                        Label(session.allowsInput ? "Controlling · " + (scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag")) :
+                                controls.holder.map { "Watching · \($0) has control" } ?? "Watching",
+                              systemImage: session.allowsInput ? "hand.point.up.left.fill" : "eye")
+                            .font(.caption.weight(.medium)).lineLimit(1).padding(.top, 6)
+                    }
+                    ScrollView(.horizontal) { buttons.padding(.horizontal, 6).buttonStyle(.plain).foregroundStyle(.white) }
+                        .defaultScrollAnchor(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
             }
         }
+    }
+
+    private func setZoom(_ zoom: CGFloat) {
+        finishDrag()
+        if zoom <= 1.02 { resetView(); return }
+        userScale = min(8, zoom)
+        panMode = true
+        scrollMode = false
+        pan = .zero
     }
 
     @ViewBuilder
     private var overlay: some View {
         switch session.state {
         case .connecting:
-            status { ProgressView().tint(.white); Text("Connecting…") }
+            status { ProgressView().tint(.white); Text(session.connectionStep) }
         case .reconnecting(let attempt):
-            status { ProgressView().tint(.white); Text("Reconnecting (\(attempt)/\(session.retryLimit))…") }
+            status {
+                ProgressView().tint(.white)
+                Text("Reconnecting (\(attempt)/\(session.retryLimit))…")
+                Text(session.connectionStep).font(.caption)
+            }
         case .failed(let message):
             status {
                 Text("Couldn't show the screen").font(.headline)
@@ -414,9 +553,14 @@ struct ComputerScreenCanvas: View {
                 Button("Retry") { session.retry() }.buttonStyle(.borderedProminent)
             }
         case .needsCredentials(let needsUsername, let message):
-            RFBCredentialsForm(needsUsername: needsUsername, message: message) { username, password in
-                session.submitCredentials(username: username, password: password)
+            ScrollView {
+                RFBCredentialsForm(needsUsername: needsUsername, message: message) { username, password in
+                    session.submitCredentials(username: username, password: password)
+                }
+                .frame(maxWidth: .infinity)
             }
+            .defaultScrollAnchor(.center)
+            .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.opacity(0.85))
         case .live:
@@ -454,15 +598,18 @@ struct ComputerScreenCanvas: View {
 
     private func magnification(in size: CGSize) -> some Gesture {
         MagnifyGesture()
+            .updating($pinchAnchor) { value, state, _ in state = value.startAnchor }
             .updating($magnifyDelta) { value, state, _ in state = value.magnification }
             .onChanged { _ in finishDrag() }
             .onEnded { value in
                 let scale = min(8, max(1, userScale * value.magnification))
                 if scale <= 1.02 { resetView(); return }
+                let offset = ComputerViewportTransform.anchoredPan(pan, viewport: size,
+                                                                   anchor: value.startAnchor, ratio: scale / userScale)
                 userScale = scale
                 panMode = true
                 scrollMode = false
-                pan = transform(size, zoom: scale).offset
+                pan = transform(size, zoom: scale, offset: offset).offset
             }
     }
 
