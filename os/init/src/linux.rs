@@ -244,6 +244,23 @@ fn prepare_run_dirs(cfg: &Config) {
             unsafe { libc::chown(cstr(path).as_ptr(), s.uid, s.gid) };
         }
     }
+    // Desktop image: the shell-request socket directory. allternit-api (the desktop service uid)
+    // binds /run/allternit/shell/request.sock here; the shell service connects through the
+    // directory's group. Owner desktop uid, group shell gid, 0750, so no other uid can
+    // pre-create or replace the socket (it used to be a 0666 file in /tmp).
+    let desk = cfg.services.iter().find(|s| s.name == "desktop");
+    let shell = cfg.services.iter().find(|s| s.name == "shell");
+    if let (Some(d), Some(sh)) = (desk, shell) {
+        let dir = "/run/allternit/shell";
+        if std::fs::create_dir_all(dir).is_ok() {
+            unsafe {
+                libc::chown(cstr(dir).as_ptr(), d.uid, sh.gid);
+                libc::chmod(cstr(dir).as_ptr(), 0o750);
+            }
+        } else {
+            log(&format!("cannot create {dir}"));
+        }
+    }
     // XDG_RUNTIME_DIR for each non-root service uid (cage, Electron): /run/user/<uid>, 0700.
     let _ = std::fs::create_dir_all("/run/user");
     let mut seen: Vec<u32> = Vec::new();

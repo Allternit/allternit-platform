@@ -686,6 +686,15 @@ jobs:
           done
           grep -F 'hw: ' "$L" || true
 
+      # Step 157: the shell's `open` reaches the Desktop (shell -> allternit-api socket -> gizzi -> D2). The
+# serial line is gated here; the screendump change is gated inside qemu-boot.sh (open_gate).
+      - name: Shell opens a Desktop view (step 157)
+        run: |
+          L=$AOS/image/serial-desktop.log
+          grep -F 'shell-tool-call ok action=open view=' "$L" | head -n1 || { echo 'MISSING serial line: shell-tool-call ok action=open view='; grep -F 'shell' "$L" | tail -20 || true; exit 1; }
+          test -s "$AOS/image/d2-screendump-open.png" || { echo 'MISSING d2-screendump-open.png'; exit 1; }
+          grep -F 'd2: shell open view=' "$L" | head -n1 || echo 'note: no "d2: shell open view=" line yet (allternit-ai follow-up, not gated)'
+
       # Step 152: --ci puts allternit.ci=1 on the command line, which makes model-start accept Mesa's
       # lavapipe (llvmpipe) as the Vulkan device, so this proves the Vulkan path without a GPU.
       - name: Model backend is Vulkan on lavapipe and the shell tool call works (step 152)

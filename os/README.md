@@ -560,6 +560,11 @@ copies its console status lines to `/run/allternit/boot.log`.
 - **Accounts:** mkimage writes `/etc/passwd` and `/etc/group` (the userland's install scripts never
   ran): video 44, audio 29, input 105, seat 106, messagebus 107, netdev 108, _chrony 109, desktop 903. mkimage stops if the
   toml's uid or groups disagree. The state partition gets `/desktop` (HOME, owned by 903).
+- **Shell request socket:** init creates `/run/allternit/shell/` at boot (owner 903, group 902, mode
+  0750). allternit-api (uid 903) binds `request.sock` there (mode 0660) and the shell (gid 902)
+  connects through the group; `ALLTERNIT_SHELL_SOCK` overrides the path. allternit-api removes a
+  stale file at that path only if it is a socket owned by its own uid, and the server still checks
+  the peer uid (902 or root). It replaces the old 0666 socket in `/tmp`.
 - **CI:** the `boot-desktop` job in `os-image.yml` builds this image, boots it in QEMU with virtio-vga,
   keyboard and tablet, waits for READY, then takes a QMP screendump every 5 s (up to 180 s) until the
   screen has more than 128 colours (the firmware logo alone has 66), and uploads `d2-screendump.png` with the serial log (gate G4a).
