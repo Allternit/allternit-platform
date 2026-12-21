@@ -142,7 +142,7 @@ after = ["dbus"]
 [[service]]
 name = "desktop"
 path = "/usr/bin/dbus-run-session"
-args = ["--", "/usr/bin/cage", "-D", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu", "--enable-logging=stderr"]
+args = ["--", "/usr/bin/cage", "-s", "-m", "extend", "--", "/opt/Allternit Desktop/allternit", "--ozone-platform=wayland", "--disable-gpu", "--enable-logging=stderr"]
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]
