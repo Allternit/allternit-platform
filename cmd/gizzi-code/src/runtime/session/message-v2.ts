@@ -1210,6 +1210,12 @@ export namespace MessageV2 {
     )
   })
 
+  /** Task provenance checks need no message parts, attachments or tool output. */
+  export function hasTaskAnchor(sessionID: string, messageID: string): boolean {
+    const row = Database.use(db => db.select().from(MessageTable).where(eq(MessageTable.id, messageID)).get())
+    return row?.session_id === sessionID && (row.data.role === "user" || row.data.role === "assistant")
+  }
+
   export const get = fn(
     z.object({
       sessionID: Identifier.schema("session"),

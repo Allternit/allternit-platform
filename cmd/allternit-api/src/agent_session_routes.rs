@@ -1779,6 +1779,15 @@ fn session_trashed(db: &DbHandle, session_id: &str) -> bool {
     db.connect().map(|c| crate::trash::is_trashed(&c, &["session", "chat"], session_id)).unwrap_or(false)
 }
 
+/// Only a presence bit crosses the runtime boundary for a task link.
+pub(crate) async fn has_task_anchor(headers: &HeaderMap, session: &str, anchor: &str) -> Result<bool, Response> {
+    #[derive(Deserialize)]
+    struct Presence { present: bool }
+    let path = format!("/v1/session/{}/task-anchor/{}", urlencoding::encode(session), urlencoding::encode(anchor));
+    let result = gizzi_json::<Presence>(&gizzi_client(headers), reqwest::Method::GET, &path, None).await?;
+    Ok(result.present)
+}
+
 /// `GET /agent-sessions/:id/messages`: every message, oldest first, with the
 /// session's runtime card anchors merged in as `runtime_card` parts
 /// (`runtime_sessions::merge_runtime_cards`; the gizzi transcript has no part

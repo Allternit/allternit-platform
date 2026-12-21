@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
-import { listInbox, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
+import { listInbox, resolveInbox, snoozeInbox, triageTask, type InboxItem } from '@/runtime/services/api/inbox'
 import {
   answerReadyApprove, answerReadyReply, answerReadyResolve, dismissInbox, fetchReadyInbox, markReadySeen,
   readyAnswerOf, reviewItems, ReadyChangedError, type ReadyInbox, type ReadyItem,
@@ -156,6 +156,13 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
     if (input === 'r') { void load(); return }
     if (key.upArrow || input === 'k') setState({ ...state, cursor: Math.max(0, state.cursor - 1), notice: undefined })
     else if (key.downArrow || input === 'j') setState({ ...state, cursor: Math.min(state.items.length - 1, state.cursor + 1), notice: undefined })
+    else if ((input === 's' || input === 'e') && state.items[state.cursor]?.id.startsWith('task:')) {
+      busy.current = true
+      void triageTask(state.items[state.cursor].id, input === 's' ? 'snooze' : 'clear')
+        .then(() => load(input === 's' ? 'Reminder snoozed for an hour.' : 'Reminder cleared. Task unchanged.'))
+        .catch(e => setState({ ...state, notice: e instanceof Error ? e.message : String(e) }))
+        .finally(() => { busy.current = false })
+    }
     else if (input === 'a' || input === 'd') {
       const item = state.items[state.cursor]
       if (!item) return
@@ -189,7 +196,7 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
       ))}
       {state.notice && <Text color="warning">{state.notice}</Text>}
       <Box marginTop={1}>
-        <Text dimColor>↑/↓ choose · a approve · d deny · r refresh · Esc close</Text>
+        <Text dimColor>↑/↓ choose · {state.items[state.cursor]?.id.startsWith('task:') ? 'e clear reminder · s snooze 1h' : 'a approve · d deny'} · r refresh · Esc close</Text>
       </Box>
     </Box>
   )

@@ -117,12 +117,19 @@ export function kernelRequestId(id: string): string | undefined {
  * `POST /api/v1/kernel/approvals/resolve` (CONTRACT 6.2), the route the app's card uses.
  */
 export async function resolveInbox(id: string, decision: "approve" | "deny"): Promise<void> {
+  if (id.startsWith("task:")) throw new InboxError(409, "This is a reminder. Open Tasks to change the task.")
   const requestId = kernelRequestId(id)
   if (requestId) {
     await call("POST", "/api/v1/kernel/approvals/resolve", { request_id: requestId, decision })
     return
   }
   await call("POST", `/api/v1/inbox/${enc(id)}/approve`, decision === "deny" ? { decision: "deny" } : {})
+}
+
+export async function triageTask(id: string, action: "clear" | "snooze"): Promise<void> {
+  if (!id.startsWith("task:") || id.length <= 5) throw new InboxError(400, "Choose a task reminder from gizzi inbox.")
+  if (action === "snooze") await call("POST", `/api/v1/inbox/${enc(id)}/snooze`, { minutes: 60 })
+  else await call("POST", `/api/v1/inbox/${enc(id)}/dismiss`, {})
 }
 
 export function inboxLine(i: InboxItem): string {

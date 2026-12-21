@@ -115,3 +115,12 @@ The file is created automatically on first use. Each task includes an `id`, `nam
 ## Scheduled tasks (CronCreate retired)
 
 The `CronCreate`, `CronList` and `CronDelete` tools are retired. Agents now schedule work with the [automation tool](/tools/automation). Tasks made by the old tools still fire, list and delete. Without an Allternit account, scheduled tasks use this computer's scheduler, so `gizzi serve` must be running.
+
+## Personal task reminders
+
+Run `gizzi inbox` to find runtime task reminders. Use the full ID, including the `task:` prefix.
+
+- `gizzi inbox task snooze task:example` hides the reminder for an hour.
+- `gizzi inbox task clear task:example` clears it until the task changes.
+
+In the interactive inbox list, select the reminder with **j** or **k** and press **s** to snooze or **e** to clear it. Both actions leave task status unchanged.

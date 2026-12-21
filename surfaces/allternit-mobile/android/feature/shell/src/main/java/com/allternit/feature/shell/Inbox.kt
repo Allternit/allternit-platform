@@ -701,7 +701,7 @@ internal fun rememberReducedMotion(): Boolean {
 private val kindWords = mapOf(
     "email_draft" to "Email", "approval" to "Approval", "held_send" to "Held message", "thread" to "Waiting",
     "missed_call" to "Missed call", "unanswered" to "Unanswered", "failed_send" to "Not delivered",
-    "vendor_result" to "Vendor result", "memory_import" to "Memory", "attention" to "Needs fixing",
+    "assigned_task" to "Assigned to you", "vendor_result" to "Vendor result", "memory_import" to "Memory", "attention" to "Needs fixing",
     "suggestion" to "Suggested",
 )
 
@@ -736,6 +736,7 @@ internal fun InboxSheet(
     focusedKernel: String? = null,
     onOpenBot: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTasks: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -780,7 +781,11 @@ internal fun InboxSheet(
 
     fun open(item: InboxItem) {
         onDismiss()
-        if (item.kind == "memory_import") onOpenSettings() else onOpenBot(item.botId)
+        when (item.kind) {
+            "assigned_task" -> onOpenTasks()
+            "memory_import" -> onOpenSettings()
+            else -> onOpenBot(item.botId)
+        }
     }
 
     fun primary(item: InboxItem) {
