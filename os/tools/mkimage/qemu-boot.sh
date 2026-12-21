@@ -70,7 +70,7 @@
 
 # Step 141 (hardware gates, vm target): the desktop VM also has intel-hda + hda-duplex (audio), a
 # two-head virtio-vga (max_outputs=2), and an swtpm TPM 2.0 (tpm-tis; swtpm must be installed).
-# The image is built with `mkimage --desktop --ci`, so init suspends once 10 s after READY. Gates,
+# The image is built with `mkimage --desktop --ci`, so init suspends once 60 s after READY. Gates,
 # in order: QMP system_wakeup until `power: resumed`; the head 0 screendump (above) and a head 1
 # screendump (OUT/d2-screendump-head1.png), both with more than 128 colours (judged by the CI job);
 # the serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
@@ -802,8 +802,8 @@ wait_line() {
 
 SUSPEND_GATE=skipped; HEAD1_COLOURS=0; HEAD1_SIZE=""; HW_GATE=skipped; POWER_GATE=skipped
 suspend_gate() {
-  echo "boot: hw: waiting for init's CI suspend (10 s after READY)"
-  if ! wait_line 'power: suspending' 90; then
+  echo "boot: hw: waiting for init's CI suspend (60 s after READY)"
+  if ! wait_line 'power: suspending' 240; then
     SUSPEND_GATE="no power: suspending"; RESULT="no 'power: suspending' (is the image built with --ci?)"; return
   fi
   sleep 3
@@ -878,7 +878,15 @@ fi
 if [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
   # Suspend first (the screens are taken after the resume), the power key last.
-  [ "$IMG_TARGET" = pc ] || suspend_gate
+  if [ "$IMG_TARGET" != pc ]; then
+    if wait_line 'desktop: window shown' 90; then sleep 8; fi
+    for h in 0 1; do
+      echo "pre-suspend head $h"
+      python3 "$HELPER" shot "$QMP_SOCK" "$OUT/before-$h.ppm" "$h" &&
+        python3 "$HELPER" png "$OUT/before-$h.ppm" "$OUT/before-$h.png" || echo "pre-suspend capture unavailable"
+    done
+    suspend_gate
+  fi
   if [ "$IMG_TARGET" != pc ] && [ "$RESULT" = ok ]; then
     # Deliver real tablet activity to prompt a repaint on each resumed scanout.
     for x in 28000 1200; do

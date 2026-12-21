@@ -724,6 +724,7 @@ jobs:
         with:
           name: os-desktop-boot
           path: |
+            /mnt/aos/image/before-*.png
             /mnt/aos/image/d2-screendump.png
             /mnt/aos/image/d2-screendump-head1.png
             /mnt/aos/image/d2-screendump.txt
