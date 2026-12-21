@@ -57,14 +57,14 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | BotWorkspaceFilesSheet | ios/Features/Agents/BotWorkspaceFilesSheet.swift | — | feature/bots/Agents.kt (BotWorkspaceFilesSheet) | built (wave E PR) | — |
 | BotDesktopView | ios/Features/Agents/Desktop/BotDesktopView.swift | src/fabric-session/phone/screens/PhoneDesktopOverlay.tsx | core/rfb/RemoteScreen.kt + feature/bots/BotDesktop.kt (BotDesktopView, BotComputerScreen) | built (#2644) | — |
 | MarketplaceView | ios/Features/Agents/MarketplaceView.swift | — | feature/bots/Agents.kt (MarketplaceScreen, MarketplaceListingScreen) | built (wave E PR) | — |
-| RuntimeLookView | ios/Features/Agents/RuntimeLookView.swift | — | — | todo | — |
+| RuntimeLookView | ios/Features/Agents/RuntimeLookView.swift | — | android/feature/bots/src/main/java/com/allternit/feature/bots/runtimes/RuntimeLookView.kt | todo | Verify behavior and paired screenshots |
 | WorkspaceFileEditorView | ios/Features/Agents/WorkspaceFileEditorView.swift | — | feature/bots/Agents.kt (WorkspaceFileEditorScreen) | built (wave E PR): "Edit with chat" assist (EditWithChat.kt: instruction → streamed revision in a bot session, line diff, Apply / Discard) | — |
 
 ## AppsShelf
 
 | Screen | iOS path | Web path | Android path | Status | Proof |
 | --- | --- | --- | --- | --- | --- |
-| AppsShelfView | ios/Features/AppsShelf/AppsShelfView.swift | — | — | todo | — |
+| AppsShelfView | ios/Features/AppsShelf/AppsShelfView.swift | — | android/feature/computer/src/main/java/com/allternit/feature/computer/AciAppsShelf.kt | todo | Verify behavior and paired screenshots |
 
 ## Artifacts
 
@@ -79,7 +79,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | ArtifactsLibraryView | ios/Features/Artifacts/Views/ArtifactsLibraryView.swift | — | feature/artifacts/ArtifactsLibrary.kt | built (#2629: List / Grid / Deck, filters, studio tiles, card previews for every kind (paper, sheet, slide, code, dashboard, HTML / mermaid / poster snapshots, image, PDF page, video frame), New artifact sheet with Upload PDF / Image / Video, archive / delete; Allternit Office entry built in F4b (#2650)) | — |
 | ArtifactStudioView | ios/Features/Artifacts/Views/ArtifactStudioView.swift | — | feature/artifacts/ArtifactStudio.kt | built (#2629: Chat / Edit panes; the mode contract, artifact-session note and own-tools note go out as agent-chat systemPrompt on every turn) | — |
 | PDFTemplateSheet | ios/Features/Artifacts/Views/PDFTemplateSheet.swift | — | feature/artifacts/ArtifactSheets.kt (PDFTemplateSheet) + assets/pdf-templates.js | built (#2629: same layout JS in an offscreen WebView; Android print dialog saves the PDF) | — |
-| PlansListView | ios/Features/Artifacts/Views/PlansListView.swift | — | — | todo | — |
+| PlansListView | ios/Features/Artifacts/Views/PlansListView.swift | — | android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/PlansList.kt | todo | Verify behavior and paired screenshots |
 | SandboxedArtifactWebView | ios/Features/Artifacts/Views/SandboxedArtifactWebView.swift | — | feature/artifacts/ArtifactWebViews.kt (SandboxedArtifactWebView) | built (#2629: deny-all CSP + base-uri / form-action, every navigation and sub-request refused, no DOM storage) | — |
 | V2ArtifactEditorView | ios/Features/Artifacts/Views/V2ArtifactEditorView.swift | — | feature/artifacts/V2ArtifactEditor.kt | built (#2629: markdown, doc blocks incl. table cells and image descriptions, tabbed docs with docAddTab / rename / delete, workbook sheets (formulas, Add row / column), simple and block decks) | — |
 | V2ArtifactView | ios/Features/Artifacts/Views/V2ArtifactView.swift | — | feature/artifacts/V2Artifact.kt | built (#2629: render by kind, comments, share link, export; Sign PDF and the sectioned Office record built in F4b (#2650); PDF and video open in the web viewer) | — |
@@ -164,7 +164,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | PermissionPrimingSheet | ios/Features/Chat/Views/PermissionPrimingSheet.swift | — | android/feature/chat/.../voice/VoiceSheets.kt (PermissionPrimingSheet, rememberPrimedPermission) | built (#2663): microphone priming before voice mode; camera/photos need none on Android (TakePicturePreview and the photo picker show no system dialog); the notifications sheet is built but the empty-chat notifications card that opens it is not ported | — |
 | RunCodeFilesView | ios/Features/Chat/Views/RunCodeFilesView.swift | — | feature/chat/ChatCards.kt (RunCodeFilesView, UploadFileCard) | built (#2614) | — |
 | RuntimeSheetView | ios/Features/Chat/Views/RuntimeSheetView.swift | — | — | todo | — |
-| SaveTestCaseSheet | ios/Features/Chat/Views/SaveTestCaseSheet.swift | — | — | todo | — |
+| SaveTestCaseSheet | ios/Features/Chat/Views/SaveTestCaseSheet.swift | — | android/feature/chat/src/main/java/com/allternit/feature/chat/SaveTestCaseSheet.kt | todo | Verify behavior and paired screenshots |
 | SettingsChangeCardView | ios/Features/Chat/Views/SettingsChangeCardView.swift | — | feature/chat/ChatCards.kt (SettingsChangeCard) | built (#2614: status + Open Settings; Apply/Undo on this phone with wave G) | — |
 | SketchSheet | ios/Features/Chat/Views/SketchSheet.swift | — | feature/shell/SketchSheet.kt (from PlusSheet.kt) | built (#2614) | — |
 | ThinkingSliderView | ios/Features/Chat/Views/ThinkingSliderView.swift | — | feature/shell/ThinkingSlider.kt | built (#2626) | — |
@@ -242,7 +242,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | DecisionsDeckView | ios/Features/Decisions/Views/DecisionsDeckView.swift | — | feature/bots/BotsMore.kt (DecisionsScreen) | built (wave E PR) | — |
 | PermissionAskView | ios/Features/Decisions/Views/PermissionAskView.swift | — | feature/chat/ChatCards.kt (PermissionAskCard, wave A) | built (#2614, wave A chat card) | — |
 | PhoneHoldReviewView | ios/Features/Decisions/Views/PhoneHoldReviewView.swift | — | feature/shell/Inbox.kt (PhoneHoldReviewSheet, wave C; Decisions links to it) | built (#2626, wave C Review sheet) | — |
-| PlanSheetView | ios/Features/Decisions/Views/PlanSheetView.swift | — | — | todo | — |
+| PlanSheetView | ios/Features/Decisions/Views/PlanSheetView.swift | — | android/feature/chat/src/main/java/com/allternit/feature/chat/PlanSheet.kt | todo | Verify behavior and paired screenshots |
 | QuestionCardView | ios/Features/Decisions/Views/QuestionCardView.swift | — | feature/chat/ChatCards.kt (QuestionCard; reused by DecisionsScreen) | built (#2614, wave A chat card) | — |
 
 ## History
@@ -304,8 +304,8 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | ConnectedView | ios/Features/Onboarding/Setup/ConnectedView.swift | — | feature/shell/firstrun/ConnectedScreen.kt (+ SetupHandoff.kt) | built (#2621) | — |
 | FirstRunSetupView | ios/Features/Onboarding/Setup/FirstRunSetupView.swift | — | feature/shell/firstrun/FirstRunSetupScreen.kt (+ SetupModel.kt, SetupApi.kt, ConnectSheets.kt) | built (#2621) | — |
 | SetupGraphView | ios/Features/Onboarding/Setup/SetupGraphView.swift | — | feature/shell/firstrun/SetupArt.kt (SetupGraph) | built (#2621) | — |
-| LoginArrivalView | ios/Features/Onboarding/SignInStage/LoginArrivalView.swift | — | — | todo | — |
-| SignInStageView | ios/Features/Onboarding/SignInStage/SignInStageView.swift | — | — | todo | — |
+| LoginArrivalView | ios/Features/Onboarding/SignInStage/LoginArrivalView.swift | — | android/feature/onboarding/src/main/java/com/allternit/feature/onboarding/LoginArrival.kt | todo | Compare animation timing and reduced motion |
+| SignInStageView | ios/Features/Onboarding/SignInStage/SignInStageView.swift | — | android/feature/onboarding/src/main/java/com/allternit/feature/onboarding/SignInScreen.kt | todo | 00_native_sign_in passed on iOS. Android baseline failed at Continue with email. Repeat after rebuilding. |
 
 ## Phones
 
@@ -360,7 +360,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | ConnectionsMoreView | ios/Features/Settings/Connections/ConnectionsMoreView.swift | — | — | todo | — |
 | ConnectionsSettingsView | ios/Features/Settings/Connections/ConnectionsSettingsView.swift | — | feature/shell/firstrun/SettingsConnections.kt (ConnectionsSettingsScreen) | built (#2653) | seven groups on the setup connect kit; voice keys wait for Voice (part 2) |
 | ConnectSheetView | ios/Features/Settings/Connections/ConnectSheetView.swift | — | feature/shell/firstrun/ConnectSheets.kt (ConnectSheetHost, reused) | built (#2653) | Keys, plan sign-in and on-computer sheets |
-| ToolPermissionsSheet | ios/Features/Settings/Connections/ToolPermissionsSheet.swift | — | — | todo | — |
+| ToolPermissionsSheet | ios/Features/Settings/Connections/ToolPermissionsSheet.swift | — | android/feature/shell/src/main/java/com/allternit/feature/shell/firstrun/ToolPermissionsSheet.kt | todo | Verify behavior and paired screenshots |
 | DeleteAccountView | ios/Features/Settings/DeleteAccountView.swift | — | feature/settings/AccountPages.kt (DeleteAccountPage), core/auth AllternitAuth.deleteAccount | built (#2653) | same Clerk user.delete() as iOS; never run while building |
 | DeviceAccessSettingsView | ios/Features/Settings/DeviceAccessSettingsView.swift | — | feature/settings/DevicePages.kt (DeviceAccessPage) | built (#2653) | Android permissions per kind; no Shortcuts or keyboard sections |
 | DevicePairingView | ios/Features/Settings/DevicePairingView.swift | — | feature/settings/DevicePages.kt (DevicePairingPage) | built (#2653) | — |
@@ -368,13 +368,13 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | FilesDashboardView | ios/Features/Settings/FilesDashboardView.swift | — | feature/settings/FilesDashboardPage.kt (FilesPage, FilesCloud) | built (#2655, #2672) | Sharing (Copy link, Turn off), Devices (state, wake setting, disks, Files key row), Audit (guest access). Shares are created from a computer's file sheet (AciFileActions, Share with…); kept-offline count not shown (no pin store in the app) |
 | FilesKeysView | ios/Features/Settings/FilesKeysView.swift | — | feature/settings/FilesKeyPage.kt (FilesKeysPage, FilesKeyRelay, FilesOwnerCheck) on core/files FilesKeyRing | built (#2655, #2669, #2672) | State, ask, set up, approve (code confirm), decline, remove, rotate (delivers to computers); Computers: Give key / Send again over the relay, owner check + unlock token when the computer holds another key |
 | InfrastructureSettingsView | ios/Features/Settings/InfrastructureSettingsView.swift | — | feature/settings/OperatorPages.kt (InfrastructurePage) | built (#2655) | — |
-| KnowledgeReviewView | ios/Features/Settings/KnowledgeReviewView.swift | — | — | todo | — |
+| KnowledgeReviewView | ios/Features/Settings/KnowledgeReviewView.swift | — | android/feature/settings/src/main/java/com/allternit/feature/settings/KnowledgePages.kt | todo | Verify behavior and paired screenshots |
 | McpServersSettingsView | ios/Features/Settings/McpServersSettingsView.swift | — | feature/settings/ManagePages.kt (McpPage) | built (#2653) | list, connect, disconnect; adding a server is not built |
 | MeetingsSettingsView | ios/Features/Settings/MeetingsSettingsView.swift | — | feature/settings/OperatorPages.kt (MeetingsPage) | built (#2655) | Per-calendar disconnect not built |
 | MemoryDriveHistoryView | ios/Features/Settings/MemoryDriveHistoryView.swift | — | feature/settings/MemoryPages.kt (MemoryHistoryPage) | built (#2653) | diff view and restore are not built |
 | MemoryDriveView | ios/Features/Settings/MemoryDriveView.swift | — | feature/settings/MemoryPages.kt (MemoryDrivePage) | built (#2653) | purge and write are not built |
 | MemorySettingsView | ios/Features/Settings/MemorySettingsView.swift | — | feature/settings/MemoryPages.kt (MemoryPage) | built (#2653) | memories can be forgotten; editing a memory and About you are not built |
-| MemorySleepView | ios/Features/Settings/MemorySleepView.swift | — | — | todo | — |
+| MemorySleepView | ios/Features/Settings/MemorySleepView.swift | — | android/feature/bots/src/main/java/com/allternit/feature/bots/MemoryHub.kt | todo | Verify behavior and paired screenshots |
 | ModelManagementView | ios/Features/Settings/ModelManagementView.swift | — | feature/settings/ManagePages.kt (ModelsPage) | built (#2653) | provider keys are managed on Connections |
 | NodesManagerView | ios/Features/Settings/NodesManagerView.swift | — | feature/settings/ResourcePages.kt (NODES), SettingsExtras.kt (NodeJoinToken) | built (#2655, #2674) | — |
 | NotificationsSettingsView | ios/Features/Settings/NotificationsSettingsView.swift | — | feature/settings/AccountPages.kt (NotificationsPage) | built (#2653) | event choices, critical-alert texts and quiet hours; the system permission and Live Activities rows are iOS-only |
@@ -390,7 +390,7 @@ The cutover rule needs 0 `todo` and 0 `built` rows.
 | SelfHostedSettingsView | ios/Features/Settings/SelfHosted/SelfHostedSettingsView.swift | — | feature/settings/OperatorPages.kt (SelfHostedPage) | built (#2655) | — |
 | SettingsView | ios/Features/Settings/SettingsView.swift | — | feature/settings/SettingsRoot.kt (SettingsRoot, RootList, AdvancedPage) | built (#2653) | Accounts card shows the person and organization; switching organizations and other remembered accounts is not built. Customize and part-2 pages show a placeholder naming the screen |
 | SubagentsSettingsView | ios/Features/Settings/SubagentsSettingsView.swift | — | feature/settings/ManagePages.kt (SubagentsPage) | built (#2653, #2674 field names) | — |
-| TestCasesView | ios/Features/Settings/TestCasesView.swift | — | — | todo | — |
+| TestCasesView | ios/Features/Settings/TestCasesView.swift | — | android/feature/settings/src/main/java/com/allternit/feature/settings/TestCasesPage.kt | todo | Verify behavior and paired screenshots |
 | TwinSettingsView | ios/Features/Settings/TwinSettingsView.swift | — | feature/settings/OperatorPages.kt (TwinPage) | built (#2655) | — |
 | VoiceKeyScannerView | ios/Features/Settings/VoiceKeyScannerView.swift | — | feature/settings/VoicePage.kt (VoiceKeyHandoffSheet, QrScanner), core/files/VoiceHandoffCrypto.kt | built (#2669) | CameraX + ML Kit; same P-256/HKDF/AES-GCM hand-off as iOS; Save to my account not ported |
 | VPSServersManagerView | ios/Features/Settings/VPSServersManagerView.swift | — | feature/settings/ResourcePages.kt (VPS_SERVERS) | built (#2655) | Connection test not built |
