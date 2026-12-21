@@ -86,7 +86,13 @@ struct ComputerDriveView: View {
     @State private var isBusy = false
     @State private var isFullScreen = false
 
-    init(computer: ComputerRecord) {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var browsingFiles = false
+    private let closeCover: (() -> Void)?
+
+    init(computer: ComputerRecord, closeCover: (() -> Void)? = nil) {
+        self.closeCover = closeCover
         self.computer = computer
         _running = State(initialValue: computer.isRunning)
     }
@@ -100,6 +106,16 @@ struct ComputerDriveView: View {
     @State private var backgrounded = false
     @State private var nextRenewal = Date.distantPast
 
+    private var portraitPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .regular
+    }
+
+    private var portraitNavigation: ComputerScreenCanvas.Navigation {
+        .init(name: computer.name, files: { browsingFiles = true }, back: {
+            if let closeCover { closeCover() } else { dismiss() }
+        })
+    }
+
     private var holdsControl: Bool {
         acquisition != nil && lease?.acquiredAt == acquisition &&
             lease?.holder.kind == "user" && lease?.holder.deviceId == BotModeClient.deviceId
@@ -107,8 +123,15 @@ struct ComputerDriveView: View {
 
     var body: some View {
         viewer(full: false)
+            .background(Color.black.ignoresSafeArea())
+            .statusBarHidden(portraitPhone)
+            .navigationDestination(isPresented: $browsingFiles) {
+                NativeDriveView(targetKind: "computer", targetId: computer.id)
+                    .toolbar(.visible, for: .navigationBar)
+            }
             .navigationTitle(computer.name)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(portraitPhone ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { NativeDriveView(targetKind: "computer", targetId: computer.id) } label: {
@@ -145,6 +168,7 @@ struct ComputerDriveView: View {
                 } else if let screen {
                     ComputerScreenCanvas(session: screen, controls: .init(
                         full: full, busy: isBusy, holder: otherHolder,
+                        navigation: portraitPhone && !full ? portraitNavigation : nil,
                         toggleControl: { begin(holdsControl ? .release : .take) },
                         toggleSize: { isFullScreen.toggle() }
                     ))
@@ -160,6 +184,19 @@ struct ComputerDriveView: View {
                         if full { Button("Exit full screen") { isFullScreen = false }.buttonStyle(.borderedProminent) }
                     }
                 }
+            }
+            if portraitPhone && !full && screen == nil && !backgrounded {
+                let navigation = portraitNavigation
+                HStack {
+                    navigation.backButton
+                    Spacer()
+                    Text(computer.name).font(.footnote).lineLimit(1)
+                    Spacer()
+                    navigation.filesButton
+                }
+                .padding(.horizontal, 6)
+                .foregroundStyle(.white)
+                .background(Color.black)
             }
         }
         .task(id: isFullScreen) {
@@ -357,10 +394,31 @@ struct ComputerViewportTransform {
 /// two-finger tap / long press = right click, drag = pointer drag, and a
 /// keyboard while driving. Same mapping as BotDesktopView.
 struct ComputerScreenCanvas: View {
+    struct Navigation {
+        let name: String
+        let files: () -> Void
+        let back: () -> Void
+
+        @MainActor var backButton: some View {
+            Button(action: back) {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Back to computers")
+        }
+
+        @MainActor var filesButton: some View {
+            Button(action: files) {
+                Image(systemName: "folder").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Browse files, read only")
+        }
+    }
+
     struct Controls {
         let full: Bool
         let busy: Bool
         let holder: String?
+        let navigation: Navigation?
         let toggleControl: () -> Void
         let toggleSize: () -> Void
     }
@@ -510,14 +568,27 @@ struct ComputerScreenCanvas: View {
             } else {
                 VStack(spacing: 0) {
                     if let controls, ready {
-                        Label(session.allowsInput ? "Controlling · " + (scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag")) :
-                                controls.holder.map { "Watching · \($0) has control" } ?? "Watching",
-                              systemImage: session.allowsInput ? "hand.point.up.left.fill" : "eye")
-                            .font(.caption.weight(.medium)).lineLimit(1).padding(.top, 6)
+                        HStack(spacing: 5) {
+                            if let navigation = controls.navigation {
+                                Text(navigation.name).lineLimit(1).truncationMode(.middle)
+                                Text("·")
+                            }
+                            Label(session.allowsInput ? "Controlling · " + (scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag")) :
+                                    controls.holder.map { "Watching · \($0) has control" } ?? "Watching",
+                                  systemImage: session.allowsInput ? "hand.point.up.left.fill" : "eye")
+                                .lineLimit(1).layoutPriority(1)
+                        }
+                        .font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.top, 6)
                     }
-                    ScrollView(.horizontal) { buttons.padding(.horizontal, 6).buttonStyle(.plain).foregroundStyle(.white) }
-                        .defaultScrollAnchor(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 0) {
+                        if let navigation = controls?.navigation { navigation.backButton }
+                        ScrollView(.horizontal) { buttons.padding(.horizontal, 4) }
+                            .defaultScrollAnchor(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let navigation = controls?.navigation { navigation.filesButton }
+                    }
+                    .padding(.horizontal, 4)
+                    .buttonStyle(.plain).foregroundStyle(.white)
                 }
                 .padding(.vertical, 4)
                 .background(.ultraThinMaterial)
