@@ -1271,12 +1271,14 @@ fn start_control_socket() {
 }
 
 /// s2idle (`freeze`), or `mem` if the kernel does not offer it. Prints before and after.
-fn suspend() {
+fn suspend(ci_suspend: bool) {
     let avail = std::fs::read_to_string("/sys/power/state").unwrap_or_default();
     let Some(state) = power::suspend_state(&avail) else {
         log("suspend: /sys/power/state offers neither freeze nor mem");
         return;
     };
+    // QMP system_wakeup wakes ACPI S3. Keep the normal policy on real devices.
+    let state = if ci_suspend && avail.split_whitespace().any(|s| s == "mem") { "mem" } else { state };
     say!("power: suspending");
     let _ = std::io::stdout().flush();
     let r = std::fs::OpenOptions::new()
@@ -1285,6 +1287,7 @@ fn suspend() {
         .and_then(|mut f| f.write_all(state.as_bytes()));
     if let Err(e) = r {
         log(&format!("suspend ({state}) failed: {e}"));
+        return;
     }
     say!("power: resumed");
 }
@@ -2161,7 +2164,7 @@ pub fn run() {
         match ACTION.swap(0, Ordering::SeqCst) {
             ACT_POWEROFF => shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF),
             ACT_REBOOT => shutdown(&running, state_mounted, &cfg, libc::RB_AUTOBOOT),
-            ACT_SUSPEND => suspend(),
+            ACT_SUSPEND => suspend(ci_suspend),
             _ => {}
         }
         if STOP.load(Ordering::SeqCst) {
