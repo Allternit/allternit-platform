@@ -11,3 +11,4 @@ export { SelfHostClient, runCustomToolWorker, isTurnEnd } from "./selfhost/index
 export type { SelfHostClientOptions, CustomToolWorkerOptions, ToolHandler, ToolCallContext, StreamEventsOptions } from "./selfhost/index.ts";
 export * as selfhost from "./selfhost/index.ts";
 export { AllternitPlatform as default } from "./client.ts";
+export { sealPhoneSms } from "./phone-sms.ts";

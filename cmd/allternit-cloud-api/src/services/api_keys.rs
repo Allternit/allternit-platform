@@ -597,7 +597,10 @@ pub fn normalize_project_scopes(scopes: Vec<String>) -> Result<Vec<String>, ApiE
         if scope.is_empty() {
             continue;
         }
-        if !PLATFORM_SCOPES.contains(&scope.as_str()) {
+        let sms = scope.strip_prefix("sms:link:").is_some_and(|id| {
+            uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
+        });
+        if !sms && !PLATFORM_SCOPES.contains(&scope.as_str()) {
             return Err(ApiError::BadRequest(format!(
                 "Unknown scope '{scope}'. Valid scopes: {}",
                 PLATFORM_SCOPES.join(", ")
@@ -612,7 +615,18 @@ pub fn normalize_project_scopes(scopes: Vec<String>) -> Result<Vec<String>, ApiE
             "At least one scope is required.".to_string(),
         ));
     }
+    if out.len() > 1 && out.iter().any(|scope| scope.starts_with("sms:")) {
+        return Err(ApiError::BadRequest("Use one linked Android phone per SMS key and no other scopes.".into()));
+    }
     Ok(out)
+}
+
+#[test]
+fn sms_key_only_scopes_one_link() {
+    let scope = "sms:link:12345678-1234-4321-8765-123456789abc".to_string();
+    assert!(normalize_project_scopes(vec![scope.clone()]).is_ok());
+    assert!(normalize_project_scopes(vec![scope, "phones".into()]).is_err());
+    assert!(normalize_project_scopes(vec!["sms:link:*".into()]).is_err());
 }
 
 fn generate_project_token(prefix: &str) -> String {
@@ -671,6 +685,9 @@ pub async fn create_project_key_with(
         return Err(ApiError::BadRequest(format!("Unknown key kind '{}'", governance.kind)));
     }
     let scopes = normalize_project_scopes(input.scopes)?;
+    if input.account_id.is_some() && scopes.iter().any(|s| s.starts_with("sms:")) {
+        return Err(ApiError::BadRequest("SMS keys belong to the phone owner.".into()));
+    }
     let allowed_cidrs = normalize_allowed_cidrs(governance.allowed_cidrs)?;
     let token = generate_project_token(input.env.key_prefix());
     let prefix = token.chars().take(16).collect::<String>();

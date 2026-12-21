@@ -21,6 +21,7 @@ describe('phone run history', () => {
   it('never posts typed text, SMS bodies or numbers', () => {
     expect(redactArgs('phone.type', { text: 'hunter2', _run_id: 'r' })).toEqual({ text: { redacted: true, len: 7 } });
     expect(redactArgs('phone.sms.send', { to: '+1555', text: 'hi' })).toEqual({ to: { redacted: true, len: 5 }, text: { redacted: true, len: 2 } });
+    expect(redactArgs('phone.sms.send', { text: '{{query}}' })).toEqual({ text: { redacted: true, len: 9 } });
     expect(redactArgs('phone.type', { text: '{{query}}' })).toEqual({ text: '{{query}}' });
   });
 
