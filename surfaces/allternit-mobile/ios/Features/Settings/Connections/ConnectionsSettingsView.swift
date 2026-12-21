@@ -616,7 +616,7 @@ private struct FreeKeySheet: View {
             }
         } catch {
             secret = ""; check = nil
-            if !Task.isCancelled { error = "Free key setup is unavailable. Try again." }
+            if !Task.isCancelled { self.error = "Free key setup is unavailable. Try again." }
         }
     }
 }
