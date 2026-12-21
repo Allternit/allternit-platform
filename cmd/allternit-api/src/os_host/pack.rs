@@ -412,6 +412,7 @@ pub fn status_body(supported: bool, root: &Path, manifest: Result<Value, String>
 /// Send the `pack` line to PID 1, report the first reply on `started`, then stream every `log`
 /// line into `job` until the `exit` line (or the connection ends). Blocking. Returns the exit
 /// line, `None` when the connection ended without one.
+#[cfg(unix)]
 pub fn run_pack_via_init(sock: &Path, line: &str, job: &Mutex<JobState>, started: tokio::sync::oneshot::Sender<Started>) -> Option<String> {
     let stream = match std::os::unix::net::UnixStream::connect(sock) {
         Ok(s) => s,
@@ -453,6 +454,7 @@ pub fn run_pack_via_init(sock: &Path, line: &str, job: &Mutex<JobState>, started
 }
 
 /// Send `pack-pause` and read PID 1's one reply line (`ok`, `idle`, `denied`, ...). Blocking.
+#[cfg(unix)]
 pub fn pause_via_init(sock: &Path) -> Result<String, String> {
     let stream = std::os::unix::net::UnixStream::connect(sock).map_err(|e| format!("init.sock: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -681,6 +683,17 @@ async fn start(state: &Arc<AppState>, user: &AuthUser, h: &PackHost, api_credent
     }
 }
 
+#[cfg(not(unix))]
+pub fn run_pack_via_init(_sock: &Path, _line: &str, _job: &Mutex<JobState>, started: tokio::sync::oneshot::Sender<Started>) -> Option<String> {
+    let _ = started.send(Started::Io(std::io::ErrorKind::Unsupported, "AllternitOS requires a Unix host".into()));
+    None
+}
+
+#[cfg(not(unix))]
+pub fn pause_via_init(_sock: &Path) -> Result<String, String> {
+    Err("AllternitOS requires a Unix host".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,6 +901,7 @@ mod tests {
         assert_eq!((b["manifest_error"].as_str(), b["supported"].as_bool()), (Some("no pack here"), Some(false)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_run_through_a_fake_pid_1_streams_log_lines_and_the_exit() {
         use std::io::Read;
@@ -912,6 +926,7 @@ mod tests {
         assert_eq!((j.state, j.log.len()), ("done", 2));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_fake_pid_1_can_refuse_or_pause() {
         use std::io::Read;

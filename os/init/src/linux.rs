@@ -702,6 +702,7 @@ static INSTALL_BUSY: AtomicBool = AtomicBool::new(false);
 /// The running installer's pid and, once the reap loop saw it end, how it ended. The reap loop
 /// (waitpid(-1)) owns every child, so this is how the install thread learns the exit.
 struct InstallRun {
+    is_pack: bool,
     pid: i32,
     exit: Option<Exit>,
 }
@@ -786,8 +787,6 @@ fn start_update(s: UnixStream, channel: String, version: String, proof: String) 
     });
 }
 
-/// True while the running root job is a pack job (so `pack-pause` never stops an install or update).
-static PACK_JOB: AtomicBool = AtomicBool::new(false);
 
 /// The pack verb (step 156a): same one-root-job slot as install and update, no fd.
 fn start_pack(s: UnixStream, digest: String, proof: String, optional: bool, accept_gated: bool) {
@@ -802,32 +801,28 @@ fn start_pack(s: UnixStream, digest: String, proof: String, optional: bool, acce
         send_line(&s, "busy");
         return;
     }
-    PACK_JOB.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         let _slot = InstallSlot;
         let label = format!("pack {digest}");
         run_job(&s, &label, control::PACK_BIN, Some(&proof), None, |_, qfd| control::pack_args(&digest, optional, accept_gated, qfd));
-        PACK_JOB.store(false, Ordering::SeqCst);
     });
 }
 
 /// `pack-pause`: SIGTERM the running pack job. The `pack` connection then ends `exit signal 15`;
 /// the partial files stay and a new `pack` request resumes from them.
 fn pause_pack(s: &UnixStream) {
-    if !PACK_JOB.load(Ordering::SeqCst) {
-        send_line(s, "idle");
-        return;
-    }
-    let pid = INSTALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|r| r.exit.is_none()).map(|r| r.pid);
-    match pid {
+    // Check the job kind and signal under the same lock so a replacement install cannot be paused.
+    let job = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    let pid = job.as_ref().filter(|r| r.is_pack && r.exit.is_none()).map(|r| r.pid);
+    let paused = match pid {
         Some(pid) if pid > 1 => {
-            // SAFETY: plain kill(2) on the pid of the child this process spawned and still holds.
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-            log(&format!("pack-pause: SIGTERM to pid {pid}"));
-            send_line(s, "ok");
+            // SAFETY: signal only our active pack child.
+            unsafe { libc::kill(pid, libc::SIGTERM) == 0 }
         }
-        _ => send_line(s, "idle"),
-    }
+        _ => false,
+    };
+    drop(job);
+    send_line(s, if paused { "ok" } else { "idle" });
 }
 
 /// Run allternit-install as root with the passphrase fd from the client and the person proof
@@ -878,7 +873,7 @@ fn run_job(s: &UnixStream, label: &str, bin: &str, proof: Option<&str>, pass: Op
         let mut g = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
         let c = cmd.spawn();
         if let Ok(c) = &c {
-            *g = Some(InstallRun { pid: c.id() as i32, exit: None });
+            *g = Some(InstallRun { is_pack: bin == control::PACK_BIN, pid: c.id() as i32, exit: None });
         }
         c
     };
@@ -2157,24 +2152,6 @@ pub fn run() {
     let ci_netupdate = std::fs::read_to_string("/proc/cmdline")
         .ok()
         .and_then(|c| allternit_init::cmdline::ci_netupdate(&c));
-    if let Some(base) = ci_netupdate {
-        log(&format!("ci: network update from {base}"));
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(5));
-            let status = Command::new("/usr/lib/allternit/allternit-update")
-                .args(["--fetch", "ci", "--base", &base])
-                .status();
-            match status {
-                Ok(s) if s.success() => {
-                    log("ci: network update installed, rebooting");
-                    set_action(Request::Reboot);
-                }
-                Ok(s) => log(&format!("ci: network update did not install ({s})")),
-                Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
-            }
-        });
-    }
-
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     // Step 158: services the heal loop stopped (never restarted until reboot), and a desktop
     // fallback in progress.
@@ -2200,6 +2177,22 @@ pub fn run() {
             log(&format!("{} exited ({exit:?})", svc.name));
             if svc.name == HEALTH_SERVICE && exit.is_clean() {
                 confirm_slot(&mut booted);
+                // In the CI image the shell requests power-off on exit. Wait for the
+                // updater here so PID 1 cannot power off or reap its child first.
+                if let Some(base) = ci_netupdate.as_deref().filter(|_| booted.confirmed_printed) {
+                    log(&format!("ci: network update from {base}"));
+                    match Command::new("/usr/lib/allternit/allternit-update")
+                        .args(["--fetch", "ci", "--base", base])
+                        .status()
+                    {
+                        Ok(s) if s.success() => {
+                            log("ci: network update installed, rebooting");
+                            shutdown(&running, state_mounted, &cfg, libc::RB_AUTOBOOT);
+                        }
+                        Ok(s) => log(&format!("ci: network update did not install ({s})")),
+                        Err(e) => log(&format!("ci: could not run allternit-update: {e}")),
+                    }
+                }
             }
             let action = if held.contains(&r.idx) { Action::Leave } else { config::on_exit(svc, exit) };
             let (code, signal) = match exit {

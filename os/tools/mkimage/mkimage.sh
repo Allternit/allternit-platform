@@ -161,11 +161,11 @@ case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
-[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1"
+[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1 mem_sleep_default=deep video=Virtual-2:1280x800e"
 if [ -n "$NETUPDATE_URL" ]; then
   [ "$CI_FLAGS" -eq 0 ] || die "--ci and --ci-net-update are separate CI images; use one"
   case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
-  CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
+  CMDLINE="$CMDLINE ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
 fi
 # Step 143: the live medium. INST_CMDLINE is the command line of the UKI for the installed disk.
 INST_CMDLINE="$CMDLINE"
@@ -173,7 +173,7 @@ INST_CMDLINE="$CMDLINE"
 if [ "$LIVE" -eq 1 ]; then
   [ "$IMG_TARGET" = pc ] || die "--live needs --target pc (NVMe and USB drivers)"
   [ "$DESKTOP" -eq 0 ] || die "--live and --desktop are separate images"
-  [ "$CI_FLAGS" -eq 0 ] && [ -z "$NETUPDATE_URL" ] || die "--live cannot be combined with --ci or --ci-net-update"
+  if [ "$CI_FLAGS" -ne 0 ] || [ -n "$NETUPDATE_URL" ]; then die "--live cannot be combined with --ci or --ci-net-update"; fi
   CMDLINE="$CMDLINE allternit.live=1 allternit.state=tmpfs"
   if [ "$CI_INSTALL" -eq 1 ]; then
     CMDLINE="$CMDLINE allternit.ci=1 allternit.install=auto"
@@ -207,10 +207,12 @@ if [ "$DESKTOP" -eq 1 ]; then
   [ -f "$DESKTOP_TOML" ] || die "no $DESKTOP_TOML"
   # The service table and this script must agree on the binary, the uid and the groups.
   grep -qF "\"/$DESK_INSTALL/$DESK_BIN\"" "$DESKTOP_TOML" || die "init.desktop.toml does not start /$DESK_INSTALL/$DESK_BIN"
-  grep -qx "uid = 904" "$DESKTOP_TOML" && grep -qx 'groups = \["903"\]' "$DESKTOP_TOML" \
-    || die "init.desktop.toml has no loops service (uid 904, groups 903)"
-  grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" && grep -qx 'manual = true' "$DESKTOP_TOML" \
-    || die "init.desktop.toml has no manual recovery-tui service"
+  if ! grep -qx "uid = 904" "$DESKTOP_TOML" || ! grep -qx 'groups = \["903"\]' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no loops service (uid 904, groups 903)"
+  fi
+  if ! grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" || ! grep -qx 'manual = true' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no manual recovery-tui service"
+  fi
   grep -qx "uid = $DESKTOP_UID" "$DESKTOP_TOML" || die "init.desktop.toml has no uid = $DESKTOP_UID"
   grep -qxF "groups = [\"$GID_VIDEO\", \"$GID_INPUT\", \"$GID_AUDIO\", \"$GID_SEAT\"]" "$DESKTOP_TOML" \
     || die "init.desktop.toml groups are not video/input/audio/seat = $GID_VIDEO/$GID_INPUT/$GID_AUDIO/$GID_SEAT"
@@ -545,6 +547,8 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
              usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done
+    # The API and PID 1 independently require live mode and person approval.
+    install -m 0755 "$BIN/allternit-install" "$SEED/usr/bin/allternit-install"
     ln -sf "/opt/gizzi-code/$GIZZI_BIN" "$SEED/usr/bin/$GIZZI_BIN"
     # Accounts: no maintainer script ran, so the ids are written here (see the header).
     mkdir -p "$SEED/etc" "$SEED/var/lib/dbus"
@@ -849,6 +853,10 @@ GROUP_EOF
   # pc: the UKI carries the firmware, so the ESP is its size plus room for A/B state and a
   # second UKI during an update.
   [ "$IMG_TARGET" != pc ] || ESP_MB=$(( $(wc -c < "$OUT/allternit-os.efi") * 2 / 1048576 + 64 ))
+  # Live media also carries the staged installed UKI. Atomic replacement needs a third copy.
+  if [ "$LIVE" -eq 1 ]; then
+    ESP_MB=$((ESP_MB + $(wc -c < "$OUT/allternit-os-install.efi") / 1048576 + 1))
+  fi
   if [ -n "$MODEL" ]; then
     MODEL_MB=$(( ($(wc -c < "$MODEL") / 1048576) + 1 ))
     STATE_DATA_MB=$((MODEL_MB + 128))

@@ -73,7 +73,7 @@
 # two-head virtio-vga (max_outputs=2), and an swtpm TPM 2.0 (tpm-tis; swtpm must be installed).
 # The image is built with `mkimage --desktop --ci`, so init suspends once 10 s after READY. Gates,
 # in order: QMP system_wakeup until `power: resumed`; the head 0 screendump (above) and a head 1
-# screendump (OUT/d2-screendump-head1.png), both with more than 64 colours (judged by the CI job);
+# screendump (OUT/d2-screendump-head1.png), both with more than 128 colours (judged by the CI job);
 # the serial lines `hw: audio cards=1`, `hw: drm outputs=2`, `hw: input keyboard=1 pointer=1`,
 # `hw: tpm present=1`; last QMP system_powerdown, which must print `init: power key`.
 #
@@ -301,7 +301,7 @@ if [ "$NET_UPDATE" -eq 1 ]; then
     jq -nc --argjson v "$1" --argjson p "$PARTS" '{version:$v, manifest_url:"manifest-b.json", sig_url:"manifest-b.sig", parts:$p}' > "$CH/latest.json"
   }
   write_latest 2
-  echo "boot: net-update channel: $(ls "$CH" | tr '\n' ' ')"
+  echo "boot: net-update channel: $(find "$CH" -mindepth 1 -maxdepth 1 -printf "%f\n" | tr '\n' ' ')"
   python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SRV" > "$NWORK/http.log" 2>&1 &
   HPID=$!
   T=0; until curl -fs "http://127.0.0.1:$PORT/ci/latest.json" >/dev/null 2>&1; do
@@ -327,32 +327,64 @@ fi
 # the host-side state check and fill, phase 2 and the negative phase 3, each as a re-run of this
 # script (--install-phase N) so every boot goes through the one judging loop below.
 if [ "$INSTALL_RUN" -eq 1 ]; then
-  [ "$MODE" = uki ] && [ "$IMG_TARGET" = pc ] && [ "${LIVE:-0}" = 1 ] && [ "${CI_INSTALL:-0}" = 1 ] \
-    || { echo "--install needs mkimage --target pc --live --ci-install (boot.env LIVE=1 CI_INSTALL=1)" >&2; exit 2; }
+  if [ "$MODE" != uki ] || [ "$IMG_TARGET" != pc ] || [ "${LIVE:-0}" != 1 ] || [ "${CI_INSTALL:-0}" != 1 ]; then
+    echo "--install needs mkimage --target pc --live --ci-install (boot.env LIVE=1 CI_INSTALL=1)" >&2; exit 2; fi
   [ "${SECUREBOOT:-0}" = 1 ] || { echo "--install needs the Secure Boot image (boot.env SECUREBOOT=1)" >&2; exit 2; }
   for t in swtpm sgdisk mcopy sbsign cryptsetup losetup sudo; do
     command -v "$t" >/dev/null 2>&1 || { echo "--install needs $t" >&2; exit 2; }
   done
   [ -f "${INSTALL_UKI_UNSIGNED:-}" ] || { echo "no unsigned installed-disk UKI (boot.env INSTALL_UKI_UNSIGNED)" >&2; exit 2; }
-  [ -n "$INSTALL_MODEL" ] && [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
+  [ -f "$INSTALL_MODEL" ] || { echo "--install needs --install-model GGUF (the shell confirms the slot only with the model)" >&2; exit 2; }
   IW="$OUT/install-work"
   sudo -n true 2>/dev/null || { echo "--install needs passwordless sudo (losetup, cryptsetup open)" >&2; exit 2; }
-  rm -rf "$IW"; mkdir -p "$IW/tpm"
+  rm -rf "$IW"; mkdir -p "$IW"
+  ITPM_DIR=$(mktemp -d /tmp/allternit-install-tpm.XXXXXXXX) || exit 2
+  export ITPM_DIR
+  ITPM_PID=""
+  stop_install_tpm() {
+    if [ -n "$ITPM_PID" ]; then
+      kill "$ITPM_PID" 2>/dev/null || :
+      wait "$ITPM_PID" 2>/dev/null || :
+      ITPM_PID=""
+    fi
+  }
+  trap 'stop_install_tpm; rm -rf "$ITPM_DIR"' EXIT
   copy_disk "$IW/live.img"
   DISK_BYTES=$(wc -c < "$DISK" | tr -d ' '); MODEL_BYTES=$(wc -c < "$INSTALL_MODEL" | tr -d ' ')
   truncate -s $((DISK_BYTES + MODEL_BYTES + 1073741824)) "$IW/nvme.img"
-  swtpm socket --tpm2 --tpmstate "dir=$IW/tpm" --ctrl "type=unixio,path=$IW/swtpm.sock" \
-    --daemon --pid "file=$IW/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
+  # QEMU shuts the emulator down when the VM exits. Keep its persistent state
+  # across boots, but give each VM a fresh control socket and child process.
+  install_boot() {
+    rm -f "$ITPM_DIR/swtpm.sock"
+    swtpm socket --tpm2 --tpmstate "dir=$ITPM_DIR" --ctrl "type=unixio,path=$ITPM_DIR/swtpm.sock" &
+    ITPM_PID=$!
+    tries=0
+    until [ -S "$ITPM_DIR/swtpm.sock" ]; do
+      if ! kill -0 "$ITPM_PID" 2>/dev/null || [ "$tries" -ge 50 ]; then
+        echo "swtpm did not start" >&2
+        stop_install_tpm
+        return 1
+      fi
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    status=0
+    sh "$0" --out "$OUT" --install-phase "$1" || status=$?
+    stop_install_tpm
+    return "$status"
+  }
   IFAIL=0; ISTEP=""
   inst_fail() { IFAIL=1; ISTEP=$1; echo "boot: install: FAILED at $1"; }
   # Step 143 phase 1: the installer runs from the live USB onto the blank NVMe.
-  sh "$0" --out "$OUT" --install-phase 1 || inst_fail "phase 1 (live install)"
+  install_boot 1 || inst_fail "phase 1 (live install)"
   # Host side: the installed state is LUKS2 with the argon2id recovery keyslot; fill it with the model.
   if [ "$IFAIL" -eq 0 ]; then
     LOOPDEV=$(sudo -n losetup -f --show -P "$IW/nvme.img") || LOOPDEV=""
     if [ -z "$LOOPDEV" ]; then inst_fail "losetup"; else
       W=0; until [ -b "${LOOPDEV}p4" ] || [ "$W" -ge 10 ]; do sudo -n partx -a "$LOOPDEV" 2>/dev/null; sleep 1; W=$((W + 1)); done
       if [ ! -b "${LOOPDEV}p4" ]; then inst_fail "no state partition on the installed disk"; else
+        # The runner owns the report. Only reading the loop device needs root.
+        # shellcheck disable=SC2024
         sudo -n cryptsetup luksDump "${LOOPDEV}p4" > "$OUT/install-luksdump.txt" 2>&1
         cat "$OUT/install-luksdump.txt"
         if grep -Eq '^Version:[[:space:]]+2' "$OUT/install-luksdump.txt" && grep -q 'argon2id' "$OUT/install-luksdump.txt"; then
@@ -362,8 +394,9 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
           MAPN="allternit-install-gate-$$"; MNT="$IW/mnt"; mkdir -p "$MNT"
           if printf '%s' 'allternit-ci-TEST-ONLY-install' | sudo -n cryptsetup open --type luks2 --key-file=- "${LOOPDEV}p4" "$MAPN" \
              && sudo -n mount "/dev/mapper/$MAPN" "$MNT"; then
-            sudo -n mkdir -p "$MNT/model" && sudo -n cp "$INSTALL_MODEL" "$MNT/model/model.gguf" && sudo -n chmod 644 "$MNT/model/model.gguf" \
-              && echo "boot: install: model copied into the installed state" || inst_fail "copying the model into the installed state"
+            if sudo -n mkdir -p "$MNT/model" && sudo -n cp "$INSTALL_MODEL" "$MNT/model/model.gguf" && sudo -n chmod 644 "$MNT/model/model.gguf"
+            then echo "boot: install: model copied into the installed state"
+            else inst_fail "copying the model into the installed state"; fi
             sync; sudo -n umount "$MNT"; sudo -n cryptsetup close "$MAPN"
           else
             inst_fail "opening the installed state with the CI keyslot passphrase"
@@ -375,7 +408,7 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
     fi
   fi
   # Step 143 phase 2: boot the installed NVMe disk. Step 147: the TPM unseals the state key.
-  [ "$IFAIL" -ne 0 ] || sh "$0" --out "$OUT" --install-phase 2 || inst_fail "phase 2 (installed boot, tpm unseal)"
+  [ "$IFAIL" -ne 0 ] || install_boot 2 || inst_fail "phase 2 (installed boot, tpm unseal)"
   # Step 147 negative: another Secure Boot db key changes PCR 7, so the sealed key must not release.
   if [ "$IFAIL" -eq 0 ]; then
     if sh "$PROV_SH" keygen "$IW/keys-alt" >/dev/null 2>&1; then
@@ -384,11 +417,10 @@ if [ "$INSTALL_RUN" -eq 1 ]; then
       if [ -n "$FIRST" ] \
          && sbsign --key "$IW/keys-alt/db.key" --cert "$IW/keys-alt/public/db.crt" --output "$IW/alt-uki.efi" "$INSTALL_UKI_UNSIGNED" \
          && MTOOLS_SKIP_CHECK=1 mcopy -o -i "$IW/nvme-neg.img@@$((FIRST * 512))" "$IW/alt-uki.efi" ::/EFI/BOOT/BOOTX64.EFI; then
-        sh "$0" --out "$OUT" --install-phase 3 || inst_fail "phase 3 (negative boot, different db key)"
+        install_boot 3 || inst_fail "phase 3 (negative boot, different db key)"
       else inst_fail "preparing the negative disk"; fi
     else inst_fail "keygen for the different db key"; fi
   fi
-  [ ! -f "$IW/swtpm.pid" ] || kill "$(cat "$IW/swtpm.pid")" 2>/dev/null
   rm -rf "$IW"
   echo "boot: install verdict=$([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "### os-image boot-install (steps 143, 147): $([ "$IFAIL" -eq 0 ] && echo ok || echo "FAIL ($ISTEP)")" >> "$GITHUB_STEP_SUMMARY"
@@ -558,7 +590,7 @@ if [ -n "$INSTALL_PHASE" ]; then
   MEM=4G
   IW="$OUT/install-work"
   INET="-netdev user,id=n0 -device e1000e,netdev=n0 -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 -vga std"
-  ITPM="-chardev socket,id=chrtpm,path=$IW/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
+  ITPM="-chardev socket,id=chrtpm,path=$ITPM_DIR/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0"
   NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme.img -device nvme,drive=nv0,serial=allternit1"
   [ "$INSTALL_PHASE" != 3 ] || NVME="-drive if=none,id=nv0,format=raw,file=$IW/nvme-neg.img -device nvme,drive=nv0,serial=allternit1"
   case "$INSTALL_PHASE" in
@@ -573,7 +605,7 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   # Step 121: a screen and input for cage, no window on the host, QMP for the screendump.
   MEM=4G; SMP=4
   DISPLAYOPT="-display none -qmp unix:$QMP_SOCK,server=on,wait=off"
-  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
+  [ "$IMG_TARGET" = pc ] || DEVS="$DEVS -vga none -device virtio-vga,id=display0,max_outputs=2 -device virtio-keyboard-pci -device virtio-tablet-pci"
   rm -f "$QMP_SOCK"
   # The enforce boot keeps the desktop boot's screendumps (the job uploads them at the end).
   [ "$ENFORCE_RUN" -eq 1 ] || rm -f "$OUT/d2-screendump.png" "$OUT/d2-screendump.ppm" "$OUT/d2-screendump.txt" \
@@ -582,8 +614,10 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
   if [ "$IMG_TARGET" != pc ]; then
     # Step 141: audio card, and a TPM 2.0 from swtpm.
     command -v swtpm >/dev/null 2>&1 || { echo "--desktop needs swtpm (apt install swtpm)" >&2; exit 2; }
-    TPM_DIR="$OUT/tpm"; TPM_SOCK="$OUT/swtpm.sock"
-    rm -rf "$TPM_DIR" "$TPM_SOCK"; mkdir -p "$TPM_DIR"
+    # Ubuntu confines swtpm to supported state and socket directories.
+    TPM_DIR=$(mktemp -d /tmp/allternit-swtpm.XXXXXXXX) || exit 2
+    TPM_SOCK="$TPM_DIR/swtpm.sock"
+    trap 'if [ -s "$TPM_DIR/swtpm.pid" ]; then kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null || :; fi; rm -rf "$TPM_DIR"' EXIT
     swtpm socket --tpm2 --tpmstate "dir=$TPM_DIR" --ctrl "type=unixio,path=$TPM_SOCK" \
       --daemon --pid "file=$TPM_DIR/swtpm.pid" || { echo "swtpm did not start" >&2; exit 2; }
     DEVS="$DEVS -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0"
@@ -621,6 +655,8 @@ if [ "$MODE" = uki ]; then
   else
     FW="-bios $CODE"
   fi
+  # With virtio input already attached, omit the emulated PS/2 pair.
+  if [ "$DESKTOP_RUN" -eq 1 ] && [ "$IMG_TARGET" != pc ]; then MACHINE="$MACHINE,i8042=off"; fi
   # shellcheck disable=SC2086
   set -- qemu-system-x86_64 -machine "$MACHINE" $SBFLAGS $ACCEL -m $MEM -smp $SMP $DISPLAYOPT -serial mon:stdio -no-reboot \
     $FW $DEVS
@@ -693,6 +729,7 @@ def qmp(sock_path, execute, arguments=None):
 def shot(sock_path, out, head=None):
     args = {"filename": out}
     if head is not None:
+        args["device"] = "display0"
         args["head"] = head
     r = qmp(sock_path, "screendump", args)
     if "error" in r:
@@ -982,6 +1019,13 @@ elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
   HELPER="$OUT/d2-shot.py"; write_shot_helper "$HELPER"
   # Suspend first (the screens are taken after the resume), the power key last.
   [ "$IMG_TARGET" = pc ] || suspend_gate
+  if [ "$IMG_TARGET" != pc ] && [ "$RESULT" = ok ]; then
+    # Deliver real tablet activity to prompt a repaint on each resumed scanout.
+    for x in 28000 1200; do
+      python3 "$HELPER" cmd "$QMP_SOCK" input-send-event "{\"events\":[{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":$x}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":2400}}]}" || exit 1
+      sleep 1
+    done
+  fi
   desktop_phase
   if [ "$IMG_TARGET" != pc ]; then
     [ "$RESULT" != ok ] || open_gate
@@ -990,7 +1034,7 @@ elif [ "$RESULT" = ok ] && [ "$DESKTOP_RUN" -eq 1 ]; then
     [ "$RESULT" != ok ] || power_key_gate
   fi
   rm -f "$HELPER"
-  [ -z "${TPM_DIR:-}" ] || { [ ! -f "$TPM_DIR/swtpm.pid" ] || kill "$(cat "$TPM_DIR/swtpm.pid")" 2>/dev/null; }
+
 fi
 kill "$QPID" 2>/dev/null; sleep 1; kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 cat "$LOG"

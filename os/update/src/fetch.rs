@@ -28,7 +28,7 @@
 //! Transport: https only, except with `allternit.ci=1` on the kernel command line (CI serves
 //! the channel at http://10.0.2.2 in step 149).
 
-use crate::{check_manifest, finish_install, write_stream, Args};
+use crate::{admit, check_manifest, finish_install, write_stream, Args};
 use allternit_init::slot::{self, BootState};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -282,16 +282,16 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
     let man_json = http_bytes(&agent, &latest.manifest_url, MAX_MANIFEST_BYTES)?;
     let man_sig = http_bytes(&agent, &latest.sig_url, 4096)?;
     let man = check_manifest(&a.pubkey, &man_json, &man_sig, target)?;
+    if let Some(v) = &a.expect_version {
+        if !admit::version_matches(&man.version, v) {
+            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
+        }
+    }
     let signed = parse_version(&man.version).map_err(|e| format!("refusing the update: manifest {e}"))?;
     if signed != latest.version {
         return Err(format!("refusing the update: latest.json says version {} but the signed manifest says {signed}", latest.version));
     }
     check_newer(signed, running).map_err(rollback)?;
-    if let Some(v) = &a.expect_version {
-        if !crate::admit::version_matches(&man.version, v) {
-            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
-        }
-    }
     println!("update: manifest ok slot={} version={}", man.slot, man.version);
 
     let device = a.device.clone().unwrap_or_else(|| target.device().to_string());
@@ -422,7 +422,14 @@ mod tests {
         let mut bodies = vec![p0, bad].into_iter();
         let mut open = |_: &Part| -> Result<Box<dyn Read>, String> { Ok(Box::new(io::Cursor::new(bodies.next().unwrap()))) };
         let err = stream_into_slot(&parts, &mut open, &dev_s, 0, None, image.len() as u64).unwrap_err();
-        assert!(err.contains("sha256") || err.contains("refused"), "{err}");
+        // A damaged frame may be rejected by zstd before it asks for the part EOF.
+        // The separate part_hash_mismatch_refused test checks the digest error.
+        assert!(
+            err.contains("sha256")
+                || err.contains("refused")
+                || err.starts_with("read decompressed image: Data corruption detected"),
+            "{err}"
+        );
         let _ = std::fs::remove_file(&dev);
     }
 }

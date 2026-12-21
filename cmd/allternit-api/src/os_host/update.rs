@@ -480,6 +480,7 @@ pub enum Started {
 /// Send the `update` line to PID 1, report the first reply on `started`, then stream every
 /// `log` line into `apply` until the `exit` line (or the connection ends). Blocking. Returns the
 /// exit line, `None` when the connection ended without one.
+#[cfg(unix)]
 pub fn run_update_via_init(sock: &Path, line: &str, apply: &Mutex<ApplyState>, started: tokio::sync::oneshot::Sender<Started>) -> Option<String> {
     let stream = match std::os::unix::net::UnixStream::connect(sock) {
         Ok(s) => s,
@@ -774,6 +775,12 @@ async fn apply(state: &Arc<AppState>, user: &AuthUser, h: &UpdateHost, api_crede
     }
 }
 
+#[cfg(not(unix))]
+pub fn run_update_via_init(_sock: &Path, _line: &str, _apply: &Mutex<ApplyState>, started: tokio::sync::oneshot::Sender<Started>) -> Option<String> {
+    let _ = started.send(Started::Io(std::io::ErrorKind::Unsupported, "AllternitOS requires a Unix host".into()));
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -997,6 +1004,7 @@ mod tests {
         assert!(none["current_version"].is_null() && none["last_check"].is_null(), "unknown, not an error");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_run_through_a_fake_pid_1_streams_log_lines_and_the_exit() {
         use std::io::{Read, Write as _};
@@ -1021,6 +1029,7 @@ mod tests {
         assert_eq!((a.state, a.slot.as_deref(), a.log.len()), ("done", Some("b"), 2));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_fake_pid_1_that_says_busy_is_a_refusal_and_a_missing_socket_is_an_io_error() {
         use std::io::Write as _;
