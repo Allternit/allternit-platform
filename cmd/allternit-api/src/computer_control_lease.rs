@@ -210,6 +210,16 @@ pub fn take(conn: &Connection, computer_id: &str, taker: &Holder, now: i64) -> R
     Ok(Lease { computer_id: computer_id.to_string(), holder: taker.clone(), acquired_at, expires_at })
 }
 
+/// A delayed release must never delete a successor's lease. Match in the
+/// DELETE itself so a handoff cannot interleave with a separate check.
+pub(crate) fn release_matching(conn: &Connection, computer_id: &str, holder: &Holder, acquired: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM computer_control_leases WHERE computer_id = ?1 AND holder_kind = ?2
+         AND holder_id = ?3 AND device_id IS ?4 AND acquired_at = ?5",
+        params![computer_id, holder.kind.as_str(), holder.id, holder.device_id, acquired],
+    )? > 0)
+}
+
 /// Hand control back. Only the holder (or a person who could take it over)
 /// can release; returns whether a lease was removed.
 pub fn release(conn: &Connection, computer_id: &str, releaser: &Holder, now: i64) -> rusqlite::Result<bool> {
@@ -1006,6 +1016,19 @@ mod tests {
         assert!(renew(&mut conn, "c1", &first, &lease.acquired_at, 1003).unwrap().is_none());
         assert_eq!(current(&conn, "c1", 1004).unwrap().unwrap().holder, next);
         assert!(renew(&mut conn, "c1", &next, &moved.acquired_at, 1003 + LEASE_TTL_SECS).unwrap().is_none());
+    }
+
+    #[test]
+    fn delayed_release_preserves_the_new_controller() {
+        let conn = db();
+        let phone = user("u1", "phone");
+        let mac = user("u1", "mac");
+        let old = take(&conn, "c1", &phone, 1000).unwrap();
+        let moved = take(&conn, "c1", &mac, 1001).unwrap();
+        assert!(!release_matching(&conn, "c1", &phone, &moved.acquired_at).unwrap());
+        let new = take(&conn, "c1", &phone, 1002).unwrap();
+        assert!(!release_matching(&conn, "c1", &phone, &old.acquired_at).unwrap());
+        assert!(release_matching(&conn, "c1", &phone, &new.acquired_at).unwrap());
     }
 
     #[test]

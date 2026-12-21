@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Allternit
 
 /// The computer chip above the composer (phone calm pass step 20, contract
@@ -182,8 +183,35 @@ final class ComputerScreenInteractionTests: XCTestCase {
         }
     }
 
+    func testFillCoversBothAxesAndPreservesTheDesktopCenter() throws {
+        for size in [CGSize(width: 390, height: 700), CGSize(width: 780, height: 350)] {
+            let zoom = ComputerViewportTransform.fillZoom(framebuffer: desktop, viewport: size)
+            let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: zoom, pan: .zero)
+            XCTAssertGreaterThanOrEqual(map.rect.width, size.width - 0.001)
+            XCTAssertGreaterThanOrEqual(map.rect.height, size.height - 0.001)
+            let pixel = try XCTUnwrap(map.pixel(CGPoint(x: size.width / 2, y: size.height / 2)))
+            XCTAssertEqual(pixel.x, 960, accuracy: 1)
+            XCTAssertEqual(pixel.y, 540, accuracy: 1)
+        }
+    }
+
+    func testPinchAnchorKeepsTheSamePixelUnderTheFinger() {
+        let size = CGSize(width: 320, height: 180)
+        let anchor = UnitPoint(x: 0.25, y: 0.75)
+        let pan = ComputerViewportTransform.anchoredPan(.zero, viewport: size, anchor: anchor, ratio: 2)
+        let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 2, pan: pan)
+        XCTAssertEqual(map.pixel(CGPoint(x: 80, y: 135)), CGPoint(x: 480, y: 810))
+    }
+
+    func testBriefPictureCannotResetTheRetryBudget() {
+        XCTAssertFalse(BotDesktopSession.sustainedPicture(.milliseconds(500)))
+        XCTAssertTrue(BotDesktopSession.sustainedPicture(.seconds(10)))
+    }
+
     func testOldRuntimeDoesNotAdvertiseGuardedRenewal() throws {
         let data = Data(#"{"control":null,"handoffs":[]}"#.utf8)
-        XCTAssertNil(try JSONDecoder().decode(ComputerControlState.self, from: data).guarded_renewal)
+        let state = try JSONDecoder().decode(ComputerControlState.self, from: data)
+        XCTAssertNil(state.guarded_renewal)
+        XCTAssertNil(state.guarded_release)
     }
 }
