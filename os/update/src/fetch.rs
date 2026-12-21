@@ -282,6 +282,11 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
         return Err(format!("refusing the update: latest.json says version {} but the signed manifest says {signed}", latest.version));
     }
     check_newer(signed, running).map_err(rollback)?;
+    if let Some(v) = &a.expect_version {
+        if !crate::admit::version_matches(&man.version, v) {
+            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
+        }
+    }
     println!("update: manifest ok slot={} version={}", man.slot, man.version);
 
     let device = a.device.clone().unwrap_or_else(|| target.device().to_string());

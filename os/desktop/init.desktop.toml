@@ -14,20 +14,32 @@ state_device = "/dev/vda4"
 state_mount = "/state"
 state_fstype = "ext4"
 
+# Step 163 (PLAN-2026-12-19 D14): the image is where enforcement turns on, and only here, by this
+# table. `--enforce` makes every framed `check` answer a signed receipt first and fail closed without
+# /state; the code default (no flag) stays shadow. The Desktop service below sets
+# ALLTERNIT_KERNEL_CHECK=enforce for its allternit-api for the same reason.
 [[service]]
 name = "authority"
 path = "/usr/lib/allternit/authority"
-args = ["--socket", "/run/allternit/authority.sock"]
+args = ["--socket", "/run/allternit/authority.sock", "--enforce"]
 uid = 900
 gid = 900
 restart = "always"
 
 [[service]]
 name = "model"
-path = "/usr/lib/allternit/llama-server"
-args = ["-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
+path = "/usr/bin/dash"
+args = ["/usr/lib/allternit/model-start", "-m", "/state/model/model.gguf", "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "2048", "-t", "2", "--no-webui", "--no-warmup"]
 uid = 901
 gid = 901
+# Step 155: with /state/models/registry.json (the signed pack, os/pack) model-start runs ONE llama-server in
+# router mode over the active slot (resident: router.fast, router, embedder; the rest on demand) and
+# ignores the -m below; without a registry it serves that baked Qwen2.5-0.5B as before. Port 8080 is
+# the one endpoint for chat (`"model": "router"`) and embeddings (`"model": "embedder"`).
+# Step 152: model-start picks Vulkan (video group for /dev/dri) or the static CPU build and logs
+# `model backend=<vulkan|cpu> device=<name>`. Mesa's shader cache is off (no writable HOME).
+groups = ["44"]
+env = ["HOME=/tmp", "MESA_SHADER_CACHE_DISABLE=true"]
 restart = "on-failure"
 after = ["authority"]
 
@@ -39,7 +51,7 @@ path = "/usr/lib/allternit/shell"
 args = []
 uid = 902
 gid = 902
-env = ["HOME=/state/shell", "TERM=xterm-256color", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "ALLTERNIT_MODEL_URL=http://127.0.0.1:8080"]
+env = ["HOME=/state/shell", "TERM=xterm-256color", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "ALLTERNIT_MODEL_URL=http://127.0.0.1:8080", "ALLTERNIT_MODEL_NAME=router"]
 restart = "never"
 after = ["authority", "model"]
 poweroff_on_clean_exit = false
@@ -102,7 +114,7 @@ restart = "never"
 after = ["chrony"]
 
 # Seat broker (D4): opens DRM and input devices for cage. The socket is group seat (106).
-# SEATD_VTBOUND=0: the vm kernel has no VT (CONFIG_VT=n).
+# SEATD_VTBOUND=0: cage is the only seat user; seatd does not bind to VT switching.
 [[service]]
 name = "seatd"
 path = "/usr/sbin/seatd"
@@ -112,6 +124,35 @@ gid = 0
 env = ["SEATD_VTBOUND=0"]
 restart = "always"
 
+# Step 141: one-shot hardware probe (os/hwcheck). Prints the `hw:` lines to the console and exits;
+# it is not restarted and does not power off. init does coldplug before it starts any service, so
+# the sysfs it reads is populated. `desktop` runs after it.
+[[service]]
+name = "hwcheck"
+path = "/usr/lib/allternit/hwcheck"
+args = []
+uid = 0
+gid = 0
+restart = "never"
+
+# Bluetooth daemon (plan 137a, bluez from the userland): root, after the system bus. No unit files;
+# it idles when there is no controller.
+[[service]]
+name = "bluetoothd"
+path = "/usr/libexec/bluetooth/bluetoothd"
+args = ["--nodetach"]
+uid = 0
+gid = 0
+restart = "on-failure"
+after = ["dbus"]
+
+# Step 155: the Desktop's allternit-api reads LOCAL_ENGINE_URL (its OpenAI-compatible local-engine proxy:
+# /v1/models, /v1/chat/completions) and ALLTERNIT_EMBED_URL + ALLTERNIT_EMBED_MODEL (memory index,
+# POST /v1/embeddings) from the environment; all point at the model service on 127.0.0.1:8080.
+# Step 163: ALLTERNIT_KERNEL_CHECK=enforce reaches allternit-api through the Desktop's environment
+# (backend-manager passes process.env through); ask and human-only tool calls then need a token.
+# The released Desktop under cage (D1, D2). -D: wlroots debug log on the console, which is how
+# the CI boot sees the first xdg toplevel. cage retries through init until seatd is up.
 # Debian Cage has no -D flag. Init retries until seatd is up.
 [[service]]
 name = "desktop"
@@ -120,6 +161,49 @@ args = ["--", "/usr/bin/cage", "-s", "-m", "extend", "--", "/opt/Allternit Deskt
 uid = 903
 gid = 903
 groups = ["44", "105", "29", "106"]
-env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "GDK_BACKEND=wayland", "XDG_DATA_DIRS=/usr/share", "GSETTINGS_BACKEND=memory", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1"]
+env = ["HOME=/state/desktop", "XDG_RUNTIME_DIR=/run/user/903", "XDG_SESSION_TYPE=wayland", "GDK_BACKEND=wayland", "XDG_DATA_DIRS=/usr/share", "GSETTINGS_BACKEND=memory", "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket", "WLR_RENDERER=pixman", "LIBSEAT_BACKEND=seatd", "LANG=C.UTF-8", "ALLTERNIT_OS_HOST=1", "ALLTERNIT_KERNEL_CHECK=enforce", "ALLTERNIT_AUTHORITY_SOCK=/run/allternit/authority.sock", "LOCAL_ENGINE_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_URL=http://127.0.0.1:8080", "ALLTERNIT_EMBED_MODEL=embedder"]
 restart = "on-failure"
-after = ["authority", "seatd", "dbus"]
+after = ["authority", "seatd", "dbus", "hwcheck"]
+
+# Step 158/161: the heal, improve and learn loops. uid/gid 904, supplementary group 903 only so it
+# can reach the two root:903 sockets (init.sock, events.sock); init checks the peer uid. /state/loops
+# and /state/inbox are created for it by init. Heal acts only through PID 1.
+[[service]]
+name = "loops"
+path = "/usr/lib/allternit/allternit-loops"
+args = ["run"]
+uid = 904
+gid = 904
+groups = ["903"]
+restart = "always"
+after = ["authority"]
+
+# Step 158/161: the fallback when the desktop keeps crashing. Not started at boot: PID 1 starts it
+# on `heal-desktop-fallback` and prints `heal: desktop fallback tty1`. Prints gizzi-code's version
+# first, then the TUI. Needs a VT (CONFIG_VT=y in the vm and pc kernels).
+[[service]]
+name = "recovery-tui"
+path = "/usr/bin/dash"
+args = ["-c", "/usr/bin/gizzi-code --version; exec /usr/bin/gizzi-code"]
+uid = 903
+gid = 903
+tty = "/dev/tty1"
+env = ["HOME=/state/desktop", "TERM=linux", "LANG=C.UTF-8"]
+restart = "on-failure"
+manual = true
+
+# Step 163 (CI only): the enforce probe (os/authority/src/probe.rs). uid 903 like the Desktop and its
+# allternit-api, so the authority's peer allow-lists are the real ones. On every image except a CI
+# image (allternit.ci=1, no /etc/allternit/release) that carries the CI seed
+# /run/esp/allternit/ci-enforce (written only by qemu-boot.sh --enforce on a throwaway disk copy) it
+# prints `enforce-probe: off` and exits. Otherwise: money DENY, approval_required, passcode, token
+# mint, redeem + act, replay DENY, chain verify, each a serial line.
+[[service]]
+name = "enforce-probe"
+path = "/usr/lib/allternit/authority"
+args = ["ci-enforce-probe"]
+uid = 903
+gid = 903
+env = ["HOME=/state/desktop"]
+restart = "never"
+after = ["authority", "desktop"]
