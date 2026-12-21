@@ -24,6 +24,8 @@ import {
   mintAutonomyPresenceProof,
   osInstallPresenceProof,
   osInstallTarget,
+  osPackDigest,
+  osPackPresenceProof,
   osUpdatePresenceProof,
   osUpdateVersion,
   mintPresenceProof,
@@ -335,6 +337,44 @@ describe('AllternitOS update presence proof (step 151a)', () => {
     const cancelled = await osUpdatePresenceProof({ secret: SECRET, version: '7', check: async () => ({ ok: false, reason: 'cancelled', detail: 'no' }) });
     expect(cancelled.kind).toBe('refused');
     const touch = await osUpdatePresenceProof({ secret: SECRET, version: '7', check: async () => ({ ok: true, method: 'touch-id' }) });
+    expect(touch.kind).toBe('no-proof');
+  });
+});
+
+describe('AllternitOS model pack presence proof (step 156a)', () => {
+  const OSP1 = `osp1.acct_0123456789abcdef.1800000000.1800000060.00112233445566778899aabbccddeeff.${'ab'.repeat(64)}`;
+  const DIGEST = 'ab'.repeat(32);
+
+  it('reads the digest from the person POST to start only', () => {
+    expect(osPackDigest('POST', '/api/v1/os/pack/start', body({ digest: DIGEST, optional: true }))).toBe(DIGEST);
+    for (const bad of [{ digest: DIGEST.toUpperCase() }, { digest: 'ab'.repeat(31) }, { digest: `${DIGEST}\n` }, { digest: 7 }, { digest: null }, {}]) {
+      expect(osPackDigest('POST', '/api/v1/os/pack/start', body(bad))).toBeNull();
+    }
+    expect(osPackDigest('GET', '/api/v1/os/pack/start', body({ digest: DIGEST }))).toBeNull();
+    expect(osPackDigest('POST', '/api/v1/os/pack/pause', body({ digest: DIGEST }))).toBeNull();
+    expect(osPackDigest('POST', '/api/v1/os/pack/start', undefined)).toBeNull();
+  });
+
+  it('asks for a proof bound to os.pack.install:<digest> and binds the HMAC half to the same value', async () => {
+    const seen: (string | undefined)[] = [];
+    const out = await osPackPresenceProof({
+      secret: SECRET,
+      digest: DIGEST,
+      check: async (_reason, bound) => { seen.push(bound); return { ok: true, method: 'os-passcode', osProof: OSP1 }; },
+      nowUnix: () => 1_800_000_000,
+    });
+    expect(seen).toEqual([`os.pack.install:${DIGEST}`]);
+    expect(out).toEqual({
+      kind: 'proof',
+      method: 'os-passcode',
+      proof: `${mintAutonomyPresenceProof(SECRET, 'POST', '/api/v1/os/pack/start', `os.pack.install:${DIGEST}`, 1_800_000_060)}~${OSP1}`,
+    });
+  });
+
+  it('refuses on cancel, and sends no proof without the device passcode', async () => {
+    const cancelled = await osPackPresenceProof({ secret: SECRET, digest: DIGEST, check: async () => ({ ok: false, reason: 'cancelled', detail: 'no' }) });
+    expect(cancelled.kind).toBe('refused');
+    const touch = await osPackPresenceProof({ secret: SECRET, digest: DIGEST, check: async () => ({ ok: true, method: 'touch-id' }) });
     expect(touch.kind).toBe('no-proof');
   });
 });

@@ -447,6 +447,64 @@ export function osUpdatePresenceRefusal(result: Extract<PresenceResult, { ok: fa
   );
 }
 
+// ─── AllternitOS model pack (step 156a) ───────────────────────────────────────
+// `POST /api/v1/os/pack/start {digest, optional?, accept_gated?}` downloads the model pack.
+// Same shape as the update: the device passcode prompt, an osp1 proof bound to
+// `os.pack.install:<digest>` (the manifest's sha256, 64 lowercase hex), and an HMAC half bound
+// to method POST, path /api/v1/os/pack/start and the same value (allternit-api pack.rs
+// presence_bound). Pause needs no proof.
+
+export const OS_PACK_START_PATH = '/api/v1/os/pack/start';
+const OS_PACK_DIGEST_RE = /^[0-9a-f]{64}$/;
+
+/** The bound value for a pack install of manifest `digest` (allternit-api pack.rs presence_bound). */
+export function osPackBound(digest: string): string {
+  return `os.pack.install:${digest}`;
+}
+
+/** The digest when this is the person's POST to the start route with a valid digest, else null. */
+export function osPackDigest(method: string, pathname: string, body: ArrayBuffer | undefined): string | null {
+  if (method.toUpperCase() !== 'POST' || pathname !== OS_PACK_START_PATH || !body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as { digest?: unknown };
+    return typeof parsed.digest === 'string' && OS_PACK_DIGEST_RE.test(parsed.digest) ? parsed.digest : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run the device passcode prompt for a model pack install and mint the bound header value. */
+export async function osPackPresenceProof(input: {
+  secret: string;
+  digest: string;
+  check?: (reason: string, bound?: string) => Promise<PresenceResult>;
+  nowUnix?: () => number;
+}): Promise<AutonomyPresenceOutcome> {
+  const bound = osPackBound(input.digest);
+  const check = input.check ?? checkUserPresence;
+  const result = await check('download the AllternitOS model pack', bound);
+  if (!result.ok) {
+    return result.reason === 'unavailable' ? { kind: 'no-proof', detail: result.detail } : { kind: 'refused', result };
+  }
+  if (result.method !== 'os-passcode') return { kind: 'no-proof', detail: 'Downloading the model pack needs the device passcode.' };
+  const expires = (input.nowUnix ?? (() => Math.floor(Date.now() / 1000)))() + PRESENCE_TTL_SECS;
+  const proof = mintAutonomyPresenceProof(input.secret, 'POST', OS_PACK_START_PATH, bound, expires);
+  return { kind: 'proof', method: result.method, proof: withOsPersonProof(proof, result) };
+}
+
+/** The refusal the window gets when the person did not enter the passcode for a model pack download. */
+export function osPackPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: 'presence_not_confirmed',
+      message: `${result.detail} Nothing was downloaded.`,
+      presence: result.reason,
+    }),
+    { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
+  );
+}
+
 /** The refusal the window gets when the person did not enter the passcode for an install. */
 export function osInstallPresenceRefusal(result: Extract<PresenceResult, { ok: false }>): Response {
   return new Response(

@@ -578,9 +578,57 @@ passcode prompt, and the proof binds their approval to the exact manifest they w
 different or later manifest needs a new approval. `switch` needs no proof: it only re-activates a
 slot whose manifest was already admitted and whose signature it checks again; it is root only.
 
-Not yet wired (later steps): an init.sock verb for `allternit-pack` (allternit-api runs as uid 903
-and cannot write `/state/models`), allternit-api's `os.pack.install` presence binding (156a), the
-Models onboarding step (156b), and the model service reading `registry.json` (155).
+### Pack routes and the init.sock `pack` verb (step 156a)
+
+allternit-api (uid 903) cannot write `/state/models`, so a pack install runs as root through PID 1,
+the same way an update does. Routes (`cmd/allternit-api/src/os_host/pack.rs`, mounted with the other
+`/api/v1/os/*` routes on the OS image only):
+
+- `GET /api/v1/os/pack`: 200 `{ supported, manifest, manifest_error, active, target_slot, slots,
+  progress, job }`. `manifest` is `allternit-pack verify --json` (`name, version, digest, action,
+  models[]` with each model's `name, roles, file, licence, gated, source, sha256, size, resident,
+  optional, verified`) plus `installed` and, per model, `downloaded_bytes` and `state`
+  (`missing|partial|ready`); `null` with `manifest_error` when the manifest does not verify.
+  `active` is the registry (`active, previous, switched_at, pack`) or `null`. `progress` is
+  `{ total_bytes, downloaded_bytes }` for the target slot (optional models count only when the
+  running job asked for them). `job` is `{ state: idle|running|paused|done|failed, digest, optional,
+  started_at, finished_at, log, error: { code, message } | null }`. Read-only, no proof: the
+  manifest comes from running `verify --json` as uid 903 (`/etc/allternit/pack` is world-readable),
+  progress from `/state/models`, which init creates 0755 and `allternit-pack` fills with 0755
+  directories and world-readable files.
+- `POST /api/v1/os/pack/start` `{ digest, optional?, accept_gated? }`: human-only. Needs
+  `X-Allternit-Presence-Proof: v1.<expires>.<hmac>~osp1...` bound to `os.pack.install:<digest>`
+  (Desktop main mints it from the digest in the body). 202 `{ accepted, digest, optional,
+  receipt_id }`, then poll `GET`. 400 `invalid_digest`, 403 `person_required` / `presence_invalid`,
+  409 `busy`, 501 `unsupported`. Every refusal writes a signed receipt. A job ends `failed` with
+  `error.code` `authority_refused`, `insufficient_disk`, `pack_refused` or `pack_failed`.
+- `POST /api/v1/os/pack/pause`: 200 `{ paused: true }`; 409 `not_running`; 501 `unsupported`.
+  No proof. **Resume = `start` again** (a fresh passcode proof): the fetch continues from the
+  `.part` files with HTTP Range.
+
+init.sock verbs (`control.rs`):
+
+```text
+pack <digest> <osp1 person proof> [optional] [gated]\n   (no fd)
+  reply: ok | denied | unknown | busy | unsupported | failed <reason>
+  after ok: "log <pack stdout line>" per line, then "exit <code>" | "exit signal <n>"
+pack-pause\n
+  reply: ok (SIGTERM sent to the running pack job) | idle | denied | unknown
+```
+
+`<digest>` is 64 lowercase hex; the proof is bound to `os.pack.install:<digest>`; `optional` adds the
+ASR/TTS models; `gated` records that the person accepted the gated models' terms. PID 1 runs
+`/usr/lib/allternit/allternit-pack install --expect-digest <digest> --person-proof-fd N [--optional]
+[--accept-gated]` as root through the shared `run_job`, so install, update and pack are mutually
+`busy`. `pack-pause` only signals a pack job (never an install or update); the paused job's
+connection ends `exit signal 15`, and allternit-api reads that as `paused` (not `failed`) when it
+asked for the pause. There is no `pack-switch` verb yet: rollback (`allternit-pack switch`) has no
+caller before step 157. Desktop main mints the bound proof for `POST /api/v1/os/pack/start`
+(`presence.ts`, `osPackPresenceProof`).
+
+Not yet wired (later steps): putting `allternit-pack` at `/usr/lib/allternit/` and the signed
+manifest at `/etc/allternit/pack/` in the image (with step 155), the Models onboarding step and
+Control Center status (156b), and the model service reading `registry.json` (155).
 
 ## Build the image
 

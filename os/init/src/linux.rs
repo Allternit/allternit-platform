@@ -275,6 +275,11 @@ fn prepare_run_dirs(cfg: &Config) {
             }
         }
     }
+    // Model pack root (step 156a): allternit-pack (root) fills it, the model service (901) and
+    // allternit-api (903) read it, so it is world-traversable 0755 like the pack's own dirs.
+    if std::path::Path::new("/state").is_dir() && std::fs::create_dir_all("/state/models").is_ok() {
+        unsafe { libc::chmod(cstr("/state/models").as_ptr(), 0o755) };
+    }
     // Shell home on the state partition, if present.
     if let Some(s) = cfg.services.iter().find(|s| s.name == "shell") {
         if let Some((_, home)) = s.env.iter().find(|(k, _)| k == "HOME") {
@@ -419,7 +424,7 @@ fn set_action(r: Request) {
         Request::Reboot => ACT_REBOOT,
         Request::Suspend => ACT_SUSPEND,
         // Never a power action; handle_control runs it on its own thread.
-        Request::Install { .. } | Request::Update { .. } => return,
+        Request::Install { .. } | Request::Update { .. } | Request::Pack { .. } | Request::PackPause => return,
     };
     ACTION.store(a, Ordering::SeqCst);
 }
@@ -607,6 +612,8 @@ fn handle_control(s: UnixStream) {
     match act {
         Some(Request::Install { disk, proof }) => start_install(s, disk, proof, fd),
         Some(Request::Update { channel, version, proof }) => start_update(s, channel, version, proof),
+        Some(Request::Pack { digest, proof, optional, accept_gated }) => start_pack(s, digest, proof, optional, accept_gated),
+        Some(Request::PackPause) => pause_pack(&s),
         Some(r) => {
             send_line(&s, reply);
             log(&format!("control request {r:?}"));
@@ -708,6 +715,50 @@ fn start_update(s: UnixStream, channel: String, version: String, proof: String) 
         let label = format!("update {channel} {version}");
         run_job(&s, &label, control::UPDATE_BIN, &proof, None, |_, qfd| control::update_args(&channel, &version, qfd));
     });
+}
+
+/// True while the running root job is a pack job (so `pack-pause` never stops an install or update).
+static PACK_JOB: AtomicBool = AtomicBool::new(false);
+
+/// The pack verb (step 156a): same one-root-job slot as install and update, no fd.
+fn start_pack(s: UnixStream, digest: String, proof: String, optional: bool, accept_gated: bool) {
+    let runnable = std::fs::metadata(control::PACK_BIN)
+        .map(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+        .unwrap_or(false);
+    if !runnable {
+        send_line(&s, "unsupported");
+        return;
+    }
+    if INSTALL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        send_line(&s, "busy");
+        return;
+    }
+    PACK_JOB.store(true, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let _slot = InstallSlot;
+        let label = format!("pack {digest}");
+        run_job(&s, &label, control::PACK_BIN, &proof, None, |_, qfd| control::pack_args(&digest, optional, accept_gated, qfd));
+        PACK_JOB.store(false, Ordering::SeqCst);
+    });
+}
+
+/// `pack-pause`: SIGTERM the running pack job. The `pack` connection then ends `exit signal 15`;
+/// the partial files stay and a new `pack` request resumes from them.
+fn pause_pack(s: &UnixStream) {
+    if !PACK_JOB.load(Ordering::SeqCst) {
+        send_line(s, "idle");
+        return;
+    }
+    let pid = INSTALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|r| r.exit.is_none()).map(|r| r.pid);
+    match pid {
+        Some(pid) if pid > 1 => {
+            // SAFETY: plain kill(2) on the pid of the child this process spawned and still holds.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            log(&format!("pack-pause: SIGTERM to pid {pid}"));
+            send_line(s, "ok");
+        }
+        _ => send_line(s, "idle"),
+    }
 }
 
 /// Run allternit-install as root with the passphrase fd from the client and the person proof

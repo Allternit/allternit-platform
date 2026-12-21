@@ -44,6 +44,8 @@ pub const DESKTOP_UID: u32 = 903;
 pub const INSTALL_BIN: &str = "/usr/bin/allternit-install";
 /// The updater PID 1 runs for the update verb (it lives in the slot image).
 pub const UPDATE_BIN: &str = "/usr/lib/allternit/allternit-update";
+/// The model pack tool PID 1 runs for the pack verb (it lives in the slot image).
+pub const PACK_BIN: &str = "/usr/lib/allternit/allternit-pack";
 /// Longest request line (the proof is about 230 bytes).
 pub const MAX_LINE: usize = 1024;
 const MAX_PROOF: usize = 512;
@@ -57,6 +59,15 @@ pub enum Request {
     Install { disk: String, proof: String },
     /// Fetch release `version` of `channel` into the inactive slot (no fd).
     Update { channel: String, version: String, proof: String },
+    /// Fetch and switch to the model pack with manifest `digest` (no fd).
+    Pack { digest: String, proof: String, optional: bool, accept_gated: bool },
+    /// Stop the running pack job (SIGTERM); the download resumes with a new `pack`.
+    PackPause,
+}
+
+/// A manifest digest: 64 lowercase hex.
+pub fn valid_digest(d: &str) -> bool {
+    d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// A release channel name: `[a-z0-9._-]`, 1-32 bytes, not starting with `.` or `-`.
@@ -91,7 +102,27 @@ pub fn parse_line(line: &str) -> Option<Request> {
         "poweroff" => return Some(Request::Poweroff),
         "reboot" => return Some(Request::Reboot),
         "suspend" => return Some(Request::Suspend),
+        "pack-pause" => return Some(Request::PackPause),
         _ => {}
+    }
+    if let Some(rest) = line.strip_prefix("pack ") {
+        let parts: Vec<&str> = rest.split(' ').collect();
+        let (digest, proof, flags) = match parts.as_slice() {
+            [d, p, flags @ ..] if flags.len() <= 2 => (*d, *p, flags),
+            _ => return None,
+        };
+        if !valid_digest(digest) || !valid_proof(proof) {
+            return None;
+        }
+        let (mut optional, mut accept_gated) = (false, false);
+        for f in flags {
+            match *f {
+                "optional" if !optional => optional = true,
+                "gated" if !accept_gated => accept_gated = true,
+                _ => return None,
+            }
+        }
+        return Some(Request::Pack { digest: digest.to_string(), proof: proof.to_string(), optional, accept_gated });
     }
     let mut it = line.split(' ');
     match (it.next(), it.next(), it.next(), it.next(), it.next()) {
@@ -148,6 +179,18 @@ pub fn update_args(channel: &str, version: &str, proof_fd: i32) -> Vec<String> {
         "--person-proof-fd".into(),
         proof_fd.to_string(),
     ]
+}
+
+/// The pack tool's argv after the binary: the proof is a descriptor number, never the secret.
+pub fn pack_args(digest: &str, optional: bool, accept_gated: bool, proof_fd: i32) -> Vec<String> {
+    let mut v: Vec<String> = vec!["install".into(), "--expect-digest".into(), digest.into(), "--person-proof-fd".into(), proof_fd.to_string()];
+    if optional {
+        v.push("--optional".into());
+    }
+    if accept_gated {
+        v.push("--accept-gated".into());
+    }
+    v
 }
 
 /// The last reply line for an installer that exited with `code`, or was killed by `signal`.
@@ -228,6 +271,34 @@ mod tests {
         }
         assert_eq!(answer(902, &format!("update stable 7 {PROOF}")), ("denied", None));
         assert_eq!(update_args("stable", "7", 5), ["--fetch", "stable", "--expect-version", "7", "--person-proof-fd", "5"]);
+    }
+
+    #[test]
+    fn parses_pack_and_pause() {
+        let d = "ab".repeat(32);
+        let want = |optional, accept_gated| Some(Request::Pack { digest: d.clone(), proof: PROOF.into(), optional, accept_gated });
+        assert_eq!(parse_line(&format!("pack {d} {PROOF}\n")), want(false, false));
+        assert_eq!(parse_line(&format!("pack {d} {PROOF} optional")), want(true, false));
+        assert_eq!(parse_line(&format!("pack {d} {PROOF} gated optional")), want(true, true));
+        assert_eq!(parse_line("pack-pause\n"), Some(Request::PackPause));
+        for bad in [
+            format!("pack {} {PROOF}", "AB".repeat(32)),
+            format!("pack {} {PROOF}", "ab".repeat(31)),
+            format!("pack {d}"),
+            format!("pack {d} {PROOF} extra"),
+            format!("pack {d} {PROOF} optional optional"),
+            format!("pack {d} {PROOF} optional gated gated"),
+            format!("pack {d}  {PROOF}"),
+            format!("pack {d} v1.1800000060.abcd"),
+            "pack-pause now".to_string(),
+            "pack".to_string(),
+        ] {
+            assert_eq!(parse_line(&bad), None, "{bad}");
+        }
+        assert_eq!(answer(902, "pack-pause"), ("denied", None));
+        assert_eq!(answer(902, &format!("pack {d} {PROOF}")), ("denied", None));
+        assert_eq!(pack_args(&d, false, false, 5), ["install", "--expect-digest", d.as_str(), "--person-proof-fd", "5"]);
+        assert_eq!(pack_args(&d, true, true, 6)[5..], ["--optional", "--accept-gated"]);
     }
 
     #[test]

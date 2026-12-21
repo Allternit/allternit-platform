@@ -57,7 +57,7 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, osInstallPresenceProof, osInstallPresenceRefusal, osInstallTarget, osUpdatePresenceProof, osUpdatePresenceRefusal, osUpdateVersion, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, osInstallPresenceProof, osInstallPresenceRefusal, osInstallTarget, osPackDigest, osPackPresenceProof, osPackPresenceRefusal, osUpdatePresenceProof, osUpdatePresenceRefusal, osUpdateVersion, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
 import { createOsAccounts, machineIdFromSession, OS_ACCOUNT_IPC, toRendererCreate, toRendererVerify } from './os-accounts.js';
 import { createAuthorityClient } from './os-authority-client.js';
 import { officeEngineManager } from './office-engine-manager.js';
@@ -3554,6 +3554,21 @@ app.whenReady().then(async () => {
         }
         if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
         else log.info(`[Protocol] OS update sent without a presence proof: ${outcome.detail}`);
+      }
+
+      // Step 156a: downloading the model pack (POST /api/v1/os/pack/start from the person
+      // window, OS host). Same flow: passcode prompt, osp1 proof bound to
+      // os.pack.install:<digest> (the digest in the request body), HMAC half bound to the same.
+      const packDigest = personWindow && isOsHost() ? osPackDigest(request.method, url.pathname, requestBody) : null;
+      const packSecret = packDigest ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (packDigest && packSecret) {
+        const outcome = await osPackPresenceProof({ secret: packSecret, digest: packDigest });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] OS model pack refused: presence ${outcome.result.reason}`);
+          return osPackPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] OS model pack sent without a presence proof: ${outcome.detail}`);
       }
 
       deleteCheck();
