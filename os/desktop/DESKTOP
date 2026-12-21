@@ -1,11 +1,11 @@
 # AllternitOS Desktop pin (plan step 120, D1). Read by fetch.sh; KEY=VALUE lines, not sourced.
 # The image consumes the released Linux Desktop build; nothing is compiled.
-# Checked 2026-12-19 (step 110 (d)). 2026-12-20 (step 127): v1.1.35, the first release with the OS host (#3951).
-VERSION=v1.1.35
-NAME=Allternit-Desktop-1.1.35-amd64.deb
-URL=https://github.com/Allternit/desktop/releases/download/v1.1.35/Allternit-Desktop-1.1.35-amd64.deb
-SIZE=697218760
-SHA256=a2b2e34bf4576d7e8f0da34c4b634fc8e0daac64c82ca49e1e93dc0b5ce6edbd
+# Step 127. Desktop v1.1.36 skips the standard startup wizard in OS host mode.
+VERSION=v1.1.36
+NAME=Allternit-Desktop-1.1.36-amd64.deb
+URL=https://github.com/Allternit/desktop/releases/download/v1.1.36/Allternit-Desktop-1.1.36-amd64.deb
+SIZE=697523180
+SHA256=20358d196e44b3832e83fccaa3651696f9aca1f45ee7b191f8aacddcb4872a5c
 # Install dir inside the deb (contains a space; always quote) and its binary.
 INSTALL_DIR=opt/Allternit Desktop
 BINARY=allternit

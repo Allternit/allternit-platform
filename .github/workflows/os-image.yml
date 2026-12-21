@@ -35,9 +35,8 @@ name: os-image
 # (os/userland/resolve.sh), fetches the pinned Desktop .deb and gizzi-code (os/desktop/fetch.sh,
 # the .deb cached by its sha256), builds `mkimage --desktop` under /mnt, and boots it in QEMU with
 # virtio-vga + virtio keyboard/tablet and a QMP socket (qemu-boot.sh --desktop). It gates on
-# READY and on the QMP screendump d2-screendump.png having more than 64 distinct colours (the
-# Desktop window under cage). "desktop: window shown" is reported, not gated, until the Desktop
-# release from plan step 124 is pinned (step 127). Step 141 adds the hardware gates: the image is built
+# READY, the complete main-process window marker and more than 64 distinct colours
+# on each QMP screendump after wake. Step 141 adds the hardware gates: the image is built
 # with --ci (init suspends once 10 s after READY), QEMU gets intel-hda + hda-duplex, a two-head
 # virtio-vga and an swtpm TPM 2.0; the job gates on power: resumed (QMP system_wakeup), both
 # screendumps non-blank, the four hw: lines and, last, init: power key (QMP system_powerdown). The boot and boot-pc jobs are unchanged by it.
@@ -567,7 +566,9 @@ jobs:
         if: always()
         run: |
           grep -E 'new xdg_surface|xdg_toplevel|\[cage\]|seatd|libseat|dbus-daemon' "$AOS/image/serial-desktop.log" | head -40 || true
-          if grep -F 'desktop: window shown' "$AOS/image/serial-desktop.log"; then
+          # Match the main process line only, allowing the serial console's CRLF.
+          # A renderer message prefixed with "d2: " must never satisfy this gate.
+          if grep -Ex $'desktop: window shown\r?' "$AOS/image/serial-desktop.log"; then
             echo "desktop: window shown = yes"
           else
             echo "::error::desktop: window shown missing: the Desktop never mapped its OS host window under cage"
