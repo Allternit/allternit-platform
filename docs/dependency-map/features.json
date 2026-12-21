@@ -822,7 +822,7 @@
       "label": "Speech: conversation and dictation",
       "product": "product:voice",
       "status": "building",
-      "description": "Talk to agents by voice on any device, with full-screen, docked and floating voice controls.",
+      "description": "Dictate into a draft, choose local listening and spoken replies, or process Telegram, WhatsApp and Discord voice notes on an enabled account runtime.",
       "touches": [
         "allternit-ai/src/components/voice",
         "allternit-ai/src/lib/voice",
@@ -837,10 +837,31 @@
         "allternit/services/voice-tts",
         "allternit/contracts/speech",
         "allternit/services/voice/src/session/speech.rs",
+        "allternit/cmd/allternit-api/src/channel_speech.rs",
+        "allternit/cmd/allternit-api/src/channel_attachments.rs",
+        "allternit/cmd/allternit-api/src/channel_gateway.rs",
+        "allternit/cmd/allternit-api/src/channel_discord_app.rs",
+        "allternit/cmd/allternit-api/src/channel_whatsapp_app.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/discord_app.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/whatsapp_es.rs",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Services/DictationController.swift",
+        "allternit/surfaces/docs/surfaces/speech.mdx",
+        "allternit/cmd/allternit-api/src/channel_transports.rs",
+        "allternit/cmd/gizzi-code/src/runtime/speech",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/services/localReplies.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/voice",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/screens/REPL.tsx",
+        "allternit-ai/src/views/chat/useComposerVoice.ts",
+        "allternit-ai/src/components/settings/VoiceSettingsPanel.tsx",
         "allternit-ai/src/lib/speech",
         "allternit/surfaces/docs/guides/speech.mdx"
       ],
       "decisions": [
+        {
+          "on": "2026-12-19",
+          "note": "Draft change. Six conversation combinations preserve explicit listening consent. Local retry is bounded. Telegram, WhatsApp and Discord require opt-in per binding."
+        },
         {
           "on": "2026-10-02",
           "note": "Light-standard plan approved: speech runs in the Rust voice service on any device; cloud voice runs on the standby server."

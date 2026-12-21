@@ -77,7 +77,7 @@ async fn discord_app_webhook(axum::extract::State(state): axum::extract::State<A
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "discord_not_configured" }))).into_response();
     };
     // Recorded before the queue hears back (it redelivers on an error); the bot turns run after.
-    crate::channel_transports::accept_and_ack(&state, &acct, tx, events, Default::default()).await
+    crate::channel_transports::accept_and_ack(&state, &acct, tx, events, crate::channel_attachments::inbound_files("discord", &envelope)).await
 }
 
 /// One cloud envelope as the "@name text" message `route_inbound` understands.
@@ -94,7 +94,7 @@ fn envelope_events(db: &DbHandle, env: &Value) -> Vec<Inbound> {
     } else if let Some(bot) = s("replyToMessageId").and_then(|m| bot_of_message(db, &m)) {
         text = format!("@{} {text}", clean(&bot));
     }
-    if text.is_empty() {
+    if text.is_empty() && crate::channel_attachments::discord_note(env).is_none() {
         return vec![];
     }
     vec![Inbound {
@@ -290,6 +290,15 @@ pub fn rewrite(db: &DbHandle, acct: &Account, bots: &[MemberBot], e: &Inbound) -
 
 #[async_trait]
 impl ChannelTransport for DiscordAppTransport {
+    async fn voice_clip(&self, channel: &str, url: &str) -> Option<Vec<u8>> {
+        crate::channel_attachments::discord_download(self.http.as_ref(),channel,url).await
+    }
+    async fn post_voice(&self, out: &Outbound, clip: &crate::channel_files::ChannelFile) -> Result<Receipt, PostError> {
+        let parts = CardParts { components: Value::Null, files: vec![crate::channel_files::ChannelFile {
+            filename:clip.filename.clone(), mime:clip.mime.clone(), data:clip.data.clone()
+        }] };
+        self.send_via_cloud(out,Some(&parts)).await
+    }
     fn provider(&self) -> &'static str {
         "discord"
     }
@@ -391,8 +400,10 @@ const COMPONENTS_V2: u64 = 1 << 15;
 
 impl CardParts {
     fn add_to(&self, body: &mut Value) {
-        body["components"] = self.components.clone();
-        body["flags"] = json!(COMPONENTS_V2);
+        if !self.components.is_null() {
+            body["components"] = self.components.clone();
+            body["flags"] = json!(COMPONENTS_V2);
+        }
         if !self.files.is_empty() {
             body["files"] = json!(crate::channel_files::to_json(&self.files));
         }

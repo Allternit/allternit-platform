@@ -143,6 +143,7 @@ struct ComposerView: View {
     @State private var deckSheetActive = false
     /// Dictation (C3): the mic left of the voice button.
     @StateObject private var dictation = DictationController()
+    @State private var dictationOriginal = ""
     @State private var dictationBase = ""
     /// The Undo dictation pill shows after dictation stops with words in.
     @State private var showsUndoDictation = false
@@ -364,6 +365,9 @@ struct ComposerView: View {
                     }
             }
 
+            if !isTerminal {
+                DraftAudioRecovery(dictation: dictation, inputText: inputText, dictationBase: dictationBase, dictationOriginal: dictationOriginal)
+            }
             if dictation.isRecording, !isTerminal {
                 DictationPanel(
                     onCancel: cancelDictation,
@@ -432,6 +436,8 @@ struct ComposerView: View {
         .animation(reduceMotion ? nil : Motion.deck, value: deckCollapsed)
         .animation(reduceMotion ? nil : DeckMotion.animation, value: deck)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: dictation.isRecording)
+        .onDisappear { dictation.stop() }
+        .onChange(of: sessionId) { _, _ in dictation.stop() }
         .onChange(of: dictation.isRecording) { _, recording in
             if recording {
                 showsUndoDictation = false
@@ -1073,8 +1079,9 @@ struct ComposerView: View {
         if dictation.isRecording {
             dictation.stop()
         } else {
+            dictationOriginal = inputText
             dictationBase = inputText.isEmpty || inputText.hasSuffix(" ") ? inputText : inputText + " "
-            Task { await dictation.start() }
+            Task { await dictation.start(keepForRetry: true) }
         }
     }
 
@@ -2571,6 +2578,28 @@ private struct ChatCodeCover: View {
                          selectedSessionId: $sessionId, onChatLink: link)
                 .environmentObject(codeMode)
                 .onAppear { sessionId = resumeId }
+        }
+    }
+}
+
+struct DraftAudioRecovery: View {
+    @ObservedObject var dictation: DictationController
+    let inputText: String
+    let dictationBase: String
+    let dictationOriginal: String
+
+    var body: some View {
+        if dictation.canRetry {
+            HStack {
+                Button("Retry locally") { dictation.retry() }
+                    .disabled(inputText != dictationBase + dictation.transcript &&
+                              !(dictation.transcript.isEmpty && inputText == dictationOriginal))
+                Button("Discard audio") { dictation.discardRetry() }
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(300))
+                if !Task.isCancelled { dictation.discardRetry() }
+            }
         }
     }
 }

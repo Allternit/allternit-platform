@@ -166,6 +166,21 @@
       "device",
       "system"
     ],
+    "openai-stt": [
+      "openai-stt",
+      "device",
+      "system"
+    ],
+    "openai-elevenlabs": [
+      "openai-elevenlabs",
+      "device",
+      "system"
+    ],
+    "openai-tts": [
+      "openai-tts",
+      "device",
+      "system"
+    ],
     "elevenlabs": [
       "elevenlabs",
       "device",

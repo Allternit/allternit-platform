@@ -161,7 +161,37 @@ internal object LocalModels {
  * [start]. Downloads the listening pack first when it isn't on the phone yet ("Downloading the voice model…", iOS
  * VoiceModeViewModel), with progress in [status].
  */
-class LocalListener(private val context: Context) : VoiceListener {
+class LocalListener(private val context: Context, private val draft: Boolean = false) : VoiceListener {
+    private var failed: FloatArray? = null
+    var canRetry by mutableStateOf(false)
+        private set
+
+    fun discardRetry() {
+        failed = null
+        canRetry = false
+    }
+
+    fun retry() {
+        if (isRecording) return
+        val samples = failed ?: return
+        discardRetry()
+        val mine = ++session
+        errorMessage = null
+        isRecording = true
+        running = true
+        thread(name = "draft-retry", isDaemon = true) {
+            val text = runCatching {
+                VoicePackManager.listening.listeningPaths(context)?.let { LocalModels.transcribe(it, samples).trim() }
+            }.getOrNull()
+            main.post {
+                if (!live(mine)) return@post
+                if (text.isNullOrEmpty()) errorMessage = "Local retry failed. Record again."
+                else transcript = (transcript + " " + text).trim()
+                stop()
+            }
+        }
+    }
+
     override var transcript by mutableStateOf("")
         private set
     override var isRecording by mutableStateOf(false)
@@ -179,6 +209,7 @@ class LocalListener(private val context: Context) : VoiceListener {
 
     override fun start() {
         if (isRecording) return
+        discardRetry()
         errorMessage = null
         transcript = ""
         if (!hasMicPermission(context)) {
@@ -197,6 +228,7 @@ class LocalListener(private val context: Context) : VoiceListener {
     }
 
     override fun stop() {
+        discardRetry()
         running = false
         micLevel = 0f
         if (isRecording) {
@@ -274,12 +306,25 @@ class LocalListener(private val context: Context) : VoiceListener {
                 while (!vad.empty()) {
                     val segment = vad.front().samples
                     vad.pop()
-                    val text = LocalModels.transcribe(paths, segment).trim()
+                    val text = if (!draft) LocalModels.transcribe(paths, segment).trim()
+                        else runCatching { LocalModels.transcribe(paths, segment).trim() }.getOrNull().orEmpty()
+                    if (draft && text.isEmpty()) {
+                        main.post {
+                            if (!live(mine)) return@post
+                            stop()
+                            errorMessage = "Couldn't transcribe this phrase."
+                            if (segment.size in 1..(20 * SAMPLE_RATE)) {
+                                failed = segment
+                                canRetry = true
+                            }
+                        }
+                        return
+                    }
                     lastSegmentEnd = samples
                     if (text.isEmpty()) continue
                     texts.add(text)
                     val joined = texts.joinToString(" ")
-                    main.post { if (session == mine) transcript = joined }
+                    main.post { if (live(mine)) transcript = joined }
                 }
                 val silentMs = ms(samples - lastSegmentEnd)
                 // iOS turn rule: 700 ms after the last speech, the first 300 of which the VAD already waited.

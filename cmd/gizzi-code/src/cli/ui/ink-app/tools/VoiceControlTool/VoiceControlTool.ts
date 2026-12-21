@@ -2,11 +2,9 @@
  * voice_control in the Gizzi TUI (G7, PR9). Same id, input schema and
  * description as the runtime builtin (runtime/tools/builtins/voice-control.ts),
  * enabled while that module's `available` is true and voice dictation is on
- * (`/voice`), since TUI voice is push-to-talk dictation only.
+ * (`/voice`), for push-to-talk dictation.
  *
- * Only end_call applies here: it stops a recording in progress. The TUI has no
- * spoken output, language or speed, so reply mode, language and speed are
- * applied in the apps only and the result says so.
+ * Only end_call applies here: it stops a recording in progress. Spoken playback requires a user command.
  */
 import { available } from '@/runtime/tools/builtins/voice-control'
 import { VOICE_CONTROL_TOOL_ID, VoiceControlInput } from '@/runtime/primitives/gap-types'
@@ -20,9 +18,9 @@ type InputSchema = typeof VoiceControlInput
 type Output = { ok: boolean; message: string }
 
 const APPS_ONLY: Record<string, string> = {
-  set_language: 'Language is applied in the apps only: terminal voice has no spoken output.',
-  set_speed: 'Speed is applied in the apps only: terminal voice has no spoken output.',
-  set_reply_mode: 'Reply mode is applied in the apps only: terminal replies are always text.',
+  set_language: 'Language is controlled in the apps.',
+  set_speed: 'Speed is controlled in the apps.',
+  set_reply_mode: 'Use /voice tts or /voice text in this terminal to choose reply playback.',
 }
 
 export const VoiceControlTool = buildTool({

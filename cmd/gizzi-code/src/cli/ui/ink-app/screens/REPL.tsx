@@ -34,6 +34,7 @@ import { useTerminalNotification } from '../ink/useTerminalNotification';
 import { hasCursorUpViewportYankBug } from '../ink/terminal';
 import { createFileStateCacheWithSizeLimit, mergeFileStateCaches, READ_FILE_STATE_CACHE_SIZE } from '../utils/fileStateCache';
 import { isChatEnded, CHAT_ENDED_NOTICE } from '../tools/EndConversationTool/EndConversationTool.js';
+import { playReply, stopPlayback } from '../services/localReplies.js';
 import { updateLastInteractionTime, getLastInteractionTime, getOriginalCwd, getProjectRoot, getSessionId, switchSession, setResumeHandler, setCostStateForRestore, getTurnHookDurationMs, getTurnHookCount, resetTurnHookDuration, getTurnToolDurationMs, getTurnToolCount, resetTurnToolDuration, getTurnClassifierDurationMs, getTurnClassifierCount, resetTurnClassifierDuration, getCwdState } from '../bootstrap/state';
 import { asSessionId, asAgentId } from '../types/ids';
 import { logForDebugging } from '../utils/debug';
@@ -2928,7 +2929,16 @@ export function REPL({
       });
     }, onStreamingText);
   }, [setMessages, setResponseLength, setStreamMode, setStreamingToolUses, setStreamingThinking, onStreamingText]);
+  useEffect(() => () => stopPlayback(), [getSessionId()]);
   const onQueryImpl = useCallback(async (messagesIncludingNewMessages: MessageType[], newMessages: MessageType[], abortController: AbortController, shouldQuery: boolean, additionalAllowedTools: string[], mainLoopModelParam: string, effort?: EffortValue) => {
+    stopPlayback();
+    const replySession = getSessionId();
+    const readReply = (text: string) => {
+      if (abortController.signal.aborted || !shouldQuery || !newMessages.some(m => m.type === 'user' && !m.isMeta)) return;
+      void playReply(replySession, text, () => addNotification({
+        key: 'local-reply', priority: 'high', text: 'Could not play reply. Check local Speech and ffplay.'
+      }));
+    };
     // Prepare IDE integration for new prompt. Read mcpClients fresh from
     // store — useManageMCPConnections may have populated it since the
     // render that captured this closure (same pattern as computeTools).
@@ -3104,11 +3114,13 @@ export function REPL({
           const toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }> = [];
           let hasError = false;
 
+          let spokenText = '';
           try {
             for await (const chunk of harnessInstance.stream(request)) {
               switch (chunk.type) {
                 case 'text':
                   if (chunk.text) {
+                    if (spokenText.length <= 960) spokenText += chunk.text;
                     setResponseLength(prev => prev + chunk.text!.length);
                     onStreamingText(current => (current || '') + chunk.text!);
                   }
@@ -3184,6 +3196,7 @@ export function REPL({
           }
           // No tool calls → turn complete
           if (toolCalls.length === 0) {
+            readReply(spokenText);
             turnComplete = true;
             break;
           }
@@ -3241,6 +3254,7 @@ export function REPL({
     }
 
     // Legacy query path (fallback or when harness is disabled)
+    let finalReply = "";
     for await (const event of query({
       messages: messagesIncludingNewMessages,
       systemPrompt,
@@ -3250,6 +3264,11 @@ export function REPL({
       toolUseContext,
       querySource: getQuerySourceForREPL()
     })) {
+      if (event.type === 'assistant') {
+        const blocks = event.message.content;
+        finalReply = ('isApiErrorMessage' in event && event.isApiErrorMessage) || blocks.some(b => b.type === 'tool_use') ? '' :
+          blocks.map(b => b.type === 'text' ? b.text : '').join(' ');
+      }
       onQueryEvent(event);
     }
     if (feature('PET')) {
@@ -3300,6 +3319,7 @@ export function REPL({
     // Log query profiling report if enabled
     logQueryProfileReport();
 
+    readReply(finalReply);
     // Signal that a query turn has completed successfully
     await onTurnComplete?.(messagesRef.current);
   }, [initialMcpClients, resetLoadingState, getToolUseContext, toolPermissionContext, setAppState, customSystemPrompt, onTurnComplete, appendSystemPrompt, canUseTool, mainThreadAgentDefinition, onQueryEvent, sessionTitle, titleDisabled]);

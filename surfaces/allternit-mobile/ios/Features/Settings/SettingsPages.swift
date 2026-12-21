@@ -532,6 +532,9 @@ struct VoiceSettingsPage: View {
         switch route {
         case .automatic: return "Automatic (recommended)"
         case .device: return "This device"
+        case .openaiSTT: return "OpenAI listening only"
+        case .openaiEleven: return "OpenAI listening and ElevenLabs replies"
+        case .openaiTTS: return "OpenAI replies only"
         case .openai: return "Your own OpenAI"
         case .elevenlabs: return "Your own ElevenLabs"
         }
@@ -541,6 +544,9 @@ struct VoiceSettingsPage: View {
         switch route {
         case .automatic: return "Voice runs on this phone. The voice model downloads once; until it's ready, the iPhone's built-in voice is used. Free, and your audio stays on this phone."
         case .device: return "The same, chosen on purpose: your audio stays on this phone."
+        case .openaiSTT: return "OpenAI bills you for transcription. This phone reads replies."
+        case .openaiEleven: return "OpenAI receives audio and ElevenLabs receives reply text. Both bill you directly."
+        case .openaiTTS: return "This phone listens. OpenAI receives reply text and bills you for speech."
         case .openai: return "OpenAI Realtime listens and OpenAI speech reads replies, with your API key. OpenAI bills you directly."
         case .elevenlabs: return "An ElevenLabs voice reads replies, with your API key; listening stays on this phone. ElevenLabs bills you directly."
         }
@@ -549,7 +555,7 @@ struct VoiceSettingsPage: View {
     var body: some View {
         PhoneSettingsPage(title: SpeechCatalog.name) {
             SettingsSectionHeading(text: "Where voice runs")
-            SettingsDescription(text: "Talk to your bots in any session. Voice turns speech into messages and reads replies aloud; the bot, tools and approvals work the same as typing.")
+            SettingsDescription(text: "Saving a key leaves your current choice unchanged. Select a provider to use it. Push-to-talk uses phone speech.")
             VStack(spacing: 8) {
                 ForEach(VoiceRoutePreference.allCases, id: \.self) { route in
                     SettingsRadioCard(title: Self.routeTitle(route), detail: Self.routeDetail(route),
@@ -601,7 +607,7 @@ struct VoiceSettingsPage: View {
 /// One row per vendor: Connect opens the vendor's key page in a Safari
 /// sheet; when it closes, a card offers Paste (no paste prompt) or typing.
 /// The key is checked with the vendor, saved in the Keychain, and Where
-/// voice runs switches to it. Plus the QR handoff from a computer, the
+/// voice runs stays unchanged. Plus the QR handoff from a computer, the
 /// ElevenLabs voice picker, and "Save to my Allternit account".
 private struct VoiceOwnProviderSection: View {
     @ObservedObject private var keySync = VoiceKeySync.shared
@@ -798,7 +804,7 @@ private struct VoiceVendorRow: View {
         // Offline: keep the key; voice reports a bad key when it's used.
         VoiceProviderKeys.store(vendor, apiKey: key, label: result.savedLabel ?? "Saved, not checked")
         // A Connect on this phone picks that vendor (an account pull never does).
-        SettingsStore.shared.voiceRoute = vendor.route
+        // Saving a key does not authorize changing the speech route.
         isAddingKey = false
         isTyping = false
         draft = ""

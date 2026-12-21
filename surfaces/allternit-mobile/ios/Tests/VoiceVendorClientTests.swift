@@ -69,3 +69,12 @@ final class VoiceVendorClientTests: XCTestCase {
         XCTAssertNil(voices[1].previewURL)
     }
 }
+
+final class SpeechReplyRouteTests: XCTestCase {
+    func testRepliesOnlyNeverFallsThroughToPaidListening() {
+        XCTAssertEqual(VoiceRouter.candidates(preference: .openaiTTS, pushToTalk: false),
+                       [.openaiTTS, .device, .legacy])
+        XCTAssertEqual(VoiceRouter.candidates(preference: .openaiTTS, pushToTalk: true), [.legacy])
+        XCTAssertEqual(VoiceRouter.candidates(preference: .automatic, pushToTalk: false), [.device, .legacy])
+    }
+}

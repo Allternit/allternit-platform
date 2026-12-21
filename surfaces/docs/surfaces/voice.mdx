@@ -84,6 +84,19 @@ All three surfaces build from the same components:
 
 Phone sizing comes from `useIsPhoneViewport()`: full-screen controls are 60 px round, padding respects `env(safe-area-inset-*)`, and the PWA's `interactive-widget=resizes-content` viewport keeps the bar above the keyboard. Under `prefers-reduced-motion` the orb is still (its own CSS) and the level ring is off; every state is also text (`role="status"`).
 
+## Conversation route IDs
+
+The stored route `openai-tts` combines device recognition with OpenAI synthesis.
+No Realtime secret is needed. Native fallback order is device, then system.
+The browser reports unavailable local recognition without opening paid STT.
+The existing `openai` route still authorizes both roles. Connecting a key
+or accepting a QR transfer leaves the selected route unchanged.
+
+The additional routes `openai-stt` and `openai-elevenlabs` pair OpenAI
+recognition with device output and ElevenLabs respectively. The latter
+requires both credentials for conversation. Web draft dictation resolves
+only the input credential. Native draft recovery stays on device.
+
 ## Endpoint resolution
 
 - **Device, in the browser (web and PWA):** no bridge → `resolveDeviceEndpoint()` returns `engine: 'device'`, `wsUrl: 'local://voice'`. `VoiceSessionClient` opens that URL as a `LocalSocket` (`src/lib/voice/local/socket.ts`), a WebSocket-shaped in-process transport, so reconnects, playback and barge-in are the same code as for a real socket. See "On-device voice in the browser" below.
