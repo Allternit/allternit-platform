@@ -65,6 +65,7 @@ interface MeshNode {
 const MESH_HOSTNAME = 'allternit-desktop';
 const READY_TIMEOUT_MS = 60_000;
 const MAX_RESTART_DELAY_MS = 30_000;
+const STOP_GRACE_MS = 3_000;
 
 function cloudApiBaseUrl(): string {
   return (process.env.ALLTERNIT_CLOUD_API_URL || URLS.CLOUD_API).replace(/\/$/, '');
@@ -81,6 +82,10 @@ class MeshManager {
   private meshIp?: string;
   private lastError?: string;
   private nodes = new Map<string, MeshNode>();
+  /** Spawns still waiting for PROXY_READY, so concurrent callers share one sidecar per target. */
+  private spawning = new Map<string, Promise<MeshNode>>();
+  /** Every live sidecar process, ready or not: stop() must reach the ones not in `nodes` yet. */
+  private procs = new Set<ChildProcess>();
   private starting?: Promise<void>;
   private stopping = false;
   private restartAttempts = new Map<string, number>();
@@ -162,7 +167,7 @@ class MeshManager {
     }
     await this.start();
     const target = `${parsed.hostname}:${parsed.port || '4096'}`;
-    const node = this.nodes.get(target) ?? await this.spawnNode(target);
+    const node = await this.nodeFor(target);
     const rewritten = new URL(instanceUrl);
     rewritten.protocol = 'http:';
     rewritten.hostname = '127.0.0.1';
@@ -181,7 +186,7 @@ class MeshManager {
       throw new Error(`${target} is not a mesh address`);
     }
     await this.start();
-    const node = this.nodes.get(target) ?? await this.spawnNode(target);
+    const node = await this.nodeFor(target);
     return `127.0.0.1:${node.port}`;
   }
 
@@ -209,13 +214,23 @@ class MeshManager {
     this.stopping = true;
     for (const node of this.nodes.values()) {
       if (node.restarting) clearTimeout(node.restarting);
+    }
+    const stopped = [...this.procs];
+    for (const proc of stopped) {
       try {
-        node.proc.kill('SIGTERM');
+        proc.kill('SIGTERM');
       } catch {
         // already gone
       }
     }
+    // A hung or still-joining mesh-node ignores SIGTERM.
+    setTimeout(() => {
+      for (const proc of stopped) {
+        if (this.procs.has(proc)) proc.kill('SIGKILL');
+      }
+    }, STOP_GRACE_MS).unref();
     this.nodes.clear();
+    this.spawning.clear();
     this.restartAttempts.clear();
     this.meshIp = undefined;
     this.starting = undefined;
@@ -284,12 +299,31 @@ class MeshManager {
     return payload as MeshEnrollment;
   }
 
+  /**
+   * The sidecar for a target: the ready one, the one already starting, or a
+   * new one. Without the in-flight step, two callers arriving together each
+   * spawned a sidecar and `nodes` kept only the last; the other ran untracked
+   * until quit (seen 2026-12-21: ~680 of them after 22 hours of mesh heals).
+   */
+  private nodeFor(target: string): Promise<MeshNode> {
+    const ready = this.nodes.get(target);
+    if (ready) return Promise.resolve(ready);
+    const pending = this.spawning.get(target);
+    if (pending) return pending;
+    const spawn = this.spawnNode(target).finally(() => {
+      if (this.spawning.get(target) === spawn) this.spawning.delete(target);
+    });
+    this.spawning.set(target, spawn);
+    return spawn;
+  }
+
   private async spawnNode(target: string, retriedWithFreshKey = false): Promise<MeshNode> {
     const binary = this.resolveBinaryPath();
     if (!binary) {
       throw new Error('mesh-node sidecar not found (set ALLTERNIT_MESH_NODE_BIN)');
     }
     const enrollment = await this.enroll();
+    if (this.stopping) throw new Error('Mesh is stopping');
     const dataDir = path.join(app.getPath('userData'), 'mesh', target.replace(/[^a-zA-Z0-9.-]+/g, '_'));
     const args = [
       '--hostname', MESH_HOSTNAME,
@@ -300,9 +334,12 @@ class MeshManager {
     ];
     log.info(`[Mesh] Spawning mesh-node sidecar for ${target}`, { binary, dataDir });
     const proc = spawnSidecar(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    this.procs.add(proc);
+    proc.once('exit', () => this.procs.delete(proc));
 
     try {
       const { ip, port } = await this.waitReady(proc);
+      if (this.stopping) throw new Error('Mesh is stopping');
       const node: MeshNode = { target, proc, port };
       this.nodes.set(target, node);
       this.meshIp = ip;
@@ -312,8 +349,10 @@ class MeshManager {
       proc.once('exit', (code) => this.onNodeExit(node, code));
       return node;
     } catch (err) {
+      // SIGKILL: mesh-node ignores SIGTERM until it has joined, so a sidecar
+      // that never got ready would otherwise stay up for good.
       try {
-        proc.kill('SIGTERM');
+        proc.kill('SIGKILL');
       } catch {
         // already gone
       }
@@ -383,7 +422,7 @@ class MeshManager {
     log.warn(`[Mesh] mesh-node for ${node.target} exited (code ${code}); restarting in ${delay}ms`);
     node.restarting = setTimeout(() => {
       if (this.stopping) return;
-      this.spawnNode(node.target).catch((err) => {
+      this.nodeFor(node.target).catch((err) => {
         log.error(`[Mesh] Restart of mesh-node for ${node.target} failed:`, err);
         this.setError(err);
       });
