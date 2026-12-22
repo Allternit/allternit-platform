@@ -262,6 +262,30 @@ private struct ChatMenuPopover: View {
     }
 }
 
+private struct FreeSwitchConfirmation: ViewModifier {
+    @ObservedObject var viewModel: ChatViewModel
+
+    private var isPresented: Binding<Bool> {
+        Binding(
+            get: { viewModel.freeSwitch != nil },
+            set: { visible in
+                if !visible { viewModel.answerFreeSwitch(false) }
+            }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Free key limit reached", isPresented: isPresented, presenting: viewModel.freeSwitch) { next in
+                Button("Use " + next.name + " once") { viewModel.answerFreeSwitch(true) }
+                Button("Wait", role: .cancel) { viewModel.answerFreeSwitch(false) }
+            } message: { next in
+                Text("Send this conversation to " + next.name + " once? " + next.disclosure)
+            }
+            .onDisappear { viewModel.answerFreeSwitch(false) }
+    }
+}
+
 // MARK: - Shared chat content
 
 /// The chat experience itself — the launch screen or the message feed, and
@@ -588,16 +612,7 @@ struct ChatContentView: View {
             viewModel.needsBrainPick = false
             isModelPickerPresented = true
         }
-        .alert("Free key limit reached", isPresented: Binding(
-            get: { viewModel.freeSwitch != nil },
-            set: { if !$0 { viewModel.answerFreeSwitch(false) } }
-        ), presenting: viewModel.freeSwitch) { next in
-            Button("Use " + next.name + " once") { viewModel.answerFreeSwitch(true) }
-            Button("Wait", role: .cancel) { viewModel.answerFreeSwitch(false) }
-        } message: { next in
-            Text("Send this conversation to " + next.name + " once? " + next.disclosure)
-        }
-        .onDisappear { viewModel.answerFreeSwitch(false) }
+        .modifier(FreeSwitchConfirmation(viewModel: viewModel))
         .sheet(item: $viewModel.cloudCreditsRequest) { request in
             CloudCreditsSheet(request: request)
         }
