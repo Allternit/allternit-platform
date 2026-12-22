@@ -215,6 +215,42 @@ async fn content(router: &Router, slug: &str, session: Option<&str>) -> (StatusC
     send(router, "GET", &format!("/api/v2/public/apps/{slug}/content"), None, &extra, None).await
 }
 
+#[tokio::test]
+async fn private_owner_session_opens_only_its_own_record_and_published_page() {
+    let (router, db) = setup().await;
+    let owner = who("user_private_handoff");
+    let (id, slug) = app(&router, &owner).await;
+    let (_, other) = app(&router, &owner).await;
+    let token = mint(&router, &owner, &slug).await;
+    let (status, grant) = exchange(&router, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    let session = grant["session"].as_str().unwrap();
+    let auth = format!("Bearer {session}");
+    let headers = [("authorization", auth.as_str()), ("origin", APP_ORIGIN)];
+    let record = format!("/api/v2/public/apps/{slug}");
+    let (status, info) = send(&router, "GET", &record, None, &headers, None).await;
+    assert_eq!(status, StatusCode::OK, "{info}");
+    assert_eq!(info["name"], "Tracker");
+    let (status, page) = content(&router, &slug, Some(session)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["artifact_id"], id);
+    assert_eq!(page["body"], "<h1>hi</h1>");
+
+    let other_record = format!("/api/v2/public/apps/{other}");
+    assert_eq!(send(&router, "GET", &other_record, None, &headers, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(content(&router, &other, Some(session)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&router, "GET", &record, None, &[], None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(content(&router, &slug, None).await.0, StatusCode::NOT_FOUND);
+
+    sqlx::query("UPDATE app_sessions SET expires_at = now() - interval '1 second' WHERE token_hash = $1")
+        .bind(token_hash(session))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(send(&router, "GET", &record, None, &headers, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(content(&router, &slug, Some(session)).await.0, StatusCode::NOT_FOUND);
+}
+
 /// Not private, so the public routes serve it (the sharing route is lane 7's).
 async fn make_visible(db: &PgPool, id: &str, tier: &str, scope: &str) {
     sqlx::query("UPDATE artifacts SET visibility = 'link', app_permission_tier = $2, app_install_scope = $3 WHERE id = $1")
