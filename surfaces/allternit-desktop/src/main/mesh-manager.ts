@@ -336,6 +336,7 @@ class MeshManager {
     const proc = spawnSidecar(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.procs.add(proc);
     proc.once('exit', () => this.procs.delete(proc));
+    proc.once('close', () => this.procs.delete(proc)); // A failed spawn may never emit exit.
 
     try {
       const { ip, port } = await this.waitReady(proc);
@@ -352,7 +353,8 @@ class MeshManager {
       // SIGKILL: mesh-node ignores SIGTERM until it has joined, so a sidecar
       // that never got ready would otherwise stay up for good.
       try {
-        proc.kill('SIGKILL');
+        // An early exit also rejects waitReady, including an exit caused by stop().
+        if (this.procs.has(proc)) proc.kill('SIGKILL');
       } catch {
         // already gone
       }
