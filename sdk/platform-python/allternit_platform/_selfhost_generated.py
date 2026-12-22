@@ -479,6 +479,30 @@ class SessionsResource:
         """
         return self._client.request("POST", f"/v1/sessions/{_q(id)}/interrupt", idempotency_key=idempotency_key, timeout=timeout, extra_headers=extra_headers)  # type: ignore[return-value]
 
+    def list_tool_calls(self, id: str, *, status: Literal['running'] = NOT_GIVEN, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """List a session's running tool calls
+
+        Proxies the engine's `GET /session/:id/tool-calls?status=running`. Only `running` is a valid `status`.
+
+        ``GET /v1/sessions/{id}/tool-calls``
+        """
+        _query: Dict[str, Any] = {}
+        if status is not NOT_GIVEN:
+            _query['status'] = status
+        return self._client.request("GET", f"/v1/sessions/{_q(id)}/tool-calls", query=_query, timeout=timeout, extra_headers=extra_headers)  # type: ignore[return-value]
+
+    def cancel_tool_call(self, id: str, call_id: str, *, reason: str = NOT_GIVEN, idempotency_key: Optional[str] = None, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """Cancel one running tool call
+
+        Proxies the engine's `POST /session/:id/tool-calls/:callID/cancel`. Same session access rules as interrupt. The engine's status passes through.
+
+        ``POST /v1/sessions/{id}/tool-calls/{call_id}/cancel``
+        """
+        _body: Dict[str, Any] = {}
+        if reason is not NOT_GIVEN:
+            _body['reason'] = reason
+        return self._client.request("POST", f"/v1/sessions/{_q(id)}/tool-calls/{_q(call_id)}/cancel", body=_body, idempotency_key=idempotency_key, timeout=timeout, extra_headers=extra_headers)  # type: ignore[return-value]
+
 
 class EventsResource:
     def __init__(self, client: Transport) -> None:
