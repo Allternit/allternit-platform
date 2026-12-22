@@ -191,13 +191,13 @@ export function holdDialog(client: PhoneHoldClient, pollMs = HOLD_POLL_MS): (not
       ...(notice.effect === 'text' ? ['Type: text'] : []),
       `This would ${EFFECT_TEXT[notice.effect] ?? 'change something on your phone'}.`,
       '',
-      'You can also answer in Needs you on any of your devices.',
+      notice.onDesktopApproval ? 'Approve this API text here on Desktop.' : 'You can also answer in Needs you on any of your devices.',
     ].join('\n');
     dialog
       .showMessageBox({
         type: 'question',
         title: 'Allow this on your phone?',
-        message: `Your bot wants to ${EFFECT_TEXT[notice.effect] ?? 'act'} on ${notice.phoneName ?? 'your phone'}`,
+        message: notice.onDesktopApproval ? 'An API client wants to send a text' : `Your bot wants to ${EFFECT_TEXT[notice.effect] ?? 'act'} on ${notice.phoneName ?? 'your phone'}`,
         detail,
         buttons: [verb, notice.effect === 'text' ? 'Don\'t Send' : 'Deny'],
         defaultId: 1,
@@ -208,6 +208,7 @@ export function holdDialog(client: PhoneHoldClient, pollMs = HOLD_POLL_MS): (not
       .then(async (shown) => {
         // Closed because the hold was answered elsewhere or expired: nothing to send.
         if (closer.signal.aborted) return;
+        if (shown.response === 0) notice.onDesktopApproval?.();
         const ok = await client.resolve(notice.approvalId, shown.response === 0 ? 'approve' : 'deny');
         if (!ok) log.warn(`[Phone] could not answer hold ${notice.approvalId}; it is still in Needs you`);
       })

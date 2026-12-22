@@ -169,6 +169,10 @@ pub struct Identity {
 
 #[async_trait]
 pub trait ChannelTransport: Send + Sync {
+    async fn voice_clip(&self, _channel: &str, _file_id: &str) -> Option<Vec<u8>> { None }
+    async fn post_voice(&self, _out: &Outbound, _clip: &crate::channel_files::ChannelFile) -> Result<Receipt, PostError> {
+        Err(PostError::Rejected("voice notes unavailable".into()))
+    }
     fn provider(&self) -> &'static str;
     /// What this adapter supports. Default: plain text only.
     fn capabilities(&self) -> Capabilities {
@@ -1690,6 +1694,10 @@ pub fn bind_slack_turn(db: &DbHandle, tx: &dyn ChannelTransport, session_id: &st
 /// Post a bot reply into the bound Slack thread and record it as an outbound
 /// (idempotent per inbound message: correlation `reply:<thread ts>:<n>`).
 pub async fn post_reply(db: &DbHandle, tx: &dyn ChannelTransport, b: &BindingRow, thread_ts: &str, reply: &str) -> Result<(), String> {
+    post_speech_reply(db, tx, b, thread_ts, reply, false).await
+}
+
+pub(crate) async fn post_speech_reply(db: &DbHandle, tx: &dyn ChannelTransport, b: &BindingRow, thread_ts: &str, reply: &str, speak: bool) -> Result<(), String> {
     // An answer card goes out as the provider's card when it can (`card_for`); the
     // text below (```openui fences as text) is its fallback and notification text.
     let card = card_for(db, tx, b, reply).await;
@@ -1705,6 +1713,15 @@ pub async fn post_reply(db: &DbHandle, tx: &dyn ChannelTransport, b: &BindingRow
     );
     let posted = match &card {
         Some(c) => post_card_or_text(tx, &out, c).await,
+        None if speak && tx.provider() == b.provider.as_str() => {
+            match crate::channel_speech::synthesize(reply).await {
+                Some(file) => match tx.post_voice(&out, &file).await {
+                    Err(PostError::Rejected(_)) => tx.post(&out).await,
+                    result => result,
+                },
+                None => tx.post(&out).await,
+            }.map(|r| (r, false))
+        }
         None => tx.post(&out).await.map(|r| (r, false)),
     };
     match posted {

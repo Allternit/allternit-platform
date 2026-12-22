@@ -57,12 +57,18 @@ enum VoiceRoutePreference: String, CaseIterable, Sendable {
     case automatic
     case device
     case openai
+    case openaiSTT = "openai-stt"
+    case openaiEleven = "openai-elevenlabs"
+    case openaiTTS = "openai-tts"
     case elevenlabs
 
     var label: String {
         switch self {
         case .automatic: return "Automatic"
         case .device: return "This device"
+        case .openaiSTT: return "OpenAI listening only"
+        case .openaiEleven: return "OpenAI listening and ElevenLabs replies"
+        case .openaiTTS: return "OpenAI replies only"
         case .openai: return "Your own OpenAI"
         case .elevenlabs: return "Your own ElevenLabs"
         }
@@ -72,6 +78,9 @@ enum VoiceRoutePreference: String, CaseIterable, Sendable {
         switch self {
         case .automatic: return "On this phone, with the iPhone's built-in voice as a backup"
         case .device: return "Your speech is transcribed on this phone; replies use the system voice"
+        case .openaiSTT: return "OpenAI bills you for transcription. This phone reads replies."
+        case .openaiEleven: return "OpenAI receives audio and ElevenLabs receives reply text. Both bill you directly."
+        case .openaiTTS: return "This phone listens. OpenAI receives reply text and bills you for speech."
         case .openai: return "OpenAI listens and reads replies, with your API key"
         case .elevenlabs: return "An ElevenLabs voice reads replies, with your API key; listening stays on this phone"
         }

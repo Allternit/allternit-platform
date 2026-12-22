@@ -1,0 +1,33 @@
+---
+title: Managed production computers
+description: Assign one hosted computer to a dedicated production account and verify customer isolation.
+---
+
+## Separate the owners
+
+Use a dedicated company login for production, a different login for personal work and each customer's own login for their cloud computer. An organization switch on the same login does not create a separate compute owner. Keep credentials, browser profiles, persistent disks, project folders, backups and bot accounts separate. Give operators access through the organization's existing identity policy. Never distribute a shared owner token.
+
+A desktop inventory entry can say running before a cloud runtime has paired. Confirm the account instance, relay and session permissions separately. Do not convert or delete an inventory machine based on its name.
+
+## Prepare an assignment
+
+1. Read the signed-in owner's compute status and provisioned instances. Check the subscription, included hours, provider capacity, data location, disk and cost. Reuse the correct plan instance when present. An approved operator can use the existing subscription-gated provisioning route. The admin path without a subscription creates an instance under the authenticated admin's own account. It cannot provision on behalf of another login.
+2. Check that the instance belongs to the intended company owner, has tier paid and has registered an unexpired runtime with connect and execute capabilities. Verify remote start on the runtime and check the tools the company actually needs. A runtime without the requested CLI or sign-in needs setup before testing.
+3. With deployment approval, configure ALLTERNIT_MANAGED_CLOUD_TARGETS on each cloud API replica as a JSON array of owner and instance pairs. Example values below are placeholders. Use the provisioned instance ID, never the runtime ID. Keep real IDs in private operator configuration.
+
+```json
+[["company-owner-id", "company-instance-id"]]
+```
+
+Invalid or duplicate assignments reject startup. A missing, foreign, replaced, suspended or stopped assignment has no usable managed route. The owner-scoped relay and remote pickers enforce the assignment. This policy does not secure a local shell or replace host isolation. Do not sign the company account into personal execution environments. Removing a pin restores ordinary owner routing. Preserve the pin during recovery and explicitly review any reassignment.
+
+## Customer provisioning
+
+Use normal subscription provisioning for customer accounts. The payment switch is ALLTERNIT_PROVISION_ON_PAYMENT. With that switch enabled the periodic recovery sweep can also include Apple and Google plans when ALLTERNIT_PROVISION_STORE_PLANS is explicitly set to 1. Review eligible counts, headroom and costs before enabling the second switch. Only production store purchases with a current period and an eligible active or trialing plan qualify. No sandbox purchases, complimentary records or customer IDs belong in managed assignments.
+
+## Verify before rollout
+
+- With personal devices offline, start a harmless read-only session on the company target. Verify the runtime ID and working folder. Stop the session, sleep the machine, then verify the same disk after wake.
+- With two independent customer test accounts, check that each can see and use only its own target. Try the other account's runtime ID and confirm rejection. Test an unassigned managed target, expired credentials, denied remote start, suspension, no provider capacity and recovery.
+- Check Desktop, phone web, installed PWA, iOS, Android and CLI independently. A missing tool or disconnected relay must leave the rest of the workspace usable.
+- Roll back store enrollment by disabling its switch. This leaves already provisioned disks intact. Review billing and data retention with the owner before removing any instance.

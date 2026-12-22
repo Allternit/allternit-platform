@@ -1996,6 +1996,7 @@ async fn runtime_capabilities(
     runtime_id: &str,
     user_id: &str,
 ) -> Result<Vec<String>, ApiError> {
+    super::account_cloud_target::allow_relay(db, user_id, runtime_id).await?;
     let capabilities = sqlx::query_scalar::<_, String>(
         "SELECT capabilities FROM runtime_devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND credential_expires_at > CURRENT_TIMESTAMP",
     )

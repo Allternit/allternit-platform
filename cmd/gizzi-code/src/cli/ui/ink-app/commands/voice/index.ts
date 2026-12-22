@@ -4,7 +4,7 @@ const voice = {
   type: 'local',
   name: 'voice',
   aliases: ['dictation'],
-  description: 'Toggle local voice dictation (hold Ctrl+Space or F8 to talk)',
+  description: 'Dictation (on/off) and local spoken replies (tts/text)',
   supportsNonInteractive: true,
   load: () => import('./voice.js'),
 } satisfies Command

@@ -34,7 +34,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 object PersonModels {
     const val CLOUD_PREFIX = "allternit/"
-    private val personPrefixes = listOf("plan/", "copilot/", "linked/")
+    private val personPrefixes = listOf("free-key/", "plan/", "copilot/", "linked/")
 
     /** A vendor plan / Copilot / Claude organization model: answers only messages the person sends. */
     fun isPersonOnly(id: String?): Boolean = id != null && personPrefixes.any { id.startsWith(it) }
@@ -88,12 +88,15 @@ internal object SendRoutes {
  * A person-model turn the server refused. Shown under the reply in plain words, never raw JSON
  * (iOS PersonChatRefusal; contract 9.2 / 9.3 codes).
  */
-class PersonChatRefusal(val code: String, val detail: String?, val vendor: String) : Exception(code) {
+data class FreeSwitch(val model: String, val name: String, val disclosure: String, val revision: String)
+
+class PersonChatRefusal(val code: String, val detail: String?, val vendor: String, val suggestion: FreeSwitch? = null) : Exception(code) {
     val plainText: String
         get() = when (code) {
             "credits_required" -> "Allternit Cloud models need credits."
             "credits_exhausted" -> "Your Allternit Cloud credits are used up."
             "plan_person_only" -> "Your $vendor plan only answers messages you send yourself in chat."
+            "free_quota_exhausted" -> "Your free key reached its limit. Wait or choose another free key and confirm by sending again."
             "plan_rate" -> "You've sent a lot of messages to your $vendor plan in the last few minutes. Wait a little and send again."
             "plan_turn_in_flight" -> "Your $vendor plan is still answering another message. Wait for it to finish."
             "plan_not_connected" -> "Your $vendor plan isn't connected. Connect it in Settings › Connections."
@@ -208,7 +211,15 @@ internal class CloudStreamReader(private val vendor: String) {
             var code = e?.str("code") ?: o?.str("error") ?: codeForStatus(status)
             // Any 402 is a credits refusal, even from a server that sends a flat body.
             if (status == 402 && code != "credits_exhausted") code = "credits_required"
-            return PersonChatRefusal(code, e?.str("message"), vendor)
+            val next = if (status == 429 && code == "free_quota_exhausted" && e?.str("scope") == "provider") {
+                (e?.get("next") as? JsonObject)?.let { row ->
+                    val model = row.str("model") ?: return@let null
+                    if (model !in setOf("free-key/openrouter", "free-key/groq")) return@let null
+                    FreeSwitch(model, row.str("name") ?: return@let null, row.str("disclosure") ?: return@let null,
+                        row.str("revision") ?: return@let null).takeIf { it.name.isNotBlank() && it.disclosure.isNotBlank() && it.revision.isNotBlank() }
+                }
+            } else null
+            return PersonChatRefusal(code, e?.str("message"), vendor, next)
         }
 
         fun codeForStatus(status: Int): String = when (status) {
@@ -230,14 +241,15 @@ internal class CloudStreamReader(private val vendor: String) {
  */
 class PersonChatClient(private val http: OkHttpClient, private val baseUrl: () -> HttpUrl) {
 
-    fun stream(model: String, messages: List<JsonObject>, tools: JsonArray? = null, toolChoiceNone: Boolean = false): Flow<PersonChatEvent> = flow {
+    fun stream(model: String, messages: List<JsonObject>, tools: JsonArray? = null, toolChoiceNone: Boolean = false, freeRevision: String? = null): Flow<PersonChatEvent> = flow {
         val vendor = PersonModels.vendorName(model)
         val request = Request.Builder()
             .url(baseUrl().newBuilder().addPathSegments("v1/chat/completions").build())
             .header("Accept", "text/event-stream")
             // Set only here, on a message the person sent from the composer (D7).
             .header("X-Allternit-Turn", "person")
-            .post(body(model, messages, tools, toolChoiceNone).toString().toRequestBody(JSON))
+            .apply { if (model.startsWith("free-key/")) header("Idempotency-Key", java.util.UUID.randomUUID().toString()) }
+            .post(body(model, messages, tools, toolChoiceNone, freeRevision).toString().toRequestBody(JSON))
             .build()
         val call = http.newCall(request)
         // Stop cancels the call, so a blocked read ends at once.
@@ -262,7 +274,8 @@ class PersonChatClient(private val http: OkHttpClient, private val baseUrl: () -
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         /** The request body: `{model, messages, stream: true}`, plus `tools` / `tool_choice: "none"` for the tool loop. */
-        fun body(model: String, messages: List<JsonObject>, tools: JsonArray? = null, toolChoiceNone: Boolean = false): JsonObject = buildJsonObject {
+        fun body(model: String, messages: List<JsonObject>, tools: JsonArray? = null, toolChoiceNone: Boolean = false, freeRevision: String? = null): JsonObject = buildJsonObject {
+            if (freeRevision != null) put("free_key_revision", freeRevision)
             put("model", PersonModels.wireModel(model))
             put("messages", JsonArray(messages))
             put("stream", true)

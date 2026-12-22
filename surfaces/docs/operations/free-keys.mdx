@@ -1,0 +1,84 @@
+---
+title: "Personal free keys"
+description: "Provider setup, limits and single-use consent in Inference Fabric."
+---
+
+<Note>This feature is under development. Provider activation requires a separate review.</Note>
+
+## Connect a key
+
+Sign in and open **Connections → Brains → Set up a free key**. Choose a provider first.
+Read its age, location and data-use rules. A disabled entry cannot receive a key or a chat.
+Open the provider’s key page, create a key, return and paste it into the masked field.
+Never put a key in a message. A short test uses no conversation content and may count toward your provider quota.
+If a limit is unavailable, check the provider dashboard. A published plan limit cannot tell you how much remains.
+
+Confirm the save. Replacing an existing key affects that provider across the account.
+The encrypted free-only key cannot serve ordinary paid routes. Remove it in Connections.
+A failed test leaves the existing key intact. Revoking a key at the provider also stops future use.
+
+## When a provider limits requests
+
+Wait or choose **Use once** after reading the next provider’s disclosure.
+Each change needs fresh confirmation before any content moves. A saved order only ranks suggestions.
+Keep a partial reply. Never resend it automatically. Paid credits remain separate.
+
+## API contract
+
+Use a signed-in session. GET /api/v1/inference/free-keys returns provider availability,
+disclosures, an opaque revision and masked connection status. POST to the same path
+with provider_id, api_key, revision and accepted=true to check without storing.
+PUT repeats those fields with the short-lived proof and explicit replace flag.
+Refresh after a conflict. DELETE /api/v1/inference/keys/:provider_id disconnects a key.
+Use the exact free-key/ provider model returned by setup with POST /v1/chat/completions.
+Send plain text only. A provider 429 returns free_quota_exhausted. Stop on an unknown error.
+The [zero company cost policy](/operations/zero-cost-inference) alone allows ordinary BYOK,
+which can charge a provider account.
+
+## Review procedure
+
+Review a pinned catalog revision manually with scripts/review-free-providers.py.
+Check first-party permission for hosted personal keys, locations, age, retention, downstream training,
+price enforcement, model availability and reset windows. Record the reviewer, evidence, policy version
+and expiry before approval. Remove disputed or ended models. Disable the route on any uncertainty.
+No catalog entry enables a provider automatically.
+
+### Client details
+
+Use `gizzi connect free-key` for guided setup. Noninteractive calls list status only.
+In Android setup, open **An API key**. On iPhone, open **Connections → Brains**.
+For chat include `X-Allternit-Turn: person` and a fresh UUID `Idempotency-Key`.
+Reuse that ID only when identifying the same attempt. A duplicate never dispatches twice.
+Native clients receive a buffered text completion in SSE format. Tools and attachments are unsupported.
+The workspace, iPhone, Android and interactive Gizzi composer ask before sending to the next eligible provider.
+A headless request stops. The default model stays unchanged after a one-time switch.
+
+After a provider 429, inspect `error.next`. If present, show its provider name and disclosure.
+Only after approval, send the same conversation with the suggested model, its
+`free_key_revision` (the suggestion’s `revision`) and a new idempotency key. A changed key
+or review invalidates the suggestion. Never replay a partial answer. Stop after three attempts
+or sooner if the list repeats or the user declines. A person-level limit has no suggestion.
+
+In web or Desktop Connections, select **Suggest first** to move a connected key to the
+front of the backup list. PATCH the setup path with `provider_id` and `revision` for this action.
+The account shares the order and retry times across devices. If a provider omits Retry-After,
+Allternit pauses new requests on that key for one minute. This is a local safeguard.
+The provider’s reset time is still unknown.
+
+### Deployment gates
+
+Apply migration 205 before the free key controls go live. The admin Funding page groups
+upstream HTTP errors in the last 24 hours by provider, including setup tests. It separates 429s
+from other errors. Missing metrics never mean zero errors.
+
+The reviewed list in `services/zero_cost/free_reviews.json` starts empty.
+The OpenRouter adapter accepts only explicit `:free` models on a reviewed endpoint.
+A review names provider, model, endpoint, regions, reviewer, evidence URL, expiry date
+and policy version. Bump the version when disclosures or routing change.
+Keep `ALLTERNIT_FREE_KEYS` off until approval. Require `FREE_GEO_HEADER_TRUSTED=1`
+only after verifying a loopback proxy overwrites the country header.
+Checks expire after five minutes or a process restart. Setup must stay on the same
+API process through save. No Groq or Google endpoint is enabled.
+The manual comparison uses [RitOnchain’s catalog](https://github.com/RitOnchain/awesome-free-ai-apis)
+with sorted and summarized data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The upstream code uses MIT.

@@ -48,11 +48,12 @@ fn identifier(name: &str) -> bool {
 }
 fn allowed(op: &str, mode: &str, stopped: bool, confirmed: bool) -> bool {
     match op {
-        "computer.run" | "tasks.schedule" | "tasks.retry" => {
+        "context.follow" | "computer.run" | "tasks.schedule" | "tasks.retry" => {
             !stopped && mode != "watch" && confirmed
         }
         "session.setMode" | "session.resume" | "configure" => confirmed,
-        "session.stop" | "session.state" | "receipt" | "device" => true,
+        "context.lookup" | "context.bind" | "context.finish" | "context.release"
+        | "session.stop" | "session.state" | "receipt" | "device" => true,
         _ => false,
     }
 }
@@ -93,9 +94,99 @@ async fn control(
     if !allowed(&c.op, &mode, stopped, c.confirmed == Some(true)) {
         return Err(denied());
     }
+    // A receipt is scoped to one owner, installed revision and immutable input.
+    // Serializing through the session row prevents two tabs dispatching a save.
+    let mut context = Value::Null;
+    if c.op.starts_with("context.") {
+        if c.version != Some(version) || tier != "full" {
+            return Err(denied());
+        }
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM private_app_releases p
+           JOIN artifacts a ON a.id=p.artifact_id AND p.owner_id=a.owner_id
+           WHERE a.id=$1 AND p.owner_id=$2 AND p.version=$3 AND p.grants ? 'context'
+           AND p.grants ? 'storage' AND p.grants ? 'session'
+           AND a.visibility='private' AND a.app_install_scope='private')",
+        )
+        .bind(&id)
+        .bind(&user.id)
+        .bind(version)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !valid {
+            return Err(denied());
+        }
+        let request = c
+            .request
+            .as_deref()
+            .filter(|key| identifier(key) && key.starts_with("ctx:"))
+            .ok_or_else(invalid)?;
+        let target = c
+            .target
+            .as_deref()
+            .filter(|key| identifier(key))
+            .ok_or_else(invalid)?;
+        let found = sqlx::query_as::<_, (String, String)>(
+            "SELECT target,state FROM app_agent_receipts
+            WHERE session_id=$1 AND request_key=$2 AND operation='context.follow' FOR UPDATE",
+        )
+        .bind(&sid)
+        .bind(request)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((digest, old)) = found {
+            if digest != target {
+                return Err(invalid());
+            }
+            let next = match c.op.as_str() {
+                "context.lookup" => old.clone(),
+                "context.bind" if old == "reserved" && !stopped && mode != "watch" => {
+                    let chat = c
+                        .status
+                        .as_deref()
+                        .filter(|v| identifier(v))
+                        .ok_or_else(invalid)?;
+                    format!("bound:{chat}")
+                }
+                "context.finish"
+                    if old.starts_with("bound:")
+                        && c.status.as_deref() == old.strip_prefix("bound:") =>
+                {
+                    format!("complete:{}", &old[6..])
+                }
+                // Only a pre-dispatch failure can release an unbound reservation.
+                "context.release" if old == "reserved" => String::new(),
+                _ => {
+                    return Err(ArtifactError::coded(
+                        StatusCode::CONFLICT,
+                        "context_conflict",
+                        "Reload the linked conversation.",
+                    ))
+                }
+            };
+            if next.is_empty() {
+                sqlx::query(
+                    "DELETE FROM app_agent_receipts WHERE session_id=$1 AND request_key=$2",
+                )
+                .bind(&sid)
+                .bind(request)
+                .execute(&mut *tx)
+                .await?;
+            } else {
+                if next != old {
+                    sqlx::query("UPDATE app_agent_receipts SET state=$3 WHERE session_id=$1 AND request_key=$2")
+                        .bind(&sid).bind(request).bind(&next).execute(&mut *tx).await?;
+                }
+                context = json!(next);
+            }
+        } else if !matches!(c.op.as_str(), "context.follow" | "context.lookup") {
+            return Err(invalid());
+        }
+    }
     let mut ticket = None;
     match c.op.as_str() {
-        "session.state" => {}
+        "context.lookup" | "context.bind" | "context.finish" | "context.release"
+        | "session.state" => {}
         "session.stop" => stopped = true,
         "session.resume" => stopped = false,
         "session.setMode" => {
@@ -119,7 +210,7 @@ async fn control(
                 .status
                 .filter(|s| matches!(s.as_str(), "accepted" | "failed" | "unknown" | "cancelled"))
                 .ok_or_else(invalid)?;
-            sqlx::query("UPDATE app_agent_receipts SET state=$3 WHERE session_id=$1 AND request_key=$2 AND state='reserved'")
+            sqlx::query("UPDATE app_agent_receipts SET state=$3 WHERE session_id=$1 AND request_key=$2 AND state='reserved' AND operation!='context.follow'")
               .bind(&sid).bind(request).bind(status).execute(&mut *tx).await?;
         }
         op => {
@@ -130,7 +221,9 @@ async fn control(
                 if tier != "full" || c.version != Some(version) {
                     return Err(denied());
                 }
-                let permission = if op == "computer.run" {
+                let permission = if op == "context.follow" {
+                    "context"
+                } else if op == "computer.run" {
                     "computer"
                 } else {
                     "tasks"
@@ -191,14 +284,19 @@ async fn control(
         .bind(&sid).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(
-        json!({"session_id":sid,"version":version,"mode":mode,"stopped":stopped,"limit":limit,"tier":tier,"ticket":ticket,"activity":activity}),
+        json!({"session_id":sid,"version":version,"mode":mode,"stopped":stopped,"limit":limit,"tier":tier,"ticket":ticket,"activity":activity,"context":context}),
     ))
 }
 #[cfg(test)]
 mod tests {
     #[test]
     fn stopped_and_watch_cannot_execute() {
-        for op in ["computer.run", "tasks.schedule", "tasks.retry"] {
+        for op in [
+            "context.follow",
+            "computer.run",
+            "tasks.schedule",
+            "tasks.retry",
+        ] {
             assert!(!super::allowed(op, "watch", false, true));
             assert!(!super::allowed(op, "auto", true, true));
             assert!(!super::allowed(op, "ask", false, false));

@@ -34,6 +34,7 @@ export type TurnInput = {
   messages: ChatMessage[]
   signal?: AbortSignal
   deps?: Partial<Deps>
+  confirmFreeKey?: (name: string, disclosure: string, signal?: AbortSignal) => Promise<boolean>
 }
 
 export async function* personTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
@@ -74,7 +75,8 @@ async function* chatgptTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
   yield* parseResponsesStream(res.body)
 }
 
-async function* cloudPlanTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
+async function* cloudPlanTurn(input: TurnInput, attempted = new Set<string>(), revision?: string): AsyncGenerator<TurnEvent> {
+  attempted.add(input.modelID)
   const token = personToken()
   if (!token) {
     yield { type: "error", code: "plan_person_only", message: NEEDS_PERSON_SIGN_IN }
@@ -90,9 +92,13 @@ async function* cloudPlanTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
         "content-type": "application/json",
         accept: "text/event-stream",
         [PERSON_TURN_HEADER]: "person",
+        ...(input.providerID === "free-key" ? { "idempotency-key": crypto.randomUUID() } : {}),
         "x-allternit-client": `gizzi-code/${Installation.VERSION}`,
       },
-      body: JSON.stringify(chatCompletionsBody(wireModelID(input.providerID, input.modelID), input.messages)),
+      body: JSON.stringify({
+        ...chatCompletionsBody(wireModelID(input.providerID, input.modelID), input.messages),
+        ...(revision ? { free_key_revision: revision } : {}),
+      }),
       signal: input.signal,
     })
   } catch (e) {
@@ -101,7 +107,21 @@ async function* cloudPlanTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
     return
   }
   if (!res.ok || !res.body) {
-    const err = readErrorBody(await res.text().catch(() => ""))
+    const raw = await res.text().catch(() => "")
+    const err = readErrorBody(raw)
+    if (input.providerID === "free-key" && res.status === 429 && err.code === "free_quota_exhausted"
+      && input.confirmFreeKey && !input.signal?.aborted && attempted.size < 3) {
+      const error = (() => { try { return JSON.parse(raw)?.error } catch { return undefined } })()
+      const next = error?.next
+      if (error?.scope === "provider" && (next?.provider_id === "groq" || next?.provider_id === "openrouter")
+        && next.model === "free-key/" + next.provider_id && !attempted.has(next.provider_id)
+        && typeof next.name === "string" && next.name && typeof next.disclosure === "string" && next.disclosure
+        && typeof next.revision === "string" && next.revision
+        && await input.confirmFreeKey(next.name, next.disclosure, input.signal) && !input.signal?.aborted) {
+        yield* cloudPlanTurn({ ...input, modelID: next.provider_id }, attempted, next.revision)
+        return
+      }
+    }
     yield { type: "error", code: err.code, message: planErrorText(err.code, res.status, err.message, err.fallbacks) }
     return
   }

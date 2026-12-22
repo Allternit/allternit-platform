@@ -469,11 +469,9 @@ internal fun Composer(
     }
     LaunchedEffect(pickerRequest) { if (pickerRequest > 0) pickerOpen = true }
 
-    // Dictation availability: the phone has a speech recognition service.
-    val dictationAvailable = remember { SpeechRecognizer.isRecognitionAvailable(context) }
-    // Wave H2: in-field dictation (iOS DictationController on Android SpeechRecognizer), the first-use
-    // onboarding sheet, then the RECORD_AUDIO system dialog.
-    val dictation = remember { com.allternit.feature.chat.voice.Dictation(context) }
+    val dictation = rememberDraftListener(watchSessionId to deckHost)
+    val localDraft = dictation as? com.allternit.feature.chat.voice.LocalListener
+    val dictationAvailable = localDraft != null || remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
     val inputMode = LocalInputModeManager.current
     val rest = !focused && !hasDraft && !isStreaming && !dictation.isRecording && !deckOpen
 
@@ -598,6 +596,7 @@ internal fun Composer(
         atForced = null
     }
 
+    var dictationOriginal by remember { mutableStateOf("") }
     var dictationBase by remember { mutableStateOf("") }
     var dictationOnboarding by remember { mutableStateOf(false) }
     var dictationDiscarded by remember { mutableStateOf(false) }
@@ -627,6 +626,7 @@ internal fun Composer(
     }
     fun startDictation() {
         com.allternit.feature.chat.voice.VoicePrefs.load(context)
+        dictationOriginal = text
         dictationBase = if (text.isEmpty() || text.endsWith(" ")) text else "$text "
         dictationDiscarded = false
         dictationKept = false
@@ -913,6 +913,7 @@ internal fun Composer(
                         "Show tools", "composerTools") { setDeckFolded(false) }
                 }
             }
+            DraftAudioRecovery(localDraft, text, dictationBase, dictationOriginal)
             if (dictation.isRecording) DictationPanel(
                 level = dictation.micLevel,
                 onCancel = { dictationDiscarded = true; dictation.stop(); text = dictationBase },
@@ -1599,7 +1600,8 @@ internal fun CodeLaunchComposer(
             planFraction = if (u.weeklyLimit > 0) u.weeklyUsed / u.weeklyLimit else 0.0
         }
     }
-    val dictation = remember { com.allternit.feature.chat.voice.Dictation(context) }
+    val dictation = rememberDraftListener(actions.host)
+    var dictationOriginal by remember { mutableStateOf("") }
     var dictationBase by remember { mutableStateOf("") }
     androidx.compose.runtime.DisposableEffect(dictation) { onDispose { dictation.stop() } }
     LaunchedEffect(dictation) {
@@ -1607,6 +1609,7 @@ internal fun CodeLaunchComposer(
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
+            dictationOriginal = text
             dictationBase = if (text.isEmpty() || text.endsWith(" ")) text else "$text "
             dictation.start()
         }
@@ -1616,6 +1619,7 @@ internal fun CodeLaunchComposer(
         if (dictation.isRecording) dictation.stop()
         else if (com.allternit.feature.chat.voice.hasMicPermission(context)) {
             com.allternit.feature.chat.voice.VoicePrefs.load(context)
+            dictationOriginal = text
             dictationBase = if (text.isEmpty() || text.endsWith(" ")) text else "$text "
             dictation.start()
         } else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -1648,6 +1652,7 @@ internal fun CodeLaunchComposer(
                 onDismiss = { bannerDismissal.dismiss() },
             )
         }
+        DraftAudioRecovery(dictation as? com.allternit.feature.chat.voice.LocalListener, text, dictationBase, dictationOriginal)
         LocalComposerOrbs.current(false, false, null)
         // The prompt edge: rules, the model ▾, the status dot.
         Row(Modifier.fillMaxWidth().height(36.dp).zIndex(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2279,6 +2284,44 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun rememberDraftListener(scope: Any?): com.allternit.feature.chat.voice.VoiceListener {
+    val context = LocalContext.current
+    // Only an explicitly selected, installed English pack exposes replayable PCM.
+    val voicePrefs = com.allternit.feature.chat.voice.VoicePrefs
+    remember(context) { voicePrefs.load(context) }
+    return remember(scope, voicePrefs.listening, voicePrefs.locale()) {
+        if (voicePrefs.listening == voicePrefs.LISTENING_ALLTERNIT && voicePrefs.locale().language == "en" &&
+            com.allternit.feature.chat.voice.DeviceVoice.linked &&
+            com.allternit.feature.chat.voice.VoicePackManager.listening.listeningPaths(context) != null
+        ) com.allternit.feature.chat.voice.LocalListener(context, draft = true)
+        else com.allternit.feature.chat.voice.Dictation(context)
+    }
+}
+
+@Composable
+private fun DraftAudioRecovery(
+    localDraft: com.allternit.feature.chat.voice.LocalListener?,
+    text: String,
+    dictationBase: String,
+    dictationOriginal: String,
+) {
+    if (localDraft?.canRetry == true) {
+        LaunchedEffect(localDraft) {
+            delay(300_000)
+            localDraft.discardRetry()
+        }
+        Row {
+            androidx.compose.material3.TextButton(
+                enabled = text == dictationBase + localDraft.transcript ||
+                    (localDraft.transcript.isEmpty() && text == dictationOriginal),
+                onClick = { localDraft.retry() }
+            ) { Text("Retry locally") }
+            androidx.compose.material3.TextButton(onClick = { localDraft.discardRetry() }) { Text("Discard audio") }
         }
     }
 }

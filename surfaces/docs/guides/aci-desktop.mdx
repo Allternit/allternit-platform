@@ -151,3 +151,20 @@ The phone app can lock itself. On iPhone and Android the lock is on by default. 
 A phone with no screen lock can't prove who you are, so the lock stays off there. Settings says to set a PIN, pattern, or password first. Turn the lock on or off in Settings under **Lock Allternit**.
 
 The iPhone app has the same lock, using Face ID, Touch ID or the passcode. See the [iPhone](/guides/iphone-app#app-lock) and [Android](/guides/android-app#app-lock) guides. Both are coming with the next release.
+
+## On AllternitOS
+
+<Note>
+This is on open pull requests and is not released.
+</Note>
+
+On an [AllternitOS](/guides/allternit-os) computer, the ACI desktop is the whole screen. It opens as soon as the app starts. A few things differ from the Mac, Windows and Linux apps:
+
+- **No tray, menu bar or extra windows.** The app is one full-screen window.
+- **Sign-in.** You sign in with the device passcode on this computer. Signing in to Allternit is optional and can wait until later.
+- **Passcode prompts.** Actions that change the computer ask for the passcode in the app. These are install, software update, model downloads and changing who can control the computer. Each prompt names the action.
+- **Control Center.** Network, Display and sound, Battery, Bluetooth, Software update, Models and Power tiles appear only on AllternitOS.
+- **Secrets.** Saved sign-ins are kept in a private file on the encrypted disk, since the system has no keychain.
+- **If the desktop crashes.** After three crashes in five minutes, the computer falls back to a text screen with the Gizzi terminal.
+
+See [AllternitOS image architecture](/architecture/allternit-os-image) for how this works.

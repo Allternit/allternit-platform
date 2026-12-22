@@ -354,11 +354,33 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
         return ByokVoiceTransport(vendor: .openai, openAIKey: key, speech: engine, synth: synth, session: session)
     }
 
+    static func openAIListening(eleven: Bool, session: URLSession = .shared) throws -> ByokVoiceTransport {
+        let key = try requireKey(.openai)
+        let vendorSpeech: VendorSpeechSynthesizer?
+        let output: LocalSynthesizer
+        if eleven {
+            let second = try requireKey(.elevenlabs)
+            let voice = VoiceProviderKeys.value(.elevenlabsVoiceId) ?? VoiceProviderKeys.defaultElevenLabsVoice
+            let synth = VendorSpeechSynthesizer(vendor: .elevenlabs(key: second, voiceId: voice), session: session)
+            vendorSpeech = synth
+            output = synth
+        } else {
+            vendorSpeech = nil
+            output = SystemSpeechSynthesizer()
+        }
+        let engine = LocalVoiceEngine(detector: SilentDetector(), recognizer: NoRecognizer(), synthesizer: output)
+        return ByokVoiceTransport(vendor: .openai, openAIKey: key, speech: engine, synth: vendorSpeech, session: session)
+    }
+
     /// Your own ElevenLabs; listening on this phone from `paths`. Throws when no key is saved.
     static func elevenLabs(paths: VoicePackPaths, listening: ListeningPreference, session: URLSession = .shared) throws -> ByokVoiceTransport {
-        let key = try requireKey(.elevenlabs)
+        try localListening(paths: paths, listening: listening, vendor: .elevenlabs, session: session)
+    }
+
+    static func localListening(paths: VoicePackPaths, listening: ListeningPreference, vendor: Vendor, session: URLSession = .shared) throws -> ByokVoiceTransport {
+        let key = try requireKey(vendor == .openai ? .openai : .elevenlabs)
         let voiceId = VoiceProviderKeys.value(.elevenlabsVoiceId) ?? VoiceProviderKeys.defaultElevenLabsVoice
-        let synth = VendorSpeechSynthesizer(vendor: .elevenlabs(key: key, voiceId: voiceId), session: session)
+        let synth = VendorSpeechSynthesizer(vendor: vendor == .openai ? .openai(key: key) : .elevenlabs(key: key, voiceId: voiceId), session: session)
         // Same listening as `LocalVoiceEngineFactory`; only the voice differs.
         let moonshine = { SherpaMoonshineRecognizer(paths: paths) as LocalRecognizer }
         let recognizer: LocalRecognizer = switch listening {
@@ -366,15 +388,15 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
         case .allternit: moonshine()
         }
         let engine = LocalVoiceEngine(detector: SherpaSpeechDetector(modelPath: paths.vad), recognizer: recognizer, synthesizer: synth)
-        return ByokVoiceTransport(vendor: .elevenlabs, openAIKey: nil, speech: engine, synth: synth, session: session)
+        return ByokVoiceTransport(vendor: vendor, openAIKey: nil, speech: engine, synth: synth, session: session)
     }
 
-    private init(vendor: Vendor, openAIKey: String?, speech: LocalVoiceEngine, synth: VendorSpeechSynthesizer, session: URLSession) {
+    private init(vendor: Vendor, openAIKey: String?, speech: LocalVoiceEngine, synth: VendorSpeechSynthesizer?, session: URLSession) {
         self.vendor = vendor
         self.openAIKey = openAIKey
         self.speech = speech
         self.session = session
-        synth.onError { [weak self] error in
+        synth?.onError { [weak self] error in
             self?.emit(.event(.error(code: "byok-tts", message: error.message, fatal: error.fatal)))
         }
     }
@@ -391,7 +413,7 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
         case .start(let opts):
             lock.withLock { options = opts; startedAt = Date() }
             speech.send(message)
-            if vendor == .openai { Task { await self.startOpenAI() } }
+            if openAIKey != nil { Task { await self.startOpenAI() } }
         case .update(let opts):
             lock.withLock { options = opts }
             speech.send(message)
@@ -404,7 +426,7 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
     }
 
     func sendAudio(_ data: Data) {
-        guard vendor == .openai else { speech.sendAudio(data); return }
+        guard openAIKey != nil else { speech.sendAudio(data); return }
         let (socket, rate) = lock.withLock { () -> (URLSessionWebSocketTask?, Int) in
             (socketOpen && !muted ? self.socket : nil, options.inputSampleRate)
         }
@@ -435,15 +457,15 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
     private func fromEngine(_ event: VoiceTransportEvent) {
         guard case .event(let server) = event else { emit(event); return }
         switch (vendor, server) {
-        case (.openai, .ready):
+        case (.openai, .ready) where openAIKey != nil:
             return // ready once the Realtime socket is open
-        case (.elevenlabs, .ready(let r)):
-            emit(.event(.ready(.init(sessionId: r.sessionId, engine: .elevenlabs, outputSampleRate: r.outputSampleRate,
+        case (_, .ready(let r)):
+            emit(.event(.ready(.init(sessionId: r.sessionId, engine: vendor == .openai ? .openai : .elevenlabs, outputSampleRate: r.outputSampleRate,
                                      voices: r.voices, protocolVersion: r.protocolVersion))))
-        case (.openai, .speakStarted(let id)):
+        case (.openai, .speakStarted(let id)) where openAIKey != nil:
             lock.withLock { _ = speakingIds.insert(id) }
             emit(event)
-        case (.openai, .speakEnded(let id)):
+        case (.openai, .speakEnded(let id)) where openAIKey != nil:
             let interrupted = lock.withLock { () -> Bool in
                 speakingIds.remove(id)
                 return interruptedIds.remove(id) != nil

@@ -211,7 +211,7 @@ export function chatCompletionsBody(model: string, messages: ChatMessage[]): Rec
     model,
     messages: messages.filter((m) => m.content.length > 0).map((m) => ({ role: m.role, content: m.content })),
     stream: true,
-    stream_options: { include_usage: true },
+    ...(model.startsWith("free-key/") ? {} : { stream_options: { include_usage: true } }),
   }
 }
 
@@ -221,6 +221,7 @@ function stringList(v: unknown): string[] | undefined {
 
 const PLAN_ERROR_TEXT: Record<string, string> = {
   plan_person_only: "Plans answer only messages you send yourself in chat, while signed in as yourself.",
+  free_quota_exhausted: "Wait or choose a different free key and send again. No automatic switch.",
   plan_rate: "Too many plan messages in the last few minutes. Wait a moment and try again.",
   plan_turn_in_flight: "Your plan is still answering the last message. Wait for it to finish.",
   plan_not_connected: "That plan is not connected. Run `gizzi connect` to connect it.",

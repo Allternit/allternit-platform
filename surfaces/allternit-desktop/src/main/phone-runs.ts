@@ -107,7 +107,7 @@ export function redactArgs(tool: string, args: Record<string, unknown>): Record<
   for (const [k, v] of Object.entries(args)) {
     if (k.startsWith('_')) continue;
     const sensitive = REDACT_KEYS.has(k) || (tool.includes('sms') && k !== 'serial');
-    if (typeof v === 'string' && sensitive && !/^\{\{[^}]+\}\}$/.test(v)) out[k] = { redacted: true, len: v.length };
+    if (typeof v === 'string' && sensitive && (tool === 'phone.sms.send' || !/^\{\{[^}]+\}\}$/.test(v))) out[k] = { redacted: true, len: v.length };
     else if (typeof v === 'string') out[k] = v.slice(0, 200);
     else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;
     else if (sensitive) out[k] = { redacted: true };

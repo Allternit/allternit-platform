@@ -1,0 +1,30 @@
+---
+title: "Phone Link SMS"
+description: "Approve a script’s text on Desktop or start a bot when a text matches on Android."
+---
+
+Use your linked Android SIM. Hosted Allternit numbers use a separate messaging service. iOS can manage rules and show deliveries. The receiving and sending device for these rules must be Android.
+
+## Start a session or routine
+
+1. In **Webhooks**, choose **SMS received**. Select the bot. For a new session, write the instructions and choose the permission mode. For a routine, configure exactly one active local routine on that bot with the event `sms.received`. Choose **Run the bot’s routine**.
+2. Create the webhook. Keep its address and one-time signing secret private. If the address is unavailable, connect your runtime and retry before leaving the page.
+3. On Android, open the **Phone Link** shortcut. Start Phone Link and allow incoming texts. Tap **Add SMS rule** for your paired computer. Paste your own address and secret. Enter one exact sender in international format, including the plus sign. Optionally enter an exact, case-sensitive keyword. The app trims spaces around the message before matching.
+4. Save. Send a matching test from the allowed number when ready for a real run. Check the delivery log in Webhooks. The web test button does not simulate a text.
+
+You can save up to five rules. Saving the same address and secret replaces its filter. Remove the local rule to stop forwarding. Pause the webhook to stop runs. Revoke the pairing to disable rules tied to that computer.
+
+Each rule can start once per minute and 20 times in a rolling 24 hours. The phone signs the event name, a keyed event ID and the receipt time. The route identifies the rule. The sender and message stay on Android. A sender number can be spoofed. Keep actions subject to review.
+
+Only new SMS broadcasts count. Phone Link must be running with an active pairing and receive permission. If Android restricts that permission, the rule stays off. Check app permissions or your installer. The app does not scan the inbox for missed messages. Offline delivery can fail. Events older than five minutes are refused. A relay receipt does not confirm a bot run.
+
+Use `gizzi phone sms-rules` to list rules. Add `--log ID`, `--pause ID` or `--resume ID` to manage one.
+
+## Send from a script
+
+1. Run `gizzi phone list` on the owner's computer. Copy the full Android serial starting with `link:`.
+2. In the Platform console, create a project key with **Send SMS only through one linked Android phone**. Paste the serial. Protect that key as a secret and revoke it when unused.
+3. Export the public key with `gizzi phone sms-key "$SERIAL" > desktop.json`. Transfer that file through a trusted channel. Refresh it when Desktop restarts.
+4. Follow the [developer example](/api/phone-link-sms). Review the exact recipient and message in the Desktop dialog for every send. Deny anything unexpected.
+
+Android reports **submitted** when it accepts the request. Carrier delivery is unknown. Check the phone before retrying a timeout.

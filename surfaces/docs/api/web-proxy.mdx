@@ -66,3 +66,9 @@ Error responses are returned as JSON:
 
 - [Authentication](/api/authentication)
 - [ACI Overview](/tools/computer-use)
+
+## Workspace asset recovery
+
+On ai.allternit.com and m.allternit.com, a failed Vite preload can retry the current document with a temporary `_alt_retry` query parameter. Startup removes it from browser history and preserves the other route parameters and fragment. Automatic retries require working session storage and an online browser. A repeated failure within one minute reaches the normal error handler. The packaged desktop app keeps its own reload mechanism.
+
+The workspace service workers can retry a network failure for a hashed JavaScript or CSS asset once. A failed cache read or write must not prevent the browser from receiving a successful network response. This logic does not retry API writes.

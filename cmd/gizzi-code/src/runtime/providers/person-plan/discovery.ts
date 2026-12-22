@@ -35,11 +35,16 @@ type Row = { id?: string; state?: string; models?: unknown; person_only?: boolea
 export function planProvidersFromRows(rows: Row[]): DiscoveredProvider[] {
   const plan: DiscoveredModel[] = []
   const copilot: DiscoveredModel[] = []
+  const free: DiscoveredModel[] = []
   const claudeOrg: DiscoveredModel[] = []
   for (const row of rows) {
     if (row.state !== "on" || !Array.isArray(row.models)) continue
     for (const id of row.models) {
       if (typeof id !== "string") continue
+      if (row.person_only && (id === "free-key/openrouter" || id === "free-key/groq")) {
+        free.push({id: id.slice(9), name: id.endsWith("/groq") ? "Groq" : "OpenRouter", context: 8000, output: 1024})
+        continue
+      }
       if (id.startsWith("plan/")) {
         const rest = id.slice("plan/".length)
         const [vendor, ...model] = rest.split("/")
@@ -60,6 +65,7 @@ export function planProvidersFromRows(rows: Row[]): DiscoveredProvider[] {
   }
   const out: DiscoveredProvider[] = []
   const base = { auth_type: "bearer" as const, source: "subscription" as const, base_url: `${cloudOrigin()}/v1`, options: { runtime: PERSON_PLAN_RUNTIME } }
+  if (free.length) out.push({ id: "free-key", name: "Your free key", ...base, models: free.map((m, rank) => ({ ...m, rank })) })
   if (plan.length) out.push({ id: PLAN_PROVIDER, name: "Your plans on Allternit", ...base, models: plan.map((m, rank) => ({ ...m, rank })) })
   if (copilot.length) out.push({ id: COPILOT_PROVIDER, name: "GitHub Copilot plan", ...base, models: copilot.map((m, rank) => ({ ...m, rank })) })
   if (claudeOrg.length) out.push({ id: CLAUDE_ORG_PROVIDER, name: "Claude organization", ...base, models: claudeOrg.map((m, rank) => ({ ...m, rank })) })

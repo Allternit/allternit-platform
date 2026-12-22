@@ -510,6 +510,7 @@ fn paid_plan_has_roomy_limits_with_5h_and_7d_enforced() {
         reason: None,
         balance_usd: 10.5,
         byok_providers: Vec::new(),
+        free: serde_json::Value::Null,
     };
     let usage = compose_usage("plus", "active", "pro", Some(10.5), 1.25, hr(0), vec![], ent);
     assert_eq!(usage.weekly_limit, 22.0);

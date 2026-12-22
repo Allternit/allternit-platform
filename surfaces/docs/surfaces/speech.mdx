@@ -85,3 +85,65 @@ Legacy `piper`, `coqui` and [external voice providers](/surfaces/voice) require 
 it does not fall back to a paid provider. Narration over 64,000 characters must
 be split explicitly instead of being silently truncated. Dialogue speaker counts
 are not a guarantee of distinct synthesized voices.
+
+## Conversation routing
+
+The [conversation route IDs](/surfaces/voice#conversation-route-ids) specify
+which engine listens and which reads replies. Connecting a key leaves that
+selection unchanged. Web draft dictation resolves only the input credential.
+See [recovery limits](/guides/speech#recover-a-phrase).
+
+## Channel voice notes
+
+Speech is off by default. On a trusted account runtime with local Speech on
+`127.0.0.1:8001`, the English recognition and Kokoro packs, and FFmpeg with
+libopus on PATH, set `ALLTERNIT_TELEGRAM_SPEECH`,
+`ALLTERNIT_DISCORD_SPEECH` or `ALLTERNIT_WHATSAPP_SPEECH` to a JSON object keyed by
+exact channel binding IDs. For example, `{"binding-id":"notes"}` enables
+spoken responses to voice notes on one binding. Restart the runtime after
+changing configuration. No wildcard is interpreted.
+
+| Value | Behavior |
+|---|---|
+| Omitted | Keep ordinary attachment behavior |
+| `text` | Transcribe notes and reply in text |
+| `notes` | Also synthesize short replies to notes |
+| `always` | Also synthesize short replies to typed messages |
+
+A queued turn stores the Telegram file ID, signed Discord CDN reference or
+WhatsApp media ID. Treat these references as private. Discord URLs may expire.
+Discord sends an Ogg attachment. Managed WhatsApp uses the authenticated
+`GET /api/v1/channels/whatsapp/audio` with `phone` and `media` query parameters
+and checks the caller's active phone registration. Send `audioBase64` by
+itself alongside `phoneNumberId` and `to` to `POST /api/v1/channels/whatsapp/send`
+inside the 24-hour service window. Do not combine audio with a template or text.
+
+After routing and duplicate checks the runtime downloads the note with the
+bound transport, decodes Ogg/Opus in memory and sends mono 16 kHz PCM to
+local STT in chunks of at most 50 seconds. The compressed input limit is
+16 MiB and the duration limit is five minutes. A failed transcript ends the
+turn with a notice. There is no cloud transcription fallback. The original
+attachment follows normal retention. A transcript becomes ordinary bot input.
+
+Card replies, delivery to another binding, errors and replies over 960 UTF-16
+units stay in text. A synthesis failure or definite audio rejection falls back
+to text. An uncertain send stays unconfirmed to avoid double delivery. This
+configuration does not provision a speech worker or use translation allowances.
+
+## Terminal playback
+
+The interactive terminal's `/voice tts` sends at most 960 UTF-16 units of final
+assistant prose to the loopback Speech service over HTTP with redirects disabled.
+It pipes WAV to ffplay and writes no audio file. Configuring a remote service
+for dictation does not enable remote playback. Terminal read-aloud runs after
+generation, so it does not mark the request as a spoken prompt.
+
+## Cache usage
+
+Run `gizzi speech cache-report <sessionID>` inside the session project.
+It groups recorded input, cache-read and cache-write tokens by provider, model
+and transition between text and spoken reply modes. Each completed assistant
+step contributes separately. Errors, summaries, estimates and unmatched parents
+are omitted. An empty array means no qualifying steps. Zero counters alone do
+not establish provider cache support. The report omits message content and
+does not issue model requests.

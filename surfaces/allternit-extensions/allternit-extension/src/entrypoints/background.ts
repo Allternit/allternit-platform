@@ -42,6 +42,8 @@ import {
 } from '@/lib/memory/history'
 import { listLongRunningTasks, type LongRunningTask } from '@/lib/long-tasks/api'
 
+import { review } from '../../../account-capture/review.js'
+
 const POLL_INTERVAL_MS = 15000
 const LAST_TASKS_KEY = 'AllternitLongRunningTasksLastState'
 
@@ -140,8 +142,15 @@ export default defineBackground(() => {
   // ── HTML to Figma setup ───────────────────────────────────────────────────
 
   setupHTMLToFigmaContextMenus()
+  chrome.runtime.onInstalled.addListener(() => {
+    chrome.contextMenus.create({id:'account-app-review',title:'Share to an Allternit app…',contexts:['page','selection'],documentUrlPatterns:['http://*/*','https://*/*']})
+  })
 
   chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if(info.menuItemId==='account-app-review'){
+      void review(chrome,tab)
+      return
+    }
     handleContextMenuClick(info, tab)
   })
 

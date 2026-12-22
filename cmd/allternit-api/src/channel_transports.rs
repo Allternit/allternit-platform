@@ -371,6 +371,20 @@ pub fn discord_normalize(p: &Value) -> Vec<Inbound> {
 
 #[async_trait]
 impl ChannelTransport for DiscordTransport {
+    async fn voice_clip(&self, channel: &str, url: &str) -> Option<Vec<u8>> {
+        crate::channel_attachments::discord_download(self.http.as_ref(),channel,url).await
+    }
+    async fn post_voice(&self, out: &Outbound, clip: &crate::channel_files::ChannelFile) -> Result<Receipt, PostError> {
+        let hook = self.webhook_url.as_deref().ok_or_else(|| PostError::Rejected("Discord webhook missing".into()))?;
+        let mut url = reqwest::Url::parse(hook).map_err(|_| PostError::Rejected("Invalid webhook".into()))?;
+        url.query_pairs_mut().append_pair("wait","true");
+        if let Some(thread) = out.thread.as_deref().filter(|t|!t.is_empty()) { url.query_pairs_mut().append_pair("thread_id",thread); }
+        let relayed = !self.identity(out.identity.as_deref()).exact;
+        let payload = json!({"content":relay_text(out,relayed),"allowed_mentions":{"parse":[]}});
+        let resp = self.http.post_multipart(url.as_str(), vec![("payload_json".into(),payload.to_string())], "files[0]",clip).await;
+        let remote_id = judge(resp.map_err(|_| "Discord voice delivery unconfirmed".to_owned()),|b|s_of(b,"/id"))?;
+        Ok(Receipt{ remote_id,relayed })
+    }
     fn provider(&self) -> &'static str {
         "discord"
     }
@@ -434,6 +448,13 @@ pub fn whatsapp_normalize(p: &Value) -> Vec<Inbound> {
                 let (Some(from), Some(id)) = (s_of(m, "/from"), s_of(m, "/id")) else { continue };
                 let ts = s_of(m, "/timestamp");
                 match m["type"].as_str() {
+                    Some("audio") if m.pointer("/audio/id").and_then(Value::as_str).is_some() => {
+                        let mut e = mk(InboundKind::Message, &from, id.clone(), id);
+                        e.text = Some("[Voice note]".into());
+                        e.user = Some(from.clone());
+                        e.cursor = ts;
+                        out.push(e);
+                    }
                     Some("text") => {
                         let mut e = mk(InboundKind::Message, &from, id.clone(), id);
                         e.text = s_of(m, "/text/body");
@@ -466,6 +487,19 @@ pub fn whatsapp_normalize(p: &Value) -> Vec<Inbound> {
 
 #[async_trait]
 impl ChannelTransport for WhatsAppTransport {
+    async fn voice_clip(&self, channel: &str, id: &str) -> Option<Vec<u8>> {
+        crate::whatsapp_speech::download(channel, id, self.access_token.as_deref()?).await
+    }
+    async fn post_voice(&self, out: &Outbound, clip: &crate::channel_files::ChannelFile) -> Result<Receipt,PostError> {
+        let token = self.access_token.as_deref().ok_or_else(||PostError::Rejected("WhatsApp token missing".into()))?;
+        let to = out.thread.as_deref().filter(|v|!v.is_empty()).ok_or_else(||PostError::Rejected("WhatsApp recipient missing".into()))?;
+        let id = crate::whatsapp_speech::upload(&out.channel,token,&clip.data).await.ok_or_else(||PostError::Rejected("WhatsApp audio upload failed".into()))?;
+        let body = json!({"messaging_product":"whatsapp","to":to,"type":"audio","audio":{"id":id}});
+        let url = format!("https://graph.facebook.com/v25.0/{}/messages",out.channel);
+        let resp = self.http.post_json(HttpReq{url,headers:vec![("Authorization".into(),format!("Bearer {token}"))],body}).await;
+        let remote_id = judge(resp, |r| s_of(r,"/messages/0/id"))?;
+        Ok(Receipt {remote_id,relayed:true})
+    }
     fn provider(&self) -> &'static str {
         "whatsapp"
     }
@@ -635,6 +669,25 @@ pub fn telegram_normalize(u: &Value) -> Vec<Inbound> {
 
 #[async_trait]
 impl ChannelTransport for TelegramTransport {
+    async fn post_voice(&self, out: &Outbound, clip: &crate::channel_files::ChannelFile) -> Result<Receipt, PostError> {
+        let token = self.bot_token.as_deref().ok_or_else(|| PostError::Rejected("missing Telegram token".into()))?;
+        let relayed = !self.identity(out.identity.as_deref()).exact;
+        let caption = relay_text(out, relayed);
+        if caption.encode_utf16().count() > 1024 {
+            return Err(PostError::Rejected("voice caption too long".into()));
+        }
+        let mut fields = vec![("chat_id".into(), out.channel.clone()), ("caption".into(), caption)];
+        if let Some(topic) = out.thread.as_deref().and_then(|t| t.parse::<i64>().ok()) {
+            fields.push(("message_thread_id".into(), topic.to_string()));
+        }
+        let url = format!("https://api.telegram.org/bot{token}/sendVoice");
+        let response = self.http.post_multipart(&url, fields, "voice", clip).await;
+        let remote_id = judge(response.map_err(|_| "Telegram voice delivery unconfirmed".to_owned()), |b| b.pointer("/result/message_id").and_then(Value::as_i64).map(|m| format!("{}:{m}", out.channel)))?;
+        Ok(Receipt { remote_id, relayed })
+    }
+    async fn voice_clip(&self, _channel: &str, file_id: &str) -> Option<Vec<u8>> {
+        crate::channel_attachments::telegram_download(self.http.as_ref(), self.bot_token.as_deref()?, file_id).await.ok()
+    }
     fn provider(&self) -> &'static str {
         "telegram"
     }
@@ -1360,6 +1413,7 @@ pub async fn accept_and_ack(st: &Arc<AppState>, acct: &Account, tx: Arc<dyn Chan
 /// [`recover_channel_turns`] after a restart.
 #[derive(Clone)]
 pub struct AcceptedTurn {
+    pub voice_file: Option<String>,
     pub binding: BindingRow,
     pub remote_id: String,
     pub tx: Arc<dyn ChannelTransport>,
@@ -1380,7 +1434,7 @@ fn set_turn_state(db: &DbHandle, binding: &str, remote_id: &str, turn: &Value) {
 }
 
 fn turn_json(t: &AcceptedTurn, state: &str) -> Value {
-    json!({ "state": state, "session": t.session, "bot": t.bot, "text": t.text, "speaker": t.speaker, "person": t.person })
+    json!({ "state": state, "voiceFile": if state == "queued" { t.voice_file.as_deref() } else { None }, "session": t.session, "bot": t.bot, "text": t.text, "speaker": t.speaker, "person": t.person })
 }
 
 /// Record every event and queue the turns they start. Notices (no bot on,
@@ -1403,12 +1457,22 @@ pub async fn accept_events_with<R: crate::thread_routes::ThreadRuntime>(
     let mut turns = vec![];
     let mut failed = None;
     for mut e in events {
-        if let Some(remote) = files.get(&e.remote_id) {
+        if let Some(remote) = files.get(&e.remote_id).filter(|_| e.kind == InboundKind::Message && !e.own) {
+            if matches!(tx.provider(), "discord" | "whatsapp") {
+                // Voice references are private to this bound transport, not ordinary uploads.
+                let enabled = find_binding_for(&st.db,&acct.owner,Some(&acct.id),tx.provider(),&e.conversation)
+                    .is_some_and(|b| crate::channel_speech::mode(&b) != crate::channel_speech::Mode::Off);
+                if e.text.as_deref().unwrap_or_default().trim().is_empty() || tx.provider()=="whatsapp" {
+                    if !enabled { continue; }
+                    e.text = Some("[Voice note]".into());
+                }
+            } else {
             let http: Arc<dyn HttpSend> = Arc::new(ReqwestSend);
             let cloud = crate::channel_attachments::CloudFiles::from_env(http.clone());
             let fetcher = crate::channel_attachments::Fetcher::for_account(tx.provider(), &acct.secret);
             let logged = message_already_logged(&st.db, tx.provider(), &e.remote_id);
             crate::channel_attachments::ingest_for_event(http, &cloud, &fetcher, tx.provider(), &mut e, remote, logged).await;
+            }
         }
         // Managed Bots onboarding: a /start <nonce> to a freshly delivered
         // child bot pairs the Telegram user, answers in the chat, and never
@@ -1502,7 +1566,13 @@ pub async fn accept_events_with<R: crate::thread_routes::ThreadRuntime>(
                 tracing::info!(provider = %tx.provider(), bot = %bot, "bots paused: inbound kept, no auto-reply");
             }
             Ok(Routed { binding: Some(b), turn: Some((session, bot, text)), speaker, person, .. }) => {
-                let t = AcceptedTurn { binding: b, remote_id: e.remote_id.clone(), tx: tx.clone(), session, bot, text, speaker, person };
+                let voice_file = files.get(&e.remote_id).filter(|_| crate::channel_speech::mode(&b) != crate::channel_speech::Mode::Off).and_then(|items| items.iter().find_map(|item| match &item.source {
+                    crate::channel_attachments::Source::WhatsAppVoice { id } if tx.provider()=="whatsapp" => Some(id.clone()),
+                    crate::channel_attachments::Source::DiscordVoice { url } if tx.provider()=="discord" => Some(url.clone()),
+                    crate::channel_attachments::Source::TelegramVoice { file_id } if tx.provider() == "telegram" => Some(file_id.clone()),
+                    _ => None,
+                }));
+                let t = AcceptedTurn { voice_file, binding: b, remote_id: e.remote_id.clone(), tx: tx.clone(), session, bot, text, speaker, person };
                 set_turn_state(&st.db, &t.binding.id, &t.remote_id, &turn_json(&t, "queued"));
                 turns.push(t);
             }
@@ -1551,7 +1621,29 @@ pub async fn run_turn(st: &Arc<AppState>, t: AcceptedTurn) {
     let lock = session_lock(&t.session);
     let _held = lock.lock().await;
     set_turn_state(&st.db, &t.binding.id, &t.remote_id, &turn_json(&t, "running"));
-    let reply = match crate::agent_session_routes::send_bot_turn(&st.db, &t.session, &t.bot, &t.text).await {
+    use crate::channel_speech::{self, Mode};
+    let mode = channel_speech::mode(&t.binding);
+    let mut input = t.text.clone();
+    if let Some(id) = t.voice_file.as_deref().filter(|_| mode != Mode::Off) {
+        let transcript = match t.tx.voice_clip(t.binding.channel.as_deref().unwrap_or_default(), id).await {
+            Some(clip) => channel_speech::transcribe(clip).await,
+            None => None,
+        };
+        let Some(words) = transcript else {
+            let thread = t.binding.external_thread.as_deref().unwrap_or_default();
+            let notice = "I couldn't transcribe this voice note. Try a shorter note or send the message as text.";
+            if post_reply(&st.db, t.tx.as_ref(), &t.binding, thread, notice).await.is_err() {
+                warn!("voice note failure notice could not be confirmed");
+            }
+            set_turn_state(&st.db, &t.binding.id, &t.remote_id, &turn_json(&t, "speech_failed"));
+            return;
+        };
+        input.push_str("\nVoice note transcript: ");
+        input.push_str(&words);
+    }
+    let result = crate::agent_session_routes::send_bot_turn(&st.db, &t.session, &t.bot, &input).await;
+    let speak = result.is_ok() && (mode == Mode::Always || (mode == Mode::Notes && t.voice_file.is_some()));
+    let reply = match result {
         Ok(reply) => t.speaker.as_ref().map(|n| format!("{n}: {reply}")).unwrap_or(reply),
         // Say so in the chat: silence reads as "the bot is broken".
         Err(err) => {
@@ -1568,7 +1660,7 @@ pub async fn run_turn(st: &Arc<AppState>, t: AcceptedTurn) {
         _ => (t.binding.clone(), t.tx.clone()),
     };
     let thread = b.external_thread.clone().unwrap_or_default();
-    if let Err(err) = post_reply(&st.db, tx.as_ref(), &b, &thread, &reply).await {
+    if let Err(err) = crate::channel_gateway::post_speech_reply(&st.db, tx.as_ref(), &b, &thread, &reply, speak && b.id == t.binding.id).await {
         warn!(provider = %b.provider, "channel reply failed: {err}");
     }
     set_turn_state(&st.db, &t.binding.id, &t.remote_id, &turn_json(&t, "done"));
@@ -1628,6 +1720,7 @@ pub async fn recover_channel_turns_with(st: &Arc<AppState>, resolve: impl Fn(&Bi
         let Some(b) = crate::channel_gateway::binding_by_id(&st.db, &binding_id) else { continue };
         let Some(tx) = resolve(&b) else { continue };
         let t = AcceptedTurn {
+            voice_file: turn["voiceFile"].as_str().map(str::to_owned),
             binding: b,
             remote_id,
             tx,
@@ -2291,9 +2384,13 @@ mod tests {
         let r = t.post_files(&out, &[file("report.pdf", "application/pdf")]).await.unwrap();
         assert_eq!(r.remote_id, "-1001234:91");
         t.post_files(&out, &[file("chart.png", "image/png")]).await.unwrap();
+        let mut note = file("reply.ogg", "audio/ogg");
+        note.data = b"OggS....OpusHead".to_vec();
+        t.post_voice(&out, &note).await.unwrap();
         let up = http.uploads.lock().unwrap().clone();
         assert_eq!((up[0].0.as_str(), up[0].2.as_str(), up[0].3.as_str()), ("https://api.telegram.org/bot123:abc/sendDocument", "document", "report.pdf"));
         assert_eq!((up[1].0.as_str(), up[1].2.as_str()), ("https://api.telegram.org/bot123:abc/sendPhoto", "photo"));
+        assert_eq!((up[2].0.as_str(), up[2].2.as_str()), ("https://api.telegram.org/bot123:abc/sendVoice", "voice"));
         assert!(up[0].1.contains(&("caption".to_string(), "Here is the report".to_string())));
         assert!(up[0].1.contains(&("chat_id".to_string(), "-1001234".to_string())));
         assert!(up[0].1.contains(&("message_thread_id".to_string(), "7".to_string())));

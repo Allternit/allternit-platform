@@ -2887,7 +2887,11 @@ impl ProvisioningService {
         // their own image, size and pool cap.
         let hosted = free && is_hosted_driver_owner(user_id);
         let platform = free && free::is_platform_runtime_owner(user_id);
+        let assignment = crate::routes::account_cloud_target::managed(user_id)?;
         if let Some(row) = self.live_row_for(user_id, subscription_id, tier).await? {
+            if assignment.is_some_and(|pin| tier != TIER_PAID || pin != row.id.as_str()) {
+                return Err(ApiError::Forbidden("Use the assigned managed computer.".into()));
+            }
             if row.status == "suspended" {
                 if let Some(view) = self.resume(row, subscription_id).await? {
                     return Ok(view);
@@ -2899,6 +2903,9 @@ impl ProvisioningService {
             } else {
                 return Ok(self.view_of(row).await);
             }
+        }
+        if assignment.is_some() {
+            return Err(ApiError::Forbidden("Managed computer requires operator recovery.".into()));
         }
         let class = ComputeClass::for_owner(user_id, tier);
         let want_orgo = !standby_only && self.routing.provider_for(class) == ComputeProvider::Orgo;
@@ -4423,28 +4430,41 @@ impl ProvisioningService {
     /// Runs every few minutes while the payment trigger is on, and right
     /// after a server is registered.
     pub async fn ensure_waiting_paid(&self) -> Result<usize, ApiError> {
+        // Store subscriptions use provider keys, not Stripe ids. Roll out
+        // separately so an upgrade cannot cause an unreviewed capacity spike.
+        let stores = std::env::var("ALLTERNIT_PROVISION_STORE_PLANS").as_deref() == Ok("1");
+        self.ensure_waiting_plans(stores).await
+    }
+
+    async fn ensure_waiting_plans(&self, stores: bool) -> Result<usize, ApiError> {
         let waiting: Vec<(String, String)> = sqlx::query_as(
             r#"
             SELECT b.user_id, b.stripe_subscription_id
             FROM billing_subscriptions b
             WHERE b.status IN ('active', 'trialing')
               AND b.plan_id IN ('plus', 'super', 'ultra')
-              -- Real Stripe subscriptions only: hand-made rows (e.g. an
-              -- admin's complimentary plan) never get a computer this way.
-              AND b.stripe_subscription_id LIKE 'sub\_%'
+              AND ((b.provider='stripe' AND b.stripe_subscription_id LIKE 'sub\_%')
+                OR ($1 AND b.store_environment='production' AND b.current_period_end > now()
+                    AND ((b.provider='apple' AND b.stripe_subscription_id LIKE 'apple:_%')
+                      OR (b.provider='google' AND b.stripe_subscription_id LIKE 'google:_%'))))
               AND NOT EXISTS (
                   SELECT 1 FROM provisioned_instances i
                   WHERE i.subscription_id = b.stripe_subscription_id
-                    AND i.tier = 'paid'
-                    AND i.status IN ('provisioning', 'running', 'stopped', 'suspended')
+                    AND i.user_id = b.user_id AND i.replaced_by IS NULL AND i.tier = 'paid'
+                    AND i.status IN ('provisioning', 'running', 'stopped', 'sleeping', 'waking', 'suspended')
               )
             ORDER BY b.stripe_subscription_id
             "#,
         )
+        .bind(stores)
         .fetch_all(&self.db)
         .await?;
-        let count = waiting.len();
+        let mut count = 0;
         for (user_id, subscription_id) in waiting {
+            if crate::routes::account_cloud_target::managed(&user_id)?.is_some() {
+                continue;
+            }
+            count += 1;
             match self.create(&user_id, Some(&subscription_id)).await {
                 Ok(view) => tracing::info!(
                     %user_id, %subscription_id, instance_id = %view.id,
@@ -4472,6 +4492,12 @@ impl ProvisioningService {
         let user_id = user_id.to_string();
         let subscription_id = subscription_id.to_string();
         tokio::spawn(async move {
+            if !matches!(
+                crate::routes::account_cloud_target::managed(&user_id),
+                Ok(None)
+            ) {
+                return;
+            }
             match service.create(&user_id, Some(&subscription_id)).await {
                 Ok(view) => tracing::info!(
                     %user_id, %subscription_id, instance_id = %view.id, status = %view.status,
@@ -5368,7 +5394,7 @@ pub(crate) mod pg_tests {
         let pool = test_pool().await;
         sqlx::query("CREATE TABLE users (id TEXT PRIMARY KEY)").execute(&pool).await.unwrap();
         sqlx::query(
-            "CREATE TABLE billing_subscriptions (stripe_subscription_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'active', plan_id TEXT)",
+            "CREATE TABLE billing_subscriptions (stripe_subscription_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'active', plan_id TEXT, provider TEXT NOT NULL DEFAULT 'stripe', store_environment TEXT, current_period_end TIMESTAMPTZ)",
         )
         .execute(&pool)
         .await
@@ -6221,8 +6247,34 @@ pub(crate) mod pg_tests {
         assert_eq!(created.len(), 1);
         assert_eq!((created[0].cpu_cores, created[0].memory_mb), (2, 4096));
 
-        // Nothing waits any more.
-        assert_eq!(service.ensure_waiting_paid().await.unwrap(), 0);
+        // Sleeping or waking computers retain their disk and subscription.
+        for status in ["running", "sleeping", "waking"] {
+            sqlx::query("UPDATE provisioned_instances SET status=$1 WHERE subscription_id='sub_1'")
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(service.ensure_waiting_paid().await.unwrap(), 0);
+        }
+        assert_eq!(backend.created.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_current_production_store_plans_enter_the_opt_in_sweep() {
+        let pool = migrated_pool().await;
+        insert_host(&pool, "host_store", 8, 16384, 200).await;
+        let backend = Arc::new(MockBackend::default());
+        let service = service(pool.clone(), backend.clone());
+        sqlx::query("INSERT INTO billing_subscriptions
+            (user_id, stripe_subscription_id, status, plan_id, provider, store_environment,current_period_end) VALUES
+            ('user_1','apple:eligible','active','plus','apple','production',now()+interval '1 day'),
+            ('user_2','google:expired','active','plus','google','production',now()-interval '1 day'),
+            ('user_2','apple:test','active','plus','apple','sandbox',now()+interval '1 day')")
+            .execute(&pool).await.unwrap();
+        assert_eq!(service.ensure_waiting_plans(false).await.unwrap(), 0);
+        assert_eq!(service.ensure_waiting_plans(true).await.unwrap(), 1);
+        assert_eq!(service.ensure_waiting_plans(true).await.unwrap(), 0);
+        assert_eq!(backend.created.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

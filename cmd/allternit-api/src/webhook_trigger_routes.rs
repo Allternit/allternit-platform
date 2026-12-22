@@ -333,6 +333,10 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
     validate_mode(&body.execution_mode)?;
     let verify = body.verify.unwrap_or_else(|| verify_for_source(&source).to_string());
     validate_verify(&verify)?;
+    if source == "phone-link-sms" && (verify != "allternit" || event_type != "sms.received"
+        || !matches!(body.execution_mode.as_str(), "PLAN_ONLY" | "REQUIRE_APPROVAL" | ROUTINE_MODE)) {
+        return Err(ApiError::BadRequest("SMS rules require signed sms.received events and a reviewed target.".into()));
+    }
     let secret = match body.secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         Some(s) => Some(s),
         None if vendor_issues_secret(&verify) || verify == "address" => None,
@@ -410,7 +414,7 @@ async fn create_trigger(
             params![
                 id,
                 user.user_id,
-                user.organization_id,
+                if body.source == "phone-link-sms" { None } else { user.organization_id },
                 body.name,
                 body.source,
                 body.event_type,
@@ -512,6 +516,15 @@ async fn update_trigger(
         body.target_agent_id = body.target_bot_id.take();
     }
 
+    if body.source.is_some() || body.verify.is_some() || body.event_type.is_some() || body.execution_mode.is_some() {
+        let current = load_trigger(&state, "id", &id).await?.ok_or_else(|| ApiError::NotFound("trigger not found".into()))?;
+        if current.trigger.user_id != user.user_id && (current.trigger.org_id.is_none() || current.trigger.org_id != user.organization_id) {
+            return Err(ApiError::NotFound("trigger not found".into()));
+        }
+        if current.trigger.source == "phone-link-sms" || body.source.as_deref() == Some("phone-link-sms") {
+            return Err(ApiError::BadRequest("Create a new SMS rule to change its source, verification or mode.".into()));
+        }
+    }
     let has_fields = body.verify.is_some()
         || body.route_id.is_some()
         || body.public_url.is_some()
@@ -910,6 +923,15 @@ enum Arrival {
     Test,
 }
 
+// Only the signed routing envelope crosses the Phone Link boundary. A
+// message body, a second event name or sender-controlled text is never logged.
+fn sms_envelope(payload: &Value, now: i64) -> bool {
+    payload.as_object().is_some_and(|o| o.len() == 3)
+        && payload["event"] == "sms.received"
+        && payload["id"].as_str().is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+        && payload["time"].as_i64().is_some_and(|t| (now - 300..=now + 30).contains(&t))
+}
+
 async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: &HeaderMap, body: &[u8], arrival: Arrival) -> Response {
     let trigger = loaded.trigger;
     let payload: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({ "raw": base64_encoded(body) }));
@@ -934,6 +956,21 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
         }
     }
     let signature_valid = check == SigCheck::Ok;
+    let sms = trigger.source == "phone-link-sms";
+    if !sms && event == "sms.received" && trigger.execution_mode == ROUTINE_MODE {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if sms {
+        if arrival == Arrival::Test {
+            return Json(json!({"status":"accepted","reason":"Use a matching text from the allowed sender to test this rule. No run started."})).into_response();
+        }
+        if trigger.verify != "allternit" || !signature_valid {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        if event != "sms.received" || !sms_envelope(&payload, chrono::Utc::now().timestamp()) {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+    }
     // A signed GitHub PR or review delivery moves PRs the bot ledger already
     // holds (never opens one: only a receipt line attributes a PR to a bot).
     if signature_valid && trigger.verify == "github" && arrival != Arrival::Test {
@@ -989,8 +1026,11 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
         (status, reason)
     };
 
-    if let Err(e) = record_delivery(state, &delivery_id, &trigger.id, &event, &payload, signature_valid, status, reason.clone()).await {
-        return e.into_response();
+    let admission = sms && (status == "pending" || routine_run.is_some());
+    match record_delivery(state, &delivery_id, &trigger.id, &event, &payload, signature_valid, status, reason.clone(), admission).await {
+        Err(e) => return e.into_response(),
+        Ok(false) => return Json(json!({"status":"skipped","reason":"Duplicate or SMS rule limit reached."})).into_response(),
+        Ok(true) => {}
     }
     if let Some((routines, summary)) = routine_run {
         let st = state.clone();
@@ -1052,18 +1092,36 @@ async fn record_delivery(
     signature_valid: bool,
     status: &str,
     error: Option<String>,
-) -> Result<(), ApiError> {
+    sms_admission: bool,
+) -> Result<bool, ApiError> {
     let db = state.db.clone();
     let (delivery_id, trigger_id, event, status) = (delivery_id.to_string(), trigger_id.to_string(), event.to_string(), status.to_string());
     let payload = payload.to_string();
     tokio::task::spawn_blocking(move || {
-        let conn = db.connect()?;
-        conn.execute(
-            "INSERT INTO webhook_trigger_deliveries (id, trigger_id, event, payload, signature_valid, status, error, attempts)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
-            params![delivery_id, trigger_id, event, payload, signature_valid as i32, status, error],
-        )?;
-        Ok::<_, rusqlite::Error>(())
+        let mut db_conn = db.connect()?;
+        // Serialize admission with the delivery insert, including concurrent retries.
+        let insert = |conn: &rusqlite::Connection| {
+            conn.execute(
+                "INSERT INTO webhook_trigger_deliveries (id, trigger_id, event, payload, signature_valid, status, error, attempts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+                params![delivery_id, trigger_id, event, payload, signature_valid as i32, status, error],
+            )
+        };
+        if sms_admission {
+            let conn = db_conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let blocked: bool = conn.query_row(
+                "SELECT count(*) >= 20 OR count(CASE WHEN created_at > datetime('now','-60 seconds')
+                    OR json_extract(payload,'$.id') = json_extract(?2,'$.id') THEN 1 END) > 0
+                 FROM webhook_trigger_deliveries WHERE trigger_id = ?1 AND event = 'sms.received'
+                 AND signature_valid = 1 AND status != 'rejected' AND created_at > datetime('now','-24 hours')",
+                params![trigger_id, payload], |row| row.get(0))?;
+            if blocked { return Ok(false); }
+            insert(&conn)?;
+            conn.commit()?;
+        } else {
+            insert(&db_conn)?;
+        }
+        Ok::<_, rusqlite::Error>(true)
     })
     .await
     .map_err(|e| ApiError::Internal(e.to_string()))?
@@ -1153,9 +1211,14 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
 async fn check_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger) -> Result<(), String> {
     let db = state.db.clone();
     let (bot, owner) = (trigger.target_agent_id.clone(), trigger.user_id.clone());
+    let sms = trigger.source == "phone-link-sms";
     let (exists, vendor): (bool, bool) = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let exists = conn.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1)", params![bot], |r| r.get(0))?;
+        let exists = if sms {
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1 AND user_id=?2)", params![bot, owner], |r| r.get(0))?
+        } else {
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1)", params![bot], |r| r.get(0))?
+        };
         let vendor = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM bot_execution_bindings WHERE bot_id=?1 AND owner=?2 AND type='vendor')",
             params![bot, owner],
@@ -1165,7 +1228,7 @@ async fn check_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger) -> R
     })
     .await
     .map_err(|e| e.to_string())?
-    .unwrap_or((true, false));
+    .unwrap_or((!sms, false));
     if !exists {
         return Err("The bot this webhook starts no longer exists. Choose another bot on the webhook's page.".into());
     }
@@ -1218,6 +1281,9 @@ async fn routine_dispatch(state: &Arc<AppState>, trigger: &WebhookTrigger, names
     };
     if claim.paused {
         return RoutineDecision::Accepted("Skipped: all bots are paused.".into());
+    }
+    if trigger.source == "phone-link-sms" && claim.routines.len() + claim.already_running > 1 {
+        return RoutineDecision::Refused("Choose exactly one active sms.received routine for this bot.".into());
     }
     if !claim.routines.is_empty() {
         return RoutineDecision::Run { routines: claim.routines, summary };
@@ -1727,6 +1793,28 @@ mod tests {
         let resp = app.clone().oneshot(Request::builder().uri("/api/v1/webhook-triggers").extension(test_user("user-a", None)).body(Body::empty()).unwrap()).await.unwrap();
         assert!(!body_json(resp.into_body()).await.to_string().contains(body["secret"].as_str().unwrap()));
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[tokio::test]
+    async fn sms_only_accepts_fresh_signed_metadata_once() {
+        let temp = temp_dir("sms");
+        let app = live_app(test_app_state(&temp).await);
+        let (_, made) = create(&app, json!({"name":"SMS","source":"phone-link-sms","event_type":"sms.received","target_bot_id":"bot-1"})).await;
+        let id = made["trigger"]["id"].as_str().unwrap();
+        let secret = made["secret"].as_str().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let event = json!({"event":"sms.received","id":"a".repeat(64),"time":now});
+        assert!(!sms_envelope(&event, now + 301));
+        let mut extra = event.clone();
+        extra["body"] = json!("private");
+        for (value, expected) in [(extra,400),(event.clone(),202),(event.clone(),200),
+            (json!({"event":"sms.received","id":"b".repeat(64),"time":now}),200)] {
+            let body = value.to_string();
+            let (code, _) = post(&app, &format!("/webhooks/inbound/{id}"), &[("x-allternit-signature", sign_hex(secret, body.as_bytes()))], body.as_bytes()).await;
+            assert_eq!(code.as_u16(), expected);
+        }
+        assert_eq!(deliveries(&app,id).await.len(), 1);
+        let _ = std::fs::remove_dir_all(temp);
     }
 
     /// A signed delivery is accepted (202) without the secret travelling in a

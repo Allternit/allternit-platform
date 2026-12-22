@@ -350,6 +350,7 @@ pub struct CloudModelsEntitlement {
     pub reason: Option<&'static str>,
     pub balance_usd: f64,
     pub byok_providers: Vec<String>,
+    pub free: serde_json::Value,
 }
 
 /// The one entitlement function both endpoints use. `balance` is the
@@ -361,7 +362,28 @@ pub async fn cloud_models_entitlement(db: &PgPool, user_id: &str, balance: Optio
         reason,
         balance_usd: balance.unwrap_or(0.0).max(0.0),
         byok_providers: byok_catalog_providers(db, user_id).await,
+        free: free_entitlement(db,user_id).await,
     }
+}
+
+/// The setup endpoint applies session, region and eligibility checks separately.
+/// This hint never unlocks paid rows or changes their default.
+async fn free_entitlement(db:&PgPool,user:&str)->serde_json::Value {
+    use crate::services::zero_cost::registry::{FREE_PROVIDERS,free_review};
+    let mut available=false;
+    let mut connected=Vec::new();
+    for p in FREE_PROVIDERS {
+        if let Some(review)=free_review(p.provider_id) {
+            available=true;
+            let saved=sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM user_inference_keys WHERE user_id=$1 AND provider_id=$2 AND status=$3)")
+                .bind(user).bind(p.provider_id).bind(format!("free_only:{}",review.version))
+                .fetch_one(db).await.unwrap_or(false);
+            if saved { connected.push(p.provider_id); }
+        }
+    }
+    serde_json::json!({"status":if !available {"restricted"} else if connected.is_empty() {"setup"} else {"connected"},
+        "providers":connected,"setup":"/api/v1/inference/free-keys"})
 }
 
 /// Providers the account has an active key for that also route catalog

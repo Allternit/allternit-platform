@@ -300,7 +300,10 @@ pub async fn delivery_runtime(db: &PgPool, user_id: &str, home: &str, bot: Optio
 pub async fn is_wakeable(db: &PgPool, user_id: &str, runtime_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM provisioned_instances p JOIN runtime_devices d ON d.id = p.device_id \
-         WHERE p.device_id = $1 AND d.user_id = $2 AND d.revoked_at IS NULL AND p.status <> 'deleted')",
+         WHERE p.device_id = $1 AND d.user_id = $2 AND p.user_id = d.user_id AND d.revoked_at IS NULL AND d.credential_expires_at > CURRENT_TIMESTAMP \
+           AND p.replaced_by IS NULL AND p.status IN ('running','sleeping','waking') \
+           AND p.id = (SELECT id FROM provisioned_instances WHERE device_id=$1 AND status <> 'deleted' \
+                       ORDER BY created_at DESC, id DESC LIMIT 1))",
     )
     .bind(runtime_id)
     .bind(user_id)
@@ -402,15 +405,18 @@ async fn this_device_computers(
 
 async fn list(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    let allowed = super::account_cloud_target::allowed_device(&state.db, &user.id).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, name, runtime_type, last_heartbeat_at, last_seen_at, next_due FROM runtime_devices \
-         WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at",
+         WHERE user_id = $1 AND revoked_at IS NULL AND ($2::text IS NULL OR id=$2) ORDER BY created_at",
     )
-    .bind(&user.id)
+    .bind(&user.id).bind(allowed)
     .fetch_all(&state.db)
     .await?;
     let connected = super::runtime_relay::connected_runtime_ids().await;
     let now = Utc::now();
+    let cloud = super::account_cloud_target::select(&state.db, &user.id).await?;
+    let target = cloud.as_ref().and_then(|c| c.route(&connected));
     let mut wakeable = HashSet::new();
     let mut remote_start = HashSet::new();
     for r in &rows {
@@ -432,6 +438,8 @@ async fn list(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<
                 "online": is_online(connected.contains(&r.id), r.last_heartbeat_at, now),
                 "lastSeen": r.last_heartbeat_at.max(r.last_seen_at),
                 "wakeable": can_wake,
+                "accountCloud": can_wake && target == Some(r.id.as_str()),
+                "canWake": can_wake && target == Some(r.id.as_str()) && !connected.contains(&r.id),
                 "nextDue": r.next_due,
                 "remoteStart": can_start,
                 "kind": presence_kind(r.runtime_type.as_deref().unwrap_or_default()),
@@ -710,9 +718,19 @@ mod tests {
     #[tokio::test]
     async fn failover_opens_once_and_closes_when_home_beats_again() {
         let db = schema().await;
-        sqlx::query("CREATE TABLE IF NOT EXISTS provisioned_instances (device_id text, status text)").execute(&db).await.unwrap();
+        sqlx::query("CREATE TABLE IF NOT EXISTS provisioned_instances (id text, user_id text, device_id text, status text, replaced_by text, created_at timestamptz DEFAULT now())").execute(&db).await.unwrap();
         seed_runtime_device(&db, "cloud1", "u1").await;
-        sqlx::query("INSERT INTO provisioned_instances VALUES ('cloud1','stopped')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO provisioned_instances (id,user_id,device_id,status) VALUES ('pi1','u1','cloud1','sleeping')").execute(&db).await.unwrap();
+        assert!(!is_wakeable(&db, "u2", "cloud1").await.unwrap());
+        sqlx::query("UPDATE provisioned_instances SET replaced_by='other' WHERE id='pi1'")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(!is_wakeable(&db, "u1", "cloud1").await.unwrap());
+        sqlx::query("UPDATE provisioned_instances SET replaced_by=NULL WHERE id='pi1'")
+            .execute(&db)
+            .await
+            .unwrap();
         let now = Utc::now();
         sqlx::query("UPDATE runtime_devices SET last_heartbeat_at = $1 WHERE id = 'rt1'").bind(now - Duration::minutes(30)).execute(&db).await.unwrap();
         set_bot_failovers(&db, "rt1", &json!([{ "botId": "b1", "failoverRuntimeId": "cloud1", "accounts": ["tg-acct-1"] }])).await.unwrap();

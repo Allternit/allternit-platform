@@ -22,6 +22,7 @@ struct RuntimeDeviceSummary: Decodable, Identifiable, Equatable, Sendable {
     let hostname: String?
     let platform: String?
     let version: String?
+    let versionReportedAt: String?
     let status: String
     let lastSeenAt: String?
     let createdAt: String
@@ -51,6 +52,8 @@ struct DevicePairingView: View {
     @State private var pairingError: String? = nil
     @State private var approvedName: String? = nil
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var refreshID = UUID()
     @State private var devices: [RuntimeDeviceSummary] = []
     @State private var presence: [String: RuntimePresenceRow] = [:]
     @State private var isLoadingDevices = false
@@ -66,7 +69,14 @@ struct DevicePairingView: View {
         .background(Color("BgPrimary"))
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadDevices() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await loadDevices()
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) }
+                catch { return }
+            }
+        }
         .refreshable { await loadDevices() }
     }
 
@@ -159,6 +169,9 @@ struct DevicePairingView: View {
                     art: .connectScene
                 )
             } else {
+                if devicesError != nil {
+                    Button("Couldn’t refresh devices. Retry") { Task { await loadDevices() } }
+                }
                 ForEach(deviceGroups, id: \.latest.id) { group in
                     deviceRow(group.latest, pairedCount: group.all.count, all: group.all)
                 }
@@ -192,7 +205,7 @@ struct DevicePairingView: View {
                 Text(device.name)
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
-                Text([device.platform, device.version.map { "v\($0)" }, pairedCount > 1 ? "paired \(pairedCount) times" : nil].compactMap { $0 }.joined(separator: " · "))
+                Text([device.platform, versionLabel(for: device), pairedCount > 1 ? "paired \(pairedCount) times" : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundColor(Color("TextSecondary"))
             }
@@ -211,6 +224,20 @@ struct DevicePairingView: View {
         }
     }
 
+    private func versionLabel(for device: RuntimeDeviceSummary) -> String? {
+        guard let version = device.version, !version.isEmpty else { return nil }
+        let isOnline = scenePhase == .active && devicesError == nil && presence[device.id]?.online == true
+        return Self.versionText(version, reportedAt: device.versionReportedAt, online: isOnline)
+    }
+
+    nonisolated static func versionText(_ version: String, reportedAt: String?, online: Bool, now: Date = Date()) -> String {
+        guard online, let raw = reportedAt, let date = parseDate(raw),
+              (0.0...120.0).contains(now.timeIntervalSince(date)) else {
+            return "Last known v\(version)"
+        }
+        return "v\(version)"
+    }
+
     private func presenceLabel(for device: RuntimeDeviceSummary) -> (text: String, color: Color) {
         if device.status == "revoked" { return ("Removed", Color("TextSecondary")) }
         guard let row = presence[device.id] else { return ("Unknown", Color("TextSecondary")) }
@@ -225,19 +252,25 @@ struct DevicePairingView: View {
 
     @MainActor
     private func loadDevices() async {
+        // A manual reload or a successful pairing supersedes an older poll.
+        let request = UUID()
+        refreshID = request
         isLoadingDevices = true
-        devicesError = nil
-        defer { isLoadingDevices = false }
+        defer { if refreshID == request { isLoadingDevices = false } }
         do {
             let envelope: RuntimeDevicesEnvelope = try await APIClient.shared.get(path: "runtime-devices")
+            guard !Task.isCancelled, refreshID == request else { return }
             devices = (envelope.runtimes ?? []).filter { $0.status != "revoked" }
+            devicesError = nil
         } catch {
+            guard !Task.isCancelled, refreshID == request else { return }
             devicesError = error.localizedDescription
+            presence = [:]
+            return
         }
-        // Presence is best effort: unknown, never "offline", on failure.
-        if let rows: [RuntimePresenceRow] = try? await APIClient.shared.get(path: "runtime-presence") {
-            presence = Dictionary(rows.map { ($0.runtimeId, $0) }, uniquingKeysWith: { a, _ in a })
-        }
+        let rows: [RuntimePresenceRow]? = try? await APIClient.shared.get(path: "runtime-presence")
+        guard !Task.isCancelled, refreshID == request else { return }
+        presence = Dictionary((rows ?? []).map { ($0.runtimeId, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     @MainActor
@@ -289,6 +322,8 @@ struct DevicePairingView: View {
     private func revoke(_ device: RuntimeDeviceSummary) async {
         do {
             try await APIClient.shared.delete(path: "runtime-devices/\(Self.escape(device.id))")
+            refreshID = UUID()
+            isLoadingDevices = false
             devices.removeAll { $0.id == device.id }
         } catch {
             devicesError = error.localizedDescription

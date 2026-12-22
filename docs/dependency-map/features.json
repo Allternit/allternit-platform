@@ -8,6 +8,9 @@
       "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload, private site shortcuts and opt-in personal saves for pinned catalog games.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
+        "allternit/surfaces/allternit-extensions/account-capture",
+        "allternit-ai/src/lib/chat/app-sources.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/apps_catalog.rs",
         "allternit-ai/src/lib/artifacts/runtime/protocol.ts",
         "allternit-ai/src/lib/artifacts/runtime/client-script.ts",
@@ -822,7 +825,7 @@
       "label": "Speech: conversation and dictation",
       "product": "product:voice",
       "status": "building",
-      "description": "Talk to agents by voice on any device, with full-screen, docked and floating voice controls.",
+      "description": "Dictate into a draft, choose local listening and spoken replies, or process Telegram, WhatsApp and Discord voice notes on an enabled account runtime.",
       "touches": [
         "allternit-ai/src/components/voice",
         "allternit-ai/src/lib/voice",
@@ -837,10 +840,31 @@
         "allternit/services/voice-tts",
         "allternit/contracts/speech",
         "allternit/services/voice/src/session/speech.rs",
+        "allternit/cmd/allternit-api/src/channel_speech.rs",
+        "allternit/cmd/allternit-api/src/channel_attachments.rs",
+        "allternit/cmd/allternit-api/src/channel_gateway.rs",
+        "allternit/cmd/allternit-api/src/channel_discord_app.rs",
+        "allternit/cmd/allternit-api/src/channel_whatsapp_app.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/discord_app.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/whatsapp_es.rs",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/Services/DictationController.swift",
+        "allternit/surfaces/docs/surfaces/speech.mdx",
+        "allternit/cmd/allternit-api/src/channel_transports.rs",
+        "allternit/cmd/gizzi-code/src/runtime/speech",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/services/localReplies.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/voice",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/screens/REPL.tsx",
+        "allternit-ai/src/views/chat/useComposerVoice.ts",
+        "allternit-ai/src/components/settings/VoiceSettingsPanel.tsx",
         "allternit-ai/src/lib/speech",
         "allternit/surfaces/docs/guides/speech.mdx"
       ],
       "decisions": [
+        {
+          "on": "2026-12-19",
+          "note": "Draft change. Six conversation combinations preserve explicit listening consent. Local retry is bounded. Telegram, WhatsApp and Discord require opt-in per binding."
+        },
         {
           "on": "2026-10-02",
           "note": "Light-standard plan approved: speech runs in the Rust voice service on any device; cloud voice runs on the standby server."
@@ -1011,6 +1035,11 @@
       "status": "live",
       "description": "A paid plan provisions a hosted Linux desktop that you and your bots can view and drive from any surface.",
       "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_cloud_target.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_compute.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_presence.rs",
+        "allternit/cmd/gizzi-code/src/cli/work/start-session.ts",
+        "allternit-ai/src/lib/cloud-default.ts",
         "allternit-ai/src/components/cloud",
         "allternit-ai/src/components/computers",
         "allternit/cmd/allternit-cloud-api/src/routes/billing_*",
@@ -5997,6 +6026,11 @@
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/computers_console.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/computer_machines.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_pairing.rs",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/206_runtime_version_report.sql",
+        "allternit/surfaces/allternit-desktop/src/main/auth-manager.ts",
+        "allternit/cmd/gizzi-code/src/runtime/integrations/relay-connector.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/DevicePairingView.swift",
         "allternit/cmd/cli/src/commands/computers.ts",
         "allternit/surfaces/allternit-mobile/ios/Features/ACI/Services/ACIComputersClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/AciData.kt",
@@ -7867,23 +7901,39 @@
     },
     {
       "id": "feature:zero-cost-inference",
-      "label": "Zero company cost inference policy (Inference Fabric slice 1)",
+      "label": "Inference Fabric and personal free keys",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Opt-in header X-Allternit-Cost-Policy: zero_company_cost on cloud-api POST /v1/chat/completions runs a call only on routes Allternit does not pay for (the caller's own BYOK key or own model host), with a per-person daily quota reservation (migration 173) and fail-closed registry rules; otherwise a machine error, never a paid fallback. Admin view GET /api/v1/admin/zero-cost/routes and console Admin > Funding. Gizzi sends the header when ALLTERNIT_COST_POLICY is set. ADR-0045.",
+      "description": "Personal free keys use an account-scoped setup check and an explicit text-only route with no paid fallback. Opt-in header X-Allternit-Cost-Policy: zero_company_cost on cloud-api POST /v1/chat/completions runs a call only on routes Allternit does not pay for (the caller's own BYOK key or own model host), with a per-person daily quota reservation (migration 173) and fail-closed registry rules; otherwise a machine error, never a paid fallback. Admin view GET /api/v1/admin/zero-cost/routes and console Admin > Funding. Gizzi sends the header when ALLTERNIT_COST_POLICY is set. ADR-0045.",
       "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes/inference_keys.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs",
+        "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx",
+        "allternit-ai/src/components/connect-kit/FreeKeyConsentHost.tsx",
+        "allternit-ai/src/lib/free-key-consent.ts",
+        "allternit-ai/src/lib/plan-models.ts",
+        "allternit-ai/src/lib/free-keys.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/connect-flow.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/Connections/ConnectionsSettingsView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/firstrun/ConnectSheets.kt",
+        "allternit/surfaces/docs/operations/free-keys.mdx",
         "allternit/cmd/allternit-cloud-api/src/services/zero_cost",
         "allternit/cmd/allternit-cloud-api/src/routes/model_router.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/model_router",
         "allternit/cmd/allternit-cloud-api/src/routes/model_hosts.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/admin_zero_cost.rs",
         "allternit/cmd/allternit-cloud-api/migrations_pg/173_zero_cost_quota.sql",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/205_free_key_controls.sql",
+        "allternit/surfaces/allternit-mobile/ios/Features/Chat/ViewModels/ChatViewModel.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/chat/src/main/java/com/allternit/feature/chat/ChatViewModel.kt",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/services/api/personPlan.ts",
         "allternit/cmd/gizzi-code/src/runtime/providers/provider.ts",
         "allternit/surfaces/admin.allternit.com/app/src/pages/FundingPage.tsx",
         "allternit/surfaces/docs/operations/zero-cost-inference.mdx",
         "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
       ],
       "decisions": [
+        {"on": "2026-12-20", "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."},
         {
           "on": "2026-12-03",
           "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."
@@ -7942,6 +7992,39 @@
         "allternit/cmd/allternit-api/src",
         "allternit/cmd/gizzi-code/src/cli/commands",
         "allternit/surfaces/docs/concepts/control.mdx"
+      ]
+    },
+    {
+      "id": "feature:allternit-os-image",
+      "label": "AllternitOS image (boot, install, update, authority)",
+      "product": "product:allternit-desktop",
+      "status": "building",
+      "description": "A bare Linux kernel, a Rust PID 1 and a read-only Debian userland with the Linux Desktop under cage: A/B system slots with dm-verity and signed manifests, a LUKS2 state partition sealed to the TPM with a recovery passphrase, an installer and signed updates that need a device passcode proof admitted by the in-image authority (os/authority), device accounts, networking, a signed model pack with a Vulkan model server, and event, heal, improve and learn loops. Built by os/** and the os-image, os-release, os-userland and os-kernel-spike workflows. The Desktop OS host (ALLTERNIT_OS_HOST=1) mints the person proofs (presence.ts, os-accounts.ts) and keeps secrets in a 0600 store (secure-store.ts). Everything is on open pull requests; nothing has shipped and no real PC has booted it. Authority enforcement stays in shadow mode until Eoj turns it on.",
+      "touches": [
+        "allternit/os",
+        "allternit/os/init",
+        "allternit/os/authority",
+        "allternit/os/update",
+        "allternit/os/shell",
+        "allternit/surfaces/allternit-desktop/src/main/presence.ts",
+        "allternit/surfaces/allternit-desktop/src/main/secure-store.ts",
+        "allternit/cmd/allternit-api/src/authority"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-19",
+          "note": "D10: os/authority is the in-image kernel for device accounts and admit; allternit-api's SqlAuthority stays the kernel for the cloud and the normal Desktop. Install and update run as root through PID 1 only after a person proof bound to that one action (os.install:<disk>, os.update:<version>). Enforcement stays in shadow mode until Eoj turns it on."
+        },
+        {
+          "on": "2026-12-19",
+          "note": "Docs written as the design that ships with the open os pull requests. Nothing has been released and no real PC has run the image."
+        }
+      ],
+      "evidence": [
+        "allternit/os/README.md",
+        "allternit/.github/workflows/os-image.yml",
+        "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
+        "allternit/surfaces/docs/guides/allternit-os.mdx"
       ]
     }
   ],

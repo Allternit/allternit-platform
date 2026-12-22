@@ -72,7 +72,7 @@ Both tables are erased with the person's account (`account_erase.rs`).
 ## Not covered yet
 
 - `/v1/responses` refuses the header with `POLICY_UNSUPPORTED`.
-- Plan, Copilot and linked Claude organisation models refuse the header.
+- Plan, Copilot and linked organisation models (`linked/…`) refuse the header.
 - The session restriction and the project spend gate run before the policy. A signed-in app session cannot reach a model host under the policy, and a project key without a card on file is still refused, even though the call would cost Allternit nothing.
 - No company-held free tier is enabled. See the ADR for the reasons per provider.
 - Calls are not routed to a person's paired computer or `allternit-node` yet. Only the model-host relay serves device models.

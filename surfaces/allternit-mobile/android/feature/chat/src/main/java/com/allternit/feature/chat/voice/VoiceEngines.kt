@@ -64,7 +64,7 @@ interface ReplySpeaker {
 }
 
 /** iOS VoiceRoute. */
-enum class VoiceRoute { Device, Legacy, OpenAI, ElevenLabs }
+enum class VoiceRoute { Device, Legacy, OpenAI, OpenAIReplies, OpenAIListening, OpenAIEleven, ElevenLabs }
 
 /** iOS VoiceRouter.candidates: which engines to try, in order, for "Where voice runs". */
 object VoiceRouter {
@@ -76,6 +76,9 @@ object VoiceRouter {
                 "device" -> VoiceRoute.Device
                 "system" -> VoiceRoute.Legacy
                 "openai" -> VoiceRoute.OpenAI
+                "openai-tts" -> VoiceRoute.OpenAIReplies
+                "openai-stt" -> VoiceRoute.OpenAIListening
+                "openai-elevenlabs" -> VoiceRoute.OpenAIEleven
                 "elevenlabs" -> VoiceRoute.ElevenLabs
                 else -> null
             }
@@ -154,9 +157,21 @@ object VoiceEngines {
         var notice: String? = null
         for (route in VoiceRouter.candidates(keys.route(context), pushToTalk)) {
             when (route) {
-                VoiceRoute.OpenAI -> {
+                VoiceRoute.OpenAI, VoiceRoute.OpenAIReplies, VoiceRoute.OpenAIListening, VoiceRoute.OpenAIEleven -> {
                     val k = keys.key(context, "openai")
                     if (k == null) { notice = "Your OpenAI key isn't on this phone. Using voice on this phone for now."; continue }
+                    if (route == VoiceRoute.OpenAIListening) {
+                        return VoiceEngineChoice(OpenAiListener(context, k.apiKey), system, "OpenAI listens · Phone speaks", null)
+                    }
+                    if (route == VoiceRoute.OpenAIEleven) {
+                        val replyKey = keys.key(context, "elevenlabs")
+                        if (replyKey == null) { notice = "ElevenLabs key missing. Using phone speech."; continue }
+                        return VoiceEngineChoice(OpenAiListener(context, k.apiKey), OwnKeySpeaker(context, "elevenlabs", replyKey, system), "OpenAI listens · ElevenLabs speaks", null)
+                    }
+                    if (route == VoiceRoute.OpenAIReplies) {
+                        val ear = if (DeviceVoice.linked) DeviceVoice.listener(context, dictation) else dictation
+                        return VoiceEngineChoice(ear, OwnKeySpeaker(context, "openai", k, system), "Phone listens · OpenAI reads replies", null)
+                    }
                     return VoiceEngineChoice(OpenAiListener(context, k.apiKey), OwnKeySpeaker(context, "openai", k, system), "OpenAI · your key", null)
                 }
                 VoiceRoute.ElevenLabs -> {

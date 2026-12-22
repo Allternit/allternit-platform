@@ -160,6 +160,9 @@ pub mod meeting_bot_host;
 pub mod channel_relay;
 pub mod channel_discord_dm;
 pub mod channel_attachments;
+mod channel_speech;
+#[path = "../../../contracts/speech/whatsapp.rs"]
+mod whatsapp_speech;
 pub mod channel_auth;
 pub mod channel_charts;
 pub mod channel_files;

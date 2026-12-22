@@ -104,6 +104,8 @@ export type ComputeHours = {
   resumes_at?: string | null
 }
 export type ComputeStatus = {
+  managed_cloud?: boolean
+  cloud?: { state: string; tier: string; instance_id: string; runtime_id: string | null } | null
   state: "none" | "paired" | "provisioning" | "hosted" | "suspended"
   online?: boolean
   gate?: boolean
@@ -169,6 +171,15 @@ export function formatComputeStatus(s: ComputeStatus): string {
   const lines = [`State: ${s.state}${s.online ? " (online)" : ""}`]
   if (c) lines.push(`Computer: ${c.kind}${c.provider ? ` on ${c.provider}` : ""}, ${c.status} (${c.id})`)
   else lines.push("Computer: none")
+  if (s.cloud) {
+    const label = s.managed_cloud ? "Managed cloud" : "Account cloud"
+    lines.push(label + ": " + s.cloud.state + " (" + s.cloud.instance_id + ")")
+    if (s.cloud.runtime_id) lines.push("Runtime: " + s.cloud.runtime_id)
+    if (s.cloud.state === "registration_required") lines.push("Check runtime registration and credential expiry.")
+    if (s.cloud.state === "disconnected") lines.push("The instance is running. Reconnect its relay and retry.")
+  } else if (s.managed_cloud) {
+    lines.push("Managed computer unavailable. Ask the operator to check its assignment.")
+  }
   const hoursLine = formatComputeHours(c?.hours)
   if (hoursLine) lines.push(hoursLine)
   if (s.state === "suspended" && !c?.hours?.stopped_for_hours) lines.push("Your credits ran out and the computer stopped. Add credits to start it again.")
@@ -223,7 +234,8 @@ export async function fetchComputeStatus(): Promise<ComputeStatus> {
     headers: await authHeaders(),
     signal: AbortSignal.timeout(10_000),
   })
-  if (res.status === 401 || res.status === 403) throw new Error("Not signed in. Run `gizzi login`.")
+  if (res.status === 403) throw new Error("Compute status requires account access. Check your account and token scope.")
+  if (res.status === 401) throw new Error("Sign in with gizzi login to check compute status.")
   if (!res.ok) throw new Error(`compute status: ${res.status}`)
   return (await res.json()) as ComputeStatus
 }

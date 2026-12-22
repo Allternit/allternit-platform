@@ -153,6 +153,9 @@ pub async fn sent_entries_prod(files: &[ChannelFile]) -> Vec<Value> {
 /// Where an inbound file comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
+    DiscordVoice { url: String },
+    WhatsAppVoice { id: String },
+    TelegramVoice { file_id: String },
     Telegram { file_id: String },
     Slack { url: String },
 }
@@ -183,7 +186,7 @@ fn telegram_message_files(m: &Value) -> Vec<RemoteFile> {
             name: str_at(obj, "file_name").unwrap_or(fallback_name).to_string(),
             mime: str_at(obj, "mime_type").unwrap_or(fallback_mime).to_string(),
             size: obj.get("file_size").and_then(Value::as_u64),
-            source: Source::Telegram { file_id: file_id.to_string() },
+            source: if fallback_name == "voice.ogg" { Source::TelegramVoice { file_id: file_id.to_string() } } else { Source::Telegram { file_id: file_id.to_string() } },
         });
     };
     for (key, name, mime) in [
@@ -227,12 +230,50 @@ fn slack_message_files(ev: &Value) -> Vec<RemoteFile> {
         .collect()
 }
 
+pub fn discord_note(d: &Value) -> Option<&str> {
+    d.get("attachments")?.as_array()?.iter().find_map(|a| {
+        let mime = str_at(a, "content_type").or_else(||str_at(a,"contentType"))?;
+        if mime.split(';').next()? != "audio/ogg" {return None;}
+        let url = str_at(a, "url")?;
+        discord_url(url).then_some(url)
+    })
+}
+
+fn discord_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw).is_ok_and(|u| u.scheme()=="https" && u.host_str()==Some("cdn.discordapp.com")
+        && u.port().is_none() && u.username().is_empty() && u.password().is_none() && u.path().starts_with("/attachments/"))
+}
+
+pub async fn discord_download(http: &dyn HttpSend, channel: &str, url: &str) -> Option<Vec<u8>> {
+    if !discord_url(url) || !reqwest::Url::parse(url).ok()?.path().starts_with(&format!("/attachments/{channel}/")) {return None;}
+    let (status, data) = http.get_bytes(url,vec![],16*1024*1024).await.ok()?;
+    (status==200).then_some(data)
+}
+
 /// The files in a raw webhook payload, keyed by the `remote_id` the transport's
-/// `normalize` gives that message. Providers other than Telegram and Slack, and
-/// payloads with no files, give an empty map.
+/// `normalize` gives that message. Unsupported payloads give an empty map.
 pub fn inbound_files(provider: &str, payload: &Value) -> InboundFiles {
     let mut map = InboundFiles::new();
     match provider {
+        "discord" => {
+            let d = payload.get("d").unwrap_or(payload);
+            let Some(mid) = str_at(d,"messageId").or_else(||str_at(d,"id")) else {return map};
+            if let Some(url) = discord_note(d) {
+                map.insert(mid.into(),vec![RemoteFile{name:"voice.ogg".into(),mime:"audio/ogg".into(),size:None,source:Source::DiscordVoice{url:url.into()}}]);
+            }
+        }
+        "whatsapp" => {
+            for entry in payload["entry"].as_array().into_iter().flatten() {
+                for change in entry["changes"].as_array().into_iter().flatten() {
+                    for m in change["value"]["messages"].as_array().into_iter().flatten() {
+                        if m["type"] != "audio" {continue;}
+                        if let (Some(mid),Some(id)) = (str_at(m,"id"),str_at(&m["audio"],"id")) {
+                            map.insert(mid.into(),vec![RemoteFile{name:"voice.ogg".into(),mime:"audio/ogg".into(),size:None,source:Source::WhatsAppVoice{id:id.into()}}]);
+                        }
+                    }
+                }
+            }
+        }
         "telegram" => {
             if let Some(m) = payload.get("message").or_else(|| payload.get("channel_post")) {
                 let files = telegram_message_files(m);
@@ -273,7 +314,7 @@ pub fn discard_kept(provider: &str, remote_id: &str) {
 
 /// Download one Telegram file with the bot token. `getFile` answers `result.file_path`,
 /// the bytes are at `https://api.telegram.org/file/bot<token>/<file_path>`.
-async fn telegram_download(http: &dyn HttpSend, token: &str, file_id: &str) -> Result<Vec<u8>, String> {
+pub(crate) async fn telegram_download(http: &dyn HttpSend, token: &str, file_id: &str) -> Result<Vec<u8>, String> {
     let got = http
         .post_json(HttpReq { url: format!("https://api.telegram.org/bot{token}/getFile"), headers: vec![], body: json!({ "file_id": file_id }) })
         .await?;
@@ -324,7 +365,7 @@ pub async fn fetch_and_keep(http: Arc<dyn HttpSend>, cloud: &CloudFiles, fetcher
             continue;
         }
         let kept = match (&f.source, fetcher) {
-            (Source::Telegram { file_id }, Fetcher::Telegram { token }) => match telegram_download(http.as_ref(), token, file_id).await {
+            (Source::Telegram { file_id } | Source::TelegramVoice { file_id }, Fetcher::Telegram { token }) => match telegram_download(http.as_ref(), token, file_id).await {
                 Ok(bytes) => cloud.ingest(&f.name, &f.mime, &bytes).await,
                 Err(why) => Err(why),
             },
@@ -431,6 +472,33 @@ mod tests {
 
     fn cloud_with(http: &Arc<Fake>, up: Arc<FakeUploader>, token: Option<&str>) -> CloudFiles {
         CloudFiles::new(http.clone(), up, "https://api.test/".into(), token.map(str::to_string))
+    }
+
+    #[test]
+    fn voice_references_are_scoped_to_the_message_and_provider() {
+        let url = "https://cdn.discordapp.com/attachments/123/456/voice.ogg?ex=1";
+        for field in ["content_type", "contentType"] {
+            let raw = json!({"messageId":"m","attachments":[{(field):"audio/ogg", "url":url}]});
+            assert_eq!(discord_note(&raw), Some(url));
+            assert!(inbound_files("discord",&raw).contains_key("m"));
+        }
+        assert!(!discord_url("https://cdn.discordapp.com.example.com/attachments/123/456/a"));
+        assert!(!discord_url("http://cdn.discordapp.com/attachments/123/456/a"));
+        let raw = json!({"entry":[{"changes":[{"value":{"messages":[
+            {"type":"audio","id":"m","audio":{"id":"123"}},
+            {"type":"text","id":"n","audio":{"id":"456"}}
+        ]}}]}]});
+        let files = inbound_files("whatsapp", &raw);
+        assert_eq!(files.len(), 1);
+        assert!(matches!(&files["m"][0].source, Source::WhatsAppVoice { id } if id == "123"));
+    }
+
+    #[test]
+    fn voice_detection_uses_the_telegram_field_not_the_file_name() {
+        let doc = json!({"file_id":"x", "file_name":"voice.ogg","mime_type":"audio/ogg"});
+        let files = telegram_message_files(&json!({"document":doc.clone(),"voice":doc}));
+        assert!(matches!(&files[0].source, Source::Telegram { .. }));
+        assert!(matches!(&files[1].source, Source::TelegramVoice { .. }));
     }
 
     #[test]
