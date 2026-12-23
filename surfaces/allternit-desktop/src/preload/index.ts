@@ -334,7 +334,7 @@ const authAPI = {
   }>> => ipcRenderer.invoke('auth:list-accounts'),
   forgetAccount: (userId: string): Promise<void> =>
     ipcRenderer.invoke('auth:forget-account', userId),
-  signOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
+  signOut: (nextAccountId?: string): Promise<void> => ipcRenderer.invoke('auth:sign-out', nextAccountId),
   hardSignOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
   /** Clerk JWT for cloud calls; `maxWaitMs` (capped at 25 s) waits out one refresh when there is none yet. */
   getClerkToken: (options?: { maxWaitMs?: number }): Promise<string | null> =>

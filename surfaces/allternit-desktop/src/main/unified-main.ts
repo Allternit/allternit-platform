@@ -5957,12 +5957,12 @@ handleGuarded('aci-image:read', async (_event, id: unknown) => {
 handleGuarded('aci-image:show', () => showAciImageBrowser());
 handleGuarded('aci-image:cancel', (event, requestId: string) => cancelAciImage(event.sender, requestId));
 
-handleGuarded('auth:sign-out', async () => {
+handleGuarded('auth:sign-out', async (_event, nextAccountId?: string) => {
   await teardownAciImages();
   // First, while the Clerk session can still revoke the Files key: removes
   // every Finder location of the account and the files macOS kept for them.
   await filesDriveManager.signOut();
-  await authManager.signOut();
+  await authManager.signOut(nextAccountId);
   // The mesh node state is enrolled to the signed-out user's mesh identity.
   // Drop it so the next account enrolls its own node instead of reusing it.
   await meshManager.stop().catch(() => {});
