@@ -134,3 +134,7 @@ Enforcement mode is **shadow by default**: decisions and receipts are recorded a
 - [Authority kernel](/architecture/authority-kernel)
 - [The ACI desktop](/guides/aci-desktop)
 - [Using AllternitOS](/guides/allternit-os)
+
+## Device control path
+
+The OS host sends power requests to init through `/run/allternit/init.sock`. Init checks the Unix peer UID and accepts root or the desktop UID 903. It accepts one poweroff, reboot or suspend command per connection. The video group can write backlight brightness and radio controls after coldplug. Verify the power key and wake behavior on actual hardware before rollout. The kernel spike captures serial and QEMU logs separately when available.
