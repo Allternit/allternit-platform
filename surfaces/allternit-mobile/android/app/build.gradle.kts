@@ -253,6 +253,8 @@ dependencies {
     // Only the two native variants include these modules.
     "nativeappImplementation"(project(":feature:shell"))
     "nativeplayImplementation"(project(":feature:shell"))
+    // Lint resolves the service removal entries against direct dependencies.
+    "nativeplayImplementation"(project(":feature:delivery"))
     // Wave I2: the widget, tiles and share target classes the nativeapp manifest declares (also reached through :feature:shell).
     "nativeappImplementation"(project(":feature:system"))
     "nativeplayImplementation"(project(":feature:system"))
