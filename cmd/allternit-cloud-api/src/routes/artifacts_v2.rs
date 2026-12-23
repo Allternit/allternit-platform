@@ -1469,10 +1469,14 @@ async fn public_artifact(
 //   `pinned_version` defaults to the shared version (or the latest).
 // * `GET /api/v2/public/apps/:slug` (auth optional) -> `{ slug, name, icon, tier,
 //   pinned_version, capability_snapshot, install, install_reason?, made_by }`.
-//   `slug` is the app's slug or one of its active hosted link names. 404 when
-//   the slug is unknown, the link is paused or deleted, the artifact is private,
-//   or its org turned artifacts off; 410 `killed` once an admin killed a link to
-//   it. `no-store`, so a kill shows on the next request.
+//   `slug` is the app's slug or (link apps only) one of its active hosted link
+//   names. A `link` app is open signed out while its org's link policy allows
+//   it; any other visibility needs a signed-in caller (app session or
+//   workspace) with access per `load_with_access`. 404 when the slug is
+//   unknown, the link is paused or deleted, the caller has no access, link
+//   sharing was turned off, or its org turned artifacts off; 410 `killed`
+//   once an admin killed a link to it. `no-store`, so a kill shows on the
+//   next request.
 //
 // Lane 8 rules: `full` tier is for the owner's and the org's own use, so a
 // full-tier app can't be installed by link (422 `full_tier_not_allowed`); the
@@ -1776,9 +1780,10 @@ fn install_rule(
     }
 }
 
-/// The app a public slug (or one of its active hosted link names) opens, with
-/// the same gates for the record and its content: 404 unknown / paused /
-/// private without its owner / org artifacts off, 410 `killed`.
+/// The app a public slug (or, for a link app, one of its active hosted link
+/// names) opens, with the same gates for the record and its content: 404
+/// unknown / paused / org artifacts off / link policy off / caller without
+/// access to a non-link app, 410 `killed`.
 async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -> Result<(PublicAppRow, Option<Caller>)> {
     if slug.is_empty()
         || slug.len() > 63
@@ -1786,6 +1791,9 @@ async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -
     {
         return Err(ArtifactError::not_found());
     }
+    // An app session is checked against the slug before the app is looked up:
+    // a bad one is 401 whether or not the slug exists (no existence oracle).
+    let app_session = app_handoff::app_session_for_slug(&state.db, headers, slug).await?;
     // The app's own slug first, then a hosted link name pointing at it.
     let mut row = sqlx::query_as::<_, PublicAppRow>(&format!(
         "SELECT id, owner_id, org_id, visibility, {APP_COLUMNS} FROM artifacts WHERE app_slug = $1"
@@ -1818,34 +1826,52 @@ async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -
     if crate::routes::share_links::subject_killed(&state.db, Some(&row.id), None).await? {
         return Err(killed_app());
     }
-    // A private artifact is the owner's alone; an org that turns artifacts off
-    // closes its apps at once (same re-check as the public link route).
-    let private_owner = if row.visibility == "private" {
-        if !has_credentials(headers) || row.app.app_slug.as_deref() != Some(slug) {
-            return Err(ArtifactError::not_found());
-        }
-        // A hosted app has an artifact-scoped session, not a workspace cookie.
-        // Never fall back to workspace auth after an invalid or wrong-app session.
-        let viewer = match app_handoff::app_session_caller(&state.db, headers, &row.id).await {
-            Ok(Some(who)) => who,
-            Ok(None) => caller(state, headers).await.map_err(|_| ArtifactError::not_found())?,
-            Err(_) => return Err(ArtifactError::not_found()),
-        };
-        if viewer.id != row.owner_id {
-            return Err(ArtifactError::not_found());
-        }
-        Some(viewer)
-    } else {
-        None
-    };
+    // An org that turns artifacts off closes its apps at once (same re-check
+    // as the public link route).
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     if settings.as_ref().is_some_and(|s| !s.enabled) {
         return Err(ArtifactError::not_found());
     }
+    // Bind the validated session to the record too, even if a slug was reassigned.
+    let session_viewer = match app_session {
+        Some((id, who)) if id == row.id => Some(who),
+        Some(_) => return Err(ArtifactError::not_found()),
+        None => None,
+    };
+    let authorized_viewer = if row.visibility == "link" {
+        // Open to anyone, signed out too, while link sharing is still allowed
+        // for it: an org that turns external sharing off closes its link apps.
+        let full = fetch_row(&state.db, &row.id).await?.ok_or_else(ArtifactError::not_found)?;
+        if !policy(&full.subject(), settings.as_ref()).link_allowed {
+            return Err(ArtifactError::not_found());
+        }
+        session_viewer
+    } else {
+        // private / people / org: only by the app's own slug (never a hosted
+        // link name), for a signed-in caller (this app's session, else a
+        // workspace caller) that load_with_access lets in: owner, shares,
+        // org, Spaces, live invites. Signed out or denied is 404, never 403.
+        if row.app.app_slug.as_deref() != Some(slug) {
+            return Err(ArtifactError::not_found());
+        }
+        let viewer = match session_viewer {
+            Some(who) => Some(who),
+            // caller() refuses a workspace session from an app origin.
+            None if has_credentials(headers) => caller(state, headers).await.ok(),
+            None => None,
+        };
+        let viewer = viewer.ok_or_else(ArtifactError::not_found)?;
+        if row.visibility == "private" && viewer.id != row.owner_id {
+            return Err(ArtifactError::not_found());
+        }
+        // Denied is not_found; a database error stays a 5xx.
+        load_with_access(&state.db, &row.id, &viewer).await?;
+        Some(viewer)
+    };
     if row.app.app_permission_tier.is_none() {
         return Err(ArtifactError::not_found());
     }
-    Ok((row, private_owner))
+    Ok((row, authorized_viewer))
 }
 
 async fn public_app(
@@ -1861,10 +1887,10 @@ async fn public_app(
         return Ok(([(header::CACHE_CONTROL,"private, no-store"),(header::HeaderName::from_static("x-robots-tag"),"noindex")],
             Json(json!({"slug":slug,"name":"Delivery crew","tier":"app","install":false,"launch":"delivery"}))).into_response());
     }
-    let (row, private_owner) = resolve_public_app(&state, &slug, &headers).await?;
+    let (row, authorized_viewer) = resolve_public_app(&state, &slug, &headers).await?;
     let tier = row.app.app_permission_tier.clone().ok_or_else(ArtifactError::not_found)?;
     // Signed in is optional: it only widens `install` for the owner and the org.
-    let viewer = match private_owner {
+    let viewer = match authorized_viewer {
         Some(owner) => Some(owner),
         None if has_credentials(&headers) => caller(&state, &headers).await.ok(),
         None => None,
@@ -1908,15 +1934,15 @@ async fn public_app(
 // record. A `browser` tier app shared by link is public; any other app needs
 // `Authorization: Bearer aps_…` for this artifact (D15), or, off the app
 // domain, a workspace caller with view access: else 401
-// `app_session_required` (403 `app_session_wrong_app` for another app's
-// session). `artifact_id` is sent only to such an authorized caller, never
+// `app_session_required` (401 `app_session_invalid` for an expired, unknown
+// or another app's session, checked before the slug is looked up). `artifact_id` is sent only to such an authorized caller, never
 // to an anonymous one. `no-store`.
 async fn public_app_content(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let (app, private_owner) = resolve_public_app(&state, &slug, &headers).await?;
+    let (app, authorized_viewer) = resolve_public_app(&state, &slug, &headers).await?;
     let row = fetch_row(&state.db, &app.id).await?.ok_or_else(ArtifactError::not_found)?;
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     let public = row.visibility=="link" && app.app.app_permission_tier.as_deref() == Some("browser")
@@ -1925,7 +1951,7 @@ async fn public_app_content(
 
     // Who is asking: an app session for this artifact first, then (never from
     // an app origin; app_session_caller refuses that) a workspace caller.
-    let viewer = match private_owner {
+    let viewer = match authorized_viewer {
         Some(owner) => Some(owner),
         None => match app_handoff::app_session_caller(&state.db, &headers, &row.id).await {
             Ok(Some(who)) => Some(who),
