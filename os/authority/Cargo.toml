@@ -1,6 +1,6 @@
 [package]
 name = "allternit-os-authority"
-description = "AllternitOS authority service (binary `authority`): serves the check call from the allternit-authority crate's policy table, and device accounts (argon2id passcode, Ed25519 person proof) to the desktop uid via SO_PEERCRED."
+description = "AllternitOS authority service (binary `authority`): serves the check call from the allternit-authority crate's policy table, device accounts (argon2id passcode, Ed25519 person proof), single-use approval tokens and a signed receipt chain, every op gated on the SO_PEERCRED uid."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

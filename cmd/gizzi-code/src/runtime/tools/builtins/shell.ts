@@ -192,7 +192,7 @@ export namespace ShellBridge {
 export const APP_INSTALL_PERMISSION = "app_install"
 
 /** Views the kernel raises itself (ADR-0005, CONTRACT 5.5 and 6): the model can never open them. */
-const PROTECTED = /^(approval|login|evidence|emergency[-_ ]?stop|protected)([:/_-]|$)/i
+export const PROTECTED = /^(approval|login|evidence|emergency[-_ ]?stop|protected)([:/_-]|$)/i
 
 /** The field each action needs (CONTRACT 3.8). Returns the missing field, or undefined. */
 function missingField(p: Input): string | undefined {

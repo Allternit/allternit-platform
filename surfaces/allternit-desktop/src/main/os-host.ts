@@ -10,6 +10,8 @@ import * as fs from 'fs';
 
 export const OS_HOST_ENV = 'ALLTERNIT_OS_HOST';
 export const OS_BOOT_LOG_PATH = '/run/allternit/boot.log';
+/** The Desktop's own directory on the LUKS state partition (plan D8). */
+export const OS_STATE_DESKTOP_DIR = '/state/desktop';
 /** Lines init forwards to the serial console; CI greps these exactly. */
 export const OS_WINDOW_SHOWN_LINE = 'desktop: window shown';
 export const OS_READY_LINE = 'd2: ready host=os';

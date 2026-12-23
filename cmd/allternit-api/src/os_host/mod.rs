@@ -15,6 +15,8 @@
 //! | `GET/PUT /api/v1/os/audio/volume` | ALSA mixer through `amixer` (else `unsupported`); `{percent?, muted?}` |
 //! | `GET  /api/v1/os/bluetooth` | adapter state and devices from bluez |
 //! | `POST /api/v1/os/bluetooth/{scan,pair,remove}` | `pair` and `remove` take `{address}` |
+//! | `GET  /api/v1/os/install/disks` | target disks from `allternit-install list` (live boot only) |
+//! | `POST /api/v1/os/install` | `{target, passphrase, approval_token?}`: human-only, see [`install`] |
 //!
 //! **Auth.** The routes are merged into the protected router in `main.rs`, so they use the same
 //! `auth_middleware` as `/api/v1/kernel/*`: the Desktop's access token (or any credential that
@@ -28,11 +30,17 @@
 //! `os.power.{shutdown,restart,suspend}`, `os.display.brightness.set`, `os.audio.volume.set` and
 //! `os.bluetooth.{scan,pair,remove}`. Missing hardware or services answer 501 `unsupported`
 //! (Bluetooth `GET` answers 200 with `available: false`).
+//! Install is the exception: it is class `irreversible` (human-only) and needs a person's
+//! presence proof first; see [`install`].
 
 pub mod bluetooth;
 pub mod devices;
+pub mod install;
 pub mod network;
+pub mod pack;
 pub mod power;
+pub mod shell_request;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -72,6 +80,9 @@ pub fn router() -> Router<Arc<AppState>> {
     if !enabled() {
         return Router::new();
     }
+    // Step 157: the boot shell's local request socket (uid 902 only), next to the HTTP route.
+    #[cfg(unix)]
+    shell_request::sock::spawn();
     router_with(HostCtx {
         bus: network::system_bus(),
         sys_root: PathBuf::from("/sys"),
@@ -79,6 +90,9 @@ pub fn router() -> Router<Arc<AppState>> {
         mixer: Arc::new(devices::AmixerBinary),
         bluez: bluetooth::system_bus(),
     })
+        .merge(install::router(install::InstallHost::system()))
+        .merge(update::router(update::UpdateHost::system()))
+        .merge(pack::router(pack::PackHost::system()))
 }
 
 fn router_with(ctx: HostCtx) -> Router<Arc<AppState>> {

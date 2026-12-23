@@ -57,7 +57,9 @@ import { openAppWindow, closeAppWindow } from './app-window.js';
 import { approvePairing, describePairingRequest } from './pairing-approval.js';
 import { backendManager } from './backend-manager.js';
 import { applyDesktopHumanProof, applyDesktopHumanProofTo, DESKTOP_PROOF_MARKER, HUMAN_PROOF_HEADER, takeDesktopProofParam } from './human-proof.js';
-import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc } from './presence.js';
+import { autonomyPresenceProof, autonomyPresenceRefusal, checkUserPresence, forwardPresenceSystemEvents, kernelApproveRequestId, kernelAutonomyPutLevel, kernelMachineConsentPut, machineConsentPresenceProof, osInstallPresenceProof, osInstallPresenceRefusal, osInstallTarget, osPackDigest, osPackPresenceProof, osPackPresenceRefusal, osUpdatePresenceProof, osUpdatePresenceRefusal, osUpdateVersion, PRESENCE_IPC, PRESENCE_PROOF_HEADER, presenceRefusal, presenceSecretFromHumanProof, registerPresenceIpc, setOsPasscodePresence, withOsPersonProof } from './presence.js';
+import { createOsAccounts, machineIdFromSession, OS_ACCOUNT_IPC, toRendererCreate, toRendererVerify } from './os-accounts.js';
+import { createAuthorityClient } from './os-authority-client.js';
 import { officeEngineManager } from './office-engine-manager.js';
 import { factoryEngineManager, bundledGizziBinary } from './factory-engine-manager.js';
 import { fabricWorkerManager, type FabricWorkerState } from './fabric-worker-manager.js';
@@ -124,7 +126,7 @@ import { barJobTrayLabel, createIslandPillWindow } from './island-pill-window.js
 import { onWebRequest } from './web-request-hub.js';
 import { PLATFORM_MANIFEST, shouldUpdateBackend } from './manifest.js';
 import { runtimePackages, runtimeResource } from './runtime-home.js';
-import { OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostLogLine, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
+import { isOsHost, OS_READY_LINE, OS_WINDOW_SHOWN_LINE, once, osHostLogLine, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 import { DEFAULT_RUNTIME_FEED, timerLateMs } from './runtime-package.js';
 import {
   checkPermissions,
@@ -3477,7 +3479,7 @@ app.whenReady().then(async () => {
           return presenceRefusal(presence);
         }
         const proof = backendManager.getPresenceProof(approveId);
-        if (proof) headers.set(PRESENCE_PROOF_HEADER, proof);
+        if (proof) headers.set(PRESENCE_PROOF_HEADER, withOsPersonProof(proof, presence));
       }
 
       // D2-15e: a person changing the kernel autonomy level (PUT
@@ -3501,6 +3503,73 @@ app.whenReady().then(async () => {
         }
         if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
         else log.info('[Protocol] Autonomy change sent without a presence proof: no Touch ID / Windows Hello');
+      }
+
+      // D9 (steps 126/131): giving AllternitOS control of a machine, or taking it
+      // back, gets the same prompt; the proof is bound to
+      // machine_control:<consent|revoke>:<machine_id> in the level's place.
+      const machineChange = personWindow ? kernelMachineConsentPut(request.method, url.pathname, requestBody) : null;
+      const machineSecret = machineChange ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (machineChange && machineSecret) {
+        const outcome = await machineConsentPresenceProof({
+          secret: machineSecret,
+          method: request.method,
+          pathname: url.pathname,
+          change: machineChange,
+        });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] Machine-control ${machineChange.event} refused: presence ${outcome.result.reason}`);
+          return autonomyPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] Machine-control ${machineChange.event} sent without a presence proof`);
+      }
+
+      // D10 (step 144a): installing AllternitOS onto a disk (POST /api/v1/os/install
+      // from the person window, OS host). Main asks for the device passcode and gets
+      // an osp1 proof bound to os.install:<bare disk name>; the HMAC half is bound to
+      // the same value. Without a passcode prompt the POST goes on without a proof and
+      // allternit-api answers 403 person_required (with a receipt).
+      const installTarget = personWindow && isOsHost() ? osInstallTarget(request.method, url.pathname, requestBody) : null;
+      const installSecret = installTarget ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (installTarget && installSecret) {
+        const outcome = await osInstallPresenceProof({ secret: installSecret, target: installTarget });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] OS install refused: presence ${outcome.result.reason}`);
+          return osInstallPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] OS install sent without a presence proof: ${outcome.detail}`);
+      }
+
+      // Step 151a: applying a software update (POST /api/v1/os/update/apply from the
+      // person window, OS host). Same flow as the install: passcode prompt, osp1 proof
+      // bound to os.update:<version>, HMAC half bound to the same value.
+      const updateVersion = personWindow && isOsHost() ? osUpdateVersion(request.method, url.pathname, requestBody) : null;
+      const updateSecret = updateVersion ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (updateVersion && updateSecret) {
+        const outcome = await osUpdatePresenceProof({ secret: updateSecret, version: updateVersion });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] OS update refused: presence ${outcome.result.reason}`);
+          return osUpdatePresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] OS update sent without a presence proof: ${outcome.detail}`);
+      }
+
+      // Step 156a: downloading the model pack (POST /api/v1/os/pack/start from the person
+      // window, OS host). Same flow: passcode prompt, osp1 proof bound to
+      // os.pack.install:<digest> (the digest in the request body), HMAC half bound to the same.
+      const packDigest = personWindow && isOsHost() ? osPackDigest(request.method, url.pathname, requestBody) : null;
+      const packSecret = packDigest ? presenceSecretFromHumanProof(desktopProof) : null;
+      if (packDigest && packSecret) {
+        const outcome = await osPackPresenceProof({ secret: packSecret, digest: packDigest });
+        if (outcome.kind === 'refused') {
+          log.info(`[Protocol] OS model pack refused: presence ${outcome.result.reason}`);
+          return osPackPresenceRefusal(outcome.result);
+        }
+        if (outcome.kind === 'proof') headers.set(PRESENCE_PROOF_HEADER, outcome.proof);
+        else log.info(`[Protocol] OS model pack sent without a presence proof: ${outcome.detail}`);
       }
 
       deleteCheck();
@@ -4216,6 +4285,31 @@ ipcMain.handle('os:boot-log', (event) => {
   if (!osHostPlan.osHost || BrowserWindow.fromWebContents(event.sender) !== mainWindow) return [];
   return readBootLog();
 });
+
+// Device accounts + os_passcode presence (plan D8, os-accounts.ts). OS host only:
+// nothing is registered elsewhere, so the channels do not exist off the image.
+// Passcodes pass through these handlers to the authority socket and are never logged;
+// person proofs stay in main (presence) and are never sent back to the renderer.
+if (osHostPlan.osHost) {
+  const osAccounts = createOsAccounts({
+    client: createAuthorityClient(),
+    requestPasscode: (req) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      mainWindow.webContents.send(OS_ACCOUNT_IPC.passcodeRequest, req);
+      return true;
+    },
+  });
+  setOsPasscodePresence((reason, bound) => osAccounts.presence(reason, bound));
+  const fromMain = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
+    Boolean(mainWindow && !mainWindow.isDestroyed() && BrowserWindow.fromWebContents(event.sender) === mainWindow);
+  const refused = { ok: false as const, reason: 'refused' };
+  ipcMain.handle(OS_ACCOUNT_IPC.list, (event) => (fromMain(event) ? osAccounts.list() : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.create, (event, passcode: unknown, name: unknown) => (fromMain(event) ? osAccounts.create(passcode, name).then(toRendererCreate) : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.verify, (event, passcode: unknown, accountId: unknown) => (fromMain(event) ? osAccounts.verify(passcode, accountId).then(toRendererVerify) : { ok: false }));
+  ipcMain.handle(OS_ACCOUNT_IPC.setKeyboardLayout, (event, layout: unknown) => (fromMain(event) ? osAccounts.setKeyboardLayout(layout) : refused));
+  ipcMain.handle(OS_ACCOUNT_IPC.machineId, (event) => (fromMain(event) ? machineIdFromSession(authManager.getSessionSnapshot()) : null));
+  ipcMain.on(OS_ACCOUNT_IPC.passcodeCancel, (event, id: unknown) => { if (fromMain(event)) osAccounts.cancelPasscode(id); });
+}
 
 // Auto-update control plane (renderer observes status via app:update-status)
 ipcMain.handle('app:check-for-updates', async () => {

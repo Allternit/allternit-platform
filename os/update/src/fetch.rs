@@ -28,7 +28,7 @@
 //! Transport: https only, except with `allternit.ci=1` on the kernel command line (CI serves
 //! the channel at http://10.0.2.2 in step 149).
 
-use crate::{check_manifest, finish_install, write_stream, Args};
+use crate::{admit, check_manifest, finish_install, write_stream, Args};
 use allternit_init::slot::{self, BootState};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -37,6 +37,10 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const DEFAULT_BASE: &str = "https://github.com/Allternit/allternit-platform/releases/download";
+/// With the default base the channel is a moving pointer release tagged `os-<channel>` (it holds
+/// only latest.json, whose URLs point at the versioned release `os-<channel>-<version>`; step 150,
+/// os-release.yml). An explicit `--base` keeps `<base>/<channel>/` as before (the CI channel).
+const DEFAULT_CHANNEL_PREFIX: &str = "os-";
 pub const MAX_PART_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PARTS: usize = 256;
 const MAX_LATEST_BYTES: u64 = 1 << 20;
@@ -257,7 +261,8 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
     }
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let base = a.base.as_deref().unwrap_or(DEFAULT_BASE).trim_end_matches('/');
-    let dir = format!("{base}/{channel}/");
+    let prefix = if a.base.is_some() { "" } else { DEFAULT_CHANNEL_PREFIX };
+    let dir = format!("{base}/{prefix}{channel}/");
     let latest_url = format!("{dir}latest.json");
     check_url(&latest_url, &cmdline)?;
 
@@ -277,6 +282,11 @@ pub fn run_fetch(a: &Args, channel: &str) -> Result<(), String> {
     let man_json = http_bytes(&agent, &latest.manifest_url, MAX_MANIFEST_BYTES)?;
     let man_sig = http_bytes(&agent, &latest.sig_url, 4096)?;
     let man = check_manifest(&a.pubkey, &man_json, &man_sig, target)?;
+    if let Some(v) = &a.expect_version {
+        if !admit::version_matches(&man.version, v) {
+            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
+        }
+    }
     let signed = parse_version(&man.version).map_err(|e| format!("refusing the update: manifest {e}"))?;
     if signed != latest.version {
         return Err(format!("refusing the update: latest.json says version {} but the signed manifest says {signed}", latest.version));

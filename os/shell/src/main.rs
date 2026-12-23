@@ -6,6 +6,13 @@
 //! `shell-tool-call ok action=<a> decision=<allow|deny>` and `model tok/s=<n>`.
 //! 6. Exit 0 so init powers off. Any failure exits 1 and prints a reason.
 //!
+//! Desktop mode (plan step 157): when the desktop image runs (cage is installed, or
+//! ALLTERNIT_SHELL_DESKTOP=1), an `open` call is also sent to the Desktop: POST /api/v1/shell/request
+//! `{"action":"open","view_id":<id>}` over allternit-api's local socket (default
+//! /run/allternit/shell/request.sock, ALLTERNIT_SHELL_SOCK; peer uid 902 only, no token), which asks gizzi to
+//! publish `shell.command.requested` for the D2 executor. On success the shell prints
+//! `shell-tool-call ok action=open view=<id>`. Other images take the old path unchanged.
+//!
 //! std plus serde_json only: a blocking HTTP/1.1 client over TCP localhost.
 
 use serde_json::{json, Value};
@@ -16,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const ACTIONS: [&str; 8] = ["open", "close", "focus", "arrange", "start_run", "stop_run", "install_app", "fork_app"];
 const HEALTH_LIMIT: Duration = Duration::from_secs(1200);
+const DESKTOP_LIMIT: Duration = Duration::from_secs(900);
 
 /// Contract section 4.1 class map for ShellCommandV1 actions.
 fn action_class(action: &str) -> Option<&'static str> {
@@ -114,12 +122,84 @@ fn wait_health(addr: &str) -> Result<(), String> {
     Err("model /health never became ready".into())
 }
 
-/// One chat call. Returns (action, tok/s).
-fn ask_model(addr: &str, attempt: u32) -> Result<(String, f64), String> {
-    let req = json!({
+/// Step 155: in llama-server router mode every request names a model (a pack role such as `router`).
+/// `ALLTERNIT_MODEL_NAME` is that name; unset (or a single-model server) sends no `model` field.
+fn model_name() -> Option<String> {
+    std::env::var("ALLTERNIT_MODEL_NAME").ok().filter(|s| !s.is_empty())
+}
+
+/// Step 155: the resident roles of the active pack slot, from `/state/models/registry.json`
+/// (os/pack manifest.rs `registry`), one per weights file: roles that share a file (`judge` reuses
+/// the `router` weights) are one loaded model, so the first by priority (router.fast, router,
+/// embedder, then name) stands for it. model-start.sh picks the same one to load at start.
+/// Empty when there is no registry (the baked model is serving).
+fn resident_roles(registry: &[u8]) -> Vec<String> {
+    let v: Value = match serde_json::from_slice(registry) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let Some(obj) = v["roles"].as_object() else { return Vec::new() };
+    let rank = |r: &str| ["router.fast", "router", "embedder"].iter().position(|p| *p == r).unwrap_or(99);
+    let mut roles: Vec<(&String, &Value)> = obj.iter().filter(|(_, r)| r["resident"].as_bool() == Some(true)).collect();
+    roles.sort_by(|a, b| (rank(a.0), a.0).cmp(&(rank(b.0), b.0)));
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for (name, r) in roles {
+        let path = r["path"].as_str().unwrap_or(name).to_string();
+        if !seen.contains(&path) {
+            seen.push(path);
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// Step 155 readiness probe: one tiny request per resident model through the router. A chat role
+/// gets a 1-token completion (`pack: slot <role> ok`); the embedder gets an embedding call
+/// (`pack: slot embedder ok`, then `pack: embed ok dim=<n>`). Failures are logged, never fatal: a
+/// bad pack must not stop the shell (the health service) confirming the boot slot.
+fn probe_pack(addr: &str, registry: &[u8]) {
+    for role in resident_roles(registry) {
+        if role.contains("embed") {
+            let req = json!({"model": role, "input": "allternit"});
+            match http(addr, "POST", "/v1/embeddings", Some(&req.to_string()), Duration::from_secs(900)) {
+                Ok((200, body)) => {
+                    let dim = serde_json::from_slice::<Value>(&body)
+                        .ok()
+                        .and_then(|r| r.pointer("/data/0/embedding").and_then(Value::as_array).map(|a| a.len()))
+                        .unwrap_or(0);
+                    if dim > 0 {
+                        println!("pack: slot {role} ok");
+                        println!("pack: embed ok dim={dim}");
+                    } else {
+                        println!("pack: slot {role} FAILED: empty embedding");
+                    }
+                }
+                Ok((c, b)) => println!("pack: slot {role} FAILED: http {c} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
+                Err(e) => println!("pack: slot {role} FAILED: {e}"),
+            }
+        } else {
+            let req = json!({"model": role, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1, "temperature": 0});
+            match http(addr, "POST", "/v1/chat/completions", Some(&req.to_string()), Duration::from_secs(900)) {
+                Ok((200, _)) => println!("pack: slot {role} ok"),
+                Ok((c, b)) => println!("pack: slot {role} FAILED: http {c} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
+                Err(e) => println!("pack: slot {role} FAILED: {e}"),
+            }
+        }
+    }
+}
+
+/// One chat call. Returns (action, view_id, tok/s).
+fn ask_model(addr: &str, attempt: u32, desktop: bool) -> Result<(String, Option<String>, f64), String> {
+    let user = if desktop {
+        "The machine just booted. Open the Files view: call shell with action open and view_id files."
+    } else {
+        "The machine just booted. Open the Files view."
+    };
+    let mut req = json!({
         "messages": [
             {"role": "system", "content": "You control the Allternit shell. Answer only by calling the shell tool."},
-            {"role": "user", "content": "The machine just booted. Open the Files view."}
+            {"role": "user", "content": user}
         ],
         "tools": tools(),
         "tool_choice": "required",
@@ -127,6 +207,9 @@ fn ask_model(addr: &str, attempt: u32) -> Result<(String, f64), String> {
         "seed": attempt,
         "max_tokens": 128
     });
+    if let Some(m) = model_name() {
+        req["model"] = json!(m);
+    }
     let (code, body) = http(addr, "POST", "/v1/chat/completions", Some(&req.to_string()), Duration::from_secs(900))?;
     let resp: Value = serde_json::from_slice(&body).map_err(|e| format!("model reply is not json: {e}"))?;
     if code != 200 {
@@ -144,8 +227,9 @@ fn ask_model(addr: &str, attempt: u32) -> Result<(String, f64), String> {
         v => v.clone(),
     };
     let action = args["action"].as_str().ok_or("tool call has no action")?.to_string();
+    let view = args["view_id"].as_str().map(str::to_string);
     let tps = resp.pointer("/timings/predicted_per_second").and_then(Value::as_f64).unwrap_or(0.0);
-    Ok((action, tps))
+    Ok((action, view, tps))
 }
 
 fn authority_check(sock: &str, action: &str) -> Result<String, String> {
@@ -181,19 +265,89 @@ fn authority_check(sock: &str, action: &str) -> Result<String, String> {
     }
 }
 
+/// True on the desktop image (it carries cage) or when forced.
+fn desktop_mode() -> bool {
+    std::env::var("ALLTERNIT_SHELL_DESKTOP").as_deref() == Ok("1") || std::path::Path::new("/usr/bin/cage").exists()
+}
+
+/// A view id the route accepts: the same plain-id rule as os_host/shell_request.rs.
+fn view_id_ok(v: &str) -> bool {
+    let b = v.as_bytes();
+    !b.is_empty() && b.len() <= 64 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
+}
+
+/// One POST over the local socket. Returns the HTTP status and body.
+fn desktop_post(sock: &str, body: &str) -> Result<(u16, Vec<u8>), String> {
+    let mut s = UnixStream::connect(sock).map_err(|e| format!("connect {sock}: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(45))).ok();
+    s.set_write_timeout(Some(Duration::from_secs(10))).ok();
+    let req = format!(
+        "POST /api/v1/shell/request HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
+    parse_http(&raw)
+}
+
+/// Open `view` on the Desktop, retrying while the Desktop is still starting (socket missing,
+/// 502 gizzi not up, 504 no app answered yet) for up to DESKTOP_LIMIT.
+fn open_on_desktop(sock: &str, view: &str) -> Result<(), String> {
+    let body = json!({"action": "open", "view_id": view}).to_string();
+    let start = Instant::now();
+    let mut last = String::new();
+    while start.elapsed() < DESKTOP_LIMIT {
+        match desktop_post(sock, &body) {
+            Ok((200, _)) => return Ok(()),
+            // The Desktop answered and refused: retrying will not change that.
+            Ok((code @ (403 | 422), b)) => return Err(format!("desktop refused open {view}: http {code} {}", String::from_utf8_lossy(&b))),
+            Ok((code, b)) => last = format!("http {code} {}", String::from_utf8_lossy(&b)),
+            Err(e) => last = e,
+        }
+        println!("shell: waiting for the desktop ({}s): {last}", start.elapsed().as_secs());
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    Err(format!("desktop never opened {view}: {last}"))
+}
+
 fn run() -> Result<(), String> {
     let url = std::env::var("ALLTERNIT_MODEL_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
     let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
     let sock = std::env::var("ALLTERNIT_AUTHORITY_SOCK").unwrap_or_else(|_| "/run/allternit/authority.sock".into());
+    let desktop = desktop_mode();
+    let desk_sock = std::env::var("ALLTERNIT_SHELL_SOCK").unwrap_or_else(|_| "/run/allternit/shell/request.sock".into());
     wait_health(&addr)?;
     println!("shell: model is ready");
     let mut last_err = String::new();
     for attempt in 0..3 {
-        match ask_model(&addr, attempt) {
-            Ok((action, tps)) => {
+        match ask_model(&addr, attempt, desktop) {
+            Ok((action, view, tps)) => {
                 let decision = authority_check(&sock, &action)?;
                 println!("shell-tool-call ok action={action} decision={decision}");
+                // Desktop mode: an allowed `open` goes to the Desktop through allternit-api.
+                if desktop && action == "open" && decision == "allow" {
+                    let view = match view.filter(|v| view_id_ok(v)) {
+                        Some(v) => v,
+                        None => {
+                            println!("shell: model gave no usable view_id, using files");
+                            "files".to_string()
+                        }
+                    };
+                    // CI images (allternit.ci=1) hold the open so the boot gate can take a "before" screendump.
+                    let hold = if std::fs::read_to_string("/proc/cmdline").map(|c| c.split_whitespace().any(|w| w == "allternit.ci=1")).unwrap_or(false) { 90 } else { 0 };
+                    println!("shell: opening view={view} in {hold}s");
+                    std::thread::sleep(Duration::from_secs(hold));
+                    open_on_desktop(&desk_sock, &view)?;
+                    println!("shell-tool-call ok action=open view={view}");
+                }
                 println!("model tok/s={tps:.2}");
+                // Step 155: after the boot tool call (its gate and the slot confirm come first), prove
+                // every resident pack model answers.
+                let registry_path = std::env::var("ALLTERNIT_PACK_REGISTRY").unwrap_or_else(|_| "/state/models/registry.json".into());
+                if let Ok(reg) = std::fs::read(&registry_path) {
+                    probe_pack(&addr, &reg);
+                }
                 return Ok(());
             }
             Err(e) => {
@@ -220,6 +374,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resident_roles_are_one_per_file_in_priority_order() {
+        let reg = br#"{"roles": {
+            "router": {"resident": true, "path": "/s/a/r.gguf"}, "judge": {"resident": true, "path": "/s/a/r.gguf"},
+            "router.fast": {"resident": true, "path": "/s/a/f.gguf"}, "coder": {"resident": false, "path": "/s/a/c.gguf"},
+            "embedder": {"resident": true, "path": "/s/a/e.gguf"}}}"#;
+        assert_eq!(resident_roles(reg), vec!["router.fast", "router", "embedder"]);
+        assert!(resident_roles(b"not json").is_empty());
+    }
+
+    #[test]
     fn classes_cover_every_action() {
         for a in ACTIONS {
             assert!(action_class(a).is_some(), "{a}");
@@ -227,6 +391,12 @@ mod tests {
         assert_eq!(action_class("open"), Some("ui_layout"));
         assert_eq!(action_class("fork_app"), Some("app_install"));
         assert_eq!(action_class("rm"), None);
+    }
+
+    #[test]
+    fn view_ids_follow_the_route_rule() {
+        assert!(view_id_ok("files") && view_id_ok("model-lab") && view_id_ok("a:b.c_d"));
+        assert!(!view_id_ok("") && !view_id_ok("-x") && !view_id_ok("a b") && !view_id_ok("../x") && !view_id_ok(&"x".repeat(65)));
     }
 
     #[test]
