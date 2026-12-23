@@ -176,3 +176,25 @@ describe('cloudSessionState', () => {
     expect(cloudSessionState({ paired: true, usable: false, failures: RECONNECT_AFTER_FAILURES })).toBe('reconnect');
   });
 });
+
+describe('account changes during refresh', () => {
+  it('drops a previous session refresh after reset and new sign-in', async () => {
+    let finish!: (token: string) => void;
+    const refresh = () => new Promise<string>(resolve => { finish = resolve; });
+    const broker = new ClerkTokenBroker({ refresh, expiresAt: expiryOf, now: () => 0 });
+    const previous = broker.get(4000);
+    broker.reset();
+    broker.remember('new:100000');
+    finish('old:100000');
+    await expect(previous).resolves.toBeNull();
+    expect(broker.cachedToken()).toBe('new:100000');
+  });
+
+  it('clears a rejected token and requires reconnect', () => {
+    const broker = new ClerkTokenBroker({ refresh: never, expiresAt: expiryOf, now: () => 0 });
+    broker.remember('old:100000');
+    broker.requireReconnect();
+    expect(broker.cachedToken()).toBeNull();
+    expect(cloudSessionState({ paired: true, ...broker.snapshot() })).toBe('reconnect');
+  });
+});

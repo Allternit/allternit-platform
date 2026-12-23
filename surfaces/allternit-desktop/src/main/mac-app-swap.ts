@@ -75,6 +75,34 @@ async function bundleFacts(bundle: string): Promise<MacBundleFacts> {
 }
 
 /**
+ * Empty the staging folder. A leftover bundle can be mid-delete (Spotlight or
+ * AV holding it) and fail with ENOTEMPTY, so retry; if it still fails, move
+ * the folder aside as `<name>.stale-<timestamp>` and delete such folders on
+ * the next run.
+ */
+async function clearStageRoot(stageRoot: string, log: Logger): Promise<void> {
+  const parent = dirname(stageRoot);
+  const prefix = `${basename(stageRoot)}.stale-`;
+  try {
+    for (const entry of await readdir(parent)) {
+      if (!entry.startsWith(prefix) || !/^\d+$/.test(entry.slice(prefix.length))) continue;
+      await rm(join(parent, entry), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch((error) =>
+        log.warn(`${TAG} could not remove ${entry}`, error),
+      );
+    }
+  } catch {
+    // parent missing: nothing stale
+  }
+  try {
+    await rm(stageRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    const aside = join(parent, `${prefix}${Date.now()}`);
+    log.warn(`${TAG} could not clear ${stageRoot} (${(error as Error).message}); moving it to ${aside}`);
+    await rename(stageRoot, aside);
+  }
+}
+
+/**
  * Extract and check the downloaded zip. Resolves to the staged .app path;
  * throws with the reason when the bundle must not be installed.
  */
@@ -103,7 +131,7 @@ export async function stageMacUpdate(opts: {
     // not staged yet
   }
 
-  await rm(stageRoot, { recursive: true, force: true });
+  await clearStageRoot(stageRoot, log);
   await mkdir(stageRoot, { recursive: true });
   log.info(`${TAG} extracting ${zipPath}`);
   await run('/usr/bin/ditto', ['-x', '-k', zipPath, stageRoot], { timeout: 15 * 60_000 });

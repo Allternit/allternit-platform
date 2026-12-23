@@ -548,3 +548,15 @@ Developer notes: `src/shell/layout/resolve-shell-layout.ts` decides the rail mod
 ## Approvals
 
 Requests that need your say-so appear in the inbox with the exact action. On a Mac the app asks for Touch ID before an approval is sent, and on Windows it asks for Windows Hello. Desktop on Linux, or a computer with no biometric, cannot approve: approve from the web or your phone. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
+
+## Recovery
+
+If the sign-in differs from the account you selected, choose **Use another account** to sign in again. Continuing with the displayed account pairs this computer to that account.
+
+On macOS, Desktop retries cleanup when a previous update is still being removed. If staging fails, keep the current app open and follow the update prompt. When a cloud computer disappears, connection retries may take up to one minute. Check its status before retrying.
+
+### Reconnect cloud sign-in
+
+An amber indicator on the account menu means Desktop needs a new cloud sign-in. Open the menu, choose **Reconnect**, and select the account paired to this computer. If another account appears, choose the paired account or log out to switch. A successful sign-in restores cloud access. A separate computer that is asleep or offline still needs to come online.
+
+Desktop discards refresh replies that arrive after sign-out or replacement of the cached sign-in. A missing or mismatched account identity cannot renew a paired session.
