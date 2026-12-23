@@ -53,14 +53,15 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 
 /** One row of the combined Artifacts shelf (the same shelf the ACI Apps page reads, feature/computer AciAppsShelf). */
-data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean, val ref: String = slug, val navigationPinned: Boolean = false, val owned: Boolean = false) {
+data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean, val ref: String = slug, val navigationPinned: Boolean = false, val owned: Boolean = false, val domainRef: String? = null) {
     /** The API ref identifies the record. The slug identifies its launch URL. */
     val artifactId: String? get() = ref.takeIf { kind == "artifact" && it.isNotBlank() }
 
     companion object {
         fun from(o: kotlinx.serialization.json.JsonObject): AppShelfRow {
             val slug = o.str("slug").orEmpty()
-            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false, o.str("ref") ?: slug, o.bool("navigation_pinned") ?: false, o.str("provenance") == "you")
+            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false, o.str("ref") ?: slug, o.bool("navigation_pinned") ?: false, o.str("provenance") == "you",
+                o.str("ref")?.takeIf { o.str("kind") == "artifact" && o.str("provenance") == "you" && it.matches(Regex("[A-Za-z0-9_-]+")) })
         }
     }
 }
@@ -137,18 +138,29 @@ fun ArtifactAppsRow(
             items(rows.orEmpty(), key = { it.kind + ":" + it.slug }) { app ->
                 val shape = RoundedCornerShape(14.dp)
                 val artifact = app.artifactId?.let { id -> artifacts.firstOrNull { it.id == id } }
-                Row(
-                    Modifier.width(240.dp).height(60.dp).clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape)
-                        .testTag("artifactApp${app.slug}").clickable(onClickLabel = "Open ${app.name}") { onOpen(app) }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val glyph = app.icon?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 2 } ?: app.name.take(1).uppercase()
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral), contentAlignment = Alignment.Center) {
-                        Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Column {
+                    Row(
+                        Modifier.width(240.dp).height(60.dp).clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape)
+                            .testTag("artifactApp${app.slug}").clickable(onClickLabel = "Open ${app.name}") { onOpen(app) }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val glyph = app.icon?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 2 } ?: app.name.take(1).uppercase()
+                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                            Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    app.domainRef?.let { id ->
+                        val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                        var unavailable by remember { mutableStateOf(false) }
+                        Text("Domains & publishing", color = c.textPrimary, fontSize = 14.sp,
+                            modifier = Modifier.clickable(onClickLabel = "Manage domains for ${app.name}") {
+                                unavailable = runCatching { browser.openUri("https://ai.allternit.com/publish/$id/domains") }.isFailure
+                            }.padding(14.dp))
+                        if (unavailable) Text("Could not open browser. Try again.", color = c.textSecondary, fontSize = 12.sp)
                     }
                     if (app.artifactId != null) {
                         Text("⚙", color = c.textPrimary, fontSize = 18.sp, modifier = Modifier
