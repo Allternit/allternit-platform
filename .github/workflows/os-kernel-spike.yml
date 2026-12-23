@@ -108,10 +108,12 @@ jobs:
           grep 'model tok/s=' "$LOG" | tail -1 | tee -a "$GITHUB_STEP_SUMMARY" || true
           grep -q 'shell-tool-call ok' "$LOG"
 
-      - name: Upload serial log
+      - name: Upload serial and QEMU logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: os-kernel-spike-serial-log
-          path: os/target/kernel-spike/serial.log
+          path: |
+            os/target/kernel-spike/serial.log
+            os/target/kernel-spike/qemu.log
           if-no-files-found: warn
