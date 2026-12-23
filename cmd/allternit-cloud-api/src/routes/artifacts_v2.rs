@@ -1778,8 +1778,8 @@ fn install_rule(
 
 /// The app a public slug (or one of its active hosted link names) opens, with
 /// the same gates for the record and its content: 404 unknown / paused /
-/// private / org artifacts off, 410 `killed`.
-async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -> Result<PublicAppRow> {
+/// private without its owner / org artifacts off, 410 `killed`.
+async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -> Result<(PublicAppRow, Option<Caller>)> {
     if slug.is_empty()
         || slug.len() > 63
         || !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -1820,12 +1820,24 @@ async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -
     }
     // A private artifact is the owner's alone; an org that turns artifacts off
     // closes its apps at once (same re-check as the public link route).
-    if row.visibility == "private" {
-        if !has_credentials(headers) || row.app.app_slug.as_deref()!=Some(slug)
-            || !caller(state,headers).await.is_ok_and(|c| c.id==row.owner_id) {
+    let private_owner = if row.visibility == "private" {
+        if !has_credentials(headers) || row.app.app_slug.as_deref() != Some(slug) {
             return Err(ArtifactError::not_found());
         }
-    }
+        // A hosted app has an artifact-scoped session, not a workspace cookie.
+        // Never fall back to workspace auth after an invalid or wrong-app session.
+        let viewer = match app_handoff::app_session_caller(&state.db, headers, &row.id).await {
+            Ok(Some(who)) => who,
+            Ok(None) => caller(state, headers).await.map_err(|_| ArtifactError::not_found())?,
+            Err(_) => return Err(ArtifactError::not_found()),
+        };
+        if viewer.id != row.owner_id {
+            return Err(ArtifactError::not_found());
+        }
+        Some(viewer)
+    } else {
+        None
+    };
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     if settings.as_ref().is_some_and(|s| !s.enabled) {
         return Err(ArtifactError::not_found());
@@ -1833,7 +1845,7 @@ async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -
     if row.app.app_permission_tier.is_none() {
         return Err(ArtifactError::not_found());
     }
-    Ok(row)
+    Ok((row, private_owner))
 }
 
 async fn public_app(
@@ -1849,10 +1861,14 @@ async fn public_app(
         return Ok(([(header::CACHE_CONTROL,"private, no-store"),(header::HeaderName::from_static("x-robots-tag"),"noindex")],
             Json(json!({"slug":slug,"name":"Delivery crew","tier":"app","install":false,"launch":"delivery"}))).into_response());
     }
-    let row = resolve_public_app(&state, &slug, &headers).await?;
+    let (row, private_owner) = resolve_public_app(&state, &slug, &headers).await?;
     let tier = row.app.app_permission_tier.clone().ok_or_else(ArtifactError::not_found)?;
     // Signed in is optional: it only widens `install` for the owner and the org.
-    let viewer = if has_credentials(&headers) { caller(&state, &headers).await.ok() } else { None };
+    let viewer = match private_owner {
+        Some(owner) => Some(owner),
+        None if has_credentials(&headers) => caller(&state, &headers).await.ok(),
+        None => None,
+    };
     let install = install_rule(
         &tier,
         row.app.app_install_scope.as_deref(),
@@ -1900,7 +1916,7 @@ async fn public_app_content(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let app = resolve_public_app(&state, &slug, &headers).await?;
+    let (app, private_owner) = resolve_public_app(&state, &slug, &headers).await?;
     let row = fetch_row(&state.db, &app.id).await?.ok_or_else(ArtifactError::not_found)?;
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     let public = row.visibility=="link" && app.app.app_permission_tier.as_deref() == Some("browser")
@@ -1909,13 +1925,16 @@ async fn public_app_content(
 
     // Who is asking: an app session for this artifact first, then (never from
     // an app origin; app_session_caller refuses that) a workspace caller.
-    let viewer = match app_handoff::app_session_caller(&state.db, &headers, &row.id).await {
-        Ok(Some(who)) => Some(who),
-        Ok(None) if has_credentials(&headers) => caller(&state, &headers).await.ok(),
-        Ok(None) => None,
-        // A stale or wrong session doesn't hide a public app.
-        Err(_) if public => None,
-        Err(e) => return Err(e),
+    let viewer = match private_owner {
+        Some(owner) => Some(owner),
+        None => match app_handoff::app_session_caller(&state.db, &headers, &row.id).await {
+            Ok(Some(who)) => Some(who),
+            Ok(None) if has_credentials(&headers) => caller(&state, &headers).await.ok(),
+            Ok(None) => None,
+            // A stale or wrong session doesn't hide a public app.
+            Err(_) if public => None,
+            Err(e) => return Err(e),
+        },
     };
     let authorized = match viewer.as_ref() {
         Some(who) => match load_with_access(&state.db, &row.id, who).await {
