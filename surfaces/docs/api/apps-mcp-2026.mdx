@@ -274,3 +274,16 @@ GET `/api/v2/public/site-capabilities` returns capabilities with id, title, desc
 `POST /api/v1/apps/:kind/:ref/navigation` accepts `{"pinned":true}` or `{"pinned":false}` and returns the saved `navigation_pinned` boolean. Use the row's `ref` from `GET /api/v1/apps`. Older shelves may omit this field, which clients treat as false.
 
 The signed-in caller can pin an owned artifact app or an installed, visible app. The API returns 404 for an unavailable target and 400 for an invalid body. Removing a shortcut is idempotent. The preference is scoped to the account and cleared on uninstall. The existing install field `pinned` controls version locking independently.
+## Custom website domains
+
+Migration 207 adds owner-only controls under `/api/v2/artifacts/{id}/site/domains`. All endpoints require the signed-in artifact owner. Use the [publishing guide](/guides/public-sites#connect-a-domain-you-own) for the DNS sequence.
+
+| Method | Path relative to the collection | Result |
+| --- | --- | --- |
+| GET | collection | `ready`, `host`, nullable CNAME `target`, aggregate `usage`, and `domains` with id, hostname, txt_name, txt_value, checked_at and status |
+| POST | collection | Send `{"hostname":"www.example.com"}` for a published eligible site. Creates a pending verification. Duplicate or sixth binding returns 409, invalid input 422, setup off 503. |
+| DELETE | `/{bindingId}` | Disconnects that binding immediately and queues provider cleanup. A stale ID or wrong owner returns 404. |
+
+Pending DNS entries do not reserve the address. A single matching TXT proof allows the provisioning service to request the certificate. Status is one of `dns`, `conflict`, `certificate`, `active`, `paused` or `error`. Only an active hostname and active certificate with a current verification lease may serve content. Lease expiry, a definitive loss of proof, publication disablement, ownership transfer and kill switches prevent resolution. Temporary provider failures never renew a lease.
+
+The Worker sends the exact hostname to `GET /api/v2/public/sites/{hostname}`. This uses the same release, policy and capability checks as the platform URL. Neither the owner proof nor provider credentials are returned publicly. The address cannot launch a private shell or use legacy form fallback. DNS settings, billing and private workspace membership remain independent.
