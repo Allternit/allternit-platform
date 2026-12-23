@@ -171,6 +171,7 @@ struct InboxSheet: View {
     /// A phone hold open in its Review pane (Review only, never approved from the row).
     @State private var reviewing: InboxItem?
     @State private var isConnectOpen = false
+    @State private var showAssignedTasks = false
     /// A kernel approval open in its detail (the exact action, whole).
     @State private var kernelDetail: KernelApproval?
     /// A text hold open on its full review sheet (Native Bridge; Send only there).
@@ -183,6 +184,7 @@ struct InboxSheet: View {
     var body: some View {
         NavigationStack {
             content
+                .sheet(isPresented: $showAssignedTasks) { CoworkTasksListView() }
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Done") { dismiss() }
@@ -388,6 +390,7 @@ struct InboxSheet: View {
     /// or Settings for memories waiting to move to the Memory Drive. The
     /// sheet closes first so the link's own sheet can present.
     private func open(_ item: InboxItem) {
+        if item.kind == "assigned_task" { showAssignedTasks = true; return }
         let link: DeepLink = item.kind == "memory_import" ? .settings("memory") : .bot(item.botId)
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
@@ -441,7 +444,7 @@ private struct InboxRow: View {
     private static let words: [String: String] = [
         "email_draft": "Email", "approval": "Approval", "held_send": "Held message", "thread": "Waiting",
         "missed_call": "Missed call", "unanswered": "Unanswered", "failed_send": "Not delivered",
-        "vendor_result": "Vendor result", "memory_import": "Memory", "attention": "Needs fixing",
+        "assigned_task": "Assigned to you", "vendor_result": "Vendor result", "memory_import": "Memory", "attention": "Needs fixing",
         "suggestion": "Suggested",
     ]
 

@@ -238,3 +238,27 @@ curl https://api.allternit.com/api/tasks/task_02hqx8x7x7x7x7x7x7x7x7x/audit-logs
 - [Boards](/api/boards)
 - [Workflows](/api/workflows)
 - [Artifacts](/api/artifacts)
+
+## Personal message links
+
+The authenticated runtime serves these routes under `/api/v1`. The runtime and Gizzi must both support message anchors. Personal links use the signed-in owner's personal board. Clients cannot supply an owner or workspace.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /task-links/from-message` | A task summary with `id`, `title`, `status` and `created` |
+| `GET /task-links/message?sessionId=ses_123&messageId=msg_456` | Matching task summaries in `tasks` |
+| `GET /tasks/{id}/source` | The verified `sessionId` and `messageId` |
+| `GET /task-links/activity` | Up to 100 owner events with ID, action, time and current task title |
+
+Use this request body for the first task.
+
+```json
+{
+  "anchor": { "sessionId": "ses_123", "messageId": "msg_456" },
+  "title": "Check the mobile layout"
+}
+```
+
+For additional tasks, include a distinct top-level `rowId` UUID per row. Keep it unchanged on retry. A new task returns 201. A repeated key returns 200 and the existing task without overwriting edits. Each title must be one line of 1 to 240 characters.
+
+The runtime checks ownership and excludes ephemeral sessions and private bot threads. Gizzi confirms membership of the message in the session. The ledger stores the anchor with the task in one write. A missing or inaccessible source returns 404. A failed runtime check returns 503. Retry without changing the key.

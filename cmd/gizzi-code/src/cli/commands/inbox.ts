@@ -15,7 +15,7 @@
  */
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
-import { getInboxItems, inboxLine, kernelRequestId, listInbox, resolveInbox } from "@/runtime/services/api/inbox"
+import { getInboxItems, inboxLine, kernelRequestId, listInbox, resolveInbox, triageTask } from "@/runtime/services/api/inbox"
 import { hostsProblem, trustHostFrom } from "@/cli/commands/kernel"
 
 async function list(json: boolean): Promise<number> {
@@ -96,6 +96,20 @@ export const InboxCommand = cmd({
         builder: (y: Argv) => y.option("json", { type: "boolean", default: false, describe: "one JSON document on stdout" }),
         handler: async (argv: any) => {
           process.exitCode = await list(!!argv.json)
+        },
+      })
+      .command({
+        command: "task <action> <id>",
+        describe: "clear a task reminder or snooze it for one hour without changing the task",
+        builder: (y: Argv) => idArg(y).positional("action", { choices: ["clear", "snooze"] as const }),
+        handler: async (argv: any) => {
+          try {
+            await triageTask(String(argv.id), argv.action)
+            console.log(argv.action === "clear" ? "Reminder cleared. Task unchanged." : "Reminder snoozed for an hour.")
+          } catch (error) {
+            console.error(error instanceof Error ? error.message : String(error))
+            process.exitCode = 1
+          }
         },
       })
       .command({

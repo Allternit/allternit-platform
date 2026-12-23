@@ -1,6 +1,44 @@
 {
   "features": [
     {
+      "id": "feature:message-task-origins",
+      "label": "Message-linked tasks and personal reminders",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Make personal tasks from saved messages and return to the source. Clear or snooze assignment reminders separately.",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/task_routes.rs",
+        "allternit-ai/src/components/chat/StreamingChatComposer.tsx",
+        "allternit/surfaces/docs/guides/tasks.mdx"
+      ],
+      "touches": [
+        "allternit-ai/src/views/tasks/MessageTasks.tsx",
+        "allternit-ai/src/lib/shortcuts/shell-shortcuts.ts",
+        "allternit-ai/src/shell/ShellApp.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneShell.tsx",
+        "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit-ai/src/views/tasks",
+        "allternit-ai/src/components/inbox",
+        "allternit-ai/src/components/chat/StreamingChatComposer.tsx",
+        "allternit-ai/src/components/bot-chat/BotTranscript.tsx",
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/inbox.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/InboxSheet.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/surfaces/docs/guides/tasks.mdx",
+        "allternit/surfaces/docs/api/tasks.mdx",
+        "allternit/surfaces/docs/cli/tasks.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-20",
+          "note": "Keep task editing inline, use editable review rows and group reminders by source."
+        }
+      ]
+    },
+    {
       "id": "feature:account-app-workspace",
       "label": "Account app workspace settings",
       "product": "product:ai-allternit",

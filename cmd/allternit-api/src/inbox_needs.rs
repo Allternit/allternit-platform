@@ -395,11 +395,40 @@ fn ready_item(
     it
 }
 
+// The task projection is owner-scoped. An assignee string alone is never a read grant.
+// Only the task ID identifies this reminder, even when the task has several origins.
+fn assigned_tasks(conn: &Connection, owner: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, updated_at, due_date FROM tasks
+         WHERE user_id=?1 AND assignee_id=?1 AND COALESCE(assignee_type,'human') IN ('human','')
+         AND lower(status) IN ('todo','pending','open','in-progress','in_progress','in-review','in_review','ready','backlog')"
+    )?;
+    let rows = stmt.query_map([owner], |row| {
+        let id: String = row.get(0)?;
+        let title: String = row.get(1)?;
+        let at: String = row.get(2)?;
+        let mut task = item(format!("task:{id}"), "assigned_task", "tasks", "", "", None, None,
+            title.clone(), &at, ("open", "Open tasks"), false);
+        task["taskId"] = json!(id);
+        task["action_summary"] = json!(title);
+        task["action_class"] = json!("assigned_task");
+        task["urgency"] = json!("normal");
+        task["deadline"] = json!(row.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty()).unwrap_or_else(|| "unscheduled".into()));
+        Ok(task)
+    })?;
+    rows.collect()
+}
+
 /// Every open item for `user_id`, newest first, with dismissed and snoozed ones removed.
 /// `unanswered_min` is how long an inbound message may sit before it counts.
 pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlite::Result<Vec<Value>> {
     let now = Utc::now();
     let mut out: Vec<Value> = Vec::new();
+
+    match assigned_tasks(conn, user_id) {
+        Ok(tasks) => out.extend(tasks),
+        Err(e) => tracing::warn!("assigned tasks unavailable: {e}"),
+    }
 
     // Kernel approval requests (AllternitOS): pending and unexpired only. Expired ones drop out
     // here and get their `expired` receipt from `authority::routes::sweep_expired`.
@@ -964,6 +993,9 @@ async fn approve(
         Ok(i) => i,
         Err(r) => return r,
     };
+    if it["kind"] == "assigned_task" {
+        return err(StatusCode::CONFLICT, "REMINDER_ONLY", "A task reminder can only be cleared or snoozed.");
+    }
     // The owner approved what they saw: if it changed since, approve nothing.
     if let Some(h) = b.content_hash.as_deref() {
         if it["contentHash"].as_str() != Some(h) {
@@ -1852,6 +1884,26 @@ mod tests {
         assert_eq!(held["primary"]["label"], "Send");
         let failed = items.iter().find(|i| i["kind"] == "failed_send").unwrap();
         assert!(failed["summary"].as_str().unwrap().contains("did not go through"));
+    }
+
+    #[tokio::test]
+    async fn task_reminders_require_ownership_and_dismiss_without_completing() {
+        let st = setup().await;
+        let c = st.db.connect().unwrap();
+        c.execute_batch("INSERT INTO tasks(id,user_id,assignee_id,title,status,assignee_type) VALUES
+            ('mine','user-a','user-a','Check layout','todo','human'),
+            ('theirs','user-b','user-a','Foreign','todo','human'),
+            ('agent','user-a','user-a','Agent','todo','agent'),
+            ('done','user-a','user-a','Done','done','human');").unwrap();
+        let visible = collect(&c, "user-a", 30).unwrap();
+        assert_eq!(kinds(&visible), ["assigned_task"]);
+        assert_eq!(visible[0]["actions"], json!(["dismiss","snooze"]));
+        let app = needs_router().with_state(st);
+        assert_eq!(call(&app, "user-a", "/inbox/task:mine/dismiss", json!({})).await.0, StatusCode::OK);
+        assert!(collect(&c, "user-a", 30).unwrap().is_empty());
+        assert_eq!(c.query_row("SELECT status FROM tasks WHERE id='mine'", [], |r| r.get::<_,String>(0)).unwrap(), "todo");
+        c.execute("UPDATE tasks SET updated_at=datetime('now','+1 minute') WHERE id='mine'", []).unwrap();
+        assert_eq!(kinds(&collect(&c, "user-a", 30).unwrap()), ["assigned_task"]);
     }
 
     #[tokio::test]

@@ -1855,6 +1855,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                 focusedKernel = inboxKernelFocus ?: launch.kernelApproval,
                 onOpenBot = { openPage(ShellPage.Section(RailRow("bots", "Your bots", DesignR.drawable.ph_cpu))) },
                 onOpenSettings = { openPage(ShellPage.Settings) },
+                onOpenTasks = { openPage(ShellPage.Section(RailRow("cowork-tasks", "Tasks", DesignR.drawable.ph_clock))) },
                 onDismiss = { inboxOpen = false; inboxKernelFocus = null },
             )
         }

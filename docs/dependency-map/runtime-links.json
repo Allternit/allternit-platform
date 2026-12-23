@@ -10,6 +10,18 @@
       "path": "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs"
     },
     {
+      "id": "allternit-ai/src/views/tasks/MessageTasks.tsx",
+      "label": "Chat task editor and source navigation",
+      "kind": "module",
+      "path": "allternit-ai/src/views/tasks/MessageTasks.tsx"
+    },
+    {
+      "id": "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+      "label": "Personal task message links",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-api/src/task_routes/origins.rs"
+    },
+    {
       "id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
       "label": "App workspace settings",
       "kind": "module",
@@ -953,6 +965,24 @@
       "evidence": [
         "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
         "allternit-ai/src/app-host/AppCaptureReview.tsx"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/views/tasks/MessageTasks.tsx",
+      "target": "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+      "kind": "Authenticated runtime task creation and source lookup",
+      "evidence": [
+        "allternit-ai/src/views/tasks/MessageTasks.tsx",
+        "allternit/cmd/allternit-api/src/task_routes/origins.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "GET /v1/session/{id}/task-anchor/{messageID} verifies a saved message",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts"
       ]
     },
     {
