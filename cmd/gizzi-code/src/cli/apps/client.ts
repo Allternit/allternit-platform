@@ -151,3 +151,15 @@ export function fail(e: unknown): never {
   process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`)
   process.exit(1)
 }
+
+export type PersonShare = { principal_type: string; principal_id: string; level: string; display?: string | null }
+export type Sharing = { visibility: string; shares: PersonShare[] }
+
+export const getSharing = (id: string) => cloud<Sharing>("GET", `/api/v2/artifacts/${encodeURIComponent(id)}/sharing`)
+export const putSharing = (id: string, s: Sharing) =>
+  cloud<Sharing>("PUT", `/api/v2/artifacts/${encodeURIComponent(id)}/sharing`, {
+    visibility: s.visibility,
+    shares: s.shares.map(x => ({ principal_type: x.principal_type, principal_id: x.principal_id, level: x.level })),
+  })
+
+export const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)

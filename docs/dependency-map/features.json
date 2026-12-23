@@ -23,6 +23,8 @@
         "allternit/cmd/allternit-cloud-api/src/services/user_files.rs",
         "allternit/surfaces/allternit-mobile/host-distribution",
         "allternit-ai/app-host-worker/src",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_handoff.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifacts_v2.rs",
         "allternit-ai/src/components/artifacts/viewers.tsx",
         "allternit-ai/src/lib/artifacts/bundle-url.ts",
         "allternit-ai/src/hooks/useInstallApp.ts",

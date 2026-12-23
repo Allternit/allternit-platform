@@ -206,6 +206,49 @@ async fn shared_writes_need_consent_and_are_visible_to_every_viewer() {
 }
 
 #[tokio::test]
+async fn email_viewer_consents_then_writes_shared_and_reads_owner_keys_personal_stays_private() {
+    let router = setup().await;
+    let alice = who("u_alice", None, None);
+    // Bob is shared by email at view level (his caller email is u_bob@example.com).
+    let bob = who("u_bob", None, None);
+    let id = page(&router, &alice, json!({"storage": true})).await;
+    share_with(&router, &alice, &id, "people", json!([{"principal_type": "email", "principal_id": "u_bob@example.com", "level": "view"}])).await;
+
+    // The owner writes a shared key (their own first write asks too).
+    let shared = url(&id, "storage/board?scope=shared");
+    let (status, _) = send(&router, "PUT", &url(&id, "consents"), Some(&alice), Some(json!({"capability": "storage_shared", "granted": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(&router, "PUT", &shared, Some(&alice), Some(json!({"value": "from-owner"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // First shared PUT by the viewer: consent required. After consent it succeeds.
+    let mine = url(&id, "storage/note?scope=shared");
+    let (status, body) = send(&router, "PUT", &mine, Some(&bob), Some(json!({"value": "x"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "consent_required");
+    let (status, _) = send(&router, "PUT", &url(&id, "consents"), Some(&bob), Some(json!({"capability": "storage_shared", "granted": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(&router, "PUT", &mine, Some(&bob), Some(json!({"value": "from-viewer"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The view-level viewer reads the key the owner wrote in the shared scope.
+    let (status, read) = send(&router, "GET", &shared, Some(&bob), None).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["value"], "from-owner");
+
+    // Personal keys stay per user, in both directions.
+    let personal = url(&id, "storage/secret?scope=personal");
+    let (status, _) = send(&router, "PUT", &personal, Some(&bob), Some(json!({"value": "bob-only"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, owner_sees) = send(&router, "GET", &personal, Some(&alice), None).await;
+    assert!(owner_sees["value"].is_null(), "owner must not read the viewer's personal key");
+    let (status, _) = send(&router, "PUT", &personal, Some(&alice), Some(json!({"value": "alice-only"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, viewer_sees) = send(&router, "GET", &personal, Some(&bob), None).await;
+    assert_eq!(viewer_sees["value"], "bob-only");
+}
+
+#[tokio::test]
 async fn storage_stops_at_twenty_megabytes_across_everyone() {
     let router = setup().await;
     let alice = who("u_alice", None, None);

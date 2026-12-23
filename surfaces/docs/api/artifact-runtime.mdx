@@ -8,6 +8,18 @@ what the page can call, how it declares what it needs, the sandbox it runs in
 and the routes behind it. For the artifact record itself see the
 [Artifacts v2 API](/api/artifacts-v2).
 
+## Private app launch
+
+Open the canonical app slug with a fresh handoff from the signed-in owner.
+The app host can serve a generic, uncached shell before it knows the owner.
+The shell exchanges the handoff at `POST /api/v1/apps/handoff/exchange`.
+Send the resulting artifact-scoped bearer session to both
+`GET /api/v2/public/apps/:slug` and `GET /api/v2/public/apps/:slug/content`.
+For a private app, both routes require the owner and the canonical slug.
+An absent, expired, wrong-app or non-owner session receives 404.
+Do not log, share or reuse handoff URLs. Existing workspace authentication
+and the runtime storage consent checks still apply.
+
 ## Sandbox
 
 The page's HTML runs in an iframe inside the MCP sandbox proxy
