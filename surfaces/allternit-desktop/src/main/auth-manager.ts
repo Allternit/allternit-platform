@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, powerMonitor, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, session, shell } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -327,6 +327,12 @@ function emailFromJwt(token: string | null | undefined): string | null {
       })
     : [];
   return preferredEmail(...direct.map((value) => typeof value === 'string' ? value : null), ...nested);
+}
+
+/** The Clerk user id (`sub`) of a session JWT, or null. */
+function jwtSubject(token: string): string | null {
+  const sub = decodeJwtPayload(token)?.sub;
+  return typeof sub === 'string' && sub ? sub : null;
 }
 
 function jwtExpiresAt(token: string): number | null {
@@ -707,7 +713,22 @@ export class DesktopAuthManager {
     });
   }
 
-  async signOut(): Promise<void> {
+  // One restart only. This hint can request a confirmation, never authorize a session.
+  private readonly switchPath = path.join(app.getPath('userData'), 'auth', 'next-account.json');
+
+  private takeSwitchTarget(): string | undefined {
+    if (!fs.existsSync(this.switchPath)) return;
+    try {
+      const { id, expires } = JSON.parse(fs.readFileSync(this.switchPath, 'utf8'));
+      if (typeof id === 'string' && Number.isFinite(expires) && expires > Date.now()) return id;
+    } catch {
+      log.warn('[Auth] Ignoring an unreadable account switch hint');
+    } finally {
+      try { fs.rmSync(this.switchPath, { force: true }); } catch { log.warn('[Auth] Could not remove switch hint'); }
+    }
+  }
+
+  async signOut(nextAccountId?: string): Promise<void> {
     const current = this.session;
     const token = current?.accessToken;
     const runtimeId = current?.runtimeId;
@@ -726,6 +747,15 @@ export class DesktopAuthManager {
 
     this.clearSession();
     await this.clearCurrentAccountFlag();
+    this.takeSwitchTarget();
+    if (typeof nextAccountId === 'string' && nextAccountId.length > 0 && nextAccountId.length <= 256) {
+      try {
+        fs.mkdirSync(path.dirname(this.switchPath), { recursive: true });
+        fs.writeFileSync(this.switchPath, JSON.stringify({ id: nextAccountId, expires: Date.now() + 600_000 }), { mode: 0o600, flag: 'wx' });
+      } catch {
+        log.warn('[Auth] Could not save the account switch hint');
+      }
+    }
   }
 
   /** Handles the optional deep link used to return browser focus to desktop. */
@@ -865,10 +895,22 @@ export class DesktopAuthManager {
     // load the React/Clerk renderer, and wait for the user to sign in.
     void (async () => {
       try {
-        const clerk = clerkToken
+        const targetId = this.takeSwitchTarget();
+        let clerk = clerkToken
           ? { token: clerkToken, userId: '', email: this.pendingClerkEmail ?? '' }
           : await this.requestClerkSession({ hidden: false });
         this.closeAuthWindow();
+        // After a log out the next sign-in can quietly be another account
+        // (12-20: a Mac paired to one account re-paired as another). Name both
+        // and let the person switch before this computer pairs.
+        while (!(await this.confirmFreshPairingAccount(clerk, targetId))) {
+          if (this.pendingPairing !== pending) return;
+          await session.fromPartition(AUTH_SESSION_PARTITION).clearStorageData({ storages: ['cookies'] });
+          this.notifyPairing({ phase: 'signing-in' });
+          clerk = await this.requestClerkSession({ hidden: false });
+          this.closeAuthWindow();
+        }
+        if (this.pendingPairing !== pending) return;
         this.notifyPairing({ phase: 'approving' });
         this.pendingClerkEmail = preferredEmail(clerk.email, emailFromJwt(clerk.token));
         this.cacheClerkToken(clerk.token);
@@ -883,6 +925,42 @@ export class DesktopAuthManager {
     })();
 
     return promise;
+  }
+
+  /**
+   * True to pair with this sign-in. When the last account used on this
+   * computer is a different one, asks first: "Continue as X" pairs, "Use
+   * another account" (or closing the dialog) returns false.
+   */
+  private async confirmFreshPairingAccount(clerk: ClerkSessionPayload, targetId?: string): Promise<boolean> {
+    const accounts = this.readAccountsFromDisk();
+    const last = targetId ? accounts.find(account => account.userId === targetId) : accounts
+      .slice()
+      .sort((left, right) => new Date(right.lastSeenAt).getTime() - new Date(left.lastSeenAt).getTime())[0];
+    const lastEmail = preferredEmail(last?.userEmail);
+    if (!targetId && (!last || !lastEmail)) return true;
+    const email = preferredEmail(clerk.email, emailFromJwt(clerk.token));
+    const userId = jwtSubject(clerk.token) ?? (clerk.userId || null);
+    const sameAccount = targetId ? userId === targetId : userId
+      ? userId === last?.userId
+      : Boolean(email && email.toLowerCase() === lastEmail?.toLowerCase());
+    if (sameAccount) return true;
+    const who = email ?? 'a different account';
+    const options = {
+      type: 'question' as const,
+      buttons: [`Continue as ${who}`, 'Use another account'],
+      defaultId: targetId ? 1 : 0,
+      cancelId: 1,
+      noLink: true,
+      message: `Signing in as ${who}.`,
+      detail: targetId
+        ? (lastEmail ? `You selected ${lastEmail}. Choose Use another account to sign in there.` : 'This sign-in does not match the account you selected.')
+        : `Last used on this computer: ${lastEmail}.`,
+    };
+    const parent = this.splashWindow && !this.splashWindow.isDestroyed() ? this.splashWindow : null;
+    const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    log.info(`[Auth] Fresh sign-in differs from the last account on this computer; ${response === 0 ? 'continuing' : 'choosing another account'}`);
+    return response === 0;
   }
 
   private async openAuthWindow(options: { hidden?: boolean; preserveSession?: boolean } = {}): Promise<BrowserWindow> {

@@ -217,7 +217,7 @@ export interface AuthAPI {
     };
   }>>;
   forgetAccount(userId: string): Promise<void>;
-  signOut(): Promise<void>;
+  signOut(nextAccountId?: string): Promise<void>;
   hardSignOut(): Promise<void>;
   getClerkToken(options?: { maxWaitMs?: number }): Promise<string | null>;
   getCloudState?(): Promise<CloudSessionState>;
