@@ -433,9 +433,13 @@ export class DesktopAuthManager {
         userId: payload?.userId ?? '',
         email,
       };
-      log.info('[Auth] Clerk session token received from renderer; resolver present:', Boolean(this.clerkTokenResolver), 'email:', email || '(none)');
-      if (normalized.token) this.cacheClerkToken(normalized.token);
-      if (email) this.applyAccountEmail(email);
+      log.info('[Auth] Clerk session received from renderer. Pending request:', Boolean(this.clerkTokenResolver));
+      // Pending callers validate the reply and cache it after accepting it.
+      // Caching here would supersede the very refresh that requested it.
+      if (!this.clerkTokenResolver && this.session && normalized.token &&
+          this.cacheClerkToken(normalized.token) && email) {
+        this.applyAccountEmail(email);
+      }
       if (shouldPairWithLateClerkToken({
         waiting: Boolean(this.clerkTokenResolver),
         token: normalized.token,
@@ -1282,8 +1286,26 @@ export class DesktopAuthManager {
     });
   }
 
-  private cacheClerkToken(token: string): void {
+  /**
+   * Every token stored for cloud calls comes through here (pairing, renderer
+   * IPC, reconnect, email recovery; refreshes check the same rule in
+   * refreshClerkToken). While paired, a token for another Clerk user is
+   * refused: not cached, the cloud state goes to reconnect, and it is logged
+   * without account details. Returns whether the token was stored.
+   */
+  private cacheClerkToken(token: string): boolean {
+    if (this.refuseOtherAccountToken(token)) return false;
     this.clerkTokens.remember(token);
+    return true;
+  }
+
+  /** True (and reconnect state) when paired and the token's `sub` is another user. */
+  private refuseOtherAccountToken(token: string): boolean {
+    const sub = jwtSubject(token);
+    if (!this.session || sub === this.session.userId) return false;
+    log.warn('[Auth] Cloud token identity missing or mismatched. Reconnect required.');
+    this.clerkTokens.requireReconnect();
+    return true;
   }
 
   /**
@@ -1385,14 +1407,18 @@ export class DesktopAuthManager {
     try {
       const clerk = await this.requestClerkSession({ hidden: false });
       this.closeAuthWindow();
-      const mismatch = cloudAccountMismatch(this.session, clerk.userId);
+      if (!this.session) return { ok: false, error: 'Sign-in ended. Open the account menu to try again.' };
+      const signedInEmail = preferredEmail(clerk.email, emailFromJwt(clerk.token));
+      const mismatch = cloudAccountMismatch(this.session, jwtSubject(clerk.token) ?? '', signedInEmail);
       if (mismatch) {
+        this.clerkTokens.requireReconnect();
         await session.fromPartition(AUTH_SESSION_PARTITION).clearStorageData();
         return { ok: false, error: mismatch };
       }
-      this.cacheClerkToken(clerk.token);
-      const email = preferredEmail(clerk.email, emailFromJwt(clerk.token));
-      if (email) this.applyAccountEmail(email);
+      if (!this.cacheClerkToken(clerk.token)) {
+        return { ok: false, error: cloudAccountMismatch(this.session, jwtSubject(clerk.token) ?? '', signedInEmail) ?? 'That is a different account.' };
+      }
+      if (signedInEmail) this.applyAccountEmail(signedInEmail);
       log.info('[Auth] Cloud sign-in renewed');
       return { ok: true };
     } catch (error) {
@@ -1402,6 +1428,10 @@ export class DesktopAuthManager {
   }
 
   private async refreshClerkToken(): Promise<string> {
+    const revision = this.clerkTokens.currentRevision();
+    const ensureCurrent = () => {
+      if (revision !== this.clerkTokens.currentRevision()) throw new Error('Cloud session changed');
+    };
     if (this.pendingPairing) {
       const cached = this.clerkTokens.cachedToken();
       if (cached) return cached;
@@ -1410,11 +1440,12 @@ export class DesktopAuthManager {
     // One Frontend API call with the sign-in cookie, like clerk-js does. The
     // hidden auth window is only the fallback (it loads the whole Clerk page).
     try {
-      const token = await this.refreshClerkTokenDirect();
+      const token = await this.refreshClerkTokenDirect(ensureCurrent);
       if (this.directRefreshFailing) log.info('[Auth] Clerk token refresh without a window works again');
       this.directRefreshFailing = false;
       return token;
     } catch (error) {
+      ensureCurrent();
       if (!this.directRefreshFailing) {
         log.warn('[Auth] Clerk token refresh without a window failed; using the hidden sign-in window:', error instanceof Error ? error.message : error);
       }
@@ -1422,11 +1453,14 @@ export class DesktopAuthManager {
     }
     try {
       const clerk = await this.requestClerkSession({ hidden: true, timeoutMs: 20_000 });
+      ensureCurrent();
       this.closeAuthWindow();
+      if (this.refuseOtherAccountToken(clerk.token)) throw new Error('Clerk sign-in is for another account');
       const email = preferredEmail(clerk.email, emailFromJwt(clerk.token));
       if (email) this.applyAccountEmail(email);
       return clerk.token;
     } catch (error) {
+      ensureCurrent();
       this.closeAuthWindow();
       throw error;
     }
@@ -1437,7 +1471,7 @@ export class DesktopAuthManager {
    * auth partition's cookies (net.fetch + bypassCustomProtocolHandlers, the
    * same path forwardThroughAuthSession uses), keeping any rotated cookie.
    */
-  private async refreshClerkTokenDirect(): Promise<string> {
+  private async refreshClerkTokenDirect(ensureCurrent: () => void): Promise<string> {
     // The cached token's session, or after a restart the sealed session id.
     const cached = this.clerkTokens.cachedToken();
     const sessionInfo = clerkSessionFromJwtPayload(cached ? decodeJwtPayload(cached) : null)
@@ -1463,7 +1497,9 @@ export class DesktopAuthManager {
       bypassCustomProtocolHandlers: true,
       signal: AbortSignal.timeout(15_000),
     });
+    ensureCurrent();
     for (const raw of setCookiesFromResponse(response)) {
+      ensureCurrent();
       try {
         await setCookieOnSession(authSession, cookieFromSetCookieHeader(raw, request.url));
       } catch (error) {
@@ -1471,8 +1507,11 @@ export class DesktopAuthManager {
       }
     }
     if (!response.ok) throw new Error(`Clerk token endpoint answered ${response.status}`);
-    const token = jwtFromClerkTokenResponse(await response.json(), sessionInfo.sessionId, decodeJwtPayload);
+    const body = await response.json() as unknown;
+    ensureCurrent();
+    const token = jwtFromClerkTokenResponse(body, sessionInfo.sessionId, decodeJwtPayload);
     if (!token) throw new Error('Clerk token response had no token for this session');
+    if (this.refuseOtherAccountToken(token)) throw new Error('Clerk token is for another account');
     const email = preferredEmail(emailFromJwt(token));
     if (email) this.applyAccountEmail(email);
     return token;
@@ -1502,7 +1541,7 @@ export class DesktopAuthManager {
     try {
       const clerk = await this.requestClerkSession({ hidden: true, timeoutMs: 20_000 });
       this.closeAuthWindow();
-      this.cacheClerkToken(clerk.token);
+      if (!this.cacheClerkToken(clerk.token)) return;
       const email = preferredEmail(clerk.email, emailFromJwt(clerk.token));
       if (email) this.applyAccountEmail(email);
     } catch (error) {
