@@ -45,6 +45,9 @@ class DeliveryBusinessSenderService : Service() {
     }
     override fun onDestroy() { enabled = false; DeliverySender.stop(); scope.cancel(); super.onDestroy() }
     companion object {
+        fun available(context: Context): Boolean =
+            context.packageManager.resolveService(Intent(context, DeliveryBusinessSenderService::class.java), 0) != null
+
         var enabled by androidx.compose.runtime.mutableStateOf(false)
             private set
         internal fun canNotify(context: Context): Boolean {
@@ -58,6 +61,7 @@ class DeliveryBusinessSenderService : Service() {
         private const val CHANNEL = "delivery_business_sender"
         private const val ID = 7150
         fun enable(context: Context) {
+            check(available(context)) { "Business messaging is unavailable in this build." }
             // Must be called from the owner's visible setup/enable button only.
             val saved = DeliverySenderStore(context).read()
             val user = (com.allternit.core.auth.AllternitAuth.state.value as? com.allternit.core.auth.AuthState.SignedIn)?.account?.userId

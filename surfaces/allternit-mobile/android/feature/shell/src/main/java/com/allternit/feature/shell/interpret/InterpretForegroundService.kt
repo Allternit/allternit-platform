@@ -27,6 +27,9 @@ import androidx.core.app.NotificationCompat
  */
 class InterpretForegroundService : Service() {
     companion object {
+        fun available(context: Context): Boolean =
+            context.packageManager.resolveService(Intent(context, InterpretForegroundService::class.java), 0) != null
+
         private const val TAG = "InterpretFgs"
         private const val CHANNEL = "interpret_listening"
         private const val ID = 7421

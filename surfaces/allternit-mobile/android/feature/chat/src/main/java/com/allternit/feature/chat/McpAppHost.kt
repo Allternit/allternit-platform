@@ -1341,7 +1341,7 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
             put("visible", slot != null || expanded)
             put("platform", "mobile")
             put("userAgent", "allternit-android")
-            if (isDelivery) { put("nativeDeliveryLocation", true); put("deliveryLaunch", app.toolInput ?: JsonObject(emptyMap())) }
+            if (isDelivery) { put("nativeDeliveryLocation", host.context?.let { com.allternit.feature.delivery.DeliveryTracking.available(it) } == true); put("deliveryLaunch", app.toolInput ?: JsonObject(emptyMap())) }
             put("locale", Locale.getDefault().toLanguageTag())
             put("timeZone", TimeZone.getDefault().id)
             put("deviceCapabilities", buildJsonObject {
@@ -1364,6 +1364,8 @@ internal class McpAppSession(val key: String, val app: AnswerAppRegion, private 
         // A local, first-party control. It is never forwarded to MCP or available to models/vendors.
         if (isDelivery && name == "delivery_location_sharing") {
             val context = host.context ?: throw BridgeError(BridgeError.DENIED, "App is closed")
+            if (args.bool("enabled") == true && !com.allternit.feature.delivery.DeliveryTracking.available(context))
+                throw BridgeError(BridgeError.DENIED, "Background location sharing is unavailable in this build.")
             val generation = ++deliveryLocationGeneration
             val enabled = args.bool("enabled") == true
             if (!enabled) com.allternit.feature.delivery.DeliveryTracking.stop(context)

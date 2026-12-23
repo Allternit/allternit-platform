@@ -122,6 +122,11 @@ android {
                 "com.google.androidbrowserhelper.trusted.LauncherActivity"
             manifestPlaceholders["twaLauncherCategory"] = "android.intent.category.DEFAULT"
         }
+        create("nativeplay") {
+            initWith(getByName("nativeapp"))
+            versionCode = 1009
+            versionName = "0.7.10"
+        }
     }
 
     // src/phoneshare is compiled into the phonelink flavor only (no third flavor, no library
@@ -129,6 +134,14 @@ android {
     // Each flavor's manifest declares the components (an Android source set has
     // one manifest).
     sourceSets {
+        getByName("nativeplay") {
+            manifest.srcFile("src/nativeapp/AndroidManifest.xml")
+            res.srcDir("src/nativeapp/res")
+        }
+        // Variant overlays take priority over both the native manifest and libraries.
+        listOf("nativeplayDebug", "nativeplayRelease").forEach {
+            maybeCreate(it).manifest.srcFile("src/nativeplay/AndroidManifest.xml")
+        }
         getByName("phonelink") {
             java.srcDir("src/phoneshare/java")
             res.srcDir("src/phoneshare/res")
@@ -237,14 +250,18 @@ dependencies {
     // engine through :feature:models. ReviewLauncherActivity extends its BridgedLauncherActivity.
     "playImplementation"(project(":ondevice"))
     // The native app (step 7b): MainActivity, sign-in (Clerk) and the screens behind them.
-    // nativeapp flavor only, so play and phonelink compile none of it.
+    // Only the two native variants include these modules.
     "nativeappImplementation"(project(":feature:shell"))
+    "nativeplayImplementation"(project(":feature:shell"))
     // Wave I2: the widget, tiles and share target classes the nativeapp manifest declares (also reached through :feature:shell).
     "nativeappImplementation"(project(":feature:system"))
+    "nativeplayImplementation"(project(":feature:system"))
     // WorkspaceRetryService is declared in the nativeapp manifest.
     "nativeappImplementation"(project(":feature:artifacts"))
+    "nativeplayImplementation"(project(":feature:artifacts"))
     // Island bar: BarActivity, declared in the nativeapp manifest (flag bar.island, off by default).
     "nativeappImplementation"(project(":feature:bar"))
+    "nativeplayImplementation"(project(":feature:bar"))
     // Files key crypto (files/FilesKeyCrypto.kt): X25519, HKDF-SHA256 and
     // ChaCha20-Poly1305 from BouncyCastle (MIT), the same version :ondevice uses.
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")

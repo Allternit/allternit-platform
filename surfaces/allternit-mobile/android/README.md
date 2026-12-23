@@ -351,3 +351,9 @@ node surfaces/allternit-mobile/android/scripts/convert-logos.mjs --dry-run   # A
 ```
 
 Never hand-edit `AllternitTokens.gen.kt` or the `ph_*` drawables: change the iOS colorset, `Color+Theme.swift` or `ModeTheme.swift`, then regenerate. The generator reads literals only and fails naming any value it cannot parse. `DeckIcons` are PDF-only on iOS, so no `deck_*` drawables exist yet. App logos (1,248 PNG, 5.6 MB) are converted to `assets/logos/*.webp` by `convert-logos.mjs` in the PR that wires Coil.
+
+### Native Android distribution
+
+Use `:app:bundleNativeplayRelease` for the Google Play native bundle. It shares the native UI, account services, Control and in-app voice with `nativeapp`. The Play manifest overlay excludes business SIM messaging, background crew tracking and persistent interpretation services. The UI checks which services Android registered before offering those features. The `nativeapp` build retains the full services. The older `play` flavor is the browser-based version.
+
+Build `:app:processNativeappReleaseMainManifest` and run `python3 scripts/check-nativeplay.py STORE_XML FULL_XML` with the signed Play bundle's base manifest from bundletool and the merged nativeapp release manifest. On a phone, verify Talk and playback, lock the screen and confirm both stop. Reopen and resume manually. Check that Delivery opens orders without business SIM setup and Control connects to a paired computer.

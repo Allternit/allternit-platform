@@ -111,7 +111,7 @@ internal fun InterpretScreen(state: InterpretState, onClose: () -> Unit) {
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && state.isCurrent(microphonePin)) {
             try {
-                InterpretForegroundService.start(context) // from the person's Talk tap, after mic permission
+                if (InterpretForegroundService.available(context)) InterpretForegroundService.start(context)
                 if (!state.recordedFallback && !state.liveReady) state.run { state.connectLive(startListening = true) }
                 else state.startTalking()
             } catch (e: Exception) { state.notice = e.message }

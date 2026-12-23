@@ -48,9 +48,10 @@ private fun DeliveryScreenContent(intake: String?, requestedWorkspace: String?, 
         } catch (_: Exception) { error = "Couldn't load Delivery. Reopen after checking sign-in and connection." }
     }
     DisposableEffect(Unit) { onDispose { DeliverySession.workspace = null } }
-    if (setup) { DeliverySenderSetup { setup = false }; return }
+    val senderAvailable = DeliveryBusinessSenderService.available(LocalContext.current)
+    if (senderAvailable && setup) { DeliverySenderSetup { setup = false }; return }
     Column(Modifier.fillMaxSize().background(com.allternit.core.design.AllternitTheme.colors.bgPrimary).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row { TextButton(onClick = onClose) { Text("Close") }; TextButton(onClick = { setup = true }) { Text("Business phone setup") } }
+        Row { TextButton(onClick = onClose) { Text("Close") }; if (senderAvailable) TextButton(onClick = { setup = true }) { Text("Business phone setup") } }
         error?.let { Text(it) }
         if (all == null && error == null) CircularProgressIndicator()
         if (all != null && all!!.size > 1) {

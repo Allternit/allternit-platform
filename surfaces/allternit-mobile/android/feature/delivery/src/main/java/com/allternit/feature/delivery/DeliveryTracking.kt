@@ -54,12 +54,15 @@ object DeliveryTracking {
         }
     }
 
+    fun available(context: Context): Boolean =
+        context.packageManager.resolveService(Intent(context, DeliveryLocationService::class.java), 0) != null
+
     fun hasLocationPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** Needs the while-in-use location permission; without it nothing starts (the app asks first, in McpAppHost). */
     fun start(context: Context, workspaceId: String, routeId: String, stopId: String) {
-        if (!hasLocationPermission(context)) return
+        if (!available(context) || !hasLocationPermission(context)) return
         val app = context.applicationContext
         prefs(app).edit().putString(KEY_STOP, stopId).apply()
         ContextCompat.startForegroundService(
