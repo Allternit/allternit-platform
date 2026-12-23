@@ -40,6 +40,31 @@ function isOAuthProviderUrl(url: string): boolean {
   }
 }
 
+/**
+ * Google's authorize URL with `prompt=select_account`, so Google always shows
+ * its account chooser. The popup runs in the default session, which keeps the
+ * Google sign-in from earlier popups; without this Google silently picked that
+ * account (12-20: a Mac paired to one account re-paired as another after a log
+ * out). An existing prompt value (e.g. `consent`) is kept. Other providers and
+ * unparsable URLs are returned unchanged.
+ */
+export function withGoogleAccountChooser(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.hostname !== 'accounts.google.com') return url;
+  const prompts = (parsed.searchParams.get('prompt') ?? '').split(' ').filter(Boolean);
+  if (prompts.includes('select_account')) return url;
+  // `none` cannot be combined with another prompt value.
+  const next = prompts.filter((value) => value !== 'none');
+  next.push('select_account');
+  parsed.searchParams.set('prompt', next.join(' '));
+  return parsed.toString();
+}
+
 function sameSiteFor(cookie: Cookie): 'unspecified' | 'no_restriction' | 'lax' | 'strict' {
   switch (cookie.sameSite) {
     case 'no_restriction':
@@ -228,7 +253,7 @@ export function openClerkOAuthPopup(
         // Bind the popup's exchange to the Clerk client that owns the attempt.
         await copyCookies(options.clerkSession, popupSession, options.redirectOrigin);
         await copyCookies(options.clerkSession, popupSession, 'https://allternit.com/');
-        await popup.loadURL(startUrl);
+        await popup.loadURL(withGoogleAccountChooser(startUrl));
       } catch (err) {
         if (settled) return; // popup destroyed mid-flight by finish/fail
         log.error('[OAuthPopup] Failed to start OAuth flow:', err);
