@@ -237,8 +237,8 @@ async fn private_owner_session_opens_only_its_own_record_and_published_page() {
     assert_eq!(page["body"], "<h1>hi</h1>");
 
     let other_record = format!("/api/v2/public/apps/{other}");
-    assert_eq!(send(&router, "GET", &other_record, None, &headers, None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(content(&router, &other, Some(session)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&router, "GET", &other_record, None, &headers, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(content(&router, &other, Some(session)).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&router, "GET", &record, None, &[], None).await.0, StatusCode::NOT_FOUND);
     assert_eq!(content(&router, &slug, None).await.0, StatusCode::NOT_FOUND);
 
@@ -247,8 +247,8 @@ async fn private_owner_session_opens_only_its_own_record_and_published_page() {
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(send(&router, "GET", &record, None, &headers, None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(content(&router, &slug, Some(session)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&router, "GET", &record, None, &headers, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(content(&router, &slug, Some(session)).await.0, StatusCode::UNAUTHORIZED);
 }
 
 /// Not private, so the public routes serve it (the sharing route is lane 7's).
@@ -297,8 +297,10 @@ async fn app_tier_content_needs_this_apps_session() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["artifact_id"].as_str(), Some(id_a.as_str()));
 
+    // Another app's session is refused before the slug is looked up (no
+    // existence oracle), so it is 401 app_session_invalid, not 403.
     let (status, body) = content(&router, &slug_b, Some(&session)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("app_session_wrong_app")), "{body}");
+    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("app_session_invalid")), "{body}");
 }
 
 #[test]

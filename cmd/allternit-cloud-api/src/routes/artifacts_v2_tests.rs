@@ -623,9 +623,13 @@ async fn make_an_app_mints_the_slug_once_and_the_public_record_reads_it() {
     let public = format!("/api/v2/public/apps/{slug}");
     let (status, _) = send(&router, request("GET", &public, None, None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "a private artifact's app is not public");
-    let (status, _) = share(&router, &owner, &id, "people", json!([])).await;
+    let friend = who("u_app_friend", None, None);
+    let (status, _) = share(&router, &owner, &id, "people",
+        json!([{"principal_type": "user", "principal_id": "u_app_friend", "level": "view"}])).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, record) = send(&router, request("GET", &public, None, None)).await;
+    let (status, _) = send(&router, request("GET", &public, None, None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a people app is not public");
+    let (status, record) = send(&router, request("GET", &public, Some(&friend), None)).await;
     assert_eq!(status, StatusCode::OK, "{record}");
     assert_eq!(record["slug"], json!(slug));
     assert_eq!(record["name"], "Tips");
@@ -633,7 +637,7 @@ async fn make_an_app_mints_the_slug_once_and_the_public_record_reads_it() {
     assert_eq!(record["install"], false, "only browser-tier apps install from the record");
     assert!(record.get("body").is_none(), "the record never carries the artifact body");
     call(&router, "PUT", &app_path, &owner, Some(json!({"name": "Tips", "tier": "browser"}))).await;
-    let (_, record) = send(&router, request("GET", &public, None, None)).await;
+    let (_, record) = send(&router, request("GET", &public, Some(&friend), None)).await;
     assert_eq!(record["install"], true);
 
     let (status, _) = send(&router, request("GET", "/api/v2/public/apps/nosuchapp0000000", None, None)).await;
@@ -1067,4 +1071,117 @@ async fn app_widgets_isolate_accounts_and_device_retries() {
     assert_eq!(call(&router,"PUT",&path,&owner,Some(edit)).await.0,StatusCode::CONFLICT);
     assert_eq!(call(&router,"DELETE",&format!("{path}/tokens"),&owner,None).await.0,StatusCode::OK);
     assert_eq!(send(&router,tap("revoked")).await.0,StatusCode::NOT_FOUND);
+}
+
+// Visibility gates on GET /api/v2/public/apps/:slug and /content. Regression:
+// a 'people' or 'org' app used to open for anyone with the slug, signed out
+// included, because only 'private' was checked.
+
+/// A browser-tier app on a new page; returns (artifact id, app slug).
+async fn browser_app(router: &Router, owner: &Value, title: &str) -> (String, String) {
+    let id = create(router, owner, "page", title).await;
+    let (status, made) =
+        call(router, "PUT", &format!("/api/v2/artifacts/{id}/app"), owner, Some(json!({"name": title, "tier": "browser"}))).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    (id, made["app"]["slug"].as_str().unwrap().to_string())
+}
+
+/// Status of the app's public record and of its content for `caller` (None = signed out).
+async fn app_reads(router: &Router, slug: &str, caller: Option<&Value>) -> (StatusCode, StatusCode) {
+    let record = send(router, request("GET", &format!("/api/v2/public/apps/{slug}"), caller, None)).await.0;
+    let content = send(router, request("GET", &format!("/api/v2/public/apps/{slug}/content"), caller, None)).await.0;
+    (record, content)
+}
+
+const OPEN: (StatusCode, StatusCode) = (StatusCode::OK, StatusCode::OK);
+const HIDDEN: (StatusCode, StatusCode) = (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND);
+
+#[tokio::test]
+async fn people_app_opens_only_for_the_people_it_is_shared_with() {
+    let (router, db) = setup().await;
+    let owner = who("u_pa_owner", None, None);
+    let (id, slug) = browser_app(&router, &owner, "People app").await;
+    let (status, body) = share(&router, &owner, &id, "people", json!([
+        {"principal_type": "user", "principal_id": "u_pa_friend", "level": "view"},
+        {"principal_type": "email", "principal_id": "guest@example.com", "level": "view"},
+        {"principal_type": "email", "principal_id": "late@example.com", "level": "view"},
+    ])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query("UPDATE artifact_shares SET expires_at = now() - interval '1 day' WHERE artifact_id = $1 AND principal_id = 'late@example.com'")
+        .bind(&id).execute(&db).await.unwrap();
+
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN, "signed out");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_pa_stranger", None, Some("x@example.com")))).await, HIDDEN, "stranger");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_pa_late", None, Some("late@example.com")))).await, HIDDEN,
+        "expired, never accepted invite");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_pa_friend", None, None))).await, OPEN, "user share");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_pa_guest", None, Some("guest@example.com")))).await, OPEN, "email share");
+    assert_eq!(app_reads(&router, &slug, Some(&owner)).await, OPEN, "owner");
+    // A bad app session asks for sign-in again (401), and answers the same for
+    // a slug that doesn't exist, so it reveals nothing about which slugs exist.
+    sqlx::raw_sql(include_str!("../../migrations_pg/162_app_handoff.sql")).execute(&db).await.expect("162 applies");
+    for path in [
+        format!("/api/v2/public/apps/{slug}"),
+        format!("/api/v2/public/apps/{slug}/content"),
+        "/api/v2/public/apps/nosuchapp0000000".to_string(),
+        "/api/v2/public/apps/nosuchapp0000000/content".to_string(),
+    ] {
+        let req = Request::builder().uri(&path).header("authorization", "Bearer aps_expired0000").body(Body::empty()).unwrap();
+        let (status, body) = send(&router, req).await;
+        assert_eq!((status, body["code"].as_str()), (StatusCode::UNAUTHORIZED, Some("app_session_invalid")), "{path}: {body}");
+    }
+
+    // A group share opens it for the members of that org only.
+    let org_owner = who("u_pg_owner", Some("org_pg"), None);
+    let (gid, gslug) = browser_app(&router, &org_owner, "Group app").await;
+    let (status, body) =
+        share(&router, &org_owner, &gid, "people", json!([{"principal_type": "group", "principal_id": "org_pg", "level": "view"}])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(app_reads(&router, &gslug, Some(&who("u_pg_member", Some("org_pg"), None))).await, OPEN, "group member");
+    assert_eq!(app_reads(&router, &gslug, Some(&who("u_pg_out", Some("org_other"), None))).await, HIDDEN, "other org");
+    assert_eq!(app_reads(&router, &gslug, None).await, HIDDEN, "signed out");
+}
+
+#[tokio::test]
+async fn org_app_opens_for_its_org_only() {
+    let (router, _db) = setup().await;
+    let owner = who("u_oa_owner", Some("org_oa"), None);
+    let (id, slug) = browser_app(&router, &owner, "Org app").await;
+    let (status, body) = share(&router, &owner, &id, "org", json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_oa_mate", Some("org_oa"), None))).await, OPEN, "same org");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_oa_out", Some("org_ob"), None))).await, HIDDEN, "other org");
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN, "signed out");
+}
+
+#[tokio::test]
+async fn private_app_opens_for_its_owner_only() {
+    let (router, _db) = setup().await;
+    let owner = who("u_pv_owner", None, None);
+    let (_id, slug) = browser_app(&router, &owner, "Private app").await;
+    assert_eq!(app_reads(&router, &slug, Some(&owner)).await, OPEN, "owner");
+    assert_eq!(app_reads(&router, &slug, Some(&who("u_pv_other", None, None))).await, HIDDEN, "someone else");
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN, "signed out");
+}
+
+#[tokio::test]
+async fn link_app_is_open_until_the_org_turns_link_sharing_off() {
+    let (router, _db) = setup().await;
+    let admin = json!({"id": "u_la_admin", "org_id": "org_la", "org_role": "admin"});
+    let member = who("u_la_member", Some("org_la"), None);
+    let (status, _) = call(&router, "PUT", "/api/v2/org/artifact-settings", &admin, Some(json!({"external_sharing": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = create(&router, &member, "page", "Link app").await;
+    let (status, body) = share(&router, &member, &id, "link", json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Made after the link share, so install_scope is 'link' and the content is public.
+    let (status, made) =
+        call(&router, "PUT", &format!("/api/v2/artifacts/{id}/app"), &member, Some(json!({"name": "Link app", "tier": "browser"}))).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let slug = made["app"]["slug"].as_str().unwrap().to_string();
+    assert_eq!(app_reads(&router, &slug, None).await, OPEN, "signed out, link allowed");
+
+    let (status, _) = call(&router, "PUT", "/api/v2/org/artifact-settings", &admin, Some(json!({"external_sharing": false}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN, "the org turned link sharing off");
 }

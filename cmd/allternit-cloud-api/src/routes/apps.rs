@@ -6,7 +6,7 @@
 //! * `GET /api/v1/apps` -> `{ yours: [row], servers: [row] }`. A row is
 //!   `{ kind: artifact|vendor, ref, name, icon, provenance: you|org|shared|server, slug, tier,
 //!   installed, granted_tier (browser|app|full, null when not installed), pinned, link }`. `yours` = artifacts with an `app_slug` that the
-//!   caller or their org owns, plus any app the caller installed. `servers` =
+//!   caller owns, can access by grant or org, or installed by link. `servers` =
 //!   `vendor_apps` the caller or their org owns. There is no cheap server-side
 //!   lookup of a connected MCP server's `ui://` resources (connectors live in the
 //!   client), so servers lists only recorded vendor apps (`POST /api/v1/vendor-apps`).
@@ -174,6 +174,7 @@ fn artifact_link(slug: &str) -> String {
 
 #[derive(Debug, sqlx::FromRow)]
 struct ShelfArtifact {
+    visibility: String,
     id: String,
     owner_id: String,
     org_id: Option<String>,
@@ -205,34 +206,50 @@ fn crew_shelf_name(crews: &[String]) -> &str {
     }
 }
 
-async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
-    let caller = signed_in_caller(&state, &headers).await?;
-    let org = caller.organization_id.as_deref();
+// Same live grants as artifacts::access. Discovery and install must agree.
+// $1 = user, $2 = organization, $3 = normalized session email.
+const DIRECT_GRANT: &str = "EXISTS (SELECT 1 FROM artifact_shares s \
+                            WHERE s.artifact_id = a.id AND s.level IN ('view','comment','edit') \
+                              AND (s.accepted_at IS NOT NULL OR s.expires_at IS NULL OR s.expires_at > now()) \
+                              AND ((s.principal_type = 'user' AND s.principal_id = $1) \
+                                OR (s.principal_type = 'group' AND s.principal_id = $2) \
+                                OR (s.principal_type = 'email' AND s.principal_id = $3)))";
 
-    let artifacts: Vec<ShelfArtifact> = sqlx::query_as(
-        "SELECT a.id, a.owner_id, a.org_id, a.title, a.app_name, a.app_icon, a.app_slug, a.app_permission_tier, \
+async fn shelf_artifacts(state: &ApiState, caller: &Caller, email: Option<&str>) -> Result<Vec<ShelfArtifact>, ApiError> {
+    let artifacts: Vec<ShelfArtifact> = sqlx::query_as(&format!(
+        "SELECT a.id, a.owner_id, a.org_id, a.visibility, a.title, a.app_name, a.app_icon, a.app_slug, a.app_permission_tier, \
                 (i.id IS NOT NULL) AS installed, COALESCE(i.pinned, false) AS pinned, i.granted_tier \
            FROM artifacts a \
            LEFT JOIN app_installs i ON i.user_id = $1 AND i.app_kind = 'artifact' AND i.app_ref = a.id \
           WHERE a.app_slug IS NOT NULL \
             AND (a.owner_id = $1 \
-                 OR (a.org_id IS NOT NULL AND a.org_id = $2 AND a.app_install_scope IN ('org', 'people', 'link')) \
-                 OR i.id IS NOT NULL) \
+                 OR (a.visibility = 'org' AND a.org_id = $2) \
+                 OR (a.visibility = 'link' AND i.id IS NOT NULL) \
+                 OR (a.visibility IN ('people','org','link') AND {DIRECT_GRANT})) \
           ORDER BY a.updated_at DESC",
-    )
+    ))
     .bind(&caller.user_id)
-    .bind(org)
+    .bind(caller.organization_id.as_deref())
+    .bind(email)
     .fetch_all(&state.db)
     .await?;
+    Ok(artifacts)
+}
+
+async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let (caller, email) = super::paired_computers::signed_in_identity(&state, &headers).await?;
+    let org = caller.organization_id.as_deref();
+
+    let artifacts = shelf_artifacts(&state, &caller, email.as_deref()).await?;
     let mut yours: Vec<Value> = artifacts
         .iter()
         .map(|a| {
             let provenance = if a.owner_id == caller.user_id {
                 "you"
-            } else if a.org_id.is_some() && a.org_id.as_deref() == org {
+            } else if a.visibility == "org" && a.org_id.is_some() && a.org_id.as_deref() == org {
                 "org"
             } else {
-                // Installed from someone else's link.
+                // Direct grant or installed link.
                 "shared"
             };
             json!({
@@ -337,7 +354,7 @@ struct ArtifactTarget {
     app_pinned_version: Option<i32>,
 }
 
-async fn resolve(state: &ApiState, caller: &Caller, kind: &str, app_ref: &str) -> Result<Option<Target>, ApiError> {
+async fn resolve(state: &ApiState, caller: &Caller, email: Option<&str>, kind: &str, app_ref: &str) -> Result<Option<Target>, ApiError> {
     if kind == "vendor" && app_ref == "delivery" {
         if !super::hosted_delivery::visible(state,&caller.user_id).await? { return Ok(None); }
         return Ok(Some(Target { required_tier: "app".into(), cap_tier: "app".into(),
@@ -360,10 +377,15 @@ async fn resolve(state: &ApiState, caller: &Caller, kind: &str, app_ref: &str) -
             pinned_version: None,
         }));
     }
-    let row: Option<ArtifactTarget> = sqlx::query_as(
+    let row: Option<ArtifactTarget> = sqlx::query_as(&format!(
         "SELECT owner_id, org_id, app_permission_tier, app_install_scope, app_capability_snapshot, \
-                app_pinned_version FROM artifacts WHERE id = $1 AND app_slug IS NOT NULL",
-    )
+                app_pinned_version FROM artifacts a WHERE a.id = $4 AND a.app_slug IS NOT NULL \
+            AND (a.owner_id = $1 OR a.visibility = 'link' \
+                 OR (a.visibility = 'org' AND a.org_id = $2) OR (a.visibility IN ('people','org','link') AND {DIRECT_GRANT}))",
+    ))
+    .bind(&caller.user_id)
+    .bind(caller.organization_id.as_deref())
+    .bind(email)
     .bind(app_ref)
     .fetch_optional(&state.db)
     .await?;
@@ -419,7 +441,7 @@ async fn install(
     Path((kind, app_ref)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let caller = signed_in_caller(&state, &headers).await?;
+    let (caller, email) = super::paired_computers::signed_in_identity(&state, &headers).await?;
     if !valid_kind(&kind) {
         return Ok(not_found());
     }
@@ -430,7 +452,7 @@ async fn install(
     if !TIERS.contains(&req.granted_tier.as_str()) {
         return Ok(bad("invalid_tier", "granted_tier is browser, app or full."));
     }
-    let Some(target) = resolve(&state, &caller, &kind, &app_ref).await? else {
+    let Some(target) = resolve(&state, &caller, email.as_deref(), &kind, &app_ref).await? else {
         return Ok(not_found());
     };
     if tier_rank(&req.granted_tier) > tier_rank(&target.cap_tier) {
@@ -525,7 +547,7 @@ async fn pin_navigation(
     Path((kind, app_ref)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let caller = signed_in_caller(&state, &headers).await?;
+    let (caller, email) = super::paired_computers::signed_in_identity(&state, &headers).await?;
     if !valid_kind(&kind) || app_ref.len() > 160 {
         return Ok(not_found());
     }
@@ -534,7 +556,7 @@ async fn pin_navigation(
     };
     let key = navigation_key(&kind, &app_ref);
     if req.pinned {
-        if resolve(&state, &caller, &kind, &app_ref).await?.is_none() {
+        if resolve(&state, &caller, email.as_deref(), &kind, &app_ref).await?.is_none() {
             return Ok(not_found());
         }
         let installed = load_install(&state, &caller.user_id, &kind, &app_ref).await?.is_some();

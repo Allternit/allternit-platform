@@ -9,6 +9,10 @@ This page is the developer reference for apps and the 2026 MCP features. For the
 Public websites and managed services require explicit setup. Other features are on by default. The flags `apps.shelf`, `apps.install`, `mcp.tasks`, `mcp.skills` and `share.live` stay as off switches only. Routes below are in cloud-api unless the heading says otherwise. Errors have the shape `{error, message}`.
 </Note>
 
+## App audience and sign-in
+
+The record and content routes check visibility for the same artifact. Private apps require the owner. People and organization apps require a signed-in caller with current access. Anonymous and unauthorized non-link reads return 404. Invalid or wrong-app session bearers return 401 even for an unknown well-formed slug. Reopen the app from the workspace to obtain a fresh session. A device token alone cannot claim an invitation by email.
+
 ## App package
 
 An artifact app is an `artifacts` record with these additive columns.
