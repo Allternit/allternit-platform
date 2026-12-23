@@ -7756,13 +7756,20 @@
       "label": "Publish versioned public websites from HTML apps",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Owner publishing, release restore, isolated public runtime and a shared capability catalog across creator surfaces.",
+      "description": "Owner publishing, release restore, verified custom domains, QR sharing, usage, isolated public runtime and a shared capability catalog across creator surfaces.",
       "evidence": [
         "allternit/surfaces/docs/guides/public-sites.mdx",
         "allternit/cmd/allternit-cloud-api/src/routes/hosted_sites.rs",
         "allternit-ai/app-host-worker/src/sites.ts"
       ],
       "touches": [
+        "allternit-ai/src/components/artifact-share/SiteDomains.tsx",
+        "allternit-ai/src/routes.tsx",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/207_hosted_site_domains.sql",
+        "allternit/cmd/allternit-cloud-api/src/routes/site_domains.rs",
+        "allternit/cmd/gizzi-code/src/cli/apps/site-domains.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/AppsShelf/AppsShelfModels.swift",
+        "allternit/ops/site-domains/reconcile.py",
         "allternit-ai/app-host-worker/src/forms.ts",
         "allternit-ai/app-host-worker/src/host.ts",
         "allternit-ai/app-host-worker/src/index.ts",

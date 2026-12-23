@@ -3,6 +3,13 @@ import type { LocalCommandCall } from '../../types/command.js'
 
 export const call: LocalCommandCall = async args => {
   const words = args.trim().split(/\s+/).filter(Boolean)
+  if (words[0] === 'domains') {
+    if (words.length !== 2) return { type: 'text', value: 'Use /app domains <slug>' }
+    try {
+      const { domainStatus } = await import('@/cli/apps/site-domains')
+      return { type: 'text', value: await domainStatus(words[1]) }
+    } catch { return { type: 'text', value: 'Check your sign-in and choose an app you own.' } }
+  }
   if (words[0] === 'capabilities') words.shift()
   const copy = words.at(-1) === '--copy'
   if (copy) words.pop()

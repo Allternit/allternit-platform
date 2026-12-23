@@ -45,7 +45,20 @@ struct ArtifactAppsRow: View {
                             .frame(width: Self.cardWidth, height: 64)
                             .accessibilityLabel("Loading your apps")
                     }
-                    ForEach(model.artifactShelf) { row in appCard(row) }
+                    ForEach(model.artifactShelf) { row in
+                        VStack(alignment: .leading, spacing: 0) {
+                            appCard(row)
+                            if row.kind == "artifact", row.provenance == "you",
+                               let id = row.artifactRef,
+                               id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+                               let url = URL(string: "https://ai.allternit.com/publish/\(id)/domains") {
+                                Link("Domains & publishing", destination: url)
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("Manage domains for \(row.name)")
+                            }
+                        }
+                    }
                 }
             }
             if let failure = model.failure, model.artifactShelf.isEmpty {

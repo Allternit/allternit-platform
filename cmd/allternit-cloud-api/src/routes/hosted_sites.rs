@@ -2,8 +2,19 @@
 use super::*;
 use sqlx::PgConnection;
 
+#[path = "site_domains.rs"]
+mod domains;
+
 pub(super) fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route(
+            "/api/v2/artifacts/:id/site/domains",
+            get(domains::list).post(domains::connect),
+        )
+        .route(
+            "/api/v2/artifacts/:id/site/domains/:key",
+            axum::routing::delete(domains::disconnect),
+        )
         .route("/api/v2/artifacts/:id/site", get(settings).put(configure))
         .route("/api/v2/public/sites/:host", get(public))
         .route("/api/v2/public/sites/:host/managed", get(managed))
@@ -499,7 +510,24 @@ async fn public(
     Query(query): Query<Projection>,
 ) -> Result<Json<Value>> {
     let mut tx = snapshot(&state.db).await?;
-    let (site, version) = resolve(&mut tx, &host).await?;
+    // Resolve the exact artifact in the same snapshot as publication and grants.
+    let (site, version) = if host.contains('.') {
+        if !domains::valid(&host) {
+            return Err(ArtifactError::not_found());
+        }
+        let label = sqlx::query_scalar::<_, String>(
+            "SELECT s.host FROM hosted_sites s
+             JOIN hosted_site_domains d USING (artifact_id) WHERE d.hostname=$1
+             AND d.claimed AND d.phase='active' AND d.valid_until>now() AND s.enabled",
+        )
+        .bind(&host)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(ArtifactError::not_found)?;
+        resolve(&mut tx, &label).await?
+    } else {
+        resolve(&mut tx, &host).await?
+    };
     let mut out =
         json!({"version":version,"form_handle":site.form_handle,"capabilities":site.capabilities});
     if query.metadata != Some(1) {
@@ -511,6 +539,9 @@ async fn public(
         out["html"] = Value::String(html);
     }
     tx.commit().await?;
+    if query.metadata != Some(1) {
+        domains::record_read(&state.db,site.artifact_id);
+    }
     Ok(Json(out))
 }
 
@@ -577,6 +608,7 @@ mod tests {
             include_str!("../../migrations_pg/194_hosted_app_forms.sql"),
             include_str!("../../migrations_pg/195_service_requests.sql"),
             include_str!("../../migrations_pg/200_hosted_sites.sql"),
+            include_str!("../../migrations_pg/207_hosted_site_domains.sql"),
             r#"INSERT INTO artifacts(id,owner_id,kind,title,visibility,app_slug,app_pinned_version,
                  app_permission_tier,app_install_scope,app_capability_snapshot)
                VALUES('web','alice','page','Site','link','abcdefghijklmnop',1,'browser','link','{"export_mcp":false}'),
@@ -660,6 +692,71 @@ mod tests {
     }
     async fn put(router: &Router, v: Value) -> (StatusCode, Value) {
         call(router, "PUT", OWNER, Some("alice"), v).await
+    }
+
+    #[tokio::test]
+    async fn custom_domain_requires_owner_proof_current_lease_and_live_site() {
+        let (r, db) = setup().await;
+        assert_eq!(put(&r, change(0)).await.0, StatusCode::OK);
+        let settings = format!("{OWNER}/domains");
+        let path = "/api/v2/public/sites/store.brand.org";
+        let key = "00000000-0000-4000-8000-000000000001";
+        run(&db, "INSERT INTO hosted_site_domains(id,artifact_id,hostname,proof)
+             VALUES ('00000000-0000-4000-8000-000000000001','web','store.brand.org','00000000-0000-4000-8000-000000000002')").await;
+        assert_eq!(read(&r, path).await.0, StatusCode::NOT_FOUND);
+        let (_, view) = call(&r, "GET", &settings, Some("alice"), Value::Null).await;
+        assert_eq!(view["domains"][0]["id"], key);
+        assert_eq!(view["domains"][0]["status"], "dns");
+        assert_eq!(
+            call(&r, "GET", &settings, Some("bob"), Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(
+                &r,
+                "POST",
+                &settings,
+                Some("alice"),
+                json!({"hostname":"crew.allternitusercontent.com"})
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        run(&db,"UPDATE hosted_site_domains SET claimed=true,provider_id='certificate',phase='active',valid_until=now()-interval '1 second'").await;
+        assert_eq!(read(&r, path).await.0, StatusCode::NOT_FOUND);
+        run(
+            &db,
+            "UPDATE hosted_site_domains SET valid_until=now()+interval '1 minute'",
+        )
+        .await;
+        assert_eq!(read(&r, path).await.1, read(&r, SITE).await.1);
+        assert_eq!(read(&r, path).await.1["html"], "<p>one</p>");
+        run(&db, "UPDATE hosted_sites SET enabled=false").await;
+        assert_eq!(read(&r, path).await.0, StatusCode::NOT_FOUND);
+        run(&db, "UPDATE hosted_sites SET enabled=true").await;
+        let remove = format!("{settings}/{key}");
+        assert_eq!(
+            call(&r, "DELETE", &remove, Some("bob"), Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(&r, "DELETE", &remove, Some("alice"), Value::Null)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(read(&r, path).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(read(&r, SITE).await.0, StatusCode::OK);
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT provider_id FROM hosted_domain_cleanup")
+                .fetch_one(&db)
+                .await
+                .unwrap(),
+            "certificate"
+        );
     }
 
     #[tokio::test]

@@ -51,6 +51,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     let ref: String
     let link: String?
     let slug: String
+    let artifactRef: String?
     let icon: String?
     let name: String
 
@@ -72,6 +73,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
         slug = try c.decodeIfPresent(String.self, forKey: .slug) ?? ""
         ref = try c.decodeIfPresent(String.self, forKey: .ref) ?? slug
         navigationPinned = try c.decodeIfPresent(Bool.self, forKey: .navigationPinned) ?? false
+        artifactRef = try c.decodeIfPresent(String.self, forKey: .ref)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? slug
     }
@@ -79,7 +81,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     init(kind: String, provenance: String?, tier: String?, installed: Bool, pinned: Bool,
          link: String?, slug: String, icon: String?, name: String) {
         self.kind = kind; self.provenance = provenance; self.tier = tier; self.installed = installed
-        self.ref = slug; self.navigationPinned = false
+        self.artifactRef = nil; self.ref = slug; self.navigationPinned = false
         self.pinned = pinned; self.link = link; self.slug = slug; self.icon = icon; self.name = name
     }
 
